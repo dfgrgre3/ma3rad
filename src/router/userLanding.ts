@@ -1,5 +1,7 @@
 import { NavigationService } from '../services/domains/config/NavigationService';
 import { PermissionService } from '../services/domains/auth/PermissionService';
+import { getEffectiveBusinessType } from '../services/domains/config/BusinessTypeService';
+import { getBusinessProfile } from '../config/businessProfiles';
 import type { User } from '../types';
 
 /**
@@ -20,6 +22,15 @@ export function resolveUserLandingPath(
   const accessible = (path: string) => accessiblePaths.includes(path);
   const role = String(user.role ?? '').toUpperCase();
 
+  // Factory activity: the HR dashboard is the home screen for HR managers.
+  // Custom (non built-in) roles with HR access land there; admins/managers
+  // keep the executive dashboard. This takes precedence over the persisted
+  // location because it is their designated home, not just a fallback.
+  if (isFactoryActivity() && !PRIVILEGED_HOME_ROLES.has(role) && accessible('/hr/dashboard')
+    && isUserAllowedPath(user, '/hr/dashboard', accessiblePaths)) {
+    return '/hr/dashboard';
+  }
+
   const persisted = normalizeAppLocation(persistedLocation);
   if (persisted && role !== 'CASHIER' && isUserAllowedPath(user, persisted, accessiblePaths)) {
     return persistedLocation!;
@@ -34,6 +45,19 @@ export function resolveUserLandingPath(
 }
 
 const DEFAULT_HOME_CANDIDATES = ['/dashboard'];
+
+/** Built-in roles that keep their own home screen instead of the HR dashboard. */
+const PRIVILEGED_HOME_ROLES = new Set([
+  'SUPER_ADMIN', 'ADMIN', 'MANAGER', 'CASHIER', 'SALES', 'WAREHOUSE', 'ACCOUNTANT',
+]);
+
+function isFactoryActivity(): boolean {
+  try {
+    return getBusinessProfile(getEffectiveBusinessType()).familyId === 'manufacturing';
+  } catch {
+    return false;
+  }
+}
 
 const ROLE_HOME_CANDIDATES: Record<string, string[]> = {
   CASHIER: ['/pos', '/dashboard'],

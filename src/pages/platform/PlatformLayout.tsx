@@ -26,11 +26,15 @@ import {
   FileText,
   AlertOctagon,
   Globe,
+  Search,
+  ChevronDown,
+  Crown,
 } from 'lucide-react';
 import type { User } from '../../types';
 import { PLATFORM_ROUTE_PERMISSION_MAP, PlatformAuthorizationService } from '../../services/domains/platform/PlatformAuthorizationService';
 import { PlatformStaffAuthService } from '../../services/domains/platform/PlatformStaffAuthService';
 import { PlatformStaffForcePasswordChange } from './PlatformStaffForcePasswordChange';
+import { PlatformCommandPalette, type CommandPaletteItem } from './components/PlatformCommandPalette';
 
 interface PlatformLayoutProps {
   currentUser: User;
@@ -51,12 +55,18 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
+    label: 'القيادة والمراقبة',
     items: [
       { to: '/platform', label: 'نظرة عامة', icon: LayoutDashboard, end: true },
+      { to: '/platform/super-admin', label: 'لوحة المالك الشاملة', icon: Crown },
+      { to: '/platform/full-control', label: 'التحكم في الصفحات والتحديثات', icon: SlidersHorizontal },
+      { to: '/platform/platform-health', label: 'صحة المنصة (جميع العملاء)', icon: ShieldCheck },
+      { to: '/platform/system-health', label: 'صحة النظام وتشخيصه', icon: Settings },
+      { to: '/platform/emergency', label: 'إجراءات الطوارئ', icon: AlertOctagon },
     ],
   },
   {
-    label: 'العملاء والاشتراكات',
+    label: 'المشتركين والإيرادات',
     items: [
       { to: '/platform/tenants', label: 'العملاء', icon: Building2 },
       { to: '/platform/subscriptions', label: 'إدارة الاشتراكات', icon: CalendarClock },
@@ -67,45 +77,49 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    label: 'بناء وإدارة النظام',
+    label: 'المنتج والباقات',
     items: [
       { to: '/platform/plans', label: 'خطط الاشتراك', icon: Layers3 },
       { to: '/platform/plan-catalog', label: 'منشئ الخطط والصفحات', icon: Boxes },
       { to: '/platform/product', label: 'المنتج والصفحات والمزايا', icon: Boxes },
-      { to: '/platform/roles', label: 'الأدوار والصلاحيات', icon: ShieldCheck },
-      { to: '/platform/user-platform-permissions', label: 'صفحات وصلاحيات المستخدمين', icon: ShieldCheck },
       { to: '/platform/releases', label: 'حزم الإصدارات', icon: Package },
       { to: '/platform/app-configuration', label: 'محرك التكوين الديناميكي', icon: SlidersHorizontal },
     ],
   },
   {
-    label: 'التشغيل والإعدادات',
+    label: 'الأمان والصلاحيات',
     items: [
-      { to: '/platform/staff', label: 'فريق ومستخدمي المنصة', icon: Users },
-      { to: '/platform/audit', label: 'سجل العمليات', icon: ScrollText },
-      { to: '/platform/settings', label: 'إعدادات المنصة', icon: Settings },
-      { to: '/platform/activity', label: 'إعدادات النشاط', icon: Boxes },
-      { to: '/platform/operations', label: 'التشغيل والموافقات', icon: Settings },
-      { to: '/platform/branding', label: 'الهوية والمظهر', icon: Palette },
-      { to: '/platform/customization', label: 'تخصيص الواجهة', icon: SlidersHorizontal },
-      { to: '/platform/system-health', label: 'صحة النظام وتشخيصه', icon: Settings },
-      { to: '/platform/platform-health', label: 'صحة المنصة (جميع العملاء)', icon: ShieldCheck },
-      { to: '/platform/devices', label: 'الأجهزة', icon: ShieldCheck },
       { to: '/platform/admin-control', label: 'مركز التحكم الإداري', icon: SlidersHorizontal },
       { to: '/platform/security-center', label: 'مركز الأمان', icon: ShieldCheck },
+      { to: '/platform/roles', label: 'الأدوار والصلاحيات', icon: ShieldCheck },
+      { to: '/platform/user-platform-permissions', label: 'صفحات وصلاحيات المستخدمين', icon: ShieldCheck },
+      { to: '/platform/staff', label: 'فريق ومستخدمي المنصة', icon: Users },
+      { to: '/platform/audit', label: 'سجل العمليات', icon: ScrollText },
+      { to: '/platform/devices', label: 'الأجهزة', icon: ShieldCheck },
+    ],
+  },
+  {
+    label: 'البنية التحتية والإعدادات',
+    items: [
       { to: '/platform/analytics', label: 'التقارير والتحليلات', icon: BarChart3 },
       { to: '/platform/sync', label: 'مراقبة المزامنة', icon: RefreshCw },
       { to: '/platform/backups', label: 'النسخ الاحتياطي', icon: Database },
       { to: '/platform/integrations', label: 'التكاملات و Webhooks', icon: Webhook },
       { to: '/platform/notifications', label: 'مركز الإشعارات', icon: Bell },
+      { to: '/platform/settings', label: 'إعدادات المنصة', icon: Settings },
+      { to: '/platform/activity', label: 'إعدادات النشاط', icon: Boxes },
+      { to: '/platform/operations', label: 'التشغيل والموافقات', icon: Settings },
+      { to: '/platform/branding', label: 'الهوية والمظهر', icon: Palette },
+      { to: '/platform/customization', label: 'تخصيص الواجهة', icon: SlidersHorizontal },
       { to: '/platform/policies', label: 'سياسات المنصة', icon: FileText },
-      { to: '/platform/emergency', label: 'إجراءات الطوارئ', icon: AlertOctagon },
     ],
   },
 ];
 
 const TITLES: Record<string, string> = {
   '/platform': 'نظرة عامة على المنصة',
+  '/platform/super-admin': 'لوحة المالك الشاملة (Super Admin)',
+  '/platform/full-control': 'التحكم الشامل في الصفحات والنصوص والتحديثات',
   '/platform/tenants': 'إدارة العملاء',
   '/platform/subscriptions': 'إدارة الاشتراكات المركزية',
   '/platform/licenses': 'إدارة التراخيص',
@@ -144,12 +158,25 @@ export const PlatformLayout: React.FC<PlatformLayoutProps> = ({ currentUser, onL
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = React.useState(false);
+  const [commandOpen, setCommandOpen] = React.useState(false);
+  const [navQuery, setNavQuery] = React.useState('');
   const currentTitle = TITLES[location.pathname]
     || (location.pathname.startsWith('/platform/tenants/') ? 'ملف العميل' : 'منصة مالك النظام');
 
   React.useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
+
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const permissionsOverride = PlatformStaffAuthService.getCurrentPermissionsOverride();
   const canSeeItem = (item: NavItem) => {
@@ -164,6 +191,55 @@ export const PlatformLayout: React.FC<PlatformLayoutProps> = ({ currentUser, onL
     .map((group) => ({ ...group, items: group.items.filter(canSeeItem) }))
     .filter((group) => group.items.length > 0);
 
+  const commandItems: CommandPaletteItem[] = React.useMemo(
+    () =>
+      visibleNavGroups.flatMap((group) =>
+        group.items.map((item) => ({
+          id: `nav-${item.to}`,
+          label: item.label,
+          group: group.label ?? 'عام',
+          to: item.to,
+          icon: item.icon,
+        })),
+      ),
+    [visibleNavGroups],
+  );
+
+  const [collapsedGroups, setCollapsedGroups] = React.useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem('platform_sidebar_collapsed_groups');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('platform_sidebar_collapsed_groups', JSON.stringify(collapsedGroups));
+    } catch {
+      // ignore storage errors
+    }
+  }, [collapsedGroups]);
+
+  React.useEffect(() => {
+    // Auto-expand the group containing the active route
+    const activeGroup = visibleNavGroups.find((g) =>
+      g.items.some((item) =>
+        item.end ? location.pathname === item.to : location.pathname.startsWith(item.to),
+      ),
+    );
+    if (activeGroup?.label) {
+      setCollapsedGroups((prev) =>
+        prev[activeGroup.label!] ? { ...prev, [activeGroup.label!]: false } : prev,
+      );
+    }
+  }, [location.pathname]);
+
+  const toggleGroup = (label: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [label]: !prev[label] }));
+  };
+
   const renderNavLink = (item: NavItem) => {
     const Icon = item.icon;
     return (
@@ -172,7 +248,7 @@ export const PlatformLayout: React.FC<PlatformLayoutProps> = ({ currentUser, onL
         to={item.to}
         end={item.end}
         className={({ isActive }) =>
-          `flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-semibold transition-colors ${
+          `flex items-center gap-3 rounded-lg px-3 py-2 text-[12.5px] font-semibold transition-colors ${
             isActive
               ? 'bg-success/15 text-success'
               : 'text-muted hover:bg-surface/5 hover:text-white'
@@ -180,25 +256,82 @@ export const PlatformLayout: React.FC<PlatformLayoutProps> = ({ currentUser, onL
         }
       >
         <Icon className="h-4 w-4 shrink-0" />
-        <span>{item.label}</span>
+        <span className="truncate">{item.label}</span>
       </NavLink>
     );
   };
 
+  const normalizedNavQuery = navQuery.trim().toLowerCase();
+  const filteredNavGroups = React.useMemo(() => {
+    if (!normalizedNavQuery) return visibleNavGroups;
+    return visibleNavGroups
+      .map((group) => ({
+        ...group,
+        items: group.items.filter(
+          (item) =>
+            item.label.toLowerCase().includes(normalizedNavQuery) ||
+            item.to.toLowerCase().includes(normalizedNavQuery) ||
+            (group.label && group.label.toLowerCase().includes(normalizedNavQuery)),
+        ),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [visibleNavGroups, normalizedNavQuery]);
+
   const nav = (
-    <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-4">
-      {visibleNavGroups.map((group, groupIndex) => (
-        <div key={group.label ?? `group-${groupIndex}`} className={groupIndex > 0 ? 'mt-3' : ''}>
-          {group.label && (
-            <p className="mb-1.5 px-3 text-[10px] font-black uppercase tracking-wider text-muted">
-              {group.label}
-            </p>
-          )}
-          <div className="flex flex-col gap-1">
-            {group.items.map(renderNavLink)}
-          </div>
-        </div>
-      ))}
+    <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-3">
+      <div className="relative mb-2">
+        <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+        <input
+          type="text"
+          value={navQuery}
+          onChange={(e) => setNavQuery(e.target.value)}
+          placeholder="تصفية القائمة..."
+          aria-label="تصفية قائمة التنقل"
+          className="w-full rounded-lg border border-white/10 bg-white/5 py-1.5 pr-8 pl-7 text-xs text-white placeholder:text-muted focus:border-success/60 focus:outline-none"
+        />
+        {navQuery && (
+          <button
+            type="button"
+            onClick={() => setNavQuery('')}
+            aria-label="مسح البحث"
+            className="absolute left-2 top-1/2 -translate-y-1/2 text-muted hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      {filteredNavGroups.length === 0 ? (
+        <p className="px-2 py-4 text-center text-xs text-muted">لا توجد صفحات مطابقة</p>
+      ) : (
+        filteredNavGroups.map((group, groupIndex) => {
+          const isCollapsed = normalizedNavQuery
+            ? false
+            : group.label
+              ? !!collapsedGroups[group.label]
+              : false;
+          return (
+            <div key={group.label ?? `group-${groupIndex}`} className={groupIndex > 0 ? 'mt-2 border-t border-white/5 pt-2' : ''}>
+              {group.label && (
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(group.label!)}
+                  className="mb-1 flex w-full items-center justify-between rounded-md px-2.5 py-1 text-[10.5px] font-black uppercase tracking-wider text-muted transition hover:text-white"
+                >
+                  <span>{group.label}</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
+                  />
+                </button>
+              )}
+              {!isCollapsed && (
+                <div className="flex flex-col gap-0.5">
+                  {group.items.map(renderNavLink)}
+                </div>
+              )}
+            </div>
+          );
+        })
+      )}
     </nav>
   );
 
@@ -301,6 +434,18 @@ export const PlatformLayout: React.FC<PlatformLayoutProps> = ({ currentUser, onL
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
+              onClick={() => setCommandOpen(true)}
+              title="بحث سريع وأوامر (Ctrl+K)"
+              className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface-sunken px-2.5 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-line-strong hover:text-ink"
+            >
+              <Search className="h-3.5 w-3.5 text-muted" />
+              <span className="hidden sm:inline">بحث سريع...</span>
+              <kbd className="hidden rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted md:inline">
+                Ctrl+K
+              </kbd>
+            </button>
+            <button
+              type="button"
               onClick={() => navigate('/dashboard')}
               title="الانتقال إلى التطبيق الرئيسي (موقع المستخدمين)"
               aria-label="الانتقال إلى موقع المستخدمين"
@@ -323,6 +468,11 @@ export const PlatformLayout: React.FC<PlatformLayoutProps> = ({ currentUser, onL
           </Suspense>
         </main>
       </div>
+      <PlatformCommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        items={commandItems}
+      />
     </div>
   );
 };

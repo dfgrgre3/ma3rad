@@ -12,7 +12,7 @@ import type {
   PlatformPaymentInput,
   PlatformPaymentMethod,
 } from './platformTypes';
-import { nowIso, toNumber, formatDate } from './platformUtils';
+import { nowIso, toNumber, formatDate, addMonths } from './platformUtils';
 
 export class PlatformInvoiceService {
   private db = DatabaseManager.getInstance();
@@ -354,15 +354,6 @@ export class PlatformInvoiceService {
       notes: row.notes ?? null,
     };
   }
-}
-
-function addMonths(date: Date, months: number): Date {
-  const result = new Date(date.getTime());
-  const targetMonth = result.getMonth() + months;
-  const day = result.getDate();
-  result.setMonth(targetMonth);
-  if (result.getDate() < day) result.setDate(0);
-  return result;
 }
 
 export const platformInvoiceService = new PlatformInvoiceService();

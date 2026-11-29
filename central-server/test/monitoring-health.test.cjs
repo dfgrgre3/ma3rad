@@ -166,6 +166,17 @@ test('GET /admin/monitoring/health requires auth and returns aggregate sections'
   assert.ok(data.backups && typeof data.backups.total === 'number');
   assert.ok(Array.isArray(data.metrics));
   assert.ok(data.metrics.some((m) => m.deviceId === deviceId && m.metricName === 'cpu_percent'));
+
+  // Per-tenant breakdown
+  assert.ok(Array.isArray(data.byTenant));
+  const tenantRow = data.byTenant.find((t) => t.tenantId === tenantId);
+  assert.ok(tenantRow, 'tenant row present in byTenant');
+  assert.equal(tenantRow.tenantName, 'Monitoring Co');
+  assert.equal(tenantRow.tenantStatus, 'ACTIVE');
+  assert.ok(tenantRow.devices.total >= 1);
+  assert.ok(tenantRow.devices.online >= 1);
+  assert.equal(typeof tenantRow.errors.open, 'number');
+  assert.equal(typeof tenantRow.failedJobs24h, 'number');
 });
 
 test('GET /admin/monitoring/metrics applies filters', async () => {

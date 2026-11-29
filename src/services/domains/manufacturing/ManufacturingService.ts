@@ -1,6 +1,7 @@
 import type {
   BillOfMaterials,
   BomOperation,
+  BomOperationInput,
   CreateBomDTO,
   CreateDowntimeDTO,
   CreateMaintenanceDTO,
@@ -135,6 +136,21 @@ export class ManufacturingService {
     return this.boms.archiveBom(id);
   }
 
+  /** Submit a DRAFT BOM for approval (read-only until reviewed). */
+  public submitBomForApproval(id: string): BillOfMaterials {
+    return this.boms.submitBomForApproval(id);
+  }
+
+  /** Approve a submitted BOM and activate it. */
+  public approveBom(id: string): BillOfMaterials {
+    return this.boms.approveBom(id);
+  }
+
+  /** Reject a submitted BOM back to DRAFT. */
+  public rejectBom(id: string, reason?: string): BillOfMaterials {
+    return this.boms.rejectBom(id, reason);
+  }
+
   /** Edit a DRAFT BOM header and/or replace its components. */
   public updateBom(id: string, input: UpdateBomDTO): BillOfMaterials {
     return this.boms.updateBom(id, input);
@@ -146,8 +162,18 @@ export class ManufacturingService {
   }
 
   /** Replace the routing template of a DRAFT BOM. */
-  public setBomOperations(bomId: string, operations: Array<{ workCenterId: string; minutesPerUnit: number }>): BomOperation[] {
+  public setBomOperations(bomId: string, operations: BomOperationInput[]): BomOperation[] {
     return this.boms.setBomOperations(bomId, operations);
+  }
+
+  /** Approve a BOM routing template (freezes the operation sequence). */
+  public approveBomRouting(bomId: string): BomOperation[] {
+    return this.boms.approveBomRouting(bomId);
+  }
+
+  /** Explode a BOM into leaf-level material requirements for `quantity` units. */
+  public getBomLeafRequirements(bomId: string, quantity = 1) {
+    return this.boms.getBomLeafRequirements(bomId, quantity);
   }
 
   // ── Production orders ─────────────────────────────────────────────────────

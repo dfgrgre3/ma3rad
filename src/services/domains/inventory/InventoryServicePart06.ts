@@ -4,6 +4,7 @@ import { AuthService } from '../auth/AuthService';
 import { PermissionService } from '../auth/PermissionService';
 import { InventoryCostingService } from './InventoryCostingService';
 import { InventoryLocationStockService } from './InventoryLocationStockService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 import { InventoryServicePart05 } from './InventoryServicePart05';
 
 export class InventoryServicePart06 extends InventoryServicePart05 {
@@ -78,6 +79,7 @@ public recordSpecialStock(input: {
         -input.quantityM2, -boxes, unitCost, totalCost, specialId,
         `تحويل إلى مخزون خاص/تالف (${input.category}): ${input.notes || ''}`.trim(), actor.id
       ]);
+      new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', txId, 'CREATE');
 
       if (fifoPlan) InventoryCostingService.consumeFifo(txDb, txId, fifoPlan);
 

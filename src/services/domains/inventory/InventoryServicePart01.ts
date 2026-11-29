@@ -39,18 +39,28 @@ protected getUnitLabel(productId: string): string {
     return product ? getProductUnitLabel(product) : 'م²';
   }
 
-public getAllWarehouses(): Warehouse[] {
+  /** Company scope: explicit companyId (group drill-down) is access-checked,
+   * otherwise falls back to the actor's current-branch company. */
+  private companyClause(column: string, companyId?: string): { clause: string; params: any[] } {
+    if (companyId) {
+      this.branchAccess.requireCompanyAccess(companyId);
+      return { clause: `${column} = ?`, params: [companyId] };
+    }
+    return this.branchAccess.companyScope(column);
+  }
+
+public getAllWarehouses(companyId?: string): Warehouse[] {
       AuthService.requireAuth();
-      const { sql, params } = this.buildWarehousesQuery();
+      const { sql, params } = this.buildWarehousesQuery(companyId);
       return this.db.query<Warehouse>(sql, params);
   }
 
-  private buildWarehousesQuery(): { sql: string; params: any[] } {
+  private buildWarehousesQuery(companyId?: string): { sql: string; params: any[] } {
       const scope = this.branchAccess.sqlScope(
         'w.branch_id',
         '(SELECT bw.branch_id FROM branch_warehouses bw WHERE bw.warehouse_id = w.id AND bw.is_primary = 1)'
       );
-      const company = this.branchAccess.companyScope('w.company_id');
+      const company = this.companyClause('w.company_id', companyId);
       return {
         sql: `SELECT w.* FROM warehouses w WHERE w.is_active = 1 AND ${scope.clause} AND ${company.clause}
          ORDER BY w.is_default DESC, w.name ASC`,
@@ -58,34 +68,34 @@ public getAllWarehouses(): Warehouse[] {
       };
   }
 
-  public async getAllWarehousesAsync(): Promise<Warehouse[]> {
+  public async getAllWarehousesAsync(companyId?: string): Promise<Warehouse[]> {
       AuthService.requireAuth();
-      const { sql, params } = this.buildWarehousesQuery();
+      const { sql, params } = this.buildWarehousesQuery(companyId);
       return this.db.queryAsync<Warehouse>(sql, params);
   }
 
-public getWarehouseStock(warehouseId?: string, search?: string): WarehouseStockView[] {
-    return this.queryWarehouseStock(warehouseId, search, 'active');
+public getWarehouseStock(warehouseId?: string, search?: string, companyId?: string): WarehouseStockView[] {
+    return this.queryWarehouseStock(warehouseId, search, 'active', companyId);
   }
 
-public getInactiveWarehouseStock(warehouseId?: string, search?: string): WarehouseStockView[] {
-    return this.queryWarehouseStock(warehouseId, search, 'inactive');
+public getInactiveWarehouseStock(warehouseId?: string, search?: string, companyId?: string): WarehouseStockView[] {
+    return this.queryWarehouseStock(warehouseId, search, 'inactive', companyId);
   }
 
-  public getWarehouseStockAsync(warehouseId?: string, search?: string): Promise<WarehouseStockView[]> {
-    return this.queryWarehouseStockAsync(warehouseId, search, 'active');
+  public getWarehouseStockAsync(warehouseId?: string, search?: string, companyId?: string): Promise<WarehouseStockView[]> {
+    return this.queryWarehouseStockAsync(warehouseId, search, 'active', companyId);
   }
 
-  public getInactiveWarehouseStockAsync(warehouseId?: string, search?: string): Promise<WarehouseStockView[]> {
-    return this.queryWarehouseStockAsync(warehouseId, search, 'inactive');
+  public getInactiveWarehouseStockAsync(warehouseId?: string, search?: string, companyId?: string): Promise<WarehouseStockView[]> {
+    return this.queryWarehouseStockAsync(warehouseId, search, 'inactive', companyId);
   }
 
-private buildWarehouseStockQuery(warehouseId: string | undefined, search: string | undefined, productStatus: 'active' | 'inactive'): { sql: string; params: any[] } {
+private buildWarehouseStockQuery(warehouseId: string | undefined, search: string | undefined, productStatus: 'active' | 'inactive', companyId?: string): { sql: string; params: any[] } {
     const scope = this.branchAccess.sqlScope(
       'w.branch_id',
       '(SELECT bw.branch_id FROM branch_warehouses bw WHERE bw.warehouse_id = w.id AND bw.is_primary = 1)'
     );
-    const company = this.branchAccess.companyScope('w.company_id');
+    const company = this.companyClause('w.company_id', companyId);
     let sql = `
       SELECT 
         ws.id, ws.warehouse_id as warehouseId, ws.product_id as productId,
@@ -151,17 +161,17 @@ private buildWarehouseStockQuery(warehouseId: string | undefined, search: string
     });
   }
 
-  private queryWarehouseStock(warehouseId: string | undefined, search: string | undefined, productStatus: 'active' | 'inactive'): WarehouseStockView[] {
+  private queryWarehouseStock(warehouseId: string | undefined, search: string | undefined, productStatus: 'active' | 'inactive', companyId?: string): WarehouseStockView[] {
     AuthService.requireAuth();
     if (warehouseId) this.branchAccess.requireWarehouseAccess(warehouseId);
-    const { sql, params } = this.buildWarehouseStockQuery(warehouseId, search, productStatus);
+    const { sql, params } = this.buildWarehouseStockQuery(warehouseId, search, productStatus, companyId);
     return this.mapWarehouseStockRows(this.db.query<any>(sql, params));
   }
 
-  private async queryWarehouseStockAsync(warehouseId: string | undefined, search: string | undefined, productStatus: 'active' | 'inactive'): Promise<WarehouseStockView[]> {
+  private async queryWarehouseStockAsync(warehouseId: string | undefined, search: string | undefined, productStatus: 'active' | 'inactive', companyId?: string): Promise<WarehouseStockView[]> {
     AuthService.requireAuth();
     if (warehouseId) this.branchAccess.requireWarehouseAccess(warehouseId);
-    const { sql, params } = this.buildWarehouseStockQuery(warehouseId, search, productStatus);
+    const { sql, params } = this.buildWarehouseStockQuery(warehouseId, search, productStatus, companyId);
     return this.mapWarehouseStockRows(await this.db.queryAsync<any>(sql, params));
   }
 

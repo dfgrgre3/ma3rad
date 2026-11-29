@@ -7,6 +7,8 @@ import { round2 } from '../finance/financials';
 import { unscaleMoneyRow } from '../../../utils/money';
 import { PurchaseService } from './PurchaseService';
 import { CustomerSupplyService } from '../customers/CustomerSupplyService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
+import { UnitConsistencyService } from '../products/UnitConsistencyService';
 import type { PaymentType, PurchaseInvoice } from '../../../types';
 
 export type PurchaseOrderStatus = 'DRAFT' | 'SENT' | 'CONFIRMED' | 'PARTIAL' | 'RECEIVED' | 'CANCELLED';
@@ -168,12 +170,17 @@ export class PurchaseOrderService {
     return this.db.executeFinancialTransaction((db) => {
       const orderNumber = db.nextNumber('PO');
       let subtotal = 0;
+      const unitGuard = new UnitConsistencyService();
       const prepared = lines.map((line) => {
         const product = db.query<any>(
-          `SELECT name, grade, meters_per_box AS metersPerBox FROM products WHERE id = ?`,
+          `SELECT name, grade, product_type AS productType, base_unit AS baseUnit, custom_unit AS customUnit,
+                  sell_unit AS sellUnit, meters_per_box AS metersPerBox, pieces_per_box AS piecesPerBox
+           FROM products WHERE id = ?`,
           [line.productId]
         )[0];
         if (!product) throw new Error('أحد الأصناف غير موجود.');
+        // منع اختلاف الوحدات: كمية أمر الشراء تُسجّل دائماً بوحدة الصنف المعتمدة.
+        unitGuard.assertCompatible('أمر الشراء', product, unitGuard.productUnit(product), product.name);
         const totalCost = round2(Number(line.quantityM2) * Number(line.unitCost));
         subtotal = round2(subtotal + totalCost);
         return {
@@ -219,6 +226,7 @@ export class PurchaseOrderService {
         VALUES (?, ?, ?, 'إنشاء أمر شراء', 'PURCHASES', ?, ?)
       `, [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, orderId, JSON.stringify({ orderNumber, total })]);
 
+      new BusinessRecordSyncService(db).capture(db, 'purchase_order', orderId, 'CREATE');
       return this.getOrderById(orderId)!;
     });
   }
@@ -238,6 +246,7 @@ export class PurchaseOrderService {
         INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
         VALUES (?, ?, ?, 'تحديث حالة أمر شراء', 'PURCHASES', ?, ?)
       `, [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify({ status })]);
+      new BusinessRecordSyncService(db).capture(db, 'purchase_order', id, 'UPDATE');
     });
   }
 
@@ -256,8 +265,11 @@ export class PurchaseOrderService {
     if (order.status === 'RECEIVED' || order.status === 'CANCELLED') throw new Error('لا يمكن استلام هذا الأمر.');
     const lines = order.items.map((item) => ({ item, quantity: round2(Number(requested[item.id]) || 0) })).filter((line) => line.quantity > 0);
     if (!lines.length) throw new Error('أدخل كمية مستلمة واحدة على الأقل.');
+    const unitGuard = new UnitConsistencyService();
     for (const { item, quantity } of lines) {
       if (quantity > round2(item.quantityM2 - item.receivedM2) + 0.001) throw new Error(`الكمية أكبر من المتبقي للصنف ${item.productName}.`);
+      // الاستلام يجب أن يتم بوحدة الصنف نفسها المُثبتة في أمر الشراء.
+      unitGuard.assertCompatible('استلام أمر الشراء', item, item.unit ?? item.baseUnit ?? item.customUnit, item.productName);
     }
     const remainingValue = order.items.reduce((sum, item) => sum + Math.max(0, item.quantityM2 - item.receivedM2) * item.unitCost, 0);
     const receiptValue = lines.reduce((sum, line) => sum + line.quantity * line.item.unitCost, 0);
@@ -298,6 +310,7 @@ export class PurchaseOrderService {
       db.run(`UPDATE purchase_orders SET status = ? WHERE id = ?`, [left <= 0.001 ? 'RECEIVED' : 'PARTIAL', id]);
       db.run(`INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values) VALUES (?, ?, ?, 'استلام أمر شراء', 'PURCHASES', ?, ?)`,
         [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify({ orderNumber: order.orderNumber, invoiceId: created.id, lines })]);
+      new BusinessRecordSyncService(db).capture(db, 'purchase_order', id, 'UPDATE');
       for (const { item, quantity } of lines) {
         new CustomerSupplyService().allocateReceivedQuantity(order.warehouseId, item.productId, quantity, db);
       }
@@ -326,6 +339,7 @@ export class PurchaseOrderService {
       db.run(`UPDATE purchase_orders SET expected_date=?,notes=? WHERE id=?`, [expectedDate || null, notes || null, id]);
       db.run(`INSERT INTO audit_logs (id,user_id,user_name,action,module,record_id,old_values,new_values) VALUES (?,?,?,?,?,?,?,?)`,
         [`aud_${uuidv4().slice(0,8)}`,actor.id,actor.fullName,'تحديث متابعة توريد','PURCHASES',id,JSON.stringify({expectedDate:order.expectedDate,notes:order.notes}),JSON.stringify({expectedDate,notes})]);
+      new BusinessRecordSyncService(db).capture(db, 'purchase_order', id, 'UPDATE');
     });
   }
   public cancelOrder(id: string): void {

@@ -47,6 +47,8 @@ export const ProductAttributesPage = moduleLazy('inventory', () => import('../pa
 
 export const BarcodesPrintPage = moduleLazy('inventory', () => import('../pages/products/barcodes-print/BarcodesPrintPage').then(m => ({ default: m.BarcodesPrintPage })));
 
+export const UnitsPage = moduleLazy('inventory', () => import('../pages/products/units/UnitsPage').then(m => ({ default: m.UnitsPage })));
+
 export const CategoriesView = moduleLazy('inventory', () => import('../components/products/CategoriesView').then(m => ({ default: m.CategoriesView })));
 
 export const BrandsView = moduleLazy('inventory', () => import('../components/products/BrandsView').then(m => ({ default: m.BrandsView })));
@@ -65,5 +67,7 @@ export const LocationStockPage = moduleLazy('inventory', () => import('../pages/
 export const StockLedgerPage = moduleLazy('inventory', () => import('../pages/inventory/stock-ledger/StockLedgerPage').then(m => ({ default: m.StockLedgerPage })));
 
 export const StockTransfersView = moduleLazy('inventory', () => import('../pages/inventory/stock-transfers/StockTransfersPage').then(m => ({ default: m.StockTransfersPage })));
+
+export const InventoryIntercompanyPage = moduleLazy('inventory', () => import('../pages/inventory/intercompany/IntercompanyPage').then(m => ({ default: m.IntercompanyPage })));
 
 export const InventoryCountPage = moduleLazy('inventory', () => import('../pages/inventory/inventory-count/InventoryCountPage').then(m => ({ default: m.InventoryCountPage })));

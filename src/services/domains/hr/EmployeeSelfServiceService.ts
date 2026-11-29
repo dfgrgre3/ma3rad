@@ -7,6 +7,7 @@ import { NotificationService } from '../notifications/NotificationService';
 import { LeaveService } from './LeaveService';
 import type { LeaveBalanceSummary } from './LeaveService';
 import type { User } from '../../../types';
+import { nowIso } from '../../../utils/shared/date';
 
 /** أنواع الطلبات العامة المتاحة داخل البوابة. */
 export const SELF_SERVICE_REQUEST_TYPES = ['SALARY_CERTIFICATE', 'EMPLOYMENT_CERTIFICATE', 'DOCUMENT_COPY', 'LETTER', 'OTHER'] as const;
@@ -71,10 +72,6 @@ export interface MyLoan { id: string; principal: number; installmentAmount: numb
 export interface MyBenefits { allowances: MyAllowance[]; benefits: MyBenefit[]; loans: MyLoan[]; }
 
 export interface MySelfServiceRequest { id: string; requestType: string; subject: string; details: string | null; status: string; resolution: string | null; createdAt: string; }
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
 
 function isValidDate(value: string | null | undefined): boolean {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;

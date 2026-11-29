@@ -3,6 +3,9 @@ import { localDateString } from '../../../../utils/shared/date';
 import { postLedgerEntry } from '../../../../database/repositories/ledger';
 import { InventoryLocationStockService } from '../../inventory/InventoryLocationStockService';
 import { InventoryCostingService } from '../../inventory/InventoryCostingService';
+import { SiteService } from '../../organization/SiteService';
+import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
+import { UnitConsistencyService } from '../../products/UnitConsistencyService';
 import type { ManufacturingContext } from './context';
 import type { BomsModule } from './boms';
 import { assertDate, PRIORITIES } from './shared';
@@ -201,8 +204,15 @@ export class ProductionOrdersModule {
       throw new Error('تاريخ الاستحقاق يجب أن يكون بعد تاريخ البدء.');
     }
 
-    const product = this.ctx.db.query<{ id: string }>(`SELECT id FROM products WHERE id = ?`, [input.productId])[0];
+    const product = this.ctx.db.query<any>(
+      `SELECT id, name, product_type AS productType, base_unit AS baseUnit, custom_unit AS customUnit,
+              sell_unit AS sellUnit, meters_per_box AS metersPerBox, pieces_per_box AS piecesPerBox
+       FROM products WHERE id = ?`, [input.productId]
+    )[0];
     if (!product) throw new Error('المنتج المحدد غير موجود.');
+    // منع اختلاف الوحدات: كمية الإنتاج بوحدة المنتج المعتمدة في Master Units.
+    const unitGuard = new UnitConsistencyService();
+    unitGuard.assertCompatible('أمر الإنتاج', product, unitGuard.productUnit(product), product.name);
     const bom = this.boms.getBom(input.bomId);
     if (bom.productId !== input.productId) throw new Error('BOM لا يتبع المنتج المحدد.');
     if (bom.status !== 'ACTIVE') throw new Error('يجب تفعيل BOM قبل إنشاء أمر الإنتاج.');
@@ -260,14 +270,40 @@ export class ProductionOrdersModule {
     const notes = input.notes === undefined ? null : (input.notes?.trim() || null);
     const approvalStatus = input.requiresApproval ? 'PENDING' : 'NONE';
 
+    // نطاق الشركة/الموقع/المشروع — يُشتق من الفرع ما لم يُحدَّد موقع صريح.
+    const siteService = new SiteService();
+    const siteContext = siteService.getBranchSiteContext(branchId);
+    const companyId = siteContext.companyId;
+    let siteId = siteContext.siteId;
+    if (input.siteId?.trim()) {
+      const requestedSite = siteService.resolveSiteScope(input.siteId.trim());
+      if (!requestedSite || !requestedSite.isActive) throw new Error('الموقع المحدد غير موجود أو غير نشط.');
+      if (companyId && requestedSite.companyId !== companyId) throw new Error('الموقع المحدد يتبع شركة أخرى.');
+      if (requestedSite.branchId && requestedSite.branchId !== branchId) {
+        throw new Error('الموقع المحدد لا يتبع فرع أمر الإنتاج.');
+      }
+      siteId = input.siteId.trim();
+    }
+    let projectId: string | null = null;
+    if (input.projectId?.trim()) {
+      const project = this.ctx.db.query<{ id: string; companyId: string | null }>(
+        'SELECT id, company_id AS companyId FROM projects WHERE id = ?', [input.projectId.trim()]
+      )[0];
+      if (!project) throw new Error('المشروع المحدد غير موجود.');
+      if (companyId && project.companyId && project.companyId !== companyId) {
+        throw new Error('المشروع يتبع شركة أخرى — أنشئ أمر الإنتاج من فرع الشركة المالكة.');
+      }
+      projectId = project.id;
+    }
+
     const id = `po_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const orderNumber = this.ctx.db.nextNumber ? this.ctx.db.nextNumber('PO') : `PO-${Date.now()}`;
     const now = new Date().toISOString();
     this.ctx.db.executeFinancialTransaction((db) => {
       db.run(
-        `INSERT INTO production_orders (id, order_number, product_id, bom_id, quantity, status, priority, start_date, due_date, branch_id, warehouse_id, sales_order_id, order_item_id, customer_id, notes, approval_status, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'PLANNED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, orderNumber, input.productId, input.bomId, input.quantity, priority, input.startDate || null, input.dueDate || null, branchId, warehouseId, salesOrderId, orderItemId, customerId, notes, approvalStatus, actor.id, now, now]
+        `INSERT INTO production_orders (id, order_number, product_id, bom_id, quantity, status, priority, start_date, due_date, branch_id, warehouse_id, company_id, site_id, project_id, sales_order_id, order_item_id, customer_id, notes, approval_status, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'PLANNED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, orderNumber, input.productId, input.bomId, input.quantity, priority, input.startDate || null, input.dueDate || null, branchId, warehouseId, companyId, siteId, projectId, salesOrderId, orderItemId, customerId, notes, approvalStatus, actor.id, now, now]
       );
       // Multi-level BOM explosion: components with their own ACTIVE BOM are
       // recursively broken down into leaf materials, aggregated per product
@@ -544,6 +580,7 @@ export class ProductionOrdersModule {
        VALUES (?, ?, 'ADJUSTMENT_SUB', ?, ?, ?, 0, ROUND(?*100), ROUND(?*100), 'PRODUCTION_ORDER', ?, ?, ?, ?)`,
       [txId, txNumber, material.productId, warehouseId, qty, unitCost, totalCost, order.id, reason, actorId, now]
     );
+    new BusinessRecordSyncService(db).capture(db, 'inventory_transaction', txId, 'CREATE');
     if (fifoPlan) InventoryCostingService.consumeFifo(db, txId, fifoPlan);
     // Lot genealogy: record which cost layers (→ GRN / supplier / raw batch)
     // fed this issue so finished batches can be traced back to suppliers.
@@ -603,6 +640,54 @@ export class ProductionOrdersModule {
         [reservedUsed, now, material.id]
       );
     }
+  }
+
+  /**
+   * Capitalize accumulated direct labor and industrial overhead into finished
+   * goods when an order completes: Dr 1104 (inventory) / Cr 5202 (wages) +
+   * Cr 5206 (overhead). Idempotent per order via reference_type/reference_id;
+   * skipped when no rated minutes exist. Runs inside the caller's financial
+   * transaction so completion and posting stay atomic.
+   */
+  private postCompletionCostToLedger(db: any, actorId: string, order: ProductionOrder): void {
+    const laborRows: Array<{ actualMinutes: number; costPerHour: number; overheadPerHour: number }> = db.query(
+      `SELECT op.actual_minutes AS actualMinutes,
+              wc.cost_per_hour AS costPerHour,
+              wc.overhead_per_hour AS overheadPerHour
+       FROM production_order_operations op
+       JOIN work_centers wc ON wc.id = op.work_center_id
+       WHERE op.order_id = ?`,
+      [order.id]
+    );
+    const round2 = (value: number) => Math.round(value * 100) / 100;
+    const credits: Array<{ accountCode: string; amount: number }> = [];
+    const labor = round2(laborRows.reduce(
+      (sum, row) => sum + (Number(row.actualMinutes) || 0)
+        * (Number(row.costPerHour) || 0) / 100 / 60,
+      0
+    ));
+    const overhead = round2(laborRows.reduce(
+      (sum, row) => sum + (Number(row.actualMinutes) || 0)
+        * (Number(row.overheadPerHour) || 0) / 100 / 60,
+      0
+    ));
+    if (labor > 0.004) credits.push({ accountCode: '5202', amount: labor });
+    if (overhead > 0.004) credits.push({ accountCode: '5206', amount: overhead });
+    if (!credits.length) return;
+    const total = round2(credits.reduce((sum, line) => sum + line.amount, 0));
+    postLedgerEntry(db.getDatabase(), {
+      date: localDateString(),
+      description: `تكلفة عمالة وفوقية لأمر إنتاج ${order.orderNumber}`,
+      referenceType: 'PRODUCTION_COMPLETION_COST',
+      referenceId: order.id,
+      createdBy: actorId,
+      branchId: order.branchId || null,
+      companyId: order.companyId ?? undefined,
+      lines: [
+        { accountCode: '1104', debit: total, credit: 0, costCenterId: order.costCenterId ?? undefined },
+        ...credits.map((line) => ({ accountCode: line.accountCode, debit: 0, credit: line.amount })),
+      ],
+    });
   }
 
   /** Link a released production order to an operations shift without starting it. */
@@ -941,6 +1026,7 @@ export class ProductionOrdersModule {
          receiptUnitCost, effectiveBatch * receiptUnitCost,
          fullyProduced ? 'استلام منتج مصنّع' : 'استلام إنتاج جزئي', id, actor.id, now]
       );
+      new BusinessRecordSyncService(db).capture(db, 'inventory_transaction', finishedTxId, 'CREATE');
       // Automatic cost transfer: WIP (1205) converts to finished-goods
       // inventory (1104) at the cumulative actual issue cost per unit.
       const receiptValue = Math.round(effectiveBatch * receiptUnitCost * 100) / 100;
@@ -1026,6 +1112,7 @@ export class ProductionOrdersModule {
           `UPDATE production_orders SET status = 'COMPLETED', completed_at = ?, updated_at = ? WHERE id = ?`,
           [now, now, id]
         );
+        this.postCompletionCostToLedger(db, actor.id, order);
         db.run(
           `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
            VALUES (?, ?, ?, 'إكمال أمر إنتاج', 'MANUFACTURING', ?, ?)`,
@@ -1080,6 +1167,7 @@ export class ProductionOrdersModule {
         [holdTxId, db.nextNumber('INV'), order.productId, warehouseId, quantity,
          unitCost, quantity * unitCost, order.id, actorId, now]
       );
+      new BusinessRecordSyncService(db).capture(db, 'inventory_transaction', holdTxId, 'CREATE');
       // Consume the cost layers of THIS production batch only — a generic
       // planFifo would eat the oldest layers of unrelated stock while the
       // physical units held belong to this receipt.
@@ -1202,12 +1290,13 @@ export class ProductionOrdersModule {
       db.run(
         `INSERT INTO production_orders
           (id, order_number, product_id, bom_id, quantity, status, priority, start_date, due_date,
-           branch_id, warehouse_id, sales_order_id, order_item_id, customer_id, notes,
+           branch_id, warehouse_id, company_id, site_id, project_id, sales_order_id, order_item_id, customer_id, notes,
            approval_status, rework_of_order_id, source_quality_check_id, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'PLANNED', ?, NULL, NULL, ?, ?, NULL, NULL, ?, ?, 'NONE', ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, 'PLANNED', ?, NULL, NULL, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 'NONE', ?, ?, ?, ?, ?)`,
         [
           id, orderNumber, source.productId, source.bomId, quantity, source.priority,
-          source.branchId, source.warehouseId, source.customerId, notes,
+          source.branchId, source.warehouseId, source.companyId ?? null, source.siteId ?? null, source.projectId ?? null,
+          source.customerId, notes,
           source.id, options?.qualityCheckId || null, actor.id, now, now,
         ]
       );
@@ -1428,6 +1517,7 @@ export class ProductionOrdersModule {
         `UPDATE orders SET status = ?, updated_at = ? WHERE id = ?`,
         [next, new Date().toISOString(), salesOrderId]
       );
+      new BusinessRecordSyncService(this.ctx.db).capture(this.ctx.db, 'sales_order', salesOrderId, 'UPDATE');
       this.ctx.audit('تحديث حالة أمر البيع من الإنتاج', salesOrderId, { status: next, coveragePercent: progress.coveragePercent });
     }
   }
@@ -1515,6 +1605,8 @@ export class ProductionOrdersModule {
       dueDate: input.dueDate,
       branchId: input.branchId || item.branchId || undefined,
       warehouseId: input.warehouseId,
+      siteId: input.siteId,
+      projectId: input.projectId,
       operations: input.operations,
       salesOrderId: item.salesOrderId,
       orderItemId: item.orderItemId,

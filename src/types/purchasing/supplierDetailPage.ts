@@ -13,3 +13,4 @@ export type { SupplierStatementTransaction } from './supplierDetailPage_part02';
 export type { SupplierStatement } from './supplierDetailPage_part02';
 export type { EditSupplierFormData } from './supplierDetailPage_part02';
 export type { RecordPaymentFormData } from './supplierDetailPage_part02';
+export type { SupplierDocumentRow, SupplierDocumentType, SupplierItemRow, SupplierRatingEntry } from './supplierDetailPage_part02';

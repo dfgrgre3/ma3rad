@@ -9,11 +9,17 @@ import type { EventDispatcher } from './PullChangesService.ts';
 type BusinessRecordType =
   | 'sales_invoice'
   | 'sales_return'
+  | 'sales_order'
+  | 'sales_quotation'
+  | 'held_order'
   | 'purchase_invoice'
+  | 'purchase_order'
   | 'purchase_return'
   | 'customer_payment'
   | 'supplier_payment'
   | 'stock_transfer'
+  | 'inventory_transaction'
+  | 'stock_adjustment'
   | 'expense';
 
 type RecordSpec = {
@@ -128,6 +134,89 @@ const RECORD_SPECS: Record<BusinessRecordType, RecordSpec> = {
       'shipped_m2', 'lost_m2', 'damaged_m2', 'unit_cost', 'total_cost', 'item_notes',
     ],
   },
+  sales_order: {
+    table: 'orders',
+    headerColumns: [
+      'id', 'order_number', 'date', 'customer_id', 'warehouse_id', 'branch_id',
+      'company_id', 'quotation_id', 'sales_rep_id', 'project_id',
+      'expected_delivery_date', 'subtotal', 'discount_amount', 'tax_amount',
+      'shipping_cost', 'total_amount', 'paid_amount', 'remaining_amount',
+      'status', 'delivery_status', 'delivered_at', 'delivery_notes',
+      'invoice_id', 'billing_status', 'financial_status', 'notes',
+      'created_by', 'created_at', 'updated_at',
+    ],
+    lineTable: 'order_items',
+    lineForeignKey: 'order_id',
+    lineColumns: [
+      'id', 'order_id', 'product_id', 'product_name', 'grade', 'quantity_m2',
+      'boxes_count', 'delivered_m2', 'invoiced_m2', 'unit_price',
+      'discount_amount', 'total_price',
+    ],
+  },
+  sales_quotation: {
+    table: 'quotations',
+    headerColumns: [
+      'id', 'quotation_number', 'date', 'valid_until', 'customer_id',
+      'branch_id', 'company_id', 'warehouse_id', 'customer_name', 'customer_phone',
+      'subtotal', 'discount_amount', 'tax_amount', 'total_amount', 'status',
+      'sales_rep_id', 'project_id', 'converted_order_id', 'converted_invoice_id',
+      'follow_up_date', 'follow_up_notes', 'contact_count', 'notes',
+      'created_by', 'created_at', 'updated_at',
+    ],
+    lineTable: 'quotation_items',
+    lineForeignKey: 'quotation_id',
+    lineColumns: [
+      'id', 'quotation_id', 'product_id', 'product_name', 'grade', 'size', 'sku',
+      'quantity_m2', 'boxes_count', 'unit_price', 'discount_amount', 'total_price',
+    ],
+  },
+  held_order: {
+    table: 'held_orders',
+    headerColumns: ['id', 'data', 'created_by', 'created_at', 'updated_at'],
+    lineTable: 'held_orders',
+    lineForeignKey: 'id',
+    lineColumns: [],
+  },
+  purchase_order: {
+    table: 'purchase_orders',
+    headerColumns: [
+      'id', 'order_number', 'date', 'supplier_id', 'warehouse_id', 'request_id',
+      'expected_date', 'subtotal', 'discount_amount', 'tax_amount', 'shipping_cost',
+      'total_amount', 'status', 'notes', 'created_by', 'created_at',
+    ],
+    lineTable: 'purchase_order_items',
+    lineForeignKey: 'purchase_order_id',
+    lineColumns: [
+      'id', 'purchase_order_id', 'product_id', 'product_name', 'quantity_m2',
+      'boxes_count', 'received_m2', 'unit_cost', 'total_cost',
+    ],
+  },
+  inventory_transaction: {
+    table: 'inventory_transactions',
+    headerColumns: [
+      'id', 'transaction_number', 'type', 'product_id', 'warehouse_id',
+      'quantity_m2', 'boxes_count', 'unit_cost', 'total_cost',
+      'reference_type', 'reference_id', 'notes', 'performed_by', 'created_at',
+    ],
+    lineTable: 'inventory_transactions',
+    lineForeignKey: 'id',
+    lineColumns: [],
+  },
+  stock_adjustment: {
+    table: 'stock_adjustments',
+    headerColumns: [
+      'id', 'adjustment_number', 'warehouse_id', 'date', 'adjustment_type',
+      'reason', 'status', 'approval_status', 'total_quantity_m2', 'total_value',
+      'approved_by', 'approved_at', 'posted_by', 'posted_at', 'notes',
+      'created_by', 'created_at',
+    ],
+    lineTable: 'stock_adjustment_items',
+    lineForeignKey: 'adjustment_id',
+    lineColumns: [
+      'id', 'adjustment_id', 'product_id', 'product_name', 'quantity_m2',
+      'boxes_count', 'unit_cost', 'total_value', 'notes',
+    ],
+  },
   expense: {
     table: 'expenses',
     headerColumns: [
@@ -140,9 +229,11 @@ const RECORD_SPECS: Record<BusinessRecordType, RecordSpec> = {
   },
 };
 
-function isRecordType(value: string): value is BusinessRecordType {
+export function isBusinessRecordType(value: string): value is BusinessRecordType {
   return Object.prototype.hasOwnProperty.call(RECORD_SPECS, value);
 }
+
+const isRecordType = isBusinessRecordType;
 
 function isPrimitive(value: unknown): boolean {
   return value === null || typeof value === 'string' || typeof value === 'boolean' ||

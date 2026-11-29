@@ -45,6 +45,124 @@ export interface Employee {
   commissionPercentage?: number;
   monthlyTarget?: number;
   additionalBranchIds?: string[];
+  // Extended Employee Management fields
+  nameEn?: string | null;
+  photoUrl?: string | null;
+  maritalStatus?: 'SINGLE' | 'MARRIED' | 'DIVORCED' | 'WIDOWED' | null;
+  nationality?: string | null;
+  governorate?: string | null;
+  emergencyContactRelation?: string | null;
+  companyName?: string | null;
+  sectionName?: string | null;
+  subUnit?: string | null;
+  jobGradeName?: string | null;
+  costCenterName?: string | null;
+  productionLine?: string | null;
+  actualStartDate?: string | null;
+  contractType?: 'PERMANENT' | 'FIXED_TERM' | 'SEASONAL' | 'TRAINING' | null;
+  workSite?: string | null;
+  workScheduleType?: string | null;
+  shiftName?: string | null;
+  qualifications?: EmployeeQualification[];
+  experiences?: EmployeeExperience[];
+  skills?: string[];
+  certifications?: EmployeeCertification[];
+  languages?: string[];
+  yearsOfExperience?: number;
+  currency?: string;
+  fixedAllowances?: number;
+  variableAllowances?: number;
+  insurableSalary?: number;
+  salaryEffectiveDate?: string | null;
+  payrollGroup?: string | null;
+  taxCode?: string | null;
+  salaryHistory?: SalaryChangeRecord[];
+  cardNumber?: string | null;
+  biometricId?: string | null;
+  biometricDevice?: string | null;
+  biometricSystem?: string | null;
+  workHours?: string | null;
+  weeklyWorkDays?: string | null;
+  gracePeriodMinutes?: number;
+  latePolicy?: string | null;
+  earlyLeavePolicy?: string | null;
+  breakTime?: string | null;
+  allowOvertime?: boolean;
+  rotatingShifts?: boolean;
+  documents?: EmployeeDocumentItem[];
+  timelineEvents?: EmployeeTimelineEvent[];
+}
+
+export interface EmployeeQualification {
+  id: string;
+  degree: string;
+  major: string;
+  institution: string;
+  graduationYear: string;
+  grade: string;
+}
+
+export interface EmployeeExperience {
+  id: string;
+  company: string;
+  role: string;
+  years: number;
+  notes?: string;
+}
+
+export interface EmployeeCertification {
+  id: string;
+  name: string;
+  issuer: string;
+  issueDate: string;
+  expiryDate?: string;
+}
+
+export interface SalaryChangeRecord {
+  id: string;
+  previousSalary: number;
+  newSalary: number;
+  effectiveDate: string;
+  changedBy: string;
+  approvedBy: string;
+  reason?: string;
+}
+
+export interface EmployeeDocumentItem {
+  id: string;
+  docType: string;
+  docNumber: string;
+  issueDate: string;
+  expiryDate: string;
+  issuer: string;
+  fileName: string;
+  reviewStatus: 'PENDING' | 'APPROVED' | 'REJECTED';
+  uploadedBy: string;
+  reviewedBy?: string;
+  rejectionReason?: string;
+}
+
+export interface EmployeeTimelineEvent {
+  id: string;
+  type: 'HIRED' | 'SALARY_CHANGE' | 'ROLE_CHANGE' | 'TRANSFER' | 'LEAVE' | 'BONUS' | 'PENALTY' | 'TRAINING' | 'SHIFT_CHANGE' | 'EVALUATION' | 'MANAGER_CHANGE' | 'NOTE';
+  title: string;
+  description: string;
+  date: string;
+  actor: string;
+  documentRef?: string;
+}
+
+export interface EmployeeFilterState {
+  searchQuery: string;
+  location: string;
+  department: string;
+  section: string;
+  jobTitle: string;
+  status: string;
+  hireDateFrom: string;
+  hireDateTo: string;
+  contractType: string;
+  shift: string;
 }
 
 export interface FinancialTransaction {
@@ -118,7 +236,7 @@ export interface TransactionFormState {
   notes: string;
 }
 
-export type EmployeeTab = 'directory' | 'finance' | 'attendance' | 'analytics';
+export type EmployeeTab = 'directory' | 'finance' | 'analytics';
 
 export const STATUS_LABELS: Record<Employee['status'], { label: string; color: string }> = {
   PROBATION: { label: 'تحت الاختبار', color: 'bg-primary/10 text-primary border-primary/25' },

@@ -23,6 +23,9 @@ type FacilityAsset = {
   warrantyExpiresAt: string | null; notes: string | null;
   purchaseDate: string | null; supplier: string | null; purchasePrice: number; installationDate: string | null;
   usefulLifeMonths: number; depreciationRate: number; replacementDate: string | null; qrCode: string | null;
+  isMachine: boolean; manufacturer: string | null; model: string | null;
+  productionLineId: string | null; productionLineName: string | null;
+  capacityNote: string | null; allowedHours: number | null; energyConsumption: number | null;
   archivedAt: string | null; version: number;
 };
 type WorkOrder = {
@@ -221,13 +224,31 @@ export class FacilityManagementService {
         fa.purchase_date AS purchaseDate, fa.supplier, fa.purchase_price / 100.0 AS purchasePrice,
         fa.installation_date AS installationDate, fa.useful_life_months AS usefulLifeMonths,
         fa.depreciation_rate AS depreciationRate, fa.replacement_date AS replacementDate,
-        fa.qr_code AS qrCode, fa.archived_at AS archivedAt, fa.version
+        fa.qr_code AS qrCode,
+        COALESCE(fa.is_machine, 0) AS isMachine, fa.manufacturer, fa.model,
+        fa.production_line_id AS productionLineId, pl.name AS productionLineName,
+        fa.capacity_note AS capacityNote, fa.allowed_hours AS allowedHours,
+        fa.energy_consumption AS energyConsumption,
+        fa.archived_at AS archivedAt, fa.version
       FROM facility_assets fa
       JOIN facility_locations fl ON fl.id = fa.location_id
+      LEFT JOIN production_lines pl ON pl.id = fa.production_line_id
       LEFT JOIN users u ON u.id = fa.responsible_user_id
       LEFT JOIN employees e ON e.id = fa.responsible_employee_id
       WHERE ${scope.clause} ORDER BY fa.status, fa.name
     `, scope.params);
+  }
+
+  getProductionLines(): Array<{ id: string; code: string | null; name: string; branchId: string | null }> {
+    this.actor();
+    try {
+      return this.db.query(`
+        SELECT id, code, name, branch_id AS branchId FROM production_lines
+        WHERE is_active = 1 OR is_active IS NULL ORDER BY code, name
+      `);
+    } catch {
+      return [];
+    }
   }
 
   getWorkOrders(): WorkOrder[] {
@@ -355,7 +376,9 @@ export class FacilityManagementService {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [uuidv4(), input.parentId || null, input.branchId, input.locationType, input.name.trim(), input.code || null, input.address || null, input.managerUserId || null, actor.id]);
   }
 
-  createAsset(input: { locationId: string; fixedAssetId?: string; code: string; name: string; category: string; serialNumber?: string; responsibleUserId?: string; responsibleEmployeeId?: string; warrantyExpiresAt?: string; notes?: string }) {
+  createAsset(input: { locationId: string; fixedAssetId?: string; code: string; name: string; category: string; serialNumber?: string; responsibleUserId?: string; responsibleEmployeeId?: string; warrantyExpiresAt?: string; notes?: string;
+    isMachine?: boolean; manufacturer?: string; model?: string; productionLineId?: string; capacityNote?: string; allowedHours?: number; energyConsumption?: number;
+    purchaseDate?: string; supplier?: string; purchasePrice?: number }) {
     const actor = this.requireManage();
     const scope = this.branchAccess.sqlScope('fl.branch_id', undefined, actor, true);
     const location = this.db.query<{ id: string; branchId: string }>(`SELECT fl.id, fl.branch_id AS branchId FROM facility_locations fl WHERE fl.id = ? AND fl.is_active = 1 AND ${scope.clause}`, [input.locationId, ...scope.params])[0];
@@ -369,8 +392,15 @@ export class FacilityManagementService {
       if (!employee.length) throw new Error('الموظف غير موجود.');
       if (employee[0].branchId !== location.branchId) throw new Error('الموظف لا يتبع فرع الأصل.');
     }
-    this.db.run(`INSERT INTO facility_assets (id, code, name, category, location_id, branch_id, fixed_asset_id, serial_number, responsible_user_id, responsible_employee_id, warranty_expires_at, notes, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [uuidv4(), input.code.trim(), input.name.trim(), input.category || 'EQUIPMENT', location.id, location.branchId, input.fixedAssetId || null, input.serialNumber || null, input.responsibleUserId || null, input.responsibleEmployeeId || null, input.warrantyExpiresAt || null, input.notes || null, actor.id]);
+    if (input.productionLineId) {
+      const line = this.db.query<{ id: string }>('SELECT id FROM production_lines WHERE id = ?', [input.productionLineId]);
+      if (!line.length) throw new Error('خط الإنتاج المحدد غير موجود.');
+    }
+    this.db.run(`INSERT INTO facility_assets (id, code, name, category, location_id, branch_id, fixed_asset_id, serial_number, responsible_user_id, responsible_employee_id, warranty_expires_at, notes, is_machine, manufacturer, model, production_line_id, capacity_note, allowed_hours, energy_consumption, purchase_date, supplier, purchase_price, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ?)`, [uuidv4(), input.code.trim(), input.name.trim(), input.category || 'EQUIPMENT', location.id, location.branchId, input.fixedAssetId || null, input.serialNumber || null, input.responsibleUserId || null, input.responsibleEmployeeId || null, input.warrantyExpiresAt || null, input.notes || null,
+      input.isMachine ? 1 : 0, input.manufacturer || null, input.model || null, input.productionLineId || null,
+      input.capacityNote || null, input.allowedHours ?? null, input.energyConsumption ?? null,
+      input.purchaseDate || null, input.supplier || null, Math.max(0, Number(input.purchasePrice || 0)), actor.id]);
   }
 
   createWorkOrder(input: { locationId: string; assetId?: string; requestType: WorkOrderType; title: string; description?: string; priority: string; assignedTo?: string; assignedEmployeeId?: string; vendorName?: string; scheduledDate?: string; nextMaintenanceDate?: string; repeatIntervalDays?: number; laborCost?: number; partsCost?: number; serviceCost?: number; expenseId?: string; inventoryTransactionId?: string; requestedEmployeeId?: string }) {
@@ -612,7 +642,9 @@ export class FacilityManagementService {
   updateAsset(input: { id: string; name?: string; code?: string; category?: string; serialNumber?: string;
     responsibleUserId?: string | null; responsibleEmployeeId?: string | null; warrantyExpiresAt?: string; notes?: string; purchaseDate?: string;
     supplier?: string; purchasePrice?: number; installationDate?: string; usefulLifeMonths?: number;
-    depreciationRate?: number; replacementDate?: string; qrCode?: string }) {
+    depreciationRate?: number; replacementDate?: string; qrCode?: string;
+    isMachine?: boolean; manufacturer?: string; model?: string; productionLineId?: string | null;
+    capacityNote?: string; allowedHours?: number | null; energyConsumption?: number | null }) {
     const actor = this.requireManage();
     const scope = this.branchAccess.sqlScope('fa.branch_id', undefined, actor, true);
     const existing = this.db.query<{ id: string; branchId: string; version: number }>(`
@@ -647,6 +679,13 @@ export class FacilityManagementService {
     setField('depreciation_rate', input.depreciationRate !== undefined ? input.depreciationRate : undefined);
     setField('replacement_date', input.replacementDate || null);
     setField('qr_code', input.qrCode || null);
+    if (input.isMachine !== undefined) { updates.push('is_machine = ?'); params.push(input.isMachine ? 1 : 0); }
+    setField('manufacturer', input.manufacturer || null);
+    setField('model', input.model || null);
+    setField('production_line_id', input.productionLineId || null);
+    setField('capacity_note', input.capacityNote || null);
+    if (input.allowedHours !== undefined) { updates.push('allowed_hours = ?'); params.push(input.allowedHours); }
+    if (input.energyConsumption !== undefined) { updates.push('energy_consumption = ?'); params.push(input.energyConsumption); }
     if (!updates.length) throw new Error('لا توجد بيانات للتعديل.');
     updates.push('version = version + 1', 'updated_at = CURRENT_TIMESTAMP');
     params.push(asset.id);

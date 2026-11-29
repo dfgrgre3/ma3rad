@@ -309,6 +309,35 @@ async function enqueueProvisioningJob(db, { tenantId, tenantUserId, event, paylo
   return id;
 }
 
+/**
+ * Enqueue one job per registered device of the tenant. Jobs are claimed
+ * atomically, so a single row would only ever be applied to one device; an
+ * account must be usable on every device the tenant runs.
+ */
+async function enqueueProvisioningJobsForTenantDevices(db, { tenantId, tenantUserId, event, payload }) {
+  const devices = await db.all(
+    `SELECT id FROM platform_devices WHERE tenant_id = ? AND status IN ('ACTIVE', 'OFFLINE')`,
+    [tenantId]
+  );
+  if (devices.length === 0) {
+    // No device yet: keep one pending row so the first device to enroll can
+    // pick the account up.
+    return [await enqueueProvisioningJob(db, { tenantId, tenantUserId, event, payload })];
+  }
+  const ids = [];
+  for (const device of devices) {
+    ids.push(await enqueueProvisioningJob(db, {
+      tenantId,
+      tenantUserId,
+      event,
+      // Jobs are claimed exclusively; targeting each row at one device makes
+      // the same account reach every device of the tenant.
+      payload: { ...payload, targetDeviceId: device.id },
+    }));
+  }
+  return ids;
+}
+
 async function cancelPendingProvisioningJobs(db, tenantUserId) {
   const now = nowIso();
   await db.run(
@@ -732,6 +761,21 @@ router.post(
         ]
       );
       const account = await db.get('SELECT * FROM platform_tenant_accounts WHERE id = ?', [accountId]);
+      // Also queue the account as a local ERP login so an already-activated
+      // device can sign in with exactly these credentials (the activation gate
+      // only provisions devices that are not yet active).
+      await enqueueProvisioningJobsForTenantDevices(db, {
+        tenantId: id,
+        tenantUserId: accountId,
+        event: 'PROVISION',
+        payload: {
+          username,
+          fullName: req.body?.fullName ?? tenant.contact_name ?? null,
+          phone: tenant.phone ?? null,
+          role: 'admin',
+          temporaryPassword: String(temporaryPassword),
+        },
+      });
       await recordAuditEvent({
         actorId: req.platformUser?.id,
         actorName: req.platformUser?.full_name,
@@ -768,6 +812,16 @@ router.post(
         'UPDATE platform_tenant_accounts SET password_hash = ?, updated_at = ? WHERE id = ?',
         [await bcrypt.hash(temporaryPassword, 10), nowIso(), account.id]
       );
+      await enqueueProvisioningJobsForTenantDevices(db, {
+        tenantId: id,
+        tenantUserId: account.id,
+        event: 'UPDATE',
+        payload: {
+          username: account.username,
+          previousUsername: account.username,
+          temporaryPassword,
+        },
+      });
       await recordAuditEvent({
         actorId: req.platformUser?.id,
         actorName: req.platformUser?.full_name,
@@ -827,6 +881,17 @@ router.put(
       }
       params.push(account.id);
       await db.run(`UPDATE platform_tenant_accounts SET ${sets.join(', ')} WHERE id = ?`, params);
+      await enqueueProvisioningJobsForTenantDevices(db, {
+        tenantId: id,
+        tenantUserId: account.id,
+        event: 'UPDATE',
+        payload: {
+          username: nextUsername,
+          previousUsername: account.username,
+          fullName: fullName !== undefined ? (fullName ? String(fullName).trim() : null) : undefined,
+          temporaryPassword: password ? String(password) : undefined,
+        },
+      });
       await recordAuditEvent({
         actorId: req.platformUser?.id,
         actorName: req.platformUser?.full_name,
@@ -864,6 +929,12 @@ router.post(
       const account = await db.get('SELECT * FROM platform_tenant_accounts WHERE tenant_id = ?', [id]);
       if (!account) return res.status(404).json({ error: 'Tenant account not found' });
       await db.run('UPDATE platform_tenant_accounts SET is_active = ?, updated_at = ? WHERE id = ?', [isActive ? 1 : 0, nowIso(), account.id]);
+      await enqueueProvisioningJobsForTenantDevices(db, {
+        tenantId: id,
+        tenantUserId: account.id,
+        event: 'STATUS',
+        payload: { username: account.username, isActive },
+      });
       await recordAuditEvent({
         actorId: req.platformUser?.id,
         actorName: req.platformUser?.full_name,

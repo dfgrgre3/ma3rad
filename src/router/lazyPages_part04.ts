@@ -60,3 +60,9 @@ export const OperationsShiftsPage = moduleLazy('operations', () => import('../pa
 
 export const PlatformSuperAdminDashboard = lazy(() => import('../pages/platform/PlatformSuperAdminDashboard').then(m => ({ default: m.PlatformSuperAdminDashboard })));
 export const PlatformUserPlatformPermissionsPage = lazy(() => import('../pages/platform/PlatformUserPlatformPermissionsPage').then(m => ({ default: m.PlatformUserPlatformPermissionsPage })));
+export const GroupHoldingDashboardPage = lazy(() => import('../pages/dashboard/group-holding/GroupHoldingDashboardPage').then(m => ({ default: m.GroupHoldingDashboardPage })));
+export const CommercialContractsPage = lazy(() => import('../pages/contracts/CommercialContractsPage').then(m => ({ default: m.CommercialContractsPage })));
+export const IntercompanyPage = lazy(() => import('../pages/finance/intercompany/IntercompanyPage').then(m => ({ default: m.IntercompanyPage })));
+export const MaintenanceHubPage = lazy(() => import('../pages/operations/maintenance/MaintenanceHubPage').then(m => ({ default: m.MaintenanceHubPage })));
+export const QualityHubPage = lazy(() => import('../pages/operations/quality/QualityHubPage').then(m => ({ default: m.QualityHubPage })));
+export const FinancialConsolidationPage = lazy(() => import('../pages/finance/consolidation/FinancialConsolidationPage').then(m => ({ default: m.FinancialConsolidationPage })));

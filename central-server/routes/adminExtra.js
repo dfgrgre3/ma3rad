@@ -1203,11 +1203,160 @@ router.put(
       await db.run(
         `INSERT INTO platform_customization (id, tenant_id, page_key, element_key, is_visible, custom_label, custom_order, metadata, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT DO NOTHING`,
+         ON CONFLICT (IFNULL(tenant_id, ''), page_key, element_key)
+         DO UPDATE SET is_visible = excluded.is_visible,
+                       custom_label = excluded.custom_label,
+                       custom_order = excluded.custom_order,
+                       metadata = excluded.metadata,
+                       updated_at = excluded.updated_at`,
         [id, tenantId || null, pageKey, elementKey, isVisible ? 1 : 0, customLabel || null, customOrder || null, metadata ? JSON.stringify(metadata) : null, nowIso()]
       );
-      const item = await db.get('SELECT * FROM platform_customization WHERE id = ?', [id]);
+      const item = await db.get(
+        `SELECT * FROM platform_customization
+         WHERE IFNULL(tenant_id, '') = ? AND page_key = ? AND element_key = ?`,
+        [tenantId || '', pageKey, elementKey]
+      );
       res.json({ data: item, requestId: req.requestId });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// ── Customization rollout ──────────────────────────────────────────────────
+const {
+  ensureTables: ensureCustomizationRolloutTables,
+  loadEffectiveCustomization,
+} = require('./customizationRollout');
+
+router.get(
+  '/admin/customization/rollouts',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.customization.view', 'platform.customization.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      await ensureCustomizationRolloutTables(db);
+      const { scopeKind, scopeId } = req.query;
+      let query = 'SELECT * FROM platform_customization_rollouts WHERE 1=1';
+      const params = [];
+      if (scopeKind) { query += ' AND scope_kind = ?'; params.push(String(scopeKind)); }
+      if (scopeId) { query += ' AND scope_id = ?'; params.push(String(scopeId)); }
+      query += ' ORDER BY scope_kind, scope_id, version DESC';
+      const rows = await db.all(query, params);
+      res.json({ data: rows.map((row) => ({
+        ...row,
+        isActive: row.is_active === 1,
+        payload: JSON.parse(row.payload_json || '{}'),
+      })), requestId: req.requestId });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/admin/customization/rollouts',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.customization.update', 'platform.customization.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      await ensureCustomizationRolloutTables(db);
+      const { scopeKind, scopeId, payload, changeNote, activate } = req.body || {};
+      if (!['GLOBAL', 'plan', 'tenant'].includes(scopeKind)) {
+        return res.status(400).json({ error: 'scopeKind must be GLOBAL, plan or tenant' });
+      }
+      const normalizedScopeId = scopeKind === 'GLOBAL' ? 'GLOBAL' : String(scopeId || '').trim();
+      if (!normalizedScopeId) return res.status(400).json({ error: 'scopeId is required' });
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        return res.status(400).json({ error: 'payload must be an object' });
+      }
+      if (scopeKind === 'tenant' && !(await assertTenantAccess(req, res, normalizedScopeId))) return;
+
+      // Validate bundle shape before persisting.
+      for (const key of ['terminology', 'text', 'page', 'pages']) {
+        if (payload[key] !== undefined && !Array.isArray(payload[key])) {
+          return res.status(400).json({ error: `${key} must be an array` });
+        }
+      }
+      const latest = await db.get(
+        'SELECT MAX(version) AS version FROM platform_customization_rollouts WHERE scope_kind = ? AND scope_id = ?',
+        [scopeKind, normalizedScopeId]
+      );
+      const version = Number(latest?.version || 0) + 1;
+      const id = `custroll_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+      await db.run(
+        `INSERT INTO platform_customization_rollouts
+           (id, scope_kind, scope_id, version, payload_json, change_note, is_active, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, scopeKind, normalizedScopeId, version, JSON.stringify(payload),
+          String(changeNote || ''), activate === false ? 0 : 1, req.platformUser?.id || null, nowIso()]
+      );
+      if (activate !== false) {
+        await db.run(
+          `UPDATE platform_customization_rollouts SET is_active = 0
+           WHERE scope_kind = ? AND scope_id = ? AND id != ?`,
+          [scopeKind, normalizedScopeId, id]
+        );
+      }
+      await recordAuditEvent({
+        actorId: req.platformUser?.id || null,
+        actorName: req.platformUser?.full_name || 'platform',
+        action: 'customization_rollout_created',
+        resourceType: 'customization_rollout',
+        resourceId: id,
+        afterData: { scopeKind, scopeId: normalizedScopeId, version },
+      });
+      const row = await db.get('SELECT * FROM platform_customization_rollouts WHERE id = ?', [id]);
+      res.status(201).json({ data: { ...row, isActive: row.is_active === 1, payload }, requestId: req.requestId });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/admin/customization/rollouts/:id/activate',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.customization.update', 'platform.customization.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const row = await db.get('SELECT * FROM platform_customization_rollouts WHERE id = ?', [req.params.id]);
+      if (!row) return res.status(404).json({ error: 'Rollout not found' });
+      if (row.scope_kind === 'tenant' && !(await assertTenantAccess(req, res, row.scope_id))) return;
+      await db.run('UPDATE platform_customization_rollouts SET is_active = 0 WHERE scope_kind = ? AND scope_id = ?', [row.scope_kind, row.scope_id]);
+      await db.run('UPDATE platform_customization_rollouts SET is_active = 1 WHERE id = ?', [row.id]);
+      await recordAuditEvent({
+        actorId: req.platformUser?.id || null,
+        actorName: req.platformUser?.full_name || 'platform',
+        action: 'customization_rollout_activated',
+        resourceType: 'customization_rollout',
+        resourceId: row.id,
+        afterData: { scopeKind: row.scope_kind, scopeId: row.scope_id, version: row.version },
+      });
+      res.json({ data: { ok: true }, requestId: req.requestId });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  '/admin/customization/effective',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.customization.view', 'platform.customization.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const tenantId = String(req.query.tenantId || '');
+      if (tenantId && !(await assertTenantAccess(req, res, tenantId))) return;
+      const tenant = tenantId
+        ? await db.get('SELECT plan_id AS planId FROM platform_tenants WHERE id = ?', [tenantId])
+        : null;
+      const effective = await loadEffectiveCustomization(db, tenantId, tenant?.planId || '');
+      res.json({ data: effective, requestId: req.requestId });
     } catch (err) {
       next(err);
     }

@@ -87,17 +87,25 @@ router.get(
       const tenantId = req.device.tenant_id;
       await recoverStaleClaims(db);
 
+      // Some jobs are addressed to one specific device (e.g. an account that
+      // must be provisioned on every device of the tenant). Untargeted jobs
+      // remain claimable by any device of the tenant.
       const candidates = await db.all(
-        `SELECT id FROM platform_tenant_provisioning_jobs
+        `SELECT id, payload FROM platform_tenant_provisioning_jobs
           WHERE tenant_id = ? AND status = 'PENDING' AND attempts < max_attempts
           ORDER BY created_at ASC LIMIT ?`,
-        [tenantId, CLAIM_BATCH]
+        [tenantId, CLAIM_BATCH * 20]
       );
-      if (!candidates.length) return res.json({ data: [] });
+      const claimable = candidates.filter(({ payload }) => {
+        let targetDeviceId = null;
+        try { targetDeviceId = JSON.parse(payload || '{}').targetDeviceId || null; } catch { targetDeviceId = null; }
+        return !targetDeviceId || targetDeviceId === req.device.id;
+      }).slice(0, CLAIM_BATCH);
+      if (!claimable.length) return res.json({ data: [] });
 
       const now = nowIso();
       const claimed = [];
-      for (const { id } of candidates) {
+      for (const { id } of claimable) {
         // Atomic claim: only the first device to flip PENDING -> CLAIMED wins.
         const result = await db.run(
           `UPDATE platform_tenant_provisioning_jobs

@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SettingsService } from '../../services/domains/config/SettingsService';
 import { AuthService } from '../../services/domains/auth/AuthService';
 import { useToast } from '../ui/Toast';
+import { PlatformControlOverridesService } from '../../services/domains/platform/PlatformControlOverridesService';
+import { InstallationAnalyticsService } from '../../services/domains/platform/InstallationAnalyticsService';
 import {
   BUSINESS_TYPES,
   getActivityModuleIds,
@@ -61,6 +63,34 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
       : SettingsService.getValue('businessProfileConfig');
     return parseBusinessConfiguration(savedConfig, businessType);
   });
+  const [platformWelcomeMessage, setPlatformWelcomeMessage] = useState<string>('');
+  const [platformSetupHints, setPlatformSetupHints] = useState<Record<string, string>>({});
+
+  // Track setup start and fetch platform-controlled setup configuration
+  useEffect(() => {
+    InstallationAnalyticsService.trackEvent({
+      eventType: 'SETUP_STARTED',
+      tenantId: SettingsService.getValue('tenantId') || undefined,
+      deviceId: SettingsService.getValue('deviceId') || undefined,
+      metadata: {
+        resumedFromDraft: Boolean(draft),
+      },
+    });
+
+    const fetchSetupConfig = async () => {
+      try {
+        const tenantId = SettingsService.getValue('tenantId') || 'GLOBAL';
+        const payload = await PlatformControlOverridesService.fetchLiveControlsForTenant(tenantId);
+        if (payload.updatePolicy?.notes) {
+          setPlatformWelcomeMessage(payload.updatePolicy.notes);
+        }
+        // Could add more platform-controlled setup options here
+      } catch (err) {
+        console.warn('[SetupWizard] Failed to fetch platform setup config:', err);
+      }
+    };
+    void fetchSetupConfig();
+  }, []);
 
   useSetupDraftSaver({ saving, step, form, businessConfig, options, setDraftSaveError });
 
@@ -245,7 +275,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
     >
       <div className="flex max-h-[calc(100dvh-1rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl shadow-ink/10 sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl ">
         {/* Header stays visible while only the step content scrolls. */}
-        <SetupWizardHeader step={step} />
+        <SetupWizardHeader step={step} welcomeMessage={platformWelcomeMessage} />
 
         <div
           ref={bodyRef}

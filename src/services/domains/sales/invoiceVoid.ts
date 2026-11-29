@@ -18,6 +18,7 @@ import { defaultEffectEngine } from '../effects/EffectEngine';
 import type { Effect } from '../../../types/effects';
 import '../effects/handlers/salesInvoiceHandlers';
 import { OperationApprovalGate } from '../approvals/OperationApprovalGate';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 function reverseInvoiceLoyalty(db: DatabaseManager, invoiceId: string, customerId: string, actor: any): {
   earned: number; redeemed: number; reclaimed: number; previouslySpent: number;
@@ -103,6 +104,7 @@ function restoreInvoiceItem(
       SET remaining_quantity_m2 = remaining_quantity_m2 + ?
       WHERE id = ? AND status = 'DOWNGRADED_SALE'
     `, [item.quantityM2, item.specialStockId]);
+    const specialVoidTxId = `tx_${uuidv4().substring(0, 8)}`;
     sqliteDb.run(`
       INSERT INTO inventory_transactions (
         id, transaction_number, type, product_id, warehouse_id,
@@ -110,11 +112,12 @@ function restoreInvoiceItem(
         reference_id, notes, performed_by
       ) VALUES (?, ?, 'VOID', ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), 'SPECIAL_STOCK_SALE_VOID', ?, ?, ?)
     `, [
-      `tx_${uuidv4().substring(0, 8)}`, sqliteDb.nextNumber('TX-VOID'),
+      specialVoidTxId, sqliteDb.nextNumber('TX-VOID'),
       item.productId, inv.warehouseId, item.quantityM2, item.boxesCount,
       item.unitCost, item.totalCost, item.id,
       `عكس بيع مخزون مخفض في الفاتورة ${inv.invoiceNumber}: ${reason}`, performedBy
     ]);
+    new BusinessRecordSyncService(sqliteDb).capture(sqliteDb, 'inventory_transaction', specialVoidTxId, 'CREATE');
     return;
   }
 
@@ -147,6 +150,7 @@ function restoreInvoiceItem(
     });
   }
 
+  const voidTxId = `tx_${uuidv4().substring(0, 8)}`;
   sqliteDb.run(`
     INSERT INTO inventory_transactions (
       id, transaction_number, type, product_id, warehouse_id,
@@ -154,11 +158,12 @@ function restoreInvoiceItem(
       reference_id, notes, performed_by
     ) VALUES (?, ?, 'VOID', ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), 'INVOICE', ?, ?, ?)
   `, [
-    `tx_${uuidv4().substring(0, 8)}`, sqliteDb.nextNumber('TX-VOID'),
+    voidTxId, sqliteDb.nextNumber('TX-VOID'),
     item.productId, inv.warehouseId, item.quantityM2, item.boxesCount,
     item.unitCost, round2(item.quantityM2 * item.unitCost), invoiceId,
     `إلغاء فاتورة ${inv.invoiceNumber}`, performedBy
   ]);
+  new BusinessRecordSyncService(sqliteDb).capture(sqliteDb, 'inventory_transaction', voidTxId, 'CREATE');
 }
 
 /** Void a completed sales invoice with full reversal (brief §67/§220). */
@@ -387,6 +392,7 @@ export function voidSalesInvoice(
         billing_status = 'NOT_INVOICED', paid_amount = ROUND(?*100), remaining_amount = MAX(0, total_amount - ROUND(?*100)),
         financial_status = CASE WHEN ROUND(?*100) >= total_amount - 1 THEN 'PAID' WHEN ROUND(?*100) > 0 THEN 'PARTIAL' ELSE 'UNPAID' END
         WHERE invoice_id = ?`, [orderDeposits, orderDeposits, orderDeposits, orderDeposits, invoiceId]);
+      new BusinessRecordSyncService(sqliteDb).capture(sqliteDb, 'sales_order', inv.orderId, 'UPDATE');
     }
 
     if (resolvedApprovalId) {

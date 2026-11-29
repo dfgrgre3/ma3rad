@@ -25,7 +25,7 @@ import type {
   PlatformPlanChangeType,
   PlatformPeriod,
 } from './platformTypes';
-import { nowIso, toNumber, addMonths, addDays, formatDate, signCertificate, generateLicenseActivationCode, safeJsonArray } from './platformUtils';
+import { nowIso, toNumber, addMonths, addDays, formatDate, signCertificate, generateLicenseActivationCode, safeJsonArray, round2 } from './platformUtils';
 
 export class PlatformSubscriptionService {
   private db = DatabaseManager.getInstance();
@@ -956,10 +956,6 @@ export class PlatformSubscriptionService {
       updatedAt: String(row.updated_at),
     };
   }
-}
-
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
 }
 
 export const platformSubscriptionService = new PlatformSubscriptionService();

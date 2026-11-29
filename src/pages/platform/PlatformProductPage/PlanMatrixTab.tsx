@@ -64,7 +64,7 @@ export const PlanMatrixTab: React.FC<PlanMatrixTabProps> = ({
             <input
               type="checkbox"
               checked={checked}
-              disabled={!canManageProduct || saving || centralActive}
+              disabled={!canManageProduct || saving}
               onChange={(event) => onToggle(plan, section, item.code, event.target.checked)}
               className="h-4 w-4 cursor-pointer accent-success disabled:cursor-not-allowed disabled:opacity-40"
               aria-label={`${item.name} — ${plan.name}`}
@@ -77,7 +77,6 @@ export const PlanMatrixTab: React.FC<PlanMatrixTabProps> = ({
 
   return (
     <div className="space-y-3">
-      {centralActive && <CentralUnsupportedNotice feature="تعديل مصفوفة الخطط" />}
       <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-sm">
         <table className="w-full min-w-[720px] border-collapse text-right">
           <thead>

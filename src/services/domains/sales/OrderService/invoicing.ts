@@ -9,6 +9,7 @@ import { postLedgerEntry } from '../../../../database/repositories/ledger';
 import { localDateString } from '../../../../utils/shared/date';
 import { getOrder } from './queries';
 import { audit, logStatus, releaseReservations } from './internals';
+import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
 import { OperationalFieldService } from '../../products/OperationalFieldService';
 import type { ConvertOrderOptions } from './types';
 import { isWorkflowActionAllowed } from '../../../../config/activityDocumentSpec';
@@ -115,6 +116,7 @@ export function convertToInvoice(
       invoiceNumber: invoice.invoiceNumber,
       totalAmount: invoice.totalAmount,
     });
+    new BusinessRecordSyncService(db).capture(db, 'sales_order', id, 'UPDATE');
     return sales.getInvoiceById(invoice.id)!;
   }, { immediatePersist: true });
 }

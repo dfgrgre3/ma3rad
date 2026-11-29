@@ -10,6 +10,7 @@ import { BusinessProfileService } from '../../../services/domains/config/Busines
 import { getEffectiveBusinessType } from '../../../services/domains/config/BusinessTypeService';
 import { ConfigurationVersionService } from '../../../services/domains/config/ConfigurationVersionService';
 import { auditLogger } from '../../../services/domains/security/auditLogger';
+import { InstallationAnalyticsService } from '../../../services/domains/platform/InstallationAnalyticsService';
 import { SETUP_DRAFT_KEY } from './setupConstants';
 import { readDefaultAdminState } from './adminSecurity';
 import type { useToast } from '../../ui/Toast';
@@ -294,10 +295,32 @@ export async function finishSetup({
       undefined,
       'medium',
     );
+    // Track installation analytics
+    InstallationAnalyticsService.trackEvent({
+      eventType: 'SETUP_COMPLETED',
+      tenantId: SettingsService.getValue('tenantId') || undefined,
+      deviceId: SettingsService.getValue('deviceId') || undefined,
+      metadata: {
+        businessType: form.businessType,
+        configuredSections: Object.entries(options)
+          .filter(([, enabled]) => enabled)
+          .map(([section]) => section),
+      },
+    });
     toast.success('تم إعداد النظام بنجاح، مرحبًا بك في CeramiSys');
     onComplete(updatedAdmin ?? undefined);
   } catch (e: any) {
     let message = e?.message || 'تعذر حفظ إعدادات النظام';
+    // Track setup failure
+    InstallationAnalyticsService.trackEvent({
+      eventType: 'SETUP_FAILED',
+      tenantId: SettingsService.getValue('tenantId') || undefined,
+      deviceId: SettingsService.getValue('deviceId') || undefined,
+      metadata: {
+        error: message,
+        step,
+      },
+    });
     if (db && completionMarkerAttempted) {
       try {
         db.run('DELETE FROM system_settings WHERE key = ?', ['setup_completed']);

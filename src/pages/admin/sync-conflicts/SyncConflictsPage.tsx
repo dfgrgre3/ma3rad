@@ -4,7 +4,7 @@ import { PageHeader } from '../../../components/ui/PageHeader';
 import {
   ChevronDown, ChevronUp, RefreshCw,
   Sparkles, History, GitMerge, Clock, AlertCircle, X,
-  CheckCircle2, ArrowRightLeft, SlidersHorizontal
+  CheckCircle2, ArrowRightLeft, SlidersHorizontal, Upload
 } from 'lucide-react';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
@@ -12,6 +12,7 @@ import {
   MasterDataSyncService,
   type SyncConflict,
   type ResolvedConflict,
+  type SyncBootstrapProgress,
 } from '../../../sync/MasterDataSyncService';
 import { useToast } from '../../../components/ui/Toast';
 import { SyncClientSettings } from './SyncClientSettings';
@@ -37,6 +38,10 @@ const entityLabels: Record<string, string> = {
   customer: 'عميل',
   supplier: 'مورد',
   stock_transfer: 'تحويل مخزني',
+  operational_field: 'حقل تشغيلي',
+  operational_field_option: 'خيار حقل تشغيلي',
+  operational_field_value: 'قيمة حقل تشغيلي',
+  product_grade_option: 'خيار درجة منتج',
 };
 
 function formatTimestamp(value?: string | null): string {
@@ -174,7 +179,7 @@ const MergePreviewModal: React.FC<MergePreviewModalProps> = ({ conflict, diffs, 
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
-type Tab = 'conflicts' | 'resolved';
+type Tab = 'conflicts' | 'resolved' | 'bootstrap';
 
 export const SyncConflictsPage: React.FC = () => {
   const service = useMemo(() => new MasterDataSyncService(), []);
@@ -197,6 +202,8 @@ export const SyncConflictsPage: React.FC = () => {
     diffs: FieldDiff[];
     mergedPayload: Record<string, unknown>;
   } | null>(null);
+  const [bootstrap, setBootstrap] = useState<SyncBootstrapProgress | null>(null);
+  const [bootstrapping, setBootstrapping] = useState(false);
   const prevConflictCount = useRef(0);
 
   // ─── Load ──────────────────────────────────────────────────────────────────
@@ -208,6 +215,11 @@ export const SyncConflictsPage: React.FC = () => {
       const openConflicts = service.listOpenConflicts();
       setConflicts(openConflicts);
       setResolvedConflicts(service.listResolvedConflicts());
+      if (MasterDataSyncService.isConfigured()) {
+        try { setBootstrap(service.getBootstrapProgress()); } catch { /* sync not ready */ }
+      } else {
+        setBootstrap(null);
+      }
 
       if (openConflicts.length > prevConflictCount.current && prevConflictCount.current > 0) {
         const newCount = openConflicts.length - prevConflictCount.current;
@@ -323,6 +335,34 @@ export const SyncConflictsPage: React.FC = () => {
       load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'تعذر تطبيق الدمج التلقائي.');
+    }
+  };
+
+  const runBootstrap = async () => {
+    if (!MasterDataSyncService.isConfigured()) {
+      toast.error('يجب تفعيل المزامنة وربط هذا الجهاز أولاً.');
+      return;
+    }
+    setBootstrapping(true);
+    try {
+      PermissionService.require(AuthService.requireAuth(), 'admin.view');
+      // Process in bounded batches with a yield between iterations so the UI
+      // stays responsive on devices with large master-data sets.
+      for (let i = 0; i < 200; i++) {
+        const progress = service.publishExistingDataBatch(200);
+        setBootstrap(progress);
+        if (progress.completed || progress.processedThisBatch === 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      const finalProgress = service.getBootstrapProgress();
+      setBootstrap(finalProgress);
+      toast.success(finalProgress.completed
+        ? 'تم رفع جميع البيانات الموجودة إلى المزامنة.'
+        : 'تم رفع دفعة من البيانات — أعد المحاولة لإكمال الرفع.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'تعذر رفع البيانات الموجودة للمزامنة.');
+    } finally {
+      setBootstrapping(false);
     }
   };
 
@@ -451,6 +491,24 @@ export const SyncConflictsPage: React.FC = () => {
             {resolvedConflicts.length > 0 && (
               <span className="rounded-full bg-surface-sunken/80 px-2 py-0.5 text-[10px] font-bold text-ink">
                 {resolvedConflicts.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('bootstrap')}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+              activeTab === 'bootstrap'
+                ? 'bg-primary text-white shadow-sm'
+                : 'text-ink-secondary hover:bg-surface-sunken/60'
+            }`}
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>رفع البيانات الموجودة</span>
+            {bootstrap && !bootstrap.completed && (
+              <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[10px] font-black text-warning">
+                جارٍ
               </span>
             )}
           </button>
@@ -628,6 +686,72 @@ export const SyncConflictsPage: React.FC = () => {
                 ]}
                 emptyTitle="لا توجد عمليات حسم سابقة مسجلة."
               />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ═══ TAB 3: Bootstrap existing data ════════════════════════════════════ */}
+      {activeTab === 'bootstrap' && (
+        <div className="rounded-2xl border border-line bg-surface p-4 shadow-sm">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-bold text-sm text-ink flex items-center gap-2">
+                <Upload className="h-4 w-4 text-muted" />
+                رفع البيانات الموجودة إلى المزامنة
+              </h2>
+              <p className="mt-1 text-xs text-muted max-w-xl">
+                عند تفعيل المزامنة لأول مرة، البيانات التي أُدخلت قبل الربط لا تُرسل تلقائياً.
+                استخدم هذا القسم لرفع التصنيفات والماركات والمنتجات والعملاء والموردين والحقول التشغيلية على دفعات.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={runBootstrap}
+              disabled={bootstrapping || !bootstrap || bootstrap.completed}
+              className="flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white hover:bg-primary transition shadow-sm disabled:opacity-50"
+            >
+              <Upload className={`h-4 w-4 ${bootstrapping ? 'animate-pulse' : ''}`} />
+              {bootstrapping ? 'جارٍ الرفع...' : bootstrap?.completed ? 'اكتمل الرفع' : 'بدء رفع البيانات'}
+            </button>
+          </div>
+
+          {!MasterDataSyncService.isConfigured() ? (
+            <div className="rounded-xl border border-warning-border bg-warning-soft/50 p-8 text-center text-xs text-warning">
+              المزامنة غير مفعّلة على هذا الجهاز. فعّل إعدادات المزامنة أولاً ثم عد لهذا القسم.
+            </div>
+          ) : !bootstrap ? (
+            <div className="p-8 text-center text-xs text-muted bg-surface-muted rounded-xl border border-line">
+              <RefreshCw className="mx-auto mb-2 h-5 w-5 animate-spin text-muted" />
+              جارٍ تحميل حالة الرفع...
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {bootstrap.entities.map((entity) => {
+                const pct = entity.total > 0 ? Math.round((entity.processed / entity.total) * 100) : 100;
+                return (
+                  <div key={entity.entityType} className="flex items-center gap-3 rounded-xl border border-line bg-surface-muted/50 px-3 py-2">
+                    <span className="w-36 shrink-0 text-xs font-bold text-ink">
+                      {entityLabels[entity.entityType] ?? entity.entityType}
+                    </span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-sunken">
+                      <div
+                        className={`h-full rounded-full transition-all ${entity.completed ? 'bg-success' : 'bg-primary'}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <span className="w-28 shrink-0 text-left text-[11px] font-semibold text-muted">
+                      {entity.processed}/{entity.total}
+                    </span>
+                    {entity.completed && <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />}
+                  </div>
+                );
+              })}
+              <div className="pt-2 text-[11px] text-muted">
+                {bootstrap.completed
+                  ? 'تم رفع جميع البيانات بنجاح — ستصل إلى الفروع الأخرى مع دورة المزامنة التالية.'
+                  : `متبقي ${bootstrap.entities.filter((e) => !e.completed).length} نوع بيانات للرفع.`}
+              </div>
             </div>
           )}
         </div>

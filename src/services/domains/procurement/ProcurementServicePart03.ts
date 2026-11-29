@@ -9,6 +9,7 @@ import { ProcurementServicePart02 } from './ProcurementServicePart02';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { isServiceProduct } from '../../../utils/products/productUnits';
 import { InventoryReceiptService } from '../inventory/InventoryReceiptService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 type GoodsReceiptInputItem = {
   purchaseOrderItemId?: string;
@@ -258,5 +259,6 @@ export abstract class ProcurementServicePart03 extends ProcurementServicePart02 
       FROM purchase_order_items WHERE purchase_order_id = ?
     `, [purchaseOrderId])[0]?.remaining || 0;
     db.run(`UPDATE purchase_orders SET status = ? WHERE id = ?`, [remaining <= 0.001 ? 'RECEIVED' : 'PARTIAL', purchaseOrderId]);
+    new BusinessRecordSyncService(db).capture(db, 'purchase_order', purchaseOrderId, 'UPDATE');
   }
 }

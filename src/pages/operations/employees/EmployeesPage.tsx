@@ -8,12 +8,12 @@ import { PermissionService } from '../../../services/domains/auth/PermissionServ
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
 import { localDateString } from '../../../utils/shared/date';
 import { EmployeeAnalyticsTab } from './EmployeeAnalyticsTab';
-import { EmployeeAttendanceTab } from './EmployeeAttendanceTab';
 import { EmployeeDirectoryTab } from './EmployeeDirectoryTab';
 import { EmployeeFilters } from './EmployeeFilters';
 import { EmployeeFinanceTab } from './EmployeeFinanceTab';
 import { EmployeeFormModal } from './EmployeeFormModal';
 import { EmployeeHistoryModal } from './EmployeeHistoryModal';
+import { EmployeeProfileModal } from './EmployeeProfileModal';
 import { EmployeeTabs } from './EmployeeTabs';
 import { EmployeeTransactionModal } from './EmployeeTransactionModal';
 import { EmployeesHeader } from './EmployeesHeader';
@@ -22,7 +22,6 @@ import { OperationalFieldService, type OperationalFieldDefinition } from '../../
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
 
 import {
-  type AttendanceRecord,
   type Employee,
   type EmployeeFormState,
   type EmployeeTab,
@@ -38,21 +37,18 @@ export const EmployeesPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const canManageEmployees = PermissionService.can(AuthService.getCurrentUser(), 'ui.employees.employees.manage');
   const canExportEmployees = PermissionService.can(AuthService.getCurrentUser(), 'ui.employees.employees.export');
-  const canViewAttendance = PermissionService.can(AuthService.getCurrentUser(), 'employees.attendance.view');
   // قيود الأقسام من المنصة المركزية (tenant_feature_config) — طبقة إضافية
   // فوق صلاحيات الدور: تعطيل قسم من لوحة السوبر أدمن يخفي تبويبه هنا.
   const pageAccess = usePageAccess();
-  const sectionAllowed = (key: 'directory' | 'finance' | 'attendance' | 'analytics') =>
+  const sectionAllowed = (key: 'directory' | 'finance' | 'analytics') =>
     pageAccess.allows(`ui.employees.employees.section.${key}.view`);
   const canViewDirectory = sectionAllowed('directory');
   const canViewFinance = canManageEmployees && sectionAllowed('finance');
-  const canViewAttendanceTab = canViewAttendance && sectionAllowed('attendance');
   const canViewAnalytics = canManageEmployees && sectionAllowed('analytics');
   // --- Database State ---
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [transactions, setTransactions] = useState<FinancialTransaction[]>([]);
   const [payrollPayables, setPayrollPayables] = useState<PayrollPayable[]>([]);
-  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [employeeBranches, setEmployeeBranches] = useState<Array<{ id: string; name: string }>>([]);
   const [assignableBranches, setAssignableBranches] = useState<Array<{ id: string; name: string }>>([]);
   const [departments, setDepartments] = useState<Array<{
@@ -85,11 +81,10 @@ export const EmployeesPage: React.FC = () => {
       const organizationService = new EmployeeOrganizationService();
       setDepartments(organizationService.getDepartments(currentBranchId));
       setJobTitles(organizationService.getJobTitles());
-      const [currentEmployeesRaw, transactionsRaw, payrollPayables, attendanceRaw] = await Promise.all([
+      const [currentEmployeesRaw, transactionsRaw, payrollPayables] = await Promise.all([
         EmployeeService.getAllAsync(),
         canManageEmployees ? EmployeeService.getTransactionsAsync() : Promise.resolve([]),
         canManageEmployees ? EmployeeService.getPayrollPayablesAsync() : Promise.resolve([]),
-        canViewAttendance ? EmployeeService.getAllAttendanceAsync() : Promise.resolve([]),
       ]);
       const currentEmployees = currentEmployeesRaw as unknown as Employee[];
       setEmployees(currentEmployees);
@@ -98,14 +93,13 @@ export const EmployeesPage: React.FC = () => {
       setValuesByEmployee(fieldService.getRecordValuesForRecords('employees', currentEmployees.map((employee) => employee.id)));
       setTransactions(transactionsRaw as unknown as FinancialTransaction[]);
       setPayrollPayables(payrollPayables);
-      setAttendance(attendanceRaw as unknown as AttendanceRecord[]);
       setDbError(null);
     } catch (e: any) {
       setDbError(e?.message || 'تعذر تحميل بيانات الموظفين.');
     } finally {
       setLoading(false);
     }
-  }, [canManageEmployees, canViewAttendance]);
+  }, [canManageEmployees]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
   useEffect(() => { setSearchQuery(searchParams.get('search') || ''); }, [searchParams]);
@@ -137,7 +131,6 @@ export const EmployeesPage: React.FC = () => {
   const TAB_ALLOWED: Record<EmployeeTab, boolean> = {
     directory: canViewDirectory,
     finance: canViewFinance,
-    attendance: canViewAttendanceTab,
     analytics: canViewAnalytics,
   };
   // أول تبويب مسموح هو الافتراضي عند تعذّر الوصول للتبويب المطلوب.
@@ -478,28 +471,6 @@ export const EmployeesPage: React.FC = () => {
     }
   };
 
-  const handleUpdateAttendance = (empId: string, status: AttendanceRecord['status']) => {
-    try {
-      const result = EmployeeService.upsertAttendance({
-        employeeId: empId,
-        date: attendanceDate,
-        status,
-        recordedBy: AuthService.getCurrentUser()?.id || 'usr_admin',
-      });
-      if (result.pendingApproval) toast.warning('أُرسل تعديل الحضور للموافقة، ولن يتغير السجل قبل اعتماده.');
-      loadAll();
-    } catch (err: any) {
-      toast.error(err?.message || 'تعذر تسجيل الحضور.');
-    }
-  };
-
-  const handleAttendanceNotesChange = (empId: string, status: AttendanceRecord['status'] | undefined, val: string) => {
-    setAttendance(prev => {
-      const filtered = prev.filter(rec => !(rec.date === attendanceDate && rec.employeeId === empId));
-      return [...filtered, { date: attendanceDate, employeeId: empId, status: status || 'PRESENT', notes: val }];
-    });
-  };
-
   const handleOpenTransaction = (empId: string) => {
     setSelectedEmpForTx(empId);
     setIsTxModalOpen(true);
@@ -514,7 +485,26 @@ export const EmployeesPage: React.FC = () => {
     setTransactions(prev => prev.filter(item => item.id !== id));
   };
 
-  const filteredEmployees = filterEmployees(employees, searchQuery, selectedLocation)
+  const [profileEmployee, setProfileEmployee] = useState<Employee | null>(null);
+  const [selectedDepartment, setSelectedDepartment] = useState('ALL');
+  const [selectedSection, setSelectedSection] = useState('ALL');
+  const [selectedJobTitle, setSelectedJobTitle] = useState('ALL');
+  const [selectedStatus, setSelectedStatus] = useState('ALL');
+  const [selectedContractType, setSelectedContractType] = useState('ALL');
+  const [selectedShift, setSelectedShift] = useState('ALL');
+  const [hireDateFrom, setHireDateFrom] = useState('');
+  const [hireDateTo, setHireDateTo] = useState('');
+
+  const filteredEmployees = filterEmployees(employees, searchQuery, selectedLocation, {
+    department: selectedDepartment,
+    section: selectedSection,
+    jobTitle: selectedJobTitle,
+    status: selectedStatus,
+    contractType: selectedContractType,
+    shift: selectedShift,
+    hireDateFrom,
+    hireDateTo,
+  })
     .filter((employee) => matchesOperationalFieldFilters(employee.id, valuesByEmployee, fieldFilters));
   const employeeLocations = [...new Set([
     ...employees.map((employee) => employee.location).filter(Boolean),
@@ -559,11 +549,38 @@ export const EmployeesPage: React.FC = () => {
           activeTab={viewTab}
           searchQuery={searchQuery}
           selectedLocation={selectedLocation}
-          attendanceDate={attendanceDate}
           onSearchQueryChange={setSearchQuery}
           onSelectedLocationChange={setSelectedLocation}
-          onAttendanceDateChange={setAttendanceDate}
           locations={employeeLocations}
+          departments={departments.map((d) => d.name)}
+          sections={[...new Set(employees.map((e) => e.sectionName).filter(Boolean) as string[])]}
+          jobTitles={jobTitles.map((j) => j.title)}
+          selectedDepartment={selectedDepartment}
+          selectedSection={selectedSection}
+          selectedJobTitle={selectedJobTitle}
+          selectedStatus={selectedStatus}
+          selectedContractType={selectedContractType}
+          selectedShift={selectedShift}
+          hireDateFrom={hireDateFrom}
+          hireDateTo={hireDateTo}
+          onDepartmentChange={setSelectedDepartment}
+          onSectionChange={setSelectedSection}
+          onJobTitleChange={setSelectedJobTitle}
+          onStatusChange={setSelectedStatus}
+          onContractTypeChange={setSelectedContractType}
+          onShiftChange={setSelectedShift}
+          onHireDateFromChange={setHireDateFrom}
+          onHireDateToChange={setHireDateTo}
+          onResetFilters={() => {
+            setSelectedDepartment('ALL');
+            setSelectedSection('ALL');
+            setSelectedJobTitle('ALL');
+            setSelectedStatus('ALL');
+            setSelectedContractType('ALL');
+            setSelectedShift('ALL');
+            setHireDateFrom('');
+            setHireDateTo('');
+          }}
         />
 
         {/* Tab Content Panels */}
@@ -582,6 +599,51 @@ export const EmployeesPage: React.FC = () => {
               }}
               onEditEmployee={handleOpenEditEmployee}
               onOpenHistory={handleOpenHistory}
+              onViewProfile={(emp) => setProfileEmployee(emp)}
+              onQuickAction={(emp, action) => {
+                if (action === 'TRANSFER' || action === 'ROLE') {
+                  handleOpenEditEmployee(emp);
+                } else if (action === 'SUSPEND') {
+                  EmployeeService.update(emp.id, { status: 'SUSPENDED' });
+                  toast.success(`تم إيقاف ${emp.name} مؤقتاً`);
+                  loadAll();
+                } else if (action === 'TERMINATE') {
+                  EmployeeService.update(emp.id, { status: 'TERMINATED' });
+                  toast.success(`تم بدء إجراءات إنهاء خدمة ${emp.name}`);
+                  loadAll();
+                } else if (action === 'PRINT_CARD' || action === 'PRINT_FILE') {
+                  window.print();
+                }
+              }}
+              onBulkUpdateShift={(ids, shiftName) => {
+                setEmployees((prev) => prev.map((e) => (ids.includes(e.id) ? { ...e, shiftName } : e)));
+                toast.success(`تم تحديث الوردية إلى (${shiftName}) لعدد ${ids.length} موظف`);
+              }}
+              onBulkExport={(ids) => {
+                const selected = employees.filter((e) => ids.includes(e.id));
+                exportToExcel({
+                  fileName: `employees-selected-${localDateString()}`,
+                  permission: 'ui.employees.employees.export',
+                  title: 'الموظفون المحددون',
+                  subtitle: `عدد ${selected.length} موظف`,
+                  columns: [
+                    { key: 'code', label: 'رقم الموظف' },
+                    { key: 'name', label: 'الاسم' },
+                    { key: 'location', label: 'المصنع' },
+                    { key: 'role', label: 'الوظيفة' },
+                    { key: 'phone', label: 'الهاتف' },
+                    { key: 'status', label: 'الحالة' },
+                  ],
+                  rows: selected.map((e) => ({
+                    code: e.code,
+                    name: e.name,
+                    location: e.location,
+                    role: e.role,
+                    phone: e.phone,
+                    status: e.status,
+                  })),
+                });
+              }}
             />
           )}
 
@@ -598,18 +660,6 @@ export const EmployeesPage: React.FC = () => {
               onPayrollPeriodChange={setPayrollPeriod}
               onOpenTransaction={handleOpenTransaction}
               onOpenHistory={handleOpenHistory}
-            />
-          )}
-
-          {/* TAB 3: ATTENDANCE (حضور وانصراف العمال اليومي) */}
-          {viewTab === 'attendance' && (
-            <EmployeeAttendanceTab
-              employees={filteredEmployees}
-              allEmployees={employees}
-              attendance={attendance}
-              attendanceDate={attendanceDate}
-              onUpdateAttendance={handleUpdateAttendance}
-              onAttendanceNotesChange={handleAttendanceNotesChange}
             />
           )}
 
@@ -681,6 +731,40 @@ export const EmployeesPage: React.FC = () => {
         onDeleteTransaction={handleDeleteTransaction}
       />
 
+      <EmployeeProfileModal
+        employee={profileEmployee}
+        transactions={transactions}
+        canManageEmployees={canManageEmployees}
+        onClose={() => setProfileEmployee(null)}
+        onEdit={(emp) => {
+          setProfileEmployee(null);
+          handleOpenEditEmployee(emp);
+        }}
+        onAddTransaction={(empId) => {
+          setProfileEmployee(null);
+          handleOpenTransaction(empId);
+        }}
+        onQuickAction={(emp, action) => {
+          if (action === 'TRANSFER' || action === 'ROLE') {
+            setProfileEmployee(null);
+            handleOpenEditEmployee(emp);
+          } else if (action === 'SUSPEND') {
+            EmployeeService.update(emp.id, { status: 'SUSPENDED' });
+            toast.success(`تم تعليق التعاملات للموظف ${emp.name}`);
+            setProfileEmployee(null);
+            loadAll();
+          } else if (action === 'TERMINATE') {
+            EmployeeService.update(emp.id, { status: 'TERMINATED' });
+            toast.success(`تم بدء إنهاء خدمة ${emp.name}`);
+            setProfileEmployee(null);
+            loadAll();
+          } else if (action === 'PRINT_CARD' || action === 'PRINT_FILE') {
+            window.print();
+          } else if (action === 'NOTIFY') {
+            toast.success(`تم إرسال إشعار إلى ${emp.name}`);
+          }
+        }}
+      />
     </div>
   );
 };

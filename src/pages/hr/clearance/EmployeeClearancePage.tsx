@@ -3,9 +3,14 @@ import { DataTable } from '../../../components/ui/DataTable';
 import { resolveActivitySubTabs } from '../../../config/activityElementSpec';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import {
-  CheckCircle2, ClipboardCheck, FileBadge, MessageSquareText, Plus, RefreshCw,
+  Calculator, CheckCircle2, ClipboardCheck, FileBadge, MessageSquareText, Plus, RefreshCw,
   ShieldCheck, Trash2, UserMinus, XCircle,
 } from 'lucide-react';
+import {
+  TerminationRequestPanel,
+  MultiDeptClearancePanel,
+  FinalSettlementPanel,
+} from './ExitManagementPanels';
 import {
   EmployeeClearanceService, EmployeeClearance, ClearanceStatus,
   ClearanceChecklistItem, ClearanceItemStatus, ClearanceSummary,
@@ -22,11 +27,14 @@ const statTone = (cls: string): 'default' | 'success' | 'danger' | 'warning' =>
 const StatCard: React.FC<{ label: string; value: React.ReactNode; hint?: React.ReactNode; icon?: React.ReactNode; tone?: string }> = ({ label, value, hint, icon, tone }: any) => (
   <UiStatCard label={label} value={value} hint={hint} icon={icon} tone={statTone(tone || '')} />
 );
-type Tab = 'requests' | 'followup';
+type Tab = 'requests' | 'followup' | 'termination' | 'dept_clearance' | 'settlement';
 
 const TAB_PERMISSIONS: Record<Tab, readonly string[]> = {
   requests: ['hr.clearance.manage'],
   followup: ['hr.clearance.manage'],
+  termination: ['hr.clearance.manage'],
+  dept_clearance: ['hr.clearance.manage'],
+  settlement: ['hr.clearance.manage'],
 };
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -78,7 +86,7 @@ const categoryLabel: Record<string, string> = {
 export const EmployeeClearancePage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('requests');
   const canTab = useTabPermissions<Tab>(TAB_PERMISSIONS);
-  const anyTabAllowed = (['requests', 'followup'] as Tab[]).some(canTab);
+  const anyTabAllowed = (['requests', 'followup', 'termination', 'dept_clearance', 'settlement'] as Tab[]).some(canTab);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -231,6 +239,9 @@ export const EmployeeClearancePage: React.FC = () => {
   const tabs: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
     { id: 'requests', label: 'طلبات إخلاء الطرف', icon: <UserMinus className="h-4 w-4" /> },
     { id: 'followup', label: 'المتابعة وقائمة التحقق', icon: <ClipboardCheck className="h-4 w-4" /> },
+    { id: 'termination', label: 'إنهاء الخدمة (21.1)', icon: <UserMinus className="h-4 w-4" /> },
+    { id: 'dept_clearance', label: 'إخلاء متعدد الإدارات (21.2)', icon: <ClipboardCheck className="h-4 w-4" /> },
+    { id: 'settlement', label: 'التسوية النهائية (21.3)', icon: <Calculator className="h-4 w-4" /> },
   ];
   const visibleTabs = resolveActivitySubTabs(tabs.filter((t) => canTab(t.id)), '/hr/clearance');
   const activeTab: Tab = canTab(tab) ? tab : (visibleTabs[0]?.id ?? tab);
@@ -369,6 +380,19 @@ export const EmployeeClearancePage: React.FC = () => {
               <p className="text-[10px] leading-4 text-muted">يُنشئ النظام تلقائياً قائمة تحقق تشمل الأصول، التسويات المالية، صلاحيات النظام، ومقابلة الخروج.</p>
             </div>
           </div>
+        ) : activeTab === 'termination' ? (
+          <TerminationRequestPanel
+            employees={employees}
+            onToast={(msg, type) => { if (type === 'error') setError(msg); else setNotice(msg); }}
+          />
+        ) : activeTab === 'dept_clearance' ? (
+          <MultiDeptClearancePanel
+            onToast={(msg, type) => { if (type === 'error') setError(msg); else setNotice(msg); }}
+          />
+        ) : activeTab === 'settlement' ? (
+          <FinalSettlementPanel
+            onToast={(msg, type) => { if (type === 'error') setError(msg); else setNotice(msg); }}
+          />
         ) : (
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_400px]">
             <div className="space-y-4">

@@ -163,9 +163,9 @@ export class WorkCentersModule {
     const now = new Date().toISOString();
     try {
       this.ctx.db.run(
-        `INSERT INTO production_lines (id, branch_id, code, name, description, is_active, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
-        [id, branchId, input.code.trim().toUpperCase(), input.name.trim(), input.description?.trim() || null, now, now]
+        `INSERT INTO production_lines (id, branch_id, code, name, description, site_id, is_active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        [id, branchId, input.code.trim().toUpperCase(), input.name.trim(), input.description?.trim() || null, input.siteId?.trim() || null, now, now]
       );
     } catch (error: any) {
       if (String(error?.message || '').includes('UNIQUE')) throw new Error('رمز خط الإنتاج مستخدم في هذا الفرع.');

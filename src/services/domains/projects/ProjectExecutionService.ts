@@ -5,6 +5,7 @@ import { PermissionService } from '../auth/PermissionService';
 import { ProjectService } from './ProjectService';
 import type { ApartmentEstimateVersion } from '../../../types/projects/apartmentEstimate';
 import { unscaleMoneyRow } from '../../../utils/money';
+import { paymentAccountCode, postLedgerEntry } from '../../../database/repositories/ledger';
 
 const CONTRACT_MONEY_FIELDS = ['contract_value'] as const;
 const CERTIFICATE_MONEY_FIELDS = ['requested_amount', 'approved_amount', 'paid_amount'] as const;
@@ -20,6 +21,9 @@ export type ProjectExecutionSummary = {
   paidAmount: number;
   remainingContract: number;
   completionPercent: number;
+  estimateAtCompletion: number;
+  estimateToComplete: number;
+  forecastVariance: number;
   schedule: Array<{ title: string; plannedAmount: number; actualAmount: number }>;
 };
 
@@ -235,18 +239,42 @@ export class ProjectExecutionService {
     this.audit(decision === 'APPROVED' ? 'اعتماد مستخلص مشروع' : 'إعادة مستخلص للمراجعة', id, { projectId: row.project_id, notes: notes.trim() || null });
   }
 
-  public recordCertificatePayment(id: string, amount: number, reference = '') {
-    const _actor = this.requireWriteForRecord('project_payment_certificates', id);
+  public recordCertificatePayment(id: string, amount: number, reference = '', paymentType: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE' | 'WALLET' | 'ONLINE' = 'BANK_TRANSFER') {
+    const actor = this.requireWriteForRecord('project_payment_certificates', id);
     const row = unscaleMoneyRow(this.db.query<any>('SELECT * FROM project_payment_certificates WHERE id = ?', [id])[0], CERTIFICATE_MONEY_FIELDS);
     if (!row || !['APPROVED', 'PAID'].includes(row.status)) throw new Error('لا يمكن تسجيل دفعة لمستخلص غير معتمد.');
     if (!Number.isFinite(amount) || amount <= 0 || Number(row.paid_amount) + amount > Number(row.approved_amount) + 0.005) throw new Error('قيمة الدفعة تتجاوز الرصيد المعتمد أو غير صالحة.');
     const paid = Number(row.paid_amount) + amount;
-    this.db.run(
-      `UPDATE project_payment_certificates SET paid_amount = ROUND(?*100), payment_reference = ?, paid_at = CURRENT_TIMESTAMP,
-       status = CASE WHEN ? * 100 + 0.5 >= approved_amount THEN 'PAID' ELSE 'APPROVED' END WHERE id = ?`,
-      [Number(paid.toFixed(2)), reference.trim() || null, paid, id]
-    );
-    this.audit('تسجيل دفعة مستخلص', id, { projectId: row.project_id, amount, totalPaid: paid, reference: reference.trim() || null });
+    const project = this.projects.getProjectById(row.project_id);
+    const result = this.db.executeFinancialTransaction((db) => {
+      db.run(
+        `UPDATE project_payment_certificates SET paid_amount = ROUND(?*100), payment_reference = ?, paid_at = CURRENT_TIMESTAMP,
+         status = CASE WHEN ? * 100 + 0.5 >= approved_amount THEN 'PAID' ELSE 'APPROVED' END WHERE id = ?`,
+        [Number(paid.toFixed(2)), reference.trim() || null, paid, id]
+      );
+      // GL bridge: certificate collections debit the tender account and credit
+      // customer receivables (1103). Each partial payment gets a sequenced
+      // reference id so postLedgerEntry stays idempotent per payment.
+      const seq = db.query<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM journal_entries WHERE reference_type = 'PROJECT_CERTIFICATE_PAYMENT' AND reference_id LIKE ?`,
+        [`${id}:%`]
+      )[0]?.count ?? 0;
+      const journalEntryId = postLedgerEntry(db.getDatabase(), {
+        date: new Date().toISOString().slice(0, 10),
+        description: `دفعة مستخلص مشروع ${project?.code ?? row.project_id}: ${row.certificate_number ?? id}`,
+        referenceType: 'PROJECT_CERTIFICATE_PAYMENT',
+        referenceId: `${id}:${seq + 1}`,
+        createdBy: actor.id,
+        branchId: project?.branchId ?? null,
+        companyId: project?.companyId ?? undefined,
+        lines: [
+          { accountCode: paymentAccountCode(paymentType), debit: amount, credit: 0 },
+          { accountCode: '1103', debit: 0, credit: amount },
+        ],
+      });
+      return { journalEntryId };
+    });
+    this.audit('تسجيل دفعة مستخلص', id, { projectId: row.project_id, amount, totalPaid: paid, reference: reference.trim() || null, journalEntryId: result.journalEntryId });
     return { paidAmount: Number(paid.toFixed(2)), remaining: Number((Number(row.approved_amount) - paid).toFixed(2)) };
   }
 
@@ -274,13 +302,39 @@ export class ProjectExecutionService {
     }
     if (input.budgetLineId && !this.db.query('SELECT id FROM project_budget_lines WHERE id = ? AND project_id = ?', [input.budgetLineId, input.projectId]).length) throw new Error('بند الميزانية لا يتبع المشروع.');
     const id = `pac_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-    this.db.run(
-      `INSERT INTO project_actual_cost_entries (id, project_id, estimate_version_id, budget_line_id, cost_date, category, description, amount, source_type, reference_id, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ROUND(?*100), ?, ?, ?, ?)`,
-      [id, input.projectId, input.versionId || null, input.budgetLineId || null, input.date, input.category.trim(), input.description.trim(), input.amount, input.sourceType || 'MANUAL', input.referenceId?.trim() || null, actor.id]
-    );
-    this.audit('تسجيل تكلفة فعلية للمشروع', id, { projectId: input.projectId, amount: input.amount, sourceType: input.sourceType || 'MANUAL' });
-    return { id };
+    const project = this.projects.getProjectById(input.projectId);
+    const sourceType = input.sourceType || 'MANUAL';
+    const result = this.db.executeFinancialTransaction((db) => {
+      db.run(
+        `INSERT INTO project_actual_cost_entries (id, project_id, estimate_version_id, budget_line_id, cost_date, category, description, amount, source_type, reference_id, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ROUND(?*100), ?, ?, ?, ?)`,
+        [id, input.projectId, input.versionId || null, input.budgetLineId || null, input.date, input.category.trim(), input.description.trim(), input.amount, sourceType, input.referenceId?.trim() || null, actor.id]
+      );
+      // GL bridge (Release 4): every actual cost accrues into project WIP
+      // (1301) against accrued project costs (2107) so project profitability
+      // reconciles with the ledger. Idempotent per cost-entry id; zero-value
+      // entries are record-only.
+      let journalEntryId: string | null = null;
+      if (input.amount > 0.004) {
+        journalEntryId = postLedgerEntry(db.getDatabase(), {
+          date: input.date,
+          description: `تكلفة فعلية مشروع ${project?.code ?? input.projectId}: ${input.description.trim()}`,
+          referenceType: 'PROJECT_ACTUAL_COST',
+          referenceId: id,
+          createdBy: actor.id,
+          branchId: project?.branchId ?? null,
+          companyId: project?.companyId ?? undefined,
+          lines: [
+            { accountCode: '1301', debit: input.amount, credit: 0 },
+            { accountCode: '2107', debit: 0, credit: input.amount },
+          ],
+        });
+        db.run('UPDATE project_actual_cost_entries SET journal_entry_id = ? WHERE id = ?', [journalEntryId, id]);
+      }
+      return { id, journalEntryId };
+    });
+    this.audit('تسجيل تكلفة فعلية للمشروع', id, { projectId: input.projectId, amount: input.amount, sourceType });
+    return { id: result.id, journalEntryId: result.journalEntryId };
   }
 
   /** Projects the actor may view, used to scope cross-project execution lists. */
@@ -530,6 +584,11 @@ export class ProjectExecutionService {
       return sum + Number(item.plannedAmount || 0) * Math.min(1, actual / Math.max(Number(item.plannedAmount) || 1, 1));
     }, 0);
     const categories = new Set([...budget.map((item) => item.category), ...costByCategory.keys()]);
+    const progressPct = Math.min(100, Math.max(0, Number(project?.progress) || 0));
+    const earnedValue = plannedCost * (progressPct / 100);
+    const estimateAtCompletion = actualCost + Math.max(0, plannedCost - earnedValue);
+    const estimateToComplete = Math.max(0, estimateAtCompletion - actualCost);
+    const forecastVariance = plannedCost - estimateAtCompletion;
     if (!canFinancials) {
       return {
         contractValue: null as any,
@@ -540,6 +599,9 @@ export class ProjectExecutionService {
         paidAmount: null as any,
         remainingContract: null as any,
         completionPercent: null as any,
+        estimateAtCompletion: null as any,
+        estimateToComplete: null as any,
+        forecastVariance: null as any,
         schedule: [...categories].map((category) => ({ title: category, plannedAmount: null as any, actualAmount: null as any })),
       };
     }
@@ -549,6 +611,7 @@ export class ProjectExecutionService {
       certifiedAmount: Number(certs?.approved) || 0, paidAmount: Number(certs?.paid) || 0,
       remainingContract: (Number(project?.contractValue) || 0) - actualCost,
       completionPercent: plannedCost ? Math.min(100, (completion / plannedCost) * 100) : 0,
+      estimateAtCompletion, estimateToComplete, forecastVariance,
       schedule: [...categories].map((category) => ({ title: category, plannedAmount: budget.filter((line) => line.category === category).reduce((sum, line) => sum + Number(line.plannedAmount || 0), 0), actualAmount: costByCategory.get(category) || 0 })),
     };
   }

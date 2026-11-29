@@ -40,7 +40,10 @@ const FAMILY_HIDDEN_PATHS: Record<string, string[]> = {
     '/inventory/showroom-stock',
     '/retail',
   ],
-  // Manufacturing: produces goods — no service-vertical pages, no showroom, no promotions.
+  // Manufacturing / factories: factory-operations only — production, plants,
+  // warehouses, purchasing, HR, finance, reports, documents and settings.
+  // No sales floor, customers/CRM, projects, fleet, deliveries, POS or
+  // service-vertical pages.
   manufacturing: [
     '/hospitality',
     '/workshop',
@@ -49,11 +52,36 @@ const FAMILY_HIDDEN_PATHS: Record<string, string[]> = {
     '/pos',
     '/construction-estimate',
     '/inventory/showroom-stock',
-    '/customers/imported-products', '/customers/*/imported-products',
-    '/retail',
+    '/customers/imported-products', '/customers/*/imported-products', '/retail',
     '/promotions',
     '/ceramics',
     '/products/barcodes',
+    // Sales & order cycle
+    '/sales',
+    '/daily/sales',
+    '/daily/debts',
+    '/quotations',
+    '/orders',
+    '/returns',
+    // Customers / CRM / partners / projects
+    '/crm',
+    '/customers',
+    '/partners',
+    '/projects',
+    // Fleet & deliveries
+    '/fleet/dashboard',
+    '/vehicles',
+    '/drivers',
+    '/deliveries',
+    // POS cashier & sales commissions
+    '/cashboxes',
+    '/employees/commissions',
+    // Customer-credit finance pages
+    '/finance/receivables',
+    '/finance/debts',
+    '/finance/other-receivables',
+    '/finance/installments',
+    '/finance/epayment-settlements',
   ],
   // Construction: sites & contracts — no service-vertical pages.
   construction: [

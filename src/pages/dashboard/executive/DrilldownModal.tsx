@@ -29,7 +29,7 @@ const FULL_RECORD_ROUTE: Partial<Record<DrilldownKey, string>> = {
   inventory: '/inventory/valuation',
   inventoryValue: '/inventory/valuation',
   topProducts: '/sales/analytics',
-  slowMoving: '/inventory/alerts',
+  slowMoving: '/inventory/reorder-planning',
   branches: '/branches',
   employees: '/employees/commissions',
   cashFlow: '/finance/cash-forecast',

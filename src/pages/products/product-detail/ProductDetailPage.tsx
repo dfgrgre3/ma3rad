@@ -7,7 +7,7 @@ import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
-import { Product } from '../../../types';
+import { Product, ItemClass, InventoryValuationMethod } from '../../../types';
 import { getProductUnitLabel } from '../../../utils/products/productUnits';
 import { Tab } from './constants';
 import {
@@ -57,6 +57,7 @@ export const ProductDetailPage: React.FC = () => {
   const [form, setForm] = useState<ProductEditForm | null>(null);
   const [operationalFields, setOperationalFields] = useState<OperationalFieldDefinition[]>([]);
   const [operationalFieldValues, setOperationalFieldValues] = useState<Record<string, string>>({});
+  const [bomUsage, setBomUsage] = useState<Array<{ id: string; bomName: string; version: string; status: string; productName: string; role: 'FINISHED' | 'COMPONENT'; quantity: number | null; unit: string | null }>>([]);
   const operationalFieldService = useMemo(() => new OperationalFieldService(), []);
 
   const loadSeq = useRef(0);
@@ -113,6 +114,29 @@ export const ProductDetailPage: React.FC = () => {
         setSales(sales as SalesRow[]);
         setPurchases(purchases as PurchaseRow[]);
         setActivity(activity as ActivityRow[]);
+
+        if (can('manufacturing.bom.view') || can('manufacturing.view')) {
+          const usage = await db.queryAsync(
+            `SELECT b.id, b.name AS bomName, b.version, b.status, bp.name AS productName,
+                    'COMPONENT' AS role, i.quantity, i.unit
+             FROM bom_items i
+             JOIN bills_of_materials b ON b.id = i.bom_id
+             JOIN products bp ON bp.id = b.product_id
+             WHERE i.component_product_id = ?
+             UNION ALL
+             SELECT b.id, b.name AS bomName, b.version, b.status, bp.name AS productName,
+                    'FINISHED' AS role, NULL AS quantity, NULL AS unit
+             FROM bills_of_materials b
+             JOIN products bp ON bp.id = b.product_id
+             WHERE b.product_id = ?
+             ORDER BY productName, bomName`,
+            [id, id]
+          );
+          if (seq !== loadSeq.current) return;
+          setBomUsage(usage as typeof bomUsage);
+        } else {
+          setBomUsage([]);
+        }
       }
     } catch (e) { console.error(e); }
     finally { if (seq === loadSeq.current) setLoading(false); }
@@ -132,6 +156,14 @@ export const ProductDetailPage: React.FC = () => {
       piecesPerBox: String(product.piecesPerBox), metersPerBox: String(product.metersPerBox),
       isActive: product.isActive,
       trackSerials: !!product.trackSerials,
+      nameEn: product.nameEn || '',
+      itemClass: (product.itemClass || 'FINISHED') as ItemClass,
+      reorderPoint: String(product.reorderPoint ?? product.minStockLevel ?? 0),
+      leadTimeDays: String(product.leadTimeDays ?? 0),
+      valuationMethod: (product.valuationMethod || 'WEIGHTED_AVG') as InventoryValuationMethod,
+      trackLot: !!product.trackLot,
+      expiryDate: product.expiryDate || '',
+      storageDurationDays: String(product.storageDurationDays ?? 0),
     });
     setEditOpen(true);
   };
@@ -158,6 +190,14 @@ export const ProductDetailPage: React.FC = () => {
         maxStockLevel: Number(form.maxStockLevel) || 0,
         isActive: form.isActive,
         trackSerials: form.trackSerials,
+        nameEn: form.nameEn.trim(),
+        itemClass: form.itemClass || undefined,
+        reorderPoint: Number(form.reorderPoint) || 0,
+        leadTimeDays: Number(form.leadTimeDays) || 0,
+        valuationMethod: form.valuationMethod,
+        trackLot: form.trackLot,
+        expiryDate: form.expiryDate || null,
+        storageDurationDays: Number(form.storageDurationDays) || null,
       });
       setEditOpen(false);
       load();
@@ -203,6 +243,45 @@ export const ProductDetailPage: React.FC = () => {
               readOnly
             />
           </div>
+          {(can('manufacturing.bom.view') || can('manufacturing.view')) && (
+            <div className="mt-4 bg-surface rounded-xl border border-line p-5">
+              <h3 className="text-sm font-bold text-ink mb-3">الاستخدام في قوائم الخامات (BOM)</h3>
+              {bomUsage.length === 0 ? (
+                <p className="text-xs text-muted">لا يُستخدم هذا الصنف في أي قائمة مواد.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-right text-xs">
+                    <thead className="border-b border-line text-[10px] text-muted">
+                      <tr>
+                        <th className="py-1.5 font-bold">المنتج النهائي</th>
+                        <th className="py-1.5 font-bold">قائمة المواد</th>
+                        <th className="py-1.5 font-bold">الإصدار</th>
+                        <th className="py-1.5 font-bold">الدور</th>
+                        <th className="py-1.5 font-bold">الكمية</th>
+                        <th className="py-1.5 font-bold">الحالة</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {bomUsage.map((row) => (
+                        <tr key={`${row.id}-${row.role}-${row.quantity ?? ''}`}>
+                          <td className="py-1.5 font-semibold">{row.productName}</td>
+                          <td className="py-1.5">{row.bomName}</td>
+                          <td className="py-1.5 text-muted">{row.version}</td>
+                          <td className="py-1.5">
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${row.role === 'FINISHED' ? 'bg-primary-soft text-primary' : 'bg-warning-soft text-warning'}`}>
+                              {row.role === 'FINISHED' ? 'منتج نهائي' : 'مكوّن'}
+                            </span>
+                          </td>
+                          <td className="py-1.5 font-bold">{row.quantity != null ? `${row.quantity} ${row.unit || ''}` : '—'}</td>
+                          <td className="py-1.5 text-muted">{row.status}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </>}
 
         {tab === 'inventory' && can('inventory.view') && <InventoryTab product={product} stock={stock} />}

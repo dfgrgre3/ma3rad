@@ -9,6 +9,10 @@ import { PermissionService } from '../../../services/domains/auth/PermissionServ
 import { BranchService } from '../../../services/domains/organization/BranchService';
 import { EmployeeDepartmentAccessService, type DepartmentScope } from '../../../services/domains/auth/EmployeeDepartmentAccessService';
 import { AuthorizationAdminService } from '../../../services/domains/auth/permissions/authorizationAdminService';
+import type { PermissionScope } from '../../../services/domains/auth/permissions/userPermissionService';
+import { CompanyService } from '../../../services/domains/organization/CompanyService';
+import { SiteService } from '../../../services/domains/organization/SiteService';
+import { ProjectService } from '../../../services/domains/projects/ProjectService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { CentralLimitGuard } from '../../../components/ui/CentralLimitGuard';
 import { useToast } from '../../../components/ui/Toast';
@@ -699,9 +703,10 @@ const PermissionOverrides: React.FC<{
   onSaved: () => void;
 }> = ({ user, roles, onClose, onSaved }) => {
   const toast = useToast();
-  const [overrides, setOverrides] = useState<Record<string, 'GRANT' | 'DENY'>>({});
+  const [overrides, setOverrides] = useState<Record<string, { effect: 'GRANT' | 'DENY'; scope: PermissionScope }>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
+  const [scopeOptions, setScopeOptions] = useState<{ companies: { id: string; name: string }[]; sites: { id: string; name: string }[]; projects: { id: string; name: string }[] }>({ companies: [], sites: [], projects: [] });
   const rolePerms = useMemo(() => new Set(PermissionService.getRolePermissions(user.role)), [user.role]);
   const modules = useMemo(() => PermissionService.getModules(), []);
   const catalog = useMemo(() => PermissionService.getCatalog(), []);
@@ -709,19 +714,45 @@ const PermissionOverrides: React.FC<{
 
   useEffect(() => {
     const rows = PermissionService.getUserOverrides(user.id);
-    const map: Record<string, 'GRANT' | 'DENY'> = {};
-    for (const row of rows) map[row.code] = row.effect;
+    const map: Record<string, { effect: 'GRANT' | 'DENY'; scope: PermissionScope }> = {};
+    for (const row of rows) {
+      // صف واحد معروض لكل كود — عند وجود عدة نطاقات لنفس الكود يُعتمد أولها
+      // وأي حفظ يستبدل كل الصفوف (replaceUserOverrideScopes).
+      if (!map[row.code]) {
+        map[row.code] = {
+          effect: row.effect === 'DENY' ? 'DENY' : 'GRANT',
+          scope: { companyId: row.companyId || undefined, siteId: row.siteId || undefined, projectId: row.projectId || undefined },
+        };
+      }
+    }
     setOverrides(map);
+    // قوائم النطاق اختيارية — تُحمَّل بأقصى تساهل فلا يكسر غياب صلاحية ما الصفحة.
+    try {
+      setScopeOptions({
+        companies: new CompanyService().getAllCompanies(false).map((c) => ({ id: c.id, name: c.name })),
+        sites: new SiteService().getSites({ includeInactive: false }).map((s) => ({ id: s.id, name: s.name })),
+        projects: new ProjectService().getProjects().map((p) => ({ id: p.id, name: p.name ?? p.code ?? p.id })),
+      });
+    } catch {
+      /* قوائم فارغة — تبقى خانات «الكل» فقط */
+    }
   }, [user.id]);
 
-  const setEffect = (code: string, effect: 'INHERIT' | 'GRANT' | 'DENY') => {
+  const persistOverride = (code: string, effect: 'INHERIT' | 'GRANT' | 'DENY', scope?: PermissionScope) => {
+    const current = overrides[code];
+    const resolvedScope = scope ?? current?.scope ?? {};
     setBusy(true);
     try {
-      PermissionService.setUserOverride(user.id, code, effect === 'INHERIT' ? null : effect, AuthService.getCurrentUser());
+      PermissionService.replaceUserOverrideScopes(
+        user.id,
+        code,
+        effect === 'INHERIT' ? [] : [{ effect, scope: resolvedScope }],
+        AuthService.getCurrentUser()
+      );
       setOverrides((prev) => {
         const next = { ...prev };
         if (effect === 'INHERIT') delete next[code];
-        else next[code] = effect;
+        else next[code] = { effect, scope: resolvedScope };
         return next;
       });
       onSaved();
@@ -730,6 +761,14 @@ const PermissionOverrides: React.FC<{
     } finally {
       setBusy(false);
     }
+  };
+
+  const setEffect = (code: string, effect: 'INHERIT' | 'GRANT' | 'DENY') => persistOverride(code, effect);
+
+  const setScopeDim = (code: string, dim: keyof PermissionScope, value: string) => {
+    const current = overrides[code];
+    if (!current) return;
+    persistOverride(code, current.effect, { ...current.scope, [dim]: value || undefined });
   };
 
   return (
@@ -752,7 +791,7 @@ const PermissionOverrides: React.FC<{
             const perms = catalog.filter((p) => p.module === module);
             const counts = perms.reduce(
               (acc, p) => {
-                const effect = overrides[p.code];
+                const effect = overrides[p.code]?.effect;
                 if (effect === 'GRANT') acc.grant += 1;
                 if (effect === 'DENY') acc.deny += 1;
                 return acc;
@@ -776,6 +815,24 @@ const PermissionOverrides: React.FC<{
                     {perms.map((perm) => {
                       const override = overrides[perm.code];
                       const roleHas = rolePerms.has(perm.code);
+                      const effect = override?.effect;
+                      const scope = override?.scope ?? {};
+                      const scopeSelect = (
+                        dim: keyof PermissionScope,
+                        label: string,
+                        options: { id: string; name: string }[]
+                      ) => (
+                        <select
+                          disabled={busy}
+                          value={scope[dim] ?? ''}
+                          onChange={(e) => setScopeDim(perm.code, dim, e.target.value)}
+                          title={label}
+                          className="rounded-lg border border-line bg-surface-muted px-1.5 py-1 text-[10px] font-bold text-ink-secondary max-w-[110px]"
+                        >
+                          <option value="">{label}: الكل</option>
+                          {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                        </select>
+                      );
                       return (
                         <div key={perm.code} className="flex flex-wrap items-center gap-2 px-4 py-2">
                           <div className="min-w-0 flex-1">
@@ -784,14 +841,21 @@ const PermissionOverrides: React.FC<{
                               {perm.code} {roleHas ? '• ممنوحة للدور' : '• غير ممنوحة للدور'}
                             </div>
                           </div>
+                          {effect && (
+                            <div className="flex items-center gap-1">
+                              {scopeSelect('companyId', 'شركة', scopeOptions.companies)}
+                              {scopeSelect('siteId', 'موقع', scopeOptions.sites)}
+                              {scopeSelect('projectId', 'مشروع', scopeOptions.projects)}
+                            </div>
+                          )}
                           <select
                             disabled={busy}
-                            value={override || 'INHERIT'}
+                            value={effect || 'INHERIT'}
                             onChange={(e) => setEffect(perm.code, e.target.value as 'INHERIT' | 'GRANT' | 'DENY')}
                             className={`rounded-lg border px-2 py-1 text-[11px] font-bold ${
-                              override === 'GRANT'
+                              effect === 'GRANT'
                                 ? 'border-success bg-success-soft text-success'
-                                : override === 'DENY'
+                                : effect === 'DENY'
                                   ? 'border-danger bg-danger-soft text-danger'
                                   : 'border-line bg-surface-muted text-ink-secondary '
                             }`}

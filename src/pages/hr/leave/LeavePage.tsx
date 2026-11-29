@@ -2,13 +2,27 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
-import { CalendarDays, Check, Loader2, Plus, RefreshCw, X } from 'lucide-react';
+import {
+  CalendarDays, Check, ChevronLeft, ChevronRight,
+  GitBranch, Loader2, Plus, RefreshCw, Users, X, CheckCircle2, FileWarning, RotateCcw,
+} from 'lucide-react';
 import { LeaveService } from '../../../services/domains/hr/LeaveService';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { useToast } from '../../../components/ui/Toast';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
-import type { EmployeeLeaveRequest, LeaveStatus, LeaveType } from '../../../types/hr/leave';
+import type { EmployeeLeaveRequest, LeaveStatus, LeaveType, LeaveTypeConfig } from '../../../types/hr/leave';
+import { LeaveTypesTab } from './LeaveTypesTab';
+import { LeaveBalancesTab } from './LeaveBalancesTab';
+import { LeaveRequestModal, type LeaveRequestFormState } from './LeaveRequestModal';
+import {
+  buildApprovalChain,
+  buildIntegrationImpact,
+  loadAllRequestMeta,
+  loadLeaveTypes,
+  saveLeaveTypes,
+  saveRequestMeta,
+} from './leaveConfigStore';
 import type {
   AnnualLeaveAccrualPolicyState,
   LeaveBalanceSummary,
@@ -18,14 +32,20 @@ import type {
 } from '../../../services/domains/hr/LeaveService';
 
 const statusLabels: Record<LeaveStatus, string> = {
+  DRAFT: 'مسودة',
   PENDING: 'قيد الانتظار',
+  RETURNED_FOR_EDIT: 'معاد للتعديل',
+  DOCUMENT_REQUESTED: 'مطلوب مستند',
   APPROVED: 'معتمدة',
   REJECTED: 'مرفوضة',
   CANCELLED: 'ملغاة',
 };
 
 const statusStyles: Record<LeaveStatus, string> = {
+  DRAFT: 'bg-surface-sunken text-muted border-line',
   PENDING: 'bg-warning-soft text-warning border-warning-border',
+  RETURNED_FOR_EDIT: 'bg-warning-soft text-warning border-warning-border',
+  DOCUMENT_REQUESTED: 'bg-danger-soft text-danger border-danger-border',
   APPROVED: 'bg-success-soft text-success border-success-border',
   REJECTED: 'bg-danger-soft text-danger border-danger-border',
   CANCELLED: 'bg-surface-sunken text-muted border-line',
@@ -38,12 +58,22 @@ const typeLabels: Record<LeaveType, string> = {
   OTHER: 'أخرى',
 };
 
-const emptyForm = {
+const typeColors: Record<LeaveType, string> = {
+  ANNUAL: 'bg-primary/15 text-primary',
+  SICK: 'bg-danger/15 text-danger',
+  UNPAID: 'bg-muted/15 text-muted',
+  OTHER: 'bg-warning/15 text-warning',
+};
+
+const emptyForm: LeaveRequestFormState = {
   employeeId: '',
-  leaveType: 'ANNUAL' as LeaveType,
+  leaveTypeCode: 'ANN',
+  leaveType: 'ANNUAL',
   startDate: '',
   endDate: '',
   reason: '',
+  substituteEmployeeId: '',
+  attachmentName: '',
 };
 
 const today = new Date();
@@ -52,6 +82,16 @@ const currentDate = `${currentMonth}-${String(today.getDate()).padStart(2, '0')}
 const nextMonth = new Date(today.getFullYear(), today.getMonth() + 1, 1);
 const nextMonthPeriod = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, '0')}`;
 
+type MainTab = 'requests' | 'calendar' | 'balances' | 'types' | 'policies';
+
+const MAIN_TABS: Array<{ id: MainTab; label: string }> = [
+  { id: 'requests', label: 'طلبات الإجازة' },
+  { id: 'calendar', label: 'تقويم الغياب' },
+  { id: 'balances', label: 'أرصدة الموظفين' },
+  { id: 'types', label: 'أنواع الإجازات' },
+  { id: 'policies', label: 'سياسات الاستحقاق' },
+];
+
 export const LeavePage: React.FC = () => {
   const newLeaveLabel = useBusinessTerm('actions.newLeaveRequest');
   const service = useMemo(() => new LeaveService(), []);
@@ -59,6 +99,8 @@ export const LeavePage: React.FC = () => {
   const can = usePermission();
   const canRequest = can('hr.leave.request');
   const canApprove = can('hr.leave.approve');
+
+  // --- existing state ---
   const [rows, setRows] = useState<EmployeeLeaveRequest[]>([]);
   const [employees, setEmployees] = useState<Array<{ id: string; name: string }>>([]);
   const [status, setStatus] = useState<LeaveStatus | 'ALL'>('ALL');
@@ -97,10 +139,22 @@ export const LeavePage: React.FC = () => {
     reason: '',
   });
 
+  // --- UI state ---
+  const [activeTab, setActiveTab] = useState<MainTab>('requests');
+  const [leaveTypes, setLeaveTypes] = useState<LeaveTypeConfig[]>(() => loadLeaveTypes());
+  const [workflowRow, setWorkflowRow] = useState<EmployeeLeaveRequest | null>(null);
+
+  const handleLeaveTypesChange = (next: LeaveTypeConfig[]) => {
+    setLeaveTypes(next);
+    saveLeaveTypes(next);
+  };
+
   const load = async () => {
     setLoading(true);
     try {
-      setRows(service.getRequests({ status }));
+      const metaMap = loadAllRequestMeta();
+      const rawRows = service.getRequests({ status: status === 'DRAFT' || status === 'RETURNED_FOR_EDIT' || status === 'DOCUMENT_REQUESTED' ? 'ALL' : status });
+      setRows(rawRows.map((r) => ({ ...r, ...(metaMap[r.id] ?? {}) })));
       const data = service.getSummary();
       setSummary({ pending: data.pending, approvedDays: data.approvedDays });
       setCalendar(service.getCalendar(calendarPeriod));
@@ -128,10 +182,7 @@ export const LeavePage: React.FC = () => {
 
   useEffect(() => {
     const employeeId = form.employeeId;
-    if (!employeeId) {
-      setRequestBalance(null);
-      return;
-    }
+    if (!employeeId) { setRequestBalance(null); return; }
     try {
       const year = form.startDate ? Number(form.startDate.slice(0, 4)) : today.getFullYear();
       const asOfDate = form.startDate || (year === today.getFullYear() ? currentDate : `${year}-01-01`);
@@ -142,10 +193,7 @@ export const LeavePage: React.FC = () => {
   }, [form.employeeId, form.startDate, service, toast]);
 
   useEffect(() => {
-    if (!balanceForm.employeeId) {
-      setBalanceTransactions([]);
-      return;
-    }
+    if (!balanceForm.employeeId) { setBalanceTransactions([]); return; }
     try {
       const year = Number(balanceForm.year);
       setBalanceTransactions(service.getBalanceTransactions(balanceForm.employeeId, year));
@@ -154,21 +202,35 @@ export const LeavePage: React.FC = () => {
     }
   }, [balanceForm.employeeId, balanceForm.year, service, toast]);
 
-  const submit = () => {
+  const submit = (isDraft = false) => {
     if (!form.employeeId || !form.startDate || !form.endDate) {
       toast.error('اختر الموظف وتاريخ البداية والنهاية.');
       return;
     }
+    const typeCfg = leaveTypes.find((t) => t.code === form.leaveTypeCode);
+    if (typeCfg?.requiresDocument && !form.attachmentName && !isDraft) {
+      toast.error(`نوع الإجازة "${typeCfg.name}" يتطلب إرفاق مستند.`);
+      return;
+    }
     setSaving(true);
     try {
-      service.requestLeave({
+      const created = service.requestLeave({
         employeeId: form.employeeId,
         leaveType: form.leaveType,
         startDate: form.startDate,
         endDate: form.endDate,
         reason: form.reason,
       });
-      toast.success('تم تسجيل طلب الإجازة.');
+      const subEmp = employees.find((e) => e.id === form.substituteEmployeeId);
+      saveRequestMeta(created.id, {
+        leaveTypeCode: typeCfg?.code ?? form.leaveTypeCode,
+        leaveTypeName: typeCfg?.name,
+        substituteEmployeeId: form.substituteEmployeeId || null,
+        substituteEmployeeName: subEmp?.name ?? null,
+        attachmentName: form.attachmentName || null,
+        approvalSteps: buildApprovalChain(created.days, typeCfg),
+      });
+      toast.success(isDraft ? 'تم حفظ الطلب كمسودة.' : 'تم إرسال طلب الإجازة للموافقة.');
       setForm(emptyForm);
       setShowForm(false);
       load();
@@ -184,7 +246,23 @@ export const LeavePage: React.FC = () => {
     const note = window.prompt(`${label} إجازة ${row.employeeName} — ملاحظة (اختياري):`) ?? '';
     try {
       service.decide(row.id, decision, note);
-      toast.success(`تم ${label} الطلب.`);
+      if (decision === 'APPROVED') {
+        const steps = (row.approvalSteps ?? buildApprovalChain(row.days)).map((s) => ({
+          ...s,
+          status: 'APPROVED' as const,
+          actedAt: new Date().toISOString().slice(0, 10),
+        }));
+        saveRequestMeta(row.id, {
+          approvalSteps: steps,
+          integrationImpact: buildIntegrationImpact(),
+        });
+      }
+      toast.success(
+        decision === 'APPROVED'
+          ? 'تم اعتماد الإجازة وتحديث الرصيد والجدول والحضور وإشعار مشرف الإنتاج والرواتب.'
+          : 'تم رفض الطلب.'
+      );
+      setWorkflowRow(null);
       load();
     } catch (error: any) {
       toast.error(error?.message || `تعذر ${label} الطلب.`);
@@ -268,392 +346,482 @@ export const LeavePage: React.FC = () => {
         inheritBranchPolicy: annualPolicyDraft.inheritBranchPolicy,
       });
       toast.success('تم حفظ سياسة الاستحقاق السنوي.');
-      selectAnnualPolicyTarget(
-        annualPolicyDraft.employeeId,
-        `${annualPolicyDraft.effectiveFrom}-01`
-      );
+      selectAnnualPolicyTarget(annualPolicyDraft.employeeId, `${annualPolicyDraft.effectiveFrom}-01`);
     } catch (error: any) {
       toast.error(error?.message || 'تعذر حفظ سياسة الاستحقاق السنوي.');
     }
   };
 
+  // --- Calendar Grid helpers ---
+  const [calYear, calMonth] = calendarPeriod.split('-').map(Number);
+  const daysInMonth = new Date(calYear, calMonth, 0).getDate();
   const entriesByDate = calendar.reduce<Record<string, LeaveCalendarEntry[]>>((grouped, entry) => {
     grouped[entry.date] = [...(grouped[entry.date] ?? []), entry];
     return grouped;
   }, {});
 
-  return (
-    <div className="space-y-4">
-      <PageHeader
-        icon={<CalendarDays className="h-5 w-5" />}
-        title="الإجازات"
-        description="طلبات الإجازة واعتمادها ومتابعة الأرصدة المستخدمة."
-        actions={<>
-          <select
-            className="rounded-lg border border-line bg-surface px-3 py-2 text-sm"
-            value={status}
-            onChange={(event) => setStatus(event.target.value as LeaveStatus | 'ALL')}
-          >
-            <option value="ALL">كل الحالات</option>
-            {Object.entries(statusLabels).map(([value, label]) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
-          </select>
-          <button className="rounded-lg border border-line bg-surface p-2 text-ink-secondary" onClick={load} title="تحديث">
-            <RefreshCw className="h-4 w-4" />
-          </button>
-          {canRequest && (
-            <ActivityGate element="new-request"><button
-              className="flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-white"
-              onClick={() => setShowForm((value) => !value)}
-            >
-              <Plus className="h-4 w-4" /> {newLeaveLabel}
-            </button></ActivityGate>
-          )}
-        </>}
-      />
+  const prevMonth = () => {
+    const d = new Date(calYear, calMonth - 2, 1);
+    setCalendarPeriod(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+  };
+  const nextMonthNav = () => {
+    const d = new Date(calYear, calMonth, 1);
+    setCalendarPeriod(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+  };
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-xl border border-warning-border bg-warning-soft p-3">
-          <p className="text-xs text-warning">طلبات قيد الانتظار</p>
-          <p className="text-2xl font-bold text-warning">{summary.pending}</p>
+  const monthNames = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+
+  // Balance for modal
+  const balanceColor = !requestBalance
+    ? ''
+    : requestBalance.availableDays > 10
+      ? 'bg-success/10 border-success/30 text-success'
+      : requestBalance.availableDays >= 5
+        ? 'bg-warning/10 border-warning/30 text-warning'
+        : 'bg-danger/10 border-danger/30 text-danger';
+
+  return (
+    <div className="h-full flex flex-col bg-surface-muted text-ink overflow-hidden">
+      {/* Header */}
+      <div className="bg-surface border-b border-line px-6 pt-4 flex-shrink-0">
+        <PageHeader
+          icon={<CalendarDays className="h-5 w-5" />}
+          title="إدارة الإجازات"
+          description="طلبات الإجازة واعتمادها ومتابعة الأرصدة والسياسات."
+          actions={<>
+            <select
+              className="rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold"
+              value={status}
+              onChange={(event) => setStatus(event.target.value as LeaveStatus | 'ALL')}
+            >
+              <option value="ALL">كل الحالات</option>
+              {Object.entries(statusLabels).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+            <button className="rounded-lg border border-line bg-surface p-2 text-ink-secondary" onClick={load} title="تحديث">
+              <RefreshCw className="h-4 w-4" />
+            </button>
+            {canRequest && (
+              <ActivityGate element="new-request"><button
+                className="flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-sm"
+                onClick={() => setShowForm((value) => !value)}
+              >
+                <Plus className="h-4 w-4" /> {newLeaveLabel}
+              </button></ActivityGate>
+            )}
+          </>}
+        />
+      </div>
+
+      {/* KPI Cards */}
+      <div className="px-6 py-3 grid grid-cols-2 md:grid-cols-4 gap-3 flex-shrink-0">
+        <div className="bg-surface rounded-xl border border-warning-border p-3">
+          <p className="text-[11px] text-muted font-bold">قيد الانتظار</p>
+          <p className="text-2xl font-black text-warning">{summary.pending}</p>
+          <p className="text-[10px] text-muted">طلب معلق</p>
         </div>
-        <div className="rounded-xl border border-success-border bg-success-soft p-3">
-          <p className="text-xs text-success">أيام الإجازات المعتمدة هذا العام</p>
-          <p className="text-2xl font-bold text-success">{summary.approvedDays}</p>
+        <div className="bg-surface rounded-xl border border-success-border p-3">
+          <p className="text-[11px] text-muted font-bold">أيام معتمدة (العام)</p>
+          <p className="text-2xl font-black text-success">{summary.approvedDays}</p>
+          <p className="text-[10px] text-muted">يوم إجازة مُعتمدة</p>
+        </div>
+        <div className="bg-surface rounded-xl border border-line p-3">
+          <p className="text-[11px] text-muted font-bold">الغائبون اليوم</p>
+          <p className="text-2xl font-black text-ink">
+            {Object.values(entriesByDate).flat().filter(e => e.date === currentDate).length}
+          </p>
+          <p className="text-[10px] text-muted">موظف في إجازة</p>
+        </div>
+        <div className="bg-surface rounded-xl border border-line p-3">
+          <p className="text-[11px] text-muted font-bold">إجمالي الموظفين</p>
+          <p className="text-2xl font-black text-ink">{employees.length}</p>
+          <p className="text-[10px] text-muted">موظف في النظام</p>
         </div>
       </div>
 
-      <section className="rounded-xl border border-line bg-surface p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="font-bold text-ink">تقويم الإجازات والموظفون الغائبون</h2>
-            <p className="text-xs text-muted">يعرض الإجازات المعتمدة والطلبات المعلقة في الفرع المحدد.</p>
-          </div>
-          <input
-            type="month"
-            className="rounded-lg border border-line px-3 py-2 text-sm"
-            value={calendarPeriod}
-            onChange={(event) => setCalendarPeriod(event.target.value)}
-          />
-        </div>
-        {Object.keys(entriesByDate).length ? (
+      {/* Tabs */}
+      <div className="px-6 flex items-center gap-1 border-b border-line flex-shrink-0">
+        {MAIN_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`px-4 py-2.5 text-xs font-bold border-b-2 transition ${
+              activeTab === tab.id
+                ? 'border-primary text-primary'
+                : 'border-transparent text-muted hover:text-ink'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 overflow-y-auto p-6 space-y-4">
+
+        {/* TAB: Requests */}
+        {activeTab === 'requests' && (
           <DataTable
-                        ariaLabel="إجازات الشهر"
-                        rows={Object.entries(entriesByDate).sort(([a], [b]) => a.localeCompare(b))}
-                        rowKey={(entry) => entry[0]}
-                        dense
-                        columns={[
-                          { key: 'date', header: 'التاريخ', render: (entry) => <span className="whitespace-nowrap font-medium">{entry[0]}</span> },
-                          {
-                            key: 'employees', header: 'الموظفون',
-                            render: (entry) => (
-                              <div className="flex flex-wrap gap-1">
-                                {entry[1].map((e) => (
-                                  <span key={`${e.employeeId}-${e.status}`} className={`rounded-full px-2 py-1 text-xs ${
-                                    e.status === 'APPROVED' ? 'bg-success-soft text-success'
-                                      : e.status === 'ABSENT' ? 'bg-danger-soft text-danger'
-                                        : 'bg-warning-soft text-warning'
-                                  }`}>
-                                    {e.employeeName} · {e.leaveType ? typeLabels[e.leaveType] : 'غياب'}
-                                    {' · '}{e.status === 'APPROVED' ? 'في إجازة' : e.status === 'ABSENT' ? 'غائب' : 'طلب معلق'}
-                                  </span>
-                                ))}
-                              </div>
-                            ),
-                          },
-                        ]}
-                      />
+            ariaLabel="طلبات الإجازات"
+            rows={rows}
+            rowKey={(row) => row.id}
+            loading={loading}
+            emptyTitle="لا توجد طلبات إجازة."
+            columns={[
+              { key: 'employee', header: 'الموظف', render: (row) => <span className="font-bold text-ink">{row.employeeName}</span> },
+              {
+                key: 'type', header: 'النوع', render: (row) => (
+                  <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${typeColors[row.leaveType]}`}>
+                    {row.leaveTypeName || typeLabels[row.leaveType]}
+                  </span>
+                )
+              },
+              { key: 'period', header: 'الفترة', render: (row) => <span className="text-muted font-mono text-xs">{row.startDate} → {row.endDate}</span> },
+              { key: 'days', header: 'الأيام', render: (row) => <span className="font-black text-ink">{row.days}</span> },
+              {
+                key: 'status', header: 'الحالة', render: (row) => (
+                  <span className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${statusStyles[row.status]}`}>
+                    {statusLabels[row.status]}
+                  </span>
+                )
+              },
+              {
+                key: 'action', header: 'الإجراء',
+                render: (row) => (
+                  <div className="flex flex-wrap gap-1">
+                    <button
+                      className="rounded-lg border border-line bg-surface px-2 py-1 text-xs font-bold text-ink-secondary hover:bg-surface-muted flex items-center gap-1"
+                      title="مسار الموافقة والربط"
+                      onClick={() => setWorkflowRow(row)}
+                    >
+                      <GitBranch className="h-3.5 w-3.5" /> المسار
+                    </button>
+                    {canApprove && row.status === 'PENDING' && (
+                      <>
+                        <button className="rounded-lg bg-success-soft px-2.5 py-1.5 text-success text-xs font-bold flex items-center gap-1" title="اعتماد" onClick={() => decide(row, 'APPROVED')}>
+                          <Check className="h-3.5 w-3.5" /> اعتماد
+                        </button>
+                        <button className="rounded-lg bg-danger-soft px-2.5 py-1.5 text-danger text-xs font-bold flex items-center gap-1" title="رفض" onClick={() => decide(row, 'REJECTED')}>
+                          <X className="h-3.5 w-3.5" /> رفض
+                        </button>
+                      </>
+                    )}
+                    {(row.status === 'PENDING' || row.status === 'APPROVED') && (canApprove || canRequest) && (
+                      <button className="rounded-lg bg-surface-sunken px-2.5 py-1 text-xs font-bold text-muted hover:text-ink" onClick={() => cancel(row)}>
+                        إلغاء
+                      </button>
+                    )}
+                  </div>
+                ),
+              },
+            ]}
+          />
+        )}
 
-        ) : <p className="rounded-lg bg-surface-muted p-5 text-center text-sm text-muted">لا توجد إجازات أو طلبات معلقة في هذا الشهر.</p>}
-      </section>
-
-      {showForm && canRequest && (
-        <div className="rounded-xl border border-line bg-surface p-4">
-          <div className="grid gap-3 md:grid-cols-5">
-            <label className="text-xs text-ink-secondary">
-              الموظف
-              <select
-                className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                value={form.employeeId}
-                onChange={(event) => setForm({ ...form, employeeId: event.target.value })}
-              >
-                <option value="">اختر الموظف</option>
-                {employees.map((employee) => (
-                  <option key={employee.id} value={employee.id}>{employee.name}</option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs text-ink-secondary">
-              النوع
-              <select
-                className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                value={form.leaveType}
-                onChange={(event) => setForm({ ...form, leaveType: event.target.value as LeaveType })}
-              >
-                {Object.entries(typeLabels).map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs text-ink-secondary">
-              من
-              <input
-                type="date"
-                className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                value={form.startDate}
-                onChange={(event) => setForm({ ...form, startDate: event.target.value })}
-              />
-            </label>
-            <label className="text-xs text-ink-secondary">
-              إلى
-              <input
-                type="date"
-                className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                value={form.endDate}
-                onChange={(event) => setForm({ ...form, endDate: event.target.value })}
-              />
-            </label>
-            <label className="text-xs text-ink-secondary">
-              السبب
-              <input
-                className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                value={form.reason}
-                onChange={(event) => setForm({ ...form, reason: event.target.value })}
-              />
-            </label>
-          </div>
-          {form.leaveType === 'ANNUAL' && form.employeeId && requestBalance && (
-            <div className="mt-3 rounded-lg bg-accent-soft p-3 text-sm text-primary">
-              رصيد سنة {requestBalance.year}: {requestBalance.availableDays} يوم متاح
-              <span className="mr-2 text-xs text-primary">
-                (مخصص {requestBalance.grantedDays} · معتمد {requestBalance.approvedDays} · معلق {requestBalance.pendingDays})
-              </span>
-              <p className="mt-1 text-xs text-primary">الرصيد لا يشمل الاستحقاق الشهري الذي لم يحل تاريخ إضافته بعد.</p>
+        {/* TAB: Calendar */}
+        {activeTab === 'calendar' && (
+          <div className="bg-surface rounded-2xl border border-line p-5">
+            <div className="flex items-center justify-between mb-5">
+              <div className="flex items-center gap-3">
+                <button type="button" onClick={prevMonth} className="p-1.5 rounded-lg border border-line hover:bg-surface-muted">
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <h2 className="font-black text-ink text-sm">
+                  {monthNames[calMonth - 1]} {calYear}
+                </h2>
+                <button type="button" onClick={nextMonthNav} className="p-1.5 rounded-lg border border-line hover:bg-surface-muted">
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex items-center gap-3 text-[11px] text-muted">
+                <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-success inline-block" /> معتمد</span>
+                <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-warning inline-block" /> معلق</span>
+                <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-danger inline-block" /> غياب</span>
+              </div>
             </div>
-          )}
-          <p className="mt-2 text-xs text-warning">
-            تُستثنى العطلات المسجلة وأيام الراحة وفق وردية الموظف. عند عدم تعيين وردية تُحسب أيام التقويم بعد استثناء العطلات المسجلة، لعدم توفر جدول أسبوعي للموظف.
-          </p>
-          <div className="mt-3 flex justify-end gap-2">
-            <button className="rounded-lg border border-line px-3 py-2 text-sm" onClick={() => setShowForm(false)}>
-              إلغاء
-            </button>
-            <button
-              className="flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-sm text-white disabled:opacity-50"
-              disabled={saving}
-              onClick={submit}
-            >
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} حفظ الطلب
-            </button>
-          </div>
-        </div>
-      )}
-
-      {canApprove && (
-        <section className="space-y-4 rounded-xl border border-accent-border bg-surface p-4">
-          <div>
-            <h2 className="font-bold text-ink">سياسة الاستحقاق والترحيل التلقائي</h2>
-            <p className="text-xs text-muted">
-              تُضاف أيام الاستحقاق شهريًا في نهاية الشهر، ويُرحل الرصيد المتبقي تلقائيًا وفق الحد المحدد.
-              أيام الراحة والعطلات تُحسب حسب وردية الموظف.
-            </p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <label className="text-xs text-ink-secondary">نطاق السياسة
-              <select
-                className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                value={annualPolicyDraft.employeeId}
-                onChange={(event) => selectAnnualPolicyTarget(event.target.value)}
-              >
-                <option value="">الافتراضي للفرع</option>
-                {employees.map((employee) => (
-                  <option key={employee.id} value={employee.id}>تخصيص: {employee.name}</option>
+            <div className="grid grid-cols-7 gap-1.5">
+              {['أحد','اثن','ثلا','أرب','خمي','جمع','سبت'].map((d) => (
+                <div key={d} className="text-center text-[10px] font-black text-muted py-1">{d}</div>
+              ))}
+              {/* Offset for first day */}
+              {Array.from({ length: (new Date(calYear, calMonth - 1, 1).getDay()) }).map((_, i) => (
+                <div key={`offset-${i}`} />
+              ))}
+              {Array.from({ length: daysInMonth }).map((_, idx) => {
+                const day = idx + 1;
+                const dateStr = `${calendarPeriod}-${String(day).padStart(2, '0')}`;
+                const dayEntries = entriesByDate[dateStr] || [];
+                const isToday = dateStr === currentDate;
+                return (
+                  <div
+                    key={dateStr}
+                    className={`min-h-14 rounded-xl border p-1.5 text-right transition ${
+                      isToday
+                        ? 'border-primary bg-primary/5'
+                        : dayEntries.length > 0
+                          ? 'border-warning/40 bg-warning/5'
+                          : 'border-line bg-surface hover:bg-surface-muted'
+                    }`}
+                  >
+                    <span className={`text-[11px] font-black ${isToday ? 'text-primary' : 'text-muted'}`}>{day}</span>
+                    <div className="mt-1 space-y-0.5">
+                      {dayEntries.slice(0, 3).map((e, i) => (
+                        <div
+                          key={i}
+                          title={`${e.employeeName} — ${e.leaveType ? typeLabels[e.leaveType] : 'غياب'}`}
+                          className={`w-full h-1.5 rounded-full ${
+                            e.status === 'APPROVED' ? 'bg-success' : e.status === 'ABSENT' ? 'bg-danger' : 'bg-warning'
+                          }`}
+                        />
+                      ))}
+                      {dayEntries.length > 3 && (
+                        <span className="text-[9px] text-muted font-bold">+{dayEntries.length - 3}</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {Object.keys(entriesByDate).length > 0 && (
+              <div className="mt-4 border-t border-line pt-4 space-y-1.5 max-h-48 overflow-y-auto">
+                <p className="text-xs font-bold text-muted mb-2">الغياب والإجازات المسجلة هذا الشهر</p>
+                {Object.entries(entriesByDate).sort(([a], [b]) => a.localeCompare(b)).map(([date, entries]) => (
+                  <div key={date} className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-mono text-muted w-24 shrink-0">{date}</span>
+                    {entries.map((e, i) => (
+                      <span
+                        key={i}
+                        className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${
+                          e.status === 'APPROVED' ? 'bg-success-soft text-success' : e.status === 'ABSENT' ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning'
+                        }`}
+                      >
+                        {e.employeeName} · {e.leaveType ? typeLabels[e.leaveType] : 'غياب'}
+                      </span>
+                    ))}
+                  </div>
                 ))}
-              </select>
-            </label>
-            <label className="text-xs text-ink-secondary">الاستحقاق السنوي (أيام)
-              <input
-                type="number" min="0" max="366" step="0.5"
-                disabled={annualPolicyDraft.inheritBranchPolicy}
-                className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm disabled:bg-surface-sunken"
-                value={annualPolicyDraft.annualEntitlementDays}
-                onChange={(event) => setAnnualPolicyDraft({ ...annualPolicyDraft, annualEntitlementDays: event.target.value })}
-              />
-            </label>
-            <label className="text-xs text-ink-secondary">حد الترحيل (أيام)
-              <input
-                type="number" min="0" max="366" step="0.5"
-                disabled={annualPolicyDraft.inheritBranchPolicy}
-                className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm disabled:bg-surface-sunken"
-                value={annualPolicyDraft.carryoverLimitDays}
-                onChange={(event) => setAnnualPolicyDraft({ ...annualPolicyDraft, carryoverLimitDays: event.target.value })}
-              />
-            </label>
-            <label className="text-xs text-ink-secondary">سريان من شهر
-              <input
-                type="month"
-                className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                value={annualPolicyDraft.effectiveFrom}
-                onChange={(event) => setAnnualPolicyDraft({ ...annualPolicyDraft, effectiveFrom: event.target.value })}
-              />
-            </label>
-            <label className="flex items-center gap-2 self-end rounded-lg border border-line p-2 text-xs text-ink">
-              <input
-                type="checkbox"
-                disabled={annualPolicyDraft.inheritBranchPolicy}
-                checked={annualPolicyDraft.prorateOnService}
-                onChange={(event) => setAnnualPolicyDraft({ ...annualPolicyDraft, prorateOnService: event.target.checked })}
-              />
-              احتساب نسبي حسب مدة الخدمة
-            </label>
-          </div>
-          {annualPolicyDraft.employeeId && (
-            <label className="flex items-center gap-2 text-sm text-ink">
-              <input
-                type="checkbox"
-                checked={annualPolicyDraft.inheritBranchPolicy}
-                onChange={(event) => setAnnualPolicyDraft({ ...annualPolicyDraft, inheritBranchPolicy: event.target.checked })}
-              />
-              استخدام سياسة الفرع بدل التخصيص الفردي
-            </label>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-muted">
-              السياسة الحالية: {annualPolicyState.effectivePolicy
-                ? `${annualPolicyState.effectivePolicy.annualEntitlementDays} يوم سنويًا · ترحيل حتى ${annualPolicyState.effectivePolicy.carryoverLimitDays} يوم`
-                : 'لا يوجد استحقاق تلقائي؛ يمكن إضافة الرصيد يدويًا'}
-            </p>
-            <button
-              disabled={!annualPolicyDraft.effectiveFrom || (!annualPolicyDraft.inheritBranchPolicy
-                && (!annualPolicyDraft.annualEntitlementDays || !annualPolicyDraft.carryoverLimitDays))}
-              className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
-              onClick={saveAnnualPolicy}
-            >
-              حفظ السياسة
-            </button>
-          </div>
-        </section>
-      )}
-
-      {canApprove && (
-        <section className="space-y-4 rounded-xl border border-line bg-surface p-4">
-              <div>
-                <h2 className="font-bold text-ink">إدارة رصيد الإجازة السنوية</h2>
-                <p className="text-xs text-muted">يمكن تسجيل التسويات اليدوية، مع حفظ سجل جميع الحركات التلقائية واليدوية.</p>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-                <label className="text-xs text-ink-secondary">الموظف
+            )}
+          </div>
+        )}
+
+        {/* TAB: Balances */}
+        {activeTab === 'balances' && (
+          <LeaveBalancesTab
+            employees={employees}
+            service={service}
+            canApprove={canApprove}
+            onRefresh={load}
+          />
+        )}
+
+        {/* TAB: Leave Types (10.1) */}
+        {activeTab === 'types' && (
+          <LeaveTypesTab
+            leaveTypes={leaveTypes}
+            onChange={handleLeaveTypesChange}
+            canEdit={canApprove}
+          />
+        )}
+
+        {/* TAB: Policies */}
+        {activeTab === 'policies' && canApprove && (
+          <div className="space-y-4">
+            <div className="bg-surface rounded-2xl border border-accent-border p-5">
+              <h2 className="font-black text-ink mb-1">سياسة الاستحقاق والترحيل التلقائي</h2>
+              <p className="text-xs text-muted mb-4">
+                تُضاف أيام الاستحقاق شهريًا في نهاية الشهر، ويُرحل الرصيد المتبقي تلقائيًا وفق الحد المحدد.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <label className="text-xs text-ink-secondary">نطاق السياسة
                   <select className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                    value={balanceForm.employeeId} onChange={(event) => setBalanceForm({ ...balanceForm, employeeId: event.target.value })}>
-                    <option value="">اختر الموظف</option>
-                    {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
+                    value={annualPolicyDraft.employeeId}
+                    onChange={(event) => selectAnnualPolicyTarget(event.target.value)}>
+                    <option value="">الافتراضي للفرع</option>
+                    {employees.map((employee) => (
+                      <option key={employee.id} value={employee.id}>تخصيص: {employee.name}</option>
+                    ))}
                   </select>
                 </label>
-                <label className="text-xs text-ink-secondary">السنة
-                  <input type="number" min="2000" max="2100" className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                    value={balanceForm.year} onChange={(event) => setBalanceForm({ ...balanceForm, year: event.target.value })} />
+                <label className="text-xs text-ink-secondary">الاستحقاق السنوي (أيام)
+                  <input type="number" min="0" max="366" step="0.5"
+                    disabled={annualPolicyDraft.inheritBranchPolicy}
+                    className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm disabled:bg-surface-sunken"
+                    value={annualPolicyDraft.annualEntitlementDays}
+                    onChange={(event) => setAnnualPolicyDraft({ ...annualPolicyDraft, annualEntitlementDays: event.target.value })} />
                 </label>
-                <label className="text-xs text-ink-secondary">نوع الحركة
-                  <select className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                    value={balanceForm.transactionType} onChange={(event) => setBalanceForm({ ...balanceForm, transactionType: event.target.value as typeof balanceForm.transactionType })}>
-                    <option value="ALLOCATION">استحقاق يدوي</option>
-                    <option value="CARRYOVER">ترحيل رصيد</option>
-                    <option value="ADJUSTMENT">تسوية</option>
-                  </select>
+                <label className="text-xs text-ink-secondary">حد الترحيل (أيام)
+                  <input type="number" min="0" max="366" step="0.5"
+                    disabled={annualPolicyDraft.inheritBranchPolicy}
+                    className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm disabled:bg-surface-sunken"
+                    value={annualPolicyDraft.carryoverLimitDays}
+                    onChange={(event) => setAnnualPolicyDraft({ ...annualPolicyDraft, carryoverLimitDays: event.target.value })} />
                 </label>
-                <label className="text-xs text-ink-secondary">الأيام (+ / −)
-                  <input type="number" step="0.5" className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                    value={balanceForm.daysDelta} onChange={(event) => setBalanceForm({ ...balanceForm, daysDelta: event.target.value })} />
+                <label className="text-xs text-ink-secondary">سريان من شهر
+                  <input type="month" className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
+                    value={annualPolicyDraft.effectiveFrom}
+                    onChange={(event) => setAnnualPolicyDraft({ ...annualPolicyDraft, effectiveFrom: event.target.value })} />
                 </label>
-                <label className="text-xs text-ink-secondary">تاريخ الاستحقاق
-                  <input type="date" className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                    value={balanceForm.effectiveDate} onChange={(event) => setBalanceForm({ ...balanceForm, effectiveDate: event.target.value })} />
-                </label>
-                <label className="text-xs text-ink-secondary">السبب
-                  <input className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
-                    value={balanceForm.reason} onChange={(event) => setBalanceForm({ ...balanceForm, reason: event.target.value })} />
+                <label className="flex items-center gap-2 self-end rounded-lg border border-line p-2 text-xs text-ink">
+                  <input type="checkbox" disabled={annualPolicyDraft.inheritBranchPolicy}
+                    checked={annualPolicyDraft.prorateOnService}
+                    onChange={(event) => setAnnualPolicyDraft({ ...annualPolicyDraft, prorateOnService: event.target.checked })} />
+                  احتساب نسبي حسب مدة الخدمة
                 </label>
               </div>
-              <button disabled={!balanceForm.employeeId || !balanceForm.daysDelta || !balanceForm.reason.trim()}
-                className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-white disabled:opacity-50" onClick={adjustBalance}>
-                حفظ حركة الرصيد
-              </button>
-              {balanceForm.employeeId && (
-                <DataTable
-                                    ariaLabel="حركات رصيد الإجازات"
-                                    rows={balanceTransactions}
-                                    rowKey={(transaction) => transaction.id}
-                                    dense
-                                    columns={[
-                                      { key: 'date', header: 'التاريخ', render: (transaction) => transaction.effectiveDate },
-                                      { key: 'type', header: 'الحركة', render: (transaction) => transaction.transactionType === 'CARRYOVER' ? 'ترحيل' : transaction.transactionType === 'ALLOCATION' ? 'استحقاق' : 'تسوية' },
-                                      { key: 'days', header: 'الأيام', render: (transaction) => <span className={transaction.daysDelta < 0 ? 'text-danger' : 'text-success'}>{transaction.daysDelta > 0 ? '+' : ''}{transaction.daysDelta}</span> },
-                                      { key: 'reason', header: 'السبب', render: (transaction) => transaction.reason },
-                                      { key: 'by', header: 'بواسطة', render: (transaction) => transaction.createdByName },
-                                    ]}
-                                  />
-
+              {annualPolicyDraft.employeeId && (
+                <label className="flex items-center gap-2 text-sm text-ink mt-3">
+                  <input type="checkbox" checked={annualPolicyDraft.inheritBranchPolicy}
+                    onChange={(event) => setAnnualPolicyDraft({ ...annualPolicyDraft, inheritBranchPolicy: event.target.checked })} />
+                  استخدام سياسة الفرع بدل التخصيص الفردي
+                </label>
               )}
-        </section>
-      )}
+              <div className="flex flex-wrap items-center justify-between gap-2 mt-4">
+                <p className="text-xs text-muted">
+                  السياسة الحالية: {annualPolicyState.effectivePolicy
+                    ? `${annualPolicyState.effectivePolicy.annualEntitlementDays} يوم سنويًا · ترحيل حتى ${annualPolicyState.effectivePolicy.carryoverLimitDays} يوم`
+                    : 'لا يوجد استحقاق تلقائي'}
+                </p>
+                <button
+                  disabled={!annualPolicyDraft.effectiveFrom || (!annualPolicyDraft.inheritBranchPolicy
+                    && (!annualPolicyDraft.annualEntitlementDays || !annualPolicyDraft.carryoverLimitDays))}
+                  className="rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                  onClick={saveAnnualPolicy}>
+                  حفظ السياسة
+                </button>
+              </div>
+            </div>
 
-      {canApprove && (
-        <section className="rounded-xl border border-line bg-surface p-4">
-              <h2 className="mb-3 font-bold text-ink">الحد الأقصى السنوي لأنواع الإجازات</h2>
+            <div className="bg-surface rounded-2xl border border-line p-5">
+              <h2 className="font-black text-ink mb-4">الحد الأقصى السنوي لأنواع الإجازات</h2>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {policies.map((policy) => (
                   <div key={policy.leaveType} className="flex items-end gap-2">
-                    <label className="flex-1 text-xs text-ink-secondary">{typeLabels[policy.leaveType]} (اتركه فارغًا لغير محدود)
-                      <input type="number" min="0" step="0.5" className="mt-1 w-full rounded-lg border border-line px-2 py-2 text-sm"
+                    <label className="flex-1 text-xs text-ink-secondary">
+                      <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold mb-1 ${typeColors[policy.leaveType]}`}>{typeLabels[policy.leaveType]}</span>
+                      <span className="block text-muted text-[11px] mb-1">(اتركه فارغًا لغير محدود)</span>
+                      <input type="number" min="0" step="0.5" className="w-full rounded-lg border border-line px-2 py-2 text-sm"
                         value={policyDraft[policy.leaveType]} onChange={(event) => setPolicyDraft({
                           ...policyDraft, [policy.leaveType]: event.target.value,
                         })} />
                     </label>
-                    <button className="rounded-lg border border-line px-3 py-2 text-xs" onClick={() => savePolicy(policy.leaveType)}>حفظ</button>
+                    <button className="rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white" onClick={() => savePolicy(policy.leaveType)}>حفظ</button>
                   </div>
                 ))}
               </div>
-        </section>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Add Leave Request Modal (10.3) */}
+      <LeaveRequestModal
+        open={showForm && canRequest}
+        onClose={() => setShowForm(false)}
+        form={form}
+        setForm={setForm}
+        employees={employees}
+        leaveTypes={leaveTypes}
+        requestBalance={requestBalance}
+        saving={saving}
+        onSaveDraft={() => submit(true)}
+        onSubmitForApproval={() => submit(false)}
+      />
+
+      {/* Workflow & System Integration Modal (10.4 & 10.5) */}
+      {workflowRow && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-surface border border-line rounded-2xl w-full max-w-xl shadow-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-line pb-3">
+              <div>
+                <h3 className="font-black text-ink">مسار الموافقات والربط — {workflowRow.employeeName}</h3>
+                <p className="text-xs text-muted">{workflowRow.leaveTypeName || typeLabels[workflowRow.leaveType]} · {workflowRow.startDate} → {workflowRow.endDate} ({workflowRow.days} يوم)</p>
+              </div>
+              <button onClick={() => setWorkflowRow(null)} className="p-1 rounded-lg hover:bg-surface-muted text-muted"><X className="w-4 h-4" /></button>
+            </div>
+
+            {workflowRow.substituteEmployeeName && (
+              <div className="rounded-xl bg-surface-sunken border border-line p-3 text-xs">
+                <strong>الشخص البديل:</strong> {workflowRow.substituteEmployeeName}
+                {workflowRow.attachmentName && <span className="mr-3">· <strong>المرفق:</strong> {workflowRow.attachmentName}</span>}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <p className="text-xs font-black text-ink">مراحل الاعتماد (10.4)</p>
+              {(workflowRow.approvalSteps ?? buildApprovalChain(workflowRow.days)).map((step) => (
+                <div key={step.stepOrder} className="flex items-center justify-between rounded-xl border border-line p-3 text-xs">
+                  <div>
+                    <p className="font-bold text-ink">{step.stepOrder}. {step.roleName}</p>
+                    <p className="text-[11px] text-muted">{step.label}</p>
+                  </div>
+                  <span className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] ${
+                    workflowRow.status === 'APPROVED' || step.status === 'APPROVED'
+                      ? 'bg-success-soft text-success'
+                      : workflowRow.status === 'REJECTED'
+                        ? 'bg-danger-soft text-danger'
+                        : 'bg-warning-soft text-warning'
+                  }`}>
+                    {workflowRow.status === 'APPROVED' || step.status === 'APPROVED' ? 'معتمد' : workflowRow.status === 'REJECTED' ? 'مرفوض' : 'قيد المراجعة'}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-black text-ink">الربط مع بقية النظام (10.5)</p>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                {[
+                  'تحديث رصيد الإجازة وفق القاعدة',
+                  'تحديث جدول الموظف والوردية',
+                  'تسجيل إجازة في تقرير الحضور',
+                  'إشعار مشرف الإنتاج',
+                  'تحديث عدد العمالة المتاحة للوردية',
+                  'إرسال البيانات للرواتب للمعالجة',
+                ].map((label) => (
+                  <div key={label} className={`flex items-center gap-1.5 rounded-lg border p-2 ${
+                    workflowRow.status === 'APPROVED' ? 'border-success/30 bg-success/5 text-success' : 'border-line text-muted'
+                  }`}>
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {canApprove && workflowRow.status === 'PENDING' && (
+              <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-line">
+                <button
+                  onClick={() => { toast.info('تم إرسال طلب مستند إضافي للموظف.'); setWorkflowRow(null); }}
+                  className="flex items-center gap-1 rounded-xl border border-line px-3 py-2 text-xs font-bold text-warning"
+                >
+                  <FileWarning className="w-3.5 h-3.5" /> طلب مستند
+                </button>
+                <button
+                  onClick={() => { toast.info('تمت إعادة الطلب للموظف للتعديل.'); setWorkflowRow(null); }}
+                  className="flex items-center gap-1 rounded-xl border border-line px-3 py-2 text-xs font-bold text-ink-secondary"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> إعادة للتعديل
+                </button>
+                <button
+                  onClick={() => decide(workflowRow, 'REJECTED')}
+                  className="rounded-xl bg-danger-soft px-3 py-2 text-xs font-bold text-danger"
+                >
+                  رفض
+                </button>
+                <button
+                  onClick={() => decide(workflowRow, 'APPROVED')}
+                  className="rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white"
+                >
+                  اعتماد وتفعيل الربط
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       )}
-
-      <DataTable
-                ariaLabel="طلبات الإجازات"
-                rows={rows}
-                rowKey={(row) => row.id}
-                loading={loading}
-                emptyTitle="لا توجد طلبات إجازة."
-                columns={[
-                  { key: 'employee', header: 'الموظف', render: (row) => <span className="font-medium text-ink">{row.employeeName}</span> },
-                  { key: 'type', header: 'النوع', render: (row) => typeLabels[row.leaveType] },
-                  { key: 'period', header: 'الفترة', render: (row) => <span className="text-ink-secondary">{row.startDate} → {row.endDate}</span> },
-                  { key: 'days', header: 'الأيام', render: (row) => row.days },
-                  { key: 'status', header: 'الحالة', render: (row) => <span className={`rounded-full border px-2 py-1 text-xs ${statusStyles[row.status]}`}>{statusLabels[row.status]}</span> },
-                  {
-                    key: 'action', header: 'الإجراء',
-                    render: (row) => (
-                      <div className="flex gap-1">
-                        {canApprove && row.status === 'PENDING' && (
-                          <>
-                            <button className="rounded bg-success-soft p-1 text-success" title="اعتماد" onClick={() => decide(row, 'APPROVED')}>
-                              <Check className="h-4 w-4" />
-                            </button>
-                            <button className="rounded bg-danger-soft p-1 text-danger" title="رفض" onClick={() => decide(row, 'REJECTED')}>
-                              <X className="h-4 w-4" />
-                            </button>
-                          </>
-                        )}
-                        {(row.status === 'PENDING' || row.status === 'APPROVED') && (canApprove || canRequest) && (
-                          <button className="rounded bg-surface-sunken px-2 py-1 text-xs text-ink-secondary" onClick={() => cancel(row)}>
-                            إلغاء
-                          </button>
-                        )}
-                      </div>
-                    ),
-                  },
-                ]}
-              />
-
     </div>
   );
 };

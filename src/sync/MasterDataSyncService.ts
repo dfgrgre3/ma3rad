@@ -172,6 +172,12 @@ export class MasterDataSyncService {
     return MasterDataSyncService.configuredIdentity !== null;
   }
 
+  /** Shared sync identity for other domain services (read-only copy). */
+  static getIdentity(): SyncIdentity | null {
+    const identity = MasterDataSyncService.configuredIdentity;
+    return identity ? { ...identity } : null;
+  }
+
   getBootstrapProgress(): SyncBootstrapProgress {
     const identity = MasterDataSyncService.configuredIdentity;
     if (!identity) throw new Error('Synchronization identity is not configured');

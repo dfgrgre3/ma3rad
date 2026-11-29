@@ -16,6 +16,7 @@ import {
 import {
   PRODUCT_FORM_DEFAULT_FIELDS, applyRememberedFormFields, isProductFormDefaultField,
 } from './productFormConstants';
+import { buildProductQrCode } from './itemsMasterConstants';
 import type { useToast } from '../../ui/Toast';
 
 export interface ProductFormEditorDeps {
@@ -77,7 +78,11 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
       const value = field === 'sku'
         ? productService.generateNextSku(currentValue)
         : productService.generateNextBarcode(currentValue);
-      setFormData((current) => ({ ...current, [field]: value }));
+      setFormData((current) => {
+        const next = { ...current, [field]: value };
+        next.qrCode = buildProductQrCode(next.sku, next.barcode);
+        return next;
+      });
     } catch (error) {
       toast.error(`تعذر توليد ${field === 'sku' ? 'كود الصنف' : 'الباركود'}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -116,6 +121,7 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
     const initialForm = applyRememberedFormFields({
       ...emptyProductEntryForm(),
       ...generatedCodes,
+      qrCode: buildProductQrCode(generatedCodes.sku, generatedCodes.barcode),
     }, preferences, categories, brands);
     if (!initialForm.grade || !gradeOptions.some((option) => option.value === initialForm.grade && option.isActive)) {
       initialForm.grade = gradeOptions.find((option) => option.isActive)?.value || '';
@@ -168,6 +174,20 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
       minStockLevel: product.minStockLevel || 0,
       maxStockLevel: product.maxStockLevel || 0,
       notes: product.notes || '',
+      // Items Master
+      nameEn: product.nameEn || '',
+      itemClass: (product.itemClass || 'FINISHED') as FormState['itemClass'],
+      qrCode: product.qrCode || buildProductQrCode(product.sku, product.barcode),
+      reorderPoint: product.reorderPoint ?? product.minStockLevel ?? 0,
+      leadTimeDays: product.leadTimeDays ?? 0,
+      valuationMethod: product.valuationMethod || 'WEIGHTED_AVG',
+      trackLot: Boolean(product.trackLot),
+      trackSerials: Boolean(product.trackSerials),
+      expiryDate: product.expiryDate || '',
+      storageDurationDays: product.storageDurationDays || 0,
+      approvedSupplierIds: product.approvedSupplierIds || [],
+      storageLocationIds: product.storageLocationIds || [],
+      altUnits: product.altUnits || [],
     });
     setOpeningRows([]);
     try {
@@ -444,6 +464,20 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
       maxStockLevel: formData.maxStockLevel,
       notes: formData.notes,
       imagePath: existingImages.find((i) => i.isPrimary)?.filePath || '',
+      // Items Master
+      nameEn: formData.nameEn.trim(),
+      itemClass: formData.itemClass || 'FINISHED',
+      qrCode: formData.qrCode || buildProductQrCode(formData.sku.trim(), formData.barcode.trim()),
+      reorderPoint: formData.reorderPoint,
+      leadTimeDays: formData.leadTimeDays,
+      valuationMethod: formData.valuationMethod,
+      trackLot: formData.trackLot,
+      trackSerials: formData.trackSerials,
+      expiryDate: formData.expiryDate || null,
+      storageDurationDays: formData.storageDurationDays || null,
+      approvedSupplierIds: formData.approvedSupplierIds,
+      storageLocationIds: formData.storageLocationIds,
+      altUnits: formData.altUnits,
     };
   };
 
@@ -500,7 +534,8 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
           const value = attributeValues[attributeId];
           if (value !== undefined) nextPreferences[field] = value;
         } else if (isProductFormDefaultField(field)) {
-          nextPreferences[field] = formData[field];
+          const value = formData[field];
+          if (typeof value === 'string' || typeof value === 'number') nextPreferences[field] = value;
         }
       });
 

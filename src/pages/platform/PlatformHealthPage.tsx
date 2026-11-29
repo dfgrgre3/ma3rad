@@ -26,9 +26,10 @@ import type {
   PlatformHealthDashboardData,
   PlatformTechnicalHealthMetrics,
 } from '../../services/domains/platform/platformTypes';
+import type { CentralMonitoringHealth } from '../../services/domains/platform/PlatformAdminApiClient/centralTypes';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Button } from '../../components/ui/Button';
-import { formatDate, formatMoney, formatNumber } from './components/PlatformUI';
+import { formatDate, formatDateTime, formatMoney, formatNumber } from './components/PlatformUI';
 
 import { useToast } from '../../components/ui/Toast';
 
@@ -66,6 +67,16 @@ interface CentralErrorSummary {
   last24h: number;
 }
 
+function formatUptimeSeconds(seconds?: number): string {
+  if (!seconds || seconds <= 0) return '—';
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  if (d > 0) return `${d} يوم ${h} س`;
+  if (h > 0) return `${h} س ${m} د`;
+  return `${m} د`;
+}
+
 export const PlatformHealthPage: React.FC = () => {
   const toast = useToast();
   // Reactive snapshot — the data-source setting has no change event, so poll
@@ -91,6 +102,9 @@ export const PlatformHealthPage: React.FC = () => {
   // Central error-monitoring state
   const [errorReports, setErrorReports] = useState<CentralErrorReport[]>([]);
   const [errorSummary, setErrorSummary] = useState<CentralErrorSummary | null>(null);
+  const [monitoringHealth, setMonitoringHealth] = useState<CentralMonitoringHealth | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [expandedErrId, setExpandedErrId] = useState<string | null>(null);
   const [errStatusFilter, setErrStatusFilter] = useState('OPEN');
   const [errSeverityFilter, setErrSeverityFilter] = useState('');
   const [errSearch, setErrSearch] = useState('');
@@ -108,11 +122,14 @@ export const PlatformHealthPage: React.FC = () => {
         severity: errSeverityFilter || undefined,
         q: errSearch || undefined,
       }),
+      centralPlatformClient.getMonitoringHealth().catch(() => null),
     ])
-      .then(([summary, rows]) => {
+      .then(([summary, rows, health]) => {
         if (seq !== loadSeq.current) return;
         setErrorSummary(summary as CentralErrorSummary);
         setErrorReports(rows as CentralErrorReport[]);
+        setMonitoringHealth((health as CentralMonitoringHealth | null) ?? null);
+        setLastUpdated(new Date());
         setError(null);
       })
       .catch((err) => {
@@ -136,6 +153,7 @@ export const PlatformHealthPage: React.FC = () => {
       const dashboard = platformAdminService.getPlatformHealthDashboard();
       if (seq !== loadSeq.current) return;
       setData(dashboard);
+      setLastUpdated(new Date());
       setError(null);
     } catch (err) {
       if (seq !== loadSeq.current) return;
@@ -147,6 +165,12 @@ export const PlatformHealthPage: React.FC = () => {
 
   useEffect(() => {
     load();
+  }, [load]);
+
+  // Auto-refresh monitoring indicators every 30 seconds.
+  useEffect(() => {
+    const timer = window.setInterval(load, 30000);
+    return () => window.clearInterval(timer);
   }, [load]);
 
   const errorBanner = error ? (
@@ -165,6 +189,50 @@ export const PlatformHealthPage: React.FC = () => {
   if (centralActive) {
     const byStatus: Record<string, number> = errorSummary?.byStatus ?? {};
     const bySeverity: Record<string, { count: number; occurrences: number }> = errorSummary?.bySeverity ?? {};
+
+    // ── Per-tenant health rows ────────────────────────────────────────────
+    const tenantRows = monitoringHealth?.byTenant ?? [];
+    const deviceRows = monitoringHealth?.devices?.rows ?? [];
+
+    // Average the latest reported metric values per tenant (cpu/memory/disk…).
+    const metricAveragesFor = (tenantId: string | null) => {
+      const sums = new Map<string, { total: number; count: number }>();
+      for (const d of deviceRows) {
+        if ((d.tenantId ?? null) !== tenantId) continue;
+        for (const [name, m] of Object.entries(d.metrics ?? {})) {
+          if (m?.value == null) continue;
+          const key = name.toLowerCase();
+          const bucket = sums.get(key) ?? { total: 0, count: 0 };
+          bucket.total += Number(m.value);
+          bucket.count += 1;
+          sums.set(key, bucket);
+        }
+      }
+      const pick = (patterns: RegExp[]) => {
+        for (const [key, v] of sums) {
+          if (patterns.some((p) => p.test(key))) return Math.round(v.total / v.count);
+        }
+        return null;
+      };
+      return {
+        cpu: pick([/cpu/]),
+        memory: pick([/mem/, /ram/]),
+        disk: pick([/disk/, /storage/]),
+        devicesReporting: sums.size ? deviceRows.filter((d) => (d.tenantId ?? null) === tenantId && d.metrics && Object.keys(d.metrics).length > 0).length : 0,
+      };
+    };
+
+    const tenantScore = (t: NonNullable<CentralMonitoringHealth['byTenant']>[number]) => {
+      let score = 100;
+      score -= Math.min(40, (t.errors?.open ?? 0) * 4);
+      score -= Math.min(20, (t.errors?.critical ?? 0) * 10);
+      score -= Math.min(20, (t.devices?.stale ?? 0) * 5);
+      score -= Math.min(10, (t.failedJobs24h ?? 0) * 5);
+      score -= Math.min(10, (t.devices?.clones ?? 0) * 10);
+      return Math.max(0, Math.min(100, score));
+    };
+
+    const sortedTenants = [...tenantRows].sort((a, b) => tenantScore(a) - tenantScore(b));
     const sevLabel: Record<string, string> = { low: 'منخفضة', medium: 'متوسطة', high: 'عالية', critical: 'حرجة' };
     const statusLabel: Record<string, string> = { OPEN: 'مفتوح', ACKNOWLEDGED: 'تم الإقرار', RESOLVED: 'محلول', IGNORED: 'متجاهل' };
     const statusColor: Record<string, string> = {
@@ -181,14 +249,86 @@ export const PlatformHealthPage: React.FC = () => {
           description="بلاغات الأخطاء المُبلَّغة من الأجهزة والعملاء عبر /api/v1/telemetry — مجمّعة بالبصمة مع عدّاد التكرار."
           icon={<Activity className="h-6 w-6 text-success" />}
           actions={
-            <Button variant="secondary" size="sm" onClick={load} disabled={loading}
-              leadingIcon={<RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />}>
-              تحديث
-            </Button>
+            <div className="flex items-center gap-3">
+              {lastUpdated && (
+                <span className="text-[11px] text-muted">
+                  آخر تحديث: {formatDateTime(lastUpdated.toISOString())}
+                </span>
+              )}
+              <Button variant="secondary" size="sm" onClick={load} disabled={loading}
+                leadingIcon={<RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />}>
+                تحديث
+              </Button>
+            </div>
           }
         />
 
         {errorBanner}
+
+        {/* Technical infrastructure summary from the central monitoring aggregate */}
+        {monitoringHealth && (
+          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-line-strong bg-primary/60 p-3.5">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-muted">
+                <Server className="h-3.5 w-3.5 text-primary" />
+                الخادم المركزي
+              </p>
+              <p className="mt-1 text-sm font-bold text-muted">
+                تشغيل {formatUptimeSeconds(monitoringHealth.server?.uptimeSeconds)}
+              </p>
+              <p className="text-[10px] text-muted">
+                {monitoringHealth.server?.nodeVersion ? `Node ${monitoringHealth.server.nodeVersion}` : ''}
+                {monitoringHealth.server?.dbSizeMb != null ? ` · DB ${formatNumber(monitoringHealth.server.dbSizeMb)} MB` : ''}
+              </p>
+            </div>
+            <div className="rounded-xl border border-line-strong bg-primary/60 p-3.5">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-muted">
+                <Radio className="h-3.5 w-3.5 text-primary" />
+                الأجهزة المسجلة
+              </p>
+              <p className="mt-1 text-sm font-bold text-muted">
+                {formatNumber(monitoringHealth.devices?.onlineCount ?? 0)} متصل
+                {' · '}
+                <span className={(monitoringHealth.devices?.staleCount ?? 0) > 0 ? 'text-warning' : 'text-success'}>
+                  {formatNumber(monitoringHealth.devices?.staleCount ?? 0)} منقطع
+                </span>
+              </p>
+              <p className="text-[10px] text-muted">
+                من أصل {formatNumber(monitoringHealth.devices?.total ?? 0)} جهاز
+              </p>
+            </div>
+            <div className="rounded-xl border border-line-strong bg-primary/60 p-3.5">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-muted">
+                <Zap className="h-3.5 w-3.5 text-warning" />
+                مهام التشغيل
+              </p>
+              <p className="mt-1 text-sm font-bold text-muted">
+                {formatNumber(monitoringHealth.jobs?.total ?? 0)} مهمة
+              </p>
+              <p className="text-[10px] text-muted">
+                <span className={(monitoringHealth.jobs?.failedLast24h ?? 0) > 0 ? 'text-danger font-bold' : 'text-success'}>
+                  {formatNumber(monitoringHealth.jobs?.failedLast24h ?? 0)} فاشلة آخر 24س
+                </span>
+              </p>
+            </div>
+            <div className="rounded-xl border border-line-strong bg-primary/60 p-3.5">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-muted">
+                <Archive className="h-3.5 w-3.5 text-success" />
+                آخر نسخة احتياطية
+              </p>
+              <p className="mt-1 text-sm font-bold text-muted">
+                {monitoringHealth.backups?.latest
+                  ? (monitoringHealth.backups.latest.status ?? '—')
+                  : 'لا توجد نسخ'}
+              </p>
+              <p className="text-[10px] text-muted">
+                {monitoringHealth.backups?.latest?.createdAt
+                  ? formatDateTime(monitoringHealth.backups.latest.createdAt)
+                  : ''}
+              </p>
+            </div>
+          </section>
+        )}
 
         {/* Summary cards */}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -228,6 +368,125 @@ export const PlatformHealthPage: React.FC = () => {
           </div>
         </div>
 
+        {/* Per-tenant health — real indicators per customer */}
+        {sortedTenants.length > 0 && (
+          <section className="rounded-xl border border-line-strong bg-primary/80 shadow-sm overflow-hidden">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line-strong px-5 py-4">
+              <div className="flex items-center gap-3">
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/20 text-primary">
+                  <Building2 className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-muted">صحة كل عميل (Tenant Health)</h3>
+                  <p className="text-xs text-muted">
+                    مؤشرات حقيقية لكل مستأجر: الأجهزة النشطة، الأخطاء المفتوحة، المهام الفاشلة، ومعدلات الجهاز المُبلَّغة — مرتبة من الأسوأ.
+                  </p>
+                </div>
+              </div>
+            </header>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[860px] text-xs">
+                <thead>
+                  <tr className="border-b border-line-strong text-right text-[11px] font-bold text-muted">
+                    <th className="px-5 py-2.5">العميل</th>
+                    <th className="px-3 py-2.5">الأجهزة</th>
+                    <th className="px-3 py-2.5">أخطاء مفتوحة</th>
+                    <th className="px-3 py-2.5">مهام فاشلة 24س</th>
+                    <th className="px-3 py-2.5">معدلات الجهاز</th>
+                    <th className="px-3 py-2.5">آخر نشاط</th>
+                    <th className="px-5 py-2.5">درجة الصحة</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-primary/80">
+                  {sortedTenants.map((t) => {
+                    const score = tenantScore(t);
+                    const metrics = metricAveragesFor(t.tenantId ?? null);
+                    const lastActivity = [t.devices?.lastSeenAt, t.errors?.lastAt]
+                      .filter(Boolean)
+                      .sort()
+                      .pop() ?? null;
+                    const scoreColor =
+                      score >= 80 ? 'text-success' : score >= 50 ? 'text-warning' : 'text-danger';
+                    const scoreBg =
+                      score >= 80 ? 'bg-success/15 border-success/30'
+                      : score >= 50 ? 'bg-warning/15 border-warning/30'
+                      : 'bg-danger/15 border-danger/30';
+                    return (
+                      <tr key={t.tenantId ?? '__platform__'} className="hover:bg-primary/30 transition-colors">
+                        <td className="px-5 py-3">
+                          <p className="font-bold text-muted">{t.tenantName}</p>
+                          <p className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted">
+                            {t.tenantStatus && (
+                              <span className={`rounded border px-1.5 py-0.5 font-bold ${
+                                t.tenantStatus === 'ACTIVE' || t.tenantStatus === 'TRIAL'
+                                  ? 'border-success/30 bg-success/10 text-success'
+                                  : 'border-danger/30 bg-danger/10 text-danger'
+                              }`}>
+                                {t.tenantStatus}
+                              </span>
+                            )}
+                            {(t.devices?.clones ?? 0) > 0 && (
+                              <span className="rounded border border-danger/30 bg-danger/10 px-1.5 py-0.5 font-bold text-danger">
+                                اشتباه استنساخ ×{t.devices?.clones}
+                              </span>
+                            )}
+                          </p>
+                        </td>
+                        <td className="px-3 py-3">
+                          <p className="font-bold text-muted">
+                            {formatNumber(t.devices?.online ?? 0)}
+                            <span className="text-muted font-normal"> / {formatNumber(t.devices?.total ?? 0)}</span>
+                          </p>
+                          <p className="text-[10px] text-muted">
+                            {(t.devices?.stale ?? 0) > 0 ? (
+                              <span className="text-warning font-bold">{formatNumber(t.devices?.stale ?? 0)} منقطع</span>
+                            ) : (
+                              'لا أجهزة منقطعة'
+                            )}
+                          </p>
+                        </td>
+                        <td className="px-3 py-3">
+                          <p className={`font-bold ${(t.errors?.open ?? 0) > 0 ? 'text-warning' : 'text-success'}`}>
+                            {formatNumber(t.errors?.open ?? 0)}
+                            {(t.errors?.critical ?? 0) > 0 && (
+                              <span className="text-danger"> ({formatNumber(t.errors?.critical ?? 0)} حرجة)</span>
+                            )}
+                          </p>
+                          <p className="text-[10px] text-muted">{formatNumber(t.errors?.occurrences ?? 0)} occurrence</p>
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className={`font-bold ${(t.failedJobs24h ?? 0) > 0 ? 'text-danger' : 'text-success'}`}>
+                            {formatNumber(t.failedJobs24h ?? 0)}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3">
+                          {metrics.devicesReporting > 0 ? (
+                            <div className="flex flex-wrap gap-1 text-[10px] font-bold">
+                              {metrics.cpu != null && <span className="rounded bg-primary px-1.5 py-0.5 text-muted">CPU {metrics.cpu}%</span>}
+                              {metrics.memory != null && <span className="rounded bg-primary px-1.5 py-0.5 text-muted">RAM {metrics.memory}%</span>}
+                              {metrics.disk != null && <span className="rounded bg-primary px-1.5 py-0.5 text-muted">Disk {metrics.disk}%</span>}
+                            </div>
+                          ) : (
+                            <span className="text-[10px] text-muted">لا مقاييس مُبلَّغة</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 text-[11px] text-muted">
+                          {lastActivity ? formatDateTime(lastActivity) : '—'}
+                        </td>
+                        <td className="px-5 py-3">
+                          <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-black ${scoreBg} ${scoreColor}`}>
+                            {score}%
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
         {/* Filters */}
         <div className="flex flex-wrap items-center gap-2">
           <input
@@ -261,9 +520,16 @@ export const PlatformHealthPage: React.FC = () => {
             </div>
           ) : (
             <ul className="divide-y divide-primary/80">
-              {errorReports.map((r) => (
+              {errorReports.map((r) => {
+                const expanded = expandedErrId === r.id;
+                return (
                 <li key={r.id} className="px-5 py-3.5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div
+                    className="flex flex-wrap items-start justify-between gap-3 cursor-pointer"
+                    onClick={() => setExpandedErrId(expanded ? null : r.id)}
+                    role="button"
+                    aria-expanded={expanded}
+                  >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-black ${statusColor[r.status] ?? statusColor.OPEN}`}>
@@ -275,15 +541,24 @@ export const PlatformHealthPage: React.FC = () => {
                         <span className="text-[11px] text-muted">
                           ×{r.occurrences} occurrence · {formatDate(r.lastSeenAt)}
                         </span>
+                        {(r.stack || r.description) && (
+                          <span className="text-[10px] text-muted">
+                            {expanded ? '▲ إخفاء التفاصيل' : '▼ عرض التفاصيل'}
+                          </span>
+                        )}
                       </div>
                       <p className="mt-1.5 truncate text-sm font-bold text-muted" title={r.title}>{r.title}</p>
                       <p className="mt-0.5 text-[11px] text-muted">
                         {r.tenantName ?? 'منصة'}{r.deviceId ? ` · جهاز ${r.deviceId}` : ''}
                         {r.appVersion ? ` · v${r.appVersion}` : ''}{r.os ? ` · ${r.os}` : ''}
+                        {r.issueType ? ` · ${r.issueType}` : ''}
                       </p>
                     </div>
                     {canUpdateHealth && (
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div
+                        className="flex shrink-0 items-center gap-1.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         {r.status === 'OPEN' && (
                           <button onClick={() => handleErrorAction(r.id, 'acknowledge')}
                             className="rounded border border-warning/50 bg-warning/40 px-2.5 py-1 text-[11px] font-bold text-warning hover:bg-warning/50">
@@ -312,10 +587,25 @@ export const PlatformHealthPage: React.FC = () => {
                     )}
                   </div>
                   {r.description && (
-                    <p className="mt-1.5 line-clamp-2 text-[11px] text-muted">{r.description}</p>
+                    <p className={`mt-1.5 text-[11px] text-muted ${expanded ? '' : 'line-clamp-2'}`}>{r.description}</p>
+                  )}
+                  {expanded && (
+                    <div className="mt-2 space-y-2">
+                      <p className="text-[10px] font-semibold text-muted">
+                        أول ظهور: {formatDateTime(r.firstSeenAt)}
+                        {r.resolvedAt ? ` · حُلّ: ${formatDateTime(r.resolvedAt)}` : ''}
+                        {r.fingerprint ? ` · بصمة: ${r.fingerprint.slice(0, 12)}` : ''}
+                      </p>
+                      {r.stack && (
+                        <pre dir="ltr" className="max-h-48 overflow-auto rounded-lg border border-line-strong bg-ink/80 p-3 text-left text-[10px] leading-relaxed text-muted whitespace-pre-wrap break-all">
+                          {r.stack}
+                        </pre>
+                      )}
+                    </div>
                   )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </section>
@@ -357,15 +647,22 @@ export const PlatformHealthPage: React.FC = () => {
         description="مراقبة حية لتوافر الخدمات، أداء خوادم API، نبضات الأجهزة والمزامنة، وصحة الأعمال."
         icon={<Activity className="h-6 w-6 text-success" />}
         actions={
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={load}
-            disabled={loading}
-            leadingIcon={<RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />}
-          >
-            تحديث المؤشرات
-          </Button>
+          <div className="flex items-center gap-3">
+            {lastUpdated && (
+              <span className="text-[11px] text-muted">
+                آخر تحديث: {formatDateTime(lastUpdated.toISOString())}
+              </span>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={load}
+              disabled={loading}
+              leadingIcon={<RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />}
+            >
+              تحديث المؤشرات
+            </Button>
+          </div>
         }
       />
 

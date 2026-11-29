@@ -2,6 +2,7 @@ import React from 'react';
 import { Loader2 } from 'lucide-react';
 import { CentralFeaturePermissionService, type CentralAction } from '../../services/domains/licensing/CentralFeaturePermissionService';
 import { useCentralConfigVersion } from '../../hooks/useCentralConfig';
+import { usePlatformControl } from '../../contexts/PlatformControlContext';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'success';
 export type ButtonSize = 'sm' | 'md' | 'lg';
@@ -111,7 +112,14 @@ const BaseButton = React.forwardRef<HTMLButtonElement, ButtonProps>(function Bas
     controlPermission,
   );
 
-  if (!isAllowed && controlMode === 'hide') {
+  const { getButtonOverride } = usePlatformControl();
+  const isPlatformRoute = currentPath.startsWith('/platform');
+  const textLabel = typeof children === 'string' ? children : undefined;
+  const btnOverride = !isPlatformRoute
+    ? getButtonOverride(currentPath, controlKey || rest.id || textLabel)
+    : null;
+
+  if ((!isAllowed && controlMode === 'hide') || (btnOverride && btnOverride.visible === false)) {
     return null;
   }
 
@@ -119,7 +127,7 @@ const BaseButton = React.forwardRef<HTMLButtonElement, ButtonProps>(function Bas
     <button
       ref={ref}
       type={type}
-      disabled={disabled || loading || !isAllowed}
+      disabled={disabled || loading || !isAllowed || Boolean(btnOverride?.disabled)}
       aria-busy={loading || undefined}
       className={buttonClass({ variant, size, iconOnly, block, className })}
       {...rest}
@@ -129,7 +137,7 @@ const BaseButton = React.forwardRef<HTMLButtonElement, ButtonProps>(function Bas
       ) : (
         leadingIcon
       )}
-      {children}
+      {btnOverride?.customText ? btnOverride.customText : children}
     </button>
   );
 });

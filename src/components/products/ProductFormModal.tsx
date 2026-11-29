@@ -1,9 +1,11 @@
 import React from 'react';
 import {
   AlertTriangle, Banknote, Boxes, CheckCircle, GitBranch, ImagePlus,
-  Layers, Loader2, Package, Plus, RefreshCw, Ruler, Save, SlidersHorizontal, Trash2, X,
+  Layers, Loader2, Package, Plus, RefreshCw, Ruler, Save, SlidersHorizontal, Trash2, X, ClipboardList,
 } from 'lucide-react';
-import type { Product, CeramicGrade, UnitType, Warehouse } from '../../types';
+import type {
+  Product, CeramicGrade, UnitType, Warehouse, ItemClass, InventoryValuationMethod,
+} from '../../types';
 import type { ProductImage } from '../../services/domains/products/ProductExtraService';
 import type { AttributeCategory } from '../../services/domains/products/AttributeService';
 import type { CategoryWithCount } from '../../services/domains/products/CategoryService';
@@ -18,6 +20,9 @@ import {
   SURFACES, round,
   type ProductEntryFormState, type OpeningStockRow, type TabId, type VariantDraft,
 } from './productFormModel';
+import {
+  ITEM_CLASSES, INVENTORY_VALUATION_METHODS, buildProductQrCode,
+} from './ProductsView/itemsMasterConstants';
 
 export interface ProductFormModalProps {
   open: boolean;
@@ -76,6 +81,8 @@ export interface ProductFormModalProps {
   onAddOpeningRow: () => void;
   openingRows: OpeningStockRow[];
   warehouses: Warehouse[];
+  /** Suppliers available for the approved-suppliers selector (Items Master). */
+  supplierOptions: { id: string; name: string }[];
   editStock: { warehouseName: string; quantityM2: number }[];
   setOpeningRows: React.Dispatch<React.SetStateAction<OpeningStockRow[]>>;
   onSetOpeningBy: (index: number, basis: 'boxes' | 'pieces' | 'meters', value: number) => void;
@@ -151,6 +158,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   onAddOpeningRow,
   openingRows,
   warehouses,
+  supplierOptions,
   editStock,
   setOpeningRows,
   onSetOpeningBy,
@@ -542,6 +550,114 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                     </>
                   )}
                 </section>
+              )}
+
+              {activeTab === 'itemsMaster' && (
+                <div className="space-y-5">
+                  <section className="space-y-3 rounded-2xl border border-primary/30 bg-accent-soft/60 p-4">
+                    <div className="flex items-center gap-1.5 text-sm font-extrabold text-primary"><ClipboardList className="w-4 h-4" /> التعريف والتصنيف</div>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                      <Field label="اسم الصنف (عربي)">
+                        <input value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
+                      </Field>
+                      <Field label="اسم الصنف (إنجليزي)">
+                        <input dir="ltr" value={formData.nameEn} onChange={(e) => setFormData({ ...formData, nameEn: e.target.value })} placeholder="English name" className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
+                      </Field>
+                      <Field label="نوع الصنف (Items Master)">
+                        <select value={formData.itemClass} onChange={(e) => setFormData({ ...formData, itemClass: e.target.value as ItemClass | '' })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold">
+                          <option value="">— اختر —</option>
+                          {ITEM_CLASSES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                        </select>
+                      </Field>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <Field label="رمز QR">
+                        <div className="flex gap-2">
+                          <input dir="ltr" readOnly value={formData.qrCode || buildProductQrCode(formData.sku, formData.barcode)} className="min-w-0 flex-1 px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono text-[11px]" />
+                          <button type="button" title="توليد رمز QR جديد" onClick={() => setFormData({ ...formData, qrCode: buildProductQrCode(formData.sku, formData.barcode) })} className="rounded-xl border border-accent-border px-3 text-primary hover:bg-accent-soft"><RefreshCw className="h-4 w-4" /></button>
+                        </div>
+                      </Field>
+                      <Field label="طريقة تقييم المخزون">
+                        <select value={formData.valuationMethod} onChange={(e) => setFormData({ ...formData, valuationMethod: e.target.value as InventoryValuationMethod })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold">
+                          {INVENTORY_VALUATION_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                        </select>
+                      </Field>
+                    </div>
+                  </section>
+
+                  <section className="space-y-3 rounded-2xl border border-warning-border bg-warning-soft/60 p-4">
+                    <div className="flex items-center gap-1.5 text-sm font-extrabold text-warning"><Boxes className="w-4 h-4" /> حدود المخزون والتوريد</div>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+                      <Field label="الحد الأدنى للمخزون">
+                        <input type="number" min="0" step="0.01" value={formData.minStockLevel || ''} onChange={(e) => setFormData({ ...formData, minStockLevel: Number.parseFloat(e.target.value) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
+                      </Field>
+                      <Field label="الحد الأقصى للمخزون">
+                        <input type="number" min="0" step="0.01" value={formData.maxStockLevel || ''} onChange={(e) => setFormData({ ...formData, maxStockLevel: Number.parseFloat(e.target.value) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
+                      </Field>
+                      <Field label="نقطة إعادة الطلب">
+                        <input type="number" min="0" step="0.01" value={formData.reorderPoint || ''} onChange={(e) => setFormData({ ...formData, reorderPoint: Number.parseFloat(e.target.value) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
+                      </Field>
+                      <Field label="مدة التوريد (يوم)">
+                        <input type="number" min="0" step="1" value={formData.leadTimeDays || ''} onChange={(e) => setFormData({ ...formData, leadTimeDays: Number.parseInt(e.target.value, 10) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
+                      </Field>
+                    </div>
+                  </section>
+
+                  <section className="space-y-3 rounded-2xl border border-success-border bg-success-soft/60 p-4">
+                    <div className="flex items-center gap-1.5 text-sm font-extrabold text-success"><Layers className="w-4 h-4" /> التتبع والصلاحية</div>
+                    <div className="flex flex-wrap gap-4">
+                      <label className="flex items-center gap-2 text-xs font-bold">
+                        <input type="checkbox" checked={formData.trackLot} onChange={(e) => setFormData({ ...formData, trackLot: e.target.checked })} className="h-4 w-4" /> يحتاج رقم تشغيلة (Lot)
+                      </label>
+                      <label className="flex items-center gap-2 text-xs font-bold">
+                        <input type="checkbox" checked={formData.trackSerials} onChange={(e) => setFormData({ ...formData, trackSerials: e.target.checked })} className="h-4 w-4" /> يحتاج رقمًا تسلسليًا (Serial)
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <Field label="تاريخ الصلاحية">
+                        <input type="date" value={formData.expiryDate} onChange={(e) => setFormData({ ...formData, expiryDate: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
+                      </Field>
+                      <Field label="مدة التخزين (يوم)">
+                        <input type="number" min="0" step="1" value={formData.storageDurationDays || ''} onChange={(e) => setFormData({ ...formData, storageDurationDays: Number.parseInt(e.target.value, 10) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
+                      </Field>
+                    </div>
+                  </section>
+
+                  <section className="space-y-3 rounded-2xl border border-line bg-surface-muted p-4">
+                    <div className="text-sm font-extrabold text-ink">الموردون المعتمدون وأماكن التخزين</div>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <Field label="الموردون المعتمدون">
+                        <select multiple value={formData.approvedSupplierIds} onChange={(e) => setFormData({ ...formData, approvedSupplierIds: Array.from(e.target.selectedOptions, (o) => o.value) })} className="h-28 w-full px-2 py-1 bg-surface rounded-xl border border-line font-bold">
+                          {supplierOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                        </select>
+                      </Field>
+                      <Field label="أماكن التخزين المناسبة">
+                        <select multiple value={formData.storageLocationIds} onChange={(e) => setFormData({ ...formData, storageLocationIds: Array.from(e.target.selectedOptions, (o) => o.value) })} className="h-28 w-full px-2 py-1 bg-surface rounded-xl border border-line font-bold">
+                          {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                        </select>
+                      </Field>
+                    </div>
+                  </section>
+
+                  <section className="space-y-3 rounded-2xl border border-accent-border bg-accent-soft/50 p-4">
+                    <div className="flex items-center justify-between">
+                      <div className="text-sm font-extrabold text-primary">وحدات القياس البديلة ومعامل التحويل</div>
+                      <button type="button" onClick={() => setFormData({ ...formData, altUnits: [...formData.altUnits, { unit: '', factor: 1 }] })} className="rounded-lg border border-primary px-2.5 py-1 text-[11px] font-bold text-primary hover:bg-accent-soft">+ وحدة بديلة</button>
+                    </div>
+                    {formData.altUnits.length === 0 && <p className="text-[11px] text-muted">لا توجد وحدات بديلة. أضف وحدة لتحديد معامل التحويل إلى وحدة الأساس.</p>}
+                    {formData.altUnits.map((alt, index) => (
+                      <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-3 items-end rounded-xl border border-accent-border bg-surface p-3">
+                        <Field label="الوحدة">
+                          <input value={alt.unit} placeholder="مثال: كرتونة" onChange={(e) => setFormData({ ...formData, altUnits: formData.altUnits.map((a, i) => i === index ? { ...a, unit: e.target.value } : a) })} className="w-full px-2 py-1.5 rounded-lg border border-line font-bold" />
+                        </Field>
+                        <Field label="معامل التحويل إلى الأساس">
+                          <input type="number" min="0" step="0.0001" value={alt.factor || ''} onChange={(e) => setFormData({ ...formData, altUnits: formData.altUnits.map((a, i) => i === index ? { ...a, factor: Number.parseFloat(e.target.value) || 0 } : a) })} className="w-full px-2 py-1.5 rounded-lg border border-line font-bold" />
+                        </Field>
+                        <button type="button" onClick={() => setFormData({ ...formData, altUnits: formData.altUnits.filter((_, i) => i !== index) })} className="rounded-lg border border-danger-border px-2 py-1.5 text-danger hover:bg-danger-soft" title="حذف"><Trash2 className="h-4 w-4" /></button>
+                      </div>
+                    ))}
+                  </section>
+                </div>
               )}
 
               {activeTab === 'extras' && (

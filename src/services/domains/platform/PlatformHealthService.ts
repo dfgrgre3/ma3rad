@@ -202,7 +202,7 @@ export class PlatformHealthService {
         apiLatencyMs: dbLatency,
         apiErrorRatePercent: toNumber(syncStats.total, 0) > 0 ? (toNumber(syncStats.failed, 0) / toNumber(syncStats.total, 0)) * 100 : 0,
         activeConnections: totalDevices,
-        uptimeSeconds: Math.floor(process.uptime()),
+        uptimeSeconds: typeof process !== 'undefined' && process.uptime ? Math.floor(process.uptime()) : 0,
       },
       components: {
         database: { status: dbLatency < 100 ? 'HEALTHY' : dbLatency < 500 ? 'DEGRADED' : 'DOWN', sizeMb: Math.round(dbSize / 1024 / 1024), queryTimeMs: dbLatency },

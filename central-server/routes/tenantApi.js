@@ -212,4 +212,285 @@ router.get('/entitlements', async (req, res, next) => {
   }
 });
 
+async function ensureTenantSyncTable(db) {
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS tenant_sync_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      branch_id TEXT NOT NULL DEFAULT '',
+      device_id TEXT,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      operation_type TEXT NOT NULL,
+      entity_version INTEGER NOT NULL DEFAULT 1,
+      schema_version INTEGER NOT NULL DEFAULT 1,
+      data_scope TEXT,
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(tenant_id, event_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_tenant_sync_events_tenant_seq
+      ON tenant_sync_events(tenant_id, seq);
+  `);
+}
+
+/**
+ * POST /api/v1/tenant/v1/sync/push
+ * Accepts a batch of offline-first SyncEvents from an authenticated tenant/device.
+ */
+router.post('/sync/push', async (req, res, next) => {
+  try {
+    const events = Array.isArray(req.body?.events) ? req.body.events : null;
+    if (!events) {
+      return res.status(400).json({ error: 'events array is required' });
+    }
+
+    const db = getDb();
+    await ensureTenantSyncTable(db);
+    const tenantId = req.apiKey?.tenantId || req.tenantId;
+    const insertStmt = await db.prepare(`
+      INSERT OR IGNORE INTO tenant_sync_events (
+        event_id, tenant_id, branch_id, device_id, entity_type, entity_id,
+        operation_type, entity_version, schema_version, data_scope, payload_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const acknowledged = [];
+    const failed = [];
+
+    await db.run('BEGIN');
+    try {
+      for (const ev of events) {
+        if (!ev || typeof ev.eventId !== 'string' || !ev.entityType || !ev.entityId) {
+          failed.push({
+            eventId: ev?.eventId ?? 'unknown',
+            error: 'Invalid sync event payload',
+          });
+          continue;
+        }
+        if (ev.tenantId && ev.tenantId !== tenantId) {
+          failed.push({
+            eventId: ev.eventId,
+            error: 'Tenant scope mismatch',
+          });
+          continue;
+        }
+        await insertStmt.run(
+          ev.eventId,
+          tenantId,
+          String(ev.branchId ?? ''),
+          ev.deviceId ?? null,
+          String(ev.entityType),
+          String(ev.entityId),
+          String(ev.operationType || 'UPSERT'),
+          Number(ev.entityVersion ?? 1),
+          Number(ev.schemaVersion ?? 1),
+          ev.dataScope ?? null,
+          JSON.stringify(ev.payload ?? {}),
+          String(ev.createdAt || new Date().toISOString())
+        );
+        acknowledged.push(ev.eventId);
+      }
+      await db.run('COMMIT');
+    } catch (err) {
+      await db.run('ROLLBACK').catch(() => {});
+      throw err;
+    }
+    await insertStmt.finalize().catch(() => {});
+
+    res.json({ acknowledged, failed });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/v1/tenant/v1/sync/pull
+ * Returns pending sync events for the authenticated tenant since `cursor`.
+ */
+router.get('/sync/pull', async (req, res, next) => {
+  try {
+    const db = getDb();
+    await ensureTenantSyncTable(db);
+    const tenantId = req.apiKey?.tenantId || req.tenantId;
+    const rawCursor = typeof req.query?.cursor === 'string' && req.query.cursor ? req.query.cursor : null;
+    const sinceSeq = rawCursor ? Math.max(0, Number.parseInt(rawCursor, 10) || 0) : 0;
+    const limit = Math.min(500, Math.max(1, Number.parseInt(String(req.query?.limit ?? '100'), 10) || 100));
+
+    const stmt = await db.prepare(`
+      SELECT seq, event_id, tenant_id, branch_id, device_id, entity_type, entity_id,
+             operation_type, entity_version, schema_version, data_scope, payload_json, created_at
+      FROM tenant_sync_events
+      WHERE tenant_id = ? AND seq > ?
+      ORDER BY seq ASC
+      LIMIT ?
+    `);
+    const rows = await stmt.all(tenantId, sinceSeq, limit);
+    await stmt.finalize().catch(() => {});
+
+    const events = rows.map((row) => ({
+      eventId: row.event_id,
+      tenantId: row.tenant_id,
+      branchId: row.branch_id,
+      deviceId: row.device_id,
+      entityType: row.entity_type,
+      entityId: row.entity_id,
+      operationType: row.operation_type,
+      entityVersion: row.entity_version,
+      schemaVersion: row.schema_version,
+      dataScope: row.data_scope,
+      payload: JSON.parse(row.payload_json),
+      createdAt: row.created_at,
+    }));
+
+    const nextCursor = rows.length > 0 ? String(rows[rows.length - 1].seq) : rawCursor;
+    res.json({ events, nextCursor });
+  } catch (err) {
+    next(err);
+  }
+});
+
+function syncEventFilters(req) {
+  const filters = { clauses: [], params: [] };
+  const entityType = typeof req.query?.entityType === 'string' ? req.query.entityType.trim() : '';
+  const entityId = typeof req.query?.entityId === 'string' ? req.query.entityId.trim() : '';
+  const branchId = typeof req.query?.branchId === 'string' ? req.query.branchId.trim() : '';
+  const operationType = typeof req.query?.operationType === 'string' ? req.query.operationType.trim() : '';
+  if (entityType) { filters.clauses.push('entity_type = ?'); filters.params.push(entityType); }
+  if (entityId) { filters.clauses.push('entity_id = ?'); filters.params.push(entityId); }
+  if (branchId) { filters.clauses.push('branch_id = ?'); filters.params.push(branchId); }
+  if (operationType) { filters.clauses.push('operation_type = ?'); filters.params.push(operationType); }
+  return filters;
+}
+
+function mapSyncEventRow(row) {
+  return {
+    seq: row.seq,
+    eventId: row.event_id,
+    tenantId: row.tenant_id,
+    branchId: row.branch_id,
+    deviceId: row.device_id,
+    entityType: row.entity_type,
+    entityId: row.entity_id,
+    operationType: row.operation_type,
+    entityVersion: row.entity_version,
+    schemaVersion: row.schema_version,
+    dataScope: row.data_scope,
+    payload: JSON.parse(row.payload_json),
+    createdAt: row.created_at,
+  };
+}
+
+/**
+ * GET /api/v1/tenant/v1/sync/events
+ * Filtered read-only feed over stored sync events (newest last, paginated by seq).
+ */
+router.get('/sync/events', async (req, res, next) => {
+  try {
+    const db = getDb();
+    await ensureTenantSyncTable(db);
+    const tenantId = req.apiKey?.tenantId || req.tenantId;
+    const filters = syncEventFilters(req);
+    const rawCursor = typeof req.query?.cursor === 'string' && req.query.cursor ? req.query.cursor : null;
+    const sinceSeq = rawCursor ? Math.max(0, Number.parseInt(rawCursor, 10) || 0) : 0;
+    const limit = Math.min(500, Math.max(1, Number.parseInt(String(req.query?.limit ?? '100'), 10) || 100));
+
+    const where = ['tenant_id = ?', 'seq > ?', ...filters.clauses].join(' AND ');
+    const params = [tenantId, sinceSeq, ...filters.params, limit];
+    const stmt = await db.prepare(`
+      SELECT seq, event_id, tenant_id, branch_id, device_id, entity_type, entity_id,
+             operation_type, entity_version, schema_version, data_scope, payload_json, created_at
+      FROM tenant_sync_events
+      WHERE ${where}
+      ORDER BY seq ASC
+      LIMIT ?
+    `);
+    const rows = await stmt.all(...params);
+    await stmt.finalize().catch(() => {});
+
+    const events = rows.map(mapSyncEventRow);
+    const nextCursor = rows.length > 0 ? String(rows[rows.length - 1].seq) : rawCursor;
+    res.json({ events, nextCursor });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/v1/tenant/v1/sync/records
+ * Current-state projection: the latest event per (entity_type, entity_id),
+ * ranked by entity_version then arrival order. Lets head office query the
+ * latest known state of every synced business document and master record.
+ */
+router.get('/sync/records', async (req, res, next) => {
+  try {
+    const db = getDb();
+    await ensureTenantSyncTable(db);
+    const tenantId = req.apiKey?.tenantId || req.tenantId;
+    const filters = syncEventFilters(req);
+    const limit = Math.min(500, Math.max(1, Number.parseInt(String(req.query?.limit ?? '100'), 10) || 100));
+    const offset = Math.max(0, Number.parseInt(String(req.query?.offset ?? '0'), 10) || 0);
+
+    const innerWhere = ['tenant_id = ?', ...filters.clauses].join(' AND ');
+    const stmt = await db.prepare(`
+      SELECT seq, event_id, tenant_id, branch_id, device_id, entity_type, entity_id,
+             operation_type, entity_version, schema_version, data_scope, payload_json, created_at
+      FROM (
+        SELECT *, ROW_NUMBER() OVER (
+          PARTITION BY entity_type, entity_id
+          ORDER BY entity_version DESC, seq DESC
+        ) AS rn
+        FROM tenant_sync_events
+        WHERE ${innerWhere}
+      )
+      WHERE rn = 1
+      ORDER BY entity_type ASC, entity_id ASC
+      LIMIT ? OFFSET ?
+    `);
+    const rows = await stmt.all(tenantId, ...filters.params, limit, offset);
+    await stmt.finalize().catch(() => {});
+
+    res.json({ records: rows.map(mapSyncEventRow) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/v1/tenant/v1/sync/summary
+ * Per-entity-type counts and freshest event timestamp for dashboard/reporting.
+ */
+router.get('/sync/summary', async (req, res, next) => {
+  try {
+    const db = getDb();
+    await ensureTenantSyncTable(db);
+    const tenantId = req.apiKey?.tenantId || req.tenantId;
+    const stmt = await db.prepare(`
+      SELECT entity_type, COUNT(*) AS event_count,
+             COUNT(DISTINCT entity_id) AS entity_count,
+             MAX(entity_version) AS max_version,
+             MAX(created_at) AS last_event_at
+      FROM tenant_sync_events
+      WHERE tenant_id = ?
+      GROUP BY entity_type
+      ORDER BY entity_type ASC
+    `);
+    const rows = await stmt.all(tenantId);
+    await stmt.finalize().catch(() => {});
+
+    res.json({
+      summary: rows.map((row) => ({
+        entityType: row.entity_type,
+        eventCount: row.event_count,
+        entityCount: row.entity_count,
+        maxVersion: row.max_version,
+        lastEventAt: row.last_event_at,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;

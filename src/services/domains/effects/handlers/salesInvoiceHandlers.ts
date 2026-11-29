@@ -1,8 +1,9 @@
 import { v4 as uuidv4 } from 'uuid';
 import { postLedgerEntry } from '../../../../database/repositories/ledger';
-import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
+import { BusinessRecordSyncService, isBusinessRecordType } from '../../../../sync/BusinessRecordSyncService';
 import { defaultEffectRegistry } from '../EffectRegistry';
 import type { EffectContext } from '../../../../types/effects';
+import type { SyncOperation } from '../../../../types/sync';
 
 // Side-effect registration: importing this module wires the handlers onto the
 // default registry. Services emit effects; the engine dispatches them.
@@ -34,6 +35,12 @@ defaultEffectRegistry.register('audit.log', (ctx: EffectContext, effect) => {
 
 defaultEffectRegistry.register('sync.capture', (ctx: EffectContext, effect) => {
   const data = effect.payload.data as any;
-  const operation = data?.operation === 'UPDATE' ? 'UPDATE' : 'CREATE';
-  new BusinessRecordSyncService(ctx.db).capture(ctx.db, 'sales_invoice', effect.payload.aggregateId, operation);
+  const entityType = effect.payload.aggregateType;
+  if (!isBusinessRecordType(entityType)) return;
+  const rawOperation = data?.operation;
+  const operation: SyncOperation =
+    rawOperation === 'UPDATE' || rawOperation === 'DELETE' || rawOperation === 'UPSERT'
+      ? rawOperation
+      : 'CREATE';
+  new BusinessRecordSyncService(ctx.db).capture(ctx.db, entityType, effect.payload.aggregateId, operation);
 });

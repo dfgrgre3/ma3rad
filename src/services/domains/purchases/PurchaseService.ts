@@ -350,6 +350,7 @@ export class PurchaseService {
           item.productId, dto.warehouseId, item.quantityM2, item.boxesCount, item.effectiveUnitCost,
           round2(item.quantityM2 * item.effectiveUnitCost), purchaseId, `شراء توريد سيراميك بموجب فاتورة ${invoiceNumber}`, performedBy,
         ]);
+        new BusinessRecordSyncService(sqliteDb).capture(sqliteDb, 'inventory_transaction', inventoryTransactionId, 'CREATE');
         InventoryCostingService.addLayer(sqliteDb, {
           productId: item.productId, warehouseId: dto.warehouseId,
           sourceTransactionId: inventoryTransactionId, sourceType: 'PURCHASE', sourceId: purchaseId,
@@ -854,6 +855,7 @@ export class PurchaseService {
         actorId,
         reason: `حذف فاتورة توريد ${invoice.invoiceNumber}`,
       });
+      const voidTransactionId = `tx_${uuidv4().substring(0, 8)}`;
       db.run(
         `INSERT INTO inventory_transactions (
            id, transaction_number, type, product_id, warehouse_id,
@@ -861,12 +863,13 @@ export class PurchaseService {
            reference_id, notes, performed_by
          ) VALUES (?, ?, 'VOID', ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), 'PURCHASE_DELETE', ?, ?, ?)`,
         [
-          `tx_${uuidv4().substring(0, 8)}`, db.nextNumber('TX-VOID'),
+          voidTransactionId, db.nextNumber('TX-VOID'),
           item.productId, invoice.warehouseId, -item.quantityM2, item.boxesCount,
           item.unitCost, round2(-item.quantityM2 * item.unitCost), purchaseId,
           `حذف فاتورة توريد ${invoice.invoiceNumber}: ${reason.trim()}`, actorId,
         ]
       );
+      new BusinessRecordSyncService(db).capture(db, 'inventory_transaction', voidTransactionId, 'CREATE');
     }
   }
 

@@ -10,6 +10,7 @@ const { initSigningKeys, signCertificate, verifyCertificate } = require('./lib/s
 const { recordAuditEvent } = require('./lib/audit');
 const { runCloneDetection } = require('./lib/cloneDetection');
 const { startOpsWorker } = require('./lib/opsWorker');
+const { attachLiveChannel } = require('./lib/liveChannel');
 
 const PORT = process.env.PORT || 3001;
 
@@ -249,7 +250,7 @@ async function start() {
 
     scheduleJobs();
 
-    app.listen(PORT, () => {
+    const httpServer = app.listen(PORT, () => {
       console.log(`Central server running on http://localhost:${PORT}`);
       console.log(`Health check: http://localhost:${PORT}/api/v1/health`);
       console.log('');
@@ -261,6 +262,11 @@ async function start() {
       console.log('4. Ensure CENTRAL_API_URL in Electron clients uses HTTPS');
       console.log('5. Consider IP whitelisting and firewall rules for the central server');
     });
+
+    if (process.env.CENTRAL_LIVE_CHANNEL !== '0') {
+      attachLiveChannel(httpServer);
+      console.log('[live-channel] WebSocket command channel ready at /api/v1/live');
+    }
   } catch (err) {
     console.error('Failed to start server:', err);
     process.exit(1);

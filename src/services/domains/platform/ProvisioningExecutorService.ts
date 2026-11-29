@@ -2,6 +2,7 @@ import { DatabaseManager } from '../../../database/repositories/databaseManager'
 import { provisioningQueueService, PROVISIONING_MAX_ATTEMPTS, type ProvisioningJob } from './ProvisioningQueueService';
 import { identityLinkService } from './IdentityLinkService';
 import { centralAuditService } from './CentralAuditService';
+import { nowIso } from './platformUtils';
 
 /**
  * Executes queued tenant-identity provisioning jobs.
@@ -33,10 +34,6 @@ export type ProvisioningDrainResult = {
 };
 
 const CHANNEL_SETTING = 'platform.provisioningPath';
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
 
 export class ProvisioningExecutorService {
   private db = DatabaseManager.getInstance();

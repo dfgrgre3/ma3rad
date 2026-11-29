@@ -10,9 +10,46 @@ import { SettingsService } from '../config/SettingsService';
 import { unscaleMoneyRow, toPiastres } from '../../../utils/money';
 
 const PRODUCT_MONEY_FIELDS = ['costPrice','cost_price','sellingPriceM2','selling_price_m2','sellingPriceBox','selling_price_box','wholesalePriceM2','wholesale_price_m2','minSellingPriceM2','min_selling_price_m2'] as const;
+
+/** Safely parse a JSON-encoded column that stores an array of ids/units. */
+function parseJsonArray(value: unknown): any[] {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== 'string' || !value.trim()) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Normalize database rows into the Items-Master shape (JSON columns → arrays). */
+function hydrateItemsMasterFields<T extends Record<string, any>>(row: T): T {
+  // sql.js returns physical column names (snake_case); map them to the camelCase
+  // Product shape expected by the UI, following the same pattern as money fields.
+  const target = row as Record<string, any>;
+  const pick = (camel: string, snake: string) => {
+    if (target[camel] === undefined && target[snake] !== undefined) target[camel] = target[snake];
+  };
+  pick('nameEn', 'name_en');
+  pick('itemClass', 'item_class');
+  pick('qrCode', 'qr_code');
+  pick('reorderPoint', 'reorder_point');
+  pick('leadTimeDays', 'lead_time_days');
+  pick('valuationMethod', 'valuation_method');
+  pick('trackLot', 'track_lot');
+  pick('expiryDate', 'expiry_date');
+  pick('storageDurationDays', 'storage_duration_days');
+  target.trackLot = Boolean(target.trackLot);
+  target.approvedSupplierIds = parseJsonArray(target.approvedSupplierIds ?? target.approved_supplier_ids);
+  target.storageLocationIds = parseJsonArray(target.storageLocationIds ?? target.storage_location_ids);
+  target.altUnits = parseJsonArray(target.altUnits ?? target.alt_units);
+  return row;
+}
 import { localDateString } from '../../../utils/shared/date';
 import { parseBusinessConfiguration } from '../../../config/businessProfiles';
 import { MasterDataSyncService } from '../../../sync/MasterDataSyncService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 import { CentralUsageLimitService } from '../licensing/CentralUsageLimitService';
 import { OperationApprovalGate } from '../approvals/OperationApprovalGate';
 
@@ -107,6 +144,10 @@ export class ProductService {
       `${alias}.selling_price_m2`, `${alias}.selling_price_box`, `${alias}.wholesale_price_m2`,
       `${alias}.min_selling_price_m2`, `${alias}.min_stock_level`, `${alias}.max_stock_level`,
       `${alias}.image_path`, `${alias}.notes`, `${alias}.is_active`, `${alias}.track_serials`, `${alias}.created_at`, `${alias}.updated_at`,
+      // Items Master (الصفحة 2)
+      `${alias}.name_en`, `${alias}.item_class`, `${alias}.qr_code`, `${alias}.reorder_point`, `${alias}.lead_time_days`,
+      `${alias}.valuation_method`, `${alias}.track_lot`, `${alias}.expiry_date`, `${alias}.storage_duration_days`,
+      `${alias}.approved_supplier_ids`, `${alias}.storage_location_ids`, `${alias}.alt_units`,
     ].join(', ');
   }
 
@@ -178,14 +219,14 @@ export class ProductService {
   public getAllProducts(search?: string, categoryId?: string, brandId?: string): Product[] {
     PermissionService.require(AuthService.requireAuth(), 'ui.products.catalog.view');
     const { sql, params } = this.buildProductListQuery(search, categoryId, brandId);
-    return this.db.query<Product>(sql, params).map((r) => unscaleMoneyRow(r, PRODUCT_MONEY_FIELDS));
+    return this.db.query<Product>(sql, params).map((r) => hydrateItemsMasterFields(unscaleMoneyRow(r, PRODUCT_MONEY_FIELDS)));
   }
 
   public async getAllProductsAsync(search?: string, categoryId?: string, brandId?: string): Promise<Product[]> {
     PermissionService.require(AuthService.requireAuth(), 'ui.products.catalog.view');
     const { sql, params } = this.buildProductListQuery(search, categoryId, brandId);
     const rows = await this.db.queryAsync<Product>(sql, params);
-    return rows.map((r) => unscaleMoneyRow(r, PRODUCT_MONEY_FIELDS));
+    return rows.map((r) => hydrateItemsMasterFields(unscaleMoneyRow(r, PRODUCT_MONEY_FIELDS)));
   }
 
   private buildProductsPageQuery(
@@ -350,7 +391,7 @@ export class ProductService {
     PermissionService.require(AuthService.requireAuth(), 'ui.products.catalog.view');
     const { dataSql, countSql, params, countParams } = this.buildProductsPageQuery(search, categoryId, brandId, options);
     const pageResult = this.db.queryPage<Product>(dataSql, countSql, params, page, pageSize, countParams);
-    pageResult.items = pageResult.items.map((r) => unscaleMoneyRow(r, PRODUCT_MONEY_FIELDS));
+    pageResult.items = pageResult.items.map((r) => hydrateItemsMasterFields(unscaleMoneyRow(r, PRODUCT_MONEY_FIELDS)));
     return pageResult;
   }
 
@@ -365,7 +406,7 @@ export class ProductService {
     PermissionService.require(AuthService.requireAuth(), 'ui.products.catalog.view');
     const { dataSql, countSql, params, countParams } = this.buildProductsPageQuery(search, categoryId, brandId, options);
     const pageResult = await this.queryProductsPageAsync(dataSql, countSql, params, page, pageSize, countParams);
-    pageResult.items = pageResult.items.map((r) => unscaleMoneyRow(r, PRODUCT_MONEY_FIELDS));
+    pageResult.items = pageResult.items.map((r) => hydrateItemsMasterFields(unscaleMoneyRow(r, PRODUCT_MONEY_FIELDS)));
     return pageResult;
   }
 
@@ -434,14 +475,14 @@ export class ProductService {
     PermissionService.require(AuthService.requireAuth(), 'ui.products.catalog.view');
     const { sql, params } = this.buildProductByIdQuery(id);
     const rows = this.db.query<Product>(sql, params);
-    return rows.length > 0 ? unscaleMoneyRow(rows[0], PRODUCT_MONEY_FIELDS) : null;
+    return rows.length > 0 ? hydrateItemsMasterFields(unscaleMoneyRow(rows[0], PRODUCT_MONEY_FIELDS)) : null;
   }
 
   public async getProductByIdAsync(id: string): Promise<Product | null> {
     PermissionService.require(AuthService.requireAuth(), 'ui.products.catalog.view');
     const { sql, params } = this.buildProductByIdQuery(id);
     const rows = await this.db.queryAsync<Product>(sql, params);
-    return rows.length > 0 ? unscaleMoneyRow(rows[0], PRODUCT_MONEY_FIELDS) : null;
+    return rows.length > 0 ? hydrateItemsMasterFields(unscaleMoneyRow(rows[0], PRODUCT_MONEY_FIELDS)) : null;
   }
 
   public getProductByBarcode(barcode: string): Product | null {
@@ -454,7 +495,7 @@ export class ProductService {
       LEFT JOIN brands b ON p.brand_id = b.id
       WHERE (p.barcode = ? OR p.sku = ?) AND p.is_active = 1 AND ${scope.clause}
     `, [barcode, barcode, ...scope.params]);
-    return rows.length > 0 ? unscaleMoneyRow(rows[0], PRODUCT_MONEY_FIELDS) : null;
+    return rows.length > 0 ? hydrateItemsMasterFields(unscaleMoneyRow(rows[0], PRODUCT_MONEY_FIELDS)) : null;
   }
 
   /**
@@ -568,7 +609,7 @@ export class ProductService {
       if (parentId) return this.getProductById(parentId);
     }
 
-    return rows.length > 0 ? unscaleMoneyRow(rows[0], PRODUCT_MONEY_FIELDS) : null;
+    return rows.length > 0 ? hydrateItemsMasterFields(unscaleMoneyRow(rows[0], PRODUCT_MONEY_FIELDS)) : null;
   }
 
   public generateNextBarcode(currentValue = ''): string {
@@ -678,8 +719,10 @@ export class ProductService {
             thickness, color, tone, finish, surface_location, base_unit, sell_unit,
           pieces_per_box, meters_per_box, weight_per_box, cost_price,
           selling_price_m2, selling_price_box, wholesale_price_m2, min_selling_price_m2,
-          min_stock_level, max_stock_level, image_path, notes, track_serials, is_active, company_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ?, ?, ?, ?, ?, ?, ?)
+          min_stock_level, max_stock_level, image_path, notes, track_serials, is_active, company_id,
+          name_en, item_class, qr_code, reorder_point, lead_time_days, valuation_method, track_lot,
+          expiry_date, storage_duration_days, approved_supplier_ids, storage_location_ids, alt_units
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         id, product.productType || defaultProductType, product.customUnit || '', product.sku, product.barcode, product.name, product.categoryId, product.brandId,
           product.grade || 'GRADE_1', product.size || '', product.thickness || 0, product.color || '', product.tone || '', product.finish || '',
@@ -688,7 +731,14 @@ export class ProductService {
         product.costPrice ?? 0, product.sellingPriceM2 ?? 0, product.sellingPriceBox ?? 0,
         product.wholesalePriceM2 ?? 0, product.minSellingPriceM2 ?? 0, product.minStockLevel ?? 10,
         product.maxStockLevel ?? 1000, product.imagePath || '', product.notes || '', product.trackSerials ? 1 : 0, 1,
-        (this.branchAccess.getAccessibleCompanyIds(AuthService.requireAuth()) || ['cmp_main'])[0]
+        (this.branchAccess.getAccessibleCompanyIds(AuthService.requireAuth()) || ['cmp_main'])[0],
+        // Items Master
+        product.nameEn || '', product.itemClass || 'FINISHED', product.qrCode || '',
+        product.reorderPoint ?? product.minStockLevel ?? 20, product.leadTimeDays ?? 7,
+        product.valuationMethod || 'WEIGHTED_AVG', product.trackLot ? 1 : 0,
+        product.expiryDate || null, product.storageDurationDays ?? null,
+        JSON.stringify(product.approvedSupplierIds || []), JSON.stringify(product.storageLocationIds || []),
+        JSON.stringify(product.altUnits || [])
       ]);
       this.sync.capture(sqliteDb, 'product', id, 'CREATE');
 
@@ -718,6 +768,7 @@ export class ProductService {
           (initialStock.quantityM2 * (initialStock.unitCost || product.costPrice)),
           performedBy
         ]);
+        new BusinessRecordSyncService(sqliteDb).capture(sqliteDb, 'inventory_transaction', txId, 'CREATE');
         InventoryCostingService.addLayer(sqliteDb, {
           productId: id, warehouseId: initialStock.warehouseId, sourceTransactionId: txId,
           sourceType: 'OPENING_BALANCE', sourceId: txId, date: localDateString(),
@@ -886,6 +937,18 @@ export class ProductService {
         notes = COALESCE(?, notes),
         image_path = COALESCE(?, image_path),
         track_serials = COALESCE(?, track_serials),
+        name_en = COALESCE(?, name_en),
+        item_class = COALESCE(?, item_class),
+        qr_code = COALESCE(?, qr_code),
+        reorder_point = COALESCE(?, reorder_point),
+        lead_time_days = COALESCE(?, lead_time_days),
+        valuation_method = COALESCE(?, valuation_method),
+        track_lot = COALESCE(?, track_lot),
+        expiry_date = COALESCE(?, expiry_date),
+        storage_duration_days = COALESCE(?, storage_duration_days),
+        approved_supplier_ids = COALESCE(?, approved_supplier_ids),
+        storage_location_ids = COALESCE(?, storage_location_ids),
+        alt_units = COALESCE(?, alt_units),
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `;
@@ -899,7 +962,16 @@ export class ProductService {
         updates.costPrice ?? null, updates.sellingPriceM2 ?? null, updates.sellingPriceBox ?? null,
         updates.wholesalePriceM2 ?? null, updates.minSellingPriceM2 ?? null, updates.minStockLevel ?? null,
         updates.maxStockLevel ?? null, updates.notes ?? null, updates.imagePath ?? null,
-        updates.trackSerials == null ? null : (updates.trackSerials ? 1 : 0), id
+        updates.trackSerials == null ? null : (updates.trackSerials ? 1 : 0),
+        // Items Master
+        updates.nameEn ?? null, updates.itemClass ?? null, updates.qrCode ?? null,
+        updates.reorderPoint ?? null, updates.leadTimeDays ?? null, updates.valuationMethod ?? null,
+        updates.trackLot == null ? null : (updates.trackLot ? 1 : 0),
+        updates.expiryDate ?? null, updates.storageDurationDays ?? null,
+        updates.approvedSupplierIds == null ? null : JSON.stringify(updates.approvedSupplierIds),
+        updates.storageLocationIds == null ? null : JSON.stringify(updates.storageLocationIds),
+        updates.altUnits == null ? null : JSON.stringify(updates.altUnits),
+        id
       ]);
       this.sync.capture(sqliteDb, 'product', id, 'UPDATE');
 
@@ -1038,6 +1110,19 @@ export class ProductService {
       notes: source.notes,
       trackSerials: source.trackSerials,
       isActive: true,
+      // Items Master — copy extended attributes to the duplicate as well.
+      nameEn: source.nameEn,
+      itemClass: source.itemClass,
+      qrCode: '',
+      reorderPoint: source.reorderPoint,
+      leadTimeDays: source.leadTimeDays,
+      valuationMethod: source.valuationMethod,
+      trackLot: source.trackLot,
+      expiryDate: source.expiryDate,
+      storageDurationDays: source.storageDurationDays,
+      approvedSupplierIds: source.approvedSupplierIds,
+      storageLocationIds: source.storageLocationIds,
+      altUnits: source.altUnits,
     }, undefined, performedBy);
   }
 

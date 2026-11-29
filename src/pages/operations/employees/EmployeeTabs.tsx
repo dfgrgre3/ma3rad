@@ -1,5 +1,5 @@
 import React from 'react';
-import { BarChart3, HardHat, Landmark, UserCheck } from 'lucide-react';
+import { BarChart3, HardHat, Landmark } from 'lucide-react';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import type { EmployeeTab } from '../../../types/hr/employeesPage';
 
@@ -30,12 +30,6 @@ export const EmployeeTabs: React.FC<EmployeeTabsProps> = ({
         <ActivityGate element="payroll"><button onClick={() => onTabChange('finance')} className={TAB_STYLE(activeTab === 'finance')}>
           <Landmark className="w-4 h-4" />
           حسابات الأجور والرواتب
-        </button></ActivityGate>
-      )}
-      {canViewTab('attendance') && (
-        <ActivityGate element="attendance"><button onClick={() => onTabChange('attendance')} className={TAB_STYLE(activeTab === 'attendance')}>
-          <UserCheck className="w-4 h-4" />
-          سجل الحضور اليومي
         </button></ActivityGate>
       )}
       {canViewTab('analytics') && (

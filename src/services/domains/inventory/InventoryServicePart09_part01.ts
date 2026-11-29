@@ -21,7 +21,7 @@ public dispatchTransfer(transferId: string, idempotencyKey?: string): void {
     this.db.executeFinancialTransaction((txDb) => {
       const transfer = txDb.query<any>(`SELECT * FROM stock_transfers WHERE id = ?`, [transferId])[0];
       if (!transfer) throw new Error('طلب التحويل غير موجود.');
-      this.requireTransferWarehouseAuthorization(transferId, actor);
+      this.requireTransferWarehouseAuthorization(transferId, actor, 'source');
 
       // Re-check and claim the status inside the transaction so two concurrent
       // dispatch requests cannot both post the same shipment.
@@ -35,7 +35,10 @@ public dispatchTransfer(transferId: string, idempotencyKey?: string): void {
       const fromWarehouseId = transfer.fromWarehouseId ?? transfer.from_warehouse_id;
       const toWarehouseId = transfer.toWarehouseId ?? transfer.to_warehouse_id;
       const transferNumber = transfer.transferNumber ?? transfer.transfer_number ?? transfer.id;
-      InventoryTransferTrackingService.assertSameCompany(txDb, fromWarehouseId, toWarehouseId);
+      const intercompanyRequestId = transfer.intercompanyRequestId ?? transfer.intercompany_request_id ?? null;
+      if (!intercompanyRequestId) {
+        InventoryTransferTrackingService.assertSameCompany(txDb, fromWarehouseId, toWarehouseId);
+      }
       const transitWarehouseId = InventoryTransferTrackingService.resolveTransitWarehouse(txDb, fromWarehouseId);
 
       txDb.run(`
@@ -107,6 +110,7 @@ public dispatchTransfer(transferId: string, idempotencyKey?: string): void {
           -quantityM2, -boxes, unitCost, Number((quantityM2 * unitCost).toFixed(2)),
           transfer.id, `إرسال تحويل مخزني (${transferNumber}) إلى ${toWarehouseId}`, actor.id
         ]);
+        new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', txId, 'CREATE');
 
         // Park the goods (and their exact cost layers) in the transit warehouse.
         if (fifoPlan) {
@@ -135,6 +139,7 @@ public dispatchTransfer(transferId: string, idempotencyKey?: string): void {
           quantityM2, boxes, unitCost, Number((quantityM2 * unitCost).toFixed(2)),
           transfer.id, `بضاعة قيد النقل من ${fromWarehouseId} ضمن التحويل ${transferNumber}`, actor.id
         ]);
+        new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', transitTxId, 'CREATE');
 
         // Move the ceramic batches (shade/caliber) with the goods.
         InventoryTransferTrackingService.dispatchBatches(txDb, {

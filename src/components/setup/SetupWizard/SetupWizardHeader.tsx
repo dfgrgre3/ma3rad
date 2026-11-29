@@ -1,13 +1,22 @@
 import React from 'react';
-import { Store, Check } from 'lucide-react';
+import { Store, Check, Info } from 'lucide-react';
 import { STEPS } from './setupConstants';
 
 interface SetupWizardHeaderProps {
   step: number;
+  welcomeMessage?: string;
 }
 
-export const SetupWizardHeader: React.FC<SetupWizardHeaderProps> = ({ step }) => (
+export const SetupWizardHeader: React.FC<SetupWizardHeaderProps> = ({ step, welcomeMessage }) => (
   <header className="shrink-0 bg-gradient-to-l from-primary to-primary px-4 py-4 text-white sm:px-6 sm:py-5">
+    {welcomeMessage && (
+      <div className="mb-3 rounded-lg border border-white/20 bg-surface/10 p-3 text-xs text-white">
+        <div className="flex items-start gap-2">
+          <Info className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          <p className="leading-relaxed">{welcomeMessage}</p>
+        </div>
+      </div>
+    )}
     <div className="flex items-start justify-between gap-3">
       <div className="flex min-w-0 items-center gap-3">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface/15 sm:h-11 sm:w-11">

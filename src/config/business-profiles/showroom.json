@@ -1,0 +1,272 @@
+{
+  "schemaVersion": 1,
+  "profileVersion": 1,
+  "id": "showroom",
+  "name": {
+    "ar": "المعارض ومحلات البيع",
+    "en": "Showrooms & Retail Stores"
+  },
+  "description": {
+    "ar": "إدارة شاملة لأي نوع معرض أو محل بيع: نقطة البيع، المخزون، الفواتير، المرتجعات، العروض، والعملاء",
+    "en": "Complete management for any showroom or retail store: POS, inventory, invoices, returns, promotions, and customers"
+  },
+  "category": "retail",
+  "configuration": {
+    "businessModel": "products",
+    "trackInventory": true,
+    "units": [
+      "PIECE",
+      "BOX",
+      "PACK",
+      "SET",
+      "METER",
+      "KG",
+      "LITER"
+    ],
+    "customUnits": [],
+    "productAttributes": [
+      "الماركة",
+      "الموديل",
+      "اللون",
+      "المقاس",
+      "بلد المنشأ",
+      "فترة الضمان"
+    ],
+    "productAttributeDefinitions": [
+      {
+        "code": "BRAND",
+        "name": "الماركة",
+        "dataType": "TEXT"
+      },
+      {
+        "code": "MODEL",
+        "name": "الموديل",
+        "dataType": "TEXT"
+      },
+      {
+        "code": "COLOR",
+        "name": "اللون",
+        "dataType": "TEXT"
+      },
+      {
+        "code": "SIZE",
+        "name": "المقاس",
+        "dataType": "TEXT"
+      },
+      {
+        "code": "ORIGIN",
+        "name": "بلد المنشأ",
+        "dataType": "TEXT"
+      },
+      {
+        "code": "WARRANTY_PERIOD",
+        "name": "فترة الضمان",
+        "dataType": "SELECT",
+        "options": [
+          "بدون ضمان",
+          "6 أشهر",
+          "سنة واحدة",
+          "سنتان",
+          "3 سنوات",
+          "5 سنوات"
+        ]
+      }
+    ]
+  },
+  "modules": {
+    "enabledByDefault": [
+      "sales",
+      "inventory",
+      "customers",
+      "purchasing",
+      "finance",
+      "operations",
+      "reports",
+      "approvals",
+      "documents",
+      "hr"
+    ],
+    "optional": [
+      "projects",
+      "manufacturing"
+    ]
+  },
+  "support": {
+    "profileDefaults": "implemented",
+    "productAttributes": "stored-as-text-attributes",
+    "industrySpecificWorkflows": "implemented",
+    "industrySpecificReports": "implemented",
+    "industrySpecificDocumentTemplates": "implemented",
+    "typedCustomFieldStorage": "implemented-for-profile-declared-fields"
+  },
+  "printTemplates": [
+    {
+      "id": "sales_invoice_showroom",
+      "documentType": "sales_invoice",
+      "templateId": "classic",
+      "label": {
+        "ar": "فاتورة مبيعات المعرض",
+        "en": "Showroom sales invoice"
+      }
+    },
+    {
+      "id": "quotation_showroom",
+      "documentType": "quotation",
+      "templateId": "classic",
+      "label": {
+        "ar": "عرض سعر المعرض",
+        "en": "Showroom quotation"
+      }
+    },
+    {
+      "id": "receipt_showroom",
+      "documentType": "receipt",
+      "templateId": "thermal",
+      "label": {
+        "ar": "إيصال استلام نقدية",
+        "en": "Cash receipt"
+      }
+    }
+  ],
+  "dashboard": {
+    "kpis": [
+      {
+        "id": "today_sales",
+        "label": {
+          "ar": "مبيعات اليوم",
+          "en": "Today sales"
+        },
+        "source": "sales",
+        "format": "currency"
+      },
+      {
+        "id": "month_sales",
+        "label": {
+          "ar": "مبيعات الشهر",
+          "en": "Month sales"
+        },
+        "source": "sales",
+        "format": "currency"
+      },
+      {
+        "id": "inventory_value",
+        "label": {
+          "ar": "قيمة المخزون",
+          "en": "Inventory value"
+        },
+        "source": "inventory",
+        "format": "currency"
+      },
+      {
+        "id": "customer_receivables",
+        "label": {
+          "ar": "مستحقات العملاء",
+          "en": "Customer receivables"
+        },
+        "source": "customers",
+        "format": "currency"
+      }
+    ],
+    "widgets": [
+      "recent_sales",
+      "low_stock_alerts",
+      "top_products",
+      "shift_summary"
+    ]
+  },
+  "reports": [
+    {
+      "id": "sales_summary",
+      "reportId": "sales_summary",
+      "category": "sales",
+      "label": {
+        "ar": "ملخص مبيعات المعرض",
+        "en": "Showroom sales summary"
+      }
+    },
+    {
+      "id": "top_selling_products",
+      "reportId": "top_selling_products",
+      "category": "sales",
+      "label": {
+        "ar": "الأصناف الأكثر مبيعاً",
+        "en": "Top selling products"
+      }
+    },
+    {
+      "id": "inventory_valuation",
+      "reportId": "inventory_valuation",
+      "category": "inventory",
+      "label": {
+        "ar": "تقييم مخزون المعرض والمخازن",
+        "en": "Inventory valuation"
+      }
+    },
+    {
+      "id": "customer_balances",
+      "reportId": "customer_balances",
+      "category": "customers",
+      "label": {
+        "ar": "أرصدة العملاء",
+        "en": "Customer balances"
+      }
+    },
+    {
+      "id": "profit_loss",
+      "reportId": "profit_loss",
+      "category": "finance",
+      "label": {
+        "ar": "الأرباح والخسائر",
+        "en": "Profit and loss"
+      }
+    }
+  ],
+  "suggestedPermissions": {
+    "roles": [
+      {
+        "role": "showroom_manager",
+        "name": "مدير المعرض",
+        "permissions": [
+          "sales.view",
+          "sales.create",
+          "sales.return",
+          "pos.access",
+          "inventory.view",
+          "inventory.adjust",
+          "customers.view",
+          "customers.manage",
+          "reports.view"
+        ]
+      },
+      {
+        "role": "cashier",
+        "name": "كاشير المعرض",
+        "permissions": [
+          "pos.access",
+          "sales.view",
+          "sales.create",
+          "customers.view"
+        ]
+      }
+    ]
+  },
+  "pricingRules": {
+    "tiers": [
+      {
+        "id": "retail",
+        "name": "سعر القطاعي",
+        "factor": 1
+      },
+      {
+        "id": "wholesale",
+        "name": "سعر الجملة",
+        "factor": 0.9
+      },
+      {
+        "id": "min_price",
+        "name": "أقل سعر مسموح",
+        "factor": 0.85
+      }
+    ]
+  }
+}

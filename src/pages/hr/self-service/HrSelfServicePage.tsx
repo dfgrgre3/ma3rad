@@ -4,8 +4,13 @@ import { resolveActivitySubTabs } from '../../../config/activityElementSpec';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import {
   UserRound, Wallet, CheckSquare, CalendarDays, ShieldAlert, GraduationCap,
-  Star, Gift, Inbox, Send, ChevronRight, Printer, X,
+  Star, Gift, Inbox, Send, ChevronRight, Printer, X, Home, Briefcase, Users,
 } from 'lucide-react';
+import {
+  EmployeeHomeDashboardPanel,
+  EmployeeExtraServicesPanel,
+  DirectManagerPortalPanel,
+} from './SelfServiceExtendedPanels';
 import {
   EmployeeSelfServiceService, MyProfile, MyPayslip, MyAttendanceRecord, MyLeaveRequestRecord,
   MyDiscipline, MyDocument, MyEnrollment, MyPerformance, MyBenefits, MySelfServiceRequest,
@@ -13,9 +18,10 @@ import {
 } from '../../../services/domains/hr/EmployeeSelfServiceService';
 import { useTabPermissions } from '../../../hooks/domains/auth/useTabPermissions';
 
-type Tab = 'overview' | 'payroll' | 'attendance' | 'leaves' | 'discipline' | 'training' | 'performance' | 'benefits' | 'requests';
+type Tab = 'home' | 'overview' | 'payroll' | 'attendance' | 'leaves' | 'discipline' | 'training' | 'performance' | 'benefits' | 'requests' | 'extra_services' | 'manager_portal';
 
 const TAB_PERMISSIONS: Record<Tab, readonly string[]> = {
+  home: ['hr.selfservice.view'],
   overview: ['hr.selfservice.view'],
   payroll: ['hr.selfservice.view', 'hr.payroll.view', 'employees.payroll.view'],
   attendance: ['hr.selfservice.view', 'employees.attendance.view'],
@@ -25,6 +31,8 @@ const TAB_PERMISSIONS: Record<Tab, readonly string[]> = {
   performance: ['hr.selfservice.view'],
   benefits: ['hr.selfservice.view'],
   requests: ['hr.selfservice.view', 'hr.selfservice.request'],
+  extra_services: ['hr.selfservice.view'],
+  manager_portal: ['hr.selfservice.view'],
 };
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -46,7 +54,7 @@ const label = (status: string) => {
 export const HrSelfServicePage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('overview');
   const canTab = useTabPermissions<Tab>(TAB_PERMISSIONS);
-  const anyTabAllowed = (['overview', 'payroll', 'attendance', 'leaves', 'discipline', 'training', 'performance', 'benefits', 'requests'] as Tab[]).some(canTab);
+  const anyTabAllowed = (['home', 'overview', 'payroll', 'attendance', 'leaves', 'discipline', 'training', 'performance', 'benefits', 'requests', 'extra_services', 'manager_portal'] as Tab[]).some(canTab);
   const [profile, setProfile] = useState<MyProfile | null>(null);
   const [payslips, setPayslips] = useState<MyPayslip[]>([]);
   const [attendance, setAttendance] = useState<MyAttendanceRecord[]>([]);
@@ -109,6 +117,7 @@ export const HrSelfServicePage: React.FC = () => {
   };
 
   const tabs: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
+    { id: 'home', label: 'الرئيسية', icon: <Home className="h-4 w-4" /> },
     { id: 'overview', label: 'ملفي', icon: <UserRound className="h-4 w-4" /> },
     { id: 'payroll', label: 'رواتبي', icon: <Wallet className="h-4 w-4" /> },
     { id: 'attendance', label: 'حضوري', icon: <CheckSquare className="h-4 w-4" /> },
@@ -118,6 +127,8 @@ export const HrSelfServicePage: React.FC = () => {
     { id: 'performance', label: 'تقييمي', icon: <Star className="h-4 w-4" /> },
     { id: 'benefits', label: 'مزاياي وقروضي', icon: <Gift className="h-4 w-4" /> },
     { id: 'requests', label: 'طلباتي', icon: <Inbox className="h-4 w-4" /> },
+    { id: 'extra_services', label: 'خدمات إضافية', icon: <Briefcase className="h-4 w-4" /> },
+    { id: 'manager_portal', label: 'بوابة المدير المباشر', icon: <Users className="h-4 w-4" /> },
   ];
   const visibleTabs = resolveActivitySubTabs(tabs.filter((t) => canTab(t.id)), '/hr/self-service');
   const activeTab: Tab = canTab(tab) ? tab : (visibleTabs[0]?.id ?? tab);
@@ -145,6 +156,22 @@ export const HrSelfServicePage: React.FC = () => {
         </div>
         {loading ? <div className="py-16 flex justify-center"><UserRound className="w-6 h-6 animate-spin text-primary" /></div> : (
           <>
+            {activeTab === 'home' && canTab('home') && (
+              <EmployeeHomeDashboardPanel
+                profile={profile}
+                payslips={payslips}
+                attendance={attendance}
+                leaves={leaves}
+                requests={requests}
+                onNavigate={(t) => setTab(t as Tab)}
+              />
+            )}
+            {activeTab === 'extra_services' && canTab('extra_services') && (
+              <EmployeeExtraServicesPanel />
+            )}
+            {activeTab === 'manager_portal' && canTab('manager_portal') && (
+              <DirectManagerPortalPanel />
+            )}
             {activeTab === 'overview' && canTab('overview') && profile && (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                 <div className="bg-surface border border-line rounded-xl p-5 space-y-2 lg:col-span-2">

@@ -9,6 +9,7 @@ import type {
   BomStockAlert,
   CreateBomDTO,
   UpdateBomDTO,
+  BomOperationInput,
 } from './types';
 
 interface ProductUomRow {
@@ -33,9 +34,10 @@ export class BomsModule {
     )[0];
     if (!bom) return null;
     bom.items = this.ctx.db.query<BomItem>(
-      `SELECT i.*, p.name AS component_name
+      `SELECT i.*, p.name AS component_name, sp.name AS substitute_name
        FROM bom_items i
        LEFT JOIN products p ON p.id = i.component_product_id
+       LEFT JOIN products sp ON sp.id = i.substitute_product_id
        WHERE i.bom_id = ?
        ORDER BY i.created_at`,
       [bomId]
@@ -46,20 +48,49 @@ export class BomsModule {
   /** Routing template lines of a BOM ordered by sequence. */
   public loadBomOperations(bomId: string): BomOperation[] {
     return this.ctx.db.query<BomOperation>(
-      `SELECT o.*, w.name AS work_center_name
+      `SELECT o.*, w.name AS work_center_name, m.name AS machine_name
        FROM bom_operations o
        LEFT JOIN work_centers w ON w.id = o.work_center_id
+       LEFT JOIN work_centers m ON m.id = o.machine_id
        WHERE o.bom_id = ?
        ORDER BY o.sequence, o.created_at`,
       [bomId]
     );
   }
 
+  /** Insert one routing operation row; validates work center and times. */
+  private insertBomOperation(
+    db: { run: (sql: string, params: any[]) => void; query: <T = any>(sql: string, params?: any[]) => T[] },
+    bomId: string,
+    op: BomOperationInput,
+    sequence: number,
+    now: string
+  ) {
+    const wc = db.query<{ id: string }>(`SELECT id FROM work_centers WHERE id = ?`, [op.workCenterId])[0];
+    if (!wc) throw new Error('مركز العمل المحدد في التوجيه غير موجود.');
+    const minutes = Number(op.minutesPerUnit);
+    if (!Number.isFinite(minutes) || minutes < 0) throw new Error('دقائق العملية لكل وحدة يجب أن تكون رقماً غير سالب.');
+    const setup = Math.max(0, Number(op.setupMinutes) || 0);
+    const labor = Math.max(0, Math.floor(Number(op.laborCount) || 0));
+    db.run(
+      `INSERT INTO bom_operations (id, bom_id, work_center_id, sequence, minutes_per_unit, operation_name, setup_minutes, labor_count, skill_required, tools, safety_instructions, qc_points, instructions, machine_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        `bopo_${uuidv4().replace(/-/g, '').slice(0, 12)}`, bomId, op.workCenterId, sequence, minutes,
+        op.operationName?.trim() || null, setup, labor,
+        op.skillRequired?.trim() || null, op.tools?.trim() || null,
+        op.safetyInstructions?.trim() || null, op.qcPoints?.trim() || null,
+        op.instructions?.trim() || null, op.machineId?.trim() || null, now,
+      ]
+    );
+  }
+
   /**
    * Replace the routing template of a DRAFT BOM. Each entry is one operation:
-   * work center + minutes per finished unit. Empty array clears the routing.
+   * work center + run minutes per finished unit (+ optional setup/crew/skill/
+   * tools/safety/QC detail). Empty array clears the routing.
    */
-  public setBomOperations(bomId: string, operations: Array<{ workCenterId: string; minutesPerUnit: number }>): BomOperation[] {
+  public setBomOperations(bomId: string, operations: BomOperationInput[]): BomOperation[] {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
     const bom = this.getBom(bomId);
@@ -67,19 +98,22 @@ export class BomsModule {
     const now = new Date().toISOString();
     this.ctx.db.executeFinancialTransaction((db) => {
       db.run(`DELETE FROM bom_operations WHERE bom_id = ?`, [bomId]);
-      operations.forEach((op, index) => {
-        const wc = db.query<{ id: string }>(`SELECT id FROM work_centers WHERE id = ?`, [op.workCenterId])[0];
-        if (!wc) throw new Error('مركز العمل المحدد غير موجود.');
-        const minutes = Number(op.minutesPerUnit);
-        if (!Number.isFinite(minutes) || minutes < 0) throw new Error('دقائق العملية لكل وحدة يجب أن تكون رقماً غير سالب.');
-        db.run(
-          `INSERT INTO bom_operations (id, bom_id, work_center_id, sequence, minutes_per_unit, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [`bopo_${uuidv4().replace(/-/g, '').slice(0, 12)}`, bomId, op.workCenterId, index, minutes, now]
-        );
-      });
+      operations.forEach((op, index) => this.insertBomOperation(db, bomId, op, index, now));
     });
     this.ctx.audit('تحديث توجيه BOM', bomId, { operations: operations.length });
+    return this.loadBomOperations(bomId);
+  }
+
+  /** Approve the routing template so planning/MES can rely on a frozen sequence. */
+  public approveBomRouting(bomId: string): BomOperation[] {
+    this.ctx.guardWrites();
+    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
+    const bom = this.getBom(bomId);
+    if (bom.status !== 'DRAFT') throw new Error('لا يمكن اعتماد توجيه BOM معتمد مسبقاً.');
+    const ops = this.loadBomOperations(bomId);
+    if (!ops.length) throw new Error('لا توجد عمليات في المسار لاعتمادها.');
+    this.ctx.db.run('UPDATE bom_operations SET routing_approved = 1 WHERE bom_id = ?', [bomId]);
+    this.ctx.audit('اعتماد مسار التصنيع', bomId, { operations: ops.length });
     return this.loadBomOperations(bomId);
   }
 
@@ -92,11 +126,16 @@ export class BomsModule {
   }
 
   private findActiveBomForProduct(productId: string): BillOfMaterials | null {
-    const row = this.ctx.db.query<{ id: string }>(
-      `SELECT id FROM bills_of_materials WHERE product_id = ? AND status = 'ACTIVE' LIMIT 1`,
+    const today = new Date().toISOString().slice(0, 10);
+    const rows = this.ctx.db.query<{ id: string; validFrom: string | null; validTo: string | null }>(
+      `SELECT id, valid_from AS validFrom, valid_to AS validTo
+       FROM bills_of_materials WHERE product_id = ? AND status = 'ACTIVE'`,
       [productId]
-    )[0];
-    return row ? this.loadBomWithItems(row.id) : null;
+    );
+    const valid = rows.find((row) =>
+      (!row.validFrom || row.validFrom <= today) && (!row.validTo || row.validTo >= today)
+    );
+    return valid ? this.loadBomWithItems(valid.id) : null;
   }
 
   /**
@@ -156,9 +195,10 @@ export class BomsModule {
     const withItems = boms.map((bom) => ({
       ...bom,
       items: this.ctx.db.query<BomItem>(
-        `SELECT i.*, p.name AS component_name
+        `SELECT i.*, p.name AS component_name, sp.name AS substitute_name
          FROM bom_items i
          LEFT JOIN products p ON p.id = i.component_product_id
+         LEFT JOIN products sp ON sp.id = i.substitute_product_id
          WHERE i.bom_id = ?
          ORDER BY i.created_at`,
         [bom.id]
@@ -318,6 +358,9 @@ export class BomsModule {
       if (!(item.quantity > 0)) throw new Error('كمية المكوّن يجب أن تكون أكبر من صفر.');
       const component = this.loadProductUom(item.componentProductId);
       if (!component) throw new Error('أحد مكوّنات BOM غير موجود.');
+      if (item.substituteProductId && !this.loadProductUom(item.substituteProductId)) {
+        throw new Error('المادة البديلة المحددة غير موجودة.');
+      }
       // Quantities are canonically stored in the component's base stock unit;
       // the unit label is normalized to it so planning never re-interprets.
       item.unit = component.baseUnit || item.unit?.trim() || 'PIECE';
@@ -327,31 +370,24 @@ export class BomsModule {
     const now = new Date().toISOString();
     this.ctx.db.executeFinancialTransaction((db) => {
       db.run(
-        `INSERT INTO bills_of_materials (id, product_id, name, version, status, notes, requires_final_qc, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?)`,
-        [id, input.productId, input.name.trim(), input.version?.trim() || '1.0', input.notes?.trim() || null, input.requiresFinalQc ? 1 : 0, actor.id, now, now]
+        `INSERT INTO bills_of_materials (id, product_id, name, version, status, notes, valid_from, valid_to, requires_final_qc, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?)`,
+        [id, input.productId, input.name.trim(), input.version?.trim() || '1.0', input.notes?.trim() || null,
+         input.validFrom || null, input.validTo || null, input.requiresFinalQc ? 1 : 0, actor.id, now, now]
       );
       for (const item of input.items) {
         db.run(
-          `INSERT INTO bom_items (id, bom_id, component_product_id, quantity, unit, waste_percent, notes, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO bom_items (id, bom_id, component_product_id, quantity, unit, waste_percent, substitute_product_id, notes, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             `bomi_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, item.componentProductId,
             item.quantity, item.unit || 'PIECE', Math.max(0, Number(item.wastePercent) || 0),
-            item.notes?.trim() || null, now,
+            item.substituteProductId || null, item.notes?.trim() || null, now,
           ]
         );
       }
       (input.operations || []).forEach((op, index) => {
-        const wc = db.query<{ id: string }>(`SELECT id FROM work_centers WHERE id = ?`, [op.workCenterId])[0];
-        if (!wc) throw new Error('مركز العمل المحدد في التوجيه غير موجود.');
-        const minutes = Number(op.minutesPerUnit);
-        if (!Number.isFinite(minutes) || minutes < 0) throw new Error('دقائق العملية لكل وحدة يجب أن تكون رقماً غير سالب.');
-        db.run(
-          `INSERT INTO bom_operations (id, bom_id, work_center_id, sequence, minutes_per_unit, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [`bopo_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, op.workCenterId, index, minutes, now]
-        );
+        this.insertBomOperation(db, id, op, index, now);
       });
       db.run(
         `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
@@ -372,6 +408,7 @@ export class BomsModule {
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
     const bom = this.getBom(id);
     if (bom.status !== 'DRAFT') throw new Error('لا يمكن تعديل BOM إلا إذا كان مسودة — أنشئ نسخة جديدة.');
+    if (bom.approvalStatus === 'PENDING') throw new Error('لا يمكن تعديل BOM أثناء انتظار الاعتماد — انتظر قرار المراجع.');
 
     const updates: string[] = [];
     const headerParams: Array<any> = [];
@@ -386,6 +423,17 @@ export class BomsModule {
     if (input.notes !== undefined) {
       updates.push('notes = ?'); headerParams.push(input.notes?.trim() || null);
     }
+    if (input.validFrom !== undefined) {
+      updates.push('valid_from = ?'); headerParams.push(input.validFrom || null);
+    }
+    if (input.validTo !== undefined) {
+      updates.push('valid_to = ?'); headerParams.push(input.validTo || null);
+    }
+    if (input.validFrom || input.validTo) {
+      const from = input.validFrom || bom.validFrom;
+      const to = input.validTo || bom.validTo;
+      if (from && to && from > to) throw new Error('تاريخ بداية الصلاحية يجب أن يكون قبل تاريخ النهاية.');
+    }
     if (input.requiresFinalQc !== undefined) {
       updates.push('requires_final_qc = ?'); headerParams.push(input.requiresFinalQc ? 1 : 0);
     }
@@ -399,6 +447,9 @@ export class BomsModule {
         if (!(item.quantity > 0)) throw new Error('كمية المكوّن يجب أن تكون أكبر من صفر.');
         const component = this.loadProductUom(item.componentProductId);
         if (!component) throw new Error('أحد مكوّنات BOM غير موجود.');
+        if (item.substituteProductId && !this.loadProductUom(item.substituteProductId)) {
+          throw new Error('المادة البديلة المحددة غير موجودة.');
+        }
         item.unit = component.baseUnit || item.unit?.trim() || 'PIECE';
       }
     }
@@ -414,12 +465,12 @@ export class BomsModule {
         db.run(`DELETE FROM bom_items WHERE bom_id = ?`, [id]);
         for (const item of items) {
           db.run(
-            `INSERT INTO bom_items (id, bom_id, component_product_id, quantity, unit, waste_percent, notes, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO bom_items (id, bom_id, component_product_id, quantity, unit, waste_percent, substitute_product_id, notes, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               `bomi_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, item.componentProductId,
               item.quantity, item.unit || 'PIECE', Math.max(0, Number(item.wastePercent) || 0),
-              item.notes?.trim() || null, now,
+              item.substituteProductId || null, item.notes?.trim() || null, now,
             ]
           );
         }
@@ -443,11 +494,69 @@ export class BomsModule {
       throw new Error('يوجد BOM نشط آخر لهذا المنتج — أرشفه أولاً لضمان مصدر واحد للحقيقة.');
     }
 
+    const now = new Date().toISOString();
+    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
     this.ctx.db.run(
-      `UPDATE bills_of_materials SET status = 'ACTIVE', updated_at = ? WHERE id = ?`,
-      [new Date().toISOString(), id]
+      `UPDATE bills_of_materials
+       SET status = 'ACTIVE', approval_status = 'APPROVED', approved_by = ?, approved_at = ?, updated_at = ?
+       WHERE id = ?`,
+      [actor.id, now, now, id]
     );
     this.ctx.audit('تفعيل BOM', id, { productId: bom.productId });
+    return this.getBom(id);
+  }
+
+  /**
+   * Submit a DRAFT BOM for approval. The recipe becomes read-only (approval_status
+   * = PENDING) until a reviewer approves or rejects it (segregation of duties).
+   * The `status` column stays DRAFT to preserve the legacy CHECK constraint.
+   */
+  public submitBomForApproval(id: string): BillOfMaterials {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
+    const bom = this.getBom(id);
+    if (bom.status !== 'DRAFT') throw new Error('يمكن إرسال المسودات فقط للاعتماد.');
+    if (bom.approvalStatus === 'PENDING') throw new Error('تم إرسال BOM للاعتماد بالفعل.');
+    if (bom.items.length === 0) throw new Error('لا يمكن إرسال BOM بدون مكوّنات.');
+    const now = new Date().toISOString();
+    this.ctx.db.run(
+      `UPDATE bills_of_materials
+       SET approval_status = 'PENDING', submitted_by = ?, submitted_at = ?, updated_at = ?
+       WHERE id = ?`,
+      [actor.id, now, now, id]
+    );
+    this.ctx.audit('إرسال BOM للاعتماد', id, { productId: bom.productId });
+    return this.getBom(id);
+  }
+
+  /** Approve a submitted BOM, making it the active recipe for the product. */
+  public approveBom(id: string): BillOfMaterials {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
+    const bom = this.getBom(id);
+    if (bom.approvalStatus !== 'PENDING') throw new Error('يمكن اعتماد BOM في حالة انتظار الاعتماد فقط.');
+    const now = new Date().toISOString();
+    this.ctx.db.run(
+      `UPDATE bills_of_materials SET approval_status = 'APPROVED', approved_by = ?, approved_at = ? WHERE id = ?`,
+      [actor.id, now, id]
+    );
+    return this.activateBom(id);
+  }
+
+  /** Reject a submitted BOM, returning it to DRAFT for correction. */
+  public rejectBom(id: string, reason?: string): BillOfMaterials {
+    this.ctx.guardWrites();
+    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
+    const bom = this.getBom(id);
+    if (bom.approvalStatus !== 'PENDING') throw new Error('يمكن رفض BOM في حالة انتظار الاعتماد فقط.');
+    const now = new Date().toISOString();
+    this.ctx.db.run(
+      `UPDATE bills_of_materials
+       SET approval_status = 'REJECTED', notes = COALESCE(?, notes), updated_at = ?
+       WHERE id = ?`,
+      [reason?.trim() || null, now, id]
+    );
+    this.ctx.audit('رفض BOM', id, { productId: bom.productId, reason });
     return this.getBom(id);
   }
 

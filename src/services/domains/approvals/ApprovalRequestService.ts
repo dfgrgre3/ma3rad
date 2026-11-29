@@ -7,6 +7,10 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import type { ApprovalRequest, CreateApprovalRequestInput } from './approvalTypes';
 import { ApprovalPolicyService } from './ApprovalPolicyService';
 import { NotificationService } from '../notifications/NotificationService';
+import { resolveActorApprovalChain } from './departmentApprovalChain';
+import { ApprovalChainService } from './ApprovalChainService';
+import { resolveApprovalRequestScope } from './requestScope';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export class ApprovalRequestService {
   private readonly db = DatabaseManager.getInstance();
@@ -28,16 +32,28 @@ export class ApprovalRequestService {
     const branchId = input.branchId || referenceBranchId || this.branchAccess.getDefaultAccessibleBranchId(actor);
     this.branchAccess.requireBranchAccess(branchId, actor);
 
+    const scope = resolveApprovalRequestScope(this.db, {
+      referenceType: input.referenceType, referenceId: input.referenceId, branchId,
+    });
+    // سلسلة القسم لها الأولوية؛ ثم قوالب السلاسل المطابقة للنطاق وشريحة القيمة.
+    const approvalChain = new ApprovalChainService().resolveChain(
+      this.db, resolveActorApprovalChain(this.db, actor.id),
+      { requestedValue: input.requestedValue, ...scope, branchId }
+    );
     const id = `apr_${uuidv4().substring(0, 8)}`;
     let requestNumber = '';
     const request = this.db.executeTransaction((db) => {
       requestNumber = db.nextNumber('APR');
       db.run(`INSERT INTO approval_requests (
-        id, request_number, request_type, reference_type, reference_id, branch_id, title, description,
-        requested_value, current_value, priority, requested_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+        id, request_number, request_type, reference_type, reference_id, branch_id,
+        company_id, site_id, project_id, title, description,
+        payload, requested_value, current_value, priority, requested_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
         id, requestNumber, input.requestType, input.referenceType || null, input.referenceId || null,
-        branchId, input.title.trim(), input.description || null, input.requestedValue ?? null,
+        branchId, scope.companyId, scope.siteId, scope.projectId,
+        input.title.trim(), input.description || null,
+        approvalChain.length ? JSON.stringify({ details: { approvalChain } }) : null,
+        input.requestedValue ?? null,
         input.currentValue ?? null, input.priority || 'NORMAL', actor.id,
       ]);
       db.run(`INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
@@ -76,15 +92,24 @@ export class ApprovalRequestService {
     const id = `apr_${uuidv4().substring(0, 8)}`;
     const requestNumber = db.nextNumber('APR');
     const expiresAt = input.expiresAfterHours == null ? null : new Date(Date.now() + input.expiresAfterHours * 3_600_000).toISOString();
+    const scope = resolveApprovalRequestScope(db, {
+      referenceType: 'STOCK_ADJUSTMENT', referenceId: input.id, branchId: input.branchId,
+    });
+    const approvalChain = new ApprovalChainService().resolveChain(
+      db, resolveActorApprovalChain(db, actor.id),
+      { requestedValue: input.quantity, ...scope, branchId: input.branchId }
+    );
     db.run(`
       INSERT INTO approval_requests (
         id, request_number, request_type, reference_type, reference_id, branch_id,
-        title, description, payload, requested_value, current_value, priority, requested_by, expires_at
-      ) VALUES (?, ?, 'STOCK_ADJUSTMENT', 'STOCK_ADJUSTMENT', ?, ?, ?, ?, ?, ?, NULL, 'NORMAL', ?, ?)
-    `, [id, requestNumber, input.id, input.branchId, `إضافة مخزون ${input.productName} — ${input.adjustmentNumber}`,
+        company_id, site_id, project_id, title, description, payload, requested_value, current_value, priority, requested_by, expires_at
+      ) VALUES (?, ?, 'STOCK_ADJUSTMENT', 'STOCK_ADJUSTMENT', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'NORMAL', ?, ?)
+    `, [id, requestNumber, input.id, input.branchId, scope.companyId, scope.siteId, scope.projectId,
+      `إضافة مخزون ${input.productName} — ${input.adjustmentNumber}`,
       `إضافة ${input.quantity} من ${input.productName} إلى ${warehouse.name}. ${input.reason}`,
       JSON.stringify({ operationCode: 'inventory.adjustment.create', policy: operationPolicy, adjustmentId: input.id, productId: input.productId, productName: input.productName,
-        warehouseId: input.warehouseId, warehouseName: warehouse.name, quantity: input.quantity, reason: input.reason }),
+        warehouseId: input.warehouseId, warehouseName: warehouse.name, quantity: input.quantity, reason: input.reason,
+        ...(approvalChain.length ? { approvalChain } : {}) }),
       input.quantity, actor.id, expiresAt]);
     db.run(`
       INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
@@ -123,6 +148,7 @@ export class ApprovalRequestService {
           throw new Error('تسوية المخزون لم تعد معلقة ولا يمكن إلغاء طلبها.');
         }
         db.run(`UPDATE stock_adjustments SET status = 'CANCELLED' WHERE id = ? AND status = 'PENDING_APPROVAL' AND approval_status = 'PENDING'`, [row.referenceId]);
+        new BusinessRecordSyncService(db).capture(db, 'stock_adjustment', row.referenceId, 'UPDATE');
       }
       db.run(
         `UPDATE approval_requests SET status = 'CANCELLED', decided_by = ?, decided_at = ?

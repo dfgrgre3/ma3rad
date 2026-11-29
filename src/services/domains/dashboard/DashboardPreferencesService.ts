@@ -39,6 +39,15 @@ function sanitizePrefs(raw: unknown): DashboardUserPrefs {
   }
   const quickActions = pickIds<string>(source.quickActions, ACTION_PATHS);
   if (quickActions) prefs.quickActions = quickActions;
+  if (source.activityKpiHidden && typeof source.activityKpiHidden === 'object' && !Array.isArray(source.activityKpiHidden)) {
+    const hidden: Record<string, string[]> = {};
+    for (const [groupId, cards] of Object.entries(source.activityKpiHidden as Record<string, unknown>)) {
+      if (typeof groupId !== 'string' || groupId.length > 60 || !Array.isArray(cards)) continue;
+      const ids = [...new Set(cards.filter((card): card is string => typeof card === 'string' && card.length <= 80))];
+      if (ids.length) hidden[groupId] = ids;
+    }
+    if (Object.keys(hidden).length) prefs.activityKpiHidden = hidden;
+  }
   return prefs;
 }
 

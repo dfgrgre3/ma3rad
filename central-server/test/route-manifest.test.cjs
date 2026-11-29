@@ -78,6 +78,9 @@ test('permission-guarded routes declare at least one permission code', () => {
     '/api/v1/tenant/v1/usage',
     '/api/v1/tenant/v1/devices',
     '/api/v1/tenant/v1/entitlements',
+    // Live controls endpoints for desktop/client apps (device credential auth).
+    '/api/v1/client/live-controls',
+    '/api/v1/client/live-controls/commands/:commandId/result',
   ]);
 
   for (const entry of ROUTE_MANIFEST) {

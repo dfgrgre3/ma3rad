@@ -1,0 +1,279 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  GitBranch,
+  Link2,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
+import { PageHeader } from '../../../components/ui/PageHeader';
+import { Button } from '../../../components/ui/Button';
+import { useToast } from '../../../components/ui/Toast';
+import { AuthService } from '../../../services/domains/auth/AuthService';
+import { PermissionService } from '../../../services/domains/auth/PermissionService';
+import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
+import type { BomOperationInput } from '../../../services/domains/manufacturing/ManufacturingService';
+
+interface OpDraft {
+  workCenterId: string;
+  machineId: string;
+  operationName: string;
+  setupMinutes: string;
+  minutesPerUnit: string;
+  laborCount: string;
+  skillRequired: string;
+  tools: string;
+  safetyInstructions: string;
+  qcPoints: string;
+  instructions: string;
+  open?: boolean;
+}
+
+const emptyOp = (): OpDraft => ({
+  workCenterId: '', machineId: '', operationName: '', setupMinutes: '', minutesPerUnit: '',
+  laborCount: '', skillRequired: '', tools: '', safetyInstructions: '', qcPoints: '', instructions: '',
+});
+
+const toPayload = (op: OpDraft): BomOperationInput => ({
+  workCenterId: op.workCenterId,
+  machineId: op.machineId || undefined,
+  operationName: op.operationName || undefined,
+  setupMinutes: op.setupMinutes !== '' ? Number(op.setupMinutes) : undefined,
+  minutesPerUnit: Number(op.minutesPerUnit) || 0,
+  laborCount: op.laborCount !== '' ? Number(op.laborCount) : undefined,
+  skillRequired: op.skillRequired || undefined,
+  tools: op.tools || undefined,
+  safetyInstructions: op.safetyInstructions || undefined,
+  qcPoints: op.qcPoints || undefined,
+  instructions: op.instructions || undefined,
+});
+
+const fromRecord = (op: any): OpDraft => ({
+  workCenterId: op.workCenterId ?? op.work_center_id ?? '',
+  machineId: op.machineId ?? op.machine_id ?? '',
+  operationName: op.operationName ?? op.operation_name ?? '',
+  setupMinutes: op.setupMinutes != null ? String(op.setupMinutes) : (op.setup_minutes != null ? String(op.setup_minutes) : ''),
+  minutesPerUnit: String(op.minutesPerUnit ?? op.minutes_per_unit ?? ''),
+  laborCount: op.laborCount != null ? String(op.laborCount) : (op.labor_count != null ? String(op.labor_count) : ''),
+  skillRequired: op.skillRequired ?? op.skill_required ?? '',
+  tools: op.tools ?? '',
+  safetyInstructions: op.safetyInstructions ?? op.safety_instructions ?? '',
+  qcPoints: op.qcPoints ?? op.qc_points ?? '',
+  instructions: op.instructions ?? '',
+});
+
+const inputCls = 'w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink';
+
+/** مسارات التصنيع — صفحة مستقلة تعرض وتحرّع تسلسل العمليات لكل قائمة مواد.
+ *  التخطيط (MRP/Costing) وMES يقرآن نفس بيانات bom_operations، فأي تعديل هنا
+ *  ينعكس على تقدير الطاقة وتوجيه المشغلين. */
+export const RoutingPage: React.FC = () => {
+  const service = useMemo(() => new ManufacturingService(), []);
+  const toast = useToast();
+  const currentUser = AuthService.getCurrentUser();
+  const canManage = PermissionService.can(currentUser, 'manufacturing.bom.manage')
+    || PermissionService.can(currentUser, 'manufacturing.manage');
+
+  const [boms, setBoms] = useState<any[]>([]);
+  const [workCenters, setWorkCenters] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState('');
+  const [ops, setOps] = useState<OpDraft[]>([]);
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    try {
+      const list = service.getBoms() ?? [];
+      setBoms(list);
+      setWorkCenters(service.getWorkCenters() ?? []);
+      const first = list[0]?.id ?? '';
+      setSelectedId((prev) => (prev && list.some((b) => b.id === prev) ? prev : first));
+    } catch (error) {
+      toast.error('تعذر تحميل المسارات', error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }, [service, toast]);
+
+  React.useEffect(() => { load(); }, [load]);
+
+  const loadOps = useCallback((bomId: string) => {
+    if (!bomId) { setOps([]); return; }
+    try {
+      setOps((service.getBomOperations(bomId) ?? []).map(fromRecord));
+    } catch (error) {
+      toast.error('تعذر تحميل عمليات المسار', error instanceof Error ? error.message : String(error));
+    }
+  }, [service, toast]);
+
+  React.useEffect(() => { loadOps(selectedId); }, [selectedId, loadOps]);
+
+  const selected = boms.find((b) => b.id === selectedId);
+
+  const setOp = (index: number, patch: Partial<OpDraft>) =>
+    setOps((prev) => prev.map((op, i) => (i === index ? { ...op, ...patch } : op)));
+
+  const moveOp = (index: number, dir: -1 | 1) =>
+    setOps((prev) => {
+      const target = index + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+
+  const persist = (approve = false) => {
+    if (!selectedId) return false;
+    setSaving(true);
+    try {
+      service.setBomOperations(selectedId, ops.filter((op) => op.workCenterId).map(toPayload));
+      if (approve) service.approveBomRouting(selectedId);
+      toast.success(approve ? 'تم اعتماد مسار التصنيع.' : 'تم حفظ مسار التصنيع.');
+      loadOps(selectedId);
+      load();
+      return true;
+    } catch (error) {
+      toast.error('تعذر حفظ المسار', error instanceof Error ? error.message : String(error));
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const detailField = (label: string, key: keyof OpDraft, placeholder: string, op: OpDraft, index: number) => (
+    <label key={key} className="block">
+      <span className="mb-1 block text-[11px] font-bold text-muted">{label}</span>
+      <input value={String(op[key] ?? '')} placeholder={placeholder} onChange={(e) => setOp(index, { [key]: e.target.value } as Partial<OpDraft>)} className={inputCls} />
+    </label>
+  );
+
+  const opRow = (op: OpDraft, index: number) => (
+    <div className="space-y-2 rounded-xl border border-line bg-surface p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-black text-primary">#{index + 1}</span>
+        <div className="flex items-center gap-1">
+          <button type="button" title="تغيير الترتيب: أعلى" onClick={() => moveOp(index, -1)} className="rounded-lg border border-line p-1.5 text-ink-secondary hover:text-primary"><ArrowUp className="h-3.5 w-3.5" /></button>
+          <button type="button" title="تغيير الترتيب: أسفل" onClick={() => moveOp(index, 1)} className="rounded-lg border border-line p-1.5 text-ink-secondary hover:text-primary"><ArrowDown className="h-3.5 w-3.5" /></button>
+          <button type="button" title="حذف عملية" onClick={() => setOps((prev) => prev.filter((_, i) => i !== index))} className="rounded-lg border border-line p-1.5 text-danger"><Trash2 className="h-3.5 w-3.5" /></button>
+        </div>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="block sm:col-span-2">
+          <span className="mb-1 block text-[11px] font-bold text-muted">اسم العملية</span>
+          <input value={op.operationName} placeholder="مثال: تشغيل الماكينة الأولى" onChange={(e) => setOp(index, { operationName: e.target.value })} className={inputCls} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[11px] font-bold text-muted">مركز العمل *</span>
+          <select value={op.workCenterId} onChange={(e) => setOp(index, { workCenterId: e.target.value })} className={inputCls}>
+            <option value="">— اختر —</option>
+            {workCenters.map((wc) => <option key={wc.id} value={wc.id}>{wc.name}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[11px] font-bold text-muted">الماكينة / مجموعة المعدات</span>
+          <select value={op.machineId} onChange={(e) => setOp(index, { machineId: e.target.value })} className={inputCls}>
+            <option value="">— بدون ربط —</option>
+            {workCenters.map((wc) => <option key={wc.id} value={wc.id}>{wc.name}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[11px] font-bold text-muted">زمن التجهيز Setup (د)</span>
+          <input type="number" min="0" step="0.1" value={op.setupMinutes} onChange={(e) => setOp(index, { setupMinutes: e.target.value })} className={inputCls} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[11px] font-bold text-muted">زمن التشغيل Run / وحدة (د)</span>
+          <input type="number" min="0" step="0.1" value={op.minutesPerUnit} onChange={(e) => setOp(index, { minutesPerUnit: e.target.value })} className={inputCls} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[11px] font-bold text-muted">عدد العمال</span>
+          <input type="number" min="0" step="1" value={op.laborCount} onChange={(e) => setOp(index, { laborCount: e.target.value })} className={inputCls} />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => setOp(index, { open: !op.open })} className="rounded-lg border border-line px-2 py-1 text-[11px] font-bold text-ink-secondary hover:text-primary">
+          {op.open ? '▾ إخفاء التفاصيل' : '▸ إضافة تعليمات'}
+        </button>
+        <button type="button" title="ربط ماكينة" onClick={() => setOp(index, { open: true })} className="flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-[11px] text-ink-secondary hover:text-primary">
+          <Link2 className="h-3 w-3" /> ربط ماكينة
+        </button>
+      </div>
+      {op.open && (
+        <div className="grid gap-2 rounded-lg bg-surface-muted/60 p-3 sm:grid-cols-2">
+          {detailField('المهارة المطلوبة', 'skillRequired', 'مثال: لحام', op, index)}
+          {detailField('أدوات التشغيل', 'tools', 'مثال: قالب، خلاط', op, index)}
+          {detailField('تعليمات السلامة', 'safetyInstructions', 'مثال: قفازات ووقاية', op, index)}
+          {detailField('نقاط الفحص الإلزامية', 'qcPoints', 'مثال: فحص الأبعاد، الوزن', op, index)}
+          <label className="block sm:col-span-2">
+            <span className="mb-1 block text-[11px] font-bold text-muted">تعليمات التشغيل</span>
+            <input value={op.instructions} placeholder="خطوات تنفيذ العملية" onChange={(e) => setOp(index, { instructions: e.target.value })} className={inputCls} />
+          </label>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="erp-page space-y-4">
+      <PageHeader
+        icon={<GitBranch className="h-5 w-5" />}
+        eyebrow="التصنيع"
+        title="مسارات التصنيع (Routing)"
+        description="ترتيب عمليات تصنيع المنتج — تُستخدم لتقدير الطاقة الإنتاجية وجدولة الأوامر، ولتوجيه المشغلين في أرض المصنع عبر MES."
+        actions={
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={load} disabled={loading} leadingIcon={<RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />}>تحديث</Button>
+          </div>
+        }
+      />
+
+      <section className="flex flex-wrap items-center gap-3 rounded-[2px] border border-line bg-surface p-3">
+        <label className="min-w-[240px] flex-1">
+          <span className="mb-1 block text-[11px] font-bold text-muted">قائمة المواد (المنتج)</span>
+          <select value={selectedId} onChange={(e) => setSelectedId(e.target.value)} className={inputCls}>
+            <option value="">— اختر قائمة مواد —</option>
+            {boms.map((b) => <option key={b.id} value={b.id}>{b.name} {b.version ? `(${b.version})` : ''}</option>)}
+          </select>
+        </label>
+        {selected && (
+          <span className="rounded-full bg-surface-muted px-2 py-1 text-[11px] font-bold text-ink-secondary">
+            {ops.length} عملية • الحالة: {selected.status ?? '—'}
+          </span>
+        )}
+      </section>
+
+      {!selectedId ? (
+        <section className="rounded-[2px] border border-line bg-surface p-10 text-center text-sm text-muted">
+          اختر قائمة مواد لعرض أو تحرير مسار التصنيع الخاص بها.
+        </section>
+      ) : (
+        <>
+          <section className="space-y-2">
+            {loading ? (
+              <div className="py-10 text-center text-muted"><Loader2 className="mx-auto h-5 w-5 animate-spin" /></div>
+            ) : ops.length === 0 ? (
+              <div className="rounded-xl border border-line bg-surface p-8 text-center text-sm text-muted">لا توجد عمليات في هذا المسار. اضغط «إضافة عملية» للبدء.</div>
+            ) : (
+              ops.map((op, index) => <div key={index}>{opRow(op, index)}</div>)
+            )}
+          </section>
+
+          {canManage && (
+            <section className="flex flex-wrap gap-2 rounded-[2px] border border-line bg-surface p-3">
+              <Button variant="secondary" size="sm" onClick={() => setOps((prev) => [...prev, emptyOp()])} leadingIcon={<Plus className="h-3.5 w-3.5" />}>إضافة عملية</Button>
+              <Button variant="secondary" size="sm" onClick={() => setOps((prev) => prev.map((op) => ({ ...op, open: true })))}>تحديد الزمن / إضافة تعليمات</Button>
+              <Button variant="primary" size="sm" disabled={saving} onClick={() => persist(false)}>حفظ المسار</Button>
+              <Button variant="primary" size="sm" disabled={saving} onClick={() => persist(true)} leadingIcon={<CheckCircle2 className="h-3.5 w-3.5" />}>اعتماد المسار</Button>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
+export default RoutingPage;

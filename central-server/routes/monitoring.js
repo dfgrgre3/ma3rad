@@ -421,6 +421,76 @@ router.get(
         } : null,
       };
 
+      // ── Per-tenant health breakdown ──────────────────────────────────────
+      const tenantScope = await tenantScopeClause(req, 't.id');
+      const tenantWhere = tenantScope.clause ? `WHERE ${tenantScope.clause}` : '';
+      const [tenantRows, tenantDeviceAgg, tenantErrAgg, tenantJobAgg] = await Promise.all([
+        db.all(
+          `SELECT t.id, t.name, t.status, t.code FROM platform_tenants t ${tenantWhere} ORDER BY t.name`,
+          tenantScope.params
+        ),
+        db.all(
+          `SELECT d.tenant_id AS tenantId,
+                  COUNT(*) AS total,
+                  SUM(CASE WHEN d.last_seen_at >= datetime('now', '-15 minutes') THEN 1 ELSE 0 END) AS online,
+                  SUM(CASE WHEN d.status = 'ACTIVE' AND (d.last_seen_at IS NULL OR d.last_seen_at < datetime('now', '-24 hours')) THEN 1 ELSE 0 END) AS stale,
+                  SUM(CASE WHEN d.clone_suspected = 1 THEN 1 ELSE 0 END) AS clones,
+                  MAX(d.last_seen_at) AS lastSeenAt
+           FROM platform_devices d
+           ${deviceWhere} GROUP BY d.tenant_id`,
+          deviceScope.params
+        ),
+        db.all(
+          `SELECT e.tenant_id AS tenantId,
+                  SUM(CASE WHEN e.status IN ('OPEN','ACKNOWLEDGED') THEN 1 ELSE 0 END) AS openErrors,
+                  SUM(CASE WHEN e.status IN ('OPEN','ACKNOWLEDGED') AND e.severity = 'critical' THEN 1 ELSE 0 END) AS criticalErrors,
+                  COALESCE(SUM(CASE WHEN e.status IN ('OPEN','ACKNOWLEDGED') THEN e.occurrences ELSE 0 END), 0) AS openOccurrences,
+                  MAX(CASE WHEN e.status IN ('OPEN','ACKNOWLEDGED') THEN e.last_seen_at END) AS lastErrorAt
+           FROM platform_error_reports e
+           ${errWhere} GROUP BY e.tenant_id`,
+          errScope.params
+        ),
+        db.all(
+          `SELECT j.tenant_id AS tenantId, COUNT(*) AS failed24h
+           FROM platform_ops_jobs j
+           ${jobWhere} ${jobWhere ? 'AND' : 'WHERE'} j.status = 'FAILED' AND j.updated_at >= datetime('now', '-1 day')
+           GROUP BY j.tenant_id`,
+          jobScope.params
+        ),
+      ]);
+      const devByTenant = {};
+      for (const r of tenantDeviceAgg) devByTenant[r.tenantId] = r;
+      const errByTenant = {};
+      for (const r of tenantErrAgg) errByTenant[r.tenantId] = r;
+      const jobByTenant = {};
+      for (const r of tenantJobAgg) jobByTenant[r.tenantId] = r;
+      const buildTenantRow = (t) => ({
+        tenantId: t?.id ?? null,
+        tenantName: t?.name ?? 'المنصة (بدون عميل)',
+        tenantStatus: t?.status ?? null,
+        devices: {
+          total: devByTenant[t?.id]?.total || 0,
+          online: devByTenant[t?.id]?.online || 0,
+          stale: devByTenant[t?.id]?.stale || 0,
+          clones: devByTenant[t?.id]?.clones || 0,
+          lastSeenAt: devByTenant[t?.id]?.lastSeenAt ?? null,
+        },
+        errors: {
+          open: errByTenant[t?.id]?.openErrors || 0,
+          critical: errByTenant[t?.id]?.criticalErrors || 0,
+          occurrences: errByTenant[t?.id]?.openOccurrences || 0,
+          lastAt: errByTenant[t?.id]?.lastErrorAt ?? null,
+        },
+        failedJobs24h: jobByTenant[t?.id]?.failed24h || 0,
+      });
+      const byTenant = tenantRows.map(buildTenantRow);
+      // Surface platform-level (tenant_id IS NULL) aggregates as a pseudo row.
+      const hasPlatformRows =
+        tenantDeviceAgg.some((r) => r.tenantId == null) ||
+        tenantErrAgg.some((r) => r.tenantId == null) ||
+        tenantJobAgg.some((r) => r.tenantId == null);
+      if (hasPlatformRows) byTenant.unshift(buildTenantRow(null));
+
       // ── Latest platform/device metric rows ───────────────────────────────
       const metricScope = await tenantScopeClause(req, 'm.tenant_id');
       const metricWhere = metricScope.clause ? `WHERE ${metricScope.clause}` : '';
@@ -439,6 +509,7 @@ router.get(
           errors,
           jobs,
           backups,
+          byTenant,
           metrics: metricRows.map(mapMetricRow),
         },
         requestId: req.requestId,

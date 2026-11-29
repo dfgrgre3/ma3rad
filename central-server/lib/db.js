@@ -1379,6 +1379,10 @@ async function createTables() {
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE INDEX IF NOT EXISTS idx_platform_customization_tenant ON platform_customization(tenant_id, page_key);
+    -- One customization row per (tenant, page, element) so platform edits update
+    -- in place instead of piling up duplicates.
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_platform_customization_unique
+      ON platform_customization(IFNULL(tenant_id, ''), page_key, element_key);
 
     CREATE TABLE IF NOT EXISTS platform_app_config (
       id TEXT PRIMARY KEY,

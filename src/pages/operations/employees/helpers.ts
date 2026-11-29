@@ -41,12 +41,40 @@ export const getEmployeeFinancials = (
 export const filterEmployees = (
   employees: Employee[],
   searchQuery: string,
-  selectedLocation: string
+  selectedLocation: string,
+  advanced?: {
+    department?: string;
+    section?: string;
+    jobTitle?: string;
+    status?: string;
+    hireDateFrom?: string;
+    hireDateTo?: string;
+    contractType?: string;
+    shift?: string;
+  }
 ): Employee[] => {
+  const q = searchQuery.trim().toLowerCase();
   return employees.filter(emp => {
-    const matchesSearch = emp.name.includes(searchQuery) || emp.role.includes(searchQuery) || emp.phone.includes(searchQuery);
+    const matchesSearch = !q ||
+      emp.name.toLowerCase().includes(q) ||
+      (emp.nameEn || '').toLowerCase().includes(q) ||
+      (emp.code || '').toLowerCase().includes(q) ||
+      (emp.nationalId || '').toLowerCase().includes(q) ||
+      emp.role.toLowerCase().includes(q) ||
+      emp.phone.toLowerCase().includes(q) ||
+      (emp.phone2 || '').toLowerCase().includes(q);
     const matchesLocation = selectedLocation === 'ALL' || emp.location === selectedLocation;
-    return matchesSearch && matchesLocation;
+    if (!matchesSearch || !matchesLocation) return false;
+    if (!advanced) return true;
+    if (advanced.department && advanced.department !== 'ALL' && (emp.departmentName || '') !== advanced.department && (emp.departmentId || '') !== advanced.department) return false;
+    if (advanced.section && advanced.section !== 'ALL' && (emp.sectionName || '') !== advanced.section) return false;
+    if (advanced.jobTitle && advanced.jobTitle !== 'ALL' && emp.role !== advanced.jobTitle) return false;
+    if (advanced.status && advanced.status !== 'ALL' && emp.status !== advanced.status) return false;
+    if (advanced.contractType && advanced.contractType !== 'ALL' && (emp.contractType || emp.employmentType || '') !== advanced.contractType) return false;
+    if (advanced.shift && advanced.shift !== 'ALL' && (emp.shiftName || 'صباحية') !== advanced.shift) return false;
+    if (advanced.hireDateFrom && emp.joinedDate < advanced.hireDateFrom) return false;
+    if (advanced.hireDateTo && emp.joinedDate > advanced.hireDateTo) return false;
+    return true;
   });
 };
 

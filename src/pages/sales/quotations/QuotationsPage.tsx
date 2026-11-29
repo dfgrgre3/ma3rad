@@ -175,6 +175,8 @@ export const QuotationsPage: React.FC = () => {
         discount: String(full.discountAmount || ''),
         tax: String(full.taxAmount || ''),
         notes: full.notes || '',
+        deliveryTerms: full.deliveryTerms || '',
+        paymentTerms: full.paymentTerms || '',
         lines: (full.items || []).map((i) => ({
           productId: i.productId,
           uom: i.baseUnit || 'M2',
@@ -250,6 +252,8 @@ export const QuotationsPage: React.FC = () => {
         discountAmount: Number(form.discount) || 0,
         taxAmount: Number(form.tax) || 0,
         notes: form.notes || undefined,
+        deliveryTerms: form.deliveryTerms || undefined,
+        paymentTerms: form.paymentTerms || undefined,
         items: items.map((l) => ({
           productId: l.productId,
           quantityM2: 0,

@@ -1,4 +1,4 @@
-import { WarehouseStock } from '..';
+import { WarehouseStock, ItemClass, InventoryValuationMethod } from '..';
 
 export interface StockSummary {
   totalM2: number;
@@ -45,4 +45,13 @@ export interface ProductEditForm {
   metersPerBox: string;
   isActive: boolean;
   trackSerials: boolean;
+  // Items Master
+  nameEn: string;
+  itemClass: ItemClass | '';
+  reorderPoint: string;
+  leadTimeDays: string;
+  valuationMethod: InventoryValuationMethod;
+  trackLot: boolean;
+  expiryDate: string;
+  storageDurationDays: string;
 }

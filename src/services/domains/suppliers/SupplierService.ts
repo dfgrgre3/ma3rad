@@ -1,5 +1,6 @@
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import type { Supplier, SupplierPayment, PaymentType } from '../../../types';
+import type { SupplierDocumentRow, SupplierItemRow, SupplierRatingEntry } from '../../../types/purchasing/supplierDetailPage';
 import { v4 as uuidv4 } from 'uuid';
 import { AuthService } from '../auth/AuthService';
 import { PermissionService } from '../auth/PermissionService';
@@ -109,13 +110,20 @@ export class SupplierService {
     return this.db.executeFinancialTransaction((sqliteDb) => {
       sqliteDb.run(`
         INSERT INTO suppliers (
-          id, code, name, company_name, phone, email, tax_number, commercial_record,
-          address, current_balance, total_purchases, payment_terms_days, notes, company_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), 0, ?, ?, ?)
+          id, code, name, company_name, phone, email, contact_person, website,
+          tax_number, commercial_record, address, bank_name, bank_account, iban,
+          lead_time_days, rating_quality, rating_delivery, evaluation_notes,
+          current_balance, total_purchases, payment_terms_days, notes, company_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), 0, ?, ?, ?)
       `, [
         id, code, supplier.name, supplier.companyName || null, supplier.phone,
-        supplier.email || null, supplier.taxNumber || null, supplier.commercialRecord || null,
-        supplier.address || null, supplier.initialBalance || 0, supplier.paymentTermsDays || 30,
+        supplier.email || null, supplier.contactPerson || null, supplier.website || null,
+        supplier.taxNumber || null, supplier.commercialRecord || null,
+        supplier.address || null, supplier.bankName || null, supplier.bankAccount || null, supplier.iban || null,
+        supplier.leadTimeDays ?? null,
+        supplier.ratingQuality ?? null, supplier.ratingDelivery ?? null,
+        supplier.evaluationNotes || null,
+        supplier.initialBalance || 0, supplier.paymentTermsDays || 30,
         supplier.notes || null,
         (this.branchAccess.getAccessibleCompanyIds(actor) || ['cmp_main'])[0]
       ]);
@@ -156,9 +164,18 @@ export class SupplierService {
         company_name = COALESCE(?, company_name),
         phone = COALESCE(?, phone),
         email = COALESCE(?, email),
+        contact_person = COALESCE(?, contact_person),
+        website = COALESCE(?, website),
         tax_number = COALESCE(?, tax_number),
         commercial_record = COALESCE(?, commercial_record),
         address = COALESCE(?, address),
+        bank_name = COALESCE(?, bank_name),
+        bank_account = COALESCE(?, bank_account),
+        iban = COALESCE(?, iban),
+        lead_time_days = COALESCE(?, lead_time_days),
+        rating_quality = COALESCE(?, rating_quality),
+        rating_delivery = COALESCE(?, rating_delivery),
+        evaluation_notes = COALESCE(?, evaluation_notes),
         payment_terms_days = COALESCE(?, payment_terms_days),
         notes = COALESCE(?, notes),
         is_active = COALESCE(?, is_active),
@@ -169,7 +186,12 @@ export class SupplierService {
     return this.db.executeFinancialTransaction((sqliteDb) => {
       sqliteDb.run(sql, [
         updates.name ?? null, updates.companyName ?? null, updates.phone ?? null, updates.email ?? null,
+        updates.contactPerson ?? null, updates.website ?? null,
         updates.taxNumber ?? null, updates.commercialRecord ?? null, updates.address ?? null,
+        updates.bankName ?? null, updates.bankAccount ?? null, updates.iban ?? null,
+        updates.leadTimeDays ?? null,
+        updates.ratingQuality ?? null, updates.ratingDelivery ?? null,
+        updates.evaluationNotes ?? null,
         updates.paymentTermsDays ?? null, updates.notes ?? null, updates.isActive ?? null, id
       ]);
       this.sync.capture(sqliteDb, 'supplier', id, 'UPDATE');
@@ -180,6 +202,148 @@ export class SupplierService {
       `, [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify(existing), JSON.stringify(updates)]);
 
       return this.readSupplier(id)!;
+    });
+  }
+
+  // ── Supplier documents / certificates ──────────────────────────────────
+  public getSupplierDocuments(supplierId: string): SupplierDocumentRow[] {
+    this.requireSuppliersView();
+    return this.db.query<SupplierDocumentRow>(
+      'SELECT * FROM supplier_documents WHERE supplier_id = ? ORDER BY created_at DESC',
+      [supplierId]
+    );
+  }
+
+  public addSupplierDocument(input: {
+    supplierId: string;
+    filePath: string;
+    fileName: string;
+    documentType?: string;
+    notes?: string;
+  }): void {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.suppliers.suppliers.update');
+    const id = `sd_${uuidv4().substring(0, 8)}`;
+    this.db.run(
+      `INSERT INTO supplier_documents
+        (id, supplier_id, file_path, file_name, document_type, notes, uploaded_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.supplierId, input.filePath, input.fileName,
+        input.documentType || 'OTHER', input.notes || null, actor.id]
+    );
+    this.db.run(
+      `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
+       VALUES (?, ?, ?, 'إضافة مستند مورد', 'SUPPLIERS', ?, ?)`,
+      [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, input.supplierId,
+        JSON.stringify({ documentId: id, fileName: input.fileName })]
+    );
+  }
+
+  public deleteSupplierDocument(documentId: string): void {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.suppliers.suppliers.update');
+    this.db.run('DELETE FROM supplier_documents WHERE id = ?', [documentId]);
+  }
+
+  // ── Items supplied by the supplier ─────────────────────────────────────
+  public getSupplierItems(supplierId: string): SupplierItemRow[] {
+    this.requireSuppliersView();
+    return this.db.query<SupplierItemRow>(
+      'SELECT * FROM supplier_items WHERE supplier_id = ? ORDER BY item_name ASC',
+      [supplierId]
+    ).map((row) => unscaleMoneyRow(row, ['supply_price']));
+  }
+
+  public addSupplierItem(input: {
+    supplierId: string;
+    productId?: string | null;
+    itemName: string;
+    unit?: string;
+    supplyPrice?: number;
+    leadTimeDays?: number;
+    notes?: string;
+  }): SupplierItemRow {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.suppliers.suppliers.update');
+    const id = `si_${uuidv4().substring(0, 8)}`;
+    this.db.run(
+      `INSERT INTO supplier_items
+        (id, supplier_id, product_id, item_name, unit, supply_price, lead_time_days, notes)
+       VALUES (?, ?, ?, ?, ?, ROUND(? * 100), ?, ?)`,
+      [id, input.supplierId, input.productId || null, input.itemName,
+        input.unit || null, input.supplyPrice || 0, input.leadTimeDays ?? null, input.notes || null]
+    );
+    return this.db.query<SupplierItemRow>('SELECT * FROM supplier_items WHERE id = ?', [id])
+      .map((row) => unscaleMoneyRow(row, ['supply_price']))[0];
+  }
+
+  public updateSupplierItem(id: string, updates: {
+    itemName?: string;
+    productId?: string | null;
+    unit?: string;
+    supplyPrice?: number;
+    leadTimeDays?: number;
+    notes?: string;
+    isActive?: number;
+  }): void {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.suppliers.suppliers.update');
+    this.db.run(
+      `UPDATE supplier_items SET
+        item_name = COALESCE(?, item_name),
+        product_id = COALESCE(?, product_id),
+        unit = COALESCE(?, unit),
+        supply_price = COALESCE(ROUND(? * 100), supply_price),
+        lead_time_days = COALESCE(?, lead_time_days),
+        notes = COALESCE(?, notes),
+        is_active = COALESCE(?, is_active),
+        updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [updates.itemName ?? null, updates.productId ?? null, updates.unit ?? null,
+        updates.supplyPrice ?? null, updates.leadTimeDays ?? null, updates.notes ?? null,
+        updates.isActive ?? null, id]
+    );
+  }
+
+  public deleteSupplierItem(id: string): void {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.suppliers.suppliers.update');
+    this.db.run('DELETE FROM supplier_items WHERE id = ?', [id]);
+  }
+
+  // ── Rating history ─────────────────────────────────────────────────────
+  public getSupplierRatings(supplierId: string): SupplierRatingEntry[] {
+    this.requireSuppliersView();
+    const actor = AuthService.requireAuth();
+    const canViewAudit = PermissionService.can(actor, 'ui.finance.receivables.view');
+    if (!canViewAudit) return [];
+    return this.db.query<SupplierRatingEntry>(
+      `SELECT id, created_at AS date,
+              CAST(json_extract(new_values, '$.ratingQuality') AS INTEGER) AS qualityRating,
+              CAST(json_extract(new_values, '$.ratingDelivery') AS INTEGER) AS deliveryRating,
+              COALESCE(json_extract(new_values, '$.evaluationNotes'), '') AS notes,
+              user_name AS recordedBy
+         FROM audit_logs
+        WHERE module = 'SUPPLIERS'
+          AND record_id = ?
+          AND action = 'تعديل بيانات مورد'
+          AND json_extract(new_values, '$.ratingQuality') IS NOT NULL
+        ORDER BY created_at DESC`,
+      [supplierId]
+    );
+  }
+
+  public recordSupplierRating(supplierId: string, rating: {
+    qualityRating: number;
+    deliveryRating: number;
+    notes: string;
+  }): void {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.suppliers.suppliers.update');
+    this.updateSupplier(supplierId, {
+      ratingQuality: Math.min(5, Math.max(0, Number(rating.qualityRating) || 0)),
+      ratingDelivery: Math.min(5, Math.max(0, Number(rating.deliveryRating) || 0)),
+      evaluationNotes: rating.notes || '',
     });
   }
 

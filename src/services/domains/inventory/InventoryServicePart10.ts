@@ -31,7 +31,7 @@ public receiveTransfer(transferId: string, receipts: Array<{
     return this.db.executeFinancialTransaction((txDb) => {
       const transfer = txDb.query<any>(`SELECT * FROM stock_transfers WHERE id = ?`, [transferId])[0];
       if (!transfer) throw new Error('طلب التحويل غير موجود.');
-      this.requireTransferWarehouseAuthorization(transferId, actor);
+      this.requireTransferWarehouseAuthorization(transferId, actor, 'destination');
 
       // Replaying the same receipt authorization must not post stock again.
       const existing = InventoryTransferTrackingService.findReceiptByKey(txDb, transferId, idempotencyKey);
@@ -48,9 +48,12 @@ public receiveTransfer(transferId: string, receipts: Array<{
 
       const fromWarehouseId = transfer.fromWarehouseId ?? transfer.from_warehouse_id;
       const toWarehouseId = transfer.toWarehouseId ?? transfer.to_warehouse_id;
+      const intercompanyRequestId = transfer.intercompanyRequestId ?? transfer.intercompany_request_id ?? null;
       // بُعد نطاق المخازن يُقيَّم هنا لأن معرفات المخازن تُعرف بعد جلب التحويل.
+      // التحويل بين الشركات تُقيَّد صلاحيته بمخزن الوجهة فقط — المستلم لا يملك
+      // بالضرورة صلاحية على مخزن الشركة المورّدة.
       PermissionService.require(actor, 'inventory.transfer.receive', undefined, {
-        warehouseIds: [fromWarehouseId, toWarehouseId].filter(Boolean) as string[],
+        warehouseIds: (intercompanyRequestId ? [toWarehouseId] : [fromWarehouseId, toWarehouseId]).filter(Boolean) as string[],
       });
       const transitWarehouseId: string | null = transfer.transitWarehouseId ?? transfer.transit_warehouse_id ?? null;
       const transferNumber = transfer.transferNumber ?? transfer.transfer_number ?? transfer.id;
@@ -264,6 +267,7 @@ public receiveTransfer(transferId: string, receipts: Array<{
         -received, receiptUnitCost, Number((received * receiptUnitCost).toFixed(2)),
         transfer.id, `خروج شحنة من مخزن النقل لاستلامها في ${toWarehouseId} (${transferNumber})`, actor.id,
       ]);
+      new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', transitOutTransactionId, 'CREATE');
       if (transitPlan) {
         InventoryCostingService.moveLayers(txDb, {
           fromWarehouseId: transitWarehouseId,
@@ -323,6 +327,7 @@ public receiveTransfer(transferId: string, receipts: Array<{
       received, boxes, receiptUnitCost, Number((received * receiptUnitCost).toFixed(2)),
       transfer.id, `استلام تحويل مخزني (${transferNumber}) من ${fromWarehouseId}`, actor.id
     ]);
+    new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', txId, 'CREATE');
 
     if (fifoEnabled && !transitWarehouseId) {
       InventoryCostingService.addLayer(txDb, {
@@ -378,6 +383,7 @@ public receiveTransfer(transferId: string, receipts: Array<{
       itemUnitCost, lossCost, transfer.id,
       `فقد/تلف أثناء التحويل ${transferNumber} - الصنف ${productName}`, actor.id,
     ]);
+    new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', lossTransactionId, 'CREATE');
 
     if (lossPlan) {
       InventoryCostingService.consumeFifo(txDb, lossTransactionId, lossPlan);

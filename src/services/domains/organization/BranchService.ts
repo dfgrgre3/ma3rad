@@ -16,9 +16,11 @@ export class BranchService {
     PermissionService.require(actor, 'ui.branches.branches.view');
     const scope = this.access.sqlScope('b.id', undefined, actor, true);
     return this.db.query<any>(`
-      SELECT b.*, b.is_main AS is_default, u.full_name as managerName, c.name as companyName
+      SELECT b.*, b.is_main AS is_default, u.full_name as managerName,
+             COALESCE(em.name, em.full_name) AS managerEmployeeName, c.name as companyName
       FROM branches b
       LEFT JOIN users u ON b.manager_id = u.id
+      LEFT JOIN employees em ON em.id = b.manager_employee_id
       LEFT JOIN companies c ON c.id = b.company_id
       WHERE ${scope.clause}
       ORDER BY b.name ASC
@@ -30,9 +32,11 @@ export class BranchService {
     PermissionService.require(actor, 'ui.branches.branches.view');
     this.access.requireBranchAccess(id, actor);
     const rows = this.db.query<any>(`
-      SELECT b.*, b.is_main AS is_default, u.full_name as managerName, c.name as companyName
+      SELECT b.*, b.is_main AS is_default, u.full_name as managerName,
+             COALESCE(em.name, em.full_name) AS managerEmployeeName, c.name as companyName
       FROM branches b
       LEFT JOIN users u ON b.manager_id = u.id
+      LEFT JOIN employees em ON em.id = b.manager_employee_id
       LEFT JOIN companies c ON c.id = b.company_id
       WHERE b.id = ?
     `, [id]);
@@ -44,9 +48,11 @@ export class BranchService {
     PermissionService.require(actor, 'ui.branches.branches.view');
     const scope = this.access.sqlScope('b.id', undefined, actor);
     const rows = this.db.query<any>(`
-      SELECT b.*, b.is_main AS is_default, u.full_name as managerName
+      SELECT b.*, b.is_main AS is_default, u.full_name as managerName,
+             COALESCE(em.name, em.full_name) AS managerEmployeeName
       FROM branches b
       LEFT JOIN users u ON b.manager_id = u.id
+      LEFT JOIN employees em ON em.id = b.manager_employee_id
       WHERE b.is_main = 1 AND b.is_active = 1 AND ${scope.clause}
       LIMIT 1
     `, scope.params);
@@ -59,6 +65,7 @@ export class BranchService {
     CentralUsageLimitService.assertWithin('maxBranches');
     CentralUsageLimitService.assertWithin('maxPos');
     const companyId = this.resolveCompanyForNewBranch(dto.companyId, actor);
+    const { managerId, managerEmployeeId } = this.resolvePlantManager(dto.managerId, dto.managerEmployeeId);
     const id = `br_${uuidv4().substring(0, 8)}`;
     const now = new Date().toISOString();
     return this.db.executeTransaction((sqliteDb) => {
@@ -66,11 +73,12 @@ export class BranchService {
         sqliteDb.run('UPDATE branches SET is_main = 0 WHERE is_main = 1');
       }
       sqliteDb.run(`
-        INSERT INTO branches (id, name, code, address, phone, phone2, tax_number, manager_id, is_main, is_active, created_at, company_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        INSERT INTO branches (id, name, code, address, phone, phone2, tax_number, manager_id, manager_employee_id, work_schedule, time_zone, is_main, is_active, created_at, company_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
       `, [
         id, dto.name, dto.code, dto.address || null, dto.phone || null, dto.phone2 || null,
-        dto.taxNumber || null, dto.managerId || null, dto.isDefault ? 1 : 0, now, companyId,
+        dto.taxNumber || null, managerId || null, managerEmployeeId || null,
+        dto.workSchedule || null, dto.timeZone || null, dto.isDefault ? 1 : 0, now, companyId,
       ]);
       sqliteDb.run(`
         INSERT INTO cash_registers (id, name, current_balance, is_default, is_active, branch_id)
@@ -148,6 +156,14 @@ export class BranchService {
         throw new Error('المسؤول المحدد غير موجود أو غير نشط.');
       }
     }
+    if (updates.managerEmployeeId) {
+      const managerEmployee = this.db.query<{ id: string }>(
+        'SELECT id FROM employees WHERE id = ? AND is_active = 1',
+        [updates.managerEmployeeId]
+      )[0];
+      if (!managerEmployee) throw new Error('مدير المصنع المحدد غير موجود أو غير نشط.');
+    }
+    const { managerId, managerEmployeeId } = this.resolvePlantManager(updates.managerId, updates.managerEmployeeId);
     const fields: string[] = [];
     const params: any[] = [];
     if (updates.name !== undefined) { fields.push('name = ?'); params.push(updates.name.trim()); }
@@ -158,7 +174,10 @@ export class BranchService {
     if (updates.taxNumber !== undefined) { fields.push('tax_number = ?'); params.push(updates.taxNumber || null); }
     if (updates.city !== undefined) { fields.push('city = ?'); params.push(updates.city); }
     if (updates.notes !== undefined) { fields.push('notes = ?'); params.push(updates.notes); }
-    if (updates.managerId !== undefined) { fields.push('manager_id = ?'); params.push(updates.managerId); }
+    if (managerId !== undefined) { fields.push('manager_id = ?'); params.push(managerId); }
+    if (managerEmployeeId !== undefined) { fields.push('manager_employee_id = ?'); params.push(managerEmployeeId || null); }
+    if (updates.workSchedule !== undefined) { fields.push('work_schedule = ?'); params.push(updates.workSchedule || null); }
+    if (updates.timeZone !== undefined) { fields.push('time_zone = ?'); params.push(updates.timeZone || null); }
     if (updates.companyId !== undefined) {
       const company = this.db.query<{ isActive: number }>(
         'SELECT is_active AS isActive FROM companies WHERE id = ?',
@@ -179,10 +198,10 @@ export class BranchService {
           sqliteDb.run('UPDATE branches SET is_main = 0 WHERE is_main = 1');
         }
         sqliteDb.run(`UPDATE branches SET ${fields.join(', ')} WHERE id = ?`, params);
-        if (updates.managerId) {
+        if (managerId) {
           sqliteDb.run(
             'INSERT OR IGNORE INTO users_branches (user_id, branch_id) VALUES (?, ?)',
-            [updates.managerId, id]
+            [managerId, id]
           );
         }
         if (updates.name !== undefined) {
@@ -367,10 +386,12 @@ export class BranchService {
     }
     const scope = this.access.sqlScope('b.id', undefined, actor);
     return this.db.query<any>(`
-      SELECT b.*, b.is_main AS is_default, u.full_name as managerName
+      SELECT b.*, b.is_main AS is_default, u.full_name as managerName,
+             COALESCE(em.name, em.full_name) AS managerEmployeeName
       FROM branches b
       JOIN users_branches ub ON ub.branch_id = b.id
       LEFT JOIN users u ON b.manager_id = u.id
+      LEFT JOIN employees em ON em.id = b.manager_employee_id
       WHERE ub.user_id = ? AND ${scope.clause}
       ORDER BY b.name ASC
     `, [userId, ...scope.params]);
@@ -541,11 +562,45 @@ export class BranchService {
     this.access.requireBranchAccess(branchId, actor);
   }
 
+  /**
+   * Keeps the two plant-manager fields consistent: `manager_employee_id`
+   * (HR employee record) is canonical for the factory structure, while
+   * `manager_id` (user account) feeds branch-level user consumers. When only
+   * one side is supplied, the other is derived through `employees.user_id`.
+   * When both are supplied explicitly, both are respected as-is.
+   */
+  private resolvePlantManager(
+    managerId: string | null | undefined,
+    managerEmployeeId: string | null | undefined
+  ): { managerId: string | null | undefined; managerEmployeeId: string | null | undefined } {
+    if (managerEmployeeId !== undefined && managerId === undefined) {
+      const userId = managerEmployeeId
+        ? this.db.query<{ userId: string | null }>(
+            'SELECT user_id AS userId FROM employees WHERE id = ?',
+            [managerEmployeeId]
+          )[0]?.userId ?? null
+        : null;
+      return { managerId: userId, managerEmployeeId };
+    }
+    if (managerId !== undefined && managerEmployeeId === undefined) {
+      const employeeId = managerId
+        ? this.db.query<{ id: string }>(
+            'SELECT id FROM employees WHERE user_id = ? AND is_active = 1 LIMIT 1',
+            [managerId]
+          )[0]?.id ?? null
+        : null;
+      return { managerId, managerEmployeeId: employeeId };
+    }
+    return { managerId, managerEmployeeId };
+  }
+
   private getBranchRow(id: string): Branch | null {
     const rows = this.db.query<any>(`
-      SELECT b.*, b.is_main AS is_default, u.full_name as managerName, c.name as companyName
+      SELECT b.*, b.is_main AS is_default, u.full_name as managerName,
+             COALESCE(em.name, em.full_name) AS managerEmployeeName, c.name as companyName
       FROM branches b
       LEFT JOIN users u ON b.manager_id = u.id
+      LEFT JOIN employees em ON em.id = b.manager_employee_id
       LEFT JOIN companies c ON c.id = b.company_id
       WHERE b.id = ?
     `, [id]);

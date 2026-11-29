@@ -116,12 +116,90 @@ function configureAutoUpdater({
   let state = { status: updatesSupported ? 'idle' : 'unsupported', currentVersion };
   let client = updater;
   let checkTimer;
+  // Per-tenant update policy pushed by the renderer (platform full-control).
+  // It is applied to the real updater: channel selection, freeze, pinned
+  // target version and forced updates.
+  let policy = null;
+  // Assigned once the updater client is ready; declared early so applyPolicy()
+  // can trigger an immediate check after a freeze is lifted.
+  let checkForUpdates = () => {};
 
   const publish = (nextState) => {
-    state = { ...state, ...nextState, currentVersion };
+    state = { ...state, ...nextState, currentVersion, policy };
     const win = getWindow();
     if (win && !win.isDestroyed()) {
       win.webContents.send('app:update-status', state);
+    }
+    return state;
+  };
+
+  const normalizePolicy = (next) => {
+    if (!next || typeof next !== 'object') return null;
+    const channel = ['STABLE', 'BETA', 'ALPHA', 'PINNED'].includes(String(next.channel))
+      ? String(next.channel)
+      : 'STABLE';
+    return {
+      channel,
+      targetVersion: typeof next.targetVersion === 'string'
+        ? next.targetVersion.trim().replace(/^v/i, '')
+        : '',
+      freezeUpdates: Boolean(next.freezeUpdates),
+      forceUpdatePending: Boolean(next.forceUpdatePending),
+      allowDowngrade: Boolean(next.allowDowngrade),
+      requireApproval: Boolean(next.requireApproval),
+      maxDevicesOffline: next.maxDevicesOffline || 0,
+      offlineGracePeriod: next.offlineGracePeriod || 24,
+      maintenanceMode: Boolean(next.maintenanceMode),
+      maintenanceReason: next.maintenanceReason || '',
+      healthCheckRequired: Boolean(next.healthCheckRequired),
+      compatibilityCheckRequired: Boolean(next.compatibilityCheckRequired),
+      schedule: next.schedule || null,
+    };
+  };
+
+  const isFrozen = () => Boolean(policy && policy.freezeUpdates);
+  const isMaintenanceMode = () => Boolean(policy && policy.maintenanceMode);
+  const requiresApproval = () => Boolean(policy && policy.requireApproval);
+  // A pinned target version is a ceiling: releases newer than it are ignored.
+  const exceedsPinnedTarget = (version) => Boolean(
+    policy && policy.targetVersion && version && isNewerRelease(policy.targetVersion, version),
+  );
+  const forcedMandatory = (mandatory) => Boolean(mandatory || (policy && policy.forceUpdatePending));
+  const isDowngradeAllowed = () => Boolean(policy && policy.allowDowngrade);
+
+  const applyPolicy = (next) => {
+    policy = normalizePolicy(next);
+    if (client) {
+      const channel = policy?.channel === 'BETA'
+        ? 'beta'
+        : policy?.channel === 'ALPHA'
+          ? 'alpha'
+          : 'latest';
+      try { client.channel = channel; } catch { /* not all updaters expose channel */ }
+    }
+    if (state.version && exceedsPinnedTarget(state.version)) {
+      // A previously downloaded release is no longer allowed for this tenant.
+      publish({
+        status: 'not-available',
+        version: undefined,
+        releaseName: undefined,
+        releaseNotes: undefined,
+        mandatory: false,
+        progress: undefined,
+        error: undefined,
+        frozen: isFrozen(),
+      });
+    } else {
+      // Reflect a newly forced update even when the release was downloaded
+      // before the platform policy reached this device.
+      publish({
+        frozen: isFrozen(),
+        mandatory: state.version ? forcedMandatory(state.mandatory) : state.mandatory,
+      });
+    }
+    // A newly unfrozen tenant should immediately see available updates.
+    if (!isFrozen() && ['idle', 'not-available', 'error'].includes(state.status) && client) {
+      void Promise.resolve().then(() => checkForUpdates());
     }
     return state;
   };
@@ -134,7 +212,7 @@ function configureAutoUpdater({
     });
     ipcMain.handle('app:update-check', async (event) => {
       validateIpcSender(event);
-      if (!client || ['unsupported', 'checking', 'downloading', 'downloaded'].includes(state.status)) return state;
+      if (!client || isFrozen() || isMaintenanceMode() || ['unsupported', 'checking', 'downloading', 'downloaded'].includes(state.status)) return state;
       publish({ status: 'checking', error: undefined });
       try {
         await client.checkForUpdates();
@@ -149,11 +227,27 @@ function configureAutoUpdater({
     });
     ipcMain.handle('app:update-install', (event) => {
       validateIpcSender(event);
+      if (isFrozen()) {
+        throw new Error('Updates are frozen by the platform administrator for this tenant.');
+      }
+      if (isMaintenanceMode()) {
+        throw new Error(`Updates are disabled: ${policy?.maintenanceReason || 'maintenance mode is active'}`);
+      }
+      if (requiresApproval()) {
+        throw new Error('This update requires platform administrator approval before installation.');
+      }
       if (state.status !== 'downloaded') {
         throw new Error('The update is not ready to install.');
       }
+      if (exceedsPinnedTarget(state.version)) {
+        throw new Error('This update is newer than the version pinned by the platform administrator.');
+      }
       onInstallRequested();
       return { ok: true };
+    });
+    ipcMain.handle('app:update-policy-set', (event, next) => {
+      validateIpcSender(event);
+      return applyPolicy(next);
     });
   };
 
@@ -172,12 +266,29 @@ function configureAutoUpdater({
   client.allowDowngrade = false;
   client.fullChangelog = true;
   client.on('checking-for-update', () => publish({ status: 'checking', error: undefined }));
-  client.on('update-available', (info) => publish({
-    ...toPublicUpdate(info, currentVersion),
-    status: 'downloading',
-    progress: 0,
-    error: undefined,
-  }));
+  client.on('update-available', (info) => {
+    const release = toPublicUpdate(info, currentVersion);
+    // Stay on the pinned version: ignore release feeds newer than the target.
+    if (exceedsPinnedTarget(release.version)) {
+      publish({
+        status: 'not-available',
+        version: undefined,
+        releaseName: undefined,
+        releaseNotes: undefined,
+        mandatory: false,
+        progress: undefined,
+        error: undefined,
+      });
+      return;
+    }
+    publish({
+      ...release,
+      mandatory: forcedMandatory(release.mandatory),
+      status: 'downloading',
+      progress: 0,
+      error: undefined,
+    });
+  });
   client.on('update-not-available', () => publish({
     status: 'not-available',
     version: undefined,
@@ -193,12 +304,16 @@ function configureAutoUpdater({
       ? Math.max(0, Math.min(100, progress.percent))
       : 0,
   }));
-  client.on('update-downloaded', (info) => publish({
-    ...toPublicUpdate(info, currentVersion),
-    status: 'downloaded',
-    progress: 100,
-    error: undefined,
-  }));
+  client.on('update-downloaded', (info) => {
+    const release = toPublicUpdate(info, currentVersion);
+    publish({
+      ...release,
+      mandatory: forcedMandatory(release.mandatory),
+      status: 'downloaded',
+      progress: 100,
+      error: undefined,
+    });
+  });
   client.on('error', (error) => {
     console.error('[updater] Update check or download failed:', error);
     publish({
@@ -207,9 +322,37 @@ function configureAutoUpdater({
     });
   });
 
-  const checkForUpdates = () => {
+  const isWithinMaintenanceWindow = () => {
+    const sched = policy?.schedule;
+    if (!sched || !sched.maintenanceWindowStart || !sched.maintenanceWindowEnd) return true;
+    try {
+      const now = new Date();
+      const [sh, sm] = String(sched.maintenanceWindowStart).split(':').map(Number);
+      const [eh, em] = String(sched.maintenanceWindowEnd).split(':').map(Number);
+      const start = new Date(now); start.setHours(sh || 0, sm || 0, 0, 0);
+      const end = new Date(now); end.setHours(eh || 23, em || 59, 59, 999);
+      if (end < start) end.setDate(end.getDate() + 1); // overnight window
+      return now >= start && now <= end;
+    } catch {
+      return true;
+    }
+  };
+
+  const isScheduledForNow = () => {
+    const sched = policy?.schedule;
+    if (!sched || sched.type !== 'SCHEDULED' || !sched.scheduledAt) return true;
+    try {
+      return Date.now() >= new Date(sched.scheduledAt).getTime();
+    } catch {
+      return true;
+    }
+  };
+
+  checkForUpdates = () => {
+    if (isFrozen() || isMaintenanceMode()) return;
+    if (!isScheduledForNow() || !isWithinMaintenanceWindow()) return;
     if (['checking', 'downloading', 'downloaded'].includes(state.status)) return;
-    publish({ status: 'checking', error: undefined });
+    publish({ status: 'checking', error: undefined, frozen: isFrozen(), maintenance: isMaintenanceMode() });
     void client.checkForUpdates().catch((error) => {
       console.error('[updater] Could not check for updates:', error);
       publish({

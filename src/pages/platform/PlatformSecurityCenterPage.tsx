@@ -777,20 +777,16 @@ export const PlatformSecurityCenterPage: React.FC = () => {
 
       {/* TAB 3: STAFF LOGINS AUDIT — centrally derived from security events */}
       {tab === 'LOGINS' && (
-        isCentral && centralLogins.length === 0 ? (
-          <CentralUnsupportedNotice feature="سجل محاولات دخول الموظفين" />
-        ) : (
-          <LoginsTab
-            logins={isCentral ? filteredCentralLogins : filteredLogins}
-            loginSearch={loginSearch}
-            onLoginSearchChange={setLoginSearch}
-            loginFilterFailed={loginFilterFailed}
-            onLoginFilterFailedChange={setLoginFilterFailed}
-            isCentral={isCentral}
-            canManageSecurity={canManageSecurity}
-            onBanIp={handleQuickBanIp}
-          />
-        )
+        <LoginsTab
+          logins={isCentral ? filteredCentralLogins : filteredLogins}
+          loginSearch={loginSearch}
+          onLoginSearchChange={setLoginSearch}
+          loginFilterFailed={loginFilterFailed}
+          onLoginFilterFailedChange={setLoginFilterFailed}
+          isCentral={isCentral}
+          canManageSecurity={canManageSecurity}
+          onBanIp={handleQuickBanIp}
+        />
       )}
 
       {/* TAB 4: SECURITY EVENTS FEED */}

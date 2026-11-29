@@ -127,6 +127,45 @@ export const EditSupplierModal: React.FC<EditSupplierModalProps> = ({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-ink-secondary mb-1">جهة الاتصال</label>
+              <input type="text" value={editFormData.contactPerson} onChange={(e) => onChange({ ...editFormData, contactPerson: e.target.value })} className="w-full rounded-xl border border-line px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-ink-secondary mb-1">الموقع الإلكتروني</label>
+              <input type="text" value={editFormData.website} onChange={(e) => onChange({ ...editFormData, website: e.target.value })} className="w-full rounded-xl border border-line px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-ink-secondary mb-1">مدة التوريد (أيام)</label>
+              <input type="number" min="0" value={editFormData.leadTimeDays} onChange={(e) => onChange({ ...editFormData, leadTimeDays: Number(e.target.value) || 0 })} className="w-full rounded-xl border border-line px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-ink-secondary mb-1">تقييم الجودة (1-5)</label>
+              <input type="number" min="0" max="5" value={editFormData.ratingQuality} onChange={(e) => onChange({ ...editFormData, ratingQuality: Number(e.target.value) || 0 })} className="w-full rounded-xl border border-line px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-ink-secondary mb-1">تقييم التسليم (1-5)</label>
+              <input type="number" min="0" max="5" value={editFormData.ratingDelivery} onChange={(e) => onChange({ ...editFormData, ratingDelivery: Number(e.target.value) || 0 })} className="w-full rounded-xl border border-line px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-ink-secondary mb-1">البنك</label>
+              <input type="text" value={editFormData.bankName} onChange={(e) => onChange({ ...editFormData, bankName: e.target.value })} className="w-full rounded-xl border border-line px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-ink-secondary mb-1">رقم الحساب البنكي</label>
+              <input type="text" value={editFormData.bankAccount} onChange={(e) => onChange({ ...editFormData, bankAccount: e.target.value })} className="w-full rounded-xl border border-line px-3 py-2 text-xs font-mono" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-ink-secondary mb-1">IBAN</label>
+              <input type="text" value={editFormData.iban} onChange={(e) => onChange({ ...editFormData, iban: e.target.value })} className="w-full rounded-xl border border-line px-3 py-2 text-xs font-mono" />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-bold text-ink-secondary mb-1">ملاحظات التقييم</label>
+              <input type="text" value={editFormData.evaluationNotes} onChange={(e) => onChange({ ...editFormData, evaluationNotes: e.target.value })} className="w-full rounded-xl border border-line px-3 py-2 text-xs" />
+            </div>
+          </div>
+
           <div>
             <label className="block text-xs font-bold text-ink-secondary mb-1">ملاحظات</label>
             <textarea

@@ -14,7 +14,9 @@ import { ROUTE_PERMISSIONS } from '../../../config/routePermissions';
 import { isActivityPathHidden } from '../../../config/activityPageVisibility';
 import { getActivityNavLabel } from '../../../config/activityNavLabels';
 import { getActivityPathCopy } from '../../../config/activityPathCopy';
-import { Folder } from 'lucide-react';
+import { FileText, Folder } from 'lucide-react';
+import { CustomizationService } from './CustomizationService';
+import { CUSTOM_PAGE_GROUP_LABEL } from '../../../config/customizationCatalog';
 
 export interface NavOverrides {
   hidden: string[];
@@ -153,6 +155,26 @@ function appendLegacyGroupAliases(
   }
 
   return [...merged, ...aliases];
+}
+
+/** Administrator-defined pages appended to the static menu at runtime. */
+function customPageGroup(): NavGroupDef | null {
+  const pages = CustomizationService.listPages(false);
+  if (pages.length === 0) return null;
+  const items = pages
+    .map((page) => ({
+      label: CustomizationService.getOverride('page', page.path) || page.label,
+      to: page.path,
+      icon: FileText,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'ar'));
+  return {
+    id: 'custom',
+    label: CUSTOM_PAGE_GROUP_LABEL,
+    icon: FileText,
+    color: 'text-primary',
+    items,
+  };
 }
 
 export class NavigationService {
@@ -395,6 +417,8 @@ export class NavigationService {
       return { id: g.id, label: labels[`group:${g.id}`] || g.label, icon: Folder, color: 'text-muted', items };
     });
     const allMerged: NavGroupDef[] = [...merged, ...customGroupsDefs];
+    const customPages = customPageGroup();
+    if (customPages && !hiddenGroupSet.has(customPages.id)) allMerged.push(customPages);
     const visibleMerged = allMerged.filter((group) => !hiddenGroupSet.has(group.id) || options.includeHidden);
     return appendLegacyGroupAliases(visibleMerged, labels);
   }

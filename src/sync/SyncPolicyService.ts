@@ -28,6 +28,8 @@ export const SUPPORTED_SYNC_ENTITIES = [
   { entityType: 'purchase_order', label: 'طلبات الشراء (نسخ تقارير)' },
   { entityType: 'inventory_transaction', label: 'حركة مخزون (نسخ تقارير)' },
   { entityType: 'stock_adjustment', label: 'تعديل رصيد مخزون (نسخ تقارير)' },
+  { entityType: 'customization_override', label: 'المصطلحات والنصوص المخصصة' },
+  { entityType: 'custom_page', label: 'الصفحات المخصصة' },
 ] as const;
 
 /**

@@ -14,6 +14,11 @@ export interface OrderDetailModalProps {
   onSetStatus: (order: Order, status: OrderStatus) => void;
   onOpenConvert: (order: Order) => void;
   onCancel: (order: Order) => void;
+  canSendToProduction?: boolean;
+  canReschedule?: boolean;
+  onUpdateDeliveryDate?: (order: Order) => void;
+  onAddNote?: (order: Order) => void;
+  onSendToProduction?: (order: Order) => void;
   operationalFields: OperationalFieldDefinition[];
   operationalFieldValues: Record<string, string>;
 }

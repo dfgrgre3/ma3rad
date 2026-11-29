@@ -50,9 +50,6 @@ test('unknown paths have no screen requirement', () => {
 test('fixed conflicts stay unified', () => {
   const debts = screenRequirementFor('/finance/debts');
   assert.ok(debts?.all.includes('finance.debts.view'));
-
-  const payrollSettings = screenRequirementFor('/employees/payroll/notification-settings');
-  assert.ok(payrollSettings?.all.includes('employees.payroll.manage'));
 });
 
 test('screen permission base and tab codes', () => {

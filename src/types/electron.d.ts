@@ -22,6 +22,13 @@ export interface CentralAppBackupInfo {
 }
 
 declare global {
+  type AppUpdatePolicy = {
+    channel?: 'STABLE' | 'BETA' | 'ALPHA' | 'PINNED' | null;
+    targetVersion?: string | null;
+    freezeUpdates?: boolean;
+    forceUpdatePending?: boolean;
+  };
+
   type AppUpdateStatus = {
     status: 'idle' | 'unsupported' | 'checking' | 'not-available' | 'downloading' | 'downloaded' | 'error';
     currentVersion: string;
@@ -31,6 +38,8 @@ declare global {
     mandatory?: boolean;
     progress?: number;
     error?: string;
+    policy?: AppUpdatePolicy | null;
+    frozen?: boolean;
   };
 
   interface Window {
@@ -95,7 +104,7 @@ declare global {
         clearCredential?: () => Promise<{ ok: boolean }>;
         request?: (request: {
           path: string;
-          method?: 'GET' | 'POST';
+          method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
           headers?: Record<string, string>;
           body?: string;
         }) => Promise<{ ok: boolean; status: number; body: unknown }>;
@@ -230,6 +239,25 @@ declare global {
       diagnostics?: {
         reportError?: (report: { kind: string; message: string; stack?: string }) => Promise<{ ok: boolean }>;
       };
+      platform?: {
+        commandResult?: (commandId: string, ok: boolean, error?: string) => Promise<unknown>;
+        getLockState?: () => Promise<{ locked: boolean }>;
+        setLock?: (locked: boolean) => Promise<{ locked: boolean }>;
+        relaunch?: () => Promise<unknown>;
+        onLiveCommand?: (callback: (command: {
+          id: string;
+          tenantId: string;
+          command: string;
+          payload: Record<string, unknown>;
+          status: string;
+          createdAt: string;
+        }) => void) => (() => void) | void;
+        clearCache?: () => Promise<unknown>;
+        restartSync?: () => Promise<unknown>;
+        exportData?: (path: string) => Promise<unknown>;
+        importConfig?: (path: string) => Promise<unknown>;
+        takeScreenshot?: (path: string) => Promise<unknown>;
+      };
       security?: {
         encryptDatabaseSecret?: (secret: string) => Promise<string>;
         decryptDatabaseSecret?: (payload: string) => Promise<string>;
@@ -241,6 +269,7 @@ declare global {
         getStatus?: () => Promise<AppUpdateStatus>;
         check?: () => Promise<AppUpdateStatus>;
         install?: () => Promise<{ ok: boolean }>;
+        setPolicy?: (policy: AppUpdatePolicy | null) => Promise<AppUpdateStatus>;
         onStatus?: (callback: (status: AppUpdateStatus) => void) => () => void;
       };
       printing?: {

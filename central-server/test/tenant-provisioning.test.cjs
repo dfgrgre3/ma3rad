@@ -243,3 +243,65 @@ test('device reports upsert local users into the directory and delete follows or
   assert.equal(suspended.status, 'SUSPENDED');
   assert.equal(suspended.is_active, 0);
 });
+
+test('tenant account creation, password reset and suspension reach the device login', async () => {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const tenantC = `tnt_${crypto.randomUUID().slice(0, 8)}`;
+  const deviceC = { id: 'dev_tc', hardware_id: 'hw-tc' };
+  const deviceD = { id: 'dev_td', hardware_id: 'hw-td' };
+  await db.run(
+    `INSERT INTO platform_tenants (id, code, name, status, created_at, updated_at)
+     VALUES (?, 'TPC', 'Tenant TPC', 'ACTIVE', ?, ?)`,
+    [tenantC, now, now]
+  );
+  for (const [device, name] of [[deviceC, 'Device C'], [deviceD, 'Device D']]) {
+    await db.run(
+      `INSERT INTO platform_devices (id, tenant_id, hardware_id, name, status, credential_hash, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'ACTIVE', ?, ?, ?)`,
+      [device.id, tenantC, device.hardware_id, name, credentialHash, now, now]
+    );
+  }
+
+  const created = await api(server.base, `/api/v1/admin/tenants/${tenantC}/account`, {
+    method: 'POST',
+    token,
+    body: { username: 'erp.admin', password: 'InitialPass123', fullName: 'ERP Admin' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.data.account.username, 'erp.admin');
+
+  const provisionJobs = await pendingJobs(deviceC);
+  const provision = provisionJobs.find((j) => j.event === 'PROVISION');
+  assert.ok(provision, 'creating the tenant account must enqueue a PROVISION job');
+  assert.equal(provision.payload.username, 'erp.admin');
+  assert.equal(provision.payload.role, 'admin');
+  assert.equal(provision.payload.temporaryPassword, 'InitialPass123');
+
+  // Every device of the tenant receives its own copy of the account job.
+  const otherDeviceJobs = await pendingJobs(deviceD);
+  assert.equal(otherDeviceJobs.filter((j) => j.event === 'PROVISION').length, 1);
+  assert.equal((await reportResult(deviceC, provision.id, { ok: true, identityUserId: 'usr_c_admin' })).status, 200);
+
+  const reset = await api(server.base, `/api/v1/admin/tenants/${tenantC}/account/reset-password`, {
+    method: 'POST',
+    token,
+  });
+  assert.equal(reset.status, 200);
+  const resetJobs = await pendingJobs(deviceC);
+  const update = resetJobs.find((j) => j.event === 'UPDATE');
+  assert.ok(update, 'resetting the tenant account must enqueue an UPDATE job');
+  assert.equal(update.payload.temporaryPassword, reset.body.data.temporaryPassword);
+  assert.equal((await reportResult(deviceC, update.id, { ok: true, identityUserId: 'usr_c_admin' })).status, 200);
+
+  const suspended = await api(server.base, `/api/v1/admin/tenants/${tenantC}/account/status`, {
+    method: 'POST',
+    token,
+    body: { isActive: false },
+  });
+  assert.equal(suspended.status, 200);
+  const statusJobs = await pendingJobs(deviceC);
+  const statusJob = statusJobs.find((j) => j.event === 'STATUS');
+  assert.ok(statusJob, 'suspending the tenant account must enqueue a STATUS job');
+  assert.equal(statusJob.payload.isActive, false);
+});

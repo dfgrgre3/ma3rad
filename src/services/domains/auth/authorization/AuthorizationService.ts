@@ -31,6 +31,10 @@ export interface AuthContext {
   warehouseId?: string;
   /** مخازن إضافية تُقيَّم كلها ضد user_warehouse_grants (مثل تحويل بين مخزنين). */
   warehouseIds?: string[];
+  /** أبعاد النطاق التنظيمي — تُطابَق مع أعمدة user_permissions الموسّقة. */
+  companyId?: string;
+  siteId?: string;
+  projectId?: string;
   /** قيمة العملية المالية — تُقارن بحدود permission_amount_limits. */
   amount?: number;
   currency?: string;
@@ -91,13 +95,29 @@ interface ScopeResolution {
   warehouses: Set<string>;
 }
 
+/** صف user_permissions يحمل بُعدًا تنظيميًا واحدًا على الأقل. */
+interface ScopedGrantRow {
+  code: string;
+  effect: string;
+  companyId: string;
+  siteId: string;
+  projectId: string;
+}
+
 export class AuthorizationService {
   /** أبعاد Scope المخبأة لكل مستخدم — تُبطل مع PermissionChecker.invalidate. */
   private static scopeCache = new Map<string, ScopeResolution>();
+  /** المنح/التعطيلات الموسّقة بالنطاق لكل مستخدم. */
+  private static orgGrantCache = new Map<string, ScopedGrantRow[]>();
 
   public static invalidate(userId?: string): void {
-    if (userId) AuthorizationService.scopeCache.delete(userId);
-    else AuthorizationService.scopeCache.clear();
+    if (userId) {
+      AuthorizationService.scopeCache.delete(userId);
+      AuthorizationService.orgGrantCache.delete(userId);
+    } else {
+      AuthorizationService.scopeCache.clear();
+      AuthorizationService.orgGrantCache.clear();
+    }
   }
 
   /**
@@ -479,6 +499,103 @@ export class AuthorizationService {
   }
 
   /**
+   * يحمّل صفوف user_permissions التي تحمل بُعدًا تنظيميًا (migration 285).
+   * المخطط القديم (بلا الأعمدة) يعيد قائمة فارغة — السلوك السابق محفوظ.
+   */
+  private static scopedGrants(user: User): ScopedGrantRow[] {
+    const cached = AuthorizationService.orgGrantCache.get(user.id);
+    if (cached) return cached;
+    let rows: ScopedGrantRow[] = [];
+    try {
+      rows = DatabaseManager.getInstance()
+        .query<ScopedGrantRow>(
+          `SELECT permission_code AS code, COALESCE(effect, 'GRANT') AS effect,
+                  COALESCE(company_id, '') AS companyId, COALESCE(site_id, '') AS siteId,
+                  COALESCE(project_id, '') AS projectId
+           FROM user_permissions WHERE user_id = ?`,
+          [user.id]
+        )
+        .filter((row) => row.companyId || row.siteId || row.projectId);
+    } catch {
+      rows = [];
+    }
+    AuthorizationService.orgGrantCache.set(user.id, rows);
+    return rows;
+  }
+
+  /**
+   * يحسم أبعاد (company/site/project) للسياق: القيم الصريحة أولًا، ثم
+   * الاشتقاق من project → site → branch. البُعد غير القابل للحسم = null
+   * فلا تطابقه أي منحة مقيّدة به (fail-closed).
+   */
+  private static resolveOrgDims(ctx: AuthContext): { companyId: string | null; siteId: string | null; projectId: string | null } {
+    const dims = {
+      companyId: ctx.companyId ?? null,
+      siteId: ctx.siteId ?? null,
+      projectId: ctx.projectId ?? null,
+    };
+    if (!dims.companyId && !dims.siteId && !dims.projectId && !ctx.branchId) return dims;
+    const db = DatabaseManager.getInstance();
+    try {
+      if (dims.projectId && (!dims.companyId || !dims.siteId)) {
+        const project = db.query<{ companyId: string | null; siteId: string | null }>(
+          'SELECT company_id AS companyId, site_id AS siteId FROM projects WHERE id = ?',
+          [dims.projectId]
+        )[0];
+        dims.companyId ??= project?.companyId ?? null;
+        dims.siteId ??= project?.siteId ?? null;
+      }
+      if (dims.siteId && !dims.companyId) {
+        dims.companyId = db.query<{ companyId: string | null }>(
+          'SELECT company_id AS companyId FROM sites WHERE id = ?',
+          [dims.siteId]
+        )[0]?.companyId ?? null;
+      }
+      if (!dims.companyId && ctx.branchId) {
+        dims.companyId = db.query<{ companyId: string | null }>(
+          'SELECT company_id AS companyId FROM branches WHERE id = ?',
+          [ctx.branchId]
+        )[0]?.companyId ?? null;
+      }
+    } catch {
+      // فشل الاشتقاق يبقي الأبعاد null — المنح المقيّدة لن تطابق.
+    }
+    return dims;
+  }
+
+  private static scopedCodeMatches(grantCode: string, requiredCode: string): boolean {
+    if (grantCode === requiredCode || grantCode === '*') return true;
+    const mod = requiredCode.split('.')[0];
+    return grantCode === `${mod}.*`;
+  }
+
+  /**
+   * يقيّم المنح/التعطيلات الموسّقة بالنطاق مقابل السياق:
+   *   'deny'  — صف DENY مطابق لكل أبعاده غير الفارغة ⊆ سياق العملية.
+   *   'grant' — صف GRANT مطابق (يمنح الصلاحية داخل نطاقه فقط).
+   *   null    — لا صفوف موسّقة تطابق.
+   * DENY له الأولوية على GRANT عند التعدد.
+   */
+  private static scopedGrantMatch(
+    user: User,
+    requiredCode: string,
+    ctx: AuthContext
+  ): 'deny' | 'grant' | null {
+    const rows = AuthorizationService.scopedGrants(user);
+    if (rows.length === 0) return null;
+    const relevant = rows.filter((row) => AuthorizationService.scopedCodeMatches(row.code, requiredCode));
+    if (relevant.length === 0) return null;
+    const dims = AuthorizationService.resolveOrgDims(ctx);
+    const matches = (row: ScopedGrantRow) =>
+      (!row.companyId || row.companyId === dims.companyId)
+      && (!row.siteId || row.siteId === dims.siteId)
+      && (!row.projectId || row.projectId === dims.projectId);
+    if (relevant.some((row) => String(row.effect).toUpperCase() === 'DENY' && matches(row))) return 'deny';
+    if (relevant.some((row) => String(row.effect).toUpperCase() !== 'DENY' && matches(row))) return 'grant';
+    return null;
+  }
+
+  /**
    * بُعد الشاشة: عند تمرير ctx.path يُفرض المتطلب الموحّد للشاشة
    * (قاعدة المسار all/any + كود ui.* لعرض الصفحة) عبر hasRoleGrant —
    * نفس منطق RouteGuard + useRouteAccess لكن من مصدر واحد.
@@ -549,8 +666,13 @@ export class AuthorizationService {
     const screenDecision = AuthorizationService.checkScreen(user, ctx);
     if (screenDecision) return screenDecision;
 
-    // 3) صلاحية العملية نفسها (أدوار + تجاوزات + wildcards).
-    if (!PermissionChecker.hasRoleGrant(user, requiredCode)) {
+    // 3) تجاوزات المستخدم الموسّقة بالنطاق التنظيمي — DENY داخل نطاقه
+    //    يسبق المنح، وGRANT المقيّد يُحسب منحةً فقط داخل نطاقه.
+    const scopedMatch = AuthorizationService.scopedGrantMatch(user, requiredCode, ctx);
+    if (scopedMatch === 'deny') {
+      return deny('الصلاحية معطّلة داخل النطاق المحدد', requiredCode, 'scope');
+    }
+    if (!PermissionChecker.hasRoleGrant(user, requiredCode) && scopedMatch !== 'grant') {
       return deny('لا تملك صلاحية هذا الإجراء', requiredCode, 'grant');
     }
 

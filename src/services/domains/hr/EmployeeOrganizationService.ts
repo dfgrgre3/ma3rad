@@ -2,6 +2,8 @@ import { DatabaseManager } from '../../../database/repositories/databaseManager'
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { EmployeeDepartmentAccessService } from '../auth/EmployeeDepartmentAccessService';
 import type {
+  DepartmentApprovalStep,
+  DepartmentManagerHistoryEntry,
   DepartmentNode,
   EmployeeCostCenter,
   EmployeeCustodyItem,
@@ -34,8 +36,20 @@ import {
   getCostCenters,
   getJobGrades,
   getJobTitles,
+  updateCostCenter,
   updateJobTitle,
+  updateJobTitleDetails,
+  type CostCenterInput,
+  type JobTitleInput,
 } from './EmployeeOrganizationService/catalog';
+import {
+  getApprovalChain,
+  getDepartmentEmployees,
+  getManagerDirectory,
+  getManagerHistory,
+  setApprovalChain,
+  type DepartmentEmployeeRow,
+} from './EmployeeOrganizationService/managers';
 import {
   addLifecycleEvent,
   getLifecycleEvents,
@@ -67,6 +81,8 @@ import {
 } from './EmployeeOrganizationService/lifecycle';
 
 export type {
+  DepartmentApprovalStep,
+  DepartmentManagerHistoryEntry,
   DepartmentNode,
   EmployeeCostCenter,
   EmployeeCustodyItem,
@@ -78,6 +94,8 @@ export type {
   EmployeeProbationReview,
   EmployeeTransfer,
 } from './EmployeeOrganizationService/types';
+export type { CostCenterInput, JobTitleInput } from './EmployeeOrganizationService/catalog';
+export type { DepartmentEmployeeRow } from './EmployeeOrganizationService/managers';
 
 export class EmployeeOrganizationService {
   private db = DatabaseManager.getInstance();
@@ -97,12 +115,12 @@ export class EmployeeOrganizationService {
     return getDepartments(this.deps, actor, branchId);
   }
 
-  public createDepartment(input: { name: string; branchId?: string; description?: string }): EmployeeDepartment {
+  public createDepartment(input: { name: string; branchId?: string; description?: string; code?: string; siteId?: string }): EmployeeDepartment {
     const actor = requireManage();
     return createDepartment(this.deps, actor, input);
   }
 
-  public updateDepartment(id: string, patch: { name: string; description?: string }): EmployeeDepartment {
+  public updateDepartment(id: string, patch: { name: string; description?: string; code?: string }): EmployeeDepartment {
     const actor = requireManage();
     return updateDepartment(this.deps, actor, id, patch);
   }
@@ -117,7 +135,7 @@ export class EmployeeOrganizationService {
     return getJobTitles(this.deps, actor, departmentId);
   }
 
-  public createJobTitle(input: { title: string; departmentId?: string | null }): EmployeeJobTitle {
+  public createJobTitle(input: JobTitleInput): EmployeeJobTitle {
     const actor = requireManage();
     return createJobTitle(this.deps, actor, input);
   }
@@ -127,6 +145,11 @@ export class EmployeeOrganizationService {
     return updateJobTitle(this.deps, actor, id, titleValue);
   }
 
+  public updateJobTitleDetails(id: string, patch: Partial<JobTitleInput>): EmployeeJobTitle {
+    const actor = requireManage();
+    return updateJobTitleDetails(this.deps, actor, id, patch);
+  }
+
   public deactivateJobTitle(id: string): void {
     const actor = requireManage();
     deactivateJobTitle(this.deps, actor, id);
@@ -134,7 +157,10 @@ export class EmployeeOrganizationService {
 
   public updateDepartmentStructure(id: string, patch: {
     parentId?: string | null;
+    branchId?: string | null;
     managerEmployeeId?: string | null;
+    alternateManagerEmployeeId?: string | null;
+    managerEffectiveDate?: string | null;
     requiredHeadcount?: number;
     costCenterId?: string | null;
   }): void {
@@ -176,14 +202,44 @@ export class EmployeeOrganizationService {
     return getCostCenters(this.deps, actor, branchId);
   }
 
-  public createCostCenter(input: { code: string; name: string; branchId?: string }): EmployeeCostCenter {
+  public createCostCenter(input: CostCenterInput): EmployeeCostCenter {
     const actor = requireManage();
     return createCostCenter(this.deps, actor, input);
+  }
+
+  public updateCostCenter(id: string, patch: Partial<CostCenterInput>): EmployeeCostCenter {
+    const actor = requireManage();
+    return updateCostCenter(this.deps, actor, id, patch);
   }
 
   public deactivateCostCenter(id: string): void {
     const actor = requireManage();
     deactivateCostCenter(this.deps, actor, id);
+  }
+
+  public getDepartmentEmployees(departmentId: string): DepartmentEmployeeRow[] {
+    const actor = requireView();
+    return getDepartmentEmployees(this.deps, actor, departmentId);
+  }
+
+  public getManagerDirectory() {
+    const actor = requireView();
+    return getManagerDirectory(this.deps, actor);
+  }
+
+  public getManagerHistory(departmentId?: string): DepartmentManagerHistoryEntry[] {
+    const actor = requireView();
+    return getManagerHistory(this.deps, actor, departmentId);
+  }
+
+  public getApprovalChain(departmentId: string): DepartmentApprovalStep[] {
+    const actor = requireView();
+    return getApprovalChain(this.deps, actor, departmentId);
+  }
+
+  public setApprovalChain(departmentId: string, approverEmployeeIds: string[]): DepartmentApprovalStep[] {
+    const actor = requireManage();
+    return setApprovalChain(this.deps, actor, departmentId, approverEmployeeIds);
   }
 
   public transferEmployee(input: {

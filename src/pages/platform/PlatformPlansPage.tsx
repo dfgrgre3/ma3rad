@@ -223,7 +223,6 @@ export const PlatformPlansPage: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <CentralUnsupportedNotice feature="إدارة خطط الاشتراك" />
       <PageHeader
         title="خطط الاشتراك"
         description="أنشئ خطط التسعير وحدود الاستخدام والوحدات المتضمنة — مع الإصدارات وقواعد الترقية."

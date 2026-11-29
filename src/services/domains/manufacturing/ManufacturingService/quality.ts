@@ -3,6 +3,7 @@ import { localDateString } from '../../../../utils/shared/date';
 import { postLedgerEntry } from '../../../../database/repositories/ledger';
 import { InventoryLocationStockService } from '../../inventory/InventoryLocationStockService';
 import { InventoryCostingService } from '../../inventory/InventoryCostingService';
+import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
 import type { ManufacturingContext } from './context';
 import type { ProductionOrdersModule } from './productionOrders';
 import type {
@@ -347,6 +348,7 @@ export class QualityModule {
            VALUES (?, ?, 'ADJUSTMENT_ADD', ?, ?, ?, 0, ROUND(?*100), ROUND(?*100), 'QUALITY_ACCEPT', ?, 'قبول جودة — إفراج من الحجر', ?, ?)`,
           [txId, db.nextNumber('INV'), order!.productId, warehouseId, take, unitCost, take * unitCost, hold.id, actor.id, now]
         );
+        new BusinessRecordSyncService(db).capture(db, 'inventory_transaction', txId, 'CREATE');
         if (InventoryCostingService.costingMethod(db) === 'FIFO') {
           InventoryCostingService.addLayer(db, {
             productId: order!.productId,
@@ -422,11 +424,13 @@ export class QualityModule {
             reason: 'إتلاف (Scrap)',
           });
           const txNumber = db.nextNumber('INV');
+          const scrapTxId = `itx_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
           db.run(
             `INSERT INTO inventory_transactions (id, transaction_number, type, product_id, warehouse_id, quantity_m2, boxes_count, unit_cost, total_cost, reference_type, reference_id, notes, performed_by, created_at)
              VALUES (?, ?, 'ADJUSTMENT_SUB', ?, ?, ?, 0, 0, 0, 'QUALITY_DISPOSITION', ?, 'إتلاف (Scrap)', ?, ?)`,
-            [`itx_${uuidv4().replace(/-/g, '').slice(0, 12)}`, txNumber, productId, warehouseId, remainder, id, actor.id, now]
+            [scrapTxId, txNumber, productId, warehouseId, remainder, id, actor.id, now]
           );
+          new BusinessRecordSyncService(db).capture(db, 'inventory_transaction', scrapTxId, 'CREATE');
           const unitCost = Number(
             db.query<{ costPrice: number }>(`SELECT cost_price AS costPrice FROM products WHERE id = ?`, [productId])[0]?.costPrice || 0
           ) / 100;
@@ -476,11 +480,13 @@ export class QualityModule {
             reason: 'إعادة عمل (Rework)',
           });
           const txNumber = db.nextNumber('INV');
+          const reworkTxId = `itx_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
           db.run(
             `INSERT INTO inventory_transactions (id, transaction_number, type, product_id, warehouse_id, quantity_m2, boxes_count, unit_cost, total_cost, reference_type, reference_id, notes, performed_by, created_at)
              VALUES (?, ?, 'ADJUSTMENT_SUB', ?, ?, ?, 0, 0, 0, 'QUALITY_REWORK', ?, 'إعادة عمل (Rework)', ?, ?)`,
-            [`itx_${uuidv4().replace(/-/g, '').slice(0, 12)}`, txNumber, productId, warehouseId, remainder, id, actor.id, now]
+            [reworkTxId, txNumber, productId, warehouseId, remainder, id, actor.id, now]
           );
+          new BusinessRecordSyncService(db).capture(db, 'inventory_transaction', reworkTxId, 'CREATE');
           const reworkUnitCost = Number(
             db.query<{ costPrice: number }>(`SELECT cost_price AS costPrice FROM products WHERE id = ?`, [productId])[0]?.costPrice || 0
           ) / 100;

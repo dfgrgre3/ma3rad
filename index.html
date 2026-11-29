@@ -5,6 +5,16 @@
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="سيراميسيس — نظام متكامل لإدارة معارض السيراميك ومواد التشطيب والمبيعات والمخزون والحسابات." />
+    <!-- Preload the Cairo subsets painted on first render so the font swap
+         doesn't reflow the dashboard (CLS). latin-ext stays on-demand. -->
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="./fonts/cairo/cairo-arabic-400-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="./fonts/cairo/cairo-arabic-600-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="./fonts/cairo/cairo-arabic-700-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="./fonts/cairo/cairo-arabic-800-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="./fonts/cairo/cairo-latin-400-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="./fonts/cairo/cairo-latin-600-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="./fonts/cairo/cairo-latin-700-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="./fonts/cairo/cairo-latin-800-normal.woff2" />
     <!-- Replaced at serve/build time by the CSP plugin in vite.config.ts:
          dev keeps 'unsafe-inline' for the react-refresh preamble, production drops it. -->
     <meta http-equiv="Content-Security-Policy" content="__APP_CSP__">

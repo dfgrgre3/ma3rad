@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { CentralLicenseService } from '../licensing/CentralLicenseService';
 import { CentralTenantUserSyncService } from './CentralTenantUserSyncService';
+import { nowIso } from './platformUtils';
 
 /**
  * Tenant-identity provisioning channel (device side).
@@ -59,10 +60,6 @@ const ROLE_MAP: Record<string, string> = {
 };
 // Unknown/absent roles get the least-privileged built-in role, never ADMIN.
 const FALLBACK_ROLE = 'CASHIER';
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
 
 export class TenantIdentityProvisioningService {
   private static syncing = false;
@@ -209,7 +206,12 @@ export class TenantIdentityProvisioningService {
 
   private static updateUser(db: DatabaseManager, payload: ProvisioningJobPayload): string | null {
     const existing = this.findUserId(db, payload);
-    if (!existing) throw new Error('User not found on this device');
+    if (!existing) {
+      // Account created/reset on the platform before this device had the
+      // directory entry: a temporary password means we can provision it now.
+      if (payload.temporaryPassword) return this.provisionUser(db, payload);
+      throw new Error('User not found on this device');
+    }
 
     const username = String(payload.username || existing.username || '').trim().toLowerCase();
     if (!username) throw new Error('Provisioning job is missing username');
@@ -225,10 +227,15 @@ export class TenantIdentityProvisioningService {
     const role = payload.role ? this.resolveRole(db, payload.role) : existing.role;
     const isActive = typeof payload.isActive === 'boolean' ? (payload.isActive ? 1 : 0) : existing.is_active;
     const now = nowIso();
+    const password = payload.temporaryPassword ? String(payload.temporaryPassword) : '';
+    const passwordHash = password
+      ? bcrypt.hashSync(password, bcrypt.genSaltSync(10))
+      : null;
 
     db.run(
-      `UPDATE users SET username = ?, full_name = ?, phone = ?, role = ?, is_active = ?, updated_at = ? WHERE id = ?`,
-      [username, fullName, phone, role, isActive, now, existing.id]
+      `UPDATE users SET username = ?, full_name = ?, phone = ?, role = ?, is_active = ?,
+         password_hash = COALESCE(?, password_hash), updated_at = ? WHERE id = ?`,
+      [username, fullName, phone, role, isActive, passwordHash, now, existing.id]
     );
     return String(existing.id);
   }

@@ -1,6 +1,7 @@
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../auth/AuthService';
 import { PermissionService } from '../auth/PermissionService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export interface HeldOrderRecord { id: string; data: string; createdAt: string; createdBy: string | null; }
 
@@ -66,6 +67,7 @@ export class HeldOrderService {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'sales.pos.held.manage');
     this.db.run(`DELETE FROM held_orders WHERE id = ?`, [id]);
+    new BusinessRecordSyncService(this.db).capture(this.db, 'held_order', id, 'DELETE');
   }
 
   /**
@@ -76,7 +78,13 @@ export class HeldOrderService {
   purgeExpired(olderThanIso: string): number {
     AuthService.requireAuth();
     const before = this.db.query<{ n: number }>(`SELECT COUNT(*) AS n FROM held_orders`)[0]?.n || 0;
+    const expiredIds = this.db.query<{ id: string }>(
+      `SELECT id FROM held_orders WHERE created_at < ?`, [olderThanIso]
+    ).map((row) => row.id);
     this.db.run(`DELETE FROM held_orders WHERE created_at < ?`, [olderThanIso]);
+    for (const expiredId of expiredIds) {
+      new BusinessRecordSyncService(this.db).capture(this.db, 'held_order', expiredId, 'DELETE');
+    }
     const after = this.db.query<{ n: number }>(`SELECT COUNT(*) AS n FROM held_orders`)[0]?.n || 0;
     return Math.max(0, Number(before) - Number(after));
   }
@@ -90,11 +98,13 @@ export class HeldOrderService {
        WHERE held_orders.created_by = excluded.created_by`,
       [id, data, createdBy]
     );
+    new BusinessRecordSyncService(this.db).capture(this.db, 'held_order', id, 'UPSERT');
   }
 
   delete(id: string, createdBy: string): void {
     const actor = AuthService.requireAuth();
     if (!createdBy || actor.id !== createdBy) throw new Error('لا يمكن حذف طلب مستخدم آخر.');
     this.db.run(`DELETE FROM held_orders WHERE id = ? AND created_by = ?`, [id, createdBy]);
+    new BusinessRecordSyncService(this.db).capture(this.db, 'held_order', id, 'DELETE');
   }
 }

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import type { BusinessTermKey } from '../../../config/businessTerminology';
 import { getBusinessProfile } from '../../../config/businessProfiles';
@@ -7,15 +7,31 @@ import { getActivityPathCopy } from '../../../config/activityPathCopy';
 import { TerminologyService } from '../../../services/domains/config/TerminologyService';
 import { SettingsService } from '../../../services/domains/config/SettingsService';
 import { getEffectiveBusinessType } from '../../../services/domains/config/BusinessTypeService';
+import { CustomizationService } from '../../../services/domains/config/CustomizationService';
 import { useTheme } from '../../../contexts/useTheme';
+
+/** Subscribe to settings + customization changes so saved labels appear live. */
+function useConfigRevision(): number {
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const bump = () => setRevision((value) => value + 1);
+    const unsubSettings = SettingsService.subscribe(bump);
+    const unsubCustomization = CustomizationService.subscribe(bump);
+    return () => { unsubSettings(); unsubCustomization(); };
+  }, []);
+  return revision;
+}
 
 export function useBusinessTerm(
   key: BusinessTermKey,
 ): string {
   useTheme();
+  const revision = useConfigRevision();
   return useMemo(
     () => TerminologyService.getTerm(key),
-    [key],
+    // Recompute whenever configuration is edited, even if the key is unchanged.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [key, revision],
   );
 }
 

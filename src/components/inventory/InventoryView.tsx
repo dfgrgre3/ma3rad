@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { DataTable } from '../ui/DataTable';
 import { ArrowLeftRight, Boxes, Search } from 'lucide-react';
 import { InventoryService } from '../../services/domains/inventory/InventoryService';
@@ -20,12 +21,15 @@ import { useToast } from '../ui/Toast';
 import { useBusinessProfileMeta, useBusinessTerm } from '../../hooks/domains/config/useBusinessTerm';
 import { ActivityGate } from '../ui/ActivityGate';
 import { useActivityElementHidden } from '../../hooks/domains/config/useActivityUi';
+import { LocationStockPage } from '../../pages/inventory/location-stock/LocationStockPage';
 
 export const InventoryView: React.FC = () => {
   const inventoryLabel = useBusinessTerm('modules.inventory');
   const newTransferLabel = useBusinessTerm('actions.newTransfer');
   const { label: businessProfileLabel } = useBusinessProfileMeta();
   const ledgerTabHidden = useActivityElementHidden('ledger');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const companyFilter = searchParams.get('company') || '';
   const [stockList, setStockList] = useState<any[]>([]);
   const [inactiveStockList, setInactiveStockList] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
@@ -34,7 +38,7 @@ export const InventoryView: React.FC = () => {
   
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>('');
   const [search, setSearch] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<'STOCK' | 'INACTIVE_STOCK' | 'LOGS'>('STOCK');
+  const [activeTab, setActiveTab] = useState<'STOCK' | 'INACTIVE_STOCK' | 'LOGS' | 'COMPARISON'>('STOCK');
   const displayedStockList = (ledgerTabHidden && activeTab === 'LOGS' ? 'STOCK' : activeTab) === 'INACTIVE_STOCK' ? inactiveStockList : stockList;
   const effectiveActiveTab = ledgerTabHidden && activeTab === 'LOGS' ? 'STOCK' : activeTab;
 
@@ -70,10 +74,11 @@ export const InventoryView: React.FC = () => {
 
   const loadData = useCallback(async () => {
     try {
+      const companyId = companyFilter || undefined;
       const [whs, stks, inactiveStks, txs, prods] = await Promise.all([
-        inventoryService.getAllWarehousesAsync(),
-        inventoryService.getWarehouseStockAsync(selectedWarehouseId || undefined, search),
-        inventoryService.getInactiveWarehouseStockAsync(selectedWarehouseId || undefined, search),
+        inventoryService.getAllWarehousesAsync(companyId),
+        inventoryService.getWarehouseStockAsync(selectedWarehouseId || undefined, search, companyId),
+        inventoryService.getInactiveWarehouseStockAsync(selectedWarehouseId || undefined, search, companyId),
         inventoryService.getTransactionsAsync(100),
         productService.getAllProductsAsync(),
       ]);
@@ -95,7 +100,7 @@ export const InventoryView: React.FC = () => {
     } catch (e) {
       console.error(e);
     }
-  }, [selectedWarehouseId, search, inventoryService, productService, transferData.fromWarehouseId]);
+  }, [selectedWarehouseId, search, companyFilter, inventoryService, productService, transferData.fromWarehouseId]);
 
   useEffect(() => {
     loadData();
@@ -170,9 +175,10 @@ export const InventoryView: React.FC = () => {
         {([
           ['STOCK', 'أرصدة المخازن الحالية'],
           ['INACTIVE_STOCK', `المخزون المتوقف (${inactiveStockList.length})`],
+          ['COMPARISON', 'مقارنة المعرض والمخزن'],
           ['LOGS', 'سجل حركات المخزون'],
         ] as const).map(([key, label]) => (
-          <ActivityGate key={key} element={key === 'LOGS' ? 'ledger' : key === 'STOCK' ? 'stock' : 'inactive-stock'}>
+          <ActivityGate key={key} element={key === 'LOGS' ? 'ledger' : key === 'STOCK' || key === 'COMPARISON' ? 'stock' : 'inactive-stock'}>
           <button
             type="button"
             role="tab"
@@ -190,7 +196,9 @@ export const InventoryView: React.FC = () => {
         ))}
       </div>
 
-      {effectiveActiveTab !== 'LOGS' ? (
+      {effectiveActiveTab === 'COMPARISON' ? (
+        <LocationStockPage mode="showroom" embedded />
+      ) : effectiveActiveTab !== 'LOGS' ? (
         <div className="space-y-4">
           {effectiveActiveTab === 'INACTIVE_STOCK' && (
             <p className="text-xs text-[var(--cerami-warning)]">
@@ -225,6 +233,24 @@ export const InventoryView: React.FC = () => {
                 <option key={w.id} value={w.id}>{w.name}</option>
               ))}
             </select>
+
+            {companyFilter && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-border bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-primary">
+                عرض مخزون شركة محددة
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = new URLSearchParams(searchParams);
+                    next.delete('company');
+                    setSearchParams(next, { replace: true });
+                  }}
+                  className="text-primary hover:text-danger"
+                  title="إزالة فلتر الشركة"
+                >
+                  ×
+                </button>
+              </span>
+            )}
           </FilterToolbar>
 
           <div className="ui-table-scroll">

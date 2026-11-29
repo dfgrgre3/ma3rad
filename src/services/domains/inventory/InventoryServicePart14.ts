@@ -15,6 +15,7 @@ import { ApprovalRequestService } from '../approvals/ApprovalRequestService';
 import { registerApprovalEffect, registerApprovalRejectionEffect } from '../approvals/ApprovalEffectRegistry';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { AppConfigService } from '../config/AppConfigService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 type AdjustmentType = 'ADD' | 'SUBTRACT' | 'DAMAGE' | 'OPENING_BALANCE';
 type AdjustmentSign = 1 | -1;
@@ -195,6 +196,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
         quantity: input.quantity,
         warehouseId: input.warehouseId,
       });
+      new BusinessRecordSyncService(txDb).capture(txDb, 'stock_adjustment', adjustmentId, 'CREATE');
       if (!effectiveRequiresApproval) this.approveAndPostAdjustmentInTransaction(txDb, adjustmentId, actor, true, true);
     });
 
@@ -209,6 +211,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
     if (!approve) {
       db.run(`UPDATE stock_adjustments SET approval_status = 'REJECTED', status = 'REJECTED' WHERE id = ? AND approval_status = 'PENDING'`, [adjustmentId]);
       this.recordPostedAdjustmentAudit(db, actor.id, actor.fullName, adjustmentId, 'REJECT', null, { approvalStatus: 'REJECTED' });
+      new BusinessRecordSyncService(db).capture(db, 'stock_adjustment', adjustmentId, 'UPDATE');
       return 'تم رفض إضافة المخزون دون تغيير الرصيد.';
     }
     db.run(`UPDATE stock_adjustments SET approval_status = 'APPROVED', approved_by = ?, approved_at = CURRENT_TIMESTAMP WHERE id = ? AND approval_status = 'PENDING'`, [actor.id, adjustmentId]);
@@ -246,6 +249,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
         item.quantity * sign, boxesCount * sign, unitCost, itemValue, adjustmentId,
         `تسوية مخزنية (${current.reason})`, actor.id,
       ]);
+      new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', transactionId, 'CREATE');
       txDb.run(`UPDATE stock_adjustment_items SET boxes_count = ?, unit_cost = ROUND(?*100), total_value = ROUND(?*100) WHERE id = ?`, [boxesCount, unitCost, itemValue, item.id]);
       if (fifoPlan) InventoryCostingService.consumeFifo(txDb, transactionId, fifoPlan);
       else if (fifoEnabled && sign > 0) InventoryCostingService.addLayer(txDb, {
@@ -268,6 +272,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
     }
     txDb.run(`UPDATE stock_adjustments SET status = 'POSTED', total_value = ROUND(?*100), posted_by = ?, posted_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'PENDING_APPROVAL' AND approval_status = 'APPROVED'`, [Math.round(totalValue * 100) / 100, actor.id, adjustmentId]);
     this.recordPostedAdjustmentAudit(txDb, actor.id, actor.fullName, adjustmentId, 'POST', { status: 'PENDING_APPROVAL', approvalStatus: 'APPROVED' }, { status: 'POSTED', totalValue: Math.round(totalValue * 100) / 100, postedBy: actor.id });
+    new BusinessRecordSyncService(txDb).capture(txDb, 'stock_adjustment', adjustmentId, 'UPDATE');
   }
 
   public approveAdjustment(adjustmentId: string): void {
@@ -299,6 +304,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
         approvalStatus: 'APPROVED',
         approvedBy: actor.id,
       });
+      new BusinessRecordSyncService(txDb).capture(txDb, 'stock_adjustment', adjustmentId, 'UPDATE');
     });
   }
 
@@ -365,6 +371,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
           item.quantity * sign, boxesCount * sign, unitCost, itemValue, adjustmentId,
           `تسوية مخزنية (${current.reason})`, actor.id,
         ]);
+        new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', transactionId, 'CREATE');
         txDb.run(`
           UPDATE stock_adjustment_items
           SET boxes_count = ?, unit_cost = ROUND(?*100), total_value = ROUND(?*100)
@@ -422,6 +429,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
         totalValue: Math.round(totalValue * 100) / 100,
         postedBy: actor.id,
       });
+      new BusinessRecordSyncService(txDb).capture(txDb, 'stock_adjustment', adjustmentId, 'UPDATE');
     });
   }
 

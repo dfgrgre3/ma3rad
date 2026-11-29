@@ -4,6 +4,7 @@ import { AlertCircle, CheckCircle2, Download, Loader2, RefreshCw, Settings as Se
 import { AdminSettingsTab } from '../../admin/admin/AdminSettingsTab';
 import { AppConfigurationPage } from '../app-configuration/AppConfigurationPage';
 import { ConfigurationStudioPage } from '../configuration-studio/ConfigurationStudioPage';
+import { UnifiedCustomizationPage } from '../customization/UnifiedCustomizationPage';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Button } from '../../../components/ui/Button';
 import { ApprovalSettingsPage } from '../approvals/ApprovalSettingsPage';
@@ -166,6 +167,7 @@ const UpdateSettings: React.FC = () => {
 const TAB_ROUTES: Record<string, string> = {
   appConfig: '/settings/app-configuration',
   configStudio: '/settings/configuration-studio',
+  customization: '/settings/customization',
   approvals: '/settings/approvals',
 };
 
@@ -184,6 +186,9 @@ export const SettingsHubPage: React.FC = () => {
     }
     if (requested === 'configStudio') {
       return <ConfigurationStudioPage />;
+    }
+    if (requested === 'customization') {
+      return <UnifiedCustomizationPage />;
     }
     return <ApprovalSettingsPage />;
   }

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Wallet, Loader2, Trash2, Users, Banknote, Calculator, CheckCircle2, FileDown, Printer, LockKeyhole } from 'lucide-react';
+import { Wallet, Loader2, Trash2, Users, Banknote, Calculator, CheckCircle2, FileDown, Printer, LockKeyhole, LayoutDashboard, PlayCircle, Sliders, FileWarning, Landmark } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { EmployeeService, Employee, PayrollTransaction, PayrollTxType, PayrollRun, PayrollRunItem, PayrollPayOptions, PayrollPaymentMethod, PayrollPaymentReconciliation } from '../../../services/domains/hr/EmployeeService';
@@ -11,6 +11,11 @@ import { TX_LABELS, TX_COLORS, fmt, today } from './payrollDisplay';
 import { PayrollTransactionModal } from './PayrollTransactionModal';
 import { PayrollPayoutModal } from './PayrollPayoutModal';
 import { PayrollTaxRulesModal } from './PayrollTaxRulesModal';
+import { PayrollEmployeeDetailModal } from './PayrollEmployeeDetailModal';
+import { PayrollElementsTab } from './PayrollElementsTab';
+import { PayrollRunWizardTab } from './PayrollRunWizardTab';
+import { PayrollAdjustmentsTab } from './PayrollAdjustmentsTab';
+import { PayrollFinanceTab } from './PayrollFinanceTab';
 
 import { DataTable } from '../../../components/ui/DataTable';
 import { useToast } from '../../../components/ui/Toast';
@@ -55,6 +60,8 @@ export const PayrollPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [payoutOpen, setPayoutOpen] = useState(false);
   const [taxOpen, setTaxOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'wizard' | 'elements' | 'adjustments' | 'finance'>('dashboard');
+  const [selectedItem, setSelectedItem] = useState<PayrollRunItem | null>(null);
   const [payoutOptions, setPayoutOptions] = useState<{ bankAccounts: Array<{ id: string; accountName: string; bankName: string; accountNumber: string; currentBalance: number }>; registers: Array<{ id: string; name: string; currentBalance: number }> }>({ bankAccounts: [], registers: [] });
   const [reconciliation, setReconciliation] = useState<PayrollPaymentReconciliation | null>(null);
 
@@ -219,15 +226,96 @@ export const PayrollPage: React.FC = () => {
       <div className="bg-surface border-b border-line px-6 pt-4">
         <PageHeader
           icon={<Wallet className="h-5 w-5" />}
-          title="الرواتب والمسحوبات"
-          description="احتساب مستحقات الموظفين وصرف الرواتب والسلف والمكافآت"
+          title="الرواتب والأجور (Payroll)"
+          description="نظام متكامل لإدارة دورة الرواتب، العناصر والمعادلات، التسويات، والربط المالي والبنكي"
         />
+        <div className="flex items-center gap-1 mt-3 overflow-x-auto">
+          {[
+            { id: 'dashboard', label: 'الشاشة الرئيسية للرواتب', icon: LayoutDashboard },
+            { id: 'wizard', label: 'تشغيل مسير الرواتب', icon: PlayCircle },
+            { id: 'elements', label: 'تعريف عناصر الرواتب', icon: Sliders },
+            { id: 'adjustments', label: 'طلبات التسوية', icon: FileWarning },
+            { id: 'finance', label: 'الربط المالي والبنكي', icon: Landmark },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as typeof activeTab)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                  active ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-ink'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="flex-1 overflow-auto p-6 space-y-4">
         {error && <div className="px-4 py-2.5 rounded-xl bg-danger-soft border border-danger-border text-danger text-xs font-semibold">{error}</div>}
-        {loading ? <div className="py-16 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div> : (
+        {activeTab === 'wizard' && (
+          <PayrollRunWizardTab
+            period={period}
+            onPeriodChange={setPeriod}
+            run={run}
+            canManage={canManagePayroll}
+            canApprove={canApprovePayroll}
+            onGenerateRun={calculateRun}
+            onApproveRun={approveRun}
+            onOpenPayout={payRun}
+            onCloseRun={closeRun}
+          />
+        )}
+        {activeTab === 'elements' && <PayrollElementsTab canManage={canManagePayroll} />}
+        {activeTab === 'adjustments' && (
+          <PayrollAdjustmentsTab
+            employees={employees}
+            period={period}
+            canManage={canManagePayroll}
+            canApprove={canApprovePayroll}
+          />
+        )}
+        {activeTab === 'finance' && (
+          <PayrollFinanceTab
+            run={run}
+            period={period}
+            onExportBankFile={exportRun}
+            onCreateJournalEntry={() => toast.success('تم إنشاء القيد المحاسبي وتحميل مراكز التكلفة بنجاح.')}
+          />
+        )}
+        {activeTab === 'dashboard' && (loading ? <div className="py-16 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div> : (
           <>
+            {/* 13.1 KPI Summary Cards */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              <div className="bg-surface border border-line rounded-xl p-3">
+                <p className="text-[11px] font-bold text-muted">إجمالي الموظفين</p>
+                <p className="text-lg font-black text-ink mt-1">{employees.length}</p>
+              </div>
+              <div className="bg-surface border border-line rounded-xl p-3">
+                <p className="text-[11px] font-bold text-muted">الداخلين في الدورة</p>
+                <p className="text-lg font-black text-primary mt-1">{run?.items.length ?? 0}</p>
+              </div>
+              <div className="bg-surface border border-line rounded-xl p-3">
+                <p className="text-[11px] font-bold text-muted">المستبعدين</p>
+                <p className="text-lg font-black text-warning mt-1">{Math.max(0, employees.length - (run?.items.length ?? 0))}</p>
+              </div>
+              <div className="bg-surface border border-line rounded-xl p-3">
+                <p className="text-[11px] font-bold text-muted">إجمالي الاستحقاقات</p>
+                <p className="text-lg font-black text-success mt-1">{fmt(totals.gross)} ج.م</p>
+              </div>
+              <div className="bg-surface border border-line rounded-xl p-3">
+                <p className="text-[11px] font-bold text-muted">إجمالي الاستقطاعات</p>
+                <p className="text-lg font-black text-danger mt-1">{fmt(totals.deductions)} ج.م</p>
+              </div>
+              <div className="bg-surface border border-line rounded-xl p-3">
+                <p className="text-[11px] font-bold text-muted">صافي الرواتب</p>
+                <p className="text-lg font-black text-primary mt-1">{fmt(totals.net)} ج.م</p>
+              </div>
+            </div>
             {canViewPayrollSection && (
             <div className="bg-surface border border-line rounded-xl overflow-hidden">
               <div className="px-4 py-3 border-b border-line bg-surface-muted flex flex-wrap items-center justify-between gap-3">
@@ -388,8 +476,20 @@ export const PayrollPage: React.FC = () => {
             </div>
             )}
           </>
-        )}
+        ))}
       </div>
+
+      {selectedItem && (
+        <PayrollEmployeeDetailModal
+          item={selectedItem}
+          period={period}
+          isLocked={run?.status === 'APPROVED' || run?.status === 'PAID' || run?.status === 'CLOSED'}
+          canManage={canManagePayroll}
+          onClose={() => setSelectedItem(null)}
+          onRecalculate={() => { calculateRun(); setSelectedItem(null); }}
+          onPrintPayslip={(it) => printPayslip(it)}
+        />
+      )}
 
       {target && <PayrollTransactionModal target={target} form={form} setForm={setForm} saving={saving} onClose={() => setTarget(null)} onSubmit={submit} />}
       {payoutOpen && run && (

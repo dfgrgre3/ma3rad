@@ -3,7 +3,7 @@ import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import {
-  AlertTriangle, Building2, CalendarClock, Check, ClipboardCheck, FileText, MapPin,
+  AlertTriangle, Building2, CalendarClock, Check, ClipboardCheck, Cog, FileText, MapPin,
   Plus, RefreshCw, Search, ShieldCheck, Wrench, X, Edit3, Trash2, Archive,
   Store, History, RotateCcw,
 } from 'lucide-react';
@@ -11,7 +11,7 @@ import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { FacilityManagementService } from '../../../services/domains/operations/FacilityManagementService';
 
-type TabKey = 'locations' | 'assets' | 'maintenance' | 'contracts' | 'safety';
+type TabKey = 'locations' | 'assets' | 'machines' | 'maintenance' | 'contracts' | 'safety';
 type LocationRow = ReturnType<FacilityManagementService['getLocations']>[number];
 type AssetRow = ReturnType<FacilityManagementService['getAssets']>[number];
 type WorkOrderRow = ReturnType<FacilityManagementService['getWorkOrders']>[number];
@@ -22,6 +22,7 @@ type FormField = { key: string; label: string; type?: 'text' | 'date' | 'number'
 const tabs: { key: TabKey; label: string; icon: React.ElementType }[] = [
   { key: 'locations', label: 'المواقع والمنشآت', icon: Building2 },
   { key: 'assets', label: 'الأصول التشغيلية', icon: Wrench },
+  { key: 'machines', label: 'الماكينات', icon: Cog },
   { key: 'maintenance', label: 'الصيانة وأوامر العمل', icon: ClipboardCheck },
   { key: 'contracts', label: 'العقود والخدمات', icon: FileText },
   { key: 'safety', label: 'التفتيش والسلامة', icon: ShieldCheck },
@@ -64,6 +65,8 @@ export const FacilityManagementPage: React.FC = () => {
   const [expenses, setExpenses] = useState<ReturnType<FacilityManagementService['getExpenses']>>([]);
   const [stockIssues, setStockIssues] = useState<ReturnType<FacilityManagementService['getStockIssueTransactions']>>([]);
   const [maintenanceSchedules, setMaintenanceSchedules] = useState<ReturnType<FacilityManagementService['getMaintenanceSchedules']>>([]);
+  const [productionLines, setProductionLines] = useState<ReturnType<FacilityManagementService['getProductionLines']>>([]);
+  const [machineDetailId, setMachineDetailId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -91,6 +94,7 @@ export const FacilityManagementPage: React.FC = () => {
       setExpenses(service.getExpenses());
       setStockIssues(service.getStockIssueTransactions());
       setMaintenanceSchedules(service.getMaintenanceSchedules());
+      setProductionLines(service.getProductionLines());
       service.runFacilityReminders();
       setLocations(service.getLocations());
       setAssets(service.getAssets());
@@ -119,6 +123,7 @@ export const FacilityManagementPage: React.FC = () => {
   const fixedAssetOptions = fixedAssets.map((item) => ({ value: item.id, label: `${item.code} · ${item.name}` }));
   const expenseOptions = expenses.map((item) => ({ value: item.id, label: `${item.date} · ${item.description} · ${formatNumber(item.amount)} ج` }));
   const stockIssueOptions = stockIssues.map((item) => ({ value: item.id, label: `${item.transactionNumber} · ${item.productName} · ${item.warehouseName} · ${formatNumber(item.quantityM2)}` }));
+  const lineOptions = productionLines.map((item) => ({ value: item.id, label: `${item.code ? `${item.code} · ` : ''}${item.name}` }));
   const fields: Record<TabKey, FormField[]> = {
     locations: [
       { key: 'branchId', label: 'الفرع', type: 'select', required: true, options: branches.map((item) => ({ value: item.id, label: item.name })) },
@@ -134,6 +139,20 @@ export const FacilityManagementPage: React.FC = () => {
       { key: 'fixedAssetId', label: 'الأصل الثابت المرتبط', type: 'select', options: [{ value: '', label: 'غير مرتبط' }, ...fixedAssetOptions] },
       { key: 'category', label: 'الفئة', placeholder: 'تكييف، كهرباء، مولد...' }, { key: 'serialNumber', label: 'الرقم التسلسلي' },
       { key: 'responsibleUserId', label: 'المسؤول عنه (موظف)', type: 'select', options: [{ value: '', label: 'غير محدد' }, ...employeeOptions] },
+      { key: 'warrantyExpiresAt', label: 'انتهاء الضمان', type: 'date' }, { key: 'notes', label: 'ملاحظات', type: 'textarea' },
+    ],
+    machines: [
+      { key: 'locationId', label: 'الموقع / المصنع', type: 'select', required: true, options: locationOptions },
+      { key: 'productionLineId', label: 'خط الإنتاج', type: 'select', options: [{ value: '', label: 'غير مرتبط' }, ...lineOptions] },
+      { key: 'name', label: 'اسم الماكينة', required: true }, { key: 'code', label: 'كود الماكينة', required: true },
+      { key: 'manufacturer', label: 'الشركة المصنعة' }, { key: 'model', label: 'الموديل' },
+      { key: 'serialNumber', label: 'الرقم التسلسلي' },
+      { key: 'purchaseDate', label: 'تاريخ الشراء', type: 'date' }, { key: 'supplier', label: 'المورد' },
+      { key: 'purchasePrice', label: 'سعر الشراء', type: 'number' },
+      { key: 'capacityNote', label: 'الطاقة الإنتاجية (وصف)', placeholder: 'مثال: 100 قطعة/ساعة' },
+      { key: 'allowedHours', label: 'ساعات العمل المسموحة/يوم', type: 'number' },
+      { key: 'energyConsumption', label: 'استهلاك الطاقة (ك.و.س)', type: 'number' },
+      { key: 'responsibleEmployeeId', label: 'مسؤول التشغيل (موظف)', type: 'select', options: [{ value: '', label: 'غير محدد' }, ...employeeOptions] },
       { key: 'warrantyExpiresAt', label: 'انتهاء الضمان', type: 'date' }, { key: 'notes', label: 'ملاحظات', type: 'textarea' },
     ],
     maintenance: [
@@ -179,6 +198,26 @@ export const FacilityManagementPage: React.FC = () => {
     try {
       if (activeTab === 'locations') service.createLocation(form as never);
       if (activeTab === 'assets') service.createAsset(form as never);
+      if (activeTab === 'machines') service.createAsset({
+        locationId: form.locationId,
+        code: form.code,
+        name: form.name,
+        category: 'MACHINE',
+        isMachine: true,
+        productionLineId: form.productionLineId || undefined,
+        serialNumber: form.serialNumber || undefined,
+        manufacturer: form.manufacturer || undefined,
+        model: form.model || undefined,
+        capacityNote: form.capacityNote || undefined,
+        allowedHours: form.allowedHours ? Number(form.allowedHours) : undefined,
+        energyConsumption: form.energyConsumption ? Number(form.energyConsumption) : undefined,
+        purchaseDate: form.purchaseDate || undefined,
+        supplier: form.supplier || undefined,
+        purchasePrice: form.purchasePrice ? Number(form.purchasePrice) : undefined,
+        responsibleEmployeeId: form.responsibleEmployeeId || undefined,
+        warrantyExpiresAt: form.warrantyExpiresAt || undefined,
+        notes: form.notes || undefined,
+      });
       if (activeTab === 'maintenance') service.createWorkOrder(form as never);
       if (activeTab === 'contracts') service.createContract(form as never);
       if (activeTab === 'safety') service.createSafetyRecord(form as never);
@@ -220,6 +259,27 @@ export const FacilityManagementPage: React.FC = () => {
           responsibleUserId: editForm.responsibleUserId || undefined,
           warrantyExpiresAt: editForm.warrantyExpiresAt || undefined,
           notes: editForm.notes || undefined,
+        });
+      }
+      if (activeTab === 'machines') {
+        service.updateAsset({
+          id: editingId,
+          name: editForm.name || undefined,
+          code: editForm.code || undefined,
+          serialNumber: editForm.serialNumber || undefined,
+          manufacturer: editForm.manufacturer || undefined,
+          model: editForm.model || undefined,
+          productionLineId: editForm.productionLineId || null,
+          capacityNote: editForm.capacityNote || undefined,
+          allowedHours: editForm.allowedHours ? Number(editForm.allowedHours) : null,
+          energyConsumption: editForm.energyConsumption ? Number(editForm.energyConsumption) : null,
+          purchaseDate: editForm.purchaseDate || undefined,
+          supplier: editForm.supplier || undefined,
+          purchasePrice: editForm.purchasePrice ? Number(editForm.purchasePrice) : undefined,
+          responsibleEmployeeId: editForm.responsibleEmployeeId || null,
+          warrantyExpiresAt: editForm.warrantyExpiresAt || undefined,
+          notes: editForm.notes || undefined,
+          isMachine: true,
         });
       }
       if (activeTab === 'maintenance') {
@@ -302,6 +362,17 @@ export const FacilityManagementPage: React.FC = () => {
     if (tab === 'safety') {
       const item = safetyRecords.find((i) => i.id === id);
       if (item) setEditForm({ title: item.title, checklistName: item.checklistName || '', result: item.result, riskLevel: item.riskLevel || '', observations: item.observations || '', correctiveAction: item.correctiveAction || '', dueDate: item.dueDate || '' });
+    }
+    if (tab === 'machines') {
+      const item = assets.find((i) => i.id === id);
+      if (item) setEditForm({
+        locationId: item.locationId, productionLineId: item.productionLineId || '', name: item.name, code: item.code,
+        manufacturer: item.manufacturer || '', model: item.model || '', serialNumber: item.serialNumber || '',
+        purchaseDate: item.purchaseDate || '', supplier: item.supplier || '', purchasePrice: item.purchasePrice ? String(item.purchasePrice) : '',
+        capacityNote: item.capacityNote || '', allowedHours: item.allowedHours != null ? String(item.allowedHours) : '',
+        energyConsumption: item.energyConsumption != null ? String(item.energyConsumption) : '',
+        responsibleEmployeeId: item.responsibleEmployeeId || '', warrantyExpiresAt: item.warrantyExpiresAt || '', notes: item.notes || '',
+      });
     }
     if (tab === 'maintenance') {
       const item = workOrders.find((i) => i.id === id);
@@ -410,6 +481,97 @@ export const FacilityManagementPage: React.FC = () => {
     );
   };
 
+  const renderMachinesBody = () => {
+    const machines = assets.filter((item) => item.isMachine && !item.archivedAt);
+    const rows = machines.filter((item) => visible(`${item.name} ${item.code} ${item.productionLineName || ''} ${item.manufacturer || ''} ${item.model || ''} ${item.serialNumber || ''}`));
+    const breakdownsFor = (assetId: string) => workOrders.filter((wo) => wo.assetId === assetId && wo.requestType === 'CORRECTIVE');
+    const nextMaintenanceFor = (assetId: string) => maintenanceSchedules
+      .filter((ms) => ms.assetId === assetId)
+      .sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate))[0];
+    return (
+      <DataTable
+        ariaLabel="الماكينات"
+        rows={rows}
+        rowKey={(item) => item.id}
+        minWidth={980}
+        columns={[
+          {
+            key: 'machine', header: 'الماكينة',
+            render: (item) => (
+              <span>
+                <span className="font-bold text-ink block">{item.name}</span>
+                <span className="text-xs text-muted">{item.code} · {item.locationName}</span>
+              </span>
+            ),
+          },
+          { key: 'line', header: 'خط الإنتاج', render: (item) => item.productionLineName || '—' },
+          {
+            key: 'spec', header: 'الصانع / الموديل / التسلسلي',
+            render: (item) => (
+              <span className="text-xs">
+                {item.manufacturer || '—'}{item.model ? ` · ${item.model}` : ''}
+                <span className="block text-muted">{item.serialNumber || 'بدون رقم تسلسلي'}</span>
+              </span>
+            ),
+          },
+          {
+            key: 'purchase', header: 'الشراء',
+            render: (item) => (
+              <span className="text-xs">
+                {formatDate(item.purchaseDate)}
+                {item.supplier ? <span className="block text-muted">{item.supplier}</span> : null}
+                {item.purchasePrice ? <span className="block font-bold">{amountLabel(item.purchasePrice)}</span> : null}
+              </span>
+            ),
+          },
+          {
+            key: 'capacity', header: 'الطاقة / الساعات / الطاقة',
+            render: (item) => (
+              <span className="text-xs">
+                {item.capacityNote || '—'}
+                <span className="block text-muted">
+                  {[item.allowedHours != null ? `${item.allowedHours} س/يوم` : null, item.energyConsumption != null ? `${item.energyConsumption} ك.و.س` : null].filter(Boolean).join(' · ') || '—'}
+                </span>
+              </span>
+            ),
+          },
+          { key: 'operator', header: 'مسؤول التشغيل', render: (item) => item.responsibleEmployeeName || item.responsibleName || 'غير محدد' },
+          {
+            key: 'breakdowns', header: 'الأعطال / الصيانة',
+            render: (item) => {
+              const breakdowns = breakdownsFor(item.id);
+              const next = nextMaintenanceFor(item.id);
+              return (
+                <span className="text-xs">
+                  <span className={breakdowns.length ? 'font-bold text-danger' : 'text-success'}>{breakdowns.length} عطل</span>
+                  <span className="block text-muted">{next ? `الصيانة التالية: ${formatDate(next.nextDueDate)}` : 'لا خطة صيانة'}</span>
+                </span>
+              );
+            },
+          },
+          { key: 'status', header: 'الحالة', render: (item) => statusBadge(item.status) },
+          {
+            key: 'actions', header: 'إجراءات', align: 'center',
+            render: (item) => (
+              <div className="flex flex-wrap justify-center gap-1">
+                <button onClick={() => setMachineDetailId(item.id)} className="rounded border border-line px-2 py-1 text-xs text-ink-secondary hover:bg-surface-muted" title="سجل الأعطال والصيانة"><History size={14} /></button>
+                {canManage && (
+                  <>
+                    <button onClick={() => openEdit('machines', item.id)} className="rounded border border-line px-2 py-1 text-xs text-ink-secondary hover:bg-surface-muted" title="تعديل"><Edit3 size={14} /></button>
+                    <button
+                      onClick={() => { setActiveTab('maintenance'); setForm({ locationId: item.locationId, assetId: item.id, requestType: 'CORRECTIVE', title: `عطل في ${item.name}`, priority: 'NORMAL' }); setModalOpen(true); }}
+                      className="rounded border border-danger-border px-2 py-1 text-xs text-danger hover:bg-danger-soft" title="إنشاء طلب صيانة / عطل"
+                    >طلب صيانة</button>
+                  </>
+                )}
+              </div>
+            ),
+          },
+        ]}
+      />
+    );
+  };
+
   const renderMaintenanceBody = () => {
     const rows = workOrders.filter((item) => visible(`${item.workOrderNumber} ${item.title} ${item.locationName} ${item.assetName || ''} ${item.vendorName || ''}`));
     return (
@@ -515,6 +677,7 @@ export const FacilityManagementPage: React.FC = () => {
   const renderBody = () => {
     if (activeTab === 'locations') return renderLocationsBody();
     if (activeTab === 'assets') return renderAssetsBody();
+    if (activeTab === 'machines') return renderMachinesBody();
     if (activeTab === 'maintenance') return renderMaintenanceBody();
     if (activeTab === 'contracts') return renderContractsBody();
     return renderSafetyBody();
@@ -530,7 +693,7 @@ export const FacilityManagementPage: React.FC = () => {
         description="المواقع، الأصول، أوامر العمل، العقود، وسجلات السلامة مع دورة حياة كاملة وسجل تغييرات."
         actions={<>
           <button onClick={load} title="تحديث" className="inline-flex h-10 w-10 items-center justify-center rounded border border-line-strong bg-surface text-ink-secondary hover:bg-surface-muted"><RefreshCw size={17} /></button>
-          {canManage && <ActivityGate element="new-site"><button onClick={() => openForm(activeTab)} className="inline-flex h-10 items-center gap-2 rounded bg-success px-4 text-sm font-bold text-white hover:bg-success"><Plus size={17} /> إضافة {activeTab === 'locations' ? 'موقع' : activeTab === 'assets' ? 'أصل' : activeTab === 'maintenance' ? 'طلب صيانة' : activeTab === 'contracts' ? 'عقد' : 'سجل سلامة'}</button></ActivityGate>}
+          {canManage && <ActivityGate element="new-site"><button onClick={() => openForm(activeTab)} className="inline-flex h-10 items-center gap-2 rounded bg-success px-4 text-sm font-bold text-white hover:bg-success"><Plus size={17} /> إضافة {activeTab === 'locations' ? 'موقع' : activeTab === 'assets' ? 'أصل' : activeTab === 'machines' ? 'ماكينة' : activeTab === 'maintenance' ? 'طلب صيانة' : activeTab === 'contracts' ? 'عقد' : 'سجل سلامة'}</button></ActivityGate>}
         </>}
       />
 
@@ -560,7 +723,7 @@ export const FacilityManagementPage: React.FC = () => {
           <label className="mb-2 flex h-9 min-w-[220px] items-center gap-2 border border-line px-3 text-muted md:mb-0"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="بحث في السجلات" className="w-full bg-transparent text-sm text-ink outline-none placeholder:text-muted" /></label>
         </div>
         {loading ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted"><RefreshCw className="animate-spin" size={17} /> جارٍ تحميل البيانات</div>
-          : (activeTab === 'locations' && !locations.length || activeTab === 'assets' && !assets.length || activeTab === 'maintenance' && !workOrders.length || activeTab === 'contracts' && !contracts.length || activeTab === 'safety' && !safetyRecords.length)
+          : (activeTab === 'locations' && !locations.length || activeTab === 'assets' && !assets.length || activeTab === 'machines' && !assets.some((i) => i.isMachine && !i.archivedAt) || activeTab === 'maintenance' && !workOrders.length || activeTab === 'contracts' && !contracts.length || activeTab === 'safety' && !safetyRecords.length)
             ? <div className="py-16 text-center"><div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center bg-surface-sunken text-muted"><activeTabInfo.icon size={22} /></div><h2 className="font-bold text-ink">لا توجد سجلات في هذا القسم</h2><p className="mt-1 text-sm text-muted">ابدأ بإضافة أول سجل ليظهر هنا.</p>{canManage && <button onClick={() => openForm(activeTab)} className="mt-4 inline-flex items-center gap-2 border border-success px-3 py-2 text-sm font-bold text-success hover:bg-success-soft"><Plus size={16} /> إضافة سجل</button>}</div>
             : renderBody()}
       </section>
@@ -651,6 +814,98 @@ export const FacilityManagementPage: React.FC = () => {
           );
         })()}
       </div></section></div>}
+
+      {/* --- MODAL: MACHINE DETAIL (breakdowns / maintenance / spare parts) --- */}
+      {machineDetailId && (() => {
+        const machine = assets.find((i) => i.id === machineDetailId);
+        if (!machine) return null;
+        const relatedOrders = workOrders.filter((wo) => wo.assetId === machine.id);
+        const breakdowns = relatedOrders.filter((wo) => wo.requestType === 'CORRECTIVE');
+        const schedules = maintenanceSchedules.filter((ms) => ms.assetId === machine.id);
+        const sparePartOrders = relatedOrders.filter((wo) => wo.partsCost > 0 || wo.inventoryTransactionId);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-primary/45 p-3" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setMachineDetailId(null); }}>
+            <section role="dialog" aria-modal="true" aria-labelledby="machine-detail-title" className="max-h-[92vh] w-full max-w-4xl overflow-y-auto border border-line bg-surface shadow-2xl">
+              <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-surface px-5 py-4">
+                <div>
+                  <p className="text-xs font-bold text-success">بطاقة ماكينة</p>
+                  <h2 id="machine-detail-title" className="mt-1 text-lg font-black text-ink">{machine.name} <span className="text-sm font-normal text-muted">({machine.code})</span></h2>
+                </div>
+                <button onClick={() => setMachineDetailId(null)} aria-label="إغلاق" className="flex h-9 w-9 items-center justify-center border border-line text-muted hover:bg-surface-muted"><X size={18} /></button>
+              </div>
+              <div className="space-y-5 p-5">
+                <div className="grid gap-3 sm:grid-cols-4">
+                  <div className="border border-line p-3"><div className="text-xs text-muted">خط الإنتاج</div><div className="font-bold text-ink">{machine.productionLineName || '—'}</div></div>
+                  <div className="border border-line p-3"><div className="text-xs text-muted">الصانع / الموديل</div><div className="font-bold text-ink">{machine.manufacturer || '—'}{machine.model ? ` · ${machine.model}` : ''}</div></div>
+                  <div className="border border-line p-3"><div className="text-xs text-muted">الرقم التسلسلي</div><div className="font-bold text-ink">{machine.serialNumber || '—'}</div></div>
+                  <div className="border border-line p-3"><div className="text-xs text-muted">الحالة</div><div>{statusBadge(machine.status)}</div></div>
+                  <div className="border border-line p-3"><div className="text-xs text-muted">الطاقة الإنتاجية</div><div className="font-bold text-ink">{machine.capacityNote || '—'}</div></div>
+                  <div className="border border-line p-3"><div className="text-xs text-muted">الساعات المسموحة</div><div className="font-bold text-ink">{machine.allowedHours != null ? `${machine.allowedHours} ساعة/يوم` : '—'}</div></div>
+                  <div className="border border-line p-3"><div className="text-xs text-muted">استهلاك الطاقة</div><div className="font-bold text-ink">{machine.energyConsumption != null ? `${machine.energyConsumption} ك.و.س` : '—'}</div></div>
+                  <div className="border border-line p-3"><div className="text-xs text-muted">مسؤول التشغيل</div><div className="font-bold text-ink">{machine.responsibleEmployeeName || machine.responsibleName || '—'}</div></div>
+                </div>
+
+                <div>
+                  <h3 className="mb-2 text-sm font-bold text-ink">سجل الأعطال <span className="text-xs font-normal text-muted">({breakdowns.length})</span></h3>
+                  {breakdowns.length === 0 ? <p className="text-xs text-muted">لا توجد أعطال مسجلة.</p> : (
+                    <div className="divide-y divide-line border border-line">
+                      {breakdowns.map((wo) => (
+                        <div key={wo.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                          <span className="font-mono text-muted">{wo.workOrderNumber}</span>
+                          <span className="flex-1 font-bold text-ink">{wo.title}</span>
+                          {statusBadge(wo.status)}
+                          <span className="text-muted">{formatDate(wo.completedDate || wo.scheduledDate)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <h3 className="mb-2 text-sm font-bold text-ink">خطة الصيانة <span className="text-xs font-normal text-muted">({schedules.length})</span></h3>
+                  {schedules.length === 0 ? <p className="text-xs text-muted">لا توجد جداول صيانة مرتبطة.</p> : (
+                    <div className="divide-y divide-line border border-line">
+                      {schedules.map((ms) => (
+                        <div key={ms.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                          <span className="font-bold text-ink">{ms.title}</span>
+                          <span className="text-muted">كل {formatNumber(ms.intervalDays)} يوم</span>
+                          <span className={ms.nextDueDate <= new Date().toISOString().slice(0, 10) ? 'font-bold text-danger' : 'text-muted'}>التالي: {formatDate(ms.nextDueDate)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <h3 className="mb-2 text-sm font-bold text-ink">قطع الغيار المصروفة <span className="text-xs font-normal text-muted">({sparePartOrders.length})</span></h3>
+                  {sparePartOrders.length === 0 ? <p className="text-xs text-muted">لا توجد حركات قطع غيار مرتبطة.</p> : (
+                    <div className="divide-y divide-line border border-line">
+                      {sparePartOrders.map((wo) => (
+                        <div key={wo.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                          <span className="font-mono text-muted">{wo.workOrderNumber}</span>
+                          <span className="flex-1 text-ink-secondary">{wo.title}</span>
+                          {wo.stockTransactionNumber && <span className="text-muted">حركة: {wo.stockTransactionNumber}</span>}
+                          {wo.partsCost > 0 && <span className="font-bold text-ink">{amountLabel(wo.partsCost)}</span>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  {canManage && (
+                    <button
+                      onClick={() => { setMachineDetailId(null); setActiveTab('maintenance'); setForm({ locationId: machine.locationId, assetId: machine.id, requestType: 'CORRECTIVE', title: `عطل في ${machine.name}`, priority: 'NORMAL' }); setModalOpen(true); }}
+                      className="rounded bg-success px-4 py-2 text-sm font-bold text-white hover:bg-success"
+                    >إنشاء طلب صيانة</button>
+                  )}
+                  <button onClick={() => setMachineDetailId(null)} className="rounded border border-line px-4 py-2 text-sm text-ink-secondary hover:bg-surface-muted">إغلاق</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        );
+      })()}
     </main>
   );
 };

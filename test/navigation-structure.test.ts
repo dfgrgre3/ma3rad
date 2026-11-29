@@ -26,28 +26,37 @@ const expectedSections = [
 
 
 const expectedHrPermissions: Record<string, string> = {
-  '/hr/dashboard': 'employees.view',
+  '/hr/dashboard': 'employees.view|hr.dashboard.view',
   '/employees': 'employees.view',
   '/employees/attendance': 'employees.view',
   '/employees/payroll': 'employees.payroll.view',
   '/employees/commissions': 'employees.payroll.view',
   '/employees/leave': 'hr.leave.view',
   '/hr/organization': 'employees.view',
+  '/hr/attendance-devices': 'employees.attendance.manage',
+  '/hr/permissions-missions': 'hr.leave.view',
+  '/hr/overtime': 'employees.attendance.manage',
+  '/hr/shifts': 'employees.attendance.manage',
+  '/hr/incentives': 'employees.payroll.view',
+  '/hr/advances-loans': 'employees.payroll.view',
+  '/hr/social-insurance': 'employees.payroll.view',
   '/hr/performance': 'employees.payroll.view',
   '/hr/training': 'employees.payroll.view',
-  '/hr/discipline': 'employees.payroll.view',
   '/hr/benefits': 'employees.payroll.view',
-  '/hr/workforce-planning': 'employees.payroll.view',
-  '/hr/clearance': 'employees.payroll.view',
-  '/hr/social-insurance': 'employees.payroll.view',
-  '/hr/attendance-devices': 'employees.payroll.view',
-  '/hr/alerts': 'employees.view',
+  '/hr/discipline': 'employees.payroll.view',
+  '/hr/complaints': 'employees.view',
+  '/hr/hse': 'employees.view',
+  '/hr/movements': 'employees.view',
+  '/hr/reports': 'employees.payroll.view',
+  '/hr/notifications': 'notifications.view',
   '/employees/payroll/payslips': 'employees.payroll.view',
   '/employees/payroll/calendar': 'employees.payroll.view',
-  '/employees/payroll/notification-settings': 'employees.payroll.manage',
   '/employees/contracts': 'hr.contracts.view',
   '/employees/documents': 'hr.documents.view',
   '/employees/recruitment': 'hr.recruitment.view',
+  '/hr/workforce-planning': 'employees.payroll.view',
+  '/hr/clearance': 'employees.payroll.view',
+  '/hr/onboarding': 'employees.payroll.view',
   '/hr/self-service': 'hr.selfservice.view',
 };
 
@@ -56,9 +65,12 @@ const expectedHrPaths = Object.keys(expectedHrPermissions);
 const expectedOperationsPaths = [
   '/fleet/dashboard',
   '/branches',
+  '/factories',
   '/facility-management',
   '/warehouses',
   '/operations/shifts',
+  '/operations/maintenance',
+  '/operations/quality',
   '/deliveries',
   '/drivers',
   '/vehicles',
@@ -82,7 +94,9 @@ test('HR routes have a dedicated group without reducing operations route coverag
   assert.ok(hr);
   assert.deepEqual(hr.items.map((item) => item.to).sort(), [...expectedHrPaths].sort());
   assert.deepEqual(
-    Object.fromEntries(hr.items.map(({ to, perm }) => [to, perm])),
+    Object.fromEntries(
+      hr.items.map(({ to, perm, anyPerms }) => [to, perm ?? anyPerms?.join('|')])
+    ),
     expectedHrPermissions,
   );
   assert.ok(operations);
@@ -140,7 +154,7 @@ test('every static non-alias page route has one primary navigation destination',
   // Hub tabs and standalone flows reached from another page, not primary nav.
   const nonPrimaryRoutes = new Set(['/sales/e-invoicing', '/settings/approvals', '/central-activation']);
   const missing = appRoutes
-    .filter((route) => !route.path.includes(':') && route.path !== '*')
+    .filter((route) => !route.path.includes(':') && !route.path.includes('*'))
     .filter((route) => !(React.isValidElement(route.element) && route.element.type === Navigate))
     .filter((route) => !samePageAliases.has(`/${route.path}`))
     .filter((route) => !nonPrimaryRoutes.has(`/${route.path}`))

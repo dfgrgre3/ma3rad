@@ -2,6 +2,7 @@ import { SettingsService } from '../config/SettingsService';
 import { CentralLicenseService } from './CentralLicenseService';
 import { withModuleDependencies } from '../../../config/moduleRegistry';
 import { BUSINESS_TYPES } from '../../../config/businessProfiles';
+import { CustomizationService } from '../config/CustomizationService';
 
 const KNOWN_BUSINESS_TYPE_IDS = new Set(BUSINESS_TYPES.map((type) => type.id));
 
@@ -69,6 +70,20 @@ export class CentralConfigApplier {
         if (branding.invoice_template) patch.defaultInvoiceTemplate = String(branding.invoice_template);
         if (branding.login_welcome_title) patch.loginWelcomeTitle = String(branding.login_welcome_title);
         if (branding.login_welcome_subtitle) patch.loginWelcomeSubtitle = String(branding.login_welcome_subtitle);
+      }
+
+      // Signed, platform-distributed customization bundle (ready-made pages,
+      // terminology and text overrides). Applied under the read-only platform
+      // scope so local admin edits remain distinct and keep working.
+      const customization = cfg.config?.customization;
+      if (customization && typeof customization === 'object') {
+        try {
+          CustomizationService.applyPlatformBundle(customization);
+          const versions = cfg.config?.customizationVersions;
+          if (Array.isArray(versions)) CustomizationService.setPlatformVersions(versions);
+        } catch (customizationError) {
+          console.warn('CentralConfigApplier: customization bundle failed:', customizationError);
+        }
       }
 
       if (Object.keys(patch).length === 0) return;

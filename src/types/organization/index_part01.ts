@@ -9,6 +9,10 @@ export interface Branch {
   city?: string | null;
   managerId?: string | null;
   managerName?: string | null;
+  managerEmployeeId?: string | null;
+  managerEmployeeName?: string | null;
+  workSchedule?: string | null;
+  timeZone?: string | null;
   deviceType?: string | null;
   activationCode?: string | null;
   notes?: string | null;
@@ -82,4 +86,55 @@ export interface BranchWarehouse {
   warehouseId: string;
   isPrimary: boolean;
   warehouseName?: string | null;
+}
+
+export type SiteType =
+  | 'SITE'
+  | 'HEADQUARTERS'
+  | 'BRANCH'
+  | 'PLANT'
+  | 'WAREHOUSE'
+  | 'PROJECT_SITE'
+  | 'OFFICE'
+  | 'OTHER';
+
+/**
+ * موقع/مصنع داخل الشركة — المستوى التنظيمي بين الفرع والمخازن/المشاريع/
+ * أوامر الإنتاج ومراكز التكلفة. `branchId` قد يكون null لمواقع على مستوى
+ * الشركة (مثل المقر الرئيسي أو موقع مشروع خارجي).
+ */
+export interface OrgSite {
+  id: string;
+  companyId: string;
+  branchId: string | null;
+  parentSiteId: string | null;
+  code: string | null;
+  name: string;
+  siteType: SiteType;
+  address: string | null;
+  city: string | null;
+  phone: string | null;
+  managerEmployeeId: string | null;
+  isActive: boolean;
+  notes: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  branchName?: string | null;
+  companyName?: string | null;
+  parentSiteName?: string | null;
+}
+
+export interface OrgSiteInput {
+  companyId?: string;
+  branchId?: string | null;
+  parentSiteId?: string | null;
+  code?: string;
+  name: string;
+  siteType?: SiteType;
+  address?: string;
+  city?: string;
+  phone?: string;
+  managerEmployeeId?: string | null;
+  notes?: string;
 }

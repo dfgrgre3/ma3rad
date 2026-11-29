@@ -3,7 +3,7 @@
  * Source: central-server/routeManifest.js
  * Regenerate with: node central-server/scripts/generate-routes.mjs
  *
- * 234 allowlisted endpoint pattern(s).
+ * 256 allowlisted endpoint pattern(s).
  */
 
 const ROUTE_DEFINITIONS = [
@@ -595,6 +595,24 @@ const ROUTE_DEFINITIONS = [
     ]
   },
   {
+    "pattern": "/api/v1/admin/integrations/adapters",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/integrations/adapters/:type/test",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/integrations/adapters/:type/ingest",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
     "pattern": "/api/v1/admin/notifications/templates",
     "methods": [
       "GET"
@@ -1074,6 +1092,25 @@ const ROUTE_DEFINITIONS = [
     ]
   },
   {
+    "pattern": "/api/v1/admin/customization/rollouts",
+    "methods": [
+      "GET",
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/customization/rollouts/:id/activate",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/customization/effective",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
     "pattern": "/api/v1/admin/app-config",
     "methods": [
       "GET",
@@ -1383,6 +1420,36 @@ const ROUTE_DEFINITIONS = [
     ]
   },
   {
+    "pattern": "/api/v1/tenant/v1/sync/push",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/sync/pull",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/sync/events",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/sync/records",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/sync/summary",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
     "pattern": "/api/v1/licensing/activate",
     "methods": [
       "POST"
@@ -1470,6 +1537,76 @@ const ROUTE_DEFINITIONS = [
     "pattern": "/api/v1/device/backups/:id/restore-result",
     "methods": [
       "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/full-control/pages",
+    "methods": [
+      "GET",
+      "PUT"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/full-control/pages/:tenantId",
+    "methods": [
+      "DELETE"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/full-control/update-policies",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/full-control/update-policies/:tenantId",
+    "methods": [
+      "PUT"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/full-control/discovered-catalog",
+    "methods": [
+      "GET",
+      "PUT"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/full-control/commands",
+    "methods": [
+      "GET",
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/full-control/live-devices",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/full-control/changelog",
+    "methods": [
+      "GET",
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/client/live-controls",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/client/live-controls/commands/:commandId/result",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/live",
+    "methods": [
+      "UPGRADE"
     ]
   }
 ];

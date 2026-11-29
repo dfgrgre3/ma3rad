@@ -11,6 +11,7 @@ export interface RouteDef {
 export const appRoutes: RouteDef[] = [
   // Dashboard & Tools
   { path: 'dashboard', element: <P.DashboardView /> },
+  { path: 'dashboard/group-holding', element: <P.GroupHoldingDashboardPage /> },
   { path: 'dashboard/executive', element: <Navigate to="/dashboard?sec=executive" replace /> },
   { path: 'tools', element: <Navigate to="/dashboard" replace /> },
 
@@ -39,6 +40,7 @@ export const appRoutes: RouteDef[] = [
   { path: 'products', element: <P.ProductCatalogHubPage /> },
   { path: 'products/attributes', element: <P.ProductAttributesPage /> },
   { path: 'products/barcodes', element: <P.BarcodesPrintPage /> },
+  { path: 'products/units', element: <P.UnitsPage /> },
   { path: 'products/:id', element: <P.ProductDetailPage /> },
   { path: 'categories', element: <P.CategoriesView /> },
   { path: 'brands', element: <P.BrandsView /> },
@@ -48,10 +50,7 @@ export const appRoutes: RouteDef[] = [
   // Inventory
   { path: 'inventory/hub', element: <P.InventoryHubPage /> },
   { path: 'inventory', element: <P.InventoryHubPage /> },
-  { path: 'inventory/warehouse-stock', element: <P.LocationStockPage mode="warehouse" /> },
-  { path: 'inventory/showroom-stock', element: <P.LocationStockPage mode="showroom" /> },
   { path: 'inventory/ledger', element: <P.StockLedgerPage /> },
-  { path: 'inventory/transfers', element: <P.StockTransfersView /> },
   { path: 'inventory/counts', element: <P.InventoryCountPage /> },
   { path: 'inventory/valuation', element: <P.InventoryValuationPage /> },
   { path: 'inventory/adjustments', element: <P.InventoryAdjustmentsPage /> },
@@ -61,12 +60,14 @@ export const appRoutes: RouteDef[] = [
   { path: 'inventory/locations', element: <P.WarehouseLocationsPage /> },
   { path: 'inventory/damage-quarantine', element: <P.DamageQuarantinePage /> },
   { path: 'inventory/reconciliation', element: <P.InventoryReconciliationPage /> },
-  { path: 'inventory/alerts', element: <P.InventoryAlertsPage /> },
+  { path: 'inventory/alerts', element: <Navigate to="/notifications" replace /> },
   { path: 'inventory/expiry', element: <P.ExpiryPage /> },
   { path: 'inventory/serials', element: <P.ProductSerialsPage /> },
+  { path: 'inventory/intercompany', element: <P.InventoryIntercompanyPage /> },
 
   // Branches & Warehouses
   { path: 'branches', element: <P.BranchesPage /> },
+  { path: 'factories', element: <P.FactoriesPage /> },
   { path: 'warehouses', element: <P.WarehousesPage /> },
 
   // CRM
@@ -115,6 +116,8 @@ export const appRoutes: RouteDef[] = [
   { path: 'finance/cash-forecast', element: <P.CashFlowForecastPage /> },
   { path: 'finance/epayment-settlements', element: <P.EPaymentSettlementPage /> },
   { path: 'finance/assets', element: <P.FixedAssetsPage /> },
+  { path: 'finance/intercompany', element: <P.IntercompanyPage /> },
+  { path: 'finance/consolidation', element: <P.FinancialConsolidationPage /> },
 
   // Projects & Operations
   { path: 'projects', element: <P.ProjectsPage /> },
@@ -129,26 +132,38 @@ export const appRoutes: RouteDef[] = [
   { path: 'employees/payroll', element: <P.PayrollPage /> },
   { path: 'employees/payroll/payslips', element: <P.PayslipsPage /> },
   { path: 'employees/payroll/calendar', element: <P.PayrollCalendarPage /> },
-  { path: 'employees/payroll/notification-settings', element: <P.PayrollNotificationSettingsPage /> },
   { path: 'employees/commissions', element: <P.CommissionsPage /> },
   { path: 'employees/leave', element: <P.LeavePage /> },
+  { path: 'hr/permissions-missions', element: <P.PermissionsMissionsPage /> },
+  { path: 'hr/overtime', element: <P.OvertimePage /> },
   { path: 'employees/contracts', element: <P.EmployeeContractsPage /> },
   { path: 'employees/documents', element: <P.EmployeeDocumentsPage /> },
   { path: 'employees/recruitment', element: <P.RecruitmentPage /> },
   { path: 'manufacturing', element: <P.ManufacturingPage /> },
+  { path: 'manufacturing/routing', element: <P.RoutingPage /> },
+  { path: 'operations/maintenance', element: <P.MaintenanceHubPage /> },
+  { path: 'operations/quality', element: <P.QualityHubPage /> },
   { path: 'operations/shifts', element: <P.OperationsShiftsPage /> },
   { path: 'hr/dashboard', element: <P.HrDashboardPage /> },
   { path: 'hr/organization', element: <P.HrOrganizationPage /> },
   { path: 'hr/performance', element: <P.PerformancePage /> },
   { path: 'hr/training', element: <P.TrainingPage /> },
   { path: 'hr/discipline', element: <P.HrDisciplinePage /> },
+  { path: 'hr/incentives', element: <P.HrIncentivesPage /> },
+  { path: 'hr/hse', element: <P.HrHsePage /> },
+  { path: 'hr/complaints', element: <P.HrComplaintsPage /> },
+  { path: 'hr/movements', element: <P.HrMovementsPage /> },
+  { path: 'hr/reports', element: <P.HrReportsPage /> },
   { path: 'hr/benefits', element: <P.HrBenefitsPage /> },
+  { path: 'hr/advances-loans', element: <P.AdvancesLoansPage /> },
   { path: 'hr/self-service', element: <P.HrSelfServicePage /> },
   { path: 'hr/workforce-planning', element: <P.WorkforcePlanningPage /> },
+  { path: 'hr/shifts', element: <P.ShiftManagementPage /> },
   { path: 'hr/clearance', element: <P.EmployeeClearancePage /> },
+  { path: 'hr/onboarding', element: <P.EmployeeOnboardingPage /> },
   { path: 'hr/social-insurance', element: <P.PayrollSocialInsurancePage /> },
   { path: 'hr/attendance-devices', element: <P.AttendanceDevicesPage /> },
-  { path: 'hr/alerts', element: <P.HrAlertsPage /> },
+  { path: 'hr/notifications', element: <P.HrNotificationsPage /> },
 
   // Reports
   { path: 'reports', element: <P.ReportsHubPage /> },
@@ -163,8 +178,10 @@ export const appRoutes: RouteDef[] = [
 
   // Approvals, Documents & Security
   { path: 'approvals', element: <P.ApprovalsPage /> },
+  { path: 'approvals/workflows', element: <P.ApprovalWorkflowsPage /> },
   { path: 'documents', element: <P.DocumentsPage mode="documents" /> },
   { path: 'contracts', element: <P.DocumentsPage mode="contracts" /> },
+  { path: 'contracts/commercial', element: <P.CommercialContractsPage /> },
   { path: 'notifications', element: <P.NotificationsView /> },
   { path: 'audit', element: <P.AuditLogView /> },
   { path: 'security', element: <P.SecurityCenterPage /> },
@@ -183,9 +200,11 @@ export const appRoutes: RouteDef[] = [
   { path: 'central-activation', element: <P.CentralActivationView /> },
   { path: 'settings/app-configuration', element: <Navigate to="/settings?tab=appConfig" replace /> },
   { path: 'settings/configuration-studio', element: <Navigate to="/settings?tab=configStudio" replace /> },
+  { path: 'settings/customization', element: <Navigate to="/settings?tab=customization" replace /> },
   { path: 'users', element: <P.AdminPage initialTab="users" /> },
   { path: 'backup', element: <P.BackupPage /> },
   { path: 'system-health', element: <P.SystemHealthPage /> },
+  { path: 'custom/*', element: <P.DynamicPage /> },
   { path: '*', element: <P.NotFoundPage /> },
 ];
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowRight, Building2, Download, Pencil, Send } from 'lucide-react';
+import { ArrowRight, Building2, Download, Pencil, Send, LogIn } from 'lucide-react';
 import { platformAdminService, PLATFORM_TENANT_STATUS_LABELS } from '../../services/domains/platform/PlatformAdminService';
 import { centralPlatformClient } from '../../services/domains/platform/CentralPlatformClient';
 import { getCentralDataSourceState } from '../../hooks/platform/useCentralDataSource';
@@ -222,6 +222,23 @@ export const PlatformTenantDetailPage: React.FC = () => {
               <>
                 <Button variant="ghost" size="sm" leadingIcon={<Download className="h-3.5 w-3.5" />} onClick={() => exportTenant(tenant)}>
                   تصدير CSV
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leadingIcon={<LogIn className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    sessionStorage.setItem('platform_impersonated_tenant', JSON.stringify({
+                      id: tenant.id,
+                      code: tenant.code,
+                      name: tenant.name,
+                      startedAt: new Date().toISOString(),
+                    }));
+                    toast.success(`تم تفعيل وضع المعاينة لحساب: ${tenant.name}`);
+                    navigate('/dashboard');
+                  }}
+                >
+                  الدخول لحساب المشترك
                 </Button>
                 <Button variant="secondary" size="sm" leadingIcon={<Pencil className="h-3.5 w-3.5" />} onClick={() => openEdit(tenant)}>
                   تعديل البيانات

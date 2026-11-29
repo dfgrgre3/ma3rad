@@ -28,6 +28,7 @@ import {
 import type { PlatformPayment } from '../../services/domains/platform/platformTypes';
 import { usePlatformDashboardData } from './dashboard/usePlatformDashboardData';
 import { PeriodSelector } from './components/Charts';
+import { PlatformQuickCommandBar } from './components/PlatformQuickCommandBar';
 import {
   CHANNEL_LABELS,
   ENTITY_LABELS,
@@ -176,6 +177,9 @@ export const PlatformDashboardPage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Quick Command Bar */}
+      <PlatformQuickCommandBar />
 
       {/* Period + refresh controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">

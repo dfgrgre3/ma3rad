@@ -29,6 +29,7 @@ const provisioningRoutes = require('./provisioning');
 const tenantUserSyncRoutes = require('./tenantUserSync');
 const tenantApiRoutes = require('./tenantApi');
 const deviceNotificationsRoutes = require('./deviceNotifications');
+const { router: fullControlRoutes } = require('./fullControl');
 
 /**
  * Mounts every central API router under /api/v1.
@@ -68,6 +69,7 @@ function createApiRouter() {
   router.use('/tenant/v1', tenantApiRoutes);
   router.use('/', systemRoutes);
   router.use('/', configRoutes);
+  router.use('/', fullControlRoutes);
 
   return router;
 }

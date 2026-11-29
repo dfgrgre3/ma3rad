@@ -17,6 +17,8 @@ export const InventoryReconciliationPage = moduleLazy('inventory', () => import(
 // Operations, Branches & Warehouses
 export const BranchesPage = moduleLazy('operations', () => import('../pages/operations/branches/BranchesPage').then(m => ({ default: m.BranchesPage })));
 
+export const FactoriesPage = moduleLazy('operations', () => import('../pages/operations/factories/FactoriesPage').then(m => ({ default: m.FactoriesPage })));
+
 export const WarehousesPage = moduleLazy('operations', () => import('../pages/operations/warehouses/WarehousesPage').then(m => ({ default: m.WarehousesPage })));
 
 export const FleetDashboardPage = moduleLazy('operations', () => import('../pages/operations/fleet-dashboard/FleetDashboardPage').then(m => ({ default: m.FleetDashboardPage })));
@@ -39,6 +41,10 @@ export const CommissionsPage = moduleLazy('hr', () => import('../pages/hr/commis
 
 export const LeavePage = moduleLazy('hr', () => import('../pages/hr/leave/LeavePage').then(m => ({ default: m.LeavePage })));
 
+export const PermissionsMissionsPage = moduleLazy('hr', () => import('../pages/hr/permissions-missions/PermissionsMissionsPage').then(m => ({ default: m.PermissionsMissionsPage })));
+
+export const OvertimePage = moduleLazy('hr', () => import('../pages/hr/overtime/OvertimePage').then(m => ({ default: m.OvertimePage })));
+
 export const EmployeeContractsPage = moduleLazy('hr', () => import('../pages/hr/employee-contracts/EmployeeContractsPage').then(m => ({ default: m.EmployeeContractsPage })));
 
 export const EmployeeDocumentsPage = moduleLazy('hr', () => import('../pages/hr/employee-documents/EmployeeDocumentsPage').then(m => ({ default: m.EmployeeDocumentsPage })));
@@ -46,6 +52,7 @@ export const EmployeeDocumentsPage = moduleLazy('hr', () => import('../pages/hr/
 export const RecruitmentPage = moduleLazy('hr', () => import('../pages/hr/recruitment/RecruitmentPage').then(m => ({ default: m.RecruitmentPage })));
 
 export const ManufacturingPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/ManufacturingPage').then(m => ({ default: m.ManufacturingPage })));
+export const RoutingPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/routing/RoutingPage').then(m => ({ default: m.RoutingPage })));
 
 export const HrDashboardPage = moduleLazy('hr', () => import('../pages/hr/hr-dashboard/HrDashboardPage').then(m => ({ default: m.HrDashboardPage })));
 
@@ -56,17 +63,23 @@ export const PerformancePage = moduleLazy('hr', () => import('../pages/hr/perfor
 export const TrainingPage = moduleLazy('hr', () => import('../pages/hr/training/TrainingPage').then(m => ({ default: m.TrainingPage })));
 
 export const HrDisciplinePage = moduleLazy('hr', () => import('../pages/hr/discipline/HrDisciplinePage').then(m => ({ default: m.HrDisciplinePage })));
+export const HrIncentivesPage = moduleLazy('hr', () => import('../pages/hr/incentives/HrIncentivesPage').then(m => ({ default: m.HrIncentivesPage })));
+export const HrHsePage = moduleLazy('hr', () => import('../pages/hr/hse/HrHsePage').then(m => ({ default: m.HrHsePage })));
+export const HrComplaintsPage = moduleLazy('hr', () => import('../pages/hr/complaints/HrComplaintsPage').then(m => ({ default: m.HrComplaintsPage })));
+export const HrMovementsPage = moduleLazy('hr', () => import('../pages/hr/movements/HrMovementsPage').then(m => ({ default: m.HrMovementsPage })));
+export const HrReportsPage = moduleLazy('hr', () => import('../pages/hr/reports/HrReportsPage').then(m => ({ default: m.HrReportsPage })));
 
 export const HrBenefitsPage = moduleLazy('hr', () => import('../pages/hr/benefits/HrBenefitsPage').then(m => ({ default: m.HrBenefitsPage })));
+export const AdvancesLoansPage = moduleLazy('hr', () => import('../pages/hr/advances-loans/AdvancesLoansPage').then(m => ({ default: m.AdvancesLoansPage })));
 export const HrSelfServicePage = moduleLazy('hr', () => import('../pages/hr/self-service/HrSelfServicePage').then(m => ({ default: m.HrSelfServicePage })));
 export const WorkforcePlanningPage = moduleLazy('hr', () => import('../pages/hr/workforce-planning/WorkforcePlanningPage').then(m => ({ default: m.WorkforcePlanningPage })));
+export const ShiftManagementPage = moduleLazy('hr', () => import('../pages/hr/shifts/ShiftManagementPage').then(m => ({ default: m.ShiftManagementPage })));
 export const EmployeeClearancePage = moduleLazy('hr', () => import('../pages/hr/clearance/EmployeeClearancePage').then(m => ({ default: m.EmployeeClearancePage })));
+export const EmployeeOnboardingPage = moduleLazy('hr', () => import('../pages/hr/onboarding/EmployeeOnboardingPage').then(m => ({ default: m.EmployeeOnboardingPage })));
 export const PayrollSocialInsurancePage = moduleLazy('hr', () => import('../pages/hr/social-insurance/PayrollSocialInsurancePage').then(m => ({ default: m.PayrollSocialInsurancePage })));
 export const AttendanceDevicesPage = moduleLazy('hr', () => import('../pages/hr/attendance-devices/AttendanceDevicesPage').then(m => ({ default: m.AttendanceDevicesPage })));
-export const HrAlertsPage = moduleLazy('hr', () => import('../pages/hr/alerts/HrAlertsPage').then(m => ({ default: m.HrAlertsPage })));
 export const PayslipsPage = moduleLazy('hr', () => import('../pages/hr/payslips/PayslipsPage').then(m => ({ default: m.PayslipsPage })));
 export const PayrollCalendarPage = moduleLazy('hr', () => import('../pages/hr/payroll-calendar/PayrollCalendarPage').then(m => ({ default: m.PayrollCalendarPage })));
-export const PayrollNotificationSettingsPage = moduleLazy('hr', () => import('../pages/hr/payroll-notification-settings/PayrollNotificationSettingsPage').then(m => ({ default: m.PayrollNotificationSettingsPage })));
 
 // CRM & Customers
 export const CustomersView = moduleLazy('customers', () => import('../components/customers/CustomersView').then(m => ({ default: m.CustomersView })));

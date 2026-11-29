@@ -17,6 +17,7 @@ import { PermissionService } from '../auth/PermissionService';
 import { getProductUnitLabel } from '../../../utils/products/productUnits';
 import { CeramicMath } from '../../../utils/products/ceramicMath';
 import { localDateString } from '../../../utils/shared/date';
+import { buildManufacturingKpiGroups } from './manufacturingKpiGroups';
 
 export interface ActivityTile {
   id: string;
@@ -49,11 +50,35 @@ export interface ActivityHourlyPoint {
   revenue: number;
 }
 
+export type ActivityKpiTone = 'default' | 'positive' | 'negative' | 'warning';
+
+/**
+ * A single KPI card inside an activity dashboard group. `to` is an optional
+ * react-router path the card navigates to (drill-down).
+ */
+export interface ActivityKpiCard {
+  id: string;
+  label: string;
+  value: string;
+  hint?: string;
+  tone?: ActivityKpiTone;
+  to?: string;
+}
+
+/** A titled, collapsible group of KPI cards (e.g. production, inventory). */
+export interface ActivityKpiGroup {
+  id: string;
+  title: string;
+  cards: ActivityKpiCard[];
+}
+
 export interface ActivityDashboardData {
   kind: ActivityDashboardKind;
   tiles: ActivityTile[];
   progress: ActivityProgress[];
   sections: ActivityListSection[];
+  /** Grouped KPI cards; when present the panel renders them instead of `tiles`. */
+  kpiGroups?: ActivityKpiGroup[];
   /** Optional intraday revenue chart. */
   hourly?: ActivityHourlyPoint[];
   /** Optional per-day revenue and profit chart. */
@@ -515,10 +540,11 @@ function buildWorkshop(m: Metrics | null, ctx: BuildContext): ActivityDashboardD
     RECEIVED: 'مستلمة', INSPECTION: 'فحص', WAITING_APPROVAL: 'بانتظار موافقة',
     APPROVED: 'معتمدة', IN_PROGRESS: 'قيد التنفيذ', READY: 'جاهزة', DELIVERED: 'مسلمة', CANCELLED: 'ملغاة',
   };
-  const vehicleLabel = (o: (typeof orders)[number]) =>
-    [o.vehicleMake, o.vehicleModel].filter(Boolean).join(' ') || 'مركبة'
-      ? `${o.vehiclePlate} · ${[o.vehicleMake, o.vehicleModel].filter(Boolean).join(' ') || 'مركبة'}`
-      : o.vehiclePlate || 'مركبة';
+  const vehicleLabel = (o: (typeof orders)[number]) => {
+    const model = [o.vehicleMake, o.vehicleModel].filter(Boolean).join(' ');
+    if (model) return `${o.vehiclePlate} · ${model}`;
+    return o.vehiclePlate || 'مركبة';
+  };
 
   const today = localDateString();
   const openOrdersList = orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status));
@@ -608,7 +634,7 @@ const PO_STATUS_LABEL: Record<string, string> = {
   PLANNED: 'مخطط', RELEASED: 'محرر', IN_PROGRESS: 'قيد التنفيذ', COMPLETED: 'مكتمل', CANCELLED: 'ملغى',
 };
 
-function buildManufacturing(m: Metrics | null, ctx: BuildContext): ActivityDashboardData {
+async function buildManufacturing(m: Metrics | null, ctx: BuildContext): Promise<ActivityDashboardData> {
   const svc = new ManufacturingService();
   const orders = ctxSafe(ctx, 'أوامر الإنتاج', () => svc.getProductionOrders(), [] as Awaited<ReturnType<ManufacturingService['getProductionOrders']>>);
   const wip = ctxSafe(ctx, 'تقييم المخزون تحت التصنيع', () => svc.getWipValuation(), null);
@@ -616,6 +642,9 @@ function buildManufacturing(m: Metrics | null, ctx: BuildContext): ActivityDashb
   const purchaseSuggestions = ctxSafe(ctx, 'اقتراحات شراء الخامات', () => svc.getPurchaseSuggestions(), [] as Awaited<ReturnType<ManufacturingService['getPurchaseSuggestions']>>);
   const analytics = ctxSafe(ctx, 'تحليلات التصنيع', () => svc.getManufacturingAnalytics(), null);
   const floor = ctxSafe(ctx, 'أوامر أرضية الإنتاج', () => svc.getProductionFloor(), [] as Awaited<ReturnType<ManufacturingService['getProductionFloor']>>);
+  const qualityChecks = ctxSafe(ctx, 'فحوصات الجودة', () => svc.getQualityChecks(), [] as Awaited<ReturnType<ManufacturingService['getQualityChecks']>>);
+  const maintenance = ctxSafe(ctx, 'سجلات الصيانة', () => svc.getMaintenanceRecords(), [] as Awaited<ReturnType<ManufacturingService['getMaintenanceRecords']>>);
+  const workCenters = ctxSafe(ctx, 'مراكز العمل', () => svc.getWorkCenters(), [] as Awaited<ReturnType<ManufacturingService['getWorkCenters']>>);
 
   const month = localDateString().slice(0, 7);
   const countBy = (s: string) => orders.filter((o) => o.status === s).length;
@@ -672,10 +701,18 @@ function buildManufacturing(m: Metrics | null, ctx: BuildContext): ActivityDashb
     });
   }
 
+  const kpiGroups = await buildManufacturingKpiGroups({
+    metrics: m, orders, analytics, qualityChecks, maintenance, workCenters, wip, ctx,
+  }).catch((error) => {
+    ctx.warnings.push(`بطاقات مؤشرات المصنع: ${errorReason(error)}`);
+    return [] as ActivityKpiGroup[];
+  });
+
   return {
     kind: 'manufacturing',
     tiles,
     progress,
+    kpiGroups,
     sections: ([
       {
         id: 'orders',

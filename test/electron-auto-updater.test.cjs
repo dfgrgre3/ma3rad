@@ -202,6 +202,51 @@ test('desktop release builds require signing and target configured update channe
   assert.match(packageConfig.scripts['electron:publish:linux'], /--linux --publish always/);
 });
 
+test('tenant update policy drives freeze, channel, pinning and forced updates', async () => {
+  const context = createUpdaterContext();
+  try {
+    const { updater, handlers, controller } = context;
+
+    // Freeze + channel selection.
+    let state = await handlers.get('app:update-policy-set')(
+      { trusted: true },
+      { channel: 'BETA', freezeUpdates: true, forceUpdatePending: false },
+    );
+    assert.equal(state.frozen, true);
+    assert.equal(updater.channel, 'beta');
+
+    const checksBefore = context.getCheckCount();
+    await handlers.get('app:update-check')({ trusted: true });
+    assert.equal(context.getCheckCount(), checksBefore, 'a frozen tenant must not check for updates');
+
+    updater.emit('update-downloaded', { version: '1.1.5' });
+    assert.throws(
+      () => handlers.get('app:update-install')({ trusted: true }),
+      /frozen/,
+      'a frozen tenant must not install updates',
+    );
+
+    // Unfreeze, pin a ceiling and force the update.
+    state = await handlers.get('app:update-policy-set')(
+      { trusted: true },
+      { channel: 'STABLE', targetVersion: '1.2.0', forceUpdatePending: true },
+    );
+    assert.equal(state.frozen, false);
+    assert.equal(updater.channel, 'latest');
+
+    updater.emit('update-available', { version: '1.2.0', releaseName: 'Stable' });
+    assert.equal(controller.getStatus().mandatory, true);
+    updater.emit('update-downloaded', { version: '1.2.0' });
+    assert.equal(controller.getStatus().mandatory, true);
+
+    // Releases newer than the pinned target are ignored.
+    updater.emit('update-available', { version: '1.3.0' });
+    assert.equal(controller.getStatus().status, 'not-available');
+  } finally {
+    context.controller.dispose();
+  }
+});
+
 test('rollback backup preserves the saved database and removes incomplete copies', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ceramisys-update-'));
   const source = path.join(directory, 'database.enc');

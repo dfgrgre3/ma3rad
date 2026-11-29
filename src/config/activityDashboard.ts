@@ -37,6 +37,7 @@ const ACTIVITY_KIND: Record<string, ActivityDashboardKind> = {
   // Retail family — dedicated showroom kind only for ceramics; the rest share
   // the retail workspace panel with activity-specific copy.
   ceramics: 'ceramics',
+  showroom: 'retail',
   sanitary: 'retail',
   furniture: 'retail',
   home_appliances: 'retail',

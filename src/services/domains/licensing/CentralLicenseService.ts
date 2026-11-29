@@ -220,6 +220,9 @@ export class CentralLicenseService {
     if (data.credentialStored !== true) {
       throw new Error('The activation credential was not securely stored on this device.');
     }
+    if (data.tenantId) {
+      try { localStorage.setItem('central_tenant_id', data.tenantId); } catch { /* ignore */ }
+    }
     return data;
   }
 
@@ -235,6 +238,7 @@ export class CentralLicenseService {
     try {
       localStorage.removeItem(LAST_VALIDATED_KEY);
       localStorage.removeItem(FIRST_RUN_ACTIVATION_KEY);
+      localStorage.removeItem('central_tenant_id');
     } catch {
       // The secure credential is still cleared through the main process below.
     }

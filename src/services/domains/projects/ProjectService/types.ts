@@ -14,6 +14,8 @@ export interface Project {
   customerName?: string;
   customerPhone?: string;
   branchId?: string | null;
+  companyId?: string | null;
+  siteId?: string | null;
   projectType: ProjectType;
   contractorName?: string | null;
   contractorPhone?: string | null;

@@ -205,6 +205,7 @@ export const PERMISSION_BACKFILL_SOURCES: Record<string, string[]> = {
   'quotations.print': ['quotations.view'],
   'orders.print': ['orders.view'],
   'orders.convert': ['orders.create'],
+  'orders.reschedule': ['orders.update'],
   'returns.print': ['returns.view'],
   'products.attributes.view': ['products.view'],
   'products.attributes.manage': ['products.update'],

@@ -1,8 +1,8 @@
 import {
-  AlertTriangle, BadgeCheck, Banknote, BarChart3, BookmarkPlus, BookOpen, Boxes, Building2, CalendarDays, Hash,
+  AlertTriangle, ArrowLeftRight, BadgeCheck, Banknote, BarChart3, BookmarkPlus, BookOpen, Boxes, Building2, CalendarDays, Hash,
   Calculator, ClipboardList, Clock3, CreditCard, FileText, FolderTree, GraduationCap, HardHat, Hotel, Layers, LayoutDashboard, LayoutGrid, Lock,
   MessageCircle, Package, Package2, PackageCheck, Percent, PieChart, Receipt,
-  RotateCcw, Scale, ShoppingBag, ShoppingCart, ShieldCheck, Star, Store, Tags, Target,
+  RotateCcw, Ruler, Scale, ShoppingBag, ShoppingCart, ShieldCheck, Star, Store, Tags, Target,
   TrendingDown, TrendingUp, Users, UserRound, Wallet, Workflow,
 } from 'lucide-react';
 import type { NavGroupDef } from '../types/config/navigation';
@@ -15,6 +15,7 @@ export const NAV_GROUPS_01: NavGroupDef[] = [
     color: 'text-primary',
     items: [
       { label: 'لوحة المعلومات والتحليلات الشاملة', to: '/dashboard', icon: LayoutDashboard, perm: 'dashboard.view' },
+      { label: 'لوحة تحكم المجموعة (Holding)', to: '/dashboard/group-holding', icon: Building2, perm: 'dashboard.view' },
     ],
   },
   {
@@ -64,10 +65,7 @@ export const NAV_GROUPS_01: NavGroupDef[] = [
     ],
     items: [
       { label: 'مركز المخزون', to: '/inventory/hub', icon: Layers, anyPerms: ['inventory.view', 'inventory.transfer', 'inventory.count', 'inventory.adjust'] },
-      { label: 'أرصدة المخازن', to: '/inventory/warehouse-stock', icon: Boxes, perm: 'inventory.view' },
-      { label: 'أرصدة المعارض', to: '/inventory/showroom-stock', icon: Building2, perm: 'inventory.view' },
       { label: 'سجل حركة المخزون', to: '/inventory/ledger', icon: BookOpen, perm: 'inventory.view' },
-      { label: 'التحويلات المخزنية', to: '/inventory/transfers', icon: Workflow, anyPerms: ['inventory.transfer', 'inventory.transfer.workflow.approve', 'inventory.transfer.execute', 'inventory.transfer.receive'] },
       { label: 'الجرد', to: '/inventory/counts', icon: ClipboardList, perm: 'inventory.count' },
       { label: 'تقييم المخزون', to: '/inventory/valuation', icon: Scale, perm: 'inventory.view' },
       { label: 'تسويات المخزون', to: '/inventory/adjustments', icon: TrendingDown, anyPerms: ['inventory.view', 'inventory.adjust', 'inventory.adjustment.approve', 'inventory.adjustment.post'] },
@@ -76,14 +74,15 @@ export const NAV_GROUPS_01: NavGroupDef[] = [
       { label: 'مواقع الرفوف', to: '/inventory/locations', icon: Building2, perm: 'inventory.view' },
       { label: 'التالف والحجر', to: '/inventory/damage-quarantine', icon: Lock, perm: 'inventory.adjust' },
       { label: 'مطابقة المخزون', to: '/inventory/reconciliation', icon: ClipboardList, perm: 'inventory.view' },
-      { label: 'تنبيهات المخزون', to: '/inventory/alerts', icon: AlertTriangle, perm: 'inventory.view' },
       { label: 'الصلاحية والدفعات', to: '/inventory/expiry', icon: CalendarDays, perm: 'inventory.view' },
       { label: 'الأرقام التسلسلية', to: '/inventory/serials', icon: Hash, anyPerms: ['inventory.serials.view', 'inventory.view'] },
+      { label: 'التوريد بين الشركات', to: '/inventory/intercompany', icon: ArrowLeftRight, anyPerms: ['companies.view', 'ui.companies.intercompany.view', 'inventory.transfer'] },
       { label: 'المنتجات', to: '/products', icon: Package, perm: 'products.view' },
       { label: 'التصنيفات', to: '/categories', icon: FolderTree, perm: 'categories.view' },
       { label: 'الماركات', to: '/brands', icon: Tags, perm: 'brands.view' },
       { label: 'الخصائص الديناميكية', to: '/products/attributes', icon: Layers, perm: 'products.view' },
       { label: 'طباعة الباركود', to: '/products/barcodes', icon: PackageCheck, perm: 'products.view' },
+      { label: 'الوحدات والتحويلات', to: '/products/units', icon: Ruler, perm: 'products.view' },
       { label: 'قوائم الأسعار', to: '/pricing', icon: Percent, perm: 'pricing.view' },
       { label: 'العروض والخصومات', to: '/promotions', icon: Star, perm: 'promotions.view' },
     ],
@@ -152,6 +151,8 @@ export const NAV_GROUPS_01: NavGroupDef[] = [
       { label: 'توقع التدفقات النقدية', to: '/finance/cash-forecast', icon: BarChart3, perm: 'finance.view' },
       { label: 'الدفع الإلكتروني والتسويات', to: '/finance/epayment-settlements', icon: CreditCard, perm: 'finance.view' },
       { label: 'الأصول الثابتة', to: '/finance/assets', icon: Building2, perm: 'finance.view' },
+      { label: 'التعاملات بين الشركات', to: '/finance/intercompany', icon: ArrowLeftRight, anyPerms: ['finance.view', 'ui.finance.intercompany_ledger.view'] },
+      { label: 'التقارير الموحدة والتجميع', to: '/finance/consolidation', icon: PieChart, anyPerms: ['finance.view', 'ui.finance.consolidation.view'] },
       { label: 'مركز الذمم والتحصيل', to: '/finance/receivables', icon: ClipboardList, anyPerms: ['finance.view', 'finance.debts.view', 'finance.receivables.view', 'finance.installments.view', 'finance.installments.manage'] },
       { label: 'ذمم أخرى', to: '/finance/other-receivables', icon: Wallet, anyPerms: ['finance.view', 'finance.receivables.view'] },
       { label: 'الأقساط', to: '/finance/installments', icon: CreditCard, perm: 'finance.view' },

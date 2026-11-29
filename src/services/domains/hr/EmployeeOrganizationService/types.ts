@@ -8,6 +8,19 @@ export interface EmployeeDepartment {
   branchId: string | null;
   description: string | null;
   isActive: boolean;
+  code?: string | null;
+  parentId?: string | null;
+  managerEmployeeId?: string | null;
+  managerName?: string | null;
+  alternateManagerEmployeeId?: string | null;
+  alternateManagerName?: string | null;
+  managerEffectiveDate?: string | null;
+  requiredHeadcount?: number;
+  currentHeadcount?: number;
+  costCenterId?: string | null;
+  costCenterCode?: string | null;
+  costCenterName?: string | null;
+  approvedBudget?: number;
 }
 
 export interface EmployeeJobTitle {
@@ -15,6 +28,21 @@ export interface EmployeeJobTitle {
   departmentId: string | null;
   title: string;
   isActive: boolean;
+  code?: string | null;
+  titleEn?: string | null;
+  gradeId?: string | null;
+  gradeName?: string | null;
+  managerEmployeeId?: string | null;
+  managerName?: string | null;
+  description?: string | null;
+  skills?: string | null;
+  qualifications?: string | null;
+  experienceYears?: number | null;
+  minSalary?: number | null;
+  maxSalary?: number | null;
+  requiredHeadcount?: number;
+  permissionLevel?: string | null;
+  employeeCount?: number;
 }
 
 export interface EmployeeJobGrade {
@@ -34,6 +62,32 @@ export interface EmployeeCostCenter {
   code: string;
   name: string;
   isActive: boolean;
+  departmentId?: string | null;
+  departmentName?: string | null;
+  managerId?: string | null;
+  managerName?: string | null;
+  description?: string | null;
+}
+
+export interface DepartmentManagerHistoryEntry {
+  id: string;
+  departmentId: string;
+  departmentName?: string | null;
+  managerEmployeeId: string | null;
+  managerName?: string | null;
+  alternateManagerEmployeeId: string | null;
+  alternateManagerName?: string | null;
+  effectiveDate: string;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface DepartmentApprovalStep {
+  id: string;
+  departmentId: string;
+  stepOrder: number;
+  approverEmployeeId: string;
+  approverName?: string | null;
 }
 
 export interface EmployeeTransfer {

@@ -19,6 +19,7 @@ const PlatformOperationsSettingsPage = React.lazy(() => import('./PlatformOperat
 const PlatformBrandingSettingsPage = React.lazy(() => import('./PlatformBrandingSettingsPage').then(m => ({ default: m.PlatformBrandingSettingsPage })));
 const PlatformCustomizationSettingsPage = React.lazy(() => import('./PlatformCustomizationSettingsPage').then(m => ({ default: m.PlatformCustomizationSettingsPage })));
 const PlatformAppConfigurationPage = React.lazy(() => import('./PlatformAppConfigurationPage').then(m => ({ default: m.PlatformAppConfigurationPage })));
+const PlatformCustomizationRolloutPage = React.lazy(() => import('./PlatformCustomizationRolloutPage').then(m => ({ default: m.PlatformCustomizationRolloutPage })));
 const PlatformSystemHealthPage = React.lazy(() => import('./PlatformSystemHealthPage').then(m => ({ default: m.PlatformSystemHealthPage })));
 const PlatformHealthPage = React.lazy(() => import('./PlatformHealthPage').then(m => ({ default: m.PlatformHealthPage })));
 const PlatformSupportPage = React.lazy(() => import('./PlatformSupportPage').then(m => ({ default: m.PlatformSupportPage })));
@@ -38,6 +39,7 @@ const PlatformPoliciesPage = React.lazy(() => import('./PlatformPoliciesPage').t
 const PlatformEmergencyCenterPage = React.lazy(() => import('./PlatformEmergencyCenterPage').then(m => ({ default: m.PlatformEmergencyCenterPage })));
 const PlatformCustomerPortalSimulatorPage = React.lazy(() => import('./PlatformCustomerPortalSimulatorPage').then(m => ({ default: m.PlatformCustomerPortalSimulatorPage })));
 const PlatformPlanWizardPage = React.lazy(() => import('./PlatformPlanWizardPage').then(m => ({ default: m.PlatformPlanWizardPage })));
+const PlatformFullControlPage = React.lazy(() => import('./PlatformFullControlPage').then(m => ({ default: m.PlatformFullControlPage })));
 import { PlatformSuperAdminDashboard, PlatformUserPlatformPermissionsPage } from '../../router/lazyPages';
 import { PlatformAuthorizationService } from '../../services/domains/platform/PlatformAuthorizationService';
 import { PlatformStaffAuthService } from '../../services/domains/platform/PlatformStaffAuthService';
@@ -88,6 +90,14 @@ export const PlatformRoutes: React.FC<PlatformRoutesProps> = ({ currentUser, onL
           element={
             <PlatformRouteGuard currentUser={currentUser} targetModule="super-admin">
               <PlatformSuperAdminDashboard />
+            </PlatformRouteGuard>
+          }
+        />
+        <Route
+          path="full-control"
+          element={
+            <PlatformRouteGuard currentUser={currentUser} targetModule="super-admin">
+              <PlatformFullControlPage />
             </PlatformRouteGuard>
           }
         />
@@ -192,6 +202,14 @@ export const PlatformRoutes: React.FC<PlatformRoutesProps> = ({ currentUser, onL
           element={
             <PlatformRouteGuard currentUser={currentUser} targetModule="customization">
               <PlatformCustomizationSettingsPage />
+            </PlatformRouteGuard>
+          }
+        />
+        <Route
+          path="customization/rollouts"
+          element={
+            <PlatformRouteGuard currentUser={currentUser} targetModule="customization">
+              <PlatformCustomizationRolloutPage />
             </PlatformRouteGuard>
           }
         />

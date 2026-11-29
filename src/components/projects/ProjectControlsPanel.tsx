@@ -20,9 +20,15 @@ import {
   type ProjectTimeEntry,
   type ProjectTimeSummary,
 } from '../../services/domains/projects/ProjectService';
+import {
+  ProjectExecutionService,
+  type ProjectExecutionSummary,
+} from '../../services/domains/projects/ProjectExecutionService';
 import { useToast } from '../ui/Toast';
 import { DataTable } from '../ui/DataTable';
 import { localDateString } from '../../utils/shared/date';
+import { ProjectWbsGanttTab } from './ProjectWbsGanttTab';
+import { ProjectCertificatesTab } from './ProjectCertificatesTab';
 
 const money = (n: number) =>
   new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج';
@@ -58,11 +64,13 @@ const statusBadge: Record<string, string> = {
   CANCELLED: 'bg-surface-sunken text-muted border-line',
 };
 
-type Tab = 'tasks' | 'budget' | 'time' | 'risks' | 'changes' | 'deliverables';
+type Tab = 'tasks' | 'wbs_gantt' | 'budget' | 'certificates' | 'time' | 'risks' | 'changes' | 'deliverables';
 
 const TABS: Array<{ key: Tab; label: string }> = [
   { key: 'tasks', label: 'المهام' },
+  { key: 'wbs_gantt', label: 'WBS ومخطط Gantt' },
   { key: 'budget', label: 'الميزانية' },
+  { key: 'certificates', label: 'المستخلصات و EAC' },
   { key: 'time', label: 'الوقت' },
   { key: 'risks', label: 'المخاطر' },
   { key: 'changes', label: 'طلبات التغيير' },
@@ -89,6 +97,7 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
   const [timeSummary, setTimeSummary] = useState<ProjectTimeSummary | null>(null);
   const [budgetLines, setBudgetLines] = useState<ProjectBudgetLine[]>([]);
   const [budgetSummary, setBudgetSummary] = useState<ProjectBudgetSummary | null>(null);
+  const [executionSummary, setExecutionSummary] = useState<ProjectExecutionSummary | null>(null);
   const [risks, setRisks] = useState<ProjectRisk[]>([]);
   const [changes, setChanges] = useState<ProjectChangeRequest[]>([]);
   const [deliverables, setDeliverables] = useState<ProjectDeliverable[]>([]);
@@ -124,6 +133,11 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
       setRisks(service.getRisks(projectId));
       setChanges(service.getChangeRequests(projectId));
       setDeliverables(service.getDeliverables(projectId));
+      try {
+        setExecutionSummary(new ProjectExecutionService().getSummary(projectId));
+      } catch {
+        setExecutionSummary(null);
+      }
     } catch (error: any) {
       fail(error, 'تعذر تحميل بيانات متابعة المشروع.');
     } finally {
@@ -467,12 +481,19 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
       {tab === 'budget' && (
         <div className="space-y-3">
           {budgetSummary && (
-            <div className="grid gap-2 sm:grid-cols-4">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {[
                 { label: 'المخطط', value: money(budgetSummary.plannedTotal) },
                 { label: 'الفعلي', value: money(budgetSummary.actualTotal) },
                 { label: 'الفرق', value: money(budgetSummary.variance) },
                 { label: 'المتبقي من العقد', value: money(budgetSummary.remainingContract) },
+                ...(executionSummary && executionSummary.estimateAtCompletion !== null
+                  ? [
+                      { label: 'التكلفة المتوقعة عند الإتمام (EAC)', value: money(executionSummary.estimateAtCompletion) },
+                      { label: 'المتبقي للتنفيذ (ETC)', value: money(executionSummary.estimateToComplete) },
+                      { label: 'الانحراف المتوقع', value: money(executionSummary.forecastVariance) },
+                    ]
+                  : []),
               ].map((card) => (
                 <div key={card.label} className="rounded-xl border border-line bg-surface p-3">
                   <p className="text-[10px] font-bold text-muted">{card.label}</p>
@@ -843,6 +864,25 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
             </form>
           )}
         </div>
+      )}
+
+      {tab === 'wbs_gantt' && (
+        <ProjectWbsGanttTab
+          tasks={tasks}
+          canUpdate={canUpdate}
+          onCreateTask={(input) => {
+            try {
+              service.createTask({ projectId, ...input });
+              load();
+            } catch (error: any) {
+              fail(error, 'تعذر إضافة المرحلة.');
+            }
+          }}
+        />
+      )}
+
+      {tab === 'certificates' && (
+        <ProjectCertificatesTab budgetSummary={budgetSummary} execution={executionSummary} canUpdate={canUpdate} />
       )}
     </div>
   );

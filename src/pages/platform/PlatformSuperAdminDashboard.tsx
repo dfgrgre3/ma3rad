@@ -66,6 +66,7 @@ import {
   AlertCard,
 } from './components/Charts';
 import { usePlatformDashboardData } from './dashboard/usePlatformDashboardData';
+import { PlatformQuickCommandBar } from './components/PlatformQuickCommandBar';
 import {
   CHANNEL_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -370,6 +371,8 @@ export const PlatformSuperAdminDashboard: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      {/* Quick Command Bar */}
+      <PlatformQuickCommandBar />
       {/* Header with Period Selector */}
       <section className="overflow-hidden rounded-2xl bg-gradient-to-l from-ink via-ink to-success p-5 text-white shadow-lg md:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">

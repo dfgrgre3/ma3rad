@@ -84,7 +84,7 @@ const emptyDeviceForm = (): AttendanceDeviceInput & { port: number | null } => (
   geoFenceRadiusMeters: 0, isActive: true,
 });
 
-export const AttendanceDevicesPage: React.FC = () => {
+export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const [tab, setTab] = useState<Tab>('devices');
   const canTab = useTabPermissions<Tab>(TAB_PERMISSIONS);
   const anyTabAllowed = (['devices', 'records', 'import', 'mobile'] as Tab[]).some(canTab);
@@ -110,9 +110,14 @@ export const AttendanceDevicesPage: React.FC = () => {
   const [editingDeviceId, setEditingDeviceId] = useState<string | null>(null);
   const [deviceForm, setDeviceForm] = useState(emptyDeviceForm());
 
-  const [recordFilter, setRecordFilter] = useState({ deviceId: '', from: '', to: '', status: '' as '' | ProcessingStatus });
+  const [recordFilter, setRecordFilter] = useState({ deviceId: '', from: '', to: '', status: '' as '' | ProcessingStatus, unlinkedOnly: false });
   const [importForm, setImportForm] = useState({ deviceId: '', text: '' });
   const [importSummary, setImportSummary] = useState<string | null>(null);
+  const [errorLogDevice, setErrorLogDevice] = useState<AttendanceDevice | null>(null);
+  const [mapCodeOpen, setMapCodeOpen] = useState(false);
+  const [mapCodeForm, setMapCodeForm] = useState({ employeeId: '', employeeCode: '' });
+  const [selectedRawRecord, setSelectedRawRecord] = useState<AttendanceDeviceRecord | null>(null);
+  const [linkEmployeeId, setLinkEmployeeId] = useState('');
 
   const [mobileFilter, setMobileFilter] = useState<'' | 'PENDING' | 'VERIFIED' | 'REJECTED'>('');
   const [mobileForm, setMobileForm] = useState({
@@ -320,16 +325,18 @@ export const AttendanceDevicesPage: React.FC = () => {
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-surface-muted text-ink">
-      <div className="border-b border-line bg-surface px-6 pt-4">
-        <PageHeader
-          icon={<Cpu className="h-5 w-5" />}
-          title="أجهزة الحضور والانصراف"
-          description="ربط أجهزة البصمة، استيراد السجلات ومعالجتها، وحضور الجوال بالموقع الجغرافي"
-        />
-      </div>
+    <div className={embedded ? 'space-y-4 text-ink' : 'flex h-full flex-col overflow-hidden bg-surface-muted text-ink'}>
+      {!embedded && (
+        <div className="border-b border-line bg-surface px-6 pt-4">
+          <PageHeader
+            icon={<Cpu className="h-5 w-5" />}
+            title="أجهزة الحضور والانصراف"
+            description="ربط أجهزة البصمة، استيراد السجلات ومعالجتها، وحضور الجوال بالموقع الجغرافي"
+          />
+        </div>
+      )}
 
-      <div className="flex-1 space-y-4 overflow-auto p-6">
+      <div className={embedded ? 'space-y-4' : 'flex-1 space-y-4 overflow-auto p-6'}>
         {error && <div className="rounded-xl border border-danger-border bg-danger-soft px-4 py-2.5 text-xs font-semibold text-danger">{error}</div>}
         {notice && <div className="rounded-xl border border-success-border bg-success-soft px-4 py-2.5 text-xs font-semibold text-success">{notice}</div>}
 
@@ -362,8 +369,25 @@ export const AttendanceDevicesPage: React.FC = () => {
             {activeTab === 'devices' && canTab('devices') && (
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_380px]">
                 <div className="overflow-hidden rounded-xl border border-line bg-surface">
-                  <div className="border-b border-line px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
                     <h2 className="text-sm font-black">الأجهزة ({devices.length})</h2>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => setMapCodeOpen(true)}
+                        className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-bold text-ink hover:bg-surface-muted"
+                      >
+                        ربط كود الجهاز بالموظف
+                      </button>
+                      <button
+                        onClick={() => run(() => {
+                          const res = AttendanceDeviceService.retryUnsyncedRecords();
+                          setNotice(`تمت إعادة إرسال غير المزامن: ${res.processed} معالَج، ${res.errors} أخطاء.`);
+                        })}
+                        className="rounded-lg border border-accent-border bg-accent-soft px-3 py-1.5 text-xs font-bold text-primary hover:bg-accent-soft/80"
+                      >
+                        إعادة إرسال غير المزامن
+                      </button>
+                    </div>
                   </div>
                   <DataTable
                                         ariaLabel="الأجهزة"
@@ -407,7 +431,32 @@ export const AttendanceDevicesPage: React.FC = () => {
                                             render: (device) => (
                                               <div className="flex flex-wrap gap-1">
                                                 <button onClick={() => startEditDevice(device)} className="rounded border border-line px-2 py-1 text-[10px] font-bold text-ink hover:bg-surface-muted">تعديل</button>
-                                                <button onClick={() => run(() => AttendanceDeviceService.updateAttendanceDevice(device.id, { isActive: !device.isActive }), device.isActive ? 'تم إيقاف الجهاز.' : 'تم تفعيل الجهاز.')} className="rounded border border-accent-border px-2 py-1 text-[10px] font-bold text-primary hover:bg-accent-soft">{device.isActive ? 'إيقاف' : 'تفعيل'}</button>
+                                                <button
+                                                  onClick={() => run(() => {
+                                                    const res = AttendanceDeviceService.testDeviceConnection(device.id);
+                                                    if (!res.ok) throw new Error(res.message);
+                                                    setNotice(`${res.message} (${res.latencyMs}ms)`);
+                                                  })}
+                                                  className="rounded border border-line px-2 py-1 text-[10px] font-bold text-ink hover:bg-surface-muted"
+                                                >
+                                                  اختبار الاتصال
+                                                </button>
+                                                <button
+                                                  onClick={() => run(() => {
+                                                    const res = AttendanceDeviceService.retryUnsyncedRecords(device.id);
+                                                    setNotice(`مزامنة ${device.deviceName}: ${res.processed} معالَج.`);
+                                                  })}
+                                                  className="rounded border border-accent-border px-2 py-1 text-[10px] font-bold text-primary hover:bg-accent-soft"
+                                                >
+                                                  مزامنة
+                                                </button>
+                                                <button
+                                                  onClick={() => setErrorLogDevice(device)}
+                                                  className="rounded border border-line px-2 py-1 text-[10px] font-bold text-muted hover:text-ink"
+                                                >
+                                                  سجل الأعطال
+                                                </button>
+                                                <button onClick={() => run(() => AttendanceDeviceService.updateAttendanceDevice(device.id, { isActive: !device.isActive }), device.isActive ? 'تم تعطيل الجهاز.' : 'تم تفعيل الجهاز.')} className="rounded border border-accent-border px-2 py-1 text-[10px] font-bold text-primary hover:bg-accent-soft">{device.isActive ? 'تعطيل' : 'تفعيل'}</button>
                                                 <button onClick={() => { if (window.confirm('حذف الجهاز؟')) run(() => AttendanceDeviceService.deleteAttendanceDevice(device.id), 'تم حذف الجهاز.'); }} className="rounded border border-danger-border px-2 py-1 text-[10px] font-bold text-danger hover:bg-danger-soft" aria-label="حذف"><Trash2 className="h-3 w-3" /></button>
                                               </div>
                                             ),
@@ -682,6 +731,100 @@ export const AttendanceDevicesPage: React.FC = () => {
               </div>
             )}
           </>
+        )}
+
+        {errorLogDevice && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+            <div className="w-full max-w-lg rounded-xl border border-line bg-surface p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-black">سجل أعطال الجهاز: {errorLogDevice.deviceName}</h3>
+                <button onClick={() => setErrorLogDevice(null)} className="text-xs font-bold text-muted hover:text-ink">إغلاق</button>
+              </div>
+              <div className="rounded-lg border border-line bg-surface-muted p-3 text-xs space-y-1">
+                <div><span className="font-bold">الحالة:</span> {syncStatusLabel[errorLogDevice.syncStatus]}</div>
+                <div><span className="font-bold">آخر خطأ:</span> {errorLogDevice.lastError || 'لا توجد أعطال مسجلة.'}</div>
+                <div><span className="font-bold">آخر مزامنة:</span> {errorLogDevice.lastSyncAt || '—'}</div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {mapCodeOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+            <div className="w-full max-w-md rounded-xl border border-line bg-surface p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-black">ربط كود الجهاز بالموظف</h3>
+                <button onClick={() => setMapCodeOpen(false)} className="text-xs font-bold text-muted hover:text-ink">إغلاق</button>
+              </div>
+              <label className="block text-[10px] font-bold text-muted">الموظف
+                <select value={mapCodeForm.employeeId} onChange={(e) => setMapCodeForm((p) => ({ ...p, employeeId: e.target.value }))} className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm">
+                  <option value="">اختر الموظف</option>
+                  {employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.name}</option>)}
+                </select>
+              </label>
+              <label className="block text-[10px] font-bold text-muted">كود الموظف على جهاز البصمة
+                <input value={mapCodeForm.employeeCode} onChange={(e) => setMapCodeForm((p) => ({ ...p, employeeCode: e.target.value }))} className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm font-mono" placeholder="مثال: 1045" />
+              </label>
+              <div className="flex justify-end gap-2">
+                <button onClick={() => setMapCodeOpen(false)} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold">إلغاء</button>
+                <button
+                  onClick={() => {
+                    if (!mapCodeForm.employeeId || !mapCodeForm.employeeCode.trim()) return;
+                    run(() => {
+                      AttendanceDeviceService.mapEmployeeDeviceCode(mapCodeForm.employeeId, mapCodeForm.employeeCode);
+                      setMapCodeOpen(false);
+                      setMapCodeForm({ employeeId: '', employeeCode: '' });
+                    }, 'تم ربط كود الجهاز بالموظف.');
+                  }}
+                  className="rounded-lg bg-primary px-4 py-1.5 text-xs font-bold text-white"
+                >
+                  حفظ الربط
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {selectedRawRecord && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+            <div className="w-full max-w-lg rounded-xl border border-line bg-surface p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-black">تفاصيل الحركة الخام</h3>
+                <button onClick={() => setSelectedRawRecord(null)} className="text-xs font-bold text-muted hover:text-ink">إغلاق</button>
+              </div>
+              <div className="rounded-lg border border-line bg-surface-muted p-3 text-xs space-y-1">
+                <div><span className="font-bold">رقم الحركة:</span> <span className="font-mono">{selectedRawRecord.id}</span></div>
+                <div><span className="font-bold">الجهاز:</span> {selectedRawRecord.deviceName}</div>
+                <div><span className="font-bold">الموظف:</span> {selectedRawRecord.employeeName || 'غير مرتبط'} ({selectedRawRecord.employeeCode || '—'})</div>
+                <div><span className="font-bold">التاريخ والوقت:</span> {selectedRawRecord.deviceTimestamp}</div>
+                <div><span className="font-bold">النوع:</span> {eventTypeLabel[selectedRawRecord.deviceEventType]}</div>
+                <div><span className="font-bold">وقت الاستيراد:</span> {selectedRawRecord.importedAt}</div>
+                <div><span className="font-bold">نتيجة المعالجة:</span> {processingStatusLabel[selectedRawRecord.processingStatus]} {selectedRawRecord.processingError ? `— ${selectedRawRecord.processingError}` : ''}</div>
+              </div>
+              {!selectedRawRecord.employeeId && (
+                <div className="flex items-center gap-2">
+                  <select value={linkEmployeeId} onChange={(e) => setLinkEmployeeId(e.target.value)} className="flex-1 rounded-lg border border-line px-3 py-2 text-xs">
+                    <option value="">اختر موظفاً لربط الحركة...</option>
+                    {employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.name}</option>)}
+                  </select>
+                  <button
+                    onClick={() => {
+                      if (!linkEmployeeId) return;
+                      run(() => {
+                        AttendanceDeviceService.linkRecordToEmployee(selectedRawRecord.id, linkEmployeeId);
+                        setSelectedRawRecord(null);
+                        setLinkEmployeeId('');
+                        loadRecords();
+                      }, 'تم ربط الحركة بالموظف.');
+                    }}
+                    className="rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white"
+                  >
+                    ربط وإعادة معالجة
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </div>

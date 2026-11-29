@@ -22,6 +22,7 @@ import { AppConfigService } from '../config/AppConfigService';
 import { OperationApprovalGate } from '../approvals/OperationApprovalGate';
 import { CashShiftPolicyService } from '../finance/CashShiftPolicyService';
 import { defaultEffectEngine } from '../effects/EffectEngine';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 import type { Effect } from '../../../types/effects';
 import '../effects/handlers/salesInvoiceHandlers';
 
@@ -860,6 +861,7 @@ function insertReturnInventoryTransaction(
   },
 ): void {
   const { inv, actor } = params;
+  const txId = `tx_${uuidv4().substring(0, 8)}`;
   sqliteDb.run(`
     INSERT INTO inventory_transactions (
       id, transaction_number, type, product_id, warehouse_id,
@@ -867,11 +869,12 @@ function insertReturnInventoryTransaction(
       reference_id, notes, performed_by
     ) VALUES (?, ?, 'SALES_RETURN', ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ?, ?, ?, ?)
   `, [
-    `tx_${uuidv4().substring(0, 8)}`, sqliteDb.nextNumber('TX-RET'),
+    txId, sqliteDb.nextNumber('TX-RET'),
     item.productId, inv.warehouseId, item.quantityM2, boxesCount, unitCost,
     round2(item.quantityM2 * unitCost), reference.referenceType, reference.referenceId,
     reference.notes || `مرتجع مبيعات للفاتورة ${inv.invoiceNumber}`, actor.id,
   ]);
+  new BusinessRecordSyncService(sqliteDb).capture(sqliteDb, 'inventory_transaction', txId, 'CREATE');
 }
 
 function updateCustomerAfterReturn(

@@ -9,6 +9,7 @@ import { getBusinessProfileTemplateId } from '../../../config/businessProfiles';
 import { SettingsService } from './SettingsService';
 import type { User } from '../../../types';
 import { getEffectiveBusinessType } from './BusinessTypeService';
+import { CustomizationService } from './CustomizationService';
 
 const OVERRIDES_SETTING = 'businessTerminologyOverrides';
 const warnedInvalidSettings = new Set<string>();
@@ -38,10 +39,15 @@ export class TerminologyService {
     key: BusinessTermKey,
   ): string {
     const businessType = getEffectiveBusinessType();
+    const base = TerminologyService.getOverrides();
+    // Scoped overrides (company/branch/device/user) take precedence over the
+    // organization-wide setting saved in the business terminology tab.
+    const scoped = CustomizationService.getOverride('terminology', key);
+    if (scoped) return scoped;
     return resolveBusinessTerm(key, {
       businessType,
       language: 'ar',
-      overrides: TerminologyService.getOverrides(),
+      overrides: base,
     });
   }
 

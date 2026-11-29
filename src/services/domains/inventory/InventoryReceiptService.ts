@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { InventoryCostingService } from './InventoryCostingService';
 import { InventoryLocationStockService } from './InventoryLocationStockService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 import { round2 } from '../finance/financials';
 
 export interface InventoryReceiptPostingInput {
@@ -62,6 +63,7 @@ export class InventoryReceiptService {
       input.quantityM2, input.boxesCount, input.unitCost, round2(input.quantityM2 * input.unitCost),
       input.referenceType, input.referenceId, input.notes, input.actorId,
     ]);
+    new BusinessRecordSyncService(db).capture(db, 'inventory_transaction', transactionId, 'CREATE');
 
     InventoryCostingService.addLayer(db, {
       productId: input.productId,

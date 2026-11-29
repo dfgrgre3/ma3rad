@@ -10,12 +10,13 @@ import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { useActivityPageCopy } from '../../../hooks/domains/config/useBusinessTerm';
 import { BranchService } from '../../../services/domains/organization/BranchService';
 import { CompanyService } from '../../../services/domains/organization/CompanyService';
+import { SiteService } from '../../../services/domains/organization/SiteService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
 import { useToast } from '../../../components/ui/Toast';
 import { CentralLimitGuard } from '../../../components/ui/CentralLimitGuard';
-import type { Company, User } from '../../../types';
+import type { Company, OrgSite, SiteType, User } from '../../../types';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 import { OperationalFieldsForm } from '../../../components/products/OperationalFieldsForm';
 import { OperationalFieldsSummary } from '../../../components/products/OperationalFieldsSummary';
@@ -23,7 +24,18 @@ import { OperationalFieldsRecordEditor } from '../../../components/products/Oper
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
 
 type BranchStatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
-type ManagementTab = 'overview' | 'warehouses' | 'users';
+type ManagementTab = 'overview' | 'warehouses' | 'users' | 'sites';
+
+const SITE_TYPE_LABELS: Record<SiteType, string> = {
+  SITE: 'موقع',
+  HEADQUARTERS: 'مقر رئيسي',
+  BRANCH: 'فرع',
+  PLANT: 'مصنع',
+  WAREHOUSE: 'مخزن',
+  PROJECT_SITE: 'موقع مشروع',
+  OFFICE: 'مكتب',
+  OTHER: 'أخرى',
+};
 
 interface BranchForm {
   name: string;
@@ -73,6 +85,9 @@ export const BranchesPage: React.FC = () => {
   const canManageUsers = PermissionService.can(currentUser, 'ui.branches.branches.manage_users');
   const canViewWarehouses = PermissionService.can(currentUser, 'ui.warehouses.warehouses.view');
   const canViewCompanies = PermissionService.can(currentUser, 'ui.companies.list.view');
+  const canViewSites = PermissionService.can(currentUser, 'ui.branches.sites.view');
+  const canCreateSite = PermissionService.can(currentUser, 'ui.branches.sites.create');
+  const canUpdateSite = PermissionService.can(currentUser, 'ui.branches.sites.update');
 
   const [branches, setBranches] = useState<Branch[]>([]);
   const [activeBranchId, setActiveBranchId] = useState('');
@@ -110,6 +125,8 @@ export const BranchesPage: React.FC = () => {
   const [operationalFieldValues, setOperationalFieldValues] = useState<Record<string, string>>({});
   const [valuesByBranch, setValuesByBranch] = useState<Record<string, Record<string, string>>>({});
   const [fieldFilters, setFieldFilters] = useState<OperationalFieldFilters>({});
+  const [branchSites, setBranchSites] = useState<OrgSite[]>([]);
+  const [siteForm, setSiteForm] = useState({ name: '', code: '', siteType: 'SITE' as SiteType, city: '', address: '' });
 
   const load = () => {
     setLoading(true);
@@ -296,6 +313,10 @@ export const BranchesPage: React.FC = () => {
         setBranchUsers(assignments);
         setSelectedUserIds(assignments.filter((user) => user.isAssigned).map((user) => user.id));
       }
+      if (canViewSites) {
+        setBranchSites(new SiteService().getSites({ branchId: branch.id }));
+      }
+      setSiteForm({ name: '', code: '', siteType: 'SITE', city: '', address: '' });
       setError(null);
     } catch (managementError: unknown) {
       toast.error('تعذر تحميل تفاصيل الفرع', managementError instanceof Error ? managementError.message : String(managementError));
@@ -335,6 +356,43 @@ export const BranchesPage: React.FC = () => {
       openManagement(managedBranch, 'users');
     } catch (assignmentError: unknown) {
       toast.error('تعذر تحديث المستخدمين', assignmentError instanceof Error ? assignmentError.message : String(assignmentError));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitSite = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!managedBranch) return;
+    setSaving(true);
+    try {
+      const saved = new SiteService().createSite({
+        name: siteForm.name,
+        code: siteForm.code,
+        branchId: managedBranch.id,
+        companyId: managedBranch.companyId ?? undefined,
+        siteType: siteForm.siteType,
+        city: siteForm.city || undefined,
+        address: siteForm.address || undefined,
+      });
+      setBranchSites((current) => [saved, ...current]);
+      setSiteForm({ name: '', code: '', siteType: 'SITE', city: '', address: '' });
+      toast.success('تم إنشاء الموقع.');
+    } catch (siteError: unknown) {
+      toast.error('تعذر إنشاء الموقع', siteError instanceof Error ? siteError.message : String(siteError));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleSite = (site: OrgSite) => {
+    if (!canUpdateSite) return;
+    setSaving(true);
+    try {
+      new SiteService().setSiteActive(site.id, !site.isActive);
+      setBranchSites((current) => current.map((item) => (item.id === site.id ? { ...item, isActive: !item.isActive } : item)));
+    } catch (siteError: unknown) {
+      toast.error('تعذر تحديث الموقع', siteError instanceof Error ? siteError.message : String(siteError));
     } finally {
       setSaving(false);
     }
@@ -558,6 +616,7 @@ export const BranchesPage: React.FC = () => {
             <TabButton active={managementTab === 'overview'} onClick={() => setManagementTab('overview')}>نظرة عامة</TabButton>
             {canViewWarehouses && <TabButton active={managementTab === 'warehouses'} onClick={() => setManagementTab('warehouses')}>المخازن</TabButton>}
             {canManageUsers && <TabButton active={managementTab === 'users'} onClick={() => setManagementTab('users')}>مستخدمو الفرع</TabButton>}
+            {canViewSites && <TabButton active={managementTab === 'sites'} onClick={() => setManagementTab('sites')}>المواقع</TabButton>}
           </div>
 
           {managementTab === 'overview' && (
@@ -636,6 +695,48 @@ export const BranchesPage: React.FC = () => {
                 <button onClick={saveUserAssignments} disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50">
                   {saving && <Loader2 className="h-4 w-4 animate-spin" />} حفظ إسناد المستخدمين
                 </button>
+              </div>
+            </div>
+          )}
+
+          {managementTab === 'sites' && canViewSites && (
+            <div className="space-y-4">
+              {canCreateSite && (
+                <form onSubmit={submitSite} className="space-y-3 rounded-xl border border-line p-3">
+                  <h3 className="text-xs font-black">إضافة موقع جديد</h3>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input required minLength={2} value={siteForm.name} onChange={(event) => setSiteForm({ ...siteForm, name: event.target.value })} placeholder="اسم الموقع *" className={inputClass} />
+                    <input value={siteForm.code} onChange={(event) => setSiteForm({ ...siteForm, code: event.target.value })} placeholder="الكود (تلقائي إذا ترك فارغًا)" className={inputClass} />
+                    <select value={siteForm.siteType} onChange={(event) => setSiteForm({ ...siteForm, siteType: event.target.value as SiteType })} className={inputClass}>
+                      {(Object.keys(SITE_TYPE_LABELS) as SiteType[]).map((type) => <option key={type} value={type}>{SITE_TYPE_LABELS[type]}</option>)}
+                    </select>
+                    <input value={siteForm.city} onChange={(event) => setSiteForm({ ...siteForm, city: event.target.value })} placeholder="المدينة" className={inputClass} />
+                    <input value={siteForm.address} onChange={(event) => setSiteForm({ ...siteForm, address: event.target.value })} placeholder="العنوان" className={`${inputClass} sm:col-span-2`} />
+                  </div>
+                  <div className="flex justify-end">
+                    <button type="submit" disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+                      {saving && <Loader2 className="h-4 w-4 animate-spin" />} إضافة الموقع
+                    </button>
+                  </div>
+                </form>
+              )}
+              <div className="space-y-2">
+                {branchSites.map((site) => (
+                  <div key={site.id} className="flex items-center justify-between gap-3 rounded-xl border border-line px-3 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2 text-sm font-bold">
+                      <MapPin className="h-4 w-4 shrink-0 text-primary" />
+                      <span className="truncate">{site.name}</span>
+                      <span className="shrink-0 rounded-full bg-surface-sunken px-2 py-0.5 text-[10px] text-muted">{SITE_TYPE_LABELS[site.siteType] ?? site.siteType}</span>
+                      {!site.isActive && <span className="shrink-0 rounded-full bg-danger-soft px-2 py-0.5 text-[10px] text-danger">معطل</span>}
+                    </div>
+                    {canUpdateSite && (
+                      <button onClick={() => toggleSite(site)} disabled={saving} className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold disabled:opacity-40 ${site.isActive ? 'text-danger hover:bg-danger-soft' : 'text-success hover:bg-success-soft'}`}>
+                        {site.isActive ? 'تعطيل' : 'تفعيل'}
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {!branchSites.length && <p className="py-6 text-center text-xs text-muted">لا توجد مواقع مسجلة لهذا الفرع.</p>}
               </div>
             </div>
           )}

@@ -1,4 +1,4 @@
-import type { CeramicGrade, UnitType } from '../../types';
+import type { CeramicGrade, InventoryValuationMethod, ItemClass, ProductAltUnit, UnitType } from '../../types';
 
 export interface FormState {
   productType: 'CERAMIC' | 'GENERAL';
@@ -28,6 +28,23 @@ export interface FormState {
   minStockLevel: number;
   maxStockLevel: number;
   notes: string;
+
+  // ── Items Master (الصفحة 2) ──────────────────────────────────────────────
+  nameEn: string;
+  itemClass: ItemClass | '';
+  qrCode: string;
+  reorderPoint: number;
+  leadTimeDays: number;
+  valuationMethod: InventoryValuationMethod;
+  trackLot: boolean;
+  /** Requires serial/IMEI number per unit (already persisted on products). */
+  trackSerials: boolean;
+  expiryDate: string;
+  storageDurationDays: number;
+  /** ids as strings; converted to arrays when building the service payload. */
+  approvedSupplierIds: string[];
+  storageLocationIds: string[];
+  altUnits: ProductAltUnit[];
 }
 
 export interface ProductEntryFormState extends Omit<FormState, 'productType' | 'grade' | 'surfaceLocation' | 'baseUnit' | 'sellUnit'> {
@@ -57,7 +74,7 @@ export interface VariantDraft {
   sellingPriceM2: number;
 }
 
-export type TabId = 'basic' | 'units' | 'pricing' | 'stock' | 'extras';
+export type TabId = 'basic' | 'units' | 'pricing' | 'stock' | 'itemsMaster' | 'extras';
 
 export interface FormDefaults {
   /** Default stocking/selling unit, usually the first unit of the business profile. */

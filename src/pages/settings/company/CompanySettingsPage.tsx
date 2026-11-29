@@ -623,17 +623,17 @@ export const CompanySettingsPage: React.FC = () => {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="border border-line rounded-xl p-6 bg-white text-slate-900 space-y-4">
-              <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+            <div className="border border-line rounded-xl p-6 bg-white text-ink space-y-4">
+              <div className="flex items-start justify-between gap-4 border-b border-line pb-4">
                 <div className="space-y-1">
                   <h4 className="text-lg font-black">{form.name || 'اسم الشركة'}</h4>
                   {form.englishName && (
-                    <p className="text-xs font-semibold text-slate-500" dir="ltr">{form.englishName}</p>
+                    <p className="text-xs font-semibold text-muted" dir="ltr">{form.englishName}</p>
                   )}
-                  <p className="text-xs text-slate-600">
+                  <p className="text-xs text-ink-secondary">
                     {[form.address, form.city, form.country].filter(Boolean).join(' - ') || 'عنوان الشركة'}
                   </p>
-                  <div className="flex flex-wrap gap-3 text-[11px] text-slate-600 pt-1">
+                  <div className="flex flex-wrap gap-3 text-[11px] text-ink-secondary pt-1">
                     {form.phone && <span>هاتف: {form.phone}</span>}
                     {form.email && <span>بريد: {form.email}</span>}
                     {form.taxNumber && <span>الرقم الضريبي: {form.taxNumber}</span>}
@@ -644,7 +644,7 @@ export const CompanySettingsPage: React.FC = () => {
                   <img src={form.logoPath} alt="Logo" className="h-16 w-auto object-contain" />
                 )}
               </div>
-              <div className="text-center py-4 text-xs text-slate-500">
+              <div className="text-center py-4 text-xs text-muted">
                 نموذج توضيحي لكيفية ظهور بيانات الشركة في الفواتير، أوامر الشراء، أوامر الإنتاج، أذون المخازن، وتقارير الإدارة.
               </div>
             </div>

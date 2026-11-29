@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   TrendingUp, TrendingDown, DollarSign, Wallet,
   RefreshCw, ArrowUpRight, ArrowDownRight, BarChart3
@@ -9,6 +10,7 @@ import {
 } from 'recharts';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../../../services/domains/auth/AuthService';
+import { CompanyService } from '../../../services/domains/organization/CompanyService';
 import { queryFinanceOverviewMetrics } from '../../../services/domains/dashboard/DashboardQueryScopeService';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -26,6 +28,8 @@ interface Metrics {
 
 export const FinanceOverviewPage: React.FC = () => {
   const pageCopy = useActivityPageCopy('finance');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const companyFilter = searchParams.get('company') || '';
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<Metrics>({
@@ -51,7 +55,8 @@ export const FinanceOverviewPage: React.FC = () => {
         to: format(endOfMonth(new Date()), 'yyyy-MM-dd'),
       };
       const actor = AuthService.requireAuth();
-      const monthMetrics = queryFinanceOverviewMetrics(db, thisMonth.from, thisMonth.to, actor);
+      const companyId = companyFilter || undefined;
+      const monthMetrics = queryFinanceOverviewMetrics(db, thisMonth.from, thisMonth.to, actor, companyId);
       setMetrics(monthMetrics);
 
       const sixMonths: { month: string; revenue: number; expenses: number }[] = [];
@@ -60,7 +65,7 @@ export const FinanceOverviewPage: React.FC = () => {
         d.setMonth(d.getMonth() - i);
         const from = format(startOfMonth(d), 'yyyy-MM-dd');
         const to = format(endOfMonth(d), 'yyyy-MM-dd');
-        const monthly = queryFinanceOverviewMetrics(db, from, to, actor);
+        const monthly = queryFinanceOverviewMetrics(db, from, to, actor, companyId);
         sixMonths.push({
           month: format(d, 'MMM'),
           revenue: monthly.totalRevenue,
@@ -78,7 +83,17 @@ export const FinanceOverviewPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyFilter]);
+
+  const companyName = useMemo(() => {
+    if (!companyFilter) return '';
+    try {
+      return new CompanyService().getAllCompanies(false).find((c) => c.id === companyFilter)?.name || '';
+    } catch {
+      return '';
+    }
+  }, [companyFilter]);
 
   const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 0 }).format(n) + ' ج';
 
@@ -107,6 +122,26 @@ export const FinanceOverviewPage: React.FC = () => {
           </button>
         }
       />
+
+      {companyFilter && (
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-border bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-primary">
+            مؤشرات شركة: {companyName || companyFilter}
+            <button
+              type="button"
+              onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                next.delete('company');
+                setSearchParams(next, { replace: true });
+              }}
+              className="text-primary hover:text-danger"
+              title="إزالة فلتر الشركة"
+            >
+              ×
+            </button>
+          </span>
+        </div>
+      )}
 
       {loadError && (
         <div role="alert" className="rounded-xl border border-danger bg-danger-soft px-4 py-3 text-sm text-danger">

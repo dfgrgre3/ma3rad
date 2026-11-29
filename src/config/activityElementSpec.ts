@@ -150,30 +150,9 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
     'print': {},
   },
   '/inventory/hub': {},
-  '/inventory/warehouse-stock': {
-    'new-transfer': { hiddenPath: '/inventory/transfers' },
-    'new-count': { hiddenPath: '/inventory/counts' },
-    'new-adjustment': { hiddenPath: '/inventory/adjustments' },
-    'expiry': { hiddenPath: '/inventory/expiry' },
-    'export': {},
-    'print': {},
-  },
-  '/inventory/showroom-stock': {
-    'new-transfer': { hiddenPath: '/inventory/transfers' },
-    'export': {},
-    'print': {},
-  },
   '/inventory/ledger': {
     'export': {},
     'print': {},
-  },
-  '/inventory/transfers': {
-    'new-transfer': {},
-    'approve': {},
-    'execute': {},
-    'receive': {},
-    'print': {},
-    'export': {},
   },
   '/inventory/counts': {
     'new-count': {},
@@ -211,9 +190,6 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
     'run': {},
     'export': {},
     'print': {},
-  },
-  '/inventory/alerts': {
-    'export': {},
   },
   '/inventory/expiry': {
     'new-batch': {},
@@ -579,7 +555,6 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
 
   // ── HR ─────────────────────────────────────────────────────────────
   '/hr/dashboard': {},
-  '/hr/alerts': {},
   '/employees': {
     'new-employee': { labels: { construction: 'عامل / مهندس موقع', hospitality: 'موظف فندقي', healthcare: 'موظف عيادة', education: 'موظف مدرسة', workshop: 'فني / موظف', manufacturing: 'عامل إنتاج', logistics: 'موظف تشغيل', import_export: 'موظف', professional_services: 'محاسب / مستشار' } },
     'contracts': { hiddenPath: '/employees/contracts' },
@@ -614,7 +589,6 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
     'export': {},
   },
   '/employees/payroll/calendar': {},
-  '/employees/payroll/notification-settings': {},
   '/employees/commissions': {
     'new-rule': {},
     'calculate': {},

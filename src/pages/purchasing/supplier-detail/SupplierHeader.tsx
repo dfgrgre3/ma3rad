@@ -163,7 +163,7 @@ export const SupplierHeader: React.FC<SupplierHeaderProps> = ({
       {/* Navigation Tabs */}
       <div className="flex items-center gap-1 mt-4 overflow-x-auto border-t border-line pt-3">
         {TABS.filter((t) => {
-          if (['invoices', 'orders', 'returns', 'scorecard', 'price_history'].includes(t.id)) return canViewPurchases;
+          if (['invoices', 'orders', 'returns', 'scorecard', 'price_history', 'items', 'documents', 'ratings'].includes(t.id)) return canViewPurchases;
           if (['payments', 'statement'].includes(t.id)) return canViewFinancials;
           return true;
         }).map((t) => {

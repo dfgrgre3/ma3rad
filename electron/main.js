@@ -33,6 +33,8 @@ const tailscaleService = require('./tailscaleService');
 const { registerLicenseHandlers } = require('./licenseGuard');
 const { registerNotificationHandlers } = require('./notificationHandlers');
 const { configureAutoUpdater, createRollbackBackup } = require('./autoUpdater');
+const { registerPlatformCommandHandlers } = require('./platformCommands');
+const { startPlatformLiveSocket } = require('./platformLiveSocket');
 // electron-updater is lazily loaded in autoUpdater.js to avoid accessing 'app' before ready
 const { getMaxDatabaseSize, getMaxV8HeapSize } = require('./databaseMemoryPolicy');
 const { configureHwidCache, warmUpHardwareId, getHardwareId } = require('./hardwareId');
@@ -176,6 +178,7 @@ let restartAfterGracefulClose = false;
 let shutdownAfterGracefulClose = false;
 let pendingUpdateInstall = false;
 let updateController = null;
+let platformLiveSocket = null;
 
 // E2E runs use isolated temporary data directories and may launch multiple
 // Electron instances sequentially in one worker. Keep the production single-
@@ -520,7 +523,7 @@ const licenseGuard = registerLicenseHandlers({
 
 const { FileIntegrityChecker } = require('./security/fileIntegrity');
 const integrityChecker = new FileIntegrityChecker(path.join(__dirname, '..'));
-const PRELOAD_INTEGRITY_SHA256 = 'bee82c6d02eaf8480c6d0904ae27f8b8a227671e7228a6460d17f998d24e3887';
+const PRELOAD_INTEGRITY_SHA256 = 'df7118788fdcbe6ba3b00ca1b1d9b295ced97d471ea62bfc87568f7238e77cb2';
 const ENTRY_SOURCE_INTEGRITY_SHA256 = '3b1873352455d5a2d2132b3d677fb41df810410c9467a7e0b5477023148b134e';
 const SECURITY_SOURCE_INTEGRITY_SHA256 = '0010fb4c0e6c72bc45ab67fd8a9e10254720794afcd624643608757bdd795f0b';
 const SECURITY_PACKAGED_LOADER_INTEGRITY_SHA256 = 'a9c3529f826ef81f74b6f8638af4ca9595f18d3663c3c03999e68ad13605c463';
@@ -836,7 +839,9 @@ ipcMain.handle('central:request', async (event, request) => {
     || targetPathname.startsWith('/api/v1/device/provisioning/')
     || targetPathname.startsWith('/api/v1/device/tenant-users/')
     || targetPathname === '/api/v1/device/notifications';
-  const usesCredential = requiresCredential || isProvisioningChannel || targetPathname === '/api/v1/releases';
+  const isLiveControlsChannel = targetPathname === '/api/v1/client/live-controls';
+  const usesCredential = requiresCredential || isProvisioningChannel || isLiveControlsChannel
+    || targetPathname === '/api/v1/releases';
   const credential = usesCredential ? await loadCentralCredential() : null;
   if (requiresCredential && !credential) throw new Error('This device is not activated with the central platform.');
   let requestBody = request.body;
@@ -855,7 +860,7 @@ ipcMain.handle('central:request', async (event, request) => {
   if (credential && ['/api/v1/configuration/establishment', '/api/v1/configuration/current', '/api/v1/releases'].includes(targetPathname)) {
     headers['X-Device-Credential'] = credential;
   }
-  if (credential && isProvisioningChannel) {
+  if (credential && (isProvisioningChannel || isLiveControlsChannel)) {
     headers['X-Device-Credential'] = credential;
   }
   const controller = new AbortController();
@@ -972,6 +977,25 @@ app.whenReady().then(async () => {
       }
     },
   });
+  const platformCommands = registerPlatformCommandHandlers({
+    getCredential: loadCentralCredential,
+    getDeviceId: async () => getHardwareId(),
+    validateIpcSender,
+  });
+  // Live command channel: push commands from the platform to this desktop
+  // instantly. The renderer's HTTP poll remains a fallback for lost sockets.
+  if (process.env.CERAMISYS_LIVE_CHANNEL !== '0') {
+    try {
+      platformLiveSocket = startPlatformLiveSocket({
+        origin: CENTRAL_API_URL?.origin,
+        getCredential: loadCentralCredential,
+        getDeviceId: async () => getHardwareId(),
+        reportResult: (commandId, ok, error) => platformCommands.reportCommandResult(commandId, ok, error),
+      });
+    } catch (error) {
+      console.warn('[live-channel] Could not start:', error && error.message ? error.message : error);
+    }
+  }
   updateController = configureAutoUpdater({
     app,
     ipcMain,
@@ -1002,6 +1026,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  try { platformLiveSocket?.stop(); } catch { /* ignore */ }
   if (syncRelay) {
     void syncRelay.close().catch((error) => {
       console.error('Failed to close the local sync relay cleanly:', error);

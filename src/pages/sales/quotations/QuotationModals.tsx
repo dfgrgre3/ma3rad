@@ -39,12 +39,15 @@ export interface FormState {
   discount: string;
   tax: string;
   notes: string;
+  deliveryTerms: string;
+  paymentTerms: string;
   lines: Line[];
   serviceLines: ServiceLine[];
 }
 
 export const emptyForm = (): FormState => ({
   customerId: '', warehouseId: '', salesRepId: '', validDays: '15', discount: '', tax: '', notes: '',
+  deliveryTerms: '', paymentTerms: '',
   lines: [{ productId: '', uom: '', quantity: 0, unitPrice: 0, discountAmount: 0 }],
   serviceLines: [],
 });
@@ -375,6 +378,16 @@ export const QuotationModals: React.FC<QuotationModalsProps> = ({
           <input value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line" placeholder="الأسعار شاملة النقل..." />
         </div>
       </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label className="font-bold text-ink block mb-1">شروط التسليم</label>
+          <input value={form.deliveryTerms} onChange={(e) => setForm((p) => ({ ...p, deliveryTerms: e.target.value }))} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line" placeholder="مثال: التسليم خلال 15 يومًا من التوقيع" />
+        </div>
+        <div>
+          <label className="font-bold text-ink block mb-1">شروط الدفع</label>
+          <input value={form.paymentTerms} onChange={(e) => setForm((p) => ({ ...p, paymentTerms: e.target.value }))} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line" placeholder="مثال: 50% مقدماً و50% عند التسليم" />
+        </div>
+      </div>
 
       <div className="flex items-center justify-between bg-warning-soft border border-warning-border rounded-xl px-4 py-3">
         <span className="text-xs font-bold text-warning">صافي قيمة المقايسة</span>
@@ -449,6 +462,12 @@ export const QuotationModals: React.FC<QuotationModalsProps> = ({
       </div>
     )}
     {detail.notes && <div className="bg-warning-soft border border-warning-border rounded-xl p-3 text-[11px] text-warning mb-4"><b>ملاحظات:</b> {detail.notes}</div>}
+    {(detail.deliveryTerms || detail.paymentTerms) && (
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+        {detail.deliveryTerms && <div className="bg-surface-muted border border-line rounded-xl p-3 text-[11px]"><b className="text-ink">شروط التسليم:</b> <span className="text-ink-secondary">{detail.deliveryTerms}</span></div>}
+        {detail.paymentTerms && <div className="bg-surface-muted border border-line rounded-xl p-3 text-[11px]"><b className="text-ink">شروط الدفع:</b> <span className="text-ink-secondary">{detail.paymentTerms}</span></div>}
+      </div>
+    )}
     {(detail.followUpDate || detail.followUpNotes || detail.convertedOrderNumber) && (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
         <Info label="المتابعة القادمة" value={detail.followUpDate || '—'} sub={detail.followUpNotes || ''} />

@@ -9,6 +9,7 @@ import type { ReorderSuggestion, SupplierRfqRow, SupplierRfqItem, SupplierQuotat
 const QUOTE_MONEY_FIELDS = ['total_amount'] as const;
 const QUOTE_ITEM_MONEY_FIELDS = ['unit_cost', 'total_cost'] as const;
 import { ProcurementServicePart01 } from './ProcurementServicePart01';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export abstract class ProcurementSupplierRfqService extends ProcurementServicePart01 {
   public getReorderSuggestions(warehouseId?: string): ReorderSuggestion[] {
@@ -342,6 +343,7 @@ export abstract class ProcurementSupplierRfqService extends ProcurementServicePa
             ) VALUES (?, ?, ?, ?, ?, ?, 0, ROUND(?*100), ROUND(?*100))
           `, [`poi_${uuidv4().substring(0, 8)}`, orderId, item.productId, item.productName || 'صنف سيراميك', item.quantityM2, boxes, item.unitCost, item.totalCost]);
         }
+        new BusinessRecordSyncService(db).capture(db, 'purchase_order', orderId, 'CREATE');
       }
 
       return { orderId };

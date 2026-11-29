@@ -1,4 +1,5 @@
 // Core types, errors, row mappers and shared helpers for the Platform Admin API client.
+import { safeJsonArray, toNumber } from '../platformUtils';
 import type {
   PlatformLicense,
   PlatformDevice,
@@ -130,21 +131,9 @@ export interface PlatformRoleSummary {
   isSystem: number | boolean;
 }
 
-export function safeJsonArray(value: unknown): string[] {
-  if (Array.isArray(value)) return value.map(String).filter(Boolean);
-  if (typeof value !== 'string' || !value.trim()) return [];
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function toNumber(value: unknown, fallback = 0): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
+// safeJsonArray/toNumber are re-exported from platformUtils so every platform
+// module shares one implementation.
+export { safeJsonArray, toNumber };
 
 /** Map a central `platform_licenses` row (+ joined tenant/plan names) to the UI type. */
 export function mapCentralLicense(row: Record<string, any>): PlatformLicense {

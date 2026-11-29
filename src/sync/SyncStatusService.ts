@@ -5,6 +5,10 @@ import { PendingChangeService } from './PendingChangeService.ts';
 import type { SyncBranchStatus, SyncOverview } from '../types/sync/index.ts';
 
 const ONLINE_WINDOW_MS = 5 * 60 * 1000;
+// Presence only needs minute-level freshness; the sync worker calls
+// touchBranch every cycle, and DatabaseManager.run() marks the database
+// dirty even for no-op writes — so the UPDATE is skipped while fresh.
+const TOUCH_BRANCH_MIN_INTERVAL_SECONDS = 60;
 
 function count(db: DatabaseManager, sql: string, params: unknown[] = []): number {
   return Number(db.query<{ count: number }>(sql, params as any[])[0]?.count ?? 0);
@@ -118,6 +122,14 @@ export class SyncStatusService {
 
   /** Record a successful contact with a branch (called by the sync worker). */
   touchBranch(branchId: string, syncedAt: string = new Date().toISOString()): void {
+    const fresh = this.db.query<{ fresh: number }>(
+      `SELECT CASE WHEN last_contact_at IS NOT NULL
+         AND datetime(last_contact_at) >= datetime('now', '-${TOUCH_BRANCH_MIN_INTERVAL_SECONDS} seconds')
+       THEN 1 ELSE 0 END AS fresh
+       FROM sync_branches WHERE branch_id = ?`,
+      [branchId]
+    )[0];
+    if (fresh?.fresh === 1) return;
     this.db.run(
       `UPDATE sync_branches
        SET last_contact_at = CURRENT_TIMESTAMP, last_sync_at = ?, updated_at = CURRENT_TIMESTAMP

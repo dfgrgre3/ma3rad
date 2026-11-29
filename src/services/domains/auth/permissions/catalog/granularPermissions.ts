@@ -36,6 +36,7 @@ export const GRANULAR_PAGE_PERMISSIONS: PermissionDef[] = [
   { code: 'quotations.print', name: 'طباعة عرض سعر', module: 'QUOTATIONS' },
   { code: 'orders.print', name: 'طباعة طلب بيع', module: 'ORDERS' },
   { code: 'orders.convert', name: 'تحويل الطلب إلى فاتورة', module: 'ORDERS' },
+  { code: 'orders.reschedule', name: 'إعادة جدولة موعد تسليم طلب', module: 'ORDERS' },
   { code: 'returns.print', name: 'طباعة مرتجع بيع', module: 'RETURNS' },
   { code: 'returns.delete', name: 'حذف مرتجع بيع', module: 'RETURNS' },
 

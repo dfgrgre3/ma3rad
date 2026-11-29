@@ -14,7 +14,9 @@ export interface ApprovalPolicy {
   maxValue: number | null;
   expiresAfterHours: number | null;
   approvalMode: 'SINGLE' | 'MULTI';
-  scopeType: 'BRANCH' | 'WAREHOUSE' | 'GLOBAL';
+  scopeType: 'BRANCH' | 'WAREHOUSE' | 'COMPANY' | 'SITE' | 'PROJECT' | 'GLOBAL';
+  /** قيمة البُعد المستهدف (معرّف الشركة/الموقع/المشروع/الفرع/المستودع)؛ NULL = كامل البُعد. */
+  scopeId: string | null;
   updatedAt: string;
 }
 
@@ -81,7 +83,7 @@ export class ApprovalPolicyService {
     return row ? this.mapPolicy(row) : {
       operationCode, mode: operationCode === 'inventory.adjustment.create' ? 'APPROVAL' : 'DIRECT', executorRoles: [], approverRoles: [], minApprovals: 1,
       allowSelfApproval: false, maxValue: null, expiresAfterHours: null, updatedAt: '',
-      approvalMode: 'SINGLE', scopeType: 'BRANCH',
+      approvalMode: 'SINGLE', scopeType: 'BRANCH', scopeId: null,
     };
   }
 
@@ -101,7 +103,7 @@ export class ApprovalPolicyService {
     return OPERATION_CODES.has(operationCode);
   }
 
-  setPolicy(input: Omit<ApprovalPolicy, 'updatedAt' | 'approvalMode' | 'scopeType'> & Partial<Pick<ApprovalPolicy, 'approvalMode' | 'scopeType'>>): void {
+  setPolicy(input: Omit<ApprovalPolicy, 'updatedAt' | 'approvalMode' | 'scopeType' | 'scopeId'> & Partial<Pick<ApprovalPolicy, 'approvalMode' | 'scopeType' | 'scopeId'>>): void {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'approvals.settings.manage');
     if (!OPERATION_CODES.has(input.operationCode)) throw new Error('Unknown approval operation.');
@@ -117,20 +119,24 @@ export class ApprovalPolicyService {
       if (!Array.isArray(values) || values.some((role) => !roles.includes(role))) throw new Error('Unknown role in approval policy.');
       return [...new Set(values)];
     };
+    const scopeTypes = ['BRANCH', 'WAREHOUSE', 'COMPANY', 'SITE', 'PROJECT', 'GLOBAL'];
+    const scopeType = scopeTypes.includes(input.scopeType || '') ? input.scopeType! : 'BRANCH';
+    const scopeId = scopeType === 'GLOBAL' ? null : (input.scopeId?.trim() || null);
     this.db.run(`
       INSERT INTO approval_policies (
         operation_code, mode, executor_roles, approver_roles, min_approvals,
-        allow_self_approval, max_value, expires_after_hours, approval_mode, scope_type, updated_by, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ROUND(?*100), ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        allow_self_approval, max_value, expires_after_hours, approval_mode, scope_type, scope_id, updated_by, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ROUND(?*100), ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(operation_code) DO UPDATE SET mode = excluded.mode,
         executor_roles = excluded.executor_roles, approver_roles = excluded.approver_roles,
         min_approvals = excluded.min_approvals, allow_self_approval = excluded.allow_self_approval,
         max_value = excluded.max_value, expires_after_hours = excluded.expires_after_hours,
         approval_mode = excluded.approval_mode, scope_type = excluded.scope_type,
+        scope_id = excluded.scope_id,
         updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP
     `, [input.operationCode, input.mode, JSON.stringify(validateRoles(input.executorRoles)), JSON.stringify(validateRoles(input.approverRoles)),
       minApprovals, input.allowSelfApproval ? 1 : 0, maxValue, expiresAfterHours,
-      input.approvalMode === 'MULTI' ? 'MULTI' : 'SINGLE', ['BRANCH', 'WAREHOUSE', 'GLOBAL'].includes(input.scopeType || '') ? input.scopeType : 'BRANCH', actor.id]);
+      input.approvalMode === 'MULTI' ? 'MULTI' : 'SINGLE', scopeType, scopeId, actor.id]);
   }
 
   private mapPolicy(row: any): ApprovalPolicy {
@@ -141,7 +147,9 @@ export class ApprovalPolicyService {
     return {
       operationCode: row.operationCode, mode: row.mode, executorRoles: parseRoles(row.executorRoles), approverRoles: parseRoles(row.approverRoles),
       minApprovals: Number(row.minApprovals) || 1, allowSelfApproval: Boolean(row.allowSelfApproval),
-      approvalMode: row.approvalMode === 'MULTI' ? 'MULTI' : 'SINGLE', scopeType: ['BRANCH','WAREHOUSE','GLOBAL'].includes(row.scopeType) ? row.scopeType : 'BRANCH',
+      approvalMode: row.approvalMode === 'MULTI' ? 'MULTI' : 'SINGLE',
+      scopeType: ['BRANCH','WAREHOUSE','COMPANY','SITE','PROJECT','GLOBAL'].includes(row.scopeType) ? row.scopeType : 'BRANCH',
+      scopeId: row.scopeId ?? row.scope_id ?? null,
       maxValue: (row.max_value ?? row.maxValue) == null ? null : Number(row.max_value ?? row.maxValue) / 100, expiresAfterHours: row.expiresAfterHours == null ? null : Number(row.expiresAfterHours),
       updatedAt: row.updatedAt,
     };

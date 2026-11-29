@@ -60,6 +60,12 @@ export interface DashboardPrefsLike {
   kpis?: string[];
   /** Selected quick-action paths (`to`), in display order. */
   quickActions?: string[];
+  /**
+   * Activity dashboard KPI card visibility: group id → hidden card ids.
+   * Used by grouped KPI boards (e.g. the manufacturing activity dashboard);
+   * groups/cards not listed here stay visible.
+   */
+  activityKpiHidden?: Record<string, string[]>;
 }
 
 /** Arabic labels for the customizable pulse widgets (customize dialog). */

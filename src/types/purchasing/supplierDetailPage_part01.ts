@@ -1,7 +1,7 @@
 import React from 'react';
-import { Building2, FileText, DollarSign, ShoppingBag, RotateCcw, Receipt, ShieldCheck, TrendingDown } from 'lucide-react';
+import { Building2, FileText, DollarSign, ShoppingBag, RotateCcw, Receipt, ShieldCheck, TrendingDown, Package, Paperclip, Star } from 'lucide-react';
 
-export type Tab = 'overview' | 'invoices' | 'payments' | 'orders' | 'returns' | 'statement' | 'scorecard' | 'price_history';
+export type Tab = 'overview' | 'invoices' | 'payments' | 'orders' | 'returns' | 'statement' | 'scorecard' | 'price_history' | 'items' | 'documents' | 'ratings';
 
 export const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: 'overview', label: 'نظرة عامة', icon: Building2 },
@@ -12,6 +12,9 @@ export const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: 'statement', label: 'كشف الحساب التفصيلي', icon: Receipt },
   { id: 'scorecard', label: 'سجل أداء المورد', icon: ShieldCheck },
   { id: 'price_history', label: 'سجل أسعار الشراء', icon: TrendingDown },
+  { id: 'items', label: 'الأصناف التي يوردها', icon: Package },
+  { id: 'documents', label: 'المستندات والشهادات', icon: Paperclip },
+  { id: 'ratings', label: 'سجل التقييمات', icon: Star },
 ];
 
 export const PAY_STATUS_BADGES: Record<string, { label: string; className: string }> = {

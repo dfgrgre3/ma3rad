@@ -1,4 +1,5 @@
 export type BomStatus = 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
+export type BomApprovalStatus = 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
 export type ProductionOrderStatus = 'PLANNED' | 'RELEASED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
 export type ProductionPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
 export type ProductionMaterialStatus = 'PENDING' | 'ISSUED' | 'CONSUMED' | 'SHORTAGE';
@@ -42,6 +43,9 @@ export interface BomItem {
   unit: string;
   /** Preparation loss percentage; inflates required quantity and line cost. */
   wastePercent?: number;
+  /** Alternative material used when this component is unavailable. */
+  substituteProductId?: string | null;
+  substituteName?: string | null;
   notes: string | null;
   createdAt: string;
 }
@@ -54,6 +58,14 @@ export interface BillOfMaterials {
   version: string;
   status: BomStatus;
   notes: string | null;
+  /** Effective validity window of this recipe version (ISO date strings). */
+  validFrom?: string | null;
+  validTo?: string | null;
+  approvalStatus?: BomApprovalStatus;
+  submittedBy?: string | null;
+  submittedAt?: string | null;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
   items: BomItem[];
   operations?: BomOperation[];
   estimatedCost?: number;
@@ -64,6 +76,26 @@ export interface BillOfMaterials {
   updatedAt: string;
 }
 
+/** Input for one routing operation on a BOM (setup + run time per finished unit). */
+export interface BomOperationInput {
+  workCenterId: string;
+  /** Process/step name e.g. «تشغيل الماكينة الأولى». */
+  operationName?: string;
+  /** Run time in minutes per finished unit. */
+  minutesPerUnit: number;
+  /** One-time setup time in minutes per production order/batch. */
+  setupMinutes?: number;
+  /** Number of operators required. */
+  laborCount?: number;
+  skillRequired?: string;
+  tools?: string;
+  safetyInstructions?: string;
+  qcPoints?: string;
+  instructions?: string;
+  /** Machine / equipment group assigned to this step (a work_centers id). */
+  machineId?: string;
+}
+
 /** Routing template line stored on a BOM (minutes per finished unit). */
 export interface BomOperation {
   id: string;
@@ -72,6 +104,17 @@ export interface BomOperation {
   workCenterName?: string;
   sequence: number;
   minutesPerUnit: number;
+  operationName?: string | null;
+  setupMinutes?: number;
+  laborCount?: number;
+  skillRequired?: string | null;
+  tools?: string | null;
+  safetyInstructions?: string | null;
+  qcPoints?: string | null;
+  instructions?: string | null;
+  machineId?: string | null;
+  machineName?: string | null;
+  routingApproved?: boolean;
   createdAt: string;
 }
 
@@ -121,6 +164,10 @@ export interface ProductionOrder {
   producedQty: number;
   branchId: string;
   branchName?: string | null;
+  companyId?: string | null;
+  siteId?: string | null;
+  projectId?: string | null;
+  costCenterId?: string | null;
   warehouseId: string | null;
   warehouseName?: string | null;
   salesOrderId: string | null;
@@ -563,6 +610,7 @@ export interface CreateProductionLineDTO {
   name: string;
   description?: string;
   branchId?: string;
+  siteId?: string;
 }
 
 export interface UpdateProductionLineDTO {
@@ -576,6 +624,8 @@ export interface UpdateBomDTO {
   name?: string;
   version?: string;
   notes?: string | null;
+  validFrom?: string | null;
+  validTo?: string | null;
   requiresFinalQc?: boolean;
   /** When provided, replaces the whole component list (DRAFT only). */
   items?: CreateBomDTO['items'];
@@ -586,8 +636,10 @@ export interface CreateBomDTO {
   name: string;
   version?: string;
   notes?: string;
-  items: Array<{ componentProductId: string; quantity: number; unit?: string; wastePercent?: number; notes?: string }>;
-  operations?: Array<{ workCenterId: string; minutesPerUnit: number }>;
+  validFrom?: string;
+  validTo?: string;
+  items: Array<{ componentProductId: string; quantity: number; unit?: string; wastePercent?: number; substituteProductId?: string; notes?: string }>;
+  operations?: BomOperationInput[];
   requiresFinalQc?: boolean;
 }
 
@@ -600,6 +652,8 @@ export interface CreateProductionOrderDTO {
   dueDate?: string;
   branchId?: string;
   warehouseId?: string;
+  siteId?: string;
+  projectId?: string;
   operations?: Array<{ workCenterId: string; plannedMinutes: number }>;
   salesOrderId?: string;
   orderItemId?: string;
@@ -623,6 +677,8 @@ export interface CreateProductionOrderFromSalesItemDTO {
   dueDate?: string;
   branchId?: string;
   warehouseId?: string;
+  siteId?: string;
+  projectId?: string;
   operations?: Array<{ workCenterId: string; plannedMinutes: number }>;
   notes?: string;
   requiresApproval?: boolean;

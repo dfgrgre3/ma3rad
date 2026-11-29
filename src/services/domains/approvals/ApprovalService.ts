@@ -10,12 +10,12 @@ export class ApprovalService {
   private readonly requests = new ApprovalRequestService();
   private readonly decisions = new ApprovalDecisionService();
 
-  getRequests(status = 'ALL', search = '', type = 'ALL'): ApprovalRequest[] {
-    return this.queries.getRequests(status, search, type);
+  getRequests(status = 'ALL', search = '', type = 'ALL', companyId?: string): ApprovalRequest[] {
+    return this.queries.getRequests(status, search, type, companyId);
   }
 
-  getStats(): { pending: number; approved: number; rejected: number; cancelled: number; expired: number } {
-    return this.queries.getStats();
+  getStats(companyId?: string): { pending: number; approved: number; rejected: number; cancelled: number; expired: number } {
+    return this.queries.getStats(companyId);
   }
 
   createRequest(input: CreateApprovalRequestInput): ApprovalRequest {

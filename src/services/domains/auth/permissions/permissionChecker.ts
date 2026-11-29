@@ -80,11 +80,25 @@ export class PermissionChecker {
     const grants = new Set<string>(roleCodes);
     const denies = new Set<string>();
     try {
-      const rows = db.query<{ code: string; effect: string }>(
-        `SELECT permission_code AS code, COALESCE(effect, 'GRANT') AS effect
-         FROM user_permissions WHERE user_id = ?`,
-        [user.id]
-      );
+      // المنح الموسّقة بالنطاق (company/site/project) لا تدخل المجموعات
+      // المسطّحة — يقيّمها AuthorizationService مقابل سياق العملية.
+      // المحاولة الأولى بالأعمدة الجديدة، والثانية بالتوافق مع المخطط القديم.
+      let rows: { code: string; effect: string }[];
+      try {
+        rows = db.query<{ code: string; effect: string; scoped: number }>(
+          `SELECT permission_code AS code, COALESCE(effect, 'GRANT') AS effect,
+                  CASE WHEN COALESCE(company_id,'') <> '' OR COALESCE(site_id,'') <> '' OR COALESCE(project_id,'') <> ''
+                       THEN 1 ELSE 0 END AS scoped
+           FROM user_permissions WHERE user_id = ?`,
+          [user.id]
+        ).filter((r) => Number(r.scoped) === 0);
+      } catch {
+        rows = db.query<{ code: string; effect: string }>(
+          `SELECT permission_code AS code, COALESCE(effect, 'GRANT') AS effect
+           FROM user_permissions WHERE user_id = ?`,
+          [user.id]
+        );
+      }
       for (const r of rows) {
         if (String(r.effect).toUpperCase() === 'DENY') denies.add(r.code);
         else grants.add(r.code);

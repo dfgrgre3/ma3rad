@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
-import { CalendarCheck, Clock3, Coffee, Download, FileUp, Loader2, Search, Settings2, ShieldCheck, Users } from 'lucide-react';
+import { CalendarCheck, Clock3, Coffee, Download, FileUp, Loader2, Search, ShieldCheck, Users } from 'lucide-react';
 import type { AttendanceStatus } from '../../../services/domains/hr/EmployeeService';
 import {
   AttendanceService,
@@ -12,34 +12,51 @@ import {
   type AttendanceBreakEntry,
   type AttendanceEmployee,
   type AttendanceEntry,
-  type AttendanceShift,
   type AttendanceReportRow,
 } from '../../../services/domains/hr/AttendanceService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { localDateString } from '../../../utils/shared/date';
 
-type Tab = 'daily' | 'schedules' | 'report' | 'corrections' | 'import';
+type Tab = 'daily' | 'report' | 'corrections' | 'import';
 type ManualForm = { status: AttendanceStatus; checkIn: string; checkOut: string; late: string; overtime: string; notes: string };
-const WEEKDAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const STATUS_LABELS: Record<AttendanceStatus, string> = {
-  PRESENT: 'حاضر', LATE: 'متأخر', ABSENT: 'غائب', LEAVE: 'إجازة',
-  HOLIDAY: 'عطلة', WEEKEND: 'راحة أسبوعية',
+  PRESENT: 'حاضر',
+  ABSENT: 'غائب',
+  LATE: 'متأخر',
+  EARLY_LEAVE: 'انصراف مبكر',
+  CHECK_IN_ONLY: 'حضور بدون انصراف',
+  CHECK_OUT_ONLY: 'انصراف بدون حضور',
+  LEAVE: 'إجازة معتمدة',
+  MISSION: 'مأمورية',
+  WEEKEND: 'راحة أسبوعية',
+  HOLIDAY: 'عطلة رسمية',
+  MISSED_PUNCH: 'نسيان بصمة',
+  INVALID_PUNCH: 'حركة غير صحيحة',
+  PARTIAL_ATTENDANCE: 'حضور جزئي',
+  NEEDS_REVIEW: 'يوم يحتاج إلى مراجعة',
 };
 const STATUS_COLORS: Record<AttendanceStatus, string> = {
   PRESENT: 'bg-success-soft text-success border-success-border',
   LATE: 'bg-warning-soft text-warning border-warning-border',
+  EARLY_LEAVE: 'bg-warning-soft text-warning border-warning-border',
+  CHECK_IN_ONLY: 'bg-warning-soft text-warning border-warning-border',
+  CHECK_OUT_ONLY: 'bg-warning-soft text-warning border-warning-border',
+  MISSED_PUNCH: 'bg-warning-soft text-warning border-warning-border',
+  PARTIAL_ATTENDANCE: 'bg-warning-soft text-warning border-warning-border',
+  NEEDS_REVIEW: 'bg-warning-soft text-warning border-warning-border',
   ABSENT: 'bg-danger-soft text-danger border-danger-border',
+  INVALID_PUNCH: 'bg-danger-soft text-danger border-danger-border',
   LEAVE: 'bg-accent-soft text-primary border-accent-border',
+  MISSION: 'bg-accent-soft text-primary border-accent-border',
   HOLIDAY: 'bg-accent-soft text-primary border-accent-border',
   WEEKEND: 'bg-surface-sunken text-ink-secondary border-line',
 };
-const EDITABLE_STATUSES: AttendanceStatus[] = ['PRESENT', 'LATE', 'ABSENT', 'LEAVE'];
+const EDITABLE_STATUSES: AttendanceStatus[] = [
+  'PRESENT', 'LATE', 'EARLY_LEAVE', 'ABSENT', 'LEAVE', 'MISSION',
+  'CHECK_IN_ONLY', 'CHECK_OUT_ONLY', 'MISSED_PUNCH', 'PARTIAL_ATTENDANCE', 'NEEDS_REVIEW',
+];
 const today = () => localDateString();
-const emptyShift = () => ({
-  name: '', startTime: '09:00', endTime: '17:00', breakMinutes: 0,
-  graceMinutes: 0, overtimeAfterMinutes: 0, workdays: [0, 1, 2, 3, 4],
-});
 const csvCell = (value: unknown) => {
   const text = String(value ?? '');
   const safe = typeof value === 'string' && /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
@@ -98,17 +115,12 @@ export const AttendancePage: React.FC = () => {
   const [employees, setEmployees] = useState<AttendanceEmployee[]>([]);
   const [records, setRecords] = useState<AttendanceEntry[]>([]);
   const [report, setReport] = useState<AttendanceReportRow[]>([]);
-  const [shifts, setShifts] = useState<AttendanceShift[]>([]);
-  const [assignments, setAssignments] = useState<ReturnType<typeof AttendanceService.getAssignments>>([]);
   const [holidays, setHolidays] = useState<Array<{ id: string; date: string; name: string }>>([]);
   const [requests, setRequests] = useState<AttendanceCorrection[]>([]);
   const [correctionHistory, setCorrectionHistory] = useState<AttendanceCorrectionHistory[]>([]);
   const [auditHistory, setAuditHistory] = useState<AttendanceAuditEntry[]>([]);
   const [breaks, setBreaks] = useState<AttendanceBreakEntry[]>([]);
   const [forms, setForms] = useState<Record<string, ManualForm>>({});
-  const [newShift, setNewShift] = useState(emptyShift);
-  const [assignment, setAssignment] = useState({ employeeId: '', shiftId: '', from: today(), to: '' });
-  const [holiday, setHoliday] = useState({ date: today(), name: '' });
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<Tab>('daily');
   const [loading, setLoading] = useState(true);
@@ -121,13 +133,11 @@ export const AttendancePage: React.FC = () => {
     setLoading(true);
     void (async () => {
       try {
-        const [currentEmployees, recordsData, breaksData, reportData, shiftsData, assignmentsData, holidaysData, requestsData, correctionHistoryData, auditHistoryData] = await Promise.all([
+        const [currentEmployees, recordsData, breaksData, reportData, holidaysData, requestsData, correctionHistoryData, auditHistoryData] = await Promise.all([
           AttendanceService.getEmployeesAsync(),
           AttendanceService.getAttendanceByDateAsync(date),
           AttendanceService.getBreaksByDateAsync(date),
           AttendanceService.getMonthlyReportAsync(period),
-          AttendanceService.getShiftsAsync(),
-          AttendanceService.getAssignmentsAsync(),
           AttendanceService.getHolidaysAsync(period),
           AttendanceService.getCorrectionRequestsAsync(),
           AttendanceService.getCorrectionHistoryAsync(period),
@@ -137,8 +147,6 @@ export const AttendancePage: React.FC = () => {
         setRecords(recordsData);
         setBreaks(breaksData);
         setReport(reportData);
-        setShifts(shiftsData);
-        setAssignments(assignmentsData);
         setHolidays(holidaysData);
         setRequests(requestsData);
         setCorrectionHistory(correctionHistoryData);
@@ -221,9 +229,11 @@ export const AttendancePage: React.FC = () => {
 
   const filteredCount = useMemo(() => {
     const counts: Record<AttendanceStatus, number> = {
-      PRESENT: 0, LATE: 0, ABSENT: 0, LEAVE: 0, HOLIDAY: 0, WEEKEND: 0,
+      PRESENT: 0, ABSENT: 0, LATE: 0, EARLY_LEAVE: 0, CHECK_IN_ONLY: 0, CHECK_OUT_ONLY: 0,
+      LEAVE: 0, MISSION: 0, WEEKEND: 0, HOLIDAY: 0, MISSED_PUNCH: 0, INVALID_PUNCH: 0,
+      PARTIAL_ATTENDANCE: 0, NEEDS_REVIEW: 0,
     };
-    records.forEach((record) => { counts[record.status] += 1; });
+    records.forEach((record) => { counts[record.status] = (counts[record.status] || 0) + 1; });
     return counts;
   }, [records]);
 
@@ -300,7 +310,7 @@ export const AttendancePage: React.FC = () => {
   };
 
   const tabs: Array<{ id: Tab; label: string }> = [
-    { id: 'daily', label: 'اليومي' }, { id: 'schedules', label: 'الورديات والجداول' },
+    { id: 'daily', label: 'اليومي' },
     { id: 'report', label: 'الكشف الشهري' }, { id: 'corrections', label: `التصحيحات والتدقيق (${requests.length})` },
     { id: 'import', label: 'استيراد البصمة' },
   ];
@@ -493,68 +503,6 @@ export const AttendancePage: React.FC = () => {
                     emptyTitle="لا يوجد موظفون مطابقون"
                   />
                 </div>
-              </div>
-            )}
-
-            {tab === 'schedules' && (
-              <div className="space-y-5">
-                <section className="bg-surface border border-line rounded-xl p-5 space-y-4">
-                  <h2 className="font-black flex items-center gap-2"><Settings2 className="w-4 h-4" />إنشاء وردية</h2>
-                  <div className="grid md:grid-cols-3 gap-3">
-                    <label className="text-xs text-muted">اسم الوردية<input value={newShift.name} onChange={(e) => setNewShift((s) => ({ ...s, name: e.target.value }))} className="mt-1 block w-full rounded-lg border p-2 text-ink" /></label>
-                    <label className="text-xs text-muted">بداية<input type="time" value={newShift.startTime} onChange={(e) => setNewShift((s) => ({ ...s, startTime: e.target.value }))} className="mt-1 block w-full rounded-lg border p-2 text-ink" /></label>
-                    <label className="text-xs text-muted">نهاية<input type="time" value={newShift.endTime} onChange={(e) => setNewShift((s) => ({ ...s, endTime: e.target.value }))} className="mt-1 block w-full rounded-lg border p-2 text-ink" /></label>
-                    <label className="text-xs text-muted">مدة الاستراحة المتوقعة (دقيقة)<input type="number" min={0} value={newShift.breakMinutes} onChange={(e) => setNewShift((s) => ({ ...s, breakMinutes: Number(e.target.value) }))} className="mt-1 block w-full rounded-lg border p-2 text-ink" /></label>
-                    <label className="text-xs text-muted">السماح بالتأخير (دقيقة)<input type="number" min={0} value={newShift.graceMinutes} onChange={(e) => setNewShift((s) => ({ ...s, graceMinutes: Number(e.target.value) }))} className="mt-1 block w-full rounded-lg border p-2 text-ink" /></label>
-                    <label className="text-xs text-muted">مهلة بدء الإضافي (دقيقة)<input type="number" min={0} value={newShift.overtimeAfterMinutes} onChange={(e) => setNewShift((s) => ({ ...s, overtimeAfterMinutes: Number(e.target.value) }))} className="mt-1 block w-full rounded-lg border p-2 text-ink" /></label>
-                  </div>
-                  <div className="flex flex-wrap gap-3">{WEEKDAYS.map((day, index) => (
-                    <label key={day} className="text-xs flex items-center gap-1"><input type="checkbox" checked={newShift.workdays.includes(index)}
-                      onChange={(event) => setNewShift((s) => ({ ...s, workdays: event.target.checked ? [...s.workdays, index].sort() : s.workdays.filter((value) => value !== index) }))} />{day}</label>
-                  ))}</div>
-                  <button disabled={!canManage} onClick={() => runAction('shift', () => {
-                    AttendanceService.saveShift(newShift);
-                    setNewShift(emptyShift());
-                  }, 'تم حفظ الوردية.')} className="rounded-lg bg-success px-4 py-2 text-xs font-bold text-white disabled:opacity-40">حفظ الوردية</button>
-                  <div className="divide-y">{shifts.map((shift) => (
-                    <div key={shift.id} className="py-2 text-sm"><b>{shift.name}</b> · {shift.startTime}–{shift.endTime} · سماح {shift.graceMinutes} د · أيام: {shift.workdays.map((day) => WEEKDAYS[day]).join('، ')}</div>
-                  ))}</div>
-                </section>
-
-                <section className="bg-surface border border-line rounded-xl p-5 space-y-3">
-                  <h2 className="font-black">تعيين وردية لموظف</h2>
-                  <div className="grid md:grid-cols-4 gap-2">
-                    <select value={assignment.employeeId} onChange={(e) => setAssignment((s) => ({ ...s, employeeId: e.target.value }))} className="rounded-lg border p-2 text-xs">
-                      <option value="">اختر الموظف</option>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
-                    </select>
-                    <select value={assignment.shiftId} onChange={(e) => setAssignment((s) => ({ ...s, shiftId: e.target.value }))} className="rounded-lg border p-2 text-xs">
-                      <option value="">اختر الوردية</option>{shifts.filter((shift) => shift.isActive).map((shift) => <option key={shift.id} value={shift.id}>{shift.name}</option>)}
-                    </select>
-                    <input type="date" value={assignment.from} onChange={(e) => setAssignment((s) => ({ ...s, from: e.target.value }))} className="rounded-lg border p-2 text-xs" />
-                    <input type="date" value={assignment.to} onChange={(e) => setAssignment((s) => ({ ...s, to: e.target.value }))} className="rounded-lg border p-2 text-xs" aria-label="تاريخ نهاية التعيين اختياري" />
-                  </div>
-                  <button disabled={!canManage} onClick={() => runAction('assignment', () => {
-                    AttendanceService.assignShift(assignment.employeeId, assignment.shiftId, assignment.from, assignment.to || undefined);
-                    setAssignment((s) => ({ ...s, employeeId: '', shiftId: '', to: '' }));
-                  }, 'تم تعيين الوردية.')} className="rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white disabled:opacity-40">تعيين الوردية</button>
-                  <div className="divide-y">{assignments.map((item) => <div key={item.id} className="py-2 text-xs">{item.employeeName} · {item.shiftName} · {item.effectiveFrom} – {item.effectiveTo || 'مستمر'}</div>)}</div>
-                </section>
-
-                <section className="bg-surface border border-line rounded-xl p-5 space-y-3">
-                  <h2 className="font-black">العطلات الرسمية للفرع</h2>
-                  <div className="flex flex-wrap gap-2">
-                    <input aria-label="تاريخ العطلة" type="date" value={holiday.date} onChange={(e) => setHoliday((s) => ({ ...s, date: e.target.value }))} className="rounded-lg border p-2 text-xs" />
-                    <input aria-label="اسم العطلة" value={holiday.name} onChange={(e) => setHoliday((s) => ({ ...s, name: e.target.value }))} placeholder="اسم العطلة" className="rounded-lg border p-2 text-xs" />
-                    <button disabled={!canManage} onClick={() => runAction('holiday', () => {
-                      AttendanceService.addHoliday(holiday.date, holiday.name);
-                      setHoliday((s) => ({ ...s, name: '' }));
-                    }, 'تم تسجيل العطلة.')} className="rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white disabled:opacity-40">إضافة عطلة</button>
-                  </div>
-                  {holidays.map((item) => <div key={item.id} className="flex items-center justify-between gap-2 text-xs text-ink-secondary">
-                    <span>{item.date} · {item.name}</span>
-                    {canManage && <button onClick={() => runAction(item.id, () => AttendanceService.removeHoliday(item.id), 'تم حذف العطلة.')} className="text-danger">حذف</button>}
-                  </div>)}
-                </section>
               </div>
             )}
 

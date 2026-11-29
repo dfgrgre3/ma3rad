@@ -10,6 +10,7 @@ import { paymentAccountCode, postLedgerEntry } from '../../../../database/reposi
 import { localDateString } from '../../../../utils/shared/date';
 import { getOrder } from './queries';
 import { audit, logStatus } from './internals';
+import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
 import type { Order, OrderStatus } from './types';
 
 export function recordDeposit(
@@ -109,6 +110,7 @@ export function recordDeposit(
     audit(tx, actor.id, actor.fullName, 'تسجيل عربون طلب', id, {
       orderNumber: order.orderNumber, receiptId, receiptNumber, deposit, totalPaid: newPaid, remaining: Math.max(0, newRemaining)
     });
+    new BusinessRecordSyncService(tx).capture(tx, 'sales_order', id, 'UPDATE');
     return getOrder(db, access, id)!;
   }, { immediatePersist: true });
 }
@@ -206,6 +208,7 @@ export function refundDeposit(db: DatabaseManager, access: BranchAccessService, 
       [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, 'رد عربون طلب', deposit.orderId,
         JSON.stringify({ depositId, refundId, refundNumber, amount, paymentMethod: deposit.paymentMethod, reason: cleanReason })]
     );
+    new BusinessRecordSyncService(tx).capture(tx, 'sales_order', deposit.orderId, 'UPDATE');
     return refundId;
   }, { immediatePersist: true });
 }

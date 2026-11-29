@@ -69,6 +69,9 @@ export const CustomersView: React.FC = () => {
     name: '',
     phone: '',
     phone2: '',
+    email: '',
+    contactPerson: '',
+    website: '',
     nationalId: '',
     address: '',
     city: 'القاهرة',
@@ -155,6 +158,9 @@ export const CustomersView: React.FC = () => {
         name: formData.name,
         phone: formData.phone,
         phone2: formData.phone2,
+        email: formData.email || undefined,
+        contactPerson: formData.contactPerson || undefined,
+        website: formData.website || undefined,
         nationalId: formData.nationalId,
         address: formData.address,
         city: formData.city,
@@ -222,6 +228,9 @@ export const CustomersView: React.FC = () => {
                 name: '',
                 phone: '',
                 phone2: '',
+                email: '',
+                contactPerson: '',
+                website: '',
                 nationalId: '',
                 address: '',
                 city: 'القاهرة',
@@ -480,6 +489,21 @@ export const CustomersView: React.FC = () => {
                 <option value="CONTRACTOR">مقاول / مهندس ديكور</option>
                 <option value="WHOLESALE">تاجر جملة</option>
               </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label htmlFor="customer-email" className="font-bold block mb-1">البريد الإلكتروني</label>
+              <input id="customer-email" type="email" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="customer-contact" className="font-bold block mb-1">جهة الاتصال</label>
+              <input id="customer-contact" value={formData.contactPerson} onChange={(e) => setFormData({ ...formData, contactPerson: e.target.value })} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="customer-website" className="font-bold block mb-1">الموقع الإلكتروني</label>
+              <input id="customer-website" value={formData.website} onChange={(e) => setFormData({ ...formData, website: e.target.value })} className="ui-input w-full" />
             </div>
           </div>
 

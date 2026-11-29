@@ -10,6 +10,7 @@ import { ApprovalPolicyService } from './ApprovalPolicyService';
 import { NotificationService } from '../notifications/NotificationService';
 import { applyRegisteredApprovalEffect } from './ApprovalEffectRegistry';
 import { applyRegisteredRejectionEffect } from './ApprovalEffectRegistry';
+import { extractApprovalChainFromPayload, resolveUserEmployeeId, type DepartmentApprovalChainStep } from './departmentApprovalChain';
 import '../inventory/InventoryService';
 
 export class ApprovalDecisionService {
@@ -30,6 +31,9 @@ export class ApprovalDecisionService {
     if (!row) throw new Error('الطلب غير موجود.');
     if (row.status !== 'PENDING') throw new Error('تم اتخاذ قرار في هذا الطلب بالفعل.');
     if (!approved && !notes?.trim()) throw new Error('يجب كتابة سبب الرفض.');
+    // Department approval chain snapshotted at request time: it takes
+    // precedence over role-based approver lists and enforces ordered steps.
+    const approvalChain = extractApprovalChainFromPayload(row.payload);
     if (row.requestType === 'STOCK_ADJUSTMENT' && row.referenceType === 'STOCK_ADJUSTMENT') {
       const details = row.payload ? JSON.parse(row.payload) as { policy?: { approverRoles?: string[]; allowSelfApproval?: boolean; minApprovals?: number; approvalMode?: string }; operationCode?: string } : {};
       const policy = details.policy || new ApprovalPolicyService().getPolicy('inventory.adjustment.create');
@@ -52,8 +56,27 @@ export class ApprovalDecisionService {
         && !new ApprovalPolicyService().isOperation(payload.operationCode)) {
         throw new Error(`لا يمكن اعتماد هذا الطلب؛ عملية الموافقة ${payload.operationCode} غير معروفة.`);
       }
-      if (approved && payload.policy?.approverRoles?.length && !payload.policy.approverRoles.includes(actor.role) && actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN') {
+      if (approved && !approvalChain.length && payload.policy?.approverRoles?.length && !payload.policy.approverRoles.includes(actor.role) && actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN') {
         throw new Error('دور المستخدم غير مخول لاعتماد هذا الطلب.');
+      }
+    }
+    if (approvalChain.length) {
+      const approvedSoFar = this.db.query<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM approval_decisions
+         WHERE approval_request_id = ? AND decision = 'APPROVED'`,
+        [id]
+      )[0]?.count || 0;
+      if (approvedSoFar < approvalChain.length) {
+        const isAdmin = actor.role === 'ADMIN' || actor.role === 'SUPER_ADMIN';
+        if (!isAdmin) {
+          const actorEmployeeId = resolveUserEmployeeId(this.db, actor.id);
+          const required = approvalChain[approvedSoFar];
+          if (!this.stepSatisfiedBy(required, actor.role, actorEmployeeId)) {
+            throw new Error(
+              `هذا الطلب في انتظار اعتماد الخطوة ${approvedSoFar + 1} من ${approvalChain.length} بواسطة ${required.approverName || required.label || required.approverRole || 'المعتمد المحدد في سلسلة الاعتماد'}.`
+            );
+          }
+        }
       }
     }
     this.db.executeTransaction((db) => {
@@ -61,23 +84,53 @@ export class ApprovalDecisionService {
         throw new Error('تغيرت حالة الطلب؛ أعد تحميل قائمة الموافقات.');
       }
       if (!approved && !notes?.trim()) throw new Error('يجب كتابة سبب الرفض.');
-      if (!approved && row.payload) {
-        const rejectionPolicy = JSON.parse(row.payload) as { policy?: { approvalMode?: string } };
-        if (rejectionPolicy.policy?.approvalMode === 'MULTI') db.run(`INSERT OR IGNORE INTO approval_decisions (id, approval_request_id, decision, decided_by, notes) VALUES (?, ?, 'REJECTED', ?, ?)`, [`apd_${uuidv4().substring(0, 8)}`, id, actor.id, notes || null]);
-      }
-      if (approved && row.payload) {
-        const details = JSON.parse(row.payload) as { policy?: { approvalMode?: string; minApprovals?: number } };
-        if (details.policy?.approvalMode === 'MULTI') {
-          if (db.query<{ id: string }>('SELECT id FROM approval_decisions WHERE approval_request_id = ? AND decided_by = ?', [id, actor.id]).length) {
+      if (approvalChain.length) {
+        const approvedSoFar = db.query<{ count: number }>(
+          `SELECT COUNT(*) AS count FROM approval_decisions
+           WHERE approval_request_id = ? AND decision = 'APPROVED'`,
+          [id]
+        )[0]?.count || 0;
+        if (approved) {
+          if (db.query<{ id: string }>(
+            'SELECT id FROM approval_decisions WHERE approval_request_id = ? AND decided_by = ?',
+            [id, actor.id]
+          ).length) {
             throw new Error('سجلت قرارك لهذا الطلب بالفعل.');
           }
-          db.run(`INSERT INTO approval_decisions (id, approval_request_id, decision, decided_by, notes) VALUES (?, ?, 'APPROVED', ?, ?)`,
-            [`apd_${uuidv4().substring(0, 8)}`, id, actor.id, notes || null]);
-          const approvals = db.query<{ count: number }>(`SELECT COUNT(*) AS count FROM approval_decisions WHERE approval_request_id = ? AND decision = 'APPROVED'`, [id])[0]?.count || 0;
-          if (approvals < Math.max(1, details.policy.minApprovals || 1)) {
-            db.run(`INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values) VALUES (?, ?, ?, 'تسجيل موافقة مرحلية', 'APPROVALS', ?, ?)`,
-              [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify({ approvals, required: details.policy.minApprovals })]);
+          db.run(
+            `INSERT INTO approval_decisions (id, approval_request_id, decision, decided_by, notes)
+             VALUES (?, ?, 'APPROVED', ?, ?)`,
+            [`apd_${uuidv4().substring(0, 8)}`, id, actor.id, notes || null]
+          );
+          if (approvedSoFar + 1 < approvalChain.length) {
+            db.run(
+              `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
+               VALUES (?, ?, ?, 'اعتماد مرحلي لتسلسل الإدارة', 'APPROVALS', ?, ?)`,
+              [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id,
+               JSON.stringify({ step: approvedSoFar + 1, total: approvalChain.length })]
+            );
             return;
+          }
+        }
+      } else {
+        if (!approved && row.payload) {
+          const rejectionPolicy = JSON.parse(row.payload) as { policy?: { approvalMode?: string } };
+          if (rejectionPolicy.policy?.approvalMode === 'MULTI') db.run(`INSERT OR IGNORE INTO approval_decisions (id, approval_request_id, decision, decided_by, notes) VALUES (?, ?, 'REJECTED', ?, ?)`, [`apd_${uuidv4().substring(0, 8)}`, id, actor.id, notes || null]);
+        }
+        if (approved && row.payload) {
+          const details = JSON.parse(row.payload) as { policy?: { approvalMode?: string; minApprovals?: number } };
+          if (details.policy?.approvalMode === 'MULTI') {
+            if (db.query<{ id: string }>('SELECT id FROM approval_decisions WHERE approval_request_id = ? AND decided_by = ?', [id, actor.id]).length) {
+              throw new Error('سجلت قرارك لهذا الطلب بالفعل.');
+            }
+            db.run(`INSERT INTO approval_decisions (id, approval_request_id, decision, decided_by, notes) VALUES (?, ?, 'APPROVED', ?, ?)`,
+              [`apd_${uuidv4().substring(0, 8)}`, id, actor.id, notes || null]);
+            const approvals = db.query<{ count: number }>(`SELECT COUNT(*) AS count FROM approval_decisions WHERE approval_request_id = ? AND decision = 'APPROVED'`, [id])[0]?.count || 0;
+            if (approvals < Math.max(1, details.policy.minApprovals || 1)) {
+              db.run(`INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values) VALUES (?, ?, ?, 'تسجيل موافقة مرحلية', 'APPROVALS', ?, ?)`,
+                [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify({ approvals, required: details.policy.minApprovals })]);
+              return;
+            }
           }
         }
       }
@@ -121,6 +174,21 @@ export class ApprovalDecisionService {
         );
       }
     } catch { /* notifications must never block the decision */ }
+  }
+
+  /**
+   * مطابقة خطوة سلسلة: خطوة الموظف تتطلب نفس الموظف المرتبط بالمستخدم،
+   * وخطوة الدور تقبل أي مستخدم يحمل الدور (عدا ADMIN الذي يتجاوز السلسلة).
+   */
+  private stepSatisfiedBy(
+    step: DepartmentApprovalChainStep,
+    actorRole: string,
+    actorEmployeeId: string | null
+  ): boolean {
+    if (step.approverKind === 'ROLE' || (!step.approverEmployeeId && step.approverRole)) {
+      return Boolean(step.approverRole) && actorRole === step.approverRole;
+    }
+    return Boolean(step.approverEmployeeId) && actorEmployeeId === step.approverEmployeeId;
   }
 
   private applyApprovedEffect(row: ApprovalRequest, db: DatabaseManager): string | null {

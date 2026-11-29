@@ -10,6 +10,7 @@ import type { Product, Warehouse } from '../../../types';
 
 type LocationStockPageProps = {
   mode: 'warehouse' | 'showroom';
+  embedded?: boolean;
 };
 
 type StockRow = ReturnType<InventoryService['getWarehouseStock']>[number];
@@ -21,7 +22,7 @@ const formatBoxes = (boxes: number) =>
 const matchesSearch = (value: string, search: string) =>
   value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
 
-export const LocationStockPage: React.FC<LocationStockPageProps> = ({ mode }) => {
+export const LocationStockPage: React.FC<LocationStockPageProps> = ({ mode, embedded = false }) => {
   const inventoryService = useMemo(() => new InventoryService(), []);
   const productService = useMemo(() => new ProductService(), []);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
@@ -145,29 +146,31 @@ export const LocationStockPage: React.FC<LocationStockPageProps> = ({ mode }) =>
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-surface-muted p-4 sm:p-6">
-      <div className="mb-5 bg-surface px-5 pt-4 rounded-2xl border border-line shadow-sm">
-        <PageHeader
-          icon={isComparison
-            ? <Building2 className="h-5 w-5" />
-            : <WarehouseIcon className="h-5 w-5" />}
-          title={isComparison ? 'مخزون المعرض ومقارنته بالمخزن' : 'الأصناف الموجودة في المخزن'}
-          description={isComparison
-            ? 'قارن أرصدة جميع الأصناف بين المعرض والمخزن، بما فيها الأصناف غير المسجلة بأحدهما.'
-            : 'عرض كل الأصناف ذات الرصيد الموجود في المخازن.'}
-          actions={
-            <button
-              type="button"
-              onClick={loadData}
-              disabled={loading}
-              className="flex items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-bold text-ink transition hover:bg-surface-sunken disabled:opacity-50"
-            >
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-              تحديث البيانات
-            </button>
-          }
-        />
-      </div>
+    <div className={embedded ? '' : 'h-full overflow-y-auto bg-surface-muted p-4 sm:p-6'}>
+      {!embedded && (
+        <div className="mb-5 bg-surface px-5 pt-4 rounded-2xl border border-line shadow-sm">
+          <PageHeader
+            icon={isComparison
+              ? <Building2 className="h-5 w-5" />
+              : <WarehouseIcon className="h-5 w-5" />}
+            title={isComparison ? 'مخزون المعرض ومقارنته بالمخزن' : 'الأصناف الموجودة في المخزن'}
+            description={isComparison
+              ? 'قارن أرصدة جميع الأصناف بين المعرض والمخزن، بما فيها الأصناف غير المسجلة بأحدهما.'
+              : 'عرض كل الأصناف ذات الرصيد الموجود في المخازن.'}
+            actions={
+              <button
+                type="button"
+                onClick={loadData}
+                disabled={loading}
+                className="flex items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-bold text-ink transition hover:bg-surface-sunken disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+                تحديث البيانات
+              </button>
+            }
+          />
+        </div>
+      )}
 
       <div className="mb-4 grid gap-3 rounded-2xl border border-line bg-surface p-3 shadow-sm md:grid-cols-2">
         <label className="relative block">

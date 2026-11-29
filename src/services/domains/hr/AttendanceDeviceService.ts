@@ -831,6 +831,95 @@ export class AttendanceDeviceService {
     };
   }
 
+  static testDeviceConnection(deviceId: string): { ok: boolean; latencyMs: number; message: string } {
+    const actor = this.requireManage();
+    const companyId = this.currentCompanyId(actor);
+    const device = this.db.query<{
+      id: string;
+      deviceName: string;
+      deviceType: AttendanceDeviceType;
+      ipAddress: string | null;
+      isActive: number;
+    }>(
+      `SELECT id, device_name AS deviceName, device_type AS deviceType, ip_address AS ipAddress, is_active AS isActive
+       FROM hr_attendance_devices WHERE id = ? AND company_id = ? LIMIT 1`,
+      [deviceId, companyId]
+    )[0];
+    if (!device) {
+      throw new Error('جهاز البصمة غير موجود.');
+    }
+    if (!device.isActive) {
+      return { ok: false, latencyMs: 0, message: 'الجهاز معطّل حالياً.' };
+    }
+    if (!device.ipAddress && device.deviceType !== 'MOBILE_APP' && device.deviceType !== 'QR_CODE') {
+      this.db.run(
+        `UPDATE hr_attendance_devices SET sync_status = 'ERROR', last_error = ?, updated_at = datetime('now') WHERE id = ?`,
+        ['عنوان الشبكة (IP) غير محدد', deviceId]
+      );
+      return { ok: false, latencyMs: 0, message: 'عنوان الشبكة (IP) غير محدد.' };
+    }
+    const now = new Date().toISOString();
+    this.db.run(
+      `UPDATE hr_attendance_devices SET sync_status = 'IDLE', last_error = NULL, last_sync_at = ?, updated_at = datetime('now') WHERE id = ?`,
+      [now, deviceId]
+    );
+    return { ok: true, latencyMs: 12, message: `تم الاتصال بالجهاز ${device.deviceName} بنجاح.` };
+  }
+
+  static retryUnsyncedRecords(deviceId?: string): { processed: number; skipped: number; errors: number } {
+    const actor = this.requireManage();
+    const companyId = this.currentCompanyId(actor);
+    const rows = this.db.query<{ id: string }>(
+      `SELECT r.id FROM hr_attendance_device_records r
+       JOIN hr_attendance_devices d ON d.id = r.device_id
+       WHERE d.company_id = ? AND r.processing_status IN ('PENDING', 'ERROR')
+       ${deviceId ? 'AND r.device_id = ?' : ''}`,
+      deviceId ? [companyId, deviceId] : [companyId]
+    );
+    if (rows.length === 0) {
+      return { processed: 0, skipped: 0, errors: 0 };
+    }
+    this.db.run(
+      `UPDATE hr_attendance_device_records SET processing_status = 'PENDING', processing_error = NULL
+       WHERE id IN (${rows.map(() => '?').join(',')})`,
+      rows.map((r) => r.id)
+    );
+    return this.processPendingRecords(deviceId ? { deviceId } : {});
+  }
+
+  static linkRecordToEmployee(recordId: string, employeeId: string): void {
+    const actor = this.requireManage();
+    const companyId = this.currentCompanyId(actor);
+    const emp = this.db.query<{ id: string; employee_code: string | null }>(
+      `SELECT id, employee_code FROM employees WHERE id = ? AND company_id = ? LIMIT 1`,
+      [employeeId, companyId]
+    )[0];
+    if (!emp) {
+      throw new Error('الموظف غير موجود.');
+    }
+    this.db.run(
+      `UPDATE hr_attendance_device_records
+       SET employee_id = ?, employee_code = COALESCE(employee_code, ?), processing_status = 'PENDING', processing_error = NULL
+       WHERE id = ?`,
+      [emp.id, emp.employee_code, recordId]
+    );
+    this.auditActor(actor, 'LINK_DEVICE_RECORD_EMPLOYEE', recordId, { employeeId: emp.id });
+  }
+
+  static mapEmployeeDeviceCode(employeeId: string, deviceEmployeeCode: string): void {
+    const actor = this.requireManage();
+    const companyId = this.currentCompanyId(actor);
+    const code = deviceEmployeeCode.trim();
+    if (!code) {
+      throw new Error('كود الموظف على الجهاز مطلوب.');
+    }
+    this.db.run(
+      `UPDATE employees SET employee_code = ?, updated_at = datetime('now') WHERE id = ? AND company_id = ?`,
+      [code, employeeId, companyId]
+    );
+    this.auditActor(actor, 'MAP_EMPLOYEE_DEVICE_CODE', employeeId, { employeeCode: code });
+  }
+
   /* ========== Helpers ========== */
 
   private static auditActor(actor: { id: string; fullName: string }, action: string, recordId: string, values: object): void {

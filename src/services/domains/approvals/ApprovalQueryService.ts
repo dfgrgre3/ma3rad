@@ -3,14 +3,16 @@ import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { PermissionService } from '../auth/PermissionService';
 import type { ApprovalRequest } from './approvalTypes';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export class ApprovalQueryService {
   private readonly db = DatabaseManager.getInstance();
   private readonly branchAccess = new BranchAccessService();
 
-  getRequests(status = 'ALL', search = '', type = 'ALL'): ApprovalRequest[] {
+  getRequests(status = 'ALL', search = '', type = 'ALL', companyId?: string): ApprovalRequest[] {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.approvals.inbox.view');
+    if (companyId) this.branchAccess.requireCompanyAccess(companyId, actor);
     this.expireRequests();
     const scope = this.branchAccess.sqlScope('a.branch_id', undefined, actor);
     let sql = `
@@ -25,6 +27,7 @@ export class ApprovalQueryService {
     const params: any[] = [...scope.params];
     if (status !== 'ALL') { sql += ` AND a.status = ?`; params.push(status); }
     if (type !== 'ALL') { sql += ` AND a.request_type = ?`; params.push(type); }
+    if (companyId) { sql += ` AND a.company_id = ?`; params.push(companyId); }
     if (search.trim()) {
       sql += ` AND (a.title LIKE ? OR a.description LIKE ? OR a.request_number LIKE ?)`;
       const term = `%${search.trim()}%`;
@@ -34,15 +37,19 @@ export class ApprovalQueryService {
     return this.db.query<ApprovalRequest>(sql, params);
   }
 
-  getStats(): { pending: number; approved: number; rejected: number; cancelled: number; expired: number } {
+  getStats(companyId?: string): { pending: number; approved: number; rejected: number; cancelled: number; expired: number } {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.approvals.inbox.view');
+    if (companyId) this.branchAccess.requireCompanyAccess(companyId, actor);
     this.expireRequests();
     const scope = this.branchAccess.sqlScope('branch_id', undefined, actor);
+    let sql = `SELECT status, COUNT(*) AS count FROM approval_requests
+       WHERE ${scope.clause} AND status IN ('PENDING','APPROVED','REJECTED','CANCELLED','EXPIRED')`;
+    const params: any[] = [...scope.params];
+    if (companyId) { sql += ` AND company_id = ?`; params.push(companyId); }
     const rows = this.db.query<{ status: string; count: number }>(
-      `SELECT status, COUNT(*) AS count FROM approval_requests
-       WHERE ${scope.clause} AND status IN ('PENDING','APPROVED','REJECTED','CANCELLED','EXPIRED') GROUP BY status`,
-      scope.params
+      `${sql} GROUP BY status`,
+      params
     );
     const map = new Map(rows.map((row) => [row.status, Number(row.count)]));
     const counts = {
@@ -65,6 +72,7 @@ export class ApprovalQueryService {
         db.run(`UPDATE approval_requests SET status = 'EXPIRED', decided_at = CURRENT_TIMESTAMP, decision_notes = 'انتهت صلاحية الطلب' WHERE id = ? AND status = 'PENDING'`, [request.id]);
         if (request.referenceType === 'STOCK_ADJUSTMENT' && request.referenceId) {
           db.run(`UPDATE stock_adjustments SET status = 'REJECTED', approval_status = 'REJECTED' WHERE id = ? AND status = 'PENDING_APPROVAL' AND approval_status = 'PENDING'`, [request.referenceId]);
+          new BusinessRecordSyncService(db).capture(db, 'stock_adjustment', request.referenceId, 'UPDATE');
         }
       }
     });

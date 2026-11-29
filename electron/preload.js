@@ -83,10 +83,40 @@ contextBridge.exposeInMainWorld('ceramisys', {
   diagnostics: {
     reportError: (report) => ipcRenderer.invoke('diagnostics:renderer-error', report),
   },
+  platform: {
+    commandResult: (commandId, ok, error) =>
+      ipcRenderer.invoke('platform:command-result', { commandId, ok, error }),
+    getLockState: () => ipcRenderer.invoke('platform:lock-state'),
+    setLock: (locked) => ipcRenderer.invoke('platform:set-lock', locked),
+    relaunch: () => ipcRenderer.invoke('platform:relaunch'),
+    clearCache: () => ipcRenderer.invoke('platform:clear-cache'),
+    restartSync: () => ipcRenderer.invoke('platform:restart-sync'),
+    takeScreenshot: (path) => ipcRenderer.invoke('platform:take-screenshot', path),
+    exportData: (exportPath) => ipcRenderer.invoke('platform:export-data', exportPath),
+    importConfig: (configPath) => ipcRenderer.invoke('platform:import-config', configPath),
+    onLiveCommand: (callback) => {
+      const handler = (_event, payload) => {
+        if (payload?.type === 'LOCK_STATE') {
+          window.dispatchEvent(new CustomEvent('platform-lock-changed', { detail: { locked: Boolean(payload.locked) } }));
+          return;
+        }
+        if (payload?.type === 'COMMAND' && payload.command) callback(payload.command);
+        if (payload?.type === 'CONTROL_UPDATE' && payload.payload) {
+          window.dispatchEvent(new CustomEvent('platform-control-update', { detail: payload }));
+        }
+        if (payload?.type === 'HEARTBEAT') {
+          window.dispatchEvent(new CustomEvent('platform-heartbeat', { detail: payload }));
+        }
+      };
+      ipcRenderer.on('platform:live-command', handler);
+      return () => ipcRenderer.removeListener('platform:live-command', handler);
+    },
+  },
   updater: {
     getStatus: () => ipcRenderer.invoke('app:update-status'),
     check: () => ipcRenderer.invoke('app:update-check'),
     install: () => ipcRenderer.invoke('app:update-install'),
+    setPolicy: (policy) => ipcRenderer.invoke('app:update-policy-set', policy),
     onStatus: (callback) => {
       const handler = (_event, status) => callback(status);
       ipcRenderer.on('app:update-status', handler);

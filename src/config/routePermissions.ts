@@ -62,6 +62,7 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/products/catalog', any: ['products.view', 'categories.view', 'brands.view'] },
   { path: '/products/attributes', any: ['products.attributes.view', 'products.view'] },
   { path: '/products/barcodes', any: ['products.barcodes.print', 'products.view'] },
+  { path: '/products/units', all: ['products.view'] },
   { path: '/categories', all: ['categories.view'] },
   { path: '/brands', all: ['brands.view'] },
   { path: '/pricing', all: ['pricing.view'] },
@@ -70,10 +71,7 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   // المخزون
   { path: '/inventory', all: ['inventory.view'] },
   { path: '/inventory/hub', any: ['inventory.view', 'inventory.transfer', 'inventory.count', 'inventory.adjust'] },
-  { path: '/inventory/warehouse-stock', any: ['inventory.warehouse_stock.view', 'inventory.view'] },
-  { path: '/inventory/showroom-stock', any: ['inventory.showroom_stock.view', 'inventory.view'] },
   { path: '/inventory/ledger', any: ['inventory.ledger.view', 'inventory.view'] },
-  { path: '/inventory/transfers', any: ['inventory.transfer', 'inventory.transfer.workflow.approve', 'inventory.transfer.execute', 'inventory.transfer.receive'] },
   { path: '/inventory/counts', all: ['inventory.count'] },
   { path: '/inventory/valuation', any: ['inventory.valuation.view', 'inventory.view'] },
   { path: '/inventory/adjustments', any: ['inventory.view', 'inventory.adjust', 'inventory.adjustment.approve', 'inventory.adjustment.post'] },
@@ -85,9 +83,11 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/inventory/reconciliation', any: ['inventory.reconciliation.view', 'inventory.view'] },
   { path: '/inventory/expiry', any: ['inventory.view', 'inventory.adjust'] },
   { path: '/inventory/serials', any: ['inventory.serials.view', 'inventory.view'] },
+  { path: '/inventory/intercompany', any: ['companies.view', 'ui.companies.intercompany.view', 'inventory.transfer'] },
 
   // الفروع والمخازن
   { path: '/branches', all: ['branches.view'] },
+  { path: '/factories', any: ['branches.view', 'ui.branches.factories.view'] },
   { path: '/warehouses', all: ['warehouses.view'] },
 
   // علاقات العملاء
@@ -133,6 +133,8 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/finance/cash-forecast', any: ['finance.cash_forecast.view', 'finance.view'] },
   { path: '/finance/epayment-settlements', any: ['finance.epayments.view', 'finance.view'] },
   { path: '/finance/assets', any: ['finance.assets.view', 'finance.view'] },
+  { path: '/finance/consolidation', any: ['ui.finance.consolidation.view', 'finance.view'] },
+  { path: '/finance/intercompany', any: ['ui.finance.intercompany_ledger.view', 'finance.view'] },
 
   // المشاريع والعمليات
   { path: '/projects/execution', all: ['projects.view'] },
@@ -151,15 +153,30 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/employees/payroll', all: ['employees.payroll.view'] },
   { path: '/employees/commissions', any: ['employees.commissions.view', 'employees.payroll.view'] },
   { path: '/employees/leave', all: ['hr.leave.view'] },
+  { path: '/hr/permissions-missions', all: ['hr.leave.view'] },
+  { path: '/hr/overtime', any: ['employees.attendance.manage', 'employees.view'] },
   { path: '/employees/contracts', all: ['hr.contracts.view'] },
   { path: '/employees/documents', all: ['hr.documents.view'] },
   { path: '/employees/recruitment', all: ['hr.recruitment.view'] },
   { path: '/manufacturing', all: ['manufacturing.view'] },
+  { path: '/manufacturing/routing', all: ['manufacturing.view'] },
   {
     path: '/operations/shifts',
     any: ['operations.view', 'cashier.view', 'employees.attendance.view', 'manufacturing.view'],
   },
+  { path: '/operations/maintenance', any: ['operations.view', 'manufacturing.maintenance.view'] },
+  { path: '/operations/quality', any: ['operations.view', 'manufacturing.quality.view'] },
   { path: '/hr/dashboard', any: ['hr.dashboard.view', 'employees.view'] },
+  { path: '/hr/shifts', any: ['employees.attendance.manage', 'employees.view'] },
+  { path: '/hr/incentives', all: ['employees.payroll.view'] },
+  { path: '/hr/hse', any: ['employees.view', 'employees.payroll.view'] },
+  { path: '/hr/complaints', any: ['employees.view', 'employees.payroll.view'] },
+  { path: '/hr/movements', any: ['employees.view', 'employees.payroll.view'] },
+  { path: '/hr/reports', any: ['employees.payroll.view', 'reports.view'] },
+  { path: '/hr/notifications', any: ['notifications.view', 'employees.view'] },
+  { path: '/approvals/workflows', all: ['approvals.view'] },
+  { path: '/contracts/commercial', all: ['contracts.view'] },
+  { path: '/settings/company', any: ['settings.view', 'companies.view'] },
 
   // التقارير
   { path: '/reports', all: ['reports.view'] },

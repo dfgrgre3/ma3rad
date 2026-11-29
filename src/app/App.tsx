@@ -1,14 +1,11 @@
 import React, { memo, useState, useEffect, useCallback } from 'react';
-import { HashRouter } from 'react-router-dom';
+import { HashRouter, useLocation } from 'react-router-dom';
+import { PlatformControlProvider, PageControlGuard } from '../contexts/PlatformControlContext';
 import { DatabaseManager } from '../database/repositories/databaseManager';
 import { logger } from '../utils/logger';
 import { AuthService } from '../services/domains/auth/AuthService';
 import { CentralLicenseService } from '../services/domains/licensing/CentralLicenseService';
-import { CentralConfigApplier } from '../services/domains/licensing/CentralConfigApplier';
-import { CentralEstablishmentService } from '../services/domains/licensing/CentralEstablishmentService';
-import { TenantIdentityProvisioningService } from '../services/domains/platform/TenantIdentityProvisioningService';
 import { SettingsService } from '../services/domains/config/SettingsService';
-import { AppConfigService } from '../services/domains/config/AppConfigService';
 import {
   shouldShowFirstRunSetup,
   BYPASS_FIRST_RUN_ACTIVATION,
@@ -33,7 +30,11 @@ import { CentralRestoreNotification } from '../components/shared/CentralRestoreN
 import { NotificationCenter } from '../components/notifications/NotificationCenter';
 import { useAppStartup } from '../hooks/domains/auth/useAppStartup';
 import { useAppSession } from '../hooks/domains/auth/useAppSession';
-import { securityService, auditLogger, performanceMonitor, localCache, systemHealth, CentralTelemetryService } from '../services';
+
+const GuardedRouter: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const location = useLocation();
+  return <PageControlGuard route={location.pathname}>{children}</PageControlGuard>;
+};
 
 export const App: React.FC = () => {
   const {
@@ -56,9 +57,10 @@ export const App: React.FC = () => {
   );
   const [licenseBlocked, setLicenseBlocked] = useState(false);
   const centralActive = activationComplete && !BYPASS_FIRST_RUN_ACTIVATION;
-  // تم تعطيل فحص الترخيص ليظهر التطبيق دائماً بدون ع interruption (ملفات الكود محفوظة)
-  const _SKIP_LICENSE_CHECK = true;
-  const [licenseRetrying, _setLicenseRetrying] = useState(false);
+  // فحص الترخيص يعمل فعلياً: أي إيقاف/تعليق من لوحة المنصة ينعكس على جهاز العميل
+  // خلال دورة الفحص الدورية. CentralLicenseService.validate() يتعامل مع انقطاع
+  // الشبكة عبر فترة سمحة محدودة ويغلق الوصول فور رفض الخادم صلاحية الجهاز.
+  const [licenseRetrying, setLicenseRetrying] = useState(false);
 
   useEffect(() => {
     if (BYPASS_FIRST_RUN_ACTIVATION) {
@@ -81,46 +83,89 @@ export const App: React.FC = () => {
   }, []);
 
   const checkLicense = useCallback(async () => {
-    // تم تعطيل الفحص بالكامل - الترخيص مدعوم Always
-    setLicenseBlocked(false);
-    return;
-  }, []);
+    if (!centralActive) return;
+    setLicenseRetrying(true);
+    try {
+      const valid = await CentralLicenseService.validate();
+      setLicenseBlocked(!valid);
+    } catch (error) {
+      // فشل غير متوقع في طبقة الفحص نفسه: نحتفظ بالحالة السابقة بدل منح وصول
+      // غير مصرح به. أخطاء الشبكة الطبيعية تُعالج داخل validate() عبر الـ grace period.
+      logger.error('License validation threw an unexpected error:', error instanceof Error ? error : new Error(String(error)));
+    } finally {
+      setLicenseRetrying(false);
+    }
+  }, [centralActive]);
 
   useEffect(() => {
     if (!centralActive) return;
-    // تم تعطيل فحص الترخيص الدوري
-    return;
-  }, [centralActive]);
+    // فحص عند بدء التشغيل ثم كل 60 ثانية وعند كل عودة للنافذة، حتى يظهر أثر
+    // إيقاف/تعليق العميل من لوحة المنصة على جهازه في الحال.
+    void checkLicense();
+    const timer = setInterval(() => void checkLicense(), 60 * 1000);
+    const onFocusOrVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void checkLicense();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [centralActive, checkLicense]);
 
   const [centralConfigTick, setCentralConfigTick] = useState(CentralLicenseService.getConfigRevision());
 
   useEffect(() => {
     if (!centralActive) return;
-    CentralConfigApplier.apply();
+    void import('../services/domains/licensing/CentralConfigApplier')
+      .then(({ CentralConfigApplier }) => {
+        try {
+          CentralConfigApplier.apply();
+        } catch (error) {
+          logger.error('Central config could not be applied:', error instanceof Error ? error : new Error(String(error)));
+        }
+      })
+      .catch((error) => {
+        logger.error('Central config module could not be loaded:', error instanceof Error ? error : new Error(String(error)));
+      });
   }, [centralActive]);
   useEffect(() => {
     if (!centralActive || !dbReady) return;
     const refreshConfig = async () => {
       const cfg = await CentralLicenseService.fetchConfig();
       if (cfg) {
+        const { CentralConfigApplier } = await import('../services/domains/licensing/CentralConfigApplier');
         CentralConfigApplier.apply();
         setCentralConfigTick(CentralLicenseService.getConfigRevision());
       }
     };
     const refreshEstablishment = async () => {
+      const { CentralEstablishmentService } = await import('../services/domains/licensing/CentralEstablishmentService');
       await CentralEstablishmentService.sync();
+    };
+    // توصيل أوامر توفير مستخدمي العميل من لوحة السوبر أدمن إلى حسابات ERP المحلية.
+    // The provisioning service is loaded once and reused by the interval.
+    let provisioningSync: (() => Promise<unknown>) | null = null;
+    const syncProvisioning = async () => {
+      if (!provisioningSync) {
+        const { TenantIdentityProvisioningService } = await import('../services/domains/platform/TenantIdentityProvisioningService');
+        provisioningSync = () => TenantIdentityProvisioningService.sync();
+      }
+      await provisioningSync();
     };
     const refreshAll = async () => {
       await refreshConfig();
       await refreshEstablishment();
-      // توصيل أوامر توفير مستخدمي العميل من لوحة السوبر أدمن إلى حسابات ERP المحلية.
-      await TenantIdentityProvisioningService.sync();
+      await syncProvisioning();
     };
 
     void refreshAll();
     const configTimer = setInterval(() => void refreshConfig(), 60 * 1000);
     const establishmentTimer = setInterval(() => void refreshEstablishment(), 60 * 60 * 1000);
-    const provisioningTimer = setInterval(() => void TenantIdentityProvisioningService.sync(), 60 * 1000);
+    const provisioningTimer = setInterval(() => void syncProvisioning(), 60 * 1000);
     let lastRefreshAt = 0;
     const MIN_REFRESH_INTERVAL_MS = 15 * 1000;
     const onFocusOrVisible = () => {
@@ -161,6 +206,7 @@ export const App: React.FC = () => {
       if (now - lastReleaseCheckAt < MIN_RELEASE_CHECK_INTERVAL_MS) return;
       lastReleaseCheckAt = now;
       try {
+        const { CentralTelemetryService } = await import('../services/domains/licensing/CentralTelemetryService');
         const update = await CentralTelemetryService.checkForUpdates(APP_VERSION);
         if (active && update) {
           const check = window.ceramisys?.updater?.check;
@@ -191,24 +237,45 @@ export const App: React.FC = () => {
   }, [centralActive]);
 
   // Start database-backed monitoring only after migrations and persistence finish.
+  // Monitoring modules are loaded on demand so they stay out of the entry chunk.
+  const monitoringModules = React.useRef<{
+    systemHealth: typeof import('../services/shared/systemHealthService').systemHealth;
+    performanceMonitor: typeof import('../services/shared/performanceMonitor').performanceMonitor;
+    auditLogger: typeof import('../services/domains/security/auditLogger').auditLogger;
+  } | null>(null);
   useEffect(() => {
     if (!dbReady) return;
     let active = true;
     const startMonitoring = async () => {
       try {
+        const [
+          { securityService },
+          { systemHealth },
+          { localCache },
+          { performanceMonitor },
+          { auditLogger },
+        ] = await Promise.all([
+          import('../services/domains/security/SecurityService'),
+          import('../services/shared/systemHealthService'),
+          import('../services/shared/localCacheService'),
+          import('../services/shared/performanceMonitor'),
+          import('../services/domains/security/auditLogger'),
+        ]);
+        monitoringModules.current = { systemHealth, performanceMonitor, auditLogger };
         await securityService.initialize();
         if (active) await systemHealth.startHealthCheck();
+        localCache.set('app_initialized', true, 24 * 60 * 60 * 1000);
       } catch (error) {
         logger.error('Application monitoring services could not start:', error instanceof Error ? error : new Error(String(error)));
       }
     };
     void startMonitoring();
-    localCache.set('app_initialized', true, 24 * 60 * 60 * 1000);
     return () => {
       active = false;
-      performanceMonitor.stopMonitoring();
-      systemHealth.stopHealthCheck();
-      auditLogger.stopScheduledFlush();
+      const modules = monitoringModules.current;
+      modules?.performanceMonitor.stopMonitoring();
+      modules?.systemHealth.stopHealthCheck();
+      modules?.auditLogger.stopScheduledFlush();
     };
   }, [dbReady]);
 
@@ -227,11 +294,17 @@ export const App: React.FC = () => {
   // the formatter keeps every existing nextNumber() caller compatible.
   useEffect(() => {
     if (!dbReady) return;
-    try {
-      AppConfigService.installNumbering();
-    } catch {
-      // A database created before migration 101 keeps the built-in format.
-    }
+    void import('../services/domains/config/AppConfigService')
+      .then(({ AppConfigService }) => {
+        try {
+          AppConfigService.installNumbering();
+        } catch {
+          // A database created before migration 101 keeps the built-in format.
+        }
+      })
+      .catch((error) => {
+        logger.error('AppConfigService could not be loaded:', error instanceof Error ? error : new Error(String(error)));
+      });
   }, [dbReady]);
 
   useEffect(() => {
@@ -465,7 +538,8 @@ export const App: React.FC = () => {
 
   return (
     <ThemeProvider ready={dbReady}>
-      <ToastProvider>
+      <PlatformControlProvider>
+        <ToastProvider>
         <ErrorBoundary>
           {!BYPASS_FIRST_RUN_SETUP && !showSetup && !isPlatformStaffRole && (currentUser?.mustChangePassword || currentUser?.securityKeySetupRequired) && (
             <ForcePasswordChangeModal user={currentUser} onSuccess={(u) => setCurrentUser(u)} />
@@ -484,17 +558,20 @@ export const App: React.FC = () => {
             </React.Suspense>
           ) : (
             <HashRouter>
-              <AppRouter
-                key={centralConfigTick}
-                currentUser={currentUser}
-                onLogout={handleLogout}
-                onSwitchUser={handleSwitchUser}
-              />
+              <GuardedRouter>
+                <AppRouter
+                  key={centralConfigTick}
+                  currentUser={currentUser}
+                  onLogout={handleLogout}
+                  onSwitchUser={handleSwitchUser}
+                />
+              </GuardedRouter>
             </HashRouter>
           )}
           {dbReady && currentUser && <DatabasePersistenceStatus />}
         </ErrorBoundary>
       </ToastProvider>
+      </PlatformControlProvider>
     </ThemeProvider>
   );
 };

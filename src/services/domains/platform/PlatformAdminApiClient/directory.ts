@@ -2,6 +2,7 @@
 // staff sessions/devices/invites, notifications and admin-control staff.
 import type { PlatformAdminApiCore, PlatformRoleSummary } from './core';
 import { CentralApiError } from './core';
+import { toNumber } from '../platformUtils';
 import type { PlatformPlan } from '../platformTypes';
 import type {
   PlatformPlanVersion,
@@ -163,30 +164,26 @@ const mapUserAuditEvent = (row: any): PlatformUserAuditEvent => ({
   createdAt: row.createdAt ?? row.created_at ?? null,
 });
 
-const num = (v: unknown): number => {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
-};
 
 const mapUsersOverview = (data: any): PlatformUsersOverview => ({
   staff: {
-    total: num(data?.staff?.total),
-    active: num(data?.staff?.active),
-    inactive: num(data?.staff?.inactive),
-    locked: num(data?.staff?.locked),
-    mustChangePassword: num(data?.staff?.mustChangePassword),
+    total: toNumber(data?.staff?.total),
+    active: toNumber(data?.staff?.active),
+    inactive: toNumber(data?.staff?.inactive),
+    locked: toNumber(data?.staff?.locked),
+    mustChangePassword: toNumber(data?.staff?.mustChangePassword),
     byRole: data?.staff?.byRole && typeof data.staff.byRole === 'object' ? data.staff.byRole : {},
   },
   tenantUsers: {
-    total: num(data?.tenantUsers?.total),
+    total: toNumber(data?.tenantUsers?.total),
     byStatus: data?.tenantUsers?.byStatus ?? {},
     byProvisioning: data?.tenantUsers?.byProvisioning ?? {},
     byOrigin: data?.tenantUsers?.byOrigin ?? {},
-    newLast7Days: num(data?.tenantUsers?.newLast7Days),
+    newLast7Days: toNumber(data?.tenantUsers?.newLast7Days),
   },
   provisioning: {
-    pending: num(data?.provisioning?.pending),
-    failed: num(data?.provisioning?.failed),
+    pending: toNumber(data?.provisioning?.pending),
+    failed: toNumber(data?.provisioning?.failed),
   },
   recentEvents: Array.isArray(data?.recentEvents) ? data.recentEvents.map(mapUserAuditEvent) : [],
 });
@@ -536,7 +533,7 @@ export function createDirectoryApi(): DirectoryApi {
         roles: Array.isArray(data.roles) ? data.roles.map(String) : [],
         grants: Array.isArray(data.grants) ? data.grants : [],
         denies: Array.isArray(data.denies) ? data.denies : [],
-        activeSessions: num(data.activeSessions),
+        activeSessions: toNumber(data.activeSessions),
         recentLogins: (Array.isArray(data.recentLogins) ? data.recentLogins : []).map((row: any) => ({
           username: row.username ?? null,
           success: row.success ?? null,

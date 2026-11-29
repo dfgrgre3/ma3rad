@@ -3,14 +3,11 @@ import { v4 as uuidv4 } from 'uuid';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { authSession } from '../auth/session';
 import { platformStaffTwoFactorAuth } from '../auth/twoFactorAuth';
+import { nowIso } from './platformUtils';
 import type { User } from '../../../types';
 
 const STAFF_LOCKOUT_MINUTES = 15;
 const STAFF_MAX_FAILED_ATTEMPTS = 5;
-
-function nowIso() {
-  return new Date().toISOString();
-}
 
 /**
  * Lightweight device fingerprint (not a credential — used only to flag

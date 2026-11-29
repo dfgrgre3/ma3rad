@@ -5,7 +5,21 @@ export type EmployeeStatus = 'PROBATION' | 'ACTIVE' | 'ON_LEAVE' | 'SUSPENDED' |
 export type SalaryType = 'MONTHLY' | 'DAILY';
 export type EmploymentType = 'FULL_TIME' | 'PART_TIME' | 'CONTRACT' | 'TEMPORARY';
 export type PayrollTxType = 'ADVANCE' | 'BONUS' | 'DEDUCTION' | 'SALARY_PAYOUT';
-export type AttendanceStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'LEAVE' | 'HOLIDAY' | 'WEEKEND';
+export type AttendanceStatus =
+  | 'PRESENT'
+  | 'ABSENT'
+  | 'LATE'
+  | 'EARLY_LEAVE'
+  | 'CHECK_IN_ONLY'
+  | 'CHECK_OUT_ONLY'
+  | 'LEAVE'
+  | 'MISSION'
+  | 'WEEKEND'
+  | 'HOLIDAY'
+  | 'MISSED_PUNCH'
+  | 'INVALID_PUNCH'
+  | 'PARTIAL_ATTENDANCE'
+  | 'NEEDS_REVIEW';
 
 /** Authenticated actor shape returned by AuthService.requireAuth(). */
 export type EmployeeServiceActor = ReturnType<typeof AuthService.requireAuth>;

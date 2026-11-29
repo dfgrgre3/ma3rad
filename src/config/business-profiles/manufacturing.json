@@ -29,7 +29,6 @@
   },
   "modules": {
     "enabledByDefault": [
-      "sales",
       "inventory",
       "purchasing",
       "finance",
@@ -37,11 +36,12 @@
       "reports",
       "approvals",
       "documents",
-      "projects",
       "hr",
       "manufacturing"
     ],
     "optional": [
+      "sales",
+      "projects",
       "customers"
     ]
   },

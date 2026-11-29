@@ -5,6 +5,7 @@ import { localDateString } from '../../../utils/shared/date';
 import { postLedgerEntry } from '../../../database/repositories/ledger';
 import { InventoryCostingService } from './InventoryCostingService';
 import { InventoryLocationStockService } from './InventoryLocationStockService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 import { InventoryServicePart06 } from './InventoryServicePart06';
 import { OperationApprovalGate } from '../approvals/OperationApprovalGate';
 
@@ -136,6 +137,7 @@ public resolveSpecialStock(
           quantityM2, boxes, unitCost, totalCost,
           item.id, `إعادة المخزون المفحوص للصالح للبيع (${specialNumber}): ${notes}`, actor.id
         ]);
+        new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', txId, 'CREATE');
 
         if (InventoryCostingService.costingMethod(txDb) === 'FIFO') {
           InventoryCostingService.addLayer(txDb, {
@@ -248,8 +250,10 @@ public getTransfersWithDetails(status?: string, warehouseId?: string): any[] {
   if (warehouseId) this.branchAccess.requireWarehouseAuthorization(warehouseId, actor);
   const fromScope = this.branchAccess.warehouseBranchScope('w_from', undefined, actor);
   const toScope = this.branchAccess.warehouseBranchScope('w_to', undefined, actor);
-  const fromCompanyScope = this.branchAccess.companyScope('w_from.company_id', actor);
-  const toCompanyScope = this.branchAccess.companyScope('w_to.company_id', actor);
+  const companyOfWarehouse = (alias: string) =>
+    `COALESCE(${alias}.company_id, (SELECT bb.company_id FROM branches bb WHERE bb.id = ${alias}.branch_id))`;
+  const fromCompanyScope = this.branchAccess.companyScope(companyOfWarehouse('w_from'), actor);
+  const toCompanyScope = this.branchAccess.companyScope(companyOfWarehouse('w_to'), actor);
     let sql = `
       SELECT 
         st.id, st.transfer_number as transferNumber, st.date,
@@ -271,10 +275,19 @@ public getTransfersWithDetails(status?: string, warehouseId?: string): any[] {
       LEFT JOIN users u_app ON st.approved_by = u_app.id
       LEFT JOIN users u_disp ON st.dispatched_by = u_disp.id
       LEFT JOIN users u_rec ON st.received_by = u_rec.id
-      WHERE ${fromScope.clause} AND ${toScope.clause}
-        AND ${fromCompanyScope.clause} AND ${toCompanyScope.clause}
+      WHERE (
+        (${fromScope.clause} AND ${toScope.clause}
+         AND ${fromCompanyScope.clause} AND ${toCompanyScope.clause})
+        OR (
+          st.intercompany_request_id IS NOT NULL
+          AND (${fromScope.clause} OR ${toScope.clause})
+          AND (${fromCompanyScope.clause} OR ${toCompanyScope.clause})
+        )
+      )
     `;
     const params: any[] = [
+      ...fromScope.params, ...toScope.params,
+      ...fromCompanyScope.params, ...toCompanyScope.params,
       ...fromScope.params, ...toScope.params,
       ...fromCompanyScope.params, ...toCompanyScope.params,
     ];

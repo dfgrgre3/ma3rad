@@ -7,6 +7,7 @@ import { getProductUnitLabel } from '../../utils/products/productUnits';
 import { round, gradeLabel } from './productFormModel';
 import type { OperationalFieldDefinition } from '../../services/domains/products/OperationalFieldService';
 import { useActivityPathHidden } from '../../hooks/domains/config/useActivityUi';
+import { ITEM_CLASS_LABELS } from './ProductsView/itemsMasterConstants';
 
 export interface ProductsTableProps {
   products: Product[];
@@ -117,6 +118,15 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
           <div className="font-bold text-ink">{product.barcode}</div>
           <div className="text-[10px] text-muted">{product.sku}</div>
         </>
+      ),
+    },
+    {
+      key: 'itemClass',
+      header: 'نوع الصنف',
+      render: (product) => (
+        <span className="rounded-lg bg-surface-muted px-2 py-1 text-[11px] font-bold text-ink">
+          {product.itemClass ? ITEM_CLASS_LABELS[product.itemClass] || product.itemClass : '—'}
+        </span>
       ),
     },
     {

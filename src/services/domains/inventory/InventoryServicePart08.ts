@@ -56,15 +56,50 @@ public getTransferItems(transferId: string): any[] {
     `, [transferId]);
   }
 
-protected requireTransferWarehouseAuthorization(transferId: string, actor: ReturnType<typeof AuthService.requireAuth>): void {
-    const transfer = this.db.query<{ fromWarehouseId: string; toWarehouseId: string }>(
-      `SELECT from_warehouse_id AS fromWarehouseId, to_warehouse_id AS toWarehouseId
+protected requireTransferWarehouseAuthorization(
+    transferId: string,
+    actor: ReturnType<typeof AuthService.requireAuth>,
+    side: 'either' | 'source' | 'destination' = 'either'
+  ): void {
+    const transfer = this.db.query<{ fromWarehouseId: string; toWarehouseId: string; intercompanyRequestId: string | null }>(
+      `SELECT from_warehouse_id AS fromWarehouseId, to_warehouse_id AS toWarehouseId,
+              intercompany_request_id AS intercompanyRequestId
        FROM stock_transfers WHERE id = ?`,
       [transferId]
     )[0];
     if (!transfer) throw new Error('طلب التحويل غير موجود.');
+    if (transfer.intercompanyRequestId) {
+      // تحويل بين شركتين: كل جهة تُخوَّل على مخزنها فقط — الإرسال يتطلب مخزن
+      // المصدر والاستلام مخزن الوجهة، والعرض/الاعتماد يكفي أي منهما.
+      const warehouses =
+        side === 'source' ? [transfer.fromWarehouseId]
+        : side === 'destination' ? [transfer.toWarehouseId]
+        : [transfer.fromWarehouseId, transfer.toWarehouseId];
+      if (!warehouses.some((warehouseId) => this.isWarehouseAuthorized(warehouseId, actor))) {
+        throw new Error('ليس لديك صلاحية الوصول إلى مخازن هذا التحويل.');
+      }
+      return;
+    }
     this.branchAccess.requireWarehouseAuthorization(transfer.fromWarehouseId, actor);
     this.branchAccess.requireWarehouseAuthorization(transfer.toWarehouseId, actor);
+  }
+
+  private isWarehouseAuthorized(warehouseId: string, actor: ReturnType<typeof AuthService.requireAuth>): boolean {
+    const warehouse = this.db.query<{ branchId: string | null }>(
+      'SELECT branch_id AS branchId FROM warehouses WHERE id = ? AND is_active = 1',
+      [warehouseId]
+    )[0];
+    if (!warehouse) return false;
+    const branchIds = warehouse.branchId
+      ? [warehouse.branchId]
+      : this.db.query<{ branchId: string }>(
+        `SELECT branch_id AS branchId FROM branch_warehouses
+         WHERE warehouse_id = ? ORDER BY is_primary DESC, branch_id ASC`,
+        [warehouseId]
+      ).map((row) => row.branchId);
+    if (!branchIds.length) return false;
+    const accessible = this.branchAccess.getAccessibleBranchIds(actor);
+    return accessible === null || branchIds.some((branchId) => accessible.includes(branchId));
   }
 
 public createTransferRequest(input: {

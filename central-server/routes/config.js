@@ -8,6 +8,8 @@ const { signString, getKeyId } = require('../lib/signing');
 const { authenticateDevice } = require('../lib/deviceAuth');
 const { resolveTenantVisibility, loadEffectiveFeatureConfig, resolveFeatureHiddenPaths } = require('../lib/tenantVisibility');
 const { resolveDeviceEntitlements } = require('../lib/entitlements');
+const { loadEffectiveFullControl } = require('./fullControl');
+const { loadEffectiveCustomization } = require('./customizationRollout');
 
 const router = express.Router();
 
@@ -51,6 +53,20 @@ router.get('/configuration/current', authenticateDevice, async (req, res, next) 
       branding = null;
     }
 
+    let fullControl = { pageControls: [], updatePolicy: null };
+    try {
+      fullControl = await loadEffectiveFullControl(db, tenantId);
+    } catch {
+      fullControl = { pageControls: [], updatePolicy: null };
+    }
+
+    let customization = { bundle: {}, versions: [] };
+    try {
+      customization = await loadEffectiveCustomization(db, tenantId, planId);
+    } catch {
+      customization = { bundle: {}, versions: [] };
+    }
+
     const inner = {
       hiddenMenus: visibility.hiddenMenus,
       disabledPermissions: visibility.disabledPermissions,
@@ -58,6 +74,11 @@ router.get('/configuration/current', authenticateDevice, async (req, res, next) 
       permissionLimits: visibility.permissionLimits,
       allowedModules: allowedModuleIds,
       usageLimits: {},
+      pageControls: fullControl.pageControls,
+      updatePolicy: fullControl.updatePolicy,
+      // Signed, versioned customization rollout (ready-made pages + terminology).
+      customization: customization.bundle,
+      customizationVersions: customization.versions,
       ...(branding ? { branding } : {}),
     };
     const configJson = JSON.stringify(inner);

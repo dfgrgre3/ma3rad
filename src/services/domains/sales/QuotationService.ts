@@ -12,6 +12,7 @@ import type { PaymentType, SalesInvoice } from '../../../types';
 import { addLocalDays, localDateString } from '../../../utils/shared/date';
 import { getUomLabel, normalizeUom } from '../../../utils/products/uom';
 import { resolveSaleUnits } from './unitResolution';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export type QuotationStatus = 'PENDING' | 'CONVERTED' | 'EXPIRED' | 'CANCELLED';
 
@@ -42,6 +43,8 @@ export interface QuotationInput {
   notes?: string;
   salesRepId?: string;
   projectId?: string;
+  deliveryTerms?: string;
+  paymentTerms?: string;
   items?: QuotationItemInput[];
   serviceItems?: QuotationServiceItemInput[];
 }
@@ -105,6 +108,8 @@ export interface Quotation {
   convertedInvoiceId?: string | null;
   convertedInvoiceNumber?: string | null;
   notes?: string | null;
+  deliveryTerms?: string | null;
+  paymentTerms?: string | null;
   salesRepId?: string | null;
   salesRepName?: string | null;
   projectId?: string | null;
@@ -161,12 +166,19 @@ export class QuotationService {
     PermissionService.require(actor, 'quotations.update');
     const scope = this.quotationScope(actor, '');
     const today = localDateString();
+    const expiredIds = this.db.query<{ id: string }>(
+      `SELECT id FROM quotations WHERE status = 'PENDING' AND valid_until < ? AND ${scope.clause}`,
+      [today, ...scope.params]
+    ).map((row) => row.id);
     this.db.run(
       `UPDATE quotations
        SET status = 'EXPIRED', updated_at = CURRENT_TIMESTAMP
        WHERE status = 'PENDING' AND valid_until < ? AND ${scope.clause}`,
       [today, ...scope.params]
     );
+    for (const expiredId of expiredIds) {
+      new BusinessRecordSyncService(this.db).capture(this.db, 'sales_quotation', expiredId, 'UPDATE');
+    }
   }
 
   public getQuotations(filters: QuotationFilters = {}): Quotation[] {
@@ -349,12 +361,13 @@ export class QuotationService {
         `INSERT INTO quotations (
            id, quotation_number, date, valid_until, customer_id, customer_name, customer_phone,
            branch_id, company_id, warehouse_id, subtotal, discount_amount, tax_amount, total_amount, status, notes,
-           sales_rep_id, project_id, created_by, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), 'PENDING', ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+           sales_rep_id, project_id, delivery_terms, payment_terms, created_by, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), 'PENDING', ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
         [
           id, quotationNumber, today, validUntil, input.customerId, customer.name, customer.phone || null,
           branchId, companyId, input.warehouseId || null, subtotal, headerDiscount, taxAmount, totalAmount,
-          input.notes || null, input.salesRepId || null, input.projectId || null, actor.id,
+          input.notes || null, input.salesRepId || null, input.projectId || null,
+          input.deliveryTerms || null, input.paymentTerms || null, actor.id,
         ]
       );
 
@@ -376,6 +389,7 @@ export class QuotationService {
       this.audit(actor.id, actor.fullName, 'إنشاء عرض سعر', id, {
         quotationNumber, totalAmount, items: prepared.length + preparedServices.length,
       });
+      new BusinessRecordSyncService(db).capture(db, 'sales_quotation', id, 'CREATE');
       return this.fetchQuotation(id, actor)!;
     });
   }
@@ -421,12 +435,14 @@ export class QuotationService {
         `UPDATE quotations SET
            customer_id = ?, customer_name = ?, customer_phone = ?, branch_id = ?, company_id = ?, warehouse_id = ?,
            valid_until = ?, subtotal = ROUND(?*100), discount_amount = ROUND(?*100), tax_amount = ROUND(?*100), total_amount = ROUND(?*100),
-           status = 'PENDING', notes = ?, sales_rep_id = ?, project_id = ?, updated_at = CURRENT_TIMESTAMP
+           status = 'PENDING', notes = ?, sales_rep_id = ?, project_id = ?,
+           delivery_terms = ?, payment_terms = ?, updated_at = CURRENT_TIMESTAMP
          WHERE id = ? AND ${this.quotationScope(actor, '').clause}`,
         [
           input.customerId, customer.name, customer.phone || null, branchId, companyId, input.warehouseId || null,
           validUntil, subtotal, headerDiscount, taxAmount, totalAmount,
-          input.notes || null, input.salesRepId || null, input.projectId || null, id, ...this.quotationScope(actor, '').params,
+          input.notes || null, input.salesRepId || null, input.projectId || null,
+          input.deliveryTerms || null, input.paymentTerms || null, id, ...this.quotationScope(actor, '').params,
         ]
       );
 
@@ -450,6 +466,7 @@ export class QuotationService {
       this.audit(actor.id, actor.fullName, 'تعديل عرض سعر', id, {
         quotationNumber: existing.quotationNumber, totalAmount, items: prepared.length + preparedServices.length,
       });
+      new BusinessRecordSyncService(db).capture(db, 'sales_quotation', id, 'UPDATE');
       return this.fetchQuotation(id, actor)!;
     });
   }
@@ -479,6 +496,7 @@ export class QuotationService {
     this.audit(actor.id, actor.fullName, status === 'CANCELLED' ? 'إلغاء عرض سعر' : 'إعادة فتح عرض سعر', id, {
       quotationNumber: existing.quotationNumber, from: existing.status, to: status,
     });
+    new BusinessRecordSyncService(this.db).capture(this.db, 'sales_quotation', id, 'UPDATE');
     return this.fetchQuotation(id, actor)!;
   }
 
@@ -497,6 +515,7 @@ export class QuotationService {
       )`, [id, ...this.quotationScope(actor).params]);
       db.run(`DELETE FROM quotations WHERE id = ? AND ${this.quotationScope(actor, '').clause}`,
         [id, ...this.quotationScope(actor, '').params]);
+      new BusinessRecordSyncService(db).capture(db, 'sales_quotation', id, 'DELETE');
       this.audit(actor.id, actor.fullName, 'حذف عرض سعر', id, {
         quotationNumber: existing.quotationNumber, totalAmount: existing.totalAmount,
       });
@@ -514,6 +533,8 @@ export class QuotationService {
       taxAmount: existing.taxAmount,
       notes: existing.notes || undefined,
       salesRepId: existing.salesRepId || undefined,
+      deliveryTerms: existing.deliveryTerms || undefined,
+      paymentTerms: existing.paymentTerms || undefined,
       items: (existing.items || []).map((i) => ({
         productId: i.productId,
         quantityM2: i.quantityM2,
@@ -595,6 +616,7 @@ export class QuotationService {
       orderNumber: order.orderNumber,
       totalAmount: order.totalAmount,
     });
+    new BusinessRecordSyncService(this.db).capture(this.db, 'sales_quotation', id, 'UPDATE');
     return order;
     });
   }
@@ -613,6 +635,7 @@ export class QuotationService {
     this.audit(actor.id, actor.fullName, date ? 'جدولة متابعة عرض سعر' : 'إلغاء متابعة عرض سعر', id, {
       quotationNumber: quotation.quotationNumber, followUpDate: date, notes,
     });
+    new BusinessRecordSyncService(this.db).capture(this.db, 'sales_quotation', id, 'UPDATE');
     return this.fetchQuotation(id, actor)!;
   }
 
@@ -632,6 +655,7 @@ export class QuotationService {
     this.audit(actor.id, actor.fullName, 'تسجيل متابعة عميل على عرض سعر', id, {
       quotationNumber: quotation.quotationNumber, note,
     });
+    new BusinessRecordSyncService(this.db).capture(this.db, 'sales_quotation', id, 'UPDATE');
     return this.getQuotation(id)!;
   }
 
@@ -714,6 +738,7 @@ export class QuotationService {
         invoiceNumber: invoice.invoiceNumber,
         totalAmount: invoice.totalAmount,
       });
+      new BusinessRecordSyncService(this.db).capture(this.db, 'sales_quotation', id, 'UPDATE');
       return invoice;
     }, { immediatePersist: true });
   }

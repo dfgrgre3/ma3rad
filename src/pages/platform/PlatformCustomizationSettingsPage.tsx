@@ -17,6 +17,7 @@ import {
   ChevronRight,
   ShieldAlert,
   Search,
+  Rocket,
 } from 'lucide-react';
 import { platformAdminService } from '../../services/domains/platform/PlatformAdminService';
 import { CentralUnsupportedNotice } from './components/CentralUnsupportedNotice';
@@ -270,6 +271,12 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
         description="إدارة ظهور الصفحات، الأزرار، نماذج الإدخال، وقوالب الأنشطة لكل عميل بشكل منفصل تماماً عن الصلاحيات الأمنية"
         actions={
           <div className="flex items-center gap-2">
+            <a
+              href="#/platform/customization/rollouts"
+              className="inline-flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-xs font-bold text-ink hover:bg-surface-muted"
+            >
+              <Rocket className="w-4 h-4" /> توزيع التخصيصات
+            </a>
             <Button
               variant="primary"
               onClick={handleSave}

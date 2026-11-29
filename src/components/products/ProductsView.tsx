@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Package, Plus, AlertTriangle,
   Boxes, Ruler, Banknote, Loader2, Download,
-  Upload, GitBranch, Layers, XCircle,
+  Upload, GitBranch, Layers, XCircle, ClipboardList,
 } from 'lucide-react';
 import { ProductService, ProductStats } from '../../services/domains/products/ProductService';
 import { ProductFormPreferencesService } from '../../services/domains/products/ProductFormPreferencesService';
@@ -13,6 +13,7 @@ import { BrandService, BrandWithCount } from '../../services/domains/products/Br
 import { AttributeService, AttributeCategory } from '../../services/domains/products/AttributeService';
 import { OperationalFieldService, type OperationalFieldDefinition, type ProductGradeOption } from '../../services/domains/products/OperationalFieldService';
 import { ProductExtraService } from '../../services/domains/products/ProductExtraService';
+import { SupplierService } from '../../services/domains/suppliers/SupplierService';
 import { Product, Warehouse } from '../../types';
 import { CeramicMath } from '../../utils/products/ceramicMath';
 import { SettingsService } from '../../services/domains/config/SettingsService';
@@ -49,6 +50,7 @@ export const ProductsView: React.FC = () => {
   const { label: businessProfileLabel } = useBusinessProfileMeta();
   const [products, setProducts] = useState<Product[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [supplierOptions, setSupplierOptions] = useState<{ id: string; name: string }[]>([]);
   const [categories, setCategories] = useState<CategoryWithCount[]>([]);
   const [brands, setBrands] = useState<BrandWithCount[]>([]);
   const [attributes, setAttributes] = useState<AttributeCategory[]>([]);
@@ -125,6 +127,11 @@ export const ProductsView: React.FC = () => {
       setCategories(categoryService.getAllCategories());
       setBrands(brandService.getAllBrands());
       setWarehouses(inventoryService.getAllWarehouses());
+      try {
+        setSupplierOptions(new SupplierService().getAllSuppliers(undefined, true).map((s) => ({ id: s.id, name: s.name })));
+      } catch {
+        setSupplierOptions([]);
+      }
       // Older installations saved a profile before attributes were materialized;
       // applying it here is idempotent and additive, and only for users who are
       // allowed to create products.
@@ -495,6 +502,7 @@ export const ProductsView: React.FC = () => {
     { id: 'units' as TabId, label: 'المقاس والوحدات', icon: <Ruler className="w-4 h-4" /> },
     ...(canManagePricing ? [{ id: 'pricing' as TabId, label: 'التسعير', icon: <Banknote className="w-4 h-4" /> }] : []),
     ...(tracksInventory && canAdjustInventory ? [{ id: 'stock' as TabId, label: 'المخزون', icon: <Boxes className="w-4 h-4" /> }] : []),
+    { id: 'itemsMaster' as TabId, label: 'بيانات الصنف المتكاملة', icon: <ClipboardList className="w-4 h-4" /> },
     { id: 'extras' as TabId, label: 'المتغيرات والصور', icon: <GitBranch className="w-4 h-4" /> },
   ]), [tracksInventory, canAdjustInventory, canManagePricing]);
 
@@ -695,6 +703,7 @@ export const ProductsView: React.FC = () => {
         onAddOpeningRow={addOpeningRow}
         openingRows={openingRows}
         warehouses={warehouses}
+        supplierOptions={supplierOptions}
         editStock={editStock}
         setOpeningRows={setOpeningRows}
         onSetOpeningBy={setOpeningBy}

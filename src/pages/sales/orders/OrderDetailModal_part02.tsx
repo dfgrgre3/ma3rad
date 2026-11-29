@@ -1,6 +1,6 @@
 import React from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
-import { X, Printer, MessageCircle, History, PackageCheck, ChevronLeft, Receipt, Ban, Pause, Play } from 'lucide-react';
+import { X, Printer, MessageCircle, History, PackageCheck, ChevronLeft, Receipt, Ban, Pause, Play, CalendarClock, StickyNote, Factory } from 'lucide-react';
 import { formatProductQuantity } from '../../../utils/products/productUnits';
 import { Modal, Info } from './ui';
 import { getOrderActionLabels, getOrderStatusLabel, fmt } from '../../../types/sales/ordersPage';
@@ -13,6 +13,7 @@ import { isWorkflowActionAllowed } from '../../../config/activityDocumentSpec';
 export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   order: detail, canUpdate, canApprove, onClose, onPrint, onShareOnWhatsApp,
   onOpenTimeline, onOpenDelivery, onAdvance, onSetStatus, onOpenConvert, onCancel,
+  canSendToProduction, canReschedule, onUpdateDeliveryDate, onAddNote, onSendToProduction,
   operationalFields, operationalFieldValues,
 }) => {
   const doc = useDocElements('/doc/sales_order');
@@ -109,6 +110,15 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
       )}
       {canApprove && docVisible('ready') && detail.status === 'READY' && (
         <button onClick={() => onSetStatus(detail, 'PROCESSING')} className="px-3 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink rounded-xl text-xs font-bold flex items-center gap-1.5"><ChevronLeft className="w-3.5 h-3.5" /> إعادة للتجهيز</button>
+      )}
+      {canReschedule && onUpdateDeliveryDate && docVisible('delivery') && !['COMPLETED', 'CANCELLED'].includes(detail.status) && (
+        <button onClick={() => onUpdateDeliveryDate(detail)} className="px-3 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink rounded-xl text-xs font-bold flex items-center gap-1.5"><CalendarClock className="w-3.5 h-3.5" /> تحديث موعد التسليم</button>
+      )}
+      {canUpdate && onAddNote && (
+        <button onClick={() => onAddNote(detail)} className="px-3 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink rounded-xl text-xs font-bold flex items-center gap-1.5"><StickyNote className="w-3.5 h-3.5" /> إضافة ملاحظة</button>
+      )}
+      {canSendToProduction && onSendToProduction && !['CANCELLED', 'COMPLETED'].includes(detail.status) && (
+        <button onClick={() => onSendToProduction(detail)} className="px-3 py-2 bg-accent-soft hover:bg-accent-soft text-primary border border-accent-border rounded-xl text-xs font-bold flex items-center gap-1.5"><Factory className="w-3.5 h-3.5" /> إرسال لاحتياجات الإنتاج</button>
       )}
       {docVisible('convert-to-invoice') && isWorkflowActionAllowed('/doc/sales_order', 'convert-to-invoice', detail.status) && ['PENDING', 'CONFIRMED', 'PROCESSING', 'PARTIAL', 'READY'].includes(detail.status) && detail.billingStatus !== 'INVOICED' && (
         <button onClick={() => onOpenConvert(detail)} className="px-3 py-2 bg-success hover:bg-success text-white rounded-xl text-xs font-bold flex items-center gap-1.5"><Receipt className="w-3.5 h-3.5" /> إصدار فاتورة وإتمام</button>

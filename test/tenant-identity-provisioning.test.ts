@@ -110,6 +110,52 @@ test('UPDATE job renames the user and changes role', async () => {
   assert.equal(user.role, 'SALES');
 });
 
+test('UPDATE job rotates the local password to the platform-issued one', async () => {
+  const reports: any[] = [];
+  installBridge([
+    {
+      id: 'tpj_test_pw',
+      tenantUserId: 'tuser_1',
+      event: 'UPDATE',
+      payload: {
+        username: 'central.user1.renamed',
+        previousUsername: 'central.user1.renamed',
+        temporaryPassword: 'NewPass@6789',
+      },
+    },
+  ], reports);
+  await TenantIdentityProvisioningService.sync();
+
+  const user = userByUsername('central.user1.renamed');
+  assert.ok(bcrypt.compareSync('NewPass@6789', user.password_hash), 'the new password must become the login password');
+  assert.equal(reports[0].ok, true);
+});
+
+test('UPDATE job with a temporary password provisions a missing local login', async () => {
+  const reports: any[] = [];
+  installBridge([
+    {
+      id: 'tpj_test_pw2',
+      tenantUserId: 'tacc_admin',
+      event: 'UPDATE',
+      payload: {
+        username: 'fresh.admin',
+        previousUsername: 'fresh.admin',
+        fullName: 'Fresh Admin',
+        role: 'admin',
+        temporaryPassword: 'Fresh@12345',
+      },
+    },
+  ], reports);
+  await TenantIdentityProvisioningService.sync();
+
+  const user = userByUsername('fresh.admin');
+  assert.ok(user, 'a missing account must be provisioned from the update job');
+  assert.equal(user.role, 'ADMIN');
+  assert.ok(bcrypt.compareSync('Fresh@12345', user.password_hash));
+  assert.equal(reports[0].ok, true);
+});
+
 test('DELETE job removes the user and dependent rows', async () => {
   const reports: any[] = [];
   installBridge([

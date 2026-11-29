@@ -9,6 +9,7 @@ import { getProductUnitLabel } from '../../../utils/products/productUnits';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { localDateString } from '../../../utils/shared/date';
 import { postLedgerEntry } from '../../../database/repositories/ledger';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export * from '../../../types/sales/reservation';
 import type { StockReservation, ReservationReference } from '../../../types/sales/reservation';
@@ -188,6 +189,7 @@ export class ReservationService {
           currentReservation.id, `تنفيذ حجز ${currentReservation.referenceType} ${currentReservation.referenceId || ''}`.trim(), actor.id,
         ]
       );
+      new BusinessRecordSyncService(db).capture(db, 'inventory_transaction', transactionId, 'CREATE');
       if (fifoPlan) InventoryCostingService.consumeFifo(db, transactionId, fifoPlan);
       if (totalCost > 0) {
         postLedgerEntry(db.getDatabase(), {

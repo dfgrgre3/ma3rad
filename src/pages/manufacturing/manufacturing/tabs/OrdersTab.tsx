@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { Modal } from '../../../../components/ui/Modal';
 import { ProductPicker } from '../../../../components/products/ProductPicker';
@@ -26,8 +27,19 @@ type OrderActionModal =
   | { kind: 'receive'; order: any }
   | { kind: 'editOrder'; order: any };
 
+const ORDER_STATUS_FILTERS = ['PLANNED', 'RELEASED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'];
+
 export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
-  const [statusFilter, setStatusFilter] = useState('');
+  const [searchParams] = useSearchParams();
+  const [statusFilter, setStatusFilter] = useState(() => {
+    const status = searchParams.get('status');
+    return status && ORDER_STATUS_FILTERS.includes(status) ? status : '';
+  });
+  // مزامنة فلتر الحالة مع رابط المعاملات (مثل /manufacturing?tab=orders&status=IN_PROGRESS).
+  useEffect(() => {
+    const status = searchParams.get('status');
+    setStatusFilter(status && ORDER_STATUS_FILTERS.includes(status) ? status : '');
+  }, [searchParams]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [form, setForm] = useState({
     productId: '', bomId: '', quantity: '', priority: 'MEDIUM',
@@ -47,7 +59,11 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
   }, [data.costReport.orders]);
 
   const activeBoms = data.boms.filter((bom) => bom.status === 'ACTIVE' && (!form.productId || bom.productId === form.productId));
-  const orders = statusFilter ? data.orders.filter((o) => o.status === statusFilter) : data.orders;
+  const companyFilter = searchParams.get('company') || '';
+  const siteFilter = searchParams.get('site') || '';
+  const orders = (statusFilter ? data.orders.filter((o) => o.status === statusFilter) : data.orders)
+    .filter((o) => !companyFilter || o.companyId === companyFilter)
+    .filter((o) => !siteFilter || o.siteId === siteFilter);
 
   const create = (event: React.FormEvent) => {
     event.preventDefault();
@@ -428,7 +444,7 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
       <div className="lg:col-span-2">
         <div className="mb-2 flex flex-wrap items-center gap-1">
           <button onClick={() => setStatusFilter('')} className={`rounded-full px-3 py-1 text-xs font-bold ${!statusFilter ? 'bg-primary text-white' : 'bg-surface-sunken text-ink-secondary'}`}>الكل</button>
-          {['PLANNED', 'RELEASED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].map((status) => (
+          {ORDER_STATUS_FILTERS.map((status) => (
             <button key={status} onClick={() => setStatusFilter(status)} className={`rounded-full px-3 py-1 text-xs font-bold ${statusFilter === status ? 'bg-primary text-white' : 'bg-surface-sunken text-ink-secondary'}`}>{statusBadge(status)}</button>
           ))}
           <button onClick={exportOrders} className="ms-auto flex items-center gap-1 rounded-full bg-success-soft px-3 py-1 text-xs font-bold text-success" title="تصدير Excel">

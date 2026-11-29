@@ -65,7 +65,7 @@ export const MODULE_REGISTRY: ModuleDefinition[] = [
     description: 'الأصناف والوحدات والمخازن والحركات والجرد والتقييم.',
     dependencies: [],
     permissions: ['inventory.view'],
-    paths: ['/inventory', '/inventory/hub', '/inventory/warehouse-stock', '/inventory/showroom-stock', '/inventory/ledger', '/inventory/transfers', '/inventory/counts', '/inventory/valuation', '/inventory/adjustments', '/inventory/alerts', '/inventory/stock-reservations', '/inventory/reservations', '/inventory/reorder-planning', '/inventory/locations', '/inventory/damage-quarantine', '/inventory/reconciliation', '/inventory/expiry', '/inventory/serials', '/products', '/products/catalog', '/categories', '/brands', '/products/attributes', '/pricing', '/promotions', '/products/barcodes'],
+    paths: ['/inventory', '/inventory/hub', '/inventory/ledger', '/inventory/counts', '/inventory/valuation', '/inventory/adjustments', '/inventory/stock-reservations', '/inventory/reservations', '/inventory/reorder-planning', '/inventory/locations', '/inventory/damage-quarantine', '/inventory/reconciliation', '/inventory/expiry', '/inventory/serials', '/products', '/products/catalog', '/categories', '/brands', '/products/attributes', '/pricing', '/promotions', '/products/barcodes'],
     businessEvents: ['stock.movement.posted', 'stock.count.posted', 'stock.adjusted'],
     settings: [
       { key: 'allowNegativeStock', label: 'السماح بالمخزون السالب', type: 'boolean', defaultValue: false },
@@ -179,7 +179,7 @@ export const MODULE_REGISTRY: ModuleDefinition[] = [
     description: 'الموظفون والحضور والرواتب والإجازات والعقود والمستندات والتوظيف.',
     dependencies: ['finance'],
     permissions: ['employees.view'],
-    paths: ['/employees', '/employees/attendance', '/employees/payroll', '/employees/commissions', '/employees/leave', '/employees/contracts', '/employees/documents', '/employees/recruitment', '/hr/dashboard', '/hr/organization', '/hr/performance', '/hr/training', '/hr/discipline', '/hr/benefits', '/hr/self-service', '/hr/workforce-planning', '/hr/clearance', '/hr/social-insurance', '/hr/attendance-devices', '/hr/alerts', '/employees/payroll/payslips', '/employees/payroll/calendar', '/employees/payroll/notification-settings'],
+    paths: ['/employees', '/employees/attendance', '/employees/payroll', '/employees/commissions', '/employees/leave', '/employees/contracts', '/employees/documents', '/employees/recruitment', '/hr/dashboard', '/hr/organization', '/hr/performance', '/hr/training', '/hr/discipline', '/hr/benefits', '/hr/self-service', '/hr/workforce-planning', '/hr/clearance', '/hr/social-insurance', '/hr/attendance-devices', '/employees/payroll/payslips', '/employees/payroll/calendar'],
     businessEvents: ['employee.created', 'attendance.recorded', 'payroll.posted', 'recruitment.job.opened', 'recruitment.candidate.updated'],
     settings: [],
     activation: {},

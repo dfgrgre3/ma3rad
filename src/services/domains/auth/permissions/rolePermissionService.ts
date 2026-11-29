@@ -2,10 +2,7 @@ import { DatabaseManager } from '../../../../database/repositories/databaseManag
 import { writeAuditLog } from '../../security/auditWriter';
 import type { Role, User } from '../../../../types';
 import { v4 as uuidv4 } from 'uuid';
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
+import { nowIso } from '../../../../utils/shared/date';
 
 export class RolePermissionService {
   private static audit(

@@ -257,11 +257,12 @@ export class CustomerService {
 
       sqliteDb.run(`
         INSERT INTO customers (
-          id, code, name, phone, phone2, national_id, address, city,
+          id, code, name, phone, phone2, email, contact_person, website, national_id, address, city,
           customer_type, credit_limit, payment_terms_days, current_balance, total_purchases, notes, company_id, branch_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ?, ROUND(?*100), 0, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ?, ROUND(?*100), 0, ?, ?, ?)
       `, [
         id, code, customer.name, customer.phone, customer.phone2 || null,
+        customer.email || null, customer.contactPerson || null, customer.website || null,
         customer.nationalId || null, customer.address || null, customer.city || null,
         customer.customerType || 'RETAIL', customer.creditLimit || 0, customer.paymentTermsDays || 0, customer.initialBalance || 0,
         customer.notes || null,
@@ -325,6 +326,9 @@ export class CustomerService {
         name = COALESCE(?, name),
         phone = COALESCE(?, phone),
         phone2 = COALESCE(?, phone2),
+        email = COALESCE(?, email),
+        contact_person = COALESCE(?, contact_person),
+        website = COALESCE(?, website),
         national_id = COALESCE(?, national_id),
         address = COALESCE(?, address),
         city = COALESCE(?, city),
@@ -339,7 +343,9 @@ export class CustomerService {
 
     return this.db.executeFinancialTransaction((sqliteDb) => {
       sqliteDb.run(sql, [
-        updates.name ?? null, updates.phone ?? null, updates.phone2 ?? null, updates.nationalId ?? null,
+        updates.name ?? null, updates.phone ?? null, updates.phone2 ?? null,
+        updates.email ?? null, updates.contactPerson ?? null, updates.website ?? null,
+        updates.nationalId ?? null,
         updates.address ?? null, updates.city ?? null, updates.customerType ?? null, updates.isActive ?? null,
         updates.creditLimit ?? null, updates.paymentTermsDays ?? null,
         updates.notes ?? null, id

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { OrderService, Order, OrderStatus, OrderStats, OrderStatusEntry } from '../../../services/domains/sales/OrderService';
+import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { ProductService } from '../../../services/domains/products/ProductService';
@@ -37,12 +38,16 @@ export const OrdersPage: React.FC = () => {
   const productService = useMemo(() => new ProductService(), []);
   const inventoryService = useMemo(() => new InventoryService(), []);
   const printService = useMemo(() => new PrintService(), []);
+  const manufacturingService = useMemo(() => new ManufacturingService(), []);
   const operationalFieldService = useMemo(() => new OperationalFieldService(), []);
   const user = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(user, 'ui.orders.orders.create');
   const canUpdate = PermissionService.can(user, 'ui.orders.orders.update');
   const canApprove = PermissionService.can(user, 'ui.orders.orders.approve');
   const canDelete = PermissionService.can(user, 'ui.orders.orders.delete');
+  const canSendToProduction = PermissionService.can(user, 'manufacturing.orders.create')
+    || PermissionService.can(user, 'manufacturing.manage');
+  const canReschedule = PermissionService.can(user, 'orders.reschedule');
 
   const [docPreview, setDocPreview] = useState<{
     title: string;
@@ -83,6 +88,11 @@ export const OrdersPage: React.FC = () => {
   const [convertPaymentType, setConvertPaymentType] = useState<PaymentType>('CREDIT');
   const [convertPaid, setConvertPaid] = useState('');
   const [convertNotes, setConvertNotes] = useState('');
+
+  const [deliveryDateTarget, setDeliveryDateTarget] = useState<Order | null>(null);
+  const [deliveryDateValue, setDeliveryDateValue] = useState('');
+  const [noteTarget, setNoteTarget] = useState<Order | null>(null);
+  const [noteText, setNoteText] = useState('');
 
   const load = useCallback(() => {
     setLoading(true);
@@ -206,6 +216,11 @@ export const OrdersPage: React.FC = () => {
     if (!form.customerId) return toast.warning('اختر العميل.');
     if (!form.warehouseId) return toast.warning('اختر المخزن.');
     if (items.length === 0) return toast.warning('أضف صنفاً واحداً على الأقل بكمية أكبر من صفر.');
+    const creditCustomer = customers.find((c) => c.id === form.customerId);
+    if (creditCustomer && creditCustomer.creditLimit > 0
+      && Number(creditCustomer.currentBalance || 0) + total > creditCustomer.creditLimit) {
+      if (!window.confirm(`إجمالي الطلب ${fmt(total)} يجعل رصيد العميل ${creditCustomer.name} يتجاوز حد الائتمان (${fmt(creditCustomer.creditLimit)}). هل تريد المتابعة؟`)) return;
+    }
     setSaving(true);
     try {
       operationalFieldService.validateRecordValues(
@@ -350,6 +365,81 @@ export const OrdersPage: React.FC = () => {
 
   const openDetail = (order: Order) => setDetail(service.getOrder(order.id));
 
+  const openDeliveryDateEdit = (order: Order) => {
+    const full = service.getOrder(order.id) || order;
+    setDeliveryDateTarget(full);
+    setDeliveryDateValue(full.expectedDeliveryDate || '');
+  };
+
+  const submitDeliveryDate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deliveryDateTarget) return;
+    setSaving(true);
+    try {
+      service.updateExpectedDeliveryDate(deliveryDateTarget.id, deliveryDateValue || null);
+      setDeliveryDateTarget(null);
+      setDetail(null);
+      load();
+      toast.success('تم تحديث موعد التسليم المتوقع.');
+    } catch (err: any) {
+      toast.error(err?.message || 'تعذر تحديث موعد التسليم.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openNote = (order: Order) => {
+    const full = service.getOrder(order.id) || order;
+    setNoteTarget(full);
+    setNoteText('');
+  };
+
+  const submitNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!noteTarget) return;
+    setSaving(true);
+    try {
+      service.addOrderNote(noteTarget.id, noteText);
+      setNoteTarget(null);
+      load();
+      toast.success('تمت إضافة الملاحظة إلى سجل الطلب.');
+    } catch (err: any) {
+      toast.error(err?.message || 'تعذر إضافة الملاحظة.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** Sends each order line's production need to manufacturing (dedup handled by the service). */
+  const sendNeedsToProduction = (order: Order) => {
+    const full = service.getOrder(order.id) || order;
+    let created = 0;
+    let skipped = 0;
+    let failed = 0;
+    const errors: string[] = [];
+    for (const item of full.items || []) {
+      try {
+        manufacturingService.createProductionOrderFromSalesItem(item.id, {
+          dueDate: full.expectedDeliveryDate || undefined,
+        });
+        created += 1;
+      } catch (err: any) {
+        const message = err?.message || '';
+        if (message.includes('بالفعل') || message.includes('قائمة مواد') || message.includes('BOM')) {
+          skipped += 1;
+        } else {
+          failed += 1;
+          errors.push(`${item.productName}: ${message}`);
+        }
+      }
+    }
+    load();
+    if (created > 0) toast.success(`تم إنشاء ${created} أمر إنتاج من احتياجات الطلب.`);
+    if (skipped > 0) toast.warning(`${skipped} بند له أمر إنتاج قائم أو بلا قائمة مواد (BOM) — لم يُنشأ جديد.`);
+    if (failed > 0) toast.error(errors.slice(0, 3).join(' | ') || 'تعذر إرسال بعض البنود للتخطيط.');
+    if (created === 0 && skipped === 0 && failed === 0) toast.warning('لا توجد بنود في الطلب.');
+  };
+
   const printOrder = (order: Order) => {
     const full = service.getOrder(order.id);
     if (full) printService.printOrder(full);
@@ -481,6 +571,11 @@ export const OrdersPage: React.FC = () => {
           onSetStatus={setStatus}
           onOpenConvert={openConvert}
           onCancel={cancel}
+          canSendToProduction={canSendToProduction}
+          canReschedule={canReschedule}
+          onUpdateDeliveryDate={openDeliveryDateEdit}
+          onAddNote={openNote}
+          onSendToProduction={sendNeedsToProduction}
           operationalFields={operationalFields}
           operationalFieldValues={operationalFieldService.getRecordValues('orders', detail.id)}
         />
@@ -501,9 +596,50 @@ export const OrdersPage: React.FC = () => {
         />
       )}
 
-      {/* Timeline modal */}
+      {/* Timeline / tracking modal */}
       {timeline && (
-        <TimelineModal order={timeline.order} entries={timeline.entries} onClose={() => setTimeline(null)} />
+        <TimelineModal
+          order={timeline.order}
+          entries={timeline.entries}
+          onClose={() => setTimeline(null)}
+          canUpdate={canUpdate}
+          canSendToProduction={canSendToProduction}
+          canReschedule={canReschedule}
+          onUpdateDeliveryDate={openDeliveryDateEdit}
+          onAddNote={openNote}
+          onSendToProduction={sendNeedsToProduction}
+        />
+      )}
+
+      {/* Delivery date edit modal */}
+      {deliveryDateTarget && (
+        <form onSubmit={submitDeliveryDate} className="fixed inset-0 bg-primary/50 backdrop-blur-sm flex items-center justify-center z-50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setDeliveryDateTarget(null); }}>
+          <div className="bg-surface rounded-2xl border border-line shadow-2xl w-full max-w-md p-6">
+            <h3 className="text-base font-black text-ink mb-1">تحديث موعد التسليم — {deliveryDateTarget.orderNumber}</h3>
+            <p className="text-[11px] text-muted mb-4">العميل: {deliveryDateTarget.customerName || '—'}</p>
+            <label className="font-bold text-ink block mb-1 text-xs">موعد التسليم المتوقع</label>
+            <input type="date" value={deliveryDateValue} onChange={(e) => setDeliveryDateValue(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line mb-4" />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDeliveryDateTarget(null)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl text-xs">إلغاء</button>
+              <button type="submit" disabled={saving} className="px-5 py-2 bg-primary hover:bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} حفظ الموعد</button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* Order note modal */}
+      {noteTarget && (
+        <form onSubmit={submitNote} className="fixed inset-0 bg-primary/50 backdrop-blur-sm flex items-center justify-center z-50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setNoteTarget(null); }}>
+          <div className="bg-surface rounded-2xl border border-line shadow-2xl w-full max-w-md p-6">
+            <h3 className="text-base font-black text-ink mb-1">إضافة ملاحظة — {noteTarget.orderNumber}</h3>
+            <p className="text-[11px] text-muted mb-4">تُسجَّل الملاحظة في سجل حالات الطلب.</p>
+            <textarea rows={3} value={noteText} onChange={(e) => setNoteText(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line mb-4 text-xs" placeholder="مثال: العميل طلب تأخير التسليم أسبوعاً..." />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setNoteTarget(null)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl text-xs">إلغاء</button>
+              <button type="submit" disabled={saving || !noteText.trim()} className="px-5 py-2 bg-primary hover:bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} حفظ الملاحظة</button>
+            </div>
+          </div>
+        </form>
       )}
 
       {/* Convert modal */}

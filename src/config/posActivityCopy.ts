@@ -122,6 +122,12 @@ export const POS_FAMILY_COPY: Record<string, Partial<PosActivityCopy>> = {
 
 /** Per-activity overrides on top of the family wording. */
 export const POS_ACTIVITY_COPY: Record<string, Partial<PosActivityCopy>> = {
+  showroom: {
+    screenTitle: 'كاشير المعرض',
+    shippingLabel: 'توصيل / شحن',
+    shippingTotalLabel: 'التوصيل والشحن',
+    extraFeesLabel: 'رسوم إضافية',
+  },
   ceramics: {
     shippingLabel: 'توصيل / تركيب',
     shippingTotalLabel: 'تركيب وتوصيل',

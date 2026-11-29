@@ -10,6 +10,7 @@ import {
 import { useDashboardRefresh } from '../../../contexts/DashboardRefreshContext';
 import { useTheme } from '../../../contexts/useTheme';
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
+import { ActivityKpiGroups } from './ActivityKpiGroups';
 
 const service = new ActivityDashboardService();
 
@@ -93,8 +94,20 @@ export const ActivityDashboardPanel: React.FC = () => {
 
   if (loading && !data) {
     return (
-      <div className="flex items-center justify-center gap-2 py-10 text-xs font-semibold text-muted">
-        <RefreshCw className="h-4 w-4 animate-spin" /> جاري تحميل مؤشرات النشاط...
+      <div className="min-w-0 min-h-[640px] space-y-3" aria-busy="true" aria-label="جاري تحميل مؤشرات النشاط">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-20 animate-pulse rounded-xl border border-line bg-surface-muted/40" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          <div className="h-56 animate-pulse rounded-xl border border-line bg-surface-muted/40" />
+          <div className="h-56 animate-pulse rounded-xl border border-line bg-surface-muted/40" />
+        </div>
+        <div className="h-48 animate-pulse rounded-xl border border-line bg-surface-muted/40" />
+        <div className="flex items-center justify-center gap-2 py-2 text-xs font-semibold text-muted">
+          <RefreshCw className="h-4 w-4 animate-spin" /> جاري تحميل مؤشرات النشاط...
+        </div>
       </div>
     );
   }
@@ -135,7 +148,9 @@ export const ActivityDashboardPanel: React.FC = () => {
           تعذر تحميل بعض المؤشرات: {data.warnings.join(' · ')}
         </div>
       )}
-      {data.tiles.length > 0 && (
+      {data.kpiGroups?.length ? (
+        <ActivityKpiGroups groups={data.kpiGroups} />
+      ) : data.tiles.length > 0 && (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
           {data.tiles.map((tile) => (
             <Tile key={tile.id} label={tile.label} value={tile.value} hint={tile.hint} />
@@ -196,7 +211,7 @@ export const ActivityDashboardPanel: React.FC = () => {
         </div>
       )}
 
-      {data.tiles.length === 0 && data.sections.length === 0 && (
+      {data.tiles.length === 0 && !data.kpiGroups?.length && data.sections.length === 0 && (
         <div className="flex items-center gap-2 py-6 text-xs text-muted">
           <BarChart3 className="h-4 w-4" /> لا توجد مؤشرات مخصصة لهذا النشاط بعد — راجع قسم «نبض حركة اليوم» للبيانات العامة.
         </div>

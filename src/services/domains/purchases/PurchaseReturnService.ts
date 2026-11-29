@@ -450,6 +450,7 @@ export class PurchaseReturnService {
           round2(item.quantityM2 * item.unitCost),
           returnId, `مرتجع مشتريات بموجب ${returnNumber}`, actor.id,
         ]);
+        new BusinessRecordSyncService(db).capture(db, 'inventory_transaction', returnTransactionId, 'CREATE');
         if (fifoPlan) InventoryCostingService.consumeFifo(db, returnTransactionId, fifoPlan);
       }
 

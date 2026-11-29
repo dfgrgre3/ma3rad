@@ -849,6 +849,29 @@ export interface CentralMonitoringHealth {
     } | null;
     [key: string]: any;
   };
+  /** Per-tenant health breakdown (devices, open errors, failed jobs). */
+  byTenant?: Array<{
+    tenantId?: string | null;
+    tenantName?: string | null;
+    tenantStatus?: string | null;
+    devices?: {
+      total?: number;
+      online?: number;
+      stale?: number;
+      clones?: number;
+      lastSeenAt?: string | null;
+      [key: string]: any;
+    };
+    errors?: {
+      open?: number;
+      critical?: number;
+      occurrences?: number;
+      lastAt?: string | null;
+      [key: string]: any;
+    };
+    failedJobs24h?: number;
+    [key: string]: any;
+  }>;
   metrics?: CentralDeviceMetric[];
   [key: string]: any;
 }

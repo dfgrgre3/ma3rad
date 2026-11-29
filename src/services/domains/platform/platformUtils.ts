@@ -13,6 +13,10 @@ export function toNumber(value: unknown, fallback = 0): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+export function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
 export function formatCount(value: unknown): string {
   return toNumber(value).toLocaleString('ar-EG');
 }

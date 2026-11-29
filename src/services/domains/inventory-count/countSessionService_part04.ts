@@ -8,6 +8,7 @@ import type { CountItem, CountSession } from '../../../types/inventory/countSess
 import { conversionFactor, fromBaseQuantity } from '../../../utils/products/uom';
 import type { CountStockInfo } from './countSessionService_part02';
 import { updateWarehouseStock } from './countSessionService_part03';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export function postCountVariance(
   txDb: DatabaseManager,
@@ -70,6 +71,7 @@ export function postCountVariance(
     diffM2, boxesCount, unitCost, value, activeSession.id,
     `تسوية فروقات الجرد (${activeSession.code}): ${item.discrepancyReason || 'فارق جرد'}`, actorId,
   ]);
+  new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', txId, 'CREATE');
 
   if (fifoPlan) {
     InventoryCostingService.consumeFifo(txDb, txId, fifoPlan);

@@ -328,6 +328,15 @@ const ROUTE_MANIFEST = [
   route('/api/v1/admin/integrations/webhooks/:id/test', ['POST'], {
     POST: ['platform.integrations.update', 'platform.integrations.manage'],
   }),
+  route('/api/v1/admin/integrations/adapters', ['GET'], {
+    GET: ['platform.integrations.view'],
+  }),
+  route('/api/v1/admin/integrations/adapters/:type/test', ['POST'], {
+    POST: ['platform.integrations.manage', 'platform.integrations.update'],
+  }),
+  route('/api/v1/admin/integrations/adapters/:type/ingest', ['POST'], {
+    POST: ['platform.integrations.manage', 'platform.integrations.create'],
+  }),
 
   // ── Notifications ──────────────────────────────────────────────────────────
   route('/api/v1/admin/notifications/templates', ['GET'], {
@@ -597,6 +606,16 @@ const ROUTE_MANIFEST = [
     GET: ['platform.customization.view', 'platform.customization.manage'],
     PUT: ['platform.customization.update', 'platform.customization.manage'],
   }),
+  route('/api/v1/admin/customization/rollouts', ['GET', 'POST'], {
+    GET: ['platform.customization.view', 'platform.customization.manage'],
+    POST: ['platform.customization.update', 'platform.customization.manage'],
+  }),
+  route('/api/v1/admin/customization/rollouts/:id/activate', ['POST'], {
+    POST: ['platform.customization.update', 'platform.customization.manage'],
+  }),
+  route('/api/v1/admin/customization/effective', ['GET'], {
+    GET: ['platform.customization.view', 'platform.customization.manage'],
+  }),
   route('/api/v1/admin/app-config', ['GET', 'PUT'], {
     GET: ['platform.appconfig.view', 'platform.appconfig.manage'],
     PUT: ['platform.appconfig.update', 'platform.appconfig.manage'],
@@ -762,6 +781,11 @@ const ROUTE_MANIFEST = [
   route('/api/v1/tenant/v1/usage', ['GET'], null),
   route('/api/v1/tenant/v1/devices', ['GET'], null),
   route('/api/v1/tenant/v1/entitlements', ['GET'], null),
+  route('/api/v1/tenant/v1/sync/push', ['POST'], { POST: ['tenant.sync.push'] }),
+  route('/api/v1/tenant/v1/sync/pull', ['GET'], { GET: ['tenant.sync.pull'] }),
+  route('/api/v1/tenant/v1/sync/events', ['GET'], { GET: ['tenant.sync.pull'] }),
+  route('/api/v1/tenant/v1/sync/records', ['GET'], { GET: ['tenant.sync.pull'] }),
+  route('/api/v1/tenant/v1/sync/summary', ['GET'], { GET: ['tenant.sync.pull'] }),
 
   // ── Client-owned endpoints (device-authenticated, served by this server) ──
   route('/api/v1/licensing/activate', ['POST'], null),
@@ -784,6 +808,41 @@ const ROUTE_MANIFEST = [
   route('/api/v1/device/backups/upload', ['POST'], null),
   route('/api/v1/device/backups/:id/download', ['GET'], null),
   route('/api/v1/device/backups/:id/restore-result', ['POST'], null),
+
+  // ── Full Control (Pages, Buttons, Texts & Per-Tenant Update Policies) ────
+  route('/api/v1/admin/full-control/pages', ['GET', 'PUT'], {
+    GET: ['platform.settings.view'],
+    PUT: ['platform.settings.update'],
+  }),
+  route('/api/v1/admin/full-control/pages/:tenantId', ['DELETE'], {
+    DELETE: ['platform.settings.update'],
+  }),
+  route('/api/v1/admin/full-control/update-policies', ['GET'], {
+    GET: ['platform.releases.view'],
+  }),
+  route('/api/v1/admin/full-control/update-policies/:tenantId', ['PUT'], {
+    PUT: ['platform.releases.update'],
+  }),
+  route('/api/v1/admin/full-control/discovered-catalog', ['GET', 'PUT'], {
+    GET: ['platform.settings.view'],
+    PUT: ['platform.settings.update'],
+  }),
+  route('/api/v1/admin/full-control/commands', ['GET', 'POST'], {
+    GET: ['platform.operations.view'],
+    POST: ['platform.operations.update'],
+  }),
+  route('/api/v1/admin/full-control/live-devices', ['GET'], {
+    GET: ['platform.devices.view'],
+  }),
+  route('/api/v1/admin/full-control/changelog', ['GET', 'POST'], {
+    GET: ['platform.audit.view'],
+    POST: ['platform.settings.update'],
+  }),
+  route('/api/v1/client/live-controls', ['GET'], null),
+  route('/api/v1/client/live-controls/commands/:commandId/result', ['POST'], null),
+  // Authenticated WebSocket upgrade channel for instant platform→device pushes.
+  // It is handled by lib/liveChannel.js on the HTTP server, not by Express.
+  route('/api/v1/live', [], null, ['UPGRADE']),
 ];
 
 module.exports = { ROUTE_MANIFEST };

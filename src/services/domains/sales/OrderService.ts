@@ -11,10 +11,12 @@ import {
   getStatusHistory,
 } from './OrderService/queries';
 import {
+  addOrderNote,
   cancelOrder,
   createOrder,
   deleteCancelledOrder,
   recordDelivery,
+  updateExpectedDeliveryDate,
   updateOrder,
   updateStatus,
 } from './OrderService/lifecycle';
@@ -111,6 +113,14 @@ export class OrderService {
 
   public cancelOrder(id: string): void {
     return cancelOrder(this.db, this.branchAccess, id);
+  }
+
+  public updateExpectedDeliveryDate(id: string, expectedDeliveryDate: string | null): Order {
+    return updateExpectedDeliveryDate(this.db, this.branchAccess, id, expectedDeliveryDate);
+  }
+
+  public addOrderNote(id: string, note: string): void {
+    return addOrderNote(this.db, this.branchAccess, id, note);
   }
 
   public convertToInvoice(id: string, options: ConvertOrderOptions = {}): SalesInvoice {

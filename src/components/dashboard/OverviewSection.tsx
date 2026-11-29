@@ -132,10 +132,10 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({ onDataLoaded }
           type="button"
           onClick={loadData}
           disabled={refreshing}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-ink shadow-sm transition hover:bg-surface-muted disabled:opacity-50 dark:hover:bg-primary sm:w-auto sm:py-1.5"
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-ink shadow-sm transition hover:bg-surface-muted disabled:opacity-50 dark:hover:bg-primary sm:w-32 sm:py-1.5"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          {refreshing ? 'جاري التحديث...' : 'تحديث البيانات'}
+          تحديث البيانات
         </button>
       </div>
       {show('attention') && <AttentionRequiredSection metrics={metrics} />}

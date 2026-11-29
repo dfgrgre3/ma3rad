@@ -38,6 +38,20 @@ export const emptyForm = (
     minStockLevel: ceramic ? 20 : 0,
     maxStockLevel: 1000,
     notes: '',
+    // Items Master defaults
+    nameEn: '',
+    itemClass: 'FINISHED',
+    qrCode: '',
+    reorderPoint: ceramic ? 10 : 5,
+    leadTimeDays: 7,
+    valuationMethod: 'WEIGHTED_AVG',
+    trackLot: false,
+    trackSerials: false,
+    expiryDate: '',
+    storageDurationDays: 0,
+    approvedSupplierIds: [],
+    storageLocationIds: [],
+    altUnits: [],
   };
 };
 
@@ -62,6 +76,18 @@ export const emptyProductEntryForm = (): ProductEntryFormState => ({
   minSellingPriceM2: 0,
   minStockLevel: 0,
   maxStockLevel: 0,
+  nameEn: '',
+  itemClass: '',
+  qrCode: '',
+  reorderPoint: 0,
+  leadTimeDays: 0,
+  valuationMethod: 'WEIGHTED_AVG',
+  trackLot: false,
+  expiryDate: '',
+  storageDurationDays: 0,
+  approvedSupplierIds: [],
+  storageLocationIds: [],
+  altUnits: [],
 });
 
 export const emptyVariant = (): VariantDraft => ({

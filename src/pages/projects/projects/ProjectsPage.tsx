@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Boxes, Plus, Calendar, User, DollarSign, Search, Loader2, X, Wallet, TrendingUp, CheckCircle2 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ProjectService, Project, ProjectStatus } from '../../../services/domains/projects/ProjectService';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
@@ -33,6 +33,9 @@ export const ProjectsPage: React.FC = () => {
   const service = new ProjectService();
   const fieldService = new OperationalFieldService();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const companyFilter = searchParams.get('company') || '';
+  const siteFilter = searchParams.get('site') || '';
   const user = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(user, 'ui.projects.list.create');
 
@@ -75,6 +78,8 @@ export const ProjectsPage: React.FC = () => {
 
   const filtered = projects.filter((project) =>
     (statusFilter === 'ALL' || project.status === statusFilter)
+    && (!companyFilter || project.companyId === companyFilter)
+    && (!siteFilter || project.siteId === siteFilter)
     && matchesOperationalFieldFilters(project.id, valuesByProject, fieldFilters),
   );
   const active = projects.filter((p) => p.status === 'ACTIVE').length;
@@ -159,6 +164,26 @@ export const ProjectsPage: React.FC = () => {
           {Object.entries(STATUS).map(([key, st]) => <option key={key} value={key}>{st.label}</option>)}
         </select>
       </div>
+      {(companyFilter || siteFilter) && (
+        <div className="px-4 pb-3 flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-border bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-primary">
+            مفلترة حسب نطاق الشركة/الموقع
+            <button
+              type="button"
+              onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                next.delete('company');
+                next.delete('site');
+                setSearchParams(next, { replace: true });
+              }}
+              className="text-primary hover:text-danger"
+              title="إزالة الفلتر"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </span>
+        </div>
+      )}
       <div className="px-4 pb-3 bg-surface border-b border-line">
         <OperationalFieldsFilter fields={fields} values={fieldFilters} onChange={setFieldFilters} />
       </div>

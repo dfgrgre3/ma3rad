@@ -15,7 +15,7 @@ import type {
   PlatformTenant,
   PlatformPlan,
 } from './platformTypes';
-import { nowIso, toNumber, safeJsonArray, safeJsonObject, signCertificate, generateLicenseActivationCode } from './platformUtils';
+import { nowIso, toNumber, safeJsonArray, safeJsonObject, signCertificate, generateLicenseActivationCode, addMonths } from './platformUtils';
 
 export class PlatformLicenseService {
   private db = DatabaseManager.getInstance();
@@ -914,15 +914,6 @@ export class PlatformLicenseService {
       updatedAt: String(row.updated_at),
     };
   }
-}
-
-function addMonths(date: Date, months: number): Date {
-  const result = new Date(date.getTime());
-  const targetMonth = result.getMonth() + months;
-  const day = result.getDate();
-  result.setMonth(targetMonth);
-  if (result.getDate() < day) result.setDate(0);
-  return result;
 }
 
 export const platformLicenseService = new PlatformLicenseService();

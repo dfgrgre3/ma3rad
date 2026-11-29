@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
@@ -20,7 +21,6 @@ import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
 
 export const BudgetsCostCentersPage: React.FC = () => {
-  const newCostCenterLabel = useBusinessTerm('actions.newCostCenter');
   const newBudgetLabel = useBusinessTerm('actions.newBudget');
   const service = useMemo(() => new FinanceEnterpriseService(), []);
   const extrasService = useMemo(() => new FinanceExtrasService(), []);
@@ -35,10 +35,6 @@ export const BudgetsCostCentersPage: React.FC = () => {
   const [selectedBudgetDetail, setSelectedBudgetDetail] = useState<Budget | null>(null);
 
   const [loading, setLoading] = useState(true);
-
-  // New Cost Center Modal
-  const [showCostCenterModal, setShowCostCenterModal] = useState(false);
-  const [costCenterForm, setCostCenterForm] = useState({ code: '', name: '', description: '' });
 
   // New Budget Wizard Modal
   const [showBudgetModal, setShowBudgetModal] = useState(false);
@@ -88,20 +84,6 @@ export const BudgetsCostCentersPage: React.FC = () => {
       }
     }
   }, [selectedBudgetId, service, toast]);
-
-  const handleCreateCostCenter = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!canManage) return;
-    try {
-      service.saveCostCenter(costCenterForm);
-      toast.success('تم إضافة مركز التكلفة بنجاح.');
-      setShowCostCenterModal(false);
-      setCostCenterForm({ code: '', name: '', description: '' });
-      loadData();
-    } catch (err: any) {
-      toast.error(err?.message || 'تعذر إضافة مركز التكلفة.');
-    }
-  };
 
   const handleCreateBudget = (e: React.FormEvent) => {
     e.preventDefault();
@@ -175,13 +157,6 @@ export const BudgetsCostCentersPage: React.FC = () => {
             </button>
             {canManage && (
               <>
-                <ActivityGate element="new-cost-center"><button
-                  onClick={() => setShowCostCenterModal(true)}
-                  className="flex items-center gap-1.5 px-4 py-2.5 bg-primary hover:bg-primary text-white rounded-xl text-xs font-semibold shadow-sm transition"
-                >
-                  <FolderTree className="w-4 h-4" />
-                  <span>{newCostCenterLabel}</span>
-                </button></ActivityGate>
                 <ActivityGate element="new-budget"><button
                   onClick={() => {
                     setBudgetForm({
@@ -377,7 +352,13 @@ export const BudgetsCostCentersPage: React.FC = () => {
         <div className="bg-surface rounded-2xl border border-line shadow-sm overflow-hidden">
           <div className="p-4 border-b border-line flex items-center justify-between">
             <h2 className="text-sm font-bold text-ink">دليل مراكز التكلفة المعتمدة</h2>
-            <span className="text-xs text-muted">تُستخدم لتصنيف الإيرادات والمصروفات حسب الأقسام والمشاريع والمعارض</span>
+            <span className="text-xs text-muted">
+              عرض فقط — تُدار مراكز التكلفة من{' '}
+              <Link to="/hr/organization" className="text-primary font-semibold hover:underline">
+                شاشة الهيكل التنظيمي
+              </Link>{' '}
+              وتُستخدم هنا لربط المصروفات بالأقسام والمشاريع والمعارض
+            </span>
           </div>
 
           <div className="overflow-x-auto">
@@ -396,60 +377,6 @@ export const BudgetsCostCentersPage: React.FC = () => {
               ]}
               emptyTitle="لا توجد مراكز تكلفة"
             />
-          </div>
-        </div>
-      )}
-
-      {/* Modal: New Cost Center */}
-      {canManage && showCostCenterModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-surface rounded-2xl p-6 w-full max-w-md shadow-2xl border border-line">
-            <h3 className="text-base font-bold text-ink mb-4">إضافة مركز تكلفة جديد</h3>
-            <form onSubmit={handleCreateCostCenter} className="space-y-3 text-xs">
-              <div>
-                <label className="block text-ink-secondary mb-1 font-medium">كود المركز (مثال: CC-EXPO-01)</label>
-                <input
-                  type="text"
-                  required
-                  value={costCenterForm.code}
-                  onChange={(e) => setCostCenterForm({ ...costCenterForm, code: e.target.value })}
-                  className="w-full border border-line rounded-xl p-2 font-mono font-bold"
-                />
-              </div>
-              <div>
-                <label className="block text-ink-secondary mb-1 font-medium">اسم مركز التكلفة</label>
-                <input
-                  type="text"
-                  required
-                  value={costCenterForm.name}
-                  onChange={(e) => setCostCenterForm({ ...costCenterForm, name: e.target.value })}
-                  className="w-full border border-line rounded-xl p-2"
-                />
-              </div>
-              <div>
-                <label className="block text-ink-secondary mb-1 font-medium">الوصف والهدف</label>
-                <textarea
-                  value={costCenterForm.description}
-                  onChange={(e) => setCostCenterForm({ ...costCenterForm, description: e.target.value })}
-                  className="w-full border border-line rounded-xl p-2 h-20"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setShowCostCenterModal(false)}
-                  className="px-4 py-2 text-ink-secondary hover:bg-surface-sunken rounded-xl font-medium"
-                >
-                  إلغاء
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 bg-primary text-white rounded-xl font-semibold hover:bg-primary"
-                >
-                  حفظ المركز
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

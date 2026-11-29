@@ -13,6 +13,9 @@ export interface CreateBranchDTO {
   city?: string;
   managerId?: string | null;
   managerName?: string;
+  managerEmployeeId?: string | null;
+  workSchedule?: string;
+  timeZone?: string;
   deviceType?: string;
   deviceName?: string;
   permissions?: string[];

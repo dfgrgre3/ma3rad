@@ -8,6 +8,28 @@ import type { ActivityPageCopy, ActivityPageKey } from './activityPageCopyTypes'
  */
 export const ACTIVITY_PAGE_COPY: Record<string, Partial<Record<ActivityPageKey, ActivityPageCopy>>> = {
   // ─── Retail: showrooms & shops ────────────────────────────────────────────
+  showroom: {
+    dashboard: { title: 'لوحة المعرض والمبيعات', description: 'مبيعات اليوم، الأصناف الأكثر طلباً، وأرصدة المعرض والمخزن.' },
+    customers: { title: 'عملاء المعرض', description: 'ملفات العملاء وأرصدتهم وسجل مشترياتهم.' },
+    products: { title: 'أصناف المعرض', description: 'المنتجات، الماركات، الموديلات، الأسعار، والباركود.' },
+    sales: { title: 'مبيعات المعرض', description: 'فواتير البيع المباشر والآجل وأوامر العملاء.' },
+    orders: { title: 'طلبات وحجوزات العملاء', description: 'طلبات العملاء والحجوزات وحالة التجهيز والتسليم.' },
+    inventory: { title: 'مخزون المعرض والمخازن', description: 'أرصدة البضاعة في صالة العرض والمخازن وحركة الأصناف.' },
+    purchasing: { title: 'مشتريات البضاعة', description: 'توريد البضاعة من الموردين للمخزن والمعرض.' },
+    finance: { title: 'حسابات المعرض', description: 'ذمم العملاء والموردين والتحصيلات ومصروفات المعرض.' },
+    reports: { title: 'تقارير المعرض', description: 'مبيعات الأصناف والأرباح وأداء المعرض.' },
+    crm: { title: 'علاقات العملاء', description: 'متابعة العملاء المحتملين والعروض والاتصالات.' },
+    operations: { title: 'الفروع والمعارض', description: 'بيانات الفروع والمسؤولين والمخازن وحركة كل فرع.' },
+    projects: { title: 'طلبيات وتجهيزات', description: 'متابعة الطلبيات الخاصة والتجهيزات لكل عميل.' },
+    purchaseOrders: { title: 'أوامر شراء البضاعة', description: 'أوامر شراء البضاعة للمخزن والمعرض.' },
+    pos: { title: 'كاشير المعرض', description: 'فاتورة بيع سريعة مع باركود وطباعة فورية.' },
+    returns: { title: 'مرتجعات واستبدال', description: 'تسجيل المرتجعات والاستبدال وإرجاع البضاعة للمخزن.' },
+    quotations: { title: 'عروض الأسعار', description: 'عروض أسعار للعملاء مع صلاحية وتحويل فوري لفواتير.' },
+    afterSales: { title: 'خدمة ما بعد البيع والضمان', description: 'متابعة الضمانات والاستبدال وشكاوى العملاء.' },
+    partners: { title: 'حسابات الشركاء', description: 'نسب الملكية ورأس المال والأرباح والتسويات.' },
+    hr: { title: 'فريق العمل', description: 'الموظفون والورديات والعمولات والرواتب.' },
+    documents: { title: 'فواتير ومستندات المعرض', description: 'الفواتير والعقود والمستندات الخاصة بالمعرض.' },
+  },
   ceramics: {
     dashboard: { title: 'لوحة معرض السيراميك', description: 'مبيعات اليوم، البلاط الأكثر طلبًا، وأرصدة المخزن.' },
     customers: { title: 'العملاء والمهندسون', description: 'ملفات العملاء والمهندسين والاستشاريين ومشاريعهم.' },

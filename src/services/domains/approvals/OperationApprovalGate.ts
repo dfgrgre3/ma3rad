@@ -7,6 +7,9 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import type { ApprovalType } from './approvalTypes';
 import { ApprovalPolicyService, type ApprovalPolicy } from './ApprovalPolicyService';
 import { NotificationService } from '../notifications/NotificationService';
+import { resolveActorApprovalChain } from './departmentApprovalChain';
+import { ApprovalChainService } from './ApprovalChainService';
+import { resolveApprovalRequestScope } from './requestScope';
 
 export interface OperationApprovalEvaluation {
   policy: ApprovalPolicy;
@@ -93,29 +96,49 @@ export class OperationApprovalGate {
       : null;
     if (existing) return existing.id;
 
-    const id = `apr_${uuidv4().substring(0, 8)}`;
-    const requestNumber = db.nextNumber('APR');
-    const expiresAt = policy.expiresAfterHours == null
-      ? null
-      : new Date(Date.now() + policy.expiresAfterHours * 3_600_000).toISOString();
     // approval_requests.branch_id is NOT NULL; fall back to the actor's default branch.
     const branchId = input.branchId
       ?? this.branchAccess.getDefaultAccessibleBranchId(actor)
       ?? db.query<{ id: string }>(`SELECT id FROM branches WHERE is_main = 1 LIMIT 1`)[0]?.id
       ?? null;
     if (!branchId) throw new Error('تعذر تحديد فرع طلب الموافقة.');
+
+    // Snapshot the requester's department approval chain (if configured) so the
+    // decision step can enforce the ordered approvers regardless of later edits.
+    // عند غياب سلسلة القسم تُطبَّق قوالب السلاسل المطابقة للنطاق وشريحة القيمة.
+    const branchScope = resolveApprovalRequestScope(db, { branchId });
+    const detailScope = input.details ?? {};
+    const scope = {
+      companyId: (typeof detailScope.companyId === 'string' ? detailScope.companyId : null) ?? branchScope.companyId,
+      siteId: (typeof detailScope.siteId === 'string' ? detailScope.siteId : null) ?? branchScope.siteId,
+      projectId: (typeof detailScope.projectId === 'string' ? detailScope.projectId : null) ?? branchScope.projectId,
+    };
+    const approvalChain = new ApprovalChainService().resolveChain(
+      db, resolveActorApprovalChain(db, actor.id),
+      { requestedValue: input.requestedValue, ...scope, branchId }
+    );
+    const id = `apr_${uuidv4().substring(0, 8)}`;
+    const requestNumber = db.nextNumber('APR');
+    const expiresAt = policy.expiresAfterHours == null
+      ? null
+      : new Date(Date.now() + policy.expiresAfterHours * 3_600_000).toISOString();
     db.run(`
       INSERT INTO approval_requests (
         id, request_number, request_type, reference_type, reference_id, branch_id,
+        company_id, site_id, project_id,
         title, description, payload, requested_value, current_value, priority, requested_by, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       id, requestNumber, input.requestType, null, null,
-      branchId, input.title.trim(), input.description ?? null,
+      branchId, scope.companyId, scope.siteId, scope.projectId,
+      input.title.trim(), input.description ?? null,
       JSON.stringify({
         operationCode: input.operationCode,
         policy,
-        details: input.details ?? {},
+        details: {
+          ...(input.details ?? {}),
+          ...(approvalChain.length ? { approvalChain } : {}),
+        },
       }),
       input.requestedValue ?? null, input.currentValue ?? null,
       input.priority || 'NORMAL', actor.id, expiresAt,

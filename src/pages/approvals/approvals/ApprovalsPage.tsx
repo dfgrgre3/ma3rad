@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { CheckSquare, Search, Check, X, Clock, Loader2, Plus, Filter } from 'lucide-react';
 import { ApprovalService, ApprovalRequest, ApprovalType } from '../../../services/domains/approvals/ApprovalService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
@@ -135,6 +136,8 @@ export const ApprovalsPage: React.FC = () => {
   const canCreate = PermissionService.can(user, 'ui.approvals.inbox.create');
   const isOwner = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
 
+  const [searchParams, setSearchParams] = useSearchParams();
+  const companyFilter = searchParams.get('company') || '';
   const [requests, setRequests] = useState<ApprovalRequest[]>([]);
   const [stats, setStats] = useState({ pending: 0, approved: 0, rejected: 0, cancelled: 0, expired: 0 });
   const [search, setSearch] = useState('');
@@ -148,15 +151,15 @@ export const ApprovalsPage: React.FC = () => {
   const load = useCallback(() => {
     setLoading(true);
     try {
-      setRequests(service.getRequests(statusFilter, search));
-      setStats(service.getStats());
+      setRequests(service.getRequests(statusFilter, search, 'ALL', companyFilter || undefined));
+      setStats(service.getStats(companyFilter || undefined));
       setError(null);
     } catch (e: any) {
       setError(e?.message || 'تعذر تحميل الطلبات.');
     } finally {
       setLoading(false);
     }
-  }, [search, service, statusFilter]);
+  }, [search, service, statusFilter, companyFilter]);
 
   useEffect(() => {
     load();
@@ -260,6 +263,23 @@ export const ApprovalsPage: React.FC = () => {
           </select>
           <Filter className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
         </div>
+        {companyFilter && (
+          <span className="inline-flex items-center gap-1.5 self-center rounded-full border border-accent-border bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-primary">
+            مفلترة بشركة محددة
+            <button
+              type="button"
+              onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                next.delete('company');
+                setSearchParams(next, { replace: true });
+              }}
+              className="text-primary hover:text-danger"
+              title="إزالة فلتر الشركة"
+            >
+              ×
+            </button>
+          </span>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 pb-4">

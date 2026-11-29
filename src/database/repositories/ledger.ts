@@ -17,6 +17,12 @@ export interface LedgerPosting {
   referenceId: string;
   createdBy: string;
   branchId?: string | null;
+  /**
+   * Explicit company attribution for postings that span entities (e.g.
+   * intercompany pair entries where the document's branch does not belong to
+   * the posting company). When omitted the company is derived from branchId.
+   */
+  companyId?: string | null;
   lines: LedgerPostingLine[];
 }
 
@@ -145,6 +151,41 @@ function resolvePostingCompanyId(db: Database, branchId: string | null): string 
     if (companyId) return companyId;
   }
   return 'cmp_main';
+}
+
+/**
+ * Resolve a posting account code to a chart_of_accounts row.
+ *
+ * Resolution order (Release 3 — per-company CoA):
+ *   1. company_account_map: the posting company's local code mapped onto an
+ *      account (group or company-owned).
+ *   2. chart_of_accounts.code — the group chart. Accounts owned by another
+ *      company (company_id set and different) are rejected so company books
+ *      cannot post into a sibling's local accounts.
+ */
+function resolveLedgerAccountId(db: Database, accountCode: string, companyId: string): string {
+  const mapped = queryLedgerRows<{ account_id: string }>(
+    db,
+    `SELECT m.account_id
+     FROM company_account_map m
+     JOIN chart_of_accounts a ON a.id = m.account_id
+     WHERE m.company_id = ? AND m.local_code = ? AND a.is_active = 1`,
+    [companyId, accountCode]
+  )[0];
+  if (mapped) return mapped.account_id;
+
+  const account = queryLedgerRows<{ id: string; is_active: number; company_id: string | null }>(
+    db,
+    'SELECT id, is_active, company_id FROM chart_of_accounts WHERE code = ?',
+    [accountCode]
+  )[0];
+  if (!account || account.is_active !== 1) {
+    throw new Error(`Ledger account ${accountCode} is missing or inactive.`);
+  }
+  if (account.company_id && account.company_id !== companyId) {
+    throw new Error(`Ledger account ${accountCode} belongs to another company.`);
+  }
+  return account.id;
 }
 
 export function paymentAccountCode(paymentType: string): string {
@@ -293,6 +334,9 @@ export function postLedgerEntry(db: Database, posting: LedgerPosting): string {
   }
   if (!closedFiscalPeriod) assertLedgerDateOpenForPosting(db, posting.date);
 
+  const branchId = resolvePostingBranchId(db, posting);
+  const companyId = posting.companyId ?? resolvePostingCompanyId(db, branchId);
+
   const lines = posting.lines.map((line) => {
     const debit = Number(line.debit);
     const credit = Number(line.credit);
@@ -304,15 +348,8 @@ export function postLedgerEntry(db: Database, posting: LedgerPosting): string {
     if ((roundedDebit > 0) === (roundedCredit > 0)) {
       throw new Error('Each ledger line must contain either a debit or a credit.');
     }
-    const account = queryLedgerRows<{ id: string; is_active: number }>(
-      db,
-      'SELECT id, is_active FROM chart_of_accounts WHERE code = ?',
-      [line.accountCode]
-    )[0];
-    if (!account || account.is_active !== 1) {
-      throw new Error(`Ledger account ${line.accountCode} is missing or inactive.`);
-    }
-    return { ...line, accountId: account.id, debit: roundedDebit, credit: roundedCredit };
+    const accountId = resolveLedgerAccountId(db, line.accountCode, companyId);
+    return { ...line, accountId, debit: roundedDebit, credit: roundedCredit };
   }).filter((line) => line.debit > 0 || line.credit > 0);
 
   if (lines.length < 2) throw new Error('A ledger entry requires at least two non-zero lines.');
@@ -330,8 +367,6 @@ export function postLedgerEntry(db: Database, posting: LedgerPosting): string {
   db.run('UPDATE sequence_counters SET value = ? WHERE name = ?', [next, 'JV']);
   const entryNumber = `JV-${new Date().getFullYear()}-${String(next).padStart(6, '0')}`;
   const entryId = `jv_${uuidv4().slice(0, 8)}`;
-  const branchId = resolvePostingBranchId(db, posting);
-  const companyId = resolvePostingCompanyId(db, branchId);
 
   // Store money columns as INTEGER piastres.
   db.run(

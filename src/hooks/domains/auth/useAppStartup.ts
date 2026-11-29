@@ -141,9 +141,11 @@ export function useAppStartup() {
       import('../../../sync/SyncWorker'),
       import('../../../sync/MasterDataSyncService'),
       import('../../../sync/SyncPolicyService'),
-    ]).then(([{ ElectronSyncTransport }, { SyncEngine }, { SyncWorker }, { MasterDataSyncService }, { SyncPolicyService }]) => {
+      import('../../../sync/CustomizationSyncService'),
+    ]).then(([{ ElectronSyncTransport }, { SyncEngine }, { SyncWorker }, { MasterDataSyncService }, { SyncPolicyService }, { CustomizationSyncService }]) => {
       if (cancelled) return;
       MasterDataSyncService.configure(null);
+      CustomizationSyncService.configure(null);
       void getStatus()
         .then((configuration) => {
           if (cancelled || !configuration.clientConfigured || !configuration.clientIdentity) {
@@ -151,6 +153,7 @@ export function useAppStartup() {
             return;
           }
           MasterDataSyncService.configure(configuration.clientIdentity);
+          CustomizationSyncService.configure(configuration.clientIdentity);
           const engine = new SyncEngine({
             scope: configuration.clientIdentity.tenantId,
             transport: new ElectronSyncTransport({
@@ -160,6 +163,7 @@ export function useAppStartup() {
           });
           const syncData = new MasterDataSyncService();
           syncData.registerHandlers(engine.dispatcher);
+          new CustomizationSyncService().registerHandlers(engine.dispatcher);
           new SyncPolicyService().publishUnmanagedPolicies();
           const worker = new SyncWorker(engine, 5000);
           syncWorker.current = worker;

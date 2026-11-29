@@ -4,6 +4,7 @@ export type { Branch } from './index_part01';
 export type { Company } from './index_part01';
 export type { CreateCompanyDTO } from './index_part01';
 export type { BranchWarehouse } from './index_part01';
+export type { OrgSite, OrgSiteInput, SiteType } from './index_part01';
 export type { UserBranch } from './index_part02';
 export type { CreateBranchDTO } from './index_part02';
 export type { AnalyticsSnapshot } from './index_part02';

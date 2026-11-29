@@ -38,12 +38,21 @@ export const DEVICE_STATUS_LABELS: Record<string, string> = {
   INACTIVE: 'غير نشط',
 };
 
+export interface LiveDeviceConnection {
+  deviceId: string | null;
+  hardwareId: string | null;
+  tenantId: string | null;
+  connectedAt: string | null;
+  status: string;
+}
+
 interface DeviceDetailsDrawerProps {
   device: PlatformDevice | null;
   tenants: PlatformTenant[];
   licenses: PlatformLicense[];
   canManage: boolean;
   centralMode: boolean;
+  liveConnection?: LiveDeviceConnection | null;
   onClose: () => void;
   onChanged: () => void;
 }
@@ -61,6 +70,7 @@ export const DeviceDetailsDrawer: React.FC<DeviceDetailsDrawerProps> = ({
   licenses,
   canManage,
   centralMode,
+  liveConnection,
   onClose,
   onChanged,
 }) => {
@@ -220,6 +230,15 @@ export const DeviceDetailsDrawer: React.FC<DeviceDetailsDrawerProps> = ({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge value={device.status} label={DEVICE_STATUS_LABELS[device.status] ?? device.status} />
+            {liveConnection && liveConnection.status !== 'STALE' && (
+              <span className="flex items-center gap-1.5 rounded-full bg-success-soft px-2.5 py-1 text-[10px] font-bold text-success">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
+                متصل بقناة الأوامر الحية
+              </span>
+            )}
+            {liveConnection && liveConnection.status === 'STALE' && (
+              <span className="rounded-full bg-warning-soft px-2.5 py-1 text-[10px] font-bold text-warning">الاتصال الحي ضعيف</span>
+            )}
             {device.cloneSuspected && (
               <span className="rounded-full bg-warning-soft px-2.5 py-1 text-[10px] font-bold text-warning">اشتباه استنساخ</span>
             )}
@@ -240,6 +259,18 @@ export const DeviceDetailsDrawer: React.FC<DeviceDetailsDrawerProps> = ({
             <div className="rounded-xl border border-line bg-surface-muted/40 p-3">
               <InfoRow label="أول تفعيل">{formatDate(device.firstActivatedAt)}</InfoRow>
               <InfoRow label="آخر ظهور">{device.lastSeenAt ? formatDateTime(device.lastSeenAt) : '—'}</InfoRow>
+              <InfoRow label="الاتصال الحي">
+                {liveConnection ? (
+                  <span className={liveConnection.status === 'STALE' ? 'text-warning' : 'text-success'}>
+                    {liveConnection.status === 'STALE' ? 'غير مستقر' : 'متصل الآن'}
+                    {liveConnection.connectedAt && (
+                      <span className="mr-1 text-[10px] font-normal text-muted">({formatDateTime(liveConnection.connectedAt)})</span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-muted">غير متصل حالياً</span>
+                )}
+              </InfoRow>
               <InfoRow label="تاريخ الإنشاء">{formatDate(device.createdAt)}</InfoRow>
               <InfoRow label="آخر تحديث">{formatDateTime(device.updatedAt)}</InfoRow>
               {device.notes && <InfoRow label="ملاحظات"><span className="whitespace-pre-wrap">{device.notes}</span></InfoRow>}

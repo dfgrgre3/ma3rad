@@ -69,6 +69,15 @@ export const SuppliersView: React.FC = () => {
     taxNumber: '',
     commercialRecord: '',
     address: '',
+    contactPerson: '',
+    website: '',
+    bankName: '',
+    bankAccount: '',
+    iban: '',
+    leadTimeDays: 0,
+    ratingQuality: 0,
+    ratingDelivery: 0,
+    evaluationNotes: '',
     initialBalance: 0,
     paymentTermsDays: 30,
     notes: ''
@@ -155,6 +164,15 @@ export const SuppliersView: React.FC = () => {
           taxNumber: formData.taxNumber,
           commercialRecord: formData.commercialRecord,
           address: formData.address,
+          contactPerson: formData.contactPerson || undefined,
+          website: formData.website || undefined,
+          bankName: formData.bankName || undefined,
+          bankAccount: formData.bankAccount || undefined,
+          iban: formData.iban || undefined,
+          leadTimeDays: formData.leadTimeDays || undefined,
+          ratingQuality: formData.ratingQuality || undefined,
+          ratingDelivery: formData.ratingDelivery || undefined,
+          evaluationNotes: formData.evaluationNotes || undefined,
           initialBalance: formData.initialBalance,
           paymentTermsDays: formData.paymentTermsDays,
           notes: formData.notes
@@ -209,6 +227,15 @@ export const SuppliersView: React.FC = () => {
       taxNumber: supplier.taxNumber || '',
       commercialRecord: supplier.commercialRecord || '',
       address: supplier.address || '',
+      contactPerson: supplier.contactPerson || '',
+      website: supplier.website || '',
+      bankName: supplier.bankName || '',
+      bankAccount: supplier.bankAccount || '',
+      iban: supplier.iban || '',
+      leadTimeDays: supplier.leadTimeDays ?? 0,
+      ratingQuality: supplier.ratingQuality ?? 0,
+      ratingDelivery: supplier.ratingDelivery ?? 0,
+      evaluationNotes: supplier.evaluationNotes || '',
       initialBalance: 0,
       paymentTermsDays: supplier.paymentTermsDays ?? 30,
       notes: supplier.notes || ''
@@ -290,6 +317,15 @@ export const SuppliersView: React.FC = () => {
                   taxNumber: '',
                   commercialRecord: '',
                   address: '',
+                  contactPerson: '',
+                  website: '',
+                  bankName: '',
+                  bankAccount: '',
+                  iban: '',
+                  leadTimeDays: 0,
+                  ratingQuality: 0,
+                  ratingDelivery: 0,
+                  evaluationNotes: '',
                   initialBalance: 0,
                   paymentTermsDays: 30,
                   notes: ''
@@ -604,6 +640,42 @@ export const SuppliersView: React.FC = () => {
             <div className="sm:col-span-2">
               <label htmlFor="supplier-address" className="font-bold block mb-1">العنوان</label>
               <input id="supplier-address" value={formData.address} onChange={(e) => setFormData({ ...formData, address: e.target.value })} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="supplier-contact" className="font-bold block mb-1">جهة الاتصال</label>
+              <input id="supplier-contact" value={formData.contactPerson} onChange={(e) => setFormData({ ...formData, contactPerson: e.target.value })} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="supplier-website" className="font-bold block mb-1">الموقع الإلكتروني</label>
+              <input id="supplier-website" value={formData.website} onChange={(e) => setFormData({ ...formData, website: e.target.value })} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="supplier-lead-time" className="font-bold block mb-1">مدة التوريد (أيام)</label>
+              <input id="supplier-lead-time" type="number" min="0" value={formData.leadTimeDays} onChange={(e) => setFormData({ ...formData, leadTimeDays: Number(e.target.value) || 0 })} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="supplier-bank-name" className="font-bold block mb-1">البنك</label>
+              <input id="supplier-bank-name" value={formData.bankName} onChange={(e) => setFormData({ ...formData, bankName: e.target.value })} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="supplier-bank-account" className="font-bold block mb-1">رقم الحساب البنكي</label>
+              <input id="supplier-bank-account" value={formData.bankAccount} onChange={(e) => setFormData({ ...formData, bankAccount: e.target.value })} className="ui-input w-full font-mono" />
+            </div>
+            <div>
+              <label htmlFor="supplier-iban" className="font-bold block mb-1">IBAN</label>
+              <input id="supplier-iban" value={formData.iban} onChange={(e) => setFormData({ ...formData, iban: e.target.value })} className="ui-input w-full font-mono" />
+            </div>
+            <div>
+              <label htmlFor="supplier-rating-quality" className="font-bold block mb-1">تقييم الجودة (1-5)</label>
+              <input id="supplier-rating-quality" type="number" min="0" max="5" value={formData.ratingQuality} onChange={(e) => setFormData({ ...formData, ratingQuality: Number(e.target.value) || 0 })} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="supplier-rating-delivery" className="font-bold block mb-1">تقييم الالتزام بالتسليم (1-5)</label>
+              <input id="supplier-rating-delivery" type="number" min="0" max="5" value={formData.ratingDelivery} onChange={(e) => setFormData({ ...formData, ratingDelivery: Number(e.target.value) || 0 })} className="ui-input w-full" />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="supplier-eval-notes" className="font-bold block mb-1">ملاحظات التقييم</label>
+              <input id="supplier-eval-notes" value={formData.evaluationNotes} onChange={(e) => setFormData({ ...formData, evaluationNotes: e.target.value })} className="ui-input w-full" />
             </div>
             <div className="sm:col-span-2">
               <label htmlFor="supplier-notes" className="font-bold block mb-1">ملاحظات</label>

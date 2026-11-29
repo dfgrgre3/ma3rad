@@ -91,6 +91,7 @@ public rejectTransfer(transferId: string, reason: string): void {
             shippedM2, boxesCount, revertUnitCost, Number((shippedM2 * revertUnitCost).toFixed(2)),
             current.id, `إلغاء ورفض تحويل مخزني (${transferNumber}): ${reason}`, actor.id
           ]);
+          new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', txId, 'CREATE');
 
           if (revertPlan && transitWarehouseId) {
             InventoryCostingService.moveLayers(txDb, {

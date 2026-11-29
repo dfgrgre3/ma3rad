@@ -8,6 +8,7 @@ const {
   authenticatePlatformUser,
   requirePlatformPermission,
 } = require('../middleware/auth');
+const { authenticateDevice } = require('../lib/deviceAuth');
 
 const adminRouter = express.Router();
 const clientRouter = express.Router();
@@ -435,20 +436,36 @@ adminRouter.post(
 
 // ─── Client-facing API (device-authenticated via hardware id) ────────────────
 
-clientRouter.get('/', async (req, res, next) => {
+clientRouter.get('/', authenticateDevice, async (req, res, next) => {
   try {
     const db = getDb();
-    const deviceId = req.headers['x-device-id'] || req.query.deviceId || '';
+    // Tenant is derived from the authenticated device, never from a client
+    // header or query parameter — otherwise targeting is trivially spoofable.
+    const tenantId = String(req.device.tenant_id || '');
 
-    // Resolve tenant from the registered device so rollout/targeting is
-    // server-side and cannot be spoofed by the client.
-    let tenantId = null;
-    if (deviceId) {
-      const device = await db.get(
-        'SELECT tenant_id FROM platform_devices WHERE hardware_id = ? OR id = ? LIMIT 1',
-        [deviceId, deviceId]
-      );
-      if (device) tenantId = device.tenant_id;
+    let policy = null;
+    if (tenantId) {
+      try {
+        policy = await db.get(
+          'SELECT * FROM platform_tenant_update_policies WHERE tenant_id = ? LIMIT 1',
+          [tenantId]
+        );
+      } catch {
+        // Table may not be initialized yet if fullControl hasn't been called
+      }
+    }
+
+    if (policy && Number(policy.freeze_updates) === 1) {
+      return res.json({
+        success: true,
+        data: [],
+        policy: {
+          freezeUpdates: true,
+          channel: policy.channel || 'STABLE',
+          targetVersion: policy.target_version || '',
+          forceUpdatePending: false,
+        },
+      });
     }
 
     const rows = await db.all(
@@ -456,10 +473,31 @@ clientRouter.get('/', async (req, res, next) => {
     );
     // min_required_version is informational for clients; version comparison
     // happens client-side. Eligibility here is purely rollout/targeting.
-    const eligible = rows.filter((r) => releaseEligibleForTenant(r, tenantId));
+    let eligible = rows.filter((r) => releaseEligibleForTenant(r, tenantId));
+
+    if (policy) {
+      if (policy.channel === 'PINNED' && policy.target_version) {
+        eligible = eligible.filter((r) => r.version === policy.target_version);
+      } else if (policy.channel && policy.channel !== 'PINNED') {
+        eligible = eligible.filter((r) => r.channel === policy.channel);
+        if (policy.target_version) {
+          eligible = eligible.filter((r) => r.version === policy.target_version);
+        }
+      }
+    }
+
+    const forceMandatory = Boolean(policy && Number(policy.force_update_pending) === 1);
 
     res.json({
       success: true,
+      policy: policy
+        ? {
+            freezeUpdates: false,
+            channel: policy.channel || 'STABLE',
+            targetVersion: policy.target_version || '',
+            forceUpdatePending: forceMandatory,
+          }
+        : null,
       data: eligible.map((r) => ({
         id: r.id,
         version: r.version,
@@ -467,7 +505,7 @@ clientRouter.get('/', async (req, res, next) => {
         download_url: r.download_url,
         checksum: r.checksum,
         min_required_version: r.min_required_version,
-        is_mandatory: Boolean(r.is_mandatory),
+        is_mandatory: forceMandatory || Boolean(r.is_mandatory),
         channel: r.channel,
         created_at: r.published_at || r.created_at,
       })),

@@ -4,6 +4,7 @@ import { AuthService } from '../../auth/AuthService';
 import { PermissionService } from '../../auth/PermissionService';
 import type { BranchAccessService } from '../../auth/BranchAccessService';
 import { round2 } from '../../finance/financials';
+import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
 import { localDateString } from '../../../../utils/shared/date';
 import { getOrder } from './queries';
 import {
@@ -71,6 +72,7 @@ export function createOrder(db: DatabaseManager, access: BranchAccessService, in
     audit(tx, actor.id, actor.fullName, 'إنشاء طلب حجز بضاعة', id, {
       orderNumber, totalAmount: totals.totalAmount, items: items.length,
     });
+    new BusinessRecordSyncService(tx).capture(tx, 'sales_order', id, 'CREATE');
     return getOrder(db, access, id)!;
   });
 }
@@ -137,6 +139,7 @@ export function updateOrder(db: DatabaseManager, access: BranchAccessService, id
     audit(tx, actor.id, actor.fullName, 'تعديل طلب حجز بضاعة', id, {
       orderNumber: existing.orderNumber, totalAmount: totals.totalAmount,
     });
+    new BusinessRecordSyncService(tx).capture(tx, 'sales_order', id, 'UPDATE');
     return getOrder(db, access, id)!;
   });
 }
@@ -183,6 +186,7 @@ export function updateStatus(db: DatabaseManager, access: BranchAccessService, i
     audit(tx, actor.id, actor.fullName, 'تحديث حالة طلب', id, {
       orderNumber: order.orderNumber, from: order.status, to: status,
     });
+    new BusinessRecordSyncService(tx).capture(tx, 'sales_order', id, 'UPDATE');
   });
 }
 
@@ -266,12 +270,64 @@ export function recordDelivery(
       delivered: round2(Number(totals.delivered || 0)),
       total: round2(Number(totals.total || 0)),
     });
+    new BusinessRecordSyncService(tx).capture(tx, 'sales_order', id, 'UPDATE');
     return getOrder(db, access, id)!;
   });
 }
 
 export function cancelOrder(db: DatabaseManager, access: BranchAccessService, id: string): void {
   updateStatus(db, access, id, 'CANCELLED');
+}
+
+/** Updates the promised delivery date without touching the status flow. */
+export function updateExpectedDeliveryDate(
+  db: DatabaseManager,
+  access: BranchAccessService,
+  id: string,
+  expectedDeliveryDate: string | null
+): Order {
+  const actor = AuthService.requireAuth();
+  PermissionService.require(actor, 'orders.reschedule');
+  const order = getOrder(db, access, id);
+  if (!order) throw new Error('الطلب غير موجود.');
+  if (['COMPLETED', 'CANCELLED'].includes(order.status)) {
+    throw new Error('لا يمكن تعديل موعد تسليم طلب مكتمل أو ملغي.');
+  }
+  db.executeTransaction((tx) => {
+    tx.run(
+      `UPDATE orders SET expected_delivery_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [expectedDeliveryDate || null, id]
+    );
+    audit(tx, actor.id, actor.fullName, 'تحديث موعد تسليم طلب', id, {
+      orderNumber: order.orderNumber,
+      from: order.expectedDeliveryDate || null,
+      to: expectedDeliveryDate || null,
+    });
+    new BusinessRecordSyncService(tx).capture(tx, 'sales_order', id, 'UPDATE');
+  });
+  return getOrder(db, access, id)!;
+}
+
+/** Appends a note to the order's status history without changing its status. */
+export function addOrderNote(
+  db: DatabaseManager,
+  access: BranchAccessService,
+  id: string,
+  note: string
+): void {
+  const actor = AuthService.requireAuth();
+  PermissionService.require(actor, 'orders.update');
+  const trimmed = (note || '').trim();
+  if (!trimmed) throw new Error('أدخل نص الملاحظة أولاً.');
+  const order = getOrder(db, access, id);
+  if (!order) throw new Error('الطلب غير موجود.');
+  db.executeTransaction((tx) => {
+    logStatus(tx, id, order.status, order.status, trimmed, actor.id, actor.fullName);
+    audit(tx, actor.id, actor.fullName, 'إضافة ملاحظة لطلب', id, {
+      orderNumber: order.orderNumber, note: trimmed,
+    });
+    new BusinessRecordSyncService(tx).capture(tx, 'sales_order', id, 'UPDATE');
+  });
 }
 
 export function deleteCancelledOrder(db: DatabaseManager, access: BranchAccessService, id: string): void {
@@ -291,6 +347,7 @@ export function deleteCancelledOrder(db: DatabaseManager, access: BranchAccessSe
   db.executeTransaction((tx) => {
     tx.run(`DELETE FROM order_items WHERE order_id = ?`, [id]);
     tx.run(`DELETE FROM orders WHERE id = ?`, [id]);
+    new BusinessRecordSyncService(tx).capture(tx, 'sales_order', id, 'DELETE');
     audit(tx, actor.id, actor.fullName, 'حذف طلب ملغي', id, { orderNumber: order.orderNumber });
   });
 }

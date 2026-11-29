@@ -1,5 +1,25 @@
 /** Stable values configured by administrators; existing grade keys remain valid. */
 export type CeramicGrade = string;
+
+/** Items-Master classification (independent of the CERAMIC/GENERAL business model). */
+export type ItemClass =
+  | 'RAW'
+  | 'PACKAGING'
+  | 'SEMI_FINISHED'
+  | 'FINISHED'
+  | 'SPARE_PARTS'
+  | 'OPERATING_SUPPLIES'
+  | 'SERVICES';
+
+/** Per-product inventory valuation method. */
+export type InventoryValuationMethod = 'WEIGHTED_AVG' | 'FIFO' | 'LIFO' | 'LAST_COST';
+
+/** An alternative unit of measure and its conversion factor to the base unit. */
+export interface ProductAltUnit {
+  unit: string;
+  factor: number;
+}
+
 export type UnitType =
   | 'M2'
   | 'LINEAR_METER'
@@ -53,6 +73,30 @@ export interface Product {
   
   /** عند التفعيل يجب تسجيل رقم تسلسلي/IMEI لكل وحدة مباعة من هذا المنتج. */
   trackSerials?: boolean;
+
+  // ── Items Master (الصفحة 2) ──────────────────────────────────────────────
+  /** English name of the item. */
+  nameEn?: string;
+  /** Manufacturing/inventory classification. */
+  itemClass?: ItemClass;
+  /** QR code value (encoded payload, printable). */
+  qrCode?: string;
+  /** Reorder point — exposed from the existing products.reorder_point column. */
+  reorderPoint?: number;
+  /** Supplier lead time in days — exposed from products.lead_time_days. */
+  leadTimeDays?: number;
+  /** Per-product inventory valuation method. */
+  valuationMethod?: InventoryValuationMethod;
+  /** Whether the item requires a Lot/batch number on receipt/issue. */
+  trackLot?: boolean;
+  /** Product-level expiry date and storage duration. */
+  expiryDate?: string | null;
+  storageDurationDays?: number | null;
+  /** JSON-encoded id lists of approved suppliers / suitable storage locations. */
+  approvedSupplierIds?: string[];
+  storageLocationIds?: string[];
+  /** Alternative units with conversion factors to the base unit. */
+  altUnits?: ProductAltUnit[];
 
   imagePath?: string;
   notes?: string;

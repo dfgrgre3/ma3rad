@@ -31,6 +31,9 @@ import { ScorecardTab } from './ScorecardTab';
 import { PriceHistoryTab } from './PriceHistoryTab';
 import { RecordPaymentModal } from './RecordPaymentModal';
 import { EditSupplierModal } from './EditSupplierModal';
+import { SupplierDocumentsTab } from './SupplierDocumentsTab';
+import { SupplierItemsTab } from './SupplierItemsTab';
+import { SupplierRatingsTab } from './SupplierRatingsTab';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 import { OperationalFieldsForm } from '../../../components/products/OperationalFieldsForm';
 import { normalizeDynamicAttributeValue } from '../../../services/domains/products/dynamicAttributes';
@@ -69,6 +72,15 @@ export const SupplierDetailPage: React.FC = () => {
     taxNumber: '',
     commercialRecord: '',
     address: '',
+    contactPerson: '',
+    website: '',
+    bankName: '',
+    bankAccount: '',
+    iban: '',
+    leadTimeDays: 0,
+    ratingQuality: 0,
+    ratingDelivery: 0,
+    evaluationNotes: '',
     paymentTermsDays: 30,
     notes: '',
   });
@@ -98,6 +110,9 @@ export const SupplierDetailPage: React.FC = () => {
       returns: 'purchases.view',
       scorecard: 'purchases.view',
       price_history: 'purchases.view',
+      items: 'purchases.view',
+      documents: 'purchases.view',
+      ratings: 'purchases.view',
       payments: 'finance.debts.view',
       statement: 'finance.debts.view',
     };
@@ -137,6 +152,15 @@ export const SupplierDetailPage: React.FC = () => {
           taxNumber: sup.taxNumber || '',
           commercialRecord: sup.commercialRecord || '',
           address: sup.address || '',
+          contactPerson: sup.contactPerson || '',
+          website: sup.website || '',
+          bankName: sup.bankName || '',
+          bankAccount: sup.bankAccount || '',
+          iban: sup.iban || '',
+          leadTimeDays: sup.leadTimeDays ?? 0,
+          ratingQuality: sup.ratingQuality ?? 0,
+          ratingDelivery: sup.ratingDelivery ?? 0,
+          evaluationNotes: sup.evaluationNotes || '',
           paymentTermsDays: sup.paymentTermsDays || 30,
           notes: sup.notes || '',
         });
@@ -269,6 +293,15 @@ export const SupplierDetailPage: React.FC = () => {
         taxNumber: editFormData.taxNumber || undefined,
         commercialRecord: editFormData.commercialRecord || undefined,
         address: editFormData.address || undefined,
+        contactPerson: editFormData.contactPerson || undefined,
+        website: editFormData.website || undefined,
+        bankName: editFormData.bankName || undefined,
+        bankAccount: editFormData.bankAccount || undefined,
+        iban: editFormData.iban || undefined,
+        leadTimeDays: editFormData.leadTimeDays || undefined,
+        ratingQuality: editFormData.ratingQuality || undefined,
+        ratingDelivery: editFormData.ratingDelivery || undefined,
+        evaluationNotes: editFormData.evaluationNotes || undefined,
         paymentTermsDays: Number(editFormData.paymentTermsDays),
         notes: editFormData.notes || undefined,
       });
@@ -461,6 +494,25 @@ export const SupplierDetailPage: React.FC = () => {
 
         {/* PRICE HISTORY TAB */}
         {tab === 'price_history' && canViewPurchases && <PriceHistoryTab priceHistory={priceHistory} />}
+
+        {/* SUPPLIED ITEMS TAB */}
+        {tab === 'items' && canViewPurchases && (
+          <SupplierItemsTab supplierId={supplier.id} canUpdate={canUpdate} />
+        )}
+
+        {/* DOCUMENTS & CERTIFICATES TAB */}
+        {tab === 'documents' && canViewPurchases && (
+          <SupplierDocumentsTab supplierId={supplier.id} canUpdate={canUpdate} />
+        )}
+
+        {/* RATING HISTORY TAB */}
+        {tab === 'ratings' && canViewPurchases && (
+          <SupplierRatingsTab
+            supplier={supplier}
+            canUpdate={canUpdate}
+            canViewFinancials={canViewFinancials}
+          />
+        )}
       </div>
 
       {/* RECORD PAYMENT MODAL */}

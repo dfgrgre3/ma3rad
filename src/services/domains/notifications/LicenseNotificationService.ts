@@ -1,7 +1,11 @@
 import { v4 as uuidv4 } from 'uuid';
-import { platformAdminService } from '../platform/PlatformAdminService';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import type { PlatformNotification } from '../platform/platformTypes';
+
+// Type-only view of the platform admin service so this module stays out of the
+// platform service graph; the value is loaded on demand inside
+// runDailyExpiryCheck() via dynamic import().
+type PlatformAdminServiceShape = typeof import('../platform/PlatformAdminService').platformAdminService;
 
 /**
  * Service for automated license and subscription expiry notifications.
@@ -30,6 +34,10 @@ export class LicenseNotificationService {
   }> {
     console.log('[LicenseNotificationService] Starting daily expiry check...');
 
+    // Loaded on demand: PlatformAdminService pulls in the whole platform
+    // service graph, which must stay out of the startup bundle.
+    const { platformAdminService } = await import('../platform/PlatformAdminService');
+
     // 1. Check expiring licenses and subscriptions
     const expiryResult = platformAdminService.checkExpiringLicensesAndSubscriptions();
 
@@ -39,7 +47,7 @@ export class LicenseNotificationService {
     //    on this device. Tenant installs have neither — the central server
     //    runs its own scheduled detection for them, so skipping here is
     //    expected rather than an error.
-    let cloneResult: ReturnType<typeof platformAdminService.detectCloneDevices> | null = null;
+    let cloneResult: ReturnType<PlatformAdminServiceShape['detectCloneDevices']> | null = null;
     try {
       cloneResult = platformAdminService.detectCloneDevices();
     } catch {

@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { ChevronDown, ChevronLeft, Keyboard, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react';
 import { useSharedNavigationGroups } from '../../hooks/domains/config/useNavigationGroups';
 import { useTheme } from '../../contexts/useTheme';
+import { usePlatformControl } from '../../contexts/PlatformControlContext';
 
 interface SidebarProps {
   collapsed?: boolean;
@@ -23,8 +24,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const location = useLocation();
   const { resolvedMode, toggleMode } = useTheme();
+  const { isPageEnabled } = usePlatformControl();
   const isCollapsed = mobile ? false : collapsed;
-  const visibleGroups = useSharedNavigationGroups();
+  const navigationGroups = useSharedNavigationGroups();
+  // Pages disabled from the platform full-control console disappear from
+  // navigation entirely, not just from the route content.
+  const visibleGroups = useMemo(
+    () => navigationGroups
+      .map((group) => ({ ...group, items: group.items.filter((item) => isPageEnabled(item.to)) }))
+      .filter((group) => group.items.length > 0),
+    [navigationGroups, isPageEnabled],
+  );
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
     try {

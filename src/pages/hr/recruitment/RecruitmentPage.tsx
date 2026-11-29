@@ -13,6 +13,7 @@ import { usePageAccess } from '../../../hooks/domains/licensing/usePageAccess';
 import { useToast } from '../../../components/ui/Toast';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
 import { localDateString } from '../../../utils/shared/date';
+import { RequisitionsTab } from './RequisitionsTab';
 import type {
   RecruitmentCandidate,
   RecruitmentCandidateStatus,
@@ -21,11 +22,12 @@ import type {
   RecruitmentJob,
   RecruitmentJobStatus,
   RecruitmentOffer,
+  RecruitmentRequisition,
   RecruitmentResumeInput,
   RecruitmentSummary,
 } from '../../../types/hr/recruitment';
 
-type Tab = 'jobs' | 'candidates';
+type Tab = 'requisitions' | 'jobs' | 'candidates' | 'interviews' | 'offers';
 type WorkflowTab = 'interview' | 'offer';
 
 const employmentLabels: Record<RecruitmentEmploymentType, string> = {
@@ -50,9 +52,15 @@ const jobStatusStyles: Record<RecruitmentJobStatus, string> = {
 
 const candidateStatusLabels: Record<RecruitmentCandidateStatus, string> = {
   NEW: 'جديد',
-  SCREENING: 'فرز أولي',
+  SCREENING: 'تحت المراجعة',
+  SHORTLISTED: 'مؤهل مبدئياً',
+  FIRST_INTERVIEW: 'مقابلة أولى',
+  TECHNICAL_INTERVIEW: 'مقابلة فنية',
   INTERVIEW: 'مقابلة',
+  MEDICAL_CHECK: 'كشف طبي / لياقة',
+  ACCEPTED: 'مقبول',
   OFFER: 'عرض وظيفي',
+  WAITLISTED: 'قائمة انتظار',
   HIRED: 'تم التعيين',
   REJECTED: 'مرفوض',
 };
@@ -60,18 +68,30 @@ const candidateStatusLabels: Record<RecruitmentCandidateStatus, string> = {
 const candidateStatusStyles: Record<RecruitmentCandidateStatus, string> = {
   NEW: 'bg-accent-soft text-primary border-accent-border',
   SCREENING: 'bg-accent-soft text-primary border-accent-border',
+  SHORTLISTED: 'bg-accent-soft text-primary border-accent-border',
+  FIRST_INTERVIEW: 'bg-warning-soft text-warning border-warning-border',
+  TECHNICAL_INTERVIEW: 'bg-warning-soft text-warning border-warning-border',
   INTERVIEW: 'bg-warning-soft text-warning border-warning-border',
+  MEDICAL_CHECK: 'bg-warning-soft text-warning border-warning-border',
+  ACCEPTED: 'bg-success-soft text-success border-success-border',
   OFFER: 'bg-accent-soft text-primary border-accent-border',
+  WAITLISTED: 'bg-surface-sunken text-ink-secondary border-line',
   HIRED: 'bg-success-soft text-success border-success-border',
   REJECTED: 'bg-danger-soft text-danger border-danger-border',
 };
 
 const candidateNextStatuses: Record<Exclude<RecruitmentCandidateStatus, 'HIRED'>, RecruitmentCandidateStatus[]> = {
-  NEW: ['SCREENING', 'REJECTED'],
-  SCREENING: ['REJECTED'],
-  INTERVIEW: ['SCREENING', 'REJECTED'],
-  OFFER: [],
-  REJECTED: ['SCREENING'],
+  NEW: ['SCREENING', 'SHORTLISTED', 'WAITLISTED', 'REJECTED'],
+  SCREENING: ['SHORTLISTED', 'WAITLISTED', 'REJECTED'],
+  SHORTLISTED: ['FIRST_INTERVIEW', 'TECHNICAL_INTERVIEW', 'WAITLISTED', 'REJECTED'],
+  FIRST_INTERVIEW: ['TECHNICAL_INTERVIEW', 'MEDICAL_CHECK', 'ACCEPTED', 'WAITLISTED', 'REJECTED'],
+  TECHNICAL_INTERVIEW: ['MEDICAL_CHECK', 'ACCEPTED', 'WAITLISTED', 'REJECTED'],
+  INTERVIEW: ['SCREENING', 'MEDICAL_CHECK', 'ACCEPTED', 'WAITLISTED', 'REJECTED'],
+  MEDICAL_CHECK: ['ACCEPTED', 'WAITLISTED', 'REJECTED'],
+  ACCEPTED: ['WAITLISTED', 'REJECTED'],
+  OFFER: ['WAITLISTED', 'REJECTED'],
+  WAITLISTED: ['SCREENING', 'SHORTLISTED', 'ACCEPTED', 'REJECTED'],
+  REJECTED: ['SCREENING', 'WAITLISTED'],
 };
 
 const emptyJob = {
@@ -127,15 +147,21 @@ export const RecruitmentPage: React.FC = () => {
   const canManage = can('hr.recruitment.manage');
   const canHire = canManage && can('employees.manage');
   const canCreateContracts = canHire && can('hr.contracts.manage');
-  const [tab, setTab] = useState<Tab>('jobs');
+  const [tab, setTab] = useState<Tab>('requisitions');
   // قيود أقسام التوظيف من المنصة المركزية — وظائف/مرشحون/مراحل التوظيف.
   const pageAccess = usePageAccess('/employees/recruitment');
   const TAB_ALLOWED: Record<Tab, boolean> = {
+    requisitions: pageAccess.allows('ui.hr.recruitment.section.jobs.view'),
     jobs: pageAccess.allows('ui.hr.recruitment.section.jobs.view'),
     candidates: pageAccess.allows('ui.hr.recruitment.section.candidates.view'),
+    interviews: pageAccess.allows('ui.hr.recruitment.section.stages.view'),
+    offers: pageAccess.allows('ui.hr.recruitment.section.stages.view'),
   };
   const canViewStages = pageAccess.allows('ui.hr.recruitment.section.stages.view');
   const viewTab: Tab = TAB_ALLOWED[tab] ? tab : (TAB_ALLOWED.jobs ? 'jobs' : 'candidates');
+  const [requisitions, setRequisitions] = useState<RecruitmentRequisition[]>([]);
+  const [allInterviews, setAllInterviews] = useState<RecruitmentInterview[]>([]);
+  const [allOffers, setAllOffers] = useState<RecruitmentOffer[]>([]);
   const [jobs, setJobs] = useState<RecruitmentJob[]>([]);
   const [candidates, setCandidates] = useState<RecruitmentCandidate[]>([]);
   const [summary, setSummary] = useState<RecruitmentSummary>({
@@ -184,11 +210,14 @@ export const RecruitmentPage: React.FC = () => {
   const load = useCallback(() => {
     setLoading(true);
     try {
+      setRequisitions(service.getRequisitions());
       setJobs(service.getJobs());
       setCandidates(service.getCandidates({
         jobId: candidateJobId || undefined,
         status: candidateStatus,
       }));
+      setAllInterviews(service.getAllInterviews());
+      setAllOffers(service.getAllOffers());
       setSummary(service.getSummary());
     } catch (error) {
       toast.error(errorMessage(error, 'تعذر تحميل بيانات التوظيف.'));
@@ -507,8 +536,11 @@ export const RecruitmentPage: React.FC = () => {
 
       <div className="flex flex-wrap items-center gap-2 border-b border-line">
         {([
-          ['jobs', 'الوظائف الشاغرة', BriefcaseBusiness],
+          ['requisitions', 'طلبات التعيين', FilePlus2],
+          ['jobs', 'إعلانات الوظائف', BriefcaseBusiness],
           ['candidates', 'المرشحون', Users],
+          ['interviews', 'المقابلات والتقييم', CalendarPlus],
+          ['offers', 'عروض العمل', UserRoundCheck],
         ] as const).filter(([key]) => TAB_ALLOWED[key]).map(([key, label, Icon]) => (
           <button
             key={key}

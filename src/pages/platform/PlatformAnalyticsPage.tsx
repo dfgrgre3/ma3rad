@@ -9,10 +9,12 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Filter,
+  Monitor,
 } from 'lucide-react';
 import { platformAdminService } from '../../services/domains/platform/PlatformAdminService';
 import { centralPlatformClient } from '../../services/domains/platform/CentralPlatformClient';
-import { getCentralDataSourceState } from '../../hooks/platform/useCentralDataSource'; 
+import { getCentralDataSourceState } from '../../hooks/platform/useCentralDataSource';
+import { InstallationAnalyticsService, type InstallationEvent } from '../../services/domains/platform/InstallationAnalyticsService';
 import type {
   PlatformBusinessPerformance,
   PlatformCustomerMetrics,
@@ -45,6 +47,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
   const [subMetrics, setSubMetrics] = useState<PlatformSubscriptionMetrics | null>(null);
   const [licenseMetrics, setLicenseMetrics] = useState<PlatformLicenseMetrics | null>(null);
   const [opsMetrics, setOpsMetrics] = useState<PlatformOperationsMetrics | null>(null);
+  const [installationEvents, setInstallationEvents] = useState<InstallationEvent[]>([]);
   const [isCentral, setIsCentral] = useState(false);
   // Guards against stale responses when filters change quickly.
   const requestSeq = useRef(0);
@@ -54,6 +57,8 @@ export const PlatformAnalyticsPage: React.FC = () => {
     setLoading(true);
     const centralState = getCentralDataSourceState();
     setIsCentral(centralState.active);
+    // Load installation events from local storage (synced from clients)
+    setInstallationEvents(InstallationAnalyticsService.getEvents());
     try {
       if (centralState.active) {
         const [plns, bp, cm, sm, lm, om] = await Promise.all([
@@ -393,6 +398,45 @@ export const PlatformAnalyticsPage: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Installation Analytics */}
+          {installationEvents.length > 0 && (
+            <div className="p-4 bg-primary/80 border border-line-strong rounded-xl space-y-3">
+              <h3 className="text-xs font-bold text-muted flex items-center gap-2">
+                <Monitor className="h-4 w-4 text-primary" />
+                تحليلات التثبيت والإعداد الأولي
+              </h3>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-center">
+                <div className="p-2 bg-surface-sunken rounded-lg">
+                  <p className="text-lg font-black text-muted">{installationEvents.filter(e => e.eventType === 'SETUP_STARTED').length}</p>
+                  <p className="text-[10px] text-muted">بدء الإعداد</p>
+                </div>
+                <div className="p-2 bg-surface-sunken rounded-lg">
+                  <p className="text-lg font-black text-success">{installationEvents.filter(e => e.eventType === 'SETUP_COMPLETED').length}</p>
+                  <p className="text-[10px] text-muted">اكتمال الإعداد</p>
+                </div>
+                <div className="p-2 bg-surface-sunken rounded-lg">
+                  <p className="text-lg font-black text-danger">{installationEvents.filter(e => e.eventType === 'SETUP_FAILED').length}</p>
+                  <p className="text-[10px] text-muted">فشل الإعداد</p>
+                </div>
+                <div className="p-2 bg-surface-sunken rounded-lg">
+                  <p className="text-lg font-black text-primary">{installationEvents.filter(e => e.eventType === 'LICENSE_ACTIVATED').length}</p>
+                  <p className="text-[10px] text-muted">تفعيل الترخيص</p>
+                </div>
+              </div>
+              {installationEvents.length > 0 && (
+                <div className="mt-3 space-y-1 max-h-32 overflow-y-auto">
+                  <p className="text-[10px] font-bold text-muted">آخر الأحداث:</p>
+                  {installationEvents.slice(-5).reverse().map((event, idx) => (
+                    <div key={idx} className="text-[10px] text-muted flex justify-between">
+                      <span>{event.eventType}</span>
+                      <span>{new Date(event.timestamp).toLocaleString('ar-SA')}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>

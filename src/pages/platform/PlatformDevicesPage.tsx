@@ -14,7 +14,12 @@ import {
   listLicenses,
   listTenants,
 } from './PlatformDevicesPage/deviceData';
-import { DEVICE_STATUS_LABELS, DeviceDetailsDrawer } from './PlatformDevicesPage/DeviceDetailsDrawer';
+import {
+  DEVICE_STATUS_LABELS,
+  DeviceDetailsDrawer,
+  type LiveDeviceConnection,
+} from './PlatformDevicesPage/DeviceDetailsDrawer';
+import { PlatformControlOverridesService } from '../../services/domains/platform/PlatformControlOverridesService';
 
 const DEVICE_STATUSES = ['ACTIVE', 'SUSPENDED', 'REVOKED', 'OFFLINE', 'RELEASED', 'INACTIVE'] as const;
 
@@ -33,6 +38,25 @@ export const PlatformDevicesPage: React.FC = () => {
   const [cloneAlerts, setCloneAlerts] = React.useState<string[]>([]);
   const [detailsTarget, setDetailsTarget] = React.useState<PlatformDevice | null>(null);
   const [centralMode, setCentralMode] = React.useState(false);
+  const [liveDevices, setLiveDevices] = React.useState<Map<string, LiveDeviceConnection>>(new Map());
+
+  // Refresh the live WebSocket connection snapshot; the admin console shows a
+  // green pulse for devices that can receive instant commands right now.
+  const loadLive = React.useCallback(async () => {
+    if (!isCentralMode()) return;
+    const rows = await PlatformControlOverridesService.fetchLiveDevices();
+    const byHardware = new Map<string, LiveDeviceConnection>();
+    for (const device of rows) {
+      if (device.hardwareId && device.status !== 'STALE') byHardware.set(device.hardwareId, device);
+    }
+    setLiveDevices(byHardware);
+  }, []);
+
+  React.useEffect(() => {
+    void loadLive();
+    const timer = window.setInterval(() => void loadLive(), 15 * 1000);
+    return () => window.clearInterval(timer);
+  }, [loadLive]);
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -47,13 +71,14 @@ export const PlatformDevicesPage: React.FC = () => {
       setDevices(deviceRows);
       setTenants(tenantRows);
       setLicenses(licenseRows);
+      void loadLive();
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر تحميل الأجهزة.');
     } finally {
       setLoading(false);
     }
-  }, [tenantFilter, statusFilter]);
+  }, [tenantFilter, statusFilter, loadLive]);
 
   React.useEffect(() => { void load(); }, [load]);
 
@@ -165,6 +190,7 @@ export const PlatformDevicesPage: React.FC = () => {
         {statCard('موقوف', stats.suspended, 'text-warning')}
         {statCard('ملغي', stats.revoked, 'text-danger')}
         {statCard('غير متصل', stats.offline, 'text-muted')}
+        {statCard('متصل الآن', liveDevices.size, 'text-success')}
         {statCard('مشتبه', stats.suspected, stats.suspected > 0 ? 'text-warning' : 'text-ink')}
       </div>
 
@@ -239,6 +265,12 @@ export const PlatformDevicesPage: React.FC = () => {
                   render: (device) => (
                     <span className="flex items-center gap-1">
                       <StatusBadge value={device.status} label={DEVICE_STATUS_LABELS[device.status] ?? device.status} />
+                      {liveDevices.has(device.hardwareId) && (
+                        <span title="متصل بقناة الأوامر الحية — يمكن إرسال أوامر فورية" className="flex items-center gap-1 rounded-full bg-success-soft px-1.5 py-0.5 text-[9px] font-bold text-success">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
+                          مباشر
+                        </span>
+                      )}
                       {device.cloneSuspected && <span className="rounded-full bg-warning-soft px-1.5 py-0.5 text-[9px] font-bold text-warning">استنساخ</span>}
                     </span>
                   ),
@@ -255,6 +287,7 @@ export const PlatformDevicesPage: React.FC = () => {
         licenses={licenses}
         canManage={canManageDevices}
         centralMode={centralMode}
+        liveConnection={detailsTarget ? liveDevices.get(detailsTarget.hardwareId) ?? null : null}
         onClose={() => setDetailsTarget(null)}
         onChanged={() => void load()}
       />

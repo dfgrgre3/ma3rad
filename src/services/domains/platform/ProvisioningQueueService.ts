@@ -1,5 +1,6 @@
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { v4 as uuidv4 } from 'uuid';
+import { nowIso } from './platformUtils';
 
 /**
  * Provisioning job lifecycle.
@@ -46,10 +47,6 @@ export interface ProvisioningJob {
 
 export const PROVISIONING_MAX_ATTEMPTS = 5;
 const RETRY_BACKOFF_MS = 30_000;
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
 
 export class ProvisioningQueueService {
   private db = DatabaseManager.getInstance();

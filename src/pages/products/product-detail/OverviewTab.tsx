@@ -3,6 +3,7 @@ import { Product } from '../../../types';
 import { getProductUnitLabel } from '../../../utils/products/productUnits';
 import { SURFACE_LABELS } from './constants';
 import { money } from './format';
+import { ITEM_CLASS_LABELS, VALUATION_METHOD_LABELS } from '../../../components/products/ProductsView/itemsMasterConstants';
 
 interface OverviewTabProps {
   product: Product;
@@ -31,6 +32,30 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ product, margin, canVi
             <div key={row.label} className="flex items-center justify-between py-1.5 border-b border-line last:border-0">
               <dt className="text-xs text-muted">{row.label}</dt>
               <dd className="text-sm font-semibold text-ink">{String(row.value)}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <div className="bg-surface rounded-xl border border-line p-5">
+        <h3 className="text-sm font-bold text-ink mb-4">بيانات الصنف المتكاملة (Items Master)</h3>
+        <dl className="space-y-3">
+          {[
+            { label: 'كود الصنف (SKU)', value: product.sku },
+            { label: 'الاسم الإنجليزي', value: product.nameEn },
+            { label: 'نوع الصنف', value: product.itemClass ? ITEM_CLASS_LABELS[product.itemClass] : '' },
+            { label: 'رمز QR', value: product.qrCode },
+            { label: 'طريقة تقييم المخزون', value: product.valuationMethod ? VALUATION_METHOD_LABELS[product.valuationMethod] : '' },
+            { label: 'نقطة إعادة الطلب', value: product.reorderPoint },
+            { label: 'مدة التوريد (يوم)', value: product.leadTimeDays },
+            { label: 'يحتاج تشغيلة (Lot)', value: product.trackLot ? 'نعم' : '' },
+            { label: 'يحتاج رقم تسلسلي', value: product.trackSerials ? 'نعم' : '' },
+            { label: 'تاريخ الصلاحية', value: product.expiryDate },
+            { label: 'مدة التخزين (يوم)', value: product.storageDurationDays },
+            { label: 'وحدات بديلة', value: product.altUnits?.length ? product.altUnits.map((a) => `${a.unit} (×${a.factor})`).join('، ') : '' },
+          ].filter((r) => r.value !== undefined && r.value !== null && r.value !== '').map((row) => (
+            <div key={row.label} className="flex items-center justify-between py-1.5 border-b border-line last:border-0">
+              <dt className="text-xs text-muted">{row.label}</dt>
+              <dd className="text-sm font-semibold text-ink" dir={row.label === 'رمز QR' || row.label === 'الاسم الإنجليزي' ? 'ltr' : undefined}>{String(row.value)}</dd>
             </div>
           ))}
         </dl>

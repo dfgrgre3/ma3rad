@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Factory, Loader2, RefreshCw } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { resolveActivitySubTabs } from '../../../config/activityElementSpec';
@@ -117,13 +118,32 @@ const TABS = [
 
 export type ManufacturingTab = typeof TABS[number]['key'];
 
+const isManufacturingTab = (value: string | null): value is ManufacturingTab =>
+  !!value && TABS.some((t) => t.key === value);
+
 export const ManufacturingPage: React.FC = () => {
   const service = useMemo(() => new ManufacturingService(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('manufacturing.manage');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
 
-  const [tab, setTab] = useState<ManufacturingTab>('overview');
+  const [tab, setTabState] = useState<ManufacturingTab>(() =>
+    isManufacturingTab(tabParam) ? tabParam : 'overview',
+  );
+  // دعم الروابط العميقة مثل /manufacturing?tab=orders من بطاقات لوحة المعلومات.
+  useEffect(() => {
+    if (isManufacturingTab(tabParam)) {
+      setTabState((current) => (current === tabParam ? current : tabParam));
+    }
+  }, [tabParam]);
+  const setTab = useCallback((key: ManufacturingTab) => {
+    setTabState(key);
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', key);
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
   const [data, setData] = useState<ManufacturingData>(EMPTY_DATA);
   const [loading, setLoading] = useState(true);
 

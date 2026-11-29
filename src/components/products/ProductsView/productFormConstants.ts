@@ -40,6 +40,19 @@ export const PRODUCT_FORM_FIELD_LABELS: Record<keyof FormState, string> = {
   minStockLevel: 'حد الطلب الأدنى',
   maxStockLevel: 'الحد الأقصى للمخزون',
   notes: 'ملاحظات',
+  nameEn: 'اسم الصنف (إنجليزي)',
+  itemClass: 'نوع الصنف',
+  qrCode: 'رمز QR',
+  reorderPoint: 'نقطة إعادة الطلب',
+  leadTimeDays: 'مدة التوريد (يوم)',
+  valuationMethod: 'طريقة تقييم المخزون',
+  trackLot: 'يتطلب رقم تشغيلة (Lot)',
+  trackSerials: 'يتطلب رقمًا تسلسليًا (Serial)',
+  expiryDate: 'تاريخ الصلاحية',
+  storageDurationDays: 'مدة التخزين (يوم)',
+  approvedSupplierIds: 'الموردون المعتمدون',
+  storageLocationIds: 'أماكن التخزين المناسبة',
+  altUnits: 'وحدات القياس البديلة',
 };
 export const isProductFormDefaultField = (field: string): field is keyof ProductEntryFormState =>
   PRODUCT_FORM_DEFAULT_FIELDS.some((candidate) => candidate === field);

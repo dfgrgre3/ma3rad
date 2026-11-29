@@ -9,6 +9,9 @@ import { BoardTab } from './OperationsShiftsPage/BoardTab';
 import { ScheduleTab } from './OperationsShiftsPage/ScheduleTab';
 import { SettingsTab } from './OperationsShiftsPage/SettingsTab';
 import { ReportsTab } from './OperationsShiftsPage/ReportsTab';
+import { ShiftDefinitionsTab } from '../../hr/shifts/ShiftDefinitionsTab';
+import { ShiftScheduleTab } from '../../hr/shifts/ShiftScheduleTab';
+import { ShiftLaborRequirementsTab } from '../../hr/shifts/ShiftLaborRequirementsTab';
 import type { Tab } from './OperationsShiftsPage/constants';
 
 export const OperationsShiftsPage: FC = () => {
@@ -56,12 +59,13 @@ export const OperationsShiftsPage: FC = () => {
         }
       />
 
-      <div className="flex gap-2 bg-surface-sunken p-1 rounded-xl w-fit">
+      <div className="flex flex-wrap gap-2 bg-surface-sunken p-1 rounded-xl w-fit">
         {([
           ['board', 'لوحة الورديات', CalendarClock],
-          ['schedule', 'الجدولة والموارد', Users],
-          ['settings', 'إعدادات الورديات', Settings2],
-          ['reports', 'تقارير الورديات', Factory],
+          ['schedule', 'جدول الورديات والموارد', Users],
+          ['labor', 'احتياجات العمالة للورديات', Factory],
+          ['settings', 'تعريف وإعدادات الورديات', Settings2],
+          ['reports', 'تقارير الورديات', Clock3],
         ] as Array<[Tab, string, ComponentType<{ className?: string }>]>).map(([id, label, Icon]) => (
           <button
             key={id}
@@ -82,8 +86,23 @@ export const OperationsShiftsPage: FC = () => {
       </div>
 
       {tab === 'board' && <BoardTab state={state} />}
-      {tab === 'schedule' && <ScheduleTab state={state} />}
-      {tab === 'settings' && <SettingsTab state={state} />}
+      {tab === 'schedule' && (
+        <div className="space-y-8">
+          <ShiftScheduleTab />
+          <div className="border-t border-line pt-6">
+            <ScheduleTab state={state} />
+          </div>
+        </div>
+      )}
+      {tab === 'labor' && <ShiftLaborRequirementsTab />}
+      {tab === 'settings' && (
+        <div className="space-y-8">
+          <ShiftDefinitionsTab />
+          <div className="border-t border-line pt-6">
+            <SettingsTab state={state} />
+          </div>
+        </div>
+      )}
       {tab === 'reports' && <ReportsTab state={state} />}
 
       {loading && (

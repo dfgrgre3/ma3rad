@@ -4,6 +4,9 @@ export interface Customer {
   name: string;
   phone: string;
   phone2?: string;
+  email?: string;
+  contactPerson?: string;
+  website?: string;
   nationalId?: string;
   taxNumber?: string;
   address?: string;
@@ -26,9 +29,18 @@ export interface Supplier {
   companyName?: string;
   phone: string;
   email?: string;
+  contactPerson?: string;
+  website?: string;
   taxNumber?: string;
   commercialRecord?: string;
   address?: string;
+  bankName?: string;
+  bankAccount?: string;
+  iban?: string;
+  leadTimeDays?: number;
+  ratingQuality?: number;
+  ratingDelivery?: number;
+  evaluationNotes?: string;
   isActive?: number;
   currentBalance: number; // مستحق له (+) أو لنا (-)
   totalPurchases: number;

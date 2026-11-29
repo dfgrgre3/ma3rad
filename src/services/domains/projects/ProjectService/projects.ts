@@ -5,6 +5,7 @@ import { localDateString } from '../../../../utils/shared/date';
 import { unscaleMoneyRow } from '../../../../utils/money';
 import { PROJECT_MONEY_FIELDS, type Project, type ProjectStatus, type ProjectType } from './types';
 import { ProjectServiceCore } from './core';
+import { SiteService } from '../../organization/SiteService';
 
 /** Project CRUD, listing and scoping. */
 export class ProjectsLayer extends ProjectServiceCore {
@@ -47,7 +48,7 @@ export class ProjectsLayer extends ProjectServiceCore {
   }
 
   public createProject(input: {
-    name: string; customerId: string; projectType?: ProjectType; branchId?: string;
+    name: string; customerId: string; projectType?: ProjectType; branchId?: string; siteId?: string;
     contractorName?: string; contractorPhone?: string; engineerName?: string; engineerPhone?: string;
     address?: string; city?: string; startDate?: string; expectedEndDate?: string;
     contractValue?: number; status?: ProjectStatus; notes?: string;
@@ -62,18 +63,19 @@ export class ProjectsLayer extends ProjectServiceCore {
 
     const branchId = input.branchId || this.branchAccess.getDefaultAccessibleBranchId(actor);
     this.branchAccess.requireBranchAccess(branchId, actor);
+    const { companyId, siteId } = this.resolveProjectSite(branchId, input.siteId);
 
     const id = `prj_${uuidv4().substring(0, 8)}`;
     return this.db.executeTransaction((db) => {
       const code = db.nextNumber('PRJ');
       db.run(
         `INSERT INTO projects (
-          id, code, name, customer_id, branch_id, project_type, contractor_name, contractor_phone,
+          id, code, name, customer_id, branch_id, company_id, site_id, project_type, contractor_name, contractor_phone,
           engineer_name, engineer_phone, address, city, start_date, expected_end_date,
           contract_value, outstanding_amount, status, notes, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ?, ?, ?)`,
         [
-          id, code, input.name.trim(), input.customerId, branchId, input.projectType || 'BUILDING',
+          id, code, input.name.trim(), input.customerId, branchId, companyId, siteId, input.projectType || 'BUILDING',
           input.contractorName || null, input.contractorPhone || null,
           input.engineerName || null, input.engineerPhone || null,
           input.address || null, input.city || null, input.startDate || null,
@@ -90,16 +92,66 @@ export class ProjectsLayer extends ProjectServiceCore {
     });
   }
 
+  /**
+   * يحدد company_id/site_id للمشروع من فرعه (أو موقع صريح تحقق من انتمائه
+   * لنفس الشركة). يُستخدم عند الإنشاء وعند تغيير الفرع/الموقع.
+   */
+  private resolveProjectSite(branchId: string, siteId?: string | null): { companyId: string | null; siteId: string | null } {
+    const context = new SiteService().getBranchSiteContext(branchId);
+    return this.resolveProjectScope(branchId, siteId, context.companyId, null);
+  }
+
+  private resolveProjectScope(
+    branchId: string | null,
+    requestedSiteId: string | null | undefined,
+    companyId: string | null,
+    existingSiteId: string | null
+  ): { companyId: string | null; siteId: string | null } {
+    const fallbackSiteId = branchId
+      ? new SiteService().getBranchSiteContext(branchId).siteId
+      : null;
+    if (requestedSiteId === undefined) {
+      return { companyId, siteId: existingSiteId ?? fallbackSiteId };
+    }
+    if (!requestedSiteId) return { companyId, siteId: null };
+    const site = this.db.query<{ id: string; companyId: string; branchId: string | null; isActive: number }>(
+      'SELECT id, company_id AS companyId, branch_id AS branchId, is_active AS isActive FROM sites WHERE id = ?',
+      [requestedSiteId]
+    )[0];
+    if (!site) throw new Error('الموقع المحدد غير موجود.');
+    if (Number(site.isActive) !== 1) throw new Error('الموقع المحدد غير نشط.');
+    if (companyId && site.companyId !== companyId) throw new Error('الموقع المحدد يتبع شركة أخرى.');
+    if (site.branchId && branchId && site.branchId !== branchId) {
+      throw new Error('الموقع المحدد لا يتبع فرع المشروع.');
+    }
+    return { companyId, siteId: requestedSiteId };
+  }
+
   public updateProject(id: string, patch: Partial<Project>): Project {
     const actor = AuthService.requireAuth();
     this.requireWrite('ui.projects.list.update');
     const existing = this.requireProject(id);
     if (patch.branchId) this.branchAccess.requireBranchAccess(patch.branchId, actor);
 
+    let scopeUpdate: { companyId: string | null; siteId: string | null } | null = null;
+    if (patch.branchId !== undefined || patch.siteId !== undefined) {
+      const nextBranchId = patch.branchId ?? existing.branchId ?? null;
+      const context = nextBranchId
+        ? new SiteService().getBranchSiteContext(nextBranchId)
+        : { companyId: existing.companyId ?? null, siteId: null };
+      scopeUpdate = this.resolveProjectScope(
+        nextBranchId,
+        patch.siteId,
+        context.companyId,
+        patch.branchId !== undefined ? null : (existing.siteId ?? null)
+      );
+    }
+
     this.db.run(
       `UPDATE projects SET
         name = COALESCE(?, name), project_type = COALESCE(?, project_type),
         branch_id = COALESCE(?, branch_id),
+        company_id = COALESCE(?, company_id), site_id = ?,
         contractor_name = COALESCE(?, contractor_name), contractor_phone = COALESCE(?, contractor_phone),
         engineer_name = COALESCE(?, engineer_name), engineer_phone = COALESCE(?, engineer_phone),
         address = COALESCE(?, address), city = COALESCE(?, city),
@@ -110,6 +162,7 @@ export class ProjectsLayer extends ProjectServiceCore {
       WHERE id = ?`,
       [
         patch.name ?? null, patch.projectType ?? null, patch.branchId ?? null,
+        scopeUpdate?.companyId ?? null, scopeUpdate ? scopeUpdate.siteId : (existing.siteId ?? null),
         patch.contractorName ?? null, patch.contractorPhone ?? null,
         patch.engineerName ?? null, patch.engineerPhone ?? null,
         patch.address ?? null, patch.city ?? null, patch.startDate ?? null,

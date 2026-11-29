@@ -188,6 +188,31 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
         <span className="text-xs font-bold text-primary">إجمالي الطلب</span>
         <span className="text-lg font-black text-primary">{fmt(total)}</span>
       </div>
+
+      {(() => {
+        const customer = customers.find((c) => c.id === form.customerId);
+        if (!customer || !(customer.creditLimit > 0)) return null;
+        const available = customer.creditLimit - Number(customer.currentBalance || 0);
+        const afterOrder = Number(customer.currentBalance || 0) + total;
+        const exceeded = afterOrder > customer.creditLimit;
+        return (
+          <div className={`rounded-xl border px-4 py-3 text-[11px] ${exceeded ? 'bg-danger-soft border-danger-border text-danger' : 'bg-surface-muted border-line text-ink-secondary'}`}>
+            <div className="flex items-center justify-between font-bold">
+              <span>فحص حد الائتمان</span>
+              <span className={exceeded ? 'text-danger font-black' : 'text-success font-black'}>
+                {exceeded ? 'تجاوز الحد' : 'ضمن الحد'}
+              </span>
+            </div>
+            <div className="mt-1.5 grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
+              <span>الحد: {fmt(customer.creditLimit)}</span>
+              <span>الرصيد: {fmt(customer.currentBalance)}</span>
+              <span>المتاح: {fmt(available)}</span>
+              <span>بعد الطلب: {fmt(afterOrder)}</span>
+            </div>
+            {exceeded && <div className="mt-1.5 font-bold">الرصيد بعد هذا الطلب يتجاوز حد ائتمان العميل — راجع مسؤول الائتمان قبل الاعتماد.</div>}
+          </div>
+        );
+      })()}
       <OperationalFieldsForm fields={operationalFields} values={operationalFieldValues} onChange={onOperationalFieldValuesChange} title="بيانات إضافية للطلب" />
 
       <div className="flex justify-end gap-2 pt-3 border-t border-line">

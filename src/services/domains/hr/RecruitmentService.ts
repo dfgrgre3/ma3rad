@@ -13,8 +13,11 @@ import type {
   CreateRecruitmentInterviewDTO,
   CreateRecruitmentJobDTO,
   CreateRecruitmentOfferDTO,
+  CreateRecruitmentRequisitionDTO,
   EvaluateRecruitmentInterviewDTO,
   HireRecruitmentCandidateDTO,
+  RecruitmentApprovalRoleKey,
+  RecruitmentApprovalStep,
   RecruitmentCandidate,
   RecruitmentCandidateStatus,
   RecruitmentEmploymentType,
@@ -23,7 +26,10 @@ import type {
   RecruitmentOfferStatus,
   RecruitmentJob,
   RecruitmentJobStatus,
+  RecruitmentRequisition,
+  RecruitmentRequisitionStatus,
   RecruitmentSummary,
+  UpdateRecruitmentRequisitionDTO,
 } from '../../../types/hr/recruitment';
 
 const EMPLOYMENT_TYPES: RecruitmentEmploymentType[] = [
@@ -31,18 +37,43 @@ const EMPLOYMENT_TYPES: RecruitmentEmploymentType[] = [
 ];
 const JOB_STATUSES: RecruitmentJobStatus[] = ['OPEN', 'ON_HOLD', 'CLOSED'];
 const CANDIDATE_STATUSES: RecruitmentCandidateStatus[] = [
-  'NEW', 'SCREENING', 'INTERVIEW', 'OFFER', 'HIRED', 'REJECTED',
+  'NEW',
+  'SCREENING',
+  'SHORTLISTED',
+  'FIRST_INTERVIEW',
+  'TECHNICAL_INTERVIEW',
+  'INTERVIEW',
+  'MEDICAL_CHECK',
+  'ACCEPTED',
+  'OFFER',
+  'WAITLISTED',
+  'HIRED',
+  'REJECTED',
 ];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const RESUME_MIME_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png']);
 const CANDIDATE_TRANSITIONS: Record<Exclude<RecruitmentCandidateStatus, 'HIRED'>, RecruitmentCandidateStatus[]> = {
-  NEW: ['SCREENING', 'REJECTED'],
-  SCREENING: ['INTERVIEW', 'REJECTED'],
-  INTERVIEW: ['SCREENING', 'OFFER', 'REJECTED'],
-  OFFER: ['INTERVIEW', 'REJECTED'],
-  REJECTED: ['SCREENING'],
+  NEW: ['SCREENING', 'SHORTLISTED', 'WAITLISTED', 'REJECTED'],
+  SCREENING: ['SHORTLISTED', 'INTERVIEW', 'FIRST_INTERVIEW', 'WAITLISTED', 'REJECTED'],
+  SHORTLISTED: ['FIRST_INTERVIEW', 'TECHNICAL_INTERVIEW', 'INTERVIEW', 'WAITLISTED', 'REJECTED'],
+  FIRST_INTERVIEW: ['TECHNICAL_INTERVIEW', 'MEDICAL_CHECK', 'ACCEPTED', 'WAITLISTED', 'REJECTED'],
+  TECHNICAL_INTERVIEW: ['MEDICAL_CHECK', 'ACCEPTED', 'WAITLISTED', 'REJECTED'],
+  INTERVIEW: ['SCREENING', 'MEDICAL_CHECK', 'ACCEPTED', 'OFFER', 'WAITLISTED', 'REJECTED'],
+  MEDICAL_CHECK: ['ACCEPTED', 'WAITLISTED', 'REJECTED'],
+  ACCEPTED: ['OFFER', 'WAITLISTED', 'REJECTED'],
+  OFFER: ['INTERVIEW', 'ACCEPTED', 'WAITLISTED', 'REJECTED'],
+  WAITLISTED: ['SCREENING', 'SHORTLISTED', 'FIRST_INTERVIEW', 'ACCEPTED', 'REJECTED'],
+  REJECTED: ['SCREENING', 'WAITLISTED'],
 };
+
+const APPROVAL_STEPS_TEMPLATE: Array<{ stepOrder: number; roleKey: RecruitmentApprovalRoleKey; roleLabel: string }> = [
+  { stepOrder: 1, roleKey: 'DEPT_MANAGER', roleLabel: 'مدير القسم — طلب العدد المطلوب' },
+  { stepOrder: 2, roleKey: 'FACTORY_MANAGER', roleLabel: 'مدير المصنع — اعتماد احتياج العمالة' },
+  { stepOrder: 3, roleKey: 'HR', roleLabel: 'الموارد البشرية — مراجعة الاحتياج والميزانية' },
+  { stepOrder: 4, roleKey: 'FINANCE', roleLabel: 'المالية — مراجعة الأثر المالي' },
+  { stepOrder: 5, roleKey: 'FINAL_APPROVAL', roleLabel: 'الاعتماد النهائي — السماح ببدء التوظيف' },
+];
 
 export class RecruitmentService {
   private db = DatabaseManager.getInstance();
@@ -590,6 +621,326 @@ export class RecruitmentService {
       }
     });
 
+    return this.requireCandidate(actor, id);
+  }
+
+  // ── 5.1 & 5.2 Requisitions & Multi-step Approval Workflow ──────────────────
+
+  public getRequisitions(status: RecruitmentRequisitionStatus | 'ALL' = 'ALL'): RecruitmentRequisition[] {
+    const actor = this.require('hr.recruitment.view');
+    const scope = this.branchAccess.sqlScope('r.branch_id', undefined, actor);
+    const conditions = [scope.clause];
+    const params: Array<string | number> = [...scope.params];
+    if (status !== 'ALL') {
+      conditions.push('r.status = ?');
+      params.push(status);
+    }
+    const rows = this.db.query<RecruitmentRequisition>(
+      `SELECT r.*, b.name AS branch_name
+       FROM hr_recruitment_requisitions r
+       LEFT JOIN branches b ON b.id = r.branch_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY r.created_at DESC`,
+      params
+    );
+    return rows.map((row) => ({
+      ...row,
+      approvals: this.getRequisitionApprovals(row.id),
+    }));
+  }
+
+  private getRequisitionApprovals(requisitionId: string): RecruitmentApprovalStep[] {
+    return this.db.query<RecruitmentApprovalStep>(
+      `SELECT * FROM hr_recruitment_approvals WHERE requisition_id = ? ORDER BY step_order ASC`,
+      [requisitionId]
+    );
+  }
+
+  private requireRequisition(actor: User, id: string): RecruitmentRequisition {
+    const scope = this.branchAccess.sqlScope('r.branch_id', undefined, actor);
+    const row = this.db.query<RecruitmentRequisition>(
+      `SELECT r.*, b.name AS branch_name
+       FROM hr_recruitment_requisitions r
+       LEFT JOIN branches b ON b.id = r.branch_id
+       WHERE r.id = ? AND ${scope.clause}`,
+      [id, ...scope.params]
+    )[0];
+    if (!row) throw new Error('طلب التعيين غير موجود أو ليس ضمن نطاق صلاحيتك.');
+    return {
+      ...row,
+      approvals: this.getRequisitionApprovals(row.id),
+    };
+  }
+
+  public createRequisition(input: CreateRecruitmentRequisitionDTO): RecruitmentRequisition {
+    this.guardWrites();
+    const actor = this.require('hr.recruitment.manage');
+    const branchId = input.branchId || this.branchAccess.getCurrentBranchId(actor) || 'branch_main';
+    if (!input.department?.trim()) throw new Error('القسم مطلوب.');
+    if (!input.jobTitle?.trim()) throw new Error('المسمى الوظيفي مطلوب.');
+    if (!input.reason?.trim()) throw new Error('سبب الاحتياج مطلوب.');
+    if (!input.neededDate || !DATE_PATTERN.test(input.neededDate)) throw new Error('تاريخ الاحتياج غير صالح.');
+    if (!input.requesterName?.trim()) throw new Error('اسم مدير الطلب مطلوب.');
+    const requestedCount = Math.max(1, Math.floor(Number(input.requestedCount) || 1));
+    const currentCount = Math.max(0, Math.floor(Number(input.currentCount) || 0));
+    const shortageCount = Math.max(0, requestedCount - currentCount);
+
+    const id = `req_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    const countRow = this.db.query<{ c: number }>('SELECT COUNT(*) AS c FROM hr_recruitment_requisitions')[0];
+    const seq = (Number(countRow?.c) || 0) + 1;
+    const reqNumber = `REQ-${new Date().getFullYear()}-${String(seq).padStart(4, '0')}`;
+    const now = new Date().toISOString();
+
+    this.db.executeTransaction(() => {
+      this.db.run(
+        `INSERT INTO hr_recruitment_requisitions (
+          id, requisition_number, branch_id, directorate, department, job_title,
+          requested_count, current_count, shortage_count, reason, needed_date,
+          employment_type, proposed_salary, required_shifts, required_skills,
+          required_qualifications, requester_name, status, current_approval_step,
+          created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', 0, ?, ?, ?)`,
+        [
+          id, reqNumber, branchId, input.directorate?.trim() || null, input.department.trim(),
+          input.jobTitle.trim(), requestedCount, currentCount, shortageCount, input.reason.trim(),
+          input.neededDate, input.employmentType || 'FULL_TIME', Number(input.proposedSalary) || 0,
+          input.requiredShifts?.trim() || null, input.requiredSkills?.trim() || null,
+          input.requiredQualifications?.trim() || null, input.requesterName.trim(),
+          actor.id, now, now,
+        ]
+      );
+
+      for (const step of APPROVAL_STEPS_TEMPLATE) {
+        this.db.run(
+          `INSERT INTO hr_recruitment_approvals (id, requisition_id, step_order, role_key, role_label, status)
+           VALUES (?, ?, ?, ?, ?, 'PENDING')`,
+          [`app_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, step.stepOrder, step.roleKey, step.roleLabel]
+        );
+      }
+
+      this.audit(actor, 'إنشاء طلب تعيين', id, { reqNumber, jobTitle: input.jobTitle, requestedCount });
+    });
+
+    return this.requireRequisition(actor, id);
+  }
+
+  public updateRequisition(id: string, input: UpdateRecruitmentRequisitionDTO): RecruitmentRequisition {
+    this.guardWrites();
+    const actor = this.require('hr.recruitment.manage');
+    const existing = this.requireRequisition(actor, id);
+    if (!['DRAFT', 'RETURNED'].includes(existing.status)) {
+      throw new Error('لا يمكن تعديل طلب التعيين إلا في حالة مسودة أو مُرجع للتعديل.');
+    }
+
+    const requestedCount = input.requestedCount !== undefined ? Math.max(1, Math.floor(Number(input.requestedCount))) : existing.requestedCount;
+    const currentCount = input.currentCount !== undefined ? Math.max(0, Math.floor(Number(input.currentCount))) : existing.currentCount;
+    const shortageCount = Math.max(0, requestedCount - currentCount);
+    const now = new Date().toISOString();
+
+    this.db.run(
+      `UPDATE hr_recruitment_requisitions
+       SET branch_id = ?, directorate = ?, department = ?, job_title = ?,
+           requested_count = ?, current_count = ?, shortage_count = ?,
+           reason = ?, needed_date = ?, employment_type = ?, proposed_salary = ?,
+           required_shifts = ?, required_skills = ?, required_qualifications = ?,
+           requester_name = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        input.branchId ?? existing.branchId,
+        input.directorate !== undefined ? input.directorate : existing.directorate,
+        input.department?.trim() ?? existing.department,
+        input.jobTitle?.trim() ?? existing.jobTitle,
+        requestedCount,
+        currentCount,
+        shortageCount,
+        input.reason?.trim() ?? existing.reason,
+        input.neededDate ?? existing.neededDate,
+        input.employmentType ?? existing.employmentType,
+        input.proposedSalary !== undefined ? Number(input.proposedSalary) : existing.proposedSalary,
+        input.requiredShifts !== undefined ? input.requiredShifts : existing.requiredShifts,
+        input.requiredSkills !== undefined ? input.requiredSkills : existing.requiredSkills,
+        input.requiredQualifications !== undefined ? input.requiredQualifications : existing.requiredQualifications,
+        input.requesterName?.trim() ?? existing.requesterName,
+        now,
+        id,
+      ]
+    );
+
+    this.audit(actor, 'تعديل طلب تعيين', id, { jobTitle: input.jobTitle ?? existing.jobTitle });
+    return this.requireRequisition(actor, id);
+  }
+
+  public submitRequisition(id: string): RecruitmentRequisition {
+    this.guardWrites();
+    const actor = this.require('hr.recruitment.manage');
+    const existing = this.requireRequisition(actor, id);
+    if (!['DRAFT', 'RETURNED'].includes(existing.status)) {
+      throw new Error('يمكن إرسال الطلب للاعتماد فقط من حالة مسودة أو مُرجع للتعديل.');
+    }
+    const now = new Date().toISOString();
+    this.db.executeTransaction(() => {
+      this.db.run(
+        `UPDATE hr_recruitment_requisitions
+         SET status = 'PENDING_APPROVAL', current_approval_step = 1, updated_at = ?
+         WHERE id = ?`,
+        [now, id]
+      );
+      this.db.run(
+        `UPDATE hr_recruitment_approvals
+         SET status = 'PENDING', approver_name = NULL, decided_at = NULL, notes = NULL
+         WHERE requisition_id = ?`,
+        [id]
+      );
+      this.audit(actor, 'إرسال طلب تعيين للاعتماد', id, { requisitionNumber: existing.requisitionNumber });
+    });
+    return this.requireRequisition(actor, id);
+  }
+
+  public decideRequisitionStep(
+    id: string,
+    decision: 'APPROVED' | 'REJECTED' | 'RETURNED',
+    notes?: string
+  ): RecruitmentRequisition {
+    this.guardWrites();
+    const actor = this.require('hr.recruitment.manage');
+    const existing = this.requireRequisition(actor, id);
+    if (existing.status !== 'PENDING_APPROVAL') {
+      throw new Error('طلب التعيين ليس قيد الاعتماد حالياً.');
+    }
+    const currentStep = existing.currentApprovalStep || 1;
+    const now = new Date().toISOString();
+
+    this.db.executeTransaction(() => {
+      this.db.run(
+        `UPDATE hr_recruitment_approvals
+         SET status = ?, approver_name = ?, decided_at = ?, notes = ?
+         WHERE requisition_id = ? AND step_order = ?`,
+        [decision, actor.fullName, now, notes?.trim() || null, id, currentStep]
+      );
+
+      if (decision === 'REJECTED') {
+        this.db.run(
+          `UPDATE hr_recruitment_requisitions SET status = 'REJECTED', updated_at = ? WHERE id = ?`,
+          [now, id]
+        );
+      } else if (decision === 'RETURNED') {
+        this.db.run(
+          `UPDATE hr_recruitment_requisitions SET status = 'RETURNED', current_approval_step = 0, updated_at = ? WHERE id = ?`,
+          [now, id]
+        );
+      } else {
+        if (currentStep >= 5) {
+          this.db.run(
+            `UPDATE hr_recruitment_requisitions SET status = 'APPROVED', current_approval_step = 5, updated_at = ? WHERE id = ?`,
+            [now, id]
+          );
+        } else {
+          this.db.run(
+            `UPDATE hr_recruitment_requisitions SET current_approval_step = ?, updated_at = ? WHERE id = ?`,
+            [currentStep + 1, now, id]
+          );
+        }
+      }
+
+      this.audit(actor, `قرار اعتماد طلب تعيين (${decision})`, id, { step: currentStep, notes });
+    });
+
+    return this.requireRequisition(actor, id);
+  }
+
+  public cancelRequisition(id: string): RecruitmentRequisition {
+    this.guardWrites();
+    const actor = this.require('hr.recruitment.manage');
+    const existing = this.requireRequisition(actor, id);
+    if (existing.status === 'CONVERTED' || existing.status === 'CANCELLED') {
+      throw new Error('لا يمكن إلغاء هذا الطلب في حالته الحالية.');
+    }
+    const now = new Date().toISOString();
+    this.db.run(
+      `UPDATE hr_recruitment_requisitions SET status = 'CANCELLED', updated_at = ? WHERE id = ?`,
+      [now, id]
+    );
+    this.audit(actor, 'إلغاء طلب تعيين', id, { requisitionNumber: existing.requisitionNumber });
+    return this.requireRequisition(actor, id);
+  }
+
+  public convertRequisitionToJob(id: string): { requisition: RecruitmentRequisition; job: RecruitmentJob } {
+    this.guardWrites();
+    const actor = this.require('hr.recruitment.manage');
+    const existing = this.requireRequisition(actor, id);
+    if (existing.status !== 'APPROVED') {
+      throw new Error('يجب اعتماد طلب التعيين نهائياً قبل تحويله إلى إعلان وظيفة.');
+    }
+    if (existing.jobPostingId) {
+      throw new Error('تم تحويل هذا الطلب إلى إعلان وظيفة مسبقاً.');
+    }
+
+    const job = this.createJob({
+      title: existing.jobTitle,
+      department: existing.department,
+      location: existing.branchName || null,
+      employmentType: existing.employmentType,
+      openings: existing.shortageCount > 0 ? existing.shortageCount : existing.requestedCount,
+      description: `طلب تعيين رقم ${existing.requisitionNumber} — ${existing.reason}`,
+      requirements: [existing.requiredQualifications, existing.requiredSkills].filter(Boolean).join(' | ') || null,
+    });
+
+    this.approveJob(job.id, true);
+    this.setJobPublished(job.id, true);
+
+    const now = new Date().toISOString();
+    this.db.run(
+      `UPDATE hr_recruitment_requisitions SET status = 'CONVERTED', job_posting_id = ?, updated_at = ? WHERE id = ?`,
+      [job.id, now, id]
+    );
+    this.audit(actor, 'تحويل طلب تعيين إلى إعلان وظيفة', id, { jobId: job.id });
+
+    return {
+      requisition: this.requireRequisition(actor, id),
+      job: this.requireJob(actor, job.id),
+    };
+  }
+
+  // ── 5.4 & 5.5 Global Interviews & Offers Queries ───────────────────────────
+
+  public getAllInterviews(): RecruitmentInterview[] {
+    const actor = this.require('hr.recruitment.view');
+    const scope = this.branchAccess.sqlScope('c.branch_id', undefined, actor);
+    return this.db.query<RecruitmentInterview>(
+      `SELECT i.*, c.full_name AS candidate_name, j.title AS job_title
+       FROM hr_recruitment_interviews i
+       JOIN hr_job_candidates c ON c.id = i.candidate_id
+       JOIN hr_job_postings j ON j.id = c.job_id
+       WHERE ${scope.clause}
+       ORDER BY i.scheduled_at DESC`,
+      [...scope.params]
+    );
+  }
+
+  public getAllOffers(): RecruitmentOffer[] {
+    const actor = this.require('hr.recruitment.view');
+    const scope = this.branchAccess.sqlScope('c.branch_id', undefined, actor);
+    return this.db.query<RecruitmentOffer>(
+      `SELECT o.*, c.full_name AS candidate_name, b.name AS branch_name
+       FROM hr_recruitment_offers o
+       JOIN hr_job_candidates c ON c.id = o.candidate_id
+       LEFT JOIN branches b ON b.id = COALESCE(o.branch_id, c.branch_id)
+       WHERE ${scope.clause}
+       ORDER BY o.offered_at DESC`,
+      [...scope.params]
+    );
+  }
+
+  public rejectCandidateWithReason(id: string, reason: string): RecruitmentCandidate {
+    this.guardWrites();
+    const actor = this.require('hr.recruitment.manage');
+    this.requireCandidate(actor, id);
+    const now = new Date().toISOString();
+    this.db.run(
+      `UPDATE hr_job_candidates SET status = 'REJECTED', rejection_reason = ?, updated_at = ? WHERE id = ?`,
+      [reason.trim() || 'لم يتم تحديد السبب', now, id]
+    );
+    this.audit(actor, 'رفض مرشح مع السبب', id, { reason });
     return this.requireCandidate(actor, id);
   }
 

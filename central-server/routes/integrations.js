@@ -4,6 +4,9 @@ const { v4: uuidv4 } = require('uuid');
 const { getDb } = require('../lib/db');
 const { recordAuditEvent } = require('../lib/audit');
 const { authenticatePlatformUser, requirePlatformPermission } = require('../middleware/auth');
+const { createDefaultAdapterRegistry } = require('../lib/integrationAdapters');
+
+const adapterRegistry = createDefaultAdapterRegistry();
 
 const router = express.Router();
 
@@ -202,6 +205,34 @@ router.post('/webhooks/:id/test', authenticatePlatformUser, requirePlatformPermi
       },
       meta: {},
     });
+  } catch (e) { next(e); }
+});
+
+router.get('/adapters', authenticatePlatformUser, requirePlatformPermission(['platform.integrations.view']), (req, res) => {
+  const adapters = adapterRegistry.list();
+  res.json({ data: adapters, meta: { total: adapters.length } });
+});
+
+router.post('/adapters/:type/test', authenticatePlatformUser, requirePlatformPermission(['platform.integrations.manage', 'platform.integrations.update']), async (req, res, next) => {
+  try {
+    const adapter = adapterRegistry.get(req.params.type);
+    if (!adapter) {
+      return res.status(404).json({ success: false, data: null, error: 'adapter not found', message: 'موصل التكامل غير موجود', code: 'NOT_FOUND', requestId: req.requestId, meta: {} });
+    }
+    const result = await adapter.testConnection(req.body || {});
+    res.status(result.ok ? 200 : 400).json({ data: result, meta: {} });
+  } catch (e) { next(e); }
+});
+
+router.post('/adapters/:type/ingest', authenticatePlatformUser, requirePlatformPermission(['platform.integrations.manage', 'platform.integrations.create']), async (req, res, next) => {
+  try {
+    const adapter = adapterRegistry.get(req.params.type);
+    if (!adapter) {
+      return res.status(404).json({ success: false, data: null, error: 'adapter not found', message: 'موصل التكامل غير موجود', code: 'NOT_FOUND', requestId: req.requestId, meta: {} });
+    }
+    const { tenantId, plantId, ...payload } = req.body || {};
+    const normalized = await adapter.ingest(payload, { tenantId, plantId });
+    res.json({ data: normalized, meta: { count: normalized.records.length } });
   } catch (e) { next(e); }
 });
 

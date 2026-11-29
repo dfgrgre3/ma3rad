@@ -25,6 +25,7 @@ type ActivityRow = readonly [id: string, label: string, profileId?: string];
 const ACTIVITY_ROWS: Record<string, ActivityRow[]> = {
   retail: [
     ['ceramics', 'معرض سيراميك وبورسلين', 'ceramics'],
+    ['showroom', 'المعارض ومحلات البيع', 'showroom'],
   ],
   manufacturing: [
     ['manufacturing', 'التصنيع والإنتاج', 'manufacturing'],

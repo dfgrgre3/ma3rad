@@ -210,7 +210,10 @@ export class PermissionSeeder {
   }
 
   public static backfillPermissionMappings(db: DatabaseManager, roleCode: string): void {
-    const markerKey = `rbac.permissionMappings.v1.${roleCode}`;
+    // v2: new mappings added after v1 shipped (e.g. orders.reschedule) must
+    // reach roles whose v1 marker was already written. INSERT OR IGNORE keeps
+    // the rerun non-destructive.
+    const markerKey = `rbac.permissionMappings.v2.${roleCode}`;
     if (db.query('SELECT 1 FROM system_settings WHERE key = ?', [markerKey]).length) return;
     for (const [newPermission, sources] of Object.entries(PERMISSION_BACKFILL_SOURCES)) {
       // Destructive (delete) grants are full-access capabilities and must never
@@ -351,8 +354,22 @@ export class PermissionSeeder {
       if (retainsOriginalFullGrant) {
         db.run('DELETE FROM role_permissions WHERE role_code = ?', [roleCode]);
         // أعد اشتقاق الصلاحيات الدقيقة بعد إعادة الضبط حتى يبقى المدير على
-        // الصلاحيات الأساسية + ما يُشتق منها فقط.
-        db.run('DELETE FROM system_settings WHERE key = ?', [`rbac.granular.v1.${roleCode}`]);
+        // الصلاحيات الأساسية + ما يُشتق منها فقط. نمسح أيضاً علامات الـ backfills
+        // التي تعتمد على role_permissions حتى تُعاد اشتقاقات manufacturing.*
+        // وغيرها في نفس دورة الـ seed بدل أن تبقى محجوبة بالعلامات القديمة.
+        const derivedMarkers = [
+          `rbac.granular.v1.${roleCode}`,
+          `rbac.partnerPermissions.v2.${roleCode}`,
+          `rbac.receivablesPermissions.v1.${roleCode}`,
+          `rbac.permissionMappings.v2.${roleCode}`,
+          `rbac.sensitivityView.v1.${roleCode}`,
+          `rbac.exportBackfill.v2.${roleCode}`,
+          `rbac.recruitmentPermissions.v1.${roleCode}`,
+          'rbac.inventoryCountApprovalBackfill.v1',
+        ];
+        for (const marker of derivedMarkers) {
+          db.run('DELETE FROM system_settings WHERE key = ?', [marker]);
+        }
         for (const permission of defaults) {
           db.run(
             'INSERT INTO role_permissions (role_code, permission_code) VALUES (?, ?)',

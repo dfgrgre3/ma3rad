@@ -1,4 +1,4 @@
-﻿export * from '../types/sync/index.ts';
+export * from '../types/sync/index.ts';
 export * from './OutboxRepository.ts';
 export * from './InboxRepository.ts';
 export * from './IdempotencyService.ts';
@@ -17,6 +17,9 @@ export * from './PushChangesService.ts';
 export * from './SyncEngine.ts';
 export * from './SyncWorker.ts';
 export * from './ElectronSyncTransport.ts';
+export * from './HttpSyncTransport.ts';
+export * from './createSyncTransport.ts';
+export * from './startAppSync.ts';
 export * from './AccountLinkService.ts';
 export * from './PendingChangeService.ts';
 export * from './SyncChangeApprovalService.ts';

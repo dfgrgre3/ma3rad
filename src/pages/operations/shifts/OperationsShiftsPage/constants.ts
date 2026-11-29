@@ -1,7 +1,7 @@
 import type { OperationsWorkMode } from '../../../../services/domains/operations/OperationsShiftService';
 import { localDateString } from '../../../../utils/shared/date';
 
-export type Tab = 'board' | 'schedule' | 'settings' | 'reports';
+export type Tab = 'board' | 'schedule' | 'labor' | 'settings' | 'reports';
 
 export const WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 export const STATUS_LABELS: Record<string, string> = {

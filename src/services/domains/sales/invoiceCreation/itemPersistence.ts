@@ -4,6 +4,8 @@ import { InventoryLocationStockService } from '../../inventory/InventoryLocation
 import { BatchService } from '../../inventory/BatchService';
 import { ProductSerialService } from '../../inventory/ProductSerialService';
 import { round2 } from '../../finance/financials';
+import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
+import { UnitConsistencyService } from '../../products/UnitConsistencyService';
 import type { CreateSaleDTO } from '../../../../types/sales/serviceTypes';
 import type { PreparedSaleItem } from './types';
 
@@ -17,7 +19,21 @@ export function insertInvoiceItems(
   costingMethod: string,
   allowNegativeStock = false
 ): void {
+  const unitGuard = new UnitConsistencyService();
   for (const item of preparedItems) {
+    // منع اختلاف الوحدات في الصرف المخزني (البيع): وحدة البيع يجب أن تنتمي
+    // لنفس بُعد الوحدة المعتمدة للصنف في «الوحدات والتحويلات».
+    unitGuard.assertCompatible(
+      'صرف المخزون (البيع)',
+      {
+        productType: item.productType,
+        baseUnit: item.baseUom,
+        metersPerBox: item.metersPerBox,
+        piecesPerBox: item.piecesPerBox,
+      },
+      item.soldBy || item.baseUom,
+      item.productName
+    );
     item.invoiceId = invoiceId;
     sqliteDb.run(`
       INSERT INTO sales_invoice_items (
@@ -70,6 +86,7 @@ export function insertInvoiceItems(
         -item.quantityM2, -item.boxesCount, round2(item.unitCost), item.totalCost,
         item.id, `بيع مخزون مخفض ${item.specialNumber || ''} بموجب فاتورة ${invoiceNumber}`.trim(), actor.id
       ]);
+      new BusinessRecordSyncService(sqliteDb).capture(sqliteDb, 'inventory_transaction', txId, 'CREATE');
       continue;
     }
 
@@ -107,6 +124,7 @@ export function insertInvoiceItems(
       -item.quantityM2, -item.boxesCount, round2(item.unitCost), item.totalCost,
       invoiceId, `بيع بموجب فاتورة ${invoiceNumber}`, actor.id
     ]);
+    new BusinessRecordSyncService(sqliteDb).capture(sqliteDb, 'inventory_transaction', txId, 'CREATE');
     if (costingMethod === 'FIFO' && item.fifoPlan) InventoryCostingService.consumeFifo(sqliteDb, txId, item.fifoPlan, item.id);
 
     if (item.productType !== 'GENERAL') {

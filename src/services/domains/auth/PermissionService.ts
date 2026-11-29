@@ -10,6 +10,7 @@ import {
 import { PermissionSeeder } from './permissions/permissionSeeder';
 import { RolePermissionService } from './permissions/rolePermissionService';
 import { UserPermissionService } from './permissions/userPermissionService';
+import type { PermissionScope, UserPermissionOverride } from './permissions/userPermissionService';
 import { PermissionChecker } from './permissions/permissionChecker';
 import type { AuthContext } from './authorization/AuthorizationService';
 
@@ -169,7 +170,7 @@ export class PermissionService {
 
   // ─── Per-user overrides ─────────────────────────────────────────────────────
 
-  public static getUserOverrides(userId: string): { code: string; effect: PermissionEffect }[] {
+  public static getUserOverrides(userId: string): UserPermissionOverride[] {
     return UserPermissionService.getUserOverrides(userId);
   }
 
@@ -177,12 +178,30 @@ export class PermissionService {
     userId: string,
     permissionCode: string,
     effect: PermissionEffect | null,
-    actor?: User | null
+    actor?: User | null,
+    scope?: PermissionScope | null
   ): void {
     UserPermissionService.setUserOverride(
       userId,
       permissionCode,
       effect,
+      actor,
+      () => PermissionChecker.invalidate(),
+      (a, c) => PermissionChecker.require(a, c),
+      scope
+    );
+  }
+
+  public static replaceUserOverrideScopes(
+    userId: string,
+    permissionCode: string,
+    entries: { effect: PermissionEffect; scope?: PermissionScope | null }[],
+    actor?: User | null
+  ): void {
+    UserPermissionService.replaceUserOverrideScopes(
+      userId,
+      permissionCode,
+      entries,
       actor,
       () => PermissionChecker.invalidate(),
       (a, c) => PermissionChecker.require(a, c)
