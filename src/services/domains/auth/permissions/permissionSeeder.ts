@@ -210,10 +210,10 @@ export class PermissionSeeder {
   }
 
   public static backfillPermissionMappings(db: DatabaseManager, roleCode: string): void {
-    // v2: new mappings added after v1 shipped (e.g. orders.reschedule) must
-    // reach roles whose v1 marker was already written. INSERT OR IGNORE keeps
-    // the rerun non-destructive.
-    const markerKey = `rbac.permissionMappings.v2.${roleCode}`;
+    // v3: permissions added after v2 shipped (e.g. finance.journal.delete_draft,
+    // finance.journal.reverse) must reach roles whose v2 marker was already
+    // written. INSERT OR IGNORE keeps the rerun non-destructive.
+    const markerKey = `rbac.permissionMappings.v3.${roleCode}`;
     if (db.query('SELECT 1 FROM system_settings WHERE key = ?', [markerKey]).length) return;
     for (const [newPermission, sources] of Object.entries(PERMISSION_BACKFILL_SOURCES)) {
       // Destructive (delete) grants are full-access capabilities and must never
@@ -362,6 +362,7 @@ export class PermissionSeeder {
           `rbac.partnerPermissions.v2.${roleCode}`,
           `rbac.receivablesPermissions.v1.${roleCode}`,
           `rbac.permissionMappings.v2.${roleCode}`,
+          `rbac.permissionMappings.v3.${roleCode}`,
           `rbac.sensitivityView.v1.${roleCode}`,
           `rbac.exportBackfill.v2.${roleCode}`,
           `rbac.recruitmentPermissions.v1.${roleCode}`,

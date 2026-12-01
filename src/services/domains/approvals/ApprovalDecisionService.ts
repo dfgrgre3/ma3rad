@@ -1,3 +1,4 @@
+import { SodEngine, FINANCIAL_APPROVAL_TYPES } from '../security/SodEngine';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { v4 as uuidv4 } from 'uuid';
 import { AuthService } from '../auth/AuthService';
@@ -17,7 +18,34 @@ export class ApprovalDecisionService {
   private readonly db = DatabaseManager.getInstance();
   private readonly branchAccess = new BranchAccessService();
 
-  decide(id: string, approved: boolean, notes?: string): void {
+  /**
+   * Configurable SoD rules for approvals (see SegregationOfDutiesService):
+   *  - a permission administrator may not approve a financial request they filed themselves;
+   *  - whoever recorded the supplier invoice may not approve the payment made against it.
+   */
+  private enforceSegregationOfDuties(row: ApprovalRequest, actor: ReturnType<typeof AuthService.requireAuth>, overrideReason?: string): void {
+    const sod = new SodEngine();
+    const hasPermission = (code: string) => PermissionService.can(actor, code);
+    const magnitude = Number(row.requestedValue);
+    const amount = Number.isFinite(magnitude) ? magnitude : null;
+    const priors = [{ duty: 'REQUEST', userId: row.requestedBy }];
+    if (FINANCIAL_APPROVAL_TYPES.includes(row.requestType)) {
+      sod.evaluate({ recordType: 'APPROVAL', recordId: row.id, duty: 'APPROVE_FINANCIAL', actor, magnitude: amount, priors, overrideReason, hasPermission });
+    }
+    if (row.requestType === 'SUPPLIER_PAYMENT' && row.payload) {
+      let invoiceId: string | null = null;
+      try { invoiceId = (JSON.parse(row.payload) as { details?: { invoiceId?: string | null } }).details?.invoiceId ?? null; } catch { invoiceId = null; }
+      if (invoiceId) {
+        const recorder = this.db.query<{ createdBy: string | null }>(`SELECT created_by AS createdBy FROM purchase_invoices WHERE id = ?`, [invoiceId])[0]?.createdBy;
+        sod.evaluate({
+          recordType: 'SUPPLIER_PAYMENT', recordId: row.id, duty: 'APPROVE_PAYMENT', actor, magnitude: amount,
+          priors: [{ duty: 'RECORD_INVOICE', userId: recorder }], overrideReason,
+        });
+      }
+    }
+  }
+
+  decide(id: string, approved: boolean, notes?: string, options: { sodOverrideReason?: string } = {}): void {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, approved ? 'ui.approvals.inbox.approve' : 'ui.approvals.inbox.reject');
     ModuleRegistryService.assertModuleEnabled('approvals');
@@ -49,6 +77,7 @@ export class ApprovalDecisionService {
         throw new Error('لا يمكنك اعتماد طلب أنشأته بنفسك وفق سياسة فصل المهام.');
       }
     }
+    if (approved) this.enforceSegregationOfDuties(row, actor, options.sodOverrideReason);
     if (row.payload) {
       const payload = JSON.parse(row.payload) as { operationCode?: string; policy?: { approverRoles?: string[]; allowSelfApproval?: boolean } };
       if (payload.operationCode

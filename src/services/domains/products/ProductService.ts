@@ -1,4 +1,5 @@
 ﻿import { DatabaseManager } from '../../../database/repositories/databaseManager';
+import { assertRowVersion } from '../../shared/optimisticLock';
 import type { Product, WarehouseStock } from '../../../types';
 import { v4 as uuidv4 } from 'uuid';
 import { AuthService } from '../auth/AuthService';
@@ -722,7 +723,7 @@ export class ProductService {
           min_stock_level, max_stock_level, image_path, notes, track_serials, is_active, company_id,
           name_en, item_class, qr_code, reorder_point, lead_time_days, valuation_method, track_lot,
           expiry_date, storage_duration_days, approved_supplier_ids, storage_location_ids, alt_units
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         id, product.productType || defaultProductType, product.customUnit || '', product.sku, product.barcode, product.name, product.categoryId, product.brandId,
           product.grade || 'GRADE_1', product.size || '', product.thickness || 0, product.color || '', product.tone || '', product.finish || '',
@@ -792,13 +793,14 @@ export class ProductService {
 
   public updateProduct(
     id: string,
-    updates: Partial<Product>,
+    updates: Partial<Product> & { expectedVersion?: number },
     performedBy = 'usr_admin',
     options: { approvalId?: string } = {}
   ): Product {
     PermissionService.require(AuthService.requireAuth(), 'ui.products.catalog.update');
     const existing = this.getProductById(id);
     if (!existing) throw new Error('المنتج غير موجود.');
+    assertRowVersion(this.db, 'products', id, updates.expectedVersion);
 
     // ── Approval gate: تعديل بيانات المنتج وفق سياسة العملية ──
     // حقول الأسعار تُدار بواسطة بوابة products.price.update أدناه، فلا نطالب

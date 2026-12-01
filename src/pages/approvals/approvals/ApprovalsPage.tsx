@@ -1,3 +1,4 @@
+import { runWithSodOverride } from '../../../utils/sod/runWithSodOverride';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CheckSquare, Search, Check, X, Clock, Loader2, Plus, Filter } from 'lucide-react';
@@ -169,7 +170,7 @@ export const ApprovalsPage: React.FC = () => {
     const notes = prompt(approved ? 'ملاحظات الاعتماد (اختياري):' : (req.requestType === 'STOCK_ADJUSTMENT' ? 'سبب رفض طلب المخزون (مطلوب):' : 'سبب الرفض (اختياري):')) || undefined;
     if (!approved && req.requestType === 'STOCK_ADJUSTMENT' && !notes?.trim()) return;
     try {
-      service.decide(req.id, approved, notes);
+      runWithSodOverride((sodOverrideReason) => service.decide(req.id, approved, notes, { sodOverrideReason }));
       load();
     } catch (e: any) {
       toast.error(e?.message || 'تعذر تنفيذ القرار.');

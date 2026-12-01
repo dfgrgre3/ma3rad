@@ -152,6 +152,7 @@ export const FacilityManagementPage: React.FC = () => {
       { key: 'capacityNote', label: 'الطاقة الإنتاجية (وصف)', placeholder: 'مثال: 100 قطعة/ساعة' },
       { key: 'allowedHours', label: 'ساعات العمل المسموحة/يوم', type: 'number' },
       { key: 'energyConsumption', label: 'استهلاك الطاقة (ك.و.س)', type: 'number' },
+      { key: 'controllerRef', label: 'حساس / وحدة تحكم (المعرّف)' },
       { key: 'responsibleEmployeeId', label: 'مسؤول التشغيل (موظف)', type: 'select', options: [{ value: '', label: 'غير محدد' }, ...employeeOptions] },
       { key: 'warrantyExpiresAt', label: 'انتهاء الضمان', type: 'date' }, { key: 'notes', label: 'ملاحظات', type: 'textarea' },
     ],
@@ -211,6 +212,7 @@ export const FacilityManagementPage: React.FC = () => {
         capacityNote: form.capacityNote || undefined,
         allowedHours: form.allowedHours ? Number(form.allowedHours) : undefined,
         energyConsumption: form.energyConsumption ? Number(form.energyConsumption) : undefined,
+        controllerRef: form.controllerRef || undefined,
         purchaseDate: form.purchaseDate || undefined,
         supplier: form.supplier || undefined,
         purchasePrice: form.purchasePrice ? Number(form.purchasePrice) : undefined,
@@ -273,6 +275,7 @@ export const FacilityManagementPage: React.FC = () => {
           capacityNote: editForm.capacityNote || undefined,
           allowedHours: editForm.allowedHours ? Number(editForm.allowedHours) : null,
           energyConsumption: editForm.energyConsumption ? Number(editForm.energyConsumption) : null,
+          controllerRef: editForm.controllerRef || null,
           purchaseDate: editForm.purchaseDate || undefined,
           supplier: editForm.supplier || undefined,
           purchasePrice: editForm.purchasePrice ? Number(editForm.purchasePrice) : undefined,
@@ -371,6 +374,7 @@ export const FacilityManagementPage: React.FC = () => {
         purchaseDate: item.purchaseDate || '', supplier: item.supplier || '', purchasePrice: item.purchasePrice ? String(item.purchasePrice) : '',
         capacityNote: item.capacityNote || '', allowedHours: item.allowedHours != null ? String(item.allowedHours) : '',
         energyConsumption: item.energyConsumption != null ? String(item.energyConsumption) : '',
+        controllerRef: item.controllerRef || '',
         responsibleEmployeeId: item.responsibleEmployeeId || '', warrantyExpiresAt: item.warrantyExpiresAt || '', notes: item.notes || '',
       });
     }
@@ -558,6 +562,13 @@ export const FacilityManagementPage: React.FC = () => {
                 {canManage && (
                   <>
                     <button onClick={() => openEdit('machines', item.id)} className="rounded border border-line px-2 py-1 text-xs text-ink-secondary hover:bg-surface-muted" title="تعديل"><Edit3 size={14} /></button>
+                    {item.status !== 'RETIRED' && (
+                      <button
+                        onClick={() => { try { service.setMachineRunState(item.id, item.status !== 'ACTIVE'); load(); } catch (e: any) { setError(e?.message || 'تعذر تغيير حالة الماكينة.'); } }}
+                        className={`rounded border px-2 py-1 text-xs ${item.status === 'ACTIVE' ? 'border-line text-ink-secondary hover:bg-surface-muted' : 'border-success text-success hover:bg-success-soft'}`}
+                        title={item.status === 'ACTIVE' ? 'إيقاف الماكينة' : 'تشغيل الماكينة'}
+                      >{item.status === 'ACTIVE' ? 'إيقاف' : 'تشغيل'}</button>
+                    )}
                     <button
                       onClick={() => { setActiveTab('maintenance'); setForm({ locationId: item.locationId, assetId: item.id, requestType: 'CORRECTIVE', title: `عطل في ${item.name}`, priority: 'NORMAL' }); setModalOpen(true); }}
                       className="rounded border border-danger-border px-2 py-1 text-xs text-danger hover:bg-danger-soft" title="إنشاء طلب صيانة / عطل"
@@ -842,7 +853,26 @@ export const FacilityManagementPage: React.FC = () => {
                   <div className="border border-line p-3"><div className="text-xs text-muted">الطاقة الإنتاجية</div><div className="font-bold text-ink">{machine.capacityNote || '—'}</div></div>
                   <div className="border border-line p-3"><div className="text-xs text-muted">الساعات المسموحة</div><div className="font-bold text-ink">{machine.allowedHours != null ? `${machine.allowedHours} ساعة/يوم` : '—'}</div></div>
                   <div className="border border-line p-3"><div className="text-xs text-muted">استهلاك الطاقة</div><div className="font-bold text-ink">{machine.energyConsumption != null ? `${machine.energyConsumption} ك.و.س` : '—'}</div></div>
+                  <div className="border border-line p-3"><div className="text-xs text-muted">حساس / وحدة تحكم</div><div className="font-bold text-ink">{machine.controllerRef || 'غير مرتبطة'}</div></div>
                   <div className="border border-line p-3"><div className="text-xs text-muted">مسؤول التشغيل</div><div className="font-bold text-ink">{machine.responsibleEmployeeName || machine.responsibleName || '—'}</div></div>
+                </div>
+
+                <div>
+                  <h3 className="mb-2 text-sm font-bold text-ink">الأداء</h3>
+                  {(() => {
+                    const done = breakdowns.filter((wo) => wo.status === 'COMPLETED');
+                    const downMin = breakdowns.reduce((sum, wo) => sum + Number(wo.resolutionTimeMinutes || 0), 0);
+                    const avgFix = done.length ? Math.round(done.reduce((sum, wo) => sum + Number(wo.resolutionTimeMinutes || 0), 0) / done.length) : 0;
+                    const cost = relatedOrders.reduce((sum, wo) => sum + Number(wo.laborCost || 0) + Number(wo.partsCost || 0) + Number(wo.serviceCost || 0), 0);
+                    return (
+                      <div className="grid gap-3 sm:grid-cols-4">
+                        <div className="border border-line p-3"><div className="text-xs text-muted">عدد الأعطال</div><div className="font-bold text-ink">{breakdowns.length}</div></div>
+                        <div className="border border-line p-3"><div className="text-xs text-muted">زمن التوقف (ساعة)</div><div className="font-bold text-ink">{(downMin / 60).toFixed(1)}</div></div>
+                        <div className="border border-line p-3"><div className="text-xs text-muted">متوسط زمن الإصلاح (دقيقة)</div><div className="font-bold text-ink">{avgFix}</div></div>
+                        <div className="border border-line p-3"><div className="text-xs text-muted">تكلفة الصيانة</div><div className="font-bold text-ink">{amountLabel(cost)}</div></div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div>

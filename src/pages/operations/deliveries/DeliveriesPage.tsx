@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
@@ -8,13 +9,13 @@ import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { STATUS_LABEL, STATUS_STYLE } from './deliveryStatus';
 import { DeliveryCreateModal } from './DeliveryCreateModal';
-import { DeliveryDetailModal } from './DeliveryDetailModal';
-import { ProductService } from '../../../services/domains/products/ProductService';
 import { useToast } from '../../../components/ui/Toast';
+import { SavedFiltersMenu } from '../../../components/ui/SavedFiltersMenu';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
 type Customer = { id: string; name: string; phone?: string | null; address?: string | null; city?: string | null };
 export const DeliveriesPage: React.FC = () => {
   const toast = useToast();
+  const navigate = useNavigate();
   const newDeliveryLabel = useBusinessTerm('actions.newDelivery');
   const service = useMemo(() => new OperationsService(), []);
   const currentUser = AuthService.getCurrentUser();
@@ -32,8 +33,6 @@ export const DeliveriesPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
-  const [detailDelivery, setDetailDelivery] = useState<Delivery | null>(null);
-  const [products, setProducts] = useState<Array<{ id: string; name: string }>>([]);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     customerId: '', address: '', city: '', driverId: '', vehicleId: '',
@@ -56,7 +55,6 @@ export const DeliveriesPage: React.FC = () => {
       setDrivers(service.getDrivers().filter((d) => d.isActive));
       setVehicles(service.getVehicles().filter((v) => v.isActive && v.status !== 'OUT_OF_SERVICE'));
       setCustomers(service.getCustomersForSelect());
-      try { setProducts(new ProductService().getAllProducts().map((p: any) => ({ id: p.id, name: p.name }))); } catch { setProducts([]); }
     } catch (e: any) { setError(e?.message || 'تعذر تحميل البيانات المرجعية.'); }
   }, [service]);
 
@@ -121,6 +119,14 @@ export const DeliveriesPage: React.FC = () => {
           <option value="ALL">كل الحالات</option>
           {Object.entries(STATUS_LABEL).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
         </select>
+        <SavedFiltersMenu
+          scope="/deliveries"
+          getFilters={() => ({ search, status: statusFilter })}
+          onApply={(f) => {
+            setSearch(f.search ?? '');
+            setStatusFilter((f.status as typeof statusFilter) ?? 'ALL');
+          }}
+        />
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
@@ -175,7 +181,7 @@ export const DeliveriesPage: React.FC = () => {
                   key: 'actions', header: '',
                   render: (d: any) => (
                     <span className="block whitespace-nowrap text-left">
-                      <button onClick={() => setDetailDelivery(d)} className="ml-1 rounded-lg border border-accent-border bg-accent-soft px-2.5 py-1 text-[10px] font-bold text-primary hover:bg-accent-soft">تعبئة/فحص</button>
+                      <button onClick={() => navigate(`/deliveries/${d.id}`)} className="ml-1 rounded-lg border border-accent-border bg-accent-soft px-2.5 py-1 text-[10px] font-bold text-primary hover:bg-accent-soft">تفاصيل</button>
                       {(d.status === 'PENDING' || d.status === 'SCHEDULED' || d.status === 'IN_TRANSIT')
                         && (d.status === 'IN_TRANSIT' ? canComplete : canStart) && (
                         <button
@@ -199,7 +205,6 @@ export const DeliveriesPage: React.FC = () => {
       </div>
 
       {modalOpen && <DeliveryCreateModal form={form} setForm={setForm} customers={customers} drivers={drivers} vehicles={vehicles} saving={saving} onClose={() => setModalOpen(false)} onSubmit={handleCreate} onPickCustomer={pickCustomer} />}
-      {detailDelivery && <DeliveryDetailModal service={service} delivery={detailDelivery} products={products} onClose={() => setDetailDelivery(null)} onChanged={load} />}
     </div>
   );
 };

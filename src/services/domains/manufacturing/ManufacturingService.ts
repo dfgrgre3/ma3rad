@@ -11,6 +11,7 @@ import type {
   CreateProductionOrderFromSalesItemDTO,
   CreateQualityCheckDTO,
   CreateWorkCenterDTO,
+  DailyProductionSnapshot,
   DowntimeRecord,
   MaintenanceRecord,
   MpsEntry,
@@ -20,6 +21,9 @@ import type {
   ProductionOrderCost,
   ProductionOrderMaterial,
   ProductionOrderOperation,
+  ProductionReceiptDetails,
+  ProductionReceiptRow,
+  ProductionOrderRelatedDocument,
   QualityCheck,
   QualityDefectCode,
   OeeWorkCenterRow,
@@ -246,9 +250,14 @@ export class ManufacturingService {
     return this.orders.consumeMaterial(materialId, quantity);
   }
 
+  /** Return issued-but-unused material from the line back to the warehouse. */
+  public returnMaterial(materialId: string, quantity: number, notes?: string): ProductionOrderMaterial {
+    return this.orders.returnMaterial(materialId, quantity, notes);
+  }
+
   /** Receive produced output; omit quantity to complete the remaining amount. */
-  public completeOrder(id: string, outputQuantity?: number): ProductionOrder {
-    return this.orders.completeOrder(id, outputQuantity);
+  public completeOrder(id: string, outputQuantity?: number, details?: ProductionReceiptDetails): ProductionOrder {
+    return this.orders.completeOrder(id, outputQuantity, details);
   }
 
   /** Quantity of an order's output currently held pending final QC. */
@@ -271,12 +280,32 @@ export class ManufacturingService {
     return this.orders.getProductionFloor();
   }
 
+  /** Daily planned-vs-actual production snapshot for the overview dashboard. */
+  public getDailyProductionSnapshot(date?: string): DailyProductionSnapshot {
+    return this.orders.getDailyProductionSnapshot(date);
+  }
+
+  /** Finished-goods receipt registry (product batches) with QC hold status. */
+  public getProductionReceipts(limit?: number): ProductionReceiptRow[] {
+    return this.orders.getProductionReceipts(limit);
+  }
+
   public getWipValuation(): { orders: WipOrder[]; totalMaterialCost: number; totalQuantity: number } {
     return this.orders.getWipValuation();
   }
 
   public cancelOrder(id: string, reason?: string): ProductionOrder {
     return this.orders.cancelOrder(id, reason);
+  }
+
+  /** Audit trail (order + child operation/material events) for the detail page. */
+  public getAuditTrail(orderId: string) {
+    return this.orders.getAuditTrail(orderId);
+  }
+
+  /** Linked business documents for the detail page's related-documents tab. */
+  public getRelatedDocuments(orderId: string): ProductionOrderRelatedDocument[] {
+    return this.orders.getRelatedDocuments(orderId);
   }
 
   // ── Sales-order linkage (make-to-order) ───────────────────────────────────
@@ -399,6 +428,14 @@ export class ManufacturingService {
     return this.mrp.createPurchaseRequestsFromMrp(input);
   }
 
+  /**
+   * Convert MRP material needs directly into DRAFT purchase orders grouped by
+   * supplier+warehouse (needs without a resolvable supplier are skipped).
+   */
+  public createPurchaseOrdersFromMrp(input?: { warehouseId?: string }) {
+    return this.mrp.createPurchaseOrdersFromMrp(input);
+  }
+
   // ── Master Production Schedule (MPS) & time-phased MRP ────────────────────
 
   /** Independent production demand entries feeding the time-phased MRP. */
@@ -509,6 +546,11 @@ export class ManufacturingService {
 
   public deactivateDefectCode(id: string): void {
     return this.quality.deactivateDefectCode(id);
+  }
+
+  /** Scrap & rework registry with costs, linked rework orders and root causes. */
+  public getScrapReworkReport() {
+    return this.quality.getScrapReworkReport();
   }
 
   // ── Maintenance ───────────────────────────────────────────────────────────

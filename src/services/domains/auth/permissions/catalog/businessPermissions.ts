@@ -39,6 +39,9 @@ export const BUSINESS_PERMISSIONS: PermissionDef[] = [
   { code: 'inventory.transfer.receive', name: 'استلام التحويل المخزني', module: 'INVENTORY' },
   { code: 'inventory.count', name: 'جرد المخزون', module: 'INVENTORY' },
   { code: 'inventory.count.approve', name: 'اعتماد جرد المخزون', module: 'INVENTORY' },
+  { code: 'inventory.issue', name: 'صرف مواد للإنتاج', module: 'INVENTORY' },
+  { code: 'inventory.issue.approve', name: 'اعتماد صرف المواد', module: 'INVENTORY' },
+  { code: 'inventory.receiving', name: 'استلام بضاعة واردة للمخزن', module: 'INVENTORY' },
   { code: 'inventory.export', name: 'تصدير بيانات المخزون', module: 'INVENTORY' },
 
   // Sales

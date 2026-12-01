@@ -2,7 +2,7 @@ import React from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
 import { LockKeyhole } from 'lucide-react';
 import type { EnterpriseContract, EnterpriseDocument } from '../../../types';
-import { CONFIDENTIALITY_LABEL, DOC_STATUS_LABEL, DOC_STATUS_STYLE } from './documentsShared';
+import { CONFIDENTIALITY_LABEL, DOC_STATUS_LABEL, DOC_STATUS_STYLE, DOCUMENT_CATEGORY_LABEL, DOCUMENT_LINK_TYPE_LABEL } from './documentsShared';
 
 export interface DocumentsTableProps {
   documents: EnterpriseDocument[];
@@ -21,7 +21,8 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({ documents, onOpe
     columns={[
       { key: 'num', header: 'الرقم', render: (document) => <span className="font-mono text-[11px]">{document.documentNumber}</span> },
       { key: 'title', header: 'العنوان', render: (document) => <span className="font-bold">{document.title}</span> },
-      { key: 'category', header: 'التصنيف', render: (document) => <span className="text-muted">{document.category}</span> },
+      { key: 'category', header: 'التصنيف', render: (document) => <span className="text-muted">{DOCUMENT_CATEGORY_LABEL[document.category] || document.category}</span> },
+      { key: 'link', header: 'مرتبط بـ', render: (document) => document.linkedId ? <span className="text-[10px] text-primary font-bold">{DOCUMENT_LINK_TYPE_LABEL[document.linkedType || ''] || document.linkedType}: {document.linkedLabel || document.linkedId}</span> : <span className="text-muted">—</span> },
       { key: 'company', header: 'الشركة', render: (document) => <span className="text-muted">{document.companyName}</span> },
       {
         key: 'conf', header: 'السرية',

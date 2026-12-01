@@ -1,3 +1,4 @@
+import { SodPanel } from '../../../components/security/SodPanel';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -22,6 +23,7 @@ export const SecurityCenterPage: React.FC = () => {
   const can = usePermission();
   const canManageSessions = can('sessions.manage');
   const canViewSecurity = can('security.view');
+  const canManageSod = can('users.permissions');
   const currentUserId = AuthService.requireAuth().id;
   const passwordPolicy = service.getPasswordPolicy();
   const toast = useToast();
@@ -173,6 +175,8 @@ export const SecurityCenterPage: React.FC = () => {
                 </div>
               ))}
             </div>
+
+            {canManageSod && <SodPanel canManage={canManageSod} />}
 
             {canViewSecurity && (
               <section className="bg-surface border border-line rounded-xl p-4 space-y-3">

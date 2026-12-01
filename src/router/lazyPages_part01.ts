@@ -11,6 +11,8 @@ export const SalesView = moduleLazy('sales', () => import('../components/sales/S
 
 export const SalesAnalyticsPage = moduleLazy('sales', () => import('../pages/sales/sales-analytics/SalesAnalyticsPage').then(m => ({ default: m.SalesAnalyticsPage })));
 
+export const AvailabilityPage = moduleLazy('sales', () => import('../pages/sales/availability/AvailabilityPage').then(m => ({ default: m.AvailabilityPage })));
+
 export const SalesHubPage = moduleLazy('sales', () => import('../pages/sales/sales-hub/SalesHubPage').then(m => ({ default: m.SalesHubPage })));
 
 export const InvoiceCyclePage = moduleLazy('sales', () => import('../pages/sales/invoice-cycle/InvoiceCyclePage').then(m => ({ default: m.InvoiceCyclePage })));
@@ -23,7 +25,13 @@ export const AfterSalesPage = moduleLazy('sales', () => import('../pages/sales/a
 
 export const QuotationsPage = moduleLazy('sales', () => import('../pages/sales/quotations/QuotationsPage').then(m => ({ default: m.QuotationsPage })));
 
+export const QuotationDetailPage = moduleLazy('sales', () => import('../pages/sales/quotations/QuotationDetailPage').then(m => ({ default: m.QuotationDetailPage })));
+
 export const OrdersPage = moduleLazy('sales', () => import('../pages/sales/orders/OrdersPage').then(m => ({ default: m.OrdersPage })));
+
+export const OrderDetailPage = moduleLazy('sales', () => import('../pages/sales/orders/OrderDetailPage').then(m => ({ default: m.OrderDetailPage })));
+
+export const InvoiceDetailPage = moduleLazy('sales', () => import('../pages/sales/invoices/InvoiceDetailPage').then(m => ({ default: m.InvoiceDetailPage })));
 
 export const ReturnsPage = moduleLazy('sales', () => import('../pages/sales/returns/ReturnsPage').then(m => ({ default: m.ReturnsPage })));
 
@@ -71,3 +79,15 @@ export const StockTransfersView = moduleLazy('inventory', () => import('../pages
 export const InventoryIntercompanyPage = moduleLazy('inventory', () => import('../pages/inventory/intercompany/IntercompanyPage').then(m => ({ default: m.IntercompanyPage })));
 
 export const InventoryCountPage = moduleLazy('inventory', () => import('../pages/inventory/inventory-count/InventoryCountPage').then(m => ({ default: m.InventoryCountPage })));
+
+export const MaterialIssuePage = moduleLazy('inventory', () => import('../pages/inventory/material-issues/MaterialIssuePage').then(m => ({ default: m.MaterialIssuePage })));
+
+export const LotsPage = moduleLazy('inventory', () => import('../pages/inventory/lots/LotsPage').then(m => ({ default: m.LotsPage })));
+
+export const PickingPage = moduleLazy('inventory', () => import('../pages/inventory/picking/PickingPage').then(m => ({ default: m.PickingPage })));
+
+export const PackagingPage = moduleLazy('inventory', () => import('../pages/inventory/packaging/PackagingPage').then(m => ({ default: m.PackagingPage })));
+
+export const InventoryDashboardPage = moduleLazy('inventory', () => import('../pages/inventory/dashboard/InventoryDashboardPage').then(m => ({ default: m.InventoryDashboardPage })));
+
+export const WarehouseReceivingPage = moduleLazy('inventory', () => import('../pages/inventory/receiving/WarehouseReceivingPage').then(m => ({ default: m.WarehouseReceivingPage })));

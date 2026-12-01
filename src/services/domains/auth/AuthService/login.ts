@@ -158,7 +158,7 @@ export class AuthServiceLogin extends AuthServiceSession {
       role: userRecord.role,
       phone: userRecord.phone,
       isActive: Boolean(userRecord.isActive),
-      mustChangePassword: isDefaultAdmin,
+      mustChangePassword: isDefaultAdmin || Boolean(userRecord.mustChangePassword),
       securityKeySetupRequired: userRecord.id === 'usr_admin' && !userRecord.securityKeyHash,
       createdAt: userRecord.createdAt,
       updatedAt: userRecord.updatedAt
@@ -220,7 +220,7 @@ export class AuthServiceLogin extends AuthServiceSession {
       role: matched.role,
       phone: matched.phone,
       isActive: Boolean(matched.isActive),
-      mustChangePassword: matched.username === 'admin' && bcrypt.compareSync('admin123', matched.passwordHash),
+      mustChangePassword: (matched.username === 'admin' && bcrypt.compareSync('admin123', matched.passwordHash)) || Boolean(matched.mustChangePassword),
       securityKeySetupRequired: matched.id === 'usr_admin' && !matched.securityKeyHash,
       createdAt: matched.createdAt,
       updatedAt: matched.updatedAt
@@ -294,7 +294,7 @@ export class AuthServiceLogin extends AuthServiceSession {
       role: matched.role,
       phone: matched.phone,
       isActive: Boolean(matched.isActive),
-      mustChangePassword: false,
+      mustChangePassword: Boolean(matched.mustChangePassword),
       securityKeySetupRequired: false,
       createdAt: matched.createdAt,
       updatedAt: matched.updatedAt,

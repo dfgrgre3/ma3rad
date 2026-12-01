@@ -586,6 +586,39 @@ export class ExecutiveCommandAggregates {
     )[0] ?? { orders: 0, cost: 0 };
     const active = ['PLANNED', 'RELEASED', 'IN_PROGRESS']
       .reduce((sum, status) => sum + Number(byStatus.get(status)?.count || 0), 0);
+
+    // Shift-level production actuals (target vs produced/good/scrap) in the period.
+    const shiftScope = this.branchAccess.sqlScope('os.branch_id', undefined, AuthService.requireAuth());
+    const shift = this.db.query<{ target: number; produced: number; good: number; scrap: number }>(
+      `SELECT COALESCE(SUM(osp.target_qty),0) AS target,
+              COALESCE(SUM(osp.produced_qty),0) AS produced,
+              COALESCE(SUM(osp.good_qty),0) AS good,
+              COALESCE(SUM(osp.scrap_qty),0) AS scrap
+       FROM operation_shift_production osp
+       JOIN operation_shifts os ON os.id = osp.operation_shift_id
+       WHERE os.business_date BETWEEN ? AND ? AND ${shiftScope.clause}`,
+      [from, to, ...shiftScope.params]
+    )[0] ?? { target: 0, produced: 0, good: 0, scrap: 0 };
+
+    const down = this.db.query<{ minutes: number }>(
+      `SELECT COALESCE(SUM(d.minutes),0) AS minutes
+       FROM manufacturing_downtime d
+       WHERE d.created_at >= ? AND d.created_at <= ? AND ${scope.clause.replace(/po\.branch_id/g, 'd.branch_id')}`,
+      [`${from}T00:00:00`, `${to}T23:59:59`, ...scope.params]
+    )[0];
+
+    const onTime = this.db.query<{ total: number; onTime: number }>(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN date(po.completed_at) <= po.due_date THEN 1 ELSE 0 END) AS onTime
+       FROM production_orders po
+       WHERE po.status = 'COMPLETED' AND po.completed_at IS NOT NULL
+         AND po.due_date IS NOT NULL AND date(po.completed_at) BETWEEN ? AND ?
+         AND ${scope.clause}`,
+      [from, to, ...scope.params]
+    )[0];
+
+    const produced = Number(shift.produced || 0);
+    const scrap = Number(shift.scrap || 0);
     return {
       activeOrders: active,
       inProgressOrders: Number(byStatus.get('IN_PROGRESS')?.count || 0),
@@ -595,6 +628,15 @@ export class ExecutiveCommandAggregates {
       wipMaterialCost: round2(Number(wip.cost || 0)),
       materialShortages: 0,
       bomStockAlerts: 0,
+      targetQty: Number(shift.target || 0),
+      producedQty: produced,
+      goodQty: Number(shift.good || 0),
+      scrapQty: scrap,
+      scrapRate: produced > 0 ? Math.round((scrap / produced) * 1000) / 10 : 0,
+      downtimeMinutes: Math.round(Number(down?.minutes || 0)),
+      onTimeRate: onTime && Number(onTime.total) > 0
+        ? Math.round((Number(onTime.onTime) / Number(onTime.total)) * 1000) / 10
+        : null,
     };
   }
 }

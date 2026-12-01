@@ -158,6 +158,13 @@ export interface ManufacturingSummary {
   wipMaterialCost: number;
   materialShortages: number;
   bomStockAlerts: number;
+  targetQty?: number;
+  producedQty?: number;
+  goodQty?: number;
+  scrapQty?: number;
+  scrapRate?: number;
+  downtimeMinutes?: number;
+  onTimeRate?: number | null;
 }
 
 export interface ExecutiveCommandOverview {

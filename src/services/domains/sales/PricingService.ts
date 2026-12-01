@@ -359,6 +359,24 @@ export class PricingService {
       }
     }
 
+    // Explicit price list assigned to the customer (customers.price_list_id) wins over the type-based list.
+    if (customerId) {
+      const assigned = this.db.query<any>(
+        `SELECT i.price_m2 / 100.0 AS price, i.price_box / 100.0 AS priceBox, pl.name AS listName
+         FROM customers c
+         JOIN price_lists pl ON pl.id = c.price_list_id
+         JOIN price_list_items i ON i.price_list_id = pl.id
+         WHERE c.id = ? AND i.product_id = ? AND pl.is_active = 1
+           AND (pl.valid_from IS NULL OR pl.valid_from <= ?) AND (pl.valid_to IS NULL OR pl.valid_to >= ?)
+           AND i.min_quantity_m2 <= ?
+         ORDER BY i.min_quantity_m2 DESC, i.price_m2 ASC LIMIT 1`,
+        [customerId, productId, today, today, quantityM2]
+      )[0];
+      if (assigned && Number(assigned.price) > 0) {
+        return { priceM2: Number(assigned.price), priceBox: Number(assigned.priceBox) || undefined, source: 'PRICE_LIST', listName: assigned.listName, originalPrice: basePrice };
+      }
+    }
+
     const customerType = customerId
       ? this.db.query<any>(`SELECT customer_type AS type FROM customers WHERE id = ?`, [customerId])[0]?.type
       : null;

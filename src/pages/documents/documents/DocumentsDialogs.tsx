@@ -11,12 +11,15 @@ import {
   CONFIDENTIALITY_LABEL,
   DOC_STATUS_LABEL,
   DOC_STATUS_STYLE,
+  DOCUMENT_CATEGORIES,
+  DOCUMENT_LINK_TYPE_LABEL,
   Modal,
   PARTY_LABEL,
   inputCls,
   labelCls,
 } from './documentsShared';
 import type { ContractDraft, DocumentDraft, VersionDraft } from './documentsShared';
+import type { DocumentLinkOption, DocumentLinkType } from '../../../types';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
 
 interface DocumentEvent {
@@ -47,6 +50,13 @@ interface DocumentsDialogsProps {
   setVersionDraft: React.Dispatch<React.SetStateAction<VersionDraft>>;
   attachFile: () => void;
   submitVersion: (e: React.FormEvent) => void;
+  linkType: DocumentLinkType | '';
+  setLinkType: (value: DocumentLinkType | '') => void;
+  linkId: string;
+  setLinkId: (value: string) => void;
+  linkOptions: DocumentLinkOption[];
+  onLinkDocument: () => void;
+  onUnlinkDocument: () => void;
   contractOpen: boolean;
   setContractOpen: (open: boolean) => void;
   contractDraft: ContractDraft;
@@ -74,6 +84,13 @@ export const DocumentsDialogs: React.FC<DocumentsDialogsProps> = ({
   setVersionDraft,
   attachFile,
   submitVersion,
+  linkType,
+  setLinkType,
+  linkId,
+  setLinkId,
+  linkOptions,
+  onLinkDocument,
+  onUnlinkDocument,
   contractOpen,
   setContractOpen,
   contractDraft,
@@ -97,7 +114,12 @@ export const DocumentsDialogs: React.FC<DocumentsDialogsProps> = ({
       </div>
       <div><label className={labelCls}>عنوان المستند *</label><input required value={docDraft.title} onChange={(e) => setDocDraft({ ...docDraft, title: e.target.value })} className={inputCls} /></div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div><label className={labelCls}>التصنيف</label><input value={docDraft.category} onChange={(e) => setDocDraft({ ...docDraft, category: e.target.value })} className={inputCls} placeholder="GENERAL" /></div>
+        <div>
+          <label className={labelCls}>التصنيف</label>
+          <select value={docDraft.category} onChange={(e) => setDocDraft({ ...docDraft, category: e.target.value })} className={inputCls}>
+            {DOCUMENT_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </select>
+        </div>
         <div>
           <label className={labelCls}>درجة السرية</label>
           <select value={docDraft.confidentiality} onChange={(e) => setDocDraft({ ...docDraft, confidentiality: e.target.value as DocumentConfidentiality })} className={inputCls}>
@@ -126,6 +148,44 @@ export const DocumentsDialogs: React.FC<DocumentsDialogsProps> = ({
         {selected.expiresAt && <span className="px-2 py-0.5 rounded-full border border-warning-border text-warning">ينتهي {selected.expiresAt}</span>}
       </div>
       {selected.description && <p className="text-ink-secondary leading-relaxed">{selected.description}</p>}
+
+      {/* ربط المستند بسجل أعمال */}
+      <div className="rounded-xl border border-line p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="font-black">الربط بسجل</h4>
+          {selected.linkedId && can('documents.update') && (
+            <button onClick={onUnlinkDocument} className="text-[10px] font-bold text-danger hover:underline">إلغاء الربط</button>
+          )}
+        </div>
+        {selected.linkedId ? (
+          <div className="flex items-center gap-2">
+            <span className="px-2 py-0.5 rounded-full border border-primary/30 bg-accent-soft text-primary font-bold">
+              {DOCUMENT_LINK_TYPE_LABEL[selected.linkedType || ''] || selected.linkedType} — {selected.linkedLabel || selected.linkedId}
+            </span>
+          </div>
+        ) : can('documents.update') ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={linkType} onChange={(e) => setLinkType(e.target.value as DocumentLinkType | '')} className={`${inputCls} sm:w-44`}>
+              <option value="">نوع السجل…</option>
+              {Object.entries(DOCUMENT_LINK_TYPE_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <select value={linkId} onChange={(e) => setLinkId(e.target.value)} className={`${inputCls} flex-1 min-w-40`} disabled={!linkType}>
+              <option value="">{linkType ? 'اختر السجل…' : 'اختر النوع أولاً'}</option>
+              {linkOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
+            <button
+              onClick={onLinkDocument}
+              disabled={!linkType || !linkId}
+              className="px-3 py-1.5 rounded-lg bg-primary text-white font-bold text-[10px] disabled:opacity-50"
+            >
+              ربط
+            </button>
+          </div>
+        ) : (
+          <p className="text-muted">غير مرتبط بسجل.</p>
+        )}
+      </div>
+
       <div className="flex flex-wrap gap-2">
         {selected.status === 'DRAFT' && can('documents.update') && (
           <button onClick={() => onChangeStatus(selected, 'ACTIVE')} className="px-3 py-1.5 rounded-xl bg-success text-white font-bold flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> تفعيل المستند</button>

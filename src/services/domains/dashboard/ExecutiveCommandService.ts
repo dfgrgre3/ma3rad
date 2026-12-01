@@ -239,6 +239,13 @@ export class ExecutiveCommandService {
         wipMaterialCost: wip.totalMaterialCost,
         materialShortages: shortages.length,
         bomStockAlerts: bomAlerts.length,
+        targetQty: summary.targetQty,
+        producedQty: summary.producedQty,
+        goodQty: summary.goodQty,
+        scrapQty: summary.scrapQty,
+        scrapRate: summary.scrapRate,
+        downtimeMinutes: summary.downtimeMinutes,
+        onTimeRate: summary.onTimeRate,
       };
     } catch {
       return null;

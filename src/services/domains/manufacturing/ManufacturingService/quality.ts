@@ -11,6 +11,8 @@ import type {
   QualityCheck,
   QualityDefectCode,
   QualityCheckDefectInput,
+  ScrapReworkEntry,
+  ScrapReworkReport,
   UpdateQualityCheckDTO,
 } from './types';
 
@@ -46,6 +48,16 @@ export class QualityModule {
     const id = `mqc_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
     const notes = input.notes === undefined ? null : (input.notes?.trim() || null);
+    // Optional routing link: the operation must belong to this production order.
+    let operationId: string | null = null;
+    if (input.operationId) {
+      const op = this.ctx.db.query<{ id: string }>(
+        `SELECT id FROM production_order_operations WHERE id = ? AND order_id = ?`,
+        [input.operationId, input.productionOrderId]
+      )[0];
+      if (!op) throw new Error('العملية المحددة لا تتبع أمر الإنتاج.');
+      operationId = op.id;
+    }
     const optionalQty = (value: number | undefined) => {
       if (value === undefined || value === null) return null;
       const v = Number(value);
@@ -56,11 +68,11 @@ export class QualityModule {
       db.run(
         `INSERT INTO manufacturing_quality_checks
           (id, production_order_id, inspection_type, result, quantity_inspected, quantity_accepted, quantity_rejected,
-           sample_size, accept_number, reject_number, notes, inspector_id, branch_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           sample_size, accept_number, reject_number, notes, inspector_id, branch_id, operation_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, input.productionOrderId, inspectionType, result, inspected, accepted, rejected,
           optionalQty(input.sampleSize), optionalQty(input.acceptNumber), optionalQty(input.rejectNumber),
-          notes, actor.id, order.branchId, now, now]
+          notes, actor.id, order.branchId, operationId, now, now]
       );
       this.insertCheckDefects(db, id, input.defects);
     });
@@ -195,7 +207,9 @@ export class QualityModule {
     conditions.push(scope.clause);
     params.push(...scope.params);
     const rows = this.ctx.db.query<any>(
-      `SELECT q.* FROM manufacturing_quality_checks q
+      `SELECT q.*, op.operation_name AS operationName
+       FROM manufacturing_quality_checks q
+       LEFT JOIN production_order_operations op ON op.id = q.operation_id
        ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
        ORDER BY q.created_at DESC`,
       params
@@ -292,6 +306,8 @@ export class QualityModule {
       disposition: row.disposition || 'NONE',
       dispositionQty: Number(row.dispositionQty || 0),
       dispositionAt: row.dispositionAt ?? null,
+      operationId: row.operationId ?? row.operation_id ?? null,
+      operationName: row.operationName ?? null,
       notes: row.notes ?? null,
       inspectorId: row.inspectorId ?? null,
       branchId: row.branchId ?? null,
@@ -528,5 +544,160 @@ export class QualityModule {
       if (linked?.salesOrderId) this.orders.syncSalesOrderStatus(linked.salesOrderId);
     }
     return updated;
+  }
+
+  /**
+   * Scrap & rework registry: every quality check that recorded rejected
+   * quantity or received a disposition, enriched with the posted ledger
+   * value (scrap loss / WIP return), linked rework orders, defect reasons
+   * and a root-cause aggregation. Read-only.
+   */
+  public getScrapReworkReport(): ScrapReworkReport {
+    const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.quality.view', 'manufacturing.orders.view']);
+    const scope = this.ctx.branchAccess.sqlScope('q.branch_id', 'po.branch_id', actor);
+    const rows = this.ctx.db.query<any>(
+      `SELECT q.id AS checkId, q.production_order_id AS productionOrderId,
+              q.inspection_type AS inspectionType, q.result,
+              q.quantity_inspected AS quantityInspected, q.quantity_accepted AS quantityAccepted,
+              q.quantity_rejected AS quantityRejected,
+              q.disposition, q.disposition_qty AS dispositionQty, q.disposition_at AS dispositionAt,
+              q.notes, q.created_at AS createdAt,
+              po.order_number AS orderNumber, po.status AS orderStatus,
+              po.product_id AS productId, p.name AS productName,
+              COALESCE(q.branch_id, po.branch_id) AS branchId, br.name AS branchName
+       FROM manufacturing_quality_checks q
+       JOIN production_orders po ON po.id = q.production_order_id
+       JOIN products p ON p.id = po.product_id
+       LEFT JOIN branches br ON br.id = COALESCE(q.branch_id, po.branch_id)
+       WHERE ${scope.clause}
+         AND (q.disposition != 'NONE' OR COALESCE(q.quantity_rejected, 0) > 0)
+       ORDER BY COALESCE(q.disposition_at, q.created_at) DESC`,
+      scope.params
+    );
+    if (rows.length === 0) {
+      return { entries: [], pending: [], causeAnalysis: [], totals: { scrapQty: 0, scrapCost: 0, reworkQty: 0, reworkValue: 0, returnQty: 0, pendingQty: 0, pendingChecks: 0 } };
+    }
+    const checkIds = rows.map((row) => row.checkId);
+    const placeholders = checkIds.map(() => '?').join(',');
+
+    const defects = this.loadCheckDefects(checkIds);
+
+    // Posted values: QUALITY_SCRAP debits 5201 (loss) per check id;
+    // QUALITY_REWORK debits 1205 (WIP) per `${checkId}:REWORK`.
+    const scrapCost = new Map<string, number>();
+    const reworkValue = new Map<string, number>();
+    for (const row of this.ctx.db.query<{ refType: string; refId: string; amount: number }>(
+      `SELECT je.reference_type AS refType, je.reference_id AS refId,
+              SUM(jel.debit) / 100.0 AS amount
+       FROM journal_entries je
+       JOIN journal_entry_lines jel ON jel.entry_id = je.id
+       WHERE je.is_posted = 1 AND je.reference_type IN ('QUALITY_SCRAP', 'QUALITY_REWORK')
+       GROUP BY je.reference_type, je.reference_id`
+    )) {
+      const amount = Number(row.amount) || 0;
+      if (row.refType === 'QUALITY_SCRAP') {
+        if (checkIds.includes(row.refId)) scrapCost.set(row.refId, (scrapCost.get(row.refId) || 0) + amount);
+      } else {
+        const checkId = String(row.refId).replace(/:REWORK$/, '');
+        if (checkIds.includes(checkId)) reworkValue.set(checkId, (reworkValue.get(checkId) || 0) + amount);
+      }
+    }
+
+    const reworkOrders = new Map<string, { id: string; orderNumber: string; status: string }>();
+    for (const row of this.ctx.db.query<any>(
+      `SELECT id, order_number AS orderNumber, status, source_quality_check_id AS checkId
+       FROM production_orders WHERE source_quality_check_id IN (${placeholders})`,
+      checkIds
+    )) {
+      reworkOrders.set(row.checkId, { id: row.id, orderNumber: row.orderNumber, status: row.status });
+    }
+
+    const entries: ScrapReworkEntry[] = rows.map((row) => {
+      const rejected = Number(row.quantityRejected) || 0;
+      const dispositionQty = Number(row.dispositionQty) || 0;
+      const rework = reworkOrders.get(row.checkId) || null;
+      return {
+        checkId: row.checkId,
+        productionOrderId: row.productionOrderId,
+        orderNumber: row.orderNumber,
+        orderStatus: row.orderStatus,
+        productId: row.productId,
+        productName: row.productName,
+        branchId: row.branchId ?? null,
+        branchName: row.branchName ?? null,
+        inspectionType: row.inspectionType,
+        result: row.result,
+        quantityInspected: Number(row.quantityInspected) || 0,
+        quantityAccepted: Number(row.quantityAccepted) || 0,
+        quantityRejected: rejected,
+        pendingQty: Math.max(0, Math.round((rejected - dispositionQty) * 1e6) / 1e6),
+        disposition: row.disposition || 'NONE',
+        dispositionQty,
+        dispositionAt: row.dispositionAt ?? null,
+        notes: row.notes ?? null,
+        defects: defects.get(row.checkId) || [],
+        scrapCost: scrapCost.get(row.checkId) || 0,
+        reworkValue: reworkValue.get(row.checkId) || 0,
+        reworkOrderId: rework?.id || null,
+        reworkOrderNumber: rework?.orderNumber || null,
+        reworkOrderStatus: (rework?.status as ScrapReworkEntry['reworkOrderStatus']) || null,
+        createdAt: row.createdAt,
+      };
+    });
+
+    const pending = entries.filter((entry) => entry.pendingQty > 0 && entry.disposition !== 'SCRAP' && entry.disposition !== 'REWORK' && entry.disposition !== 'RETURN');
+
+    // Root-cause analysis: defect quantities on scrapped/reworked checks.
+    const causeRows = this.ctx.db.query<any>(
+      `SELECT d.defect_code_id AS defectCodeId, dc.code AS defectCode, dc.name AS defectName,
+              SUM(CASE WHEN q.disposition = 'SCRAP' THEN d.quantity ELSE 0 END) AS scrapQty,
+              SUM(CASE WHEN q.disposition = 'REWORK' THEN d.quantity ELSE 0 END) AS reworkQty,
+              SUM(d.quantity) AS totalQty,
+              COUNT(DISTINCT CASE WHEN q.disposition IN ('SCRAP','REWORK') THEN d.quality_check_id END) AS checksCount
+       FROM manufacturing_quality_check_defects d
+       JOIN manufacturing_quality_checks q ON q.id = d.quality_check_id
+       JOIN production_orders po ON po.id = q.production_order_id
+       JOIN manufacturing_defect_codes dc ON dc.id = d.defect_code_id
+       WHERE ${scope.clause} AND q.disposition IN ('SCRAP', 'REWORK')
+       GROUP BY d.defect_code_id
+       ORDER BY totalQty DESC`,
+      scope.params
+    );
+
+    const round2 = (value: number) => Math.round(value * 100) / 100;
+    const totals = entries.reduce((acc, entry) => {
+      if (entry.disposition === 'SCRAP') {
+        acc.scrapQty += entry.dispositionQty;
+        acc.scrapCost += entry.scrapCost;
+      } else if (entry.disposition === 'REWORK') {
+        acc.reworkQty += entry.dispositionQty;
+        acc.reworkValue += entry.reworkValue;
+      } else if (entry.disposition === 'RETURN') {
+        acc.returnQty += entry.dispositionQty;
+      }
+      return acc;
+    }, { scrapQty: 0, scrapCost: 0, reworkQty: 0, reworkValue: 0, returnQty: 0, pendingQty: 0, pendingChecks: 0 });
+    totals.scrapQty = round2(totals.scrapQty);
+    totals.scrapCost = round2(totals.scrapCost);
+    totals.reworkQty = round2(totals.reworkQty);
+    totals.reworkValue = round2(totals.reworkValue);
+    totals.returnQty = round2(totals.returnQty);
+    totals.pendingQty = round2(pending.reduce((sum, entry) => sum + entry.pendingQty, 0));
+    totals.pendingChecks = pending.length;
+
+    return {
+      entries,
+      pending,
+      causeAnalysis: causeRows.map((row) => ({
+        defectCodeId: row.defectCodeId,
+        defectCode: row.defectCode,
+        defectName: row.defectName,
+        scrapQty: Number(row.scrapQty) || 0,
+        reworkQty: Number(row.reworkQty) || 0,
+        totalQty: Number(row.totalQty) || 0,
+        checksCount: Number(row.checksCount) || 0,
+      })),
+      totals,
+    };
   }
 }

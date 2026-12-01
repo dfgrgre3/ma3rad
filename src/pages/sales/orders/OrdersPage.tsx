@@ -1,5 +1,8 @@
+import { RecordVersion } from '../../../services/shared/optimisticLock';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { PricingService } from '../../../services/domains/sales/PricingService';
 import { OrderService, Order, OrderStatus, OrderStats, OrderStatusEntry } from '../../../services/domains/sales/OrderService';
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
@@ -29,6 +32,7 @@ import { TimelineModal } from './TimelineModal';
 import { ConvertInvoiceModal } from './ConvertInvoiceModal';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
+import { SavedFiltersMenu } from '../../../components/ui/SavedFiltersMenu';
 
 import { useToast } from '../../../components/ui/Toast';
 export const OrdersPage: React.FC = () => {
@@ -72,6 +76,8 @@ export const OrdersPage: React.FC = () => {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  /** ETag of the order when the form was opened (BR-027). */
+  const [editingVersion, setEditingVersion] = useState<number | undefined>(undefined);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [saving, setSaving] = useState(false);
   const [operationalFields, setOperationalFields] = useState<OperationalFieldDefinition[]>([]);
@@ -112,6 +118,22 @@ export const OrdersPage: React.FC = () => {
   }, [service, operationalFieldService, search, statusFilter, dateFrom, dateTo, fieldFilters]);
 
   useEffect(() => { load(); }, [load]);
+  // Deep link from the customer page: /orders?customerId=... opens a prefilled new order.
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const presetCustomerId = searchParams.get('customerId');
+  useEffect(() => {
+    if (!presetCustomerId) return;
+    try {
+      const whs = loadReferences();
+      setEditingId(null);
+      setForm({ ...emptyForm(), customerId: presetCustomerId, warehouseId: whs.find((w) => w.isDefault)?.id || whs[0]?.id || '' });
+      setOperationalFieldValues({});
+      setFormOpen(true);
+    } catch (e: any) { toast.error(e?.message || 'تعذر تحميل بيانات الطلب.'); }
+    setSearchParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetCustomerId]);
   useEffect(() => { setPage(1); }, [search, statusFilter, dateFrom, dateTo]);
   useEffect(() => {
     const branchId = warehouses.find((w) => w.id === form.warehouseId)?.branchId;
@@ -145,6 +167,7 @@ export const OrdersPage: React.FC = () => {
       loadReferences();
       const full = service.getOrder(order.id) || order;
       setEditingId(order.id);
+      setEditingVersion(RecordVersion.get('orders', order.id));
       setForm({
         customerId: full.customerId,
         warehouseId: full.warehouseId,
@@ -170,12 +193,21 @@ export const OrdersPage: React.FC = () => {
   const setLine = (idx: number, patch: Partial<Line>) =>
     setForm((prev) => ({ ...prev, lines: prev.lines.map((l, i) => (i === idx ? { ...l, ...patch } : l)) }));
 
+  /** Price from the customer's assigned price list / overrides, falling back to the product base price. */
+  const resolveCustomerPrice = (productId: string, fallback: number) => {
+    if (!form.customerId) return fallback;
+    try {
+      const eff = new PricingService().getEffectivePrice(productId, form.customerId, 0).priceM2;
+      return eff > 0 ? eff : fallback;
+    } catch { return fallback; }
+  };
+
   const pickProduct = (idx: number, productId: string) => {
     const p = products.find((x) => x.id === productId);
     setLine(idx, {
       productId,
       uom: p ? (p.baseUnit || 'M2') : '',
-      unitPrice: p ? p.sellingPriceM2 : 0,
+      unitPrice: p ? resolveCustomerPrice(p.id, p.sellingPriceM2 || 0) : 0,
     });
   };
 
@@ -245,7 +277,7 @@ export const OrdersPage: React.FC = () => {
         })),
       };
       if (editingId) {
-        service.updateOrder(editingId, payload);
+        service.updateOrder(editingId, { ...payload, expectedVersion: editingVersion });
         operationalFieldService.setRecordValues('orders', editingId, operationalFieldValues, 'update');
       } else {
         const created = service.createOrder(payload);
@@ -363,7 +395,9 @@ export const OrdersPage: React.FC = () => {
     }
   };
 
-  const openDetail = (order: Order) => setDetail(service.getOrder(order.id));
+  // Document detail spec: large transactions open a dedicated detail page,
+  // not a modal. The OrderDetailModal remains for any legacy caller.
+  const openDetail = (order: Order) => navigate(`/orders/${order.id}`);
 
   const openDeliveryDateEdit = (order: Order) => {
     const full = service.getOrder(order.id) || order;
@@ -500,6 +534,18 @@ export const OrdersPage: React.FC = () => {
           onRefresh={load}
         />
         <OperationalFieldsFilter fields={operationalFields} values={fieldFilters} onChange={setFieldFilters} />
+        <div className="flex justify-end">
+          <SavedFiltersMenu
+            scope="/orders"
+            getFilters={() => ({ search, status: statusFilter, dateFrom, dateTo })}
+            onApply={(f) => {
+              setSearch(f.search ?? '');
+              setStatusFilter((f.status as typeof statusFilter) ?? 'ALL');
+              setDateFrom(f.dateFrom ?? '');
+              setDateTo(f.dateTo ?? '');
+            }}
+          />
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">

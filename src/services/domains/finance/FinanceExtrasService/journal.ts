@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { localDateString } from '../../../../utils/shared/date';
 import { postLedgerEntry, reverseLedgerEntry } from '../../../../database/repositories/ledger';
 import { ExtrasAccountsBase } from './accounts';
+import { PermissionService } from '../../auth/PermissionService';
 import { round2, validDate } from './types';
 import type {
   AccountType,
@@ -167,7 +168,8 @@ export abstract class ExtrasJournalBase extends ExtrasAccountsBase {
 
   /** Posted entries are immutable: corrections must be made through a reversal. */
   deleteJournalEntry(id: string): void {
-    this.requireManage();
+    const actor = this.requireManage();
+    PermissionService.require(actor, 'finance.journal.delete_draft');
     const entry = this.getScopedJournalEntry(id);
     if (entry.isPosted) throw new Error('لا يمكن حذف قيد مرحّل؛ أنشئ قيدًا عكسيًا لتصحيحه.');
     const lines = this.getJournalLines(id);
@@ -183,6 +185,7 @@ export abstract class ExtrasJournalBase extends ExtrasAccountsBase {
   /** Create an auditable reversal for a manually-created posted journal entry. */
   reverseJournalEntry(id: string, options: { date?: string; reason?: string } = {}): string {
     const actor = this.requireManage();
+    PermissionService.require(actor, 'finance.journal.reverse');
     const entry = this.getScopedJournalEntry(id);
     if (!entry.isPosted) throw new Error('لا يمكن عكس قيد غير مرحّل؛ احذفه مباشرة.');
     const sourceType = entry.referenceType || 'MANUAL_JOURNAL';

@@ -11,11 +11,19 @@ export const PurchasesView = moduleLazy('purchasing', () => import('../component
 
 export const PurchaseRequestsPage = moduleLazy('purchasing', () => import('../pages/purchasing/purchase-requests/PurchaseRequestsPage').then(m => ({ default: m.PurchaseRequestsPage })));
 
+export const PurchaseRequestDetailPage = moduleLazy('purchasing', () => import('../pages/purchasing/purchase-requests/PurchaseRequestDetailPage').then(m => ({ default: m.PurchaseRequestDetailPage })));
+
 export const SupplierQuotationsPage = moduleLazy('purchasing', () => import('../pages/purchasing/supplier-quotations/SupplierQuotationsPage').then(m => ({ default: m.SupplierQuotationsPage })));
 
 export const PurchaseOrdersPage = moduleLazy('purchasing', () => import('../pages/purchasing/purchase-orders/PurchaseOrdersPage').then(m => ({ default: m.PurchaseOrdersPage })));
 
+export const PurchaseOrderDetailPage = moduleLazy('purchasing', () => import('../pages/purchasing/purchase-orders/PurchaseOrderDetailPage').then(m => ({ default: m.PurchaseOrderDetailPage })));
+
 export const GoodsReceiptsPage = moduleLazy('purchasing', () => import('../pages/purchasing/goods-receipts/GoodsReceiptsPage').then(m => ({ default: m.GoodsReceiptsPage })));
+
+export const GoodsReceiptDetailPage = moduleLazy('purchasing', () => import('../pages/purchasing/goods-receipts/GoodsReceiptDetailPage').then(m => ({ default: m.GoodsReceiptDetailPage })));
+
+export const PurchaseInvoiceDetailPage = moduleLazy('purchasing', () => import('../pages/purchasing/purchase-invoices/PurchaseInvoiceDetailPage').then(m => ({ default: m.PurchaseInvoiceDetailPage })));
 
 export const IncomingProductsPage = moduleLazy('purchasing', () => import('../pages/purchasing/incoming-products/IncomingProductsPage').then(m => ({ default: m.IncomingProductsPage })));
 
@@ -62,6 +70,12 @@ export const EPaymentSettlementPage = moduleLazy('finance', () => import('../pag
 
 export const FixedAssetsPage = moduleLazy('finance', () => import('../pages/finance/fixed-assets/FixedAssetsPage').then(m => ({ default: m.FixedAssetsPage })));
 
+export const PayablesPage = moduleLazy('finance', () => import('../pages/finance/payables/PayablesPage').then(m => ({ default: m.PayablesPage })));
+
+export const TreasuryPage = moduleLazy('finance', () => import('../pages/finance/treasury/TreasuryPage').then(m => ({ default: m.TreasuryPage })));
+
+export const ProductCostingPage = moduleLazy('finance', () => import('../pages/finance/product-costing/ProductCostingPage').then(m => ({ default: m.ProductCostingPage })));
+
 // Projects & Reports
 export const ProjectsPage = moduleLazy('projects', () => import('../pages/projects/projects/ProjectsPage').then(m => ({ default: m.ProjectsPage })));
 
@@ -71,6 +85,8 @@ export const ProjectDetailPage = moduleLazy('projects', () => import('../pages/p
 export const ReportsView = moduleLazy('reports', () => import('../components/reports/ReportsView').then(m => ({ default: m.ReportsView })));
 
 export const ReportsHubPage = moduleLazy('reports', () => import('../pages/reports/reports-hub/ReportsHubPage').then(m => ({ default: m.ReportsHubPage })));
+
+export const ReportDesignerPage = moduleLazy('reports', () => import('../pages/reports/designer/ReportDesignerPage').then(m => ({ default: m.ReportDesignerPage })));
 
 export const TaxReportPage = moduleLazy('reports', () => import('../pages/reports/tax-report/TaxReportPage').then(m => ({ default: m.TaxReportPage })));
 

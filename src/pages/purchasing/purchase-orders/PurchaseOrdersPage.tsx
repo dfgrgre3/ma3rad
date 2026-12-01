@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ClipboardCheck, Plus, Search, X, Loader2, Trash2, Eye, RefreshCw, Truck, Send, Ban, CheckCircle2 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useActivityPageCopy, useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
@@ -12,11 +13,9 @@ import type { Product, Supplier } from '../../../types';
 import { DataTable } from '../../../components/ui/DataTable';
 import { useToast } from '../../../components/ui/Toast';
 import { usePageAccess } from '../../../hooks/domains/licensing/usePageAccess';
-import { formatProductQuantity, getProductUnitLabel } from '../../../utils/products/productUnits';
+import { getProductUnitLabel } from '../../../utils/products/productUnits';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 import { OperationalFieldsForm } from '../../../components/products/OperationalFieldsForm';
-import { OperationalFieldsSummary } from '../../../components/products/OperationalFieldsSummary';
-import { OperationalFieldsRecordEditor } from '../../../components/products/OperationalFieldsRecordEditor';
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
 import { ProductPicker } from '../../../components/products/ProductPicker';
 
@@ -34,6 +33,7 @@ const STATUS: Record<PurchaseOrderStatus, { label: string; color: string }> = {
 type Line = { productId: string; quantityM2: number; unitCost: number; boxesCount: number };
 
 export const PurchaseOrdersPage: React.FC = () => {
+  const navigate = useNavigate();
   const pageCopy = useActivityPageCopy('purchaseOrders');
   const newPurchaseOrderLabel = useBusinessTerm('actions.newPurchaseOrder');
   const service = useMemo(() => new PurchaseOrderService(), []);
@@ -53,9 +53,6 @@ export const PurchaseOrdersPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | PurchaseOrderStatus>('ALL');
   const [loading, setLoading] = useState(true);
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [details, setDetails] = useState<any>(null);
-
   const [modalOpen, setModalOpen] = useState(false);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [warehouses, setWarehouses] = useState<Array<{ id: string; name: string }>>([]);
@@ -68,7 +65,6 @@ export const PurchaseOrdersPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [fields, setFields] = useState<OperationalFieldDefinition[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
-  const [valuesByOrder, setValuesByOrder] = useState<Record<string, Record<string, string>>>({});
   const [fieldFilters, setFieldFilters] = useState<OperationalFieldFilters>({});
 
   const load = useCallback(() => {
@@ -78,21 +74,19 @@ export const PurchaseOrdersPage: React.FC = () => {
         const currentRows = await service.getAllOrdersAsync(search, statusFilter);
         setFields(fieldService.getDefinitions('purchase_orders'));
         const fieldValues = fieldService.getRecordValuesForRecords('purchase_orders', currentRows.map((row) => row.id));
-        setValuesByOrder(fieldValues);
         setRows(currentRows.filter((row) => matchesOperationalFieldFilters(row.id, fieldValues, fieldFilters)));
       }
       catch (e: any) { toast.error(e?.message || 'تعذر تحميل أوامر الشراء.'); }
       finally { setLoading(false); }
     })();
-  }, [service, fieldService, search, statusFilter, setLoading, setFields, setValuesByOrder, setRows, fieldFilters, toast]);
+  }, [service, fieldService, search, statusFilter, setLoading, setFields, setRows, fieldFilters, toast]);
 
   useEffect(() => { load();   }, [statusFilter, fieldFilters, load]);
 
+  // Document detail spec: orders open a dedicated detail page, not inline expansion.
   const openDetails = (row: PurchaseOrderRow) => {
     if (!canViewItems) { toast.warning('عرض بنود أمر الشراء معطل من إعدادات المنصة.'); return; }
-    if (expanded === row.id) { setExpanded(null); setDetails(null); return; }
-    service.getOrderByIdAsync(row.id).then((det) => { setDetails(det); setExpanded(row.id); })
-      .catch((e: any) => toast.error(e?.message));
+    navigate(`/purchases/orders/${row.id}`);
   };
 
   const openModal = () => {
@@ -229,34 +223,6 @@ export const PurchaseOrdersPage: React.FC = () => {
                           ]}
                           emptyTitle="لا توجد أوامر شراء"
                         />
-                        {expanded && details && (() => {
-                          const row = rows.find((r) => r.id === expanded);
-                          if (!row) return null;
-                          return (
-                            <div className="mt-2 rounded-xl border border-line bg-surface-muted/80 px-4 py-3">
-                              <DataTable
-                                ariaLabel="بنود أمر الشراء"
-                                rows={details.items}
-                                rowKey={(item: any) => item.id}
-                                dense
-                                columns={[
-                                  { key: 'product', header: 'الصنف', render: (item: any) => <span className="font-semibold">{item.productName}</span> },
-                                  { key: 'qty', header: 'الكمية بوحدة الصنف', render: (item: any) => <span className="font-mono">{formatProductQuantity(item.quantityM2, item)}</span> },
-                                  { key: 'boxes', header: 'الكراتين', render: (item: any) => <span className="font-mono">{item.productType === 'GENERAL' ? '—' : item.boxesCount}</span> },
-                                  { key: 'received', header: 'المستلم', render: (item: any) => <span className="font-mono">{formatProductQuantity(item.receivedM2, item)}</span> },
-                                  { key: 'cost', header: 'تكلفة الوحدة', render: (item: any) => <span className="font-mono">{fmt(item.unitCost)}</span> },
-                                  { key: 'total', header: 'الإجمالي', render: (item: any) => <span className="font-mono font-bold">{fmt(item.totalCost)}</span> },
-                                ]}
-                              />
-                              {details.notes && <div className="mt-2 text-[11px] text-muted">ملاحظات: {details.notes}</div>}
-                              <OperationalFieldsSummary fields={fields} values={valuesByOrder[row.id] || {}} />
-                              <OperationalFieldsRecordEditor recordLabel={row.orderNumber} fields={fields} initialValues={valuesByOrder[row.id] || {}} canEdit={canUpdate} onSave={(next) => {
-                                fieldService.setRecordValues('purchase_orders', row.id, next, 'update');
-                                setValuesByOrder((previous) => ({ ...previous, [row.id]: next }));
-                              }} />
-                            </div>
-                          );
-                        })()}
                       </>
 
           </div>

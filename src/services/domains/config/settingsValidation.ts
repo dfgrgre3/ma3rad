@@ -59,6 +59,19 @@ function validateStringSetting(key: string, value: string): string {
     case 'currency':
       if (!value) throw new Error('العملة ورمزها مطلوبان.');
       break;
+    case 'language':
+      if (!['ar', 'en'].includes(value)) throw new Error('لغة الواجهة غير صالحة.');
+      break;
+    case 'dateFormat':
+      if (!['ISO', 'DMY', 'MDY'].includes(value)) throw new Error('تنسيق التاريخ غير صالح.');
+      break;
+    case 'timezone':
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: value });
+      } catch {
+        throw new Error('المنطقة الزمنية غير صالحة.');
+      }
+      break;
   }
 
   return value;

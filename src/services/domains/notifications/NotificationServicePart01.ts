@@ -29,7 +29,8 @@ protected db = DatabaseManager.getInstance();
   }
 
 public getNotifications(userId?: string, unreadOnly = false): Notification[] {
-    let sql = 'SELECT * FROM notifications WHERE 1=1';
+    let sql = `SELECT * FROM notifications WHERE 1=1
+      AND (snoozed_until IS NULL OR snoozed_until <= datetime('now'))`;
     const params: any[] = [];
 
     if (userId) {
@@ -50,7 +51,9 @@ public getNotifications(userId?: string, unreadOnly = false): Notification[] {
   }
 
 public getUnreadCount(userId?: string): number {
-    let sql = 'SELECT type, COUNT(*) as cnt FROM notifications WHERE is_read = 0';
+    let sql = `SELECT type, COUNT(*) as cnt FROM notifications
+      WHERE is_read = 0
+        AND (snoozed_until IS NULL OR snoozed_until <= datetime('now'))`;
     const params: any[] = [];
 
     if (userId) {
@@ -103,6 +106,36 @@ public createNotification(
       referenceType: referenceType || null,
       referenceId: referenceId || null,
     });
+  }
+
+public snoozeNotification(id: string, hours = 24): void {
+    this.db.run(
+      `UPDATE notifications SET snoozed_until = datetime('now', '+' || ? || ' hours') WHERE id = ?`,
+      [Math.max(1, Math.min(24 * 30, Math.round(hours))), id]
+    );
+    notificationBus.emitChanged();
+  }
+
+public assignNotification(id: string, assigneeId: string, assigneeName: string): void {
+    this.db.run(
+      'UPDATE notifications SET assigned_to = ?, assigned_to_name = ? WHERE id = ?',
+      [assigneeId, assigneeName, id]
+    );
+    notificationBus.emitChanged();
+  }
+
+public resolveNotification(id: string): void {
+    this.db.run(
+      `UPDATE notifications SET resolved_at = datetime('now'), is_read = 1 WHERE id = ?`,
+      [id]
+    );
+    notificationBus.emitChanged();
+  }
+
+public listAssignableUsers(): { id: string; name: string; role: string }[] {
+    return this.db.query<{ id: string; name: string; role: string }>(
+      `SELECT id, COALESCE(full_name, username) AS name, role FROM users WHERE is_active = 1 ORDER BY name`
+    );
   }
 
 public deleteNotification(id: string): void {

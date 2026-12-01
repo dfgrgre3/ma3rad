@@ -1,3 +1,4 @@
+import { assertRowVersion } from '../../../shared/optimisticLock';
 import { v4 as uuidv4 } from 'uuid';
 import type { ManufacturingContext } from './context';
 import type {
@@ -407,6 +408,7 @@ export class BomsModule {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
     const bom = this.getBom(id);
+    assertRowVersion(this.ctx.db, 'bills_of_materials', id, input.expectedVersion);
     if (bom.status !== 'DRAFT') throw new Error('لا يمكن تعديل BOM إلا إذا كان مسودة — أنشئ نسخة جديدة.');
     if (bom.approvalStatus === 'PENDING') throw new Error('لا يمكن تعديل BOM أثناء انتظار الاعتماد — انتظر قرار المراجع.');
 

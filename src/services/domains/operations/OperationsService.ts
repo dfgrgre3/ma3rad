@@ -10,6 +10,8 @@ import { InventoryCostingService } from '../inventory/InventoryCostingService';
 import { BranchService } from '../organization/BranchService';
 import { CentralUsageLimitService } from '../licensing/CentralUsageLimitService';
 import { isWarehouseType, type WarehouseType } from '../../../types/products/catalog';
+import type { PaymentType, SalesInvoice } from '../../../types';
+import { SalesService } from '../sales/SalesService';
 
 export interface Branch {
   id: string;
@@ -105,6 +107,9 @@ export interface Delivery {
   notes?: string | null;
   warehouseId?: string | null;
   requiresShipmentQc?: boolean;
+  invoiceId?: string | null;
+  orderId?: string | null;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -630,7 +635,35 @@ export class OperationsService {
       ...unscaleMoneyRow(row, ['delivery_fee']),
       warehouseId: row.warehouse_id ?? row.warehouseId,
       requiresShipmentQc: !!(row.requires_shipment_qc ?? row.requiresShipmentQc),
+      invoiceId: row.invoice_id ?? row.invoiceId ?? null,
+      orderId: row.order_id ?? row.orderId ?? null,
+      updatedAt: row.updated_at ?? row.updatedAt ?? null,
     }));
+  }
+
+  public getDelivery(id: string): Delivery | null {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.deliveries.deliveries.view');
+    PermissionService.require(actor, 'operations.view');
+    const row = this.db.query<any>(
+      `SELECT dl.*, c.name AS customer_name, c.phone AS customer_phone,
+              d.full_name AS driver_name, v.plate_number
+       FROM deliveries dl
+       JOIN customers c ON c.id = dl.customer_id
+       LEFT JOIN drivers d ON d.id = dl.driver_id
+       LEFT JOIN vehicles v ON v.id = dl.vehicle_id
+       WHERE dl.id = ?`,
+      [id]
+    )[0];
+    if (!row) return null;
+    return {
+      ...unscaleMoneyRow(row, ['delivery_fee']),
+      warehouseId: row.warehouse_id ?? row.warehouseId,
+      requiresShipmentQc: !!(row.requires_shipment_qc ?? row.requiresShipmentQc),
+      invoiceId: row.invoice_id ?? row.invoiceId ?? null,
+      orderId: row.order_id ?? row.orderId ?? null,
+      updatedAt: row.updated_at ?? row.updatedAt ?? null,
+    };
   }
 
   public createDelivery(input: {
@@ -699,6 +732,105 @@ export class OperationsService {
     }
   }
 
+  /**
+   * Issue a sales invoice for a delivered shipment and link it back onto the
+   * delivery (`deliveries.invoice_id`). Order-linked deliveries reuse the
+   * negotiated order prices (line discount prorated by delivered fraction);
+   * standalone deliveries fall back to the product list price.
+   */
+  public convertDeliveryToInvoice(deliveryId: string, options: {
+    paymentType?: PaymentType;
+    paidAmount?: number;
+    shiftId?: string;
+    notes?: string;
+  } = {}): SalesInvoice {
+    ModuleRegistryService.assertModuleEnabled('operations');
+    this.requireManage('deliveries.manage');
+    const delivery = this.db.query<Record<string, any>>(
+      `SELECT * FROM deliveries WHERE id = ?`, [deliveryId]
+    )[0];
+    if (!delivery) throw new Error('أمر التسليم غير موجود.');
+    if (delivery.status !== 'DELIVERED') {
+      throw new Error('لا يمكن إصدار فاتورة إلا بعد تأكيد تسليم الأمر.');
+    }
+    if (delivery.invoice_id) throw new Error('تم إصدار فاتورة لهذا التسليم بالفعل.');
+
+    const rows = this.db.query<Record<string, any>>(
+      `SELECT di.product_id AS productId, di.product_name AS productName,
+              di.quantity_m2 AS quantityM2, di.boxes_count AS boxesCount,
+              di.delivered_m2 AS deliveredM2, p.selling_price_m2 AS sellingPriceM2
+       FROM delivery_items di
+       LEFT JOIN products p ON p.id = di.product_id
+       WHERE di.delivery_id = ?
+       ORDER BY di.id`,
+      [deliveryId]
+    );
+    const items = rows
+      .map((r): Record<string, any> & { qty: number } => ({
+        ...r,
+        qty: Number(r.deliveredM2) > 0.0001 ? Number(r.deliveredM2) : Number(r.quantityM2),
+      }))
+      .filter((r) => r.qty > 0.0001);
+    if (!items.length) throw new Error('أمر التسليم لا يحتوي على بنود مُسلَّمة.');
+
+    const orderPrices = new Map<string, { unitPrice: number; discount: number; qty: number }>();
+    if (delivery.order_id) {
+      for (const oi of this.db.query<Record<string, any>>(
+        `SELECT product_id AS productId, unit_price AS unitPrice,
+                discount_amount AS discountAmount, quantity_m2 AS quantityM2
+         FROM order_items WHERE order_id = ?`,
+        [delivery.order_id]
+      )) {
+        orderPrices.set(oi.productId, {
+          unitPrice: Number(oi.unitPrice) || 0,
+          discount: Number(oi.discountAmount) || 0,
+          qty: Number(oi.quantityM2) || 0,
+        });
+      }
+    }
+
+    const saleItems = items.map((r) => {
+      const ord = orderPrices.get(r.productId);
+      const unitPrice = ord ? ord.unitPrice : Number(r.sellingPriceM2 || 0) / 100;
+      if (unitPrice <= 0) {
+        throw new Error(`تعذر تحديد سعر بيع للصنف «${r.productName}» — راجع سعر المنتج أو أنشئ الفاتورة من أمر البيع.`);
+      }
+      const fraction = ord && ord.qty > 0.0001 ? Math.min(1, r.qty / ord.qty) : 1;
+      return {
+        productId: r.productId,
+        soldBy: 'M2',
+        quantityM2: r.qty,
+        boxesCount: Number(r.boxesCount) || 0,
+        unitPrice,
+        discountAmount: ord ? Math.round(ord.discount * fraction * 100) / 100 : 0,
+        pricingSource: ord ? ('ORDER' as const) : undefined,
+      };
+    });
+
+    const paymentType: PaymentType = options.paymentType || 'CREDIT';
+    const paidAmount = Math.max(0, Number(options.paidAmount) || 0);
+    if (paymentType === 'CASH' && paidAmount <= 0) {
+      throw new Error('أدخل مبلغاً مدفوعاً للتحصيل النقدي، أو اختر الدفع الآجل.');
+    }
+
+    const invoice = new SalesService().createSale({
+      customerId: delivery.customer_id,
+      warehouseId: delivery.warehouse_id,
+      orderId: delivery.order_id || undefined,
+      shiftId: options.shiftId,
+      items: saleItems,
+      shippingCost: Number(delivery.delivery_fee) || 0,
+      paidAmount,
+      paymentType,
+      notes: options.notes || `فاتورة مبيعات لأمر التسليم ${delivery.delivery_number}`,
+    });
+    this.db.run(
+      `UPDATE deliveries SET invoice_id = ?, updated_at = ? WHERE id = ?`,
+      [invoice.id, new Date().toISOString(), deliveryId]
+    );
+    return invoice;
+  }
+
   // ── Packing manifest & pre-shipment QC ────────────────────────────────────
 
   private getDeliveryRow(id: string): any {
@@ -711,11 +843,18 @@ export class OperationsService {
   public getShippableBatches(productId: string, warehouseId?: string | null): Array<{ id: string; batchNumber: string; quantityRemainingM2: number; productionDate?: string | null }> {
     PermissionService.require(AuthService.requireAuth(), 'operations.view');
     return this.db.query<any>(
-      `SELECT id, batch_number AS batchNumber, quantity_remaining_m2 AS quantityRemainingM2, production_date AS productionDate
-       FROM product_batches
-       WHERE product_id = ? AND quantity_remaining_m2 > 0.001
-         AND (? IS NULL OR warehouse_id = ?)
-       ORDER BY created_at ASC`,
+      `SELECT pb.id, pb.batch_number AS batchNumber, pb.quantity_remaining_m2 AS quantityRemainingM2, pb.production_date AS productionDate
+       FROM product_batches pb
+       WHERE pb.product_id = ? AND pb.quantity_remaining_m2 > 0.001
+         AND (? IS NULL OR pb.warehouse_id = ?)
+         AND NOT EXISTS (
+           SELECT 1 FROM qms_batch_holds h
+           WHERE h.status IN ('HELD', 'SCRAPPED', 'RECALLED')
+             AND (h.batch_id = pb.id
+                  OR (h.batch_id IS NULL AND h.product_id = pb.product_id
+                      AND (h.warehouse_id IS NULL OR h.warehouse_id = pb.warehouse_id)))
+         )
+       ORDER BY pb.created_at ASC`,
       [productId, warehouseId || null, warehouseId || null]
     );
   }
@@ -749,6 +888,13 @@ export class OperationsService {
       }
       if (quantity > batch.quantityRemainingM2 + 0.001) {
         throw new Error(`الكمية تتجاوز الرصيد المتاح في التشغيلة (${batch.quantityRemainingM2}).`);
+      }
+      const hold = this.db.query<{ id: string }>(
+        `SELECT id FROM qms_batch_holds WHERE batch_id = ? AND status IN ('HELD', 'SCRAPPED', 'RECALLED') LIMIT 1`,
+        [batch.id]
+      )[0];
+      if (hold) {
+        throw new Error('التشغيلة المحددة محجوزة أو مرفوضة من نظام الجودة (QMS) ولا يمكن شحنها.');
       }
       lotNumber = batch.batchNumber;
     }

@@ -26,6 +26,9 @@ export function mapDocument(row: any): EnterpriseDocument {
     createdBy: row.created_by ?? row.createdBy ?? null,
     createdAt: row.created_at ?? row.createdAt,
     updatedAt: row.updated_at ?? row.updatedAt,
+    linkedType: row.linked_type ?? row.linkedType ?? null,
+    linkedId: row.linked_id ?? row.linkedId ?? null,
+    linkedLabel: row.linked_label ?? row.linkedLabel ?? null,
   };
 }
 

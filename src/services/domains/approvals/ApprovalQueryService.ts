@@ -37,6 +37,26 @@ export class ApprovalQueryService {
     return this.db.query<ApprovalRequest>(sql, params);
   }
 
+  /** Approval requests linked to a specific business record (document detail page). */
+  getRequestsForRecord(referenceId: string): ApprovalRequest[] {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.approvals.inbox.view');
+    this.expireRequests();
+    const scope = this.branchAccess.sqlScope('a.branch_id', undefined, actor);
+    return this.db.query<ApprovalRequest>(
+      `SELECT a.*, a.payload AS payload, ru.full_name AS requested_by_name, du.full_name AS decided_by_name,
+        (SELECT COUNT(*) FROM approval_decisions ad WHERE ad.approval_request_id = a.id AND ad.decision = 'APPROVED') AS approval_count,
+        (SELECT json_group_array(json_object('decision', ad.decision, 'user', u.full_name, 'notes', ad.notes, 'at', ad.decided_at))
+         FROM approval_decisions ad LEFT JOIN users u ON u.id = ad.decided_by WHERE ad.approval_request_id = a.id) AS decision_history
+       FROM approval_requests a
+       LEFT JOIN users ru ON ru.id = a.requested_by
+       LEFT JOIN users du ON du.id = a.decided_by
+       WHERE ${scope.clause} AND a.reference_id = ?
+       ORDER BY a.created_at DESC`,
+      [...scope.params, referenceId]
+    );
+  }
+
   getStats(companyId?: string): { pending: number; approved: number; rejected: number; cancelled: number; expired: number } {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.approvals.inbox.view');

@@ -193,7 +193,7 @@ export class AuthServiceSession extends AuthServiceCore {
     const row = DatabaseManager.getInstance().query<any>(
       `SELECT id, username, password_hash AS passwordHash, full_name AS fullName,
               role, phone, is_active AS isActive, created_at AS createdAt, updated_at AS updatedAt,
-              security_key_hash AS securityKeyHash
+              security_key_hash AS securityKeyHash, must_change_password AS mustChangePassword
        FROM users WHERE id = ? AND is_active = 1`,
       [userId]
     )[0];
@@ -209,7 +209,7 @@ export class AuthServiceSession extends AuthServiceCore {
       role: row.role,
       phone: row.phone,
       isActive: Boolean(row.isActive),
-      mustChangePassword: row.username === 'admin' && bcrypt.compareSync('admin123', row.passwordHash),
+      mustChangePassword: Boolean(row.mustChangePassword) || (row.username === 'admin' && bcrypt.compareSync('admin123', row.passwordHash)),
       securityKeySetupRequired: row.id === 'usr_admin' && !row.securityKeyHash,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -235,7 +235,7 @@ export class AuthServiceSession extends AuthServiceCore {
     if (userId) {
       const rows = DatabaseManager.getInstance().query<any>(
         `SELECT id, username, password_hash, full_name, role, phone, is_active, created_at, updated_at,
-                security_key_hash
+                security_key_hash, must_change_password
          FROM users WHERE id = ? AND is_active = 1`,
         [userId]
       );
@@ -251,7 +251,7 @@ export class AuthServiceSession extends AuthServiceCore {
           role: u.role,
           phone: u.phone,
           isActive: Boolean(u.isActive),
-          mustChangePassword: isDefaultAdmin,
+          mustChangePassword: isDefaultAdmin || Boolean(u.must_change_password),
           securityKeySetupRequired: u.id === 'usr_admin' && !u.securityKeyHash,
           createdAt: u.createdAt,
           updatedAt: u.updatedAt,

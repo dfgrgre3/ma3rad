@@ -15,6 +15,14 @@ export type PurchaseOrderStatus = 'DRAFT' | 'SENT' | 'CONFIRMED' | 'PARTIAL' | '
 
 const PO_MONEY_FIELDS = ['subtotal', 'discount_amount', 'tax_amount', 'shipping_cost', 'total_amount'] as const;
 
+export interface PurchaseOrderRelatedDocument {
+  kind: 'REQUEST' | 'INVOICE';
+  id: string;
+  number: string;
+  label: string;
+  status?: string | null;
+}
+
 export interface PurchaseOrderRow {
   id: string;
   orderNumber: string;
@@ -39,8 +47,7 @@ export interface PurchaseOrderRow {
   itemsCount?: number;
 }
 
-export interface PurchaseOrderItem {
-  id: string;
+export interface PurchaseOrderItem {  id: string;
   purchaseOrderId: string;
   productId: string;
   productName: string;
@@ -137,6 +144,27 @@ export class PurchaseOrderService {
   private mapOrderById(row: PurchaseOrderRow | undefined, items: PurchaseOrderItem[]): (PurchaseOrderRow & { items: PurchaseOrderItem[] }) | null {
     if (!row) return null;
     return { ...row, items };
+  }
+
+  /** Create a new DRAFT order copying this order's supplier/items/totals. */
+  public duplicateOrder(id: string): PurchaseOrderRow {
+    const source = this.getOrderById(id);
+    if (!source) throw new Error('أمر الشراء غير موجود.');
+    return this.createOrder({
+      supplierId: source.supplierId,
+      warehouseId: source.warehouseId,
+      expectedDate: source.expectedDate || undefined,
+      notes: source.notes ? `نسخة من ${source.orderNumber}: ${source.notes}` : `نسخة من ${source.orderNumber}`,
+      discountAmount: source.discountAmount,
+      taxAmount: source.taxAmount,
+      shippingCost: source.shippingCost,
+      items: (source.items || []).map((i) => ({
+        productId: i.productId,
+        quantityM2: i.quantityM2,
+        boxesCount: i.boxesCount,
+        unitCost: i.unitCost,
+      })),
+    });
   }
 
   public getOrderById(id: string): (PurchaseOrderRow & { items: PurchaseOrderItem[] }) | null {
@@ -344,5 +372,57 @@ export class PurchaseOrderService {
   }
   public cancelOrder(id: string): void {
     this.updateStatus(id, 'CANCELLED');
+  }
+
+  /** Audit trail for the order detail page history tab. */
+  public getAuditTrail(orderId: string): Array<{ id: string; action: string; userName: string | null; details: string | null; createdAt: string }> {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'purchases.view');
+    return this.db.query<any>(
+      `SELECT id, action, user_name AS userName, new_values AS details, created_at AS createdAt
+       FROM audit_logs WHERE module = 'PURCHASES' AND record_id = ?
+       ORDER BY created_at ASC, rowid ASC`,
+      [orderId]
+    ).map((r) => ({
+      id: r.id,
+      action: r.action,
+      userName: r.userName ?? null,
+      details: r.details ?? null,
+      createdAt: r.createdAt,
+    }));
+  }
+
+  /** Linked business documents: source purchase request + posted invoices. */
+  public getRelatedDocuments(orderId: string): PurchaseOrderRelatedDocument[] {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'purchases.view');
+    const related: PurchaseOrderRelatedDocument[] = [];
+
+    const request = this.db.query<any>(
+      `SELECT pr.id, pr.request_number, pr.status FROM purchase_orders po
+       JOIN purchase_requests pr ON pr.id = po.request_id WHERE po.id = ?`,
+      [orderId]
+    )[0];
+    if (request) {
+      related.push({
+        kind: 'REQUEST', id: request.id, number: request.request_number,
+        label: `طلب شراء ${request.request_number}`, status: request.status ?? null,
+      });
+    }
+
+    for (const inv of this.db.query<any>(
+      `SELECT DISTINCT pi.id, pi.invoice_number, pi.payment_status
+       FROM purchase_order_receipts r
+       JOIN purchase_invoices pi ON pi.id = r.purchase_invoice_id
+       WHERE r.purchase_order_id = ? ORDER BY pi.invoice_number`,
+      [orderId]
+    )) {
+      related.push({
+        kind: 'INVOICE', id: inv.id, number: inv.invoice_number,
+        label: `فاتورة توريد ${inv.invoice_number}`, status: inv.payment_status ?? null,
+      });
+    }
+
+    return related;
   }
 }

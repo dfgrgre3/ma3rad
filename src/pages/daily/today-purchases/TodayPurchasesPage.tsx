@@ -30,7 +30,7 @@ import {
   exportPurchaseInvoices, exportPurchaseItems, exportPurchaseSuppliers, exportSupplierPayments,
   printPurchaseStatement, printPurchaseInvoice, type PurchaseExportContext,
 } from './exports';
-import type { PurchaseDetailsTarget, PurchaseFilters, PurchaseVoidTarget, SortKey, TabKey } from '../../../types/dashboard/todayPurchases';
+import type { PurchaseFilters, PurchaseVoidTarget, SortKey, TabKey } from '../../../types/dashboard/todayPurchases';
 
 export const TodayPurchasesPage: React.FC = () => {
   const toast = useToast();
@@ -62,7 +62,6 @@ export const TodayPurchasesPage: React.FC = () => {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [paymentTarget, setPaymentTarget] = useState<PaymentTarget | null>(null);
-  const [detailsTarget, setDetailsTarget] = useState<PurchaseDetailsTarget | null>(null);
   const [voidTarget, setVoidTarget] = useState<PurchaseVoidTarget | null>(null);
 
   const settings = useMemo(() => {
@@ -232,7 +231,7 @@ export const TodayPurchasesPage: React.FC = () => {
   const openPayment = (row: DailyPurchaseRow) => setPaymentTarget({
     kind: 'purchase', id: row.id, name: `${row.invoiceNumber} — ${row.supplierName || ''}`, remaining: row.remaining,
   });
-  const openDetails = (id: string) => setDetailsTarget({ kind: 'purchase', id });
+  const openDetails = (id: string) => navigate(`/purchases/invoices/${id}`);
   const openVoid = (row: DailyPurchaseRow) => setVoidTarget({ kind: 'purchase', id: row.id, name: row.invoiceNumber });
 
   const changeFilters = (patch: Partial<PurchaseFilters>) => {
@@ -378,8 +377,6 @@ export const TodayPurchasesPage: React.FC = () => {
         onCloseQuickOpen={() => setQuickOpen(false)}
         paymentTarget={paymentTarget}
         onClosePayment={() => setPaymentTarget(null)}
-        detailsTarget={detailsTarget}
-        onCloseDetails={() => setDetailsTarget(null)}
         voidTarget={voidTarget}
         onCloseVoid={() => setVoidTarget(null)}
         onSaved={load}

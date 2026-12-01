@@ -42,6 +42,15 @@ import {
 
 export type { CreateSaleDTO, InvoiceFilters, InvoiceStats, ReturnableItem, ReturnRequestItem, ReturnDisposition, ReturnStats };
 
+/** A business document linked to a sales invoice (detail-page related tab). */
+export interface InvoiceRelatedDocument {
+  kind: 'ORDER' | 'RETURN' | 'E_INVOICE';
+  id: string;
+  number: string;
+  label: string;
+  status: string | null;
+}
+
 export class SalesService {
   private db = DatabaseManager.getInstance();
   private branchAccess = new BranchAccessService();
@@ -320,5 +329,66 @@ export class SalesService {
   public getReturnableItems(invoiceId: string): ReturnableItem[] {
     this.requireSalesView();
     return fetchReturnableItems(this.context(), invoiceId);
+  }
+
+  /** Audit trail for the invoice detail page history tab. */
+  public getInvoiceAuditTrail(invoiceId: string): Array<{ id: string; action: string; userName: string | null; details: string | null; createdAt: string }> {
+    this.requireSalesView();
+    return this.db.query<any>(
+      `SELECT id, action, user_name AS userName, new_values AS details, created_at AS createdAt
+       FROM audit_logs WHERE module = 'SALES' AND record_id = ?
+       ORDER BY created_at ASC, rowid ASC`,
+      [invoiceId]
+    ).map((r) => ({
+      id: r.id,
+      action: r.action,
+      userName: r.userName ?? null,
+      details: r.details ?? null,
+      createdAt: r.createdAt,
+    }));
+  }
+
+  /** Linked business documents: source sales order, returns, e-invoice. */
+  public getInvoiceRelatedDocuments(invoiceId: string): InvoiceRelatedDocument[] {
+    this.requireSalesView();
+    const related: InvoiceRelatedDocument[] = [];
+
+    const invoice = this.db.query<any>(
+      `SELECT id, order_id AS orderId FROM sales_invoices WHERE id = ?`, [invoiceId]
+    )[0];
+    if (!invoice?.orderId) return this.collectInvoiceRelatedExtras(invoiceId, related);
+
+    const order = this.db.query<any>(
+      `SELECT id, order_number, status FROM orders WHERE id = ?`, [invoice.orderId]
+    )[0];
+    if (order) {
+      related.push({
+        kind: 'ORDER', id: order.id, number: order.order_number,
+        label: `أمر البيع ${order.order_number}`, status: order.status ?? null,
+      });
+    }
+    return this.collectInvoiceRelatedExtras(invoiceId, related);
+  }
+
+  private collectInvoiceRelatedExtras(invoiceId: string, related: InvoiceRelatedDocument[]): InvoiceRelatedDocument[] {
+    for (const ret of this.db.query<any>(
+      `SELECT id, return_number FROM sales_returns WHERE original_invoice_id = ? ORDER BY created_at`,
+      [invoiceId]
+    )) {
+      related.push({
+        kind: 'RETURN', id: ret.id, number: ret.return_number,
+        label: `مرتجع مبيعات ${ret.return_number}`, status: null,
+      });
+    }
+    for (const einv of this.db.query<any>(
+      `SELECT id, invoice_number, status FROM electronic_invoices WHERE sales_invoice_id = ? ORDER BY created_at`,
+      [invoiceId]
+    )) {
+      related.push({
+        kind: 'E_INVOICE', id: einv.id, number: einv.invoice_number,
+        label: `فاتورة إلكترونية ${einv.invoice_number}`, status: einv.status ?? null,
+      });
+    }
+    return related;
   }
 }

@@ -333,9 +333,16 @@ export class BatchService {
            caliber,
            COALESCE(grade, '')      AS grade,
            quantity_remaining_m2    AS quantityRemainingM2
-         FROM product_batches
-         WHERE product_id = ? AND warehouse_id = ? AND quantity_remaining_m2 > 0.001
-         ORDER BY created_at ASC, id ASC`,
+         FROM product_batches pb
+         WHERE pb.product_id = ? AND pb.warehouse_id = ? AND pb.quantity_remaining_m2 > 0.001
+           AND NOT EXISTS (
+             SELECT 1 FROM qms_batch_holds h
+             WHERE h.status IN ('HELD', 'SCRAPPED', 'RECALLED')
+               AND (h.batch_id = pb.id
+                    OR (h.batch_id IS NULL AND h.product_id = pb.product_id
+                        AND (h.warehouse_id IS NULL OR h.warehouse_id = pb.warehouse_id)))
+           )
+         ORDER BY pb.created_at ASC, pb.id ASC`,
         [item.productId, item.warehouseId]
       );
 
@@ -394,10 +401,17 @@ export class BatchService {
     options: { allowShortfall?: boolean } = {}
   ): { tracked: boolean; deductedM2: number; shortfallM2?: number; allocations: Array<{ batchId: string; quantityM2: number }> } {
     const batches = this.db.query<{ id: string; quantityRemainingM2: number }>(
-      `SELECT id, quantity_remaining_m2 AS quantityRemainingM2
-       FROM product_batches
-       WHERE product_id = ? AND warehouse_id = ?
-       ORDER BY created_at ASC, id ASC`,
+      `SELECT pb.id, pb.quantity_remaining_m2 AS quantityRemainingM2
+       FROM product_batches pb
+       WHERE pb.product_id = ? AND pb.warehouse_id = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM qms_batch_holds h
+           WHERE h.status IN ('HELD', 'SCRAPPED', 'RECALLED')
+             AND (h.batch_id = pb.id
+                  OR (h.batch_id IS NULL AND h.product_id = pb.product_id
+                      AND (h.warehouse_id IS NULL OR h.warehouse_id = pb.warehouse_id)))
+         )
+       ORDER BY pb.created_at ASC, pb.id ASC`,
       [productId, warehouseId]
     );
 
@@ -422,6 +436,23 @@ export class BatchService {
       return { tracked: true, deductedM2: initialQuantity - remaining, shortfallM2: Math.round(remaining * 100) / 100, allocations };
     }
     if (remaining > 0.001) {
+      // دفعات محجوزة/مرفوضة من الجودة لا تُباع — أخبر المستخدم بأرقامها.
+      const blocked = this.db.query<{ batchNumber: string }>(
+        `SELECT DISTINCT pb.batch_number AS batchNumber
+         FROM qms_batch_holds h
+         JOIN product_batches pb ON pb.id = h.batch_id
+         WHERE h.status IN ('HELD', 'SCRAPPED', 'RECALLED')
+           AND pb.product_id = ? AND pb.warehouse_id = ?
+         LIMIT 5`,
+        [productId, warehouseId]
+      );
+      if (blocked.length > 0) {
+        throw new Error(
+          `لا يمكن إتمام البيع: دفعة/دفعات محجوزة أو مرفوضة من نظام الجودة ` +
+          `(${blocked.map((b) => b.batchNumber).join('، ')}) لا تُباع. ` +
+          `راجع تبويب الحجوزات في شاشة الجودة.`
+        );
+      }
       throw new Error(`Insufficient tracked batch quantity for product ${productId}: short ${remaining.toFixed(3)} m².`);
     }
     return { tracked: true, deductedM2: initialQuantity - remaining, allocations };

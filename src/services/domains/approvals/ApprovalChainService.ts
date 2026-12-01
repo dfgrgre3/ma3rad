@@ -51,6 +51,35 @@ const SCOPE_RANK: Record<ChainScopeType, number> = { GLOBAL: 0, BRANCH: 1, COMPA
 export class ApprovalChainService {
   private readonly db = DatabaseManager.getInstance();
 
+  /** بيانات القوائم المنسدلة لواجهة بناء السلاسل (أدوار/موظفون/نطاقات). */
+  getEditorLookups(): {
+    roles: { code: string; name: string }[];
+    employees: { id: string; name: string }[];
+    branches: { id: string; name: string }[];
+    companies: { id: string; name: string }[];
+    sites: { id: string; name: string }[];
+  } {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'approvals.settings.manage');
+    return {
+      roles: this.db.query<{ code: string; name: string }>(
+        'SELECT code, name FROM roles ORDER BY name'
+      ),
+      employees: this.db.query<{ id: string; name: string }>(
+        `SELECT id, full_name AS name FROM employees WHERE is_active = 1 ORDER BY full_name`
+      ),
+      branches: this.db.query<{ id: string; name: string }>(
+        'SELECT id, name FROM branches WHERE is_active = 1 ORDER BY name'
+      ),
+      companies: this.db.query<{ id: string; name: string }>(
+        'SELECT id, name FROM companies WHERE is_active = 1 ORDER BY name'
+      ),
+      sites: this.db.query<{ id: string; name: string }>(
+        'SELECT id, name FROM sites WHERE is_active = 1 ORDER BY name'
+      ),
+    };
+  }
+
   listTemplates(): ApprovalChainTemplate[] {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'approvals.settings.manage');
@@ -128,6 +157,57 @@ export class ApprovalChainService {
       );
     });
     return { id };
+  }
+
+  updateTemplate(id: string, input: {
+    name: string;
+    scopeType?: ChainScopeType;
+    scopeId?: string | null;
+    minAmount?: number | null;
+    maxAmount?: number | null;
+    steps: ApprovalChainStepInput[];
+  }): void {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'approvals.settings.manage');
+    const name = input.name?.trim();
+    if (!name) throw new Error('اسم سلسلة الاعتماد مطلوب.');
+    const existing = this.db.query<{ id: string }>(
+      'SELECT id FROM approval_chain_templates WHERE id = ?', [id]
+    )[0];
+    if (!existing) throw new Error('سلسلة الاعتماد غير موجودة.');
+    const scopeType: ChainScopeType = ['GLOBAL', 'COMPANY', 'SITE', 'BRANCH'].includes(input.scopeType || '')
+      ? (input.scopeType as ChainScopeType) : 'GLOBAL';
+    if (scopeType !== 'GLOBAL' && !input.scopeId?.trim()) throw new Error('يجب تحديد قيمة النطاق (الشركة/الموقع/الفرع).');
+    const minAmount = input.minAmount == null ? null : Number(input.minAmount);
+    const maxAmount = input.maxAmount == null ? null : Number(input.maxAmount);
+    if (minAmount != null && (!Number.isFinite(minAmount) || minAmount < 0)) throw new Error('حد القيمة الأدنى غير صالح.');
+    if (maxAmount != null && (!Number.isFinite(maxAmount) || maxAmount <= 0)) throw new Error('حد القيمة الأقصى غير صالح.');
+    if (minAmount != null && maxAmount != null && minAmount >= maxAmount) throw new Error('الحد الأدنى يجب أن يكون أصغر من الحد الأقصى.');
+    const steps = this.validateSteps(input.steps);
+
+    this.db.executeTransaction((db) => {
+      db.run(
+        `UPDATE approval_chain_templates
+         SET name = ?, scope_type = ?, scope_id = ?, min_amount = ROUND(?*100), max_amount = ROUND(?*100)
+         WHERE id = ?`,
+        [name, scopeType, scopeType === 'GLOBAL' ? null : input.scopeId!.trim(), minAmount, maxAmount, id]
+      );
+      db.run('DELETE FROM approval_chain_steps WHERE template_id = ?', [id]);
+      steps.forEach((step, index) => {
+        db.run(
+          `INSERT INTO approval_chain_steps (id, template_id, step_order, approver_kind, approver_role, approver_employee_id, label)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [`acs_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, index + 1,
+           step.approverKind, step.approverRole ?? null, step.approverEmployeeId ?? null, step.label ?? null]
+        );
+      });
+      db.run(
+        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
+         VALUES (?, ?, ?, 'تعديل سلسلة اعتماد', 'APPROVALS', ?, ?)`,
+        [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id,
+         JSON.stringify({ name, scopeType, scopeId: input.scopeId ?? null, steps: steps.length })]
+      );
+    });
   }
 
   setTemplateActive(id: string, isActive: boolean): void {

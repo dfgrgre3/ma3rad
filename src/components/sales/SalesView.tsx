@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Receipt, Search, Printer, RotateCcw, Plus, Eye,
-  FileSpreadsheet, FileDown, ChevronRight, ChevronLeft, Loader2,
+  FileSpreadsheet, FileDown,
   RefreshCw, Wallet, TrendingUp, Banknote, CalendarDays, Percent, XCircle, Info,
 } from 'lucide-react';
 import { SalesService, InvoiceFilters, InvoiceStats } from '../../services/domains/sales/SalesService';
@@ -219,15 +219,7 @@ export const SalesView: React.FC = () => {
   const pageItems = invoices.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   const openDetails = (invoice: InvoiceRow) => {
-    (async () => {
-      const [full, payments] = await Promise.all([
-        salesService.getInvoiceByIdAsync(invoice.id),
-        canViewDebts ? salesService.getInvoicePaymentsAsync(invoice.id) : Promise.resolve([]),
-      ]);
-      if (!full) return;
-      setSelected(full);
-      setPayments(payments);
-    })();
+    navigate(`/sales/invoices/${invoice.id}`);
   };
 
   const refreshSelected = (invoiceId: string) => {

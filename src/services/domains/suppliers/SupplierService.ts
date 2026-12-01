@@ -1,3 +1,4 @@
+import { assertRowVersion } from '../../shared/optimisticLock';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import type { Supplier, SupplierPayment, PaymentType } from '../../../types';
 import type { SupplierDocumentRow, SupplierItemRow, SupplierRatingEntry } from '../../../types/purchasing/supplierDetailPage';
@@ -138,12 +139,13 @@ export class SupplierService {
     });
   }
 
-  public updateSupplier(id: string, updates: Partial<Supplier>): Supplier {
+  public updateSupplier(id: string, updates: Partial<Supplier> & { expectedVersion?: number }): Supplier {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.suppliers.suppliers.update');
     if (updates.isActive !== undefined) PermissionService.require(actor, 'ui.suppliers.suppliers.delete');
     const existing = this.readSupplier(id);
     if (!existing) throw new Error('المورد غير موجود.');
+    assertRowVersion(this.db, 'suppliers', id, updates.expectedVersion);
 
     if (updates.name !== undefined) {
       const cleanName = String(updates.name || '').trim();

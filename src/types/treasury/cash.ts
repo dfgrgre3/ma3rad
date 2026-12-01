@@ -137,6 +137,12 @@ export interface SystemSettings {
   commercialRecord?: string;
   currency: string;
   currencySymbol: string;
+  /** لغة الواجهة المفضلة — 'ar' الافتراضية؛ 'en' محفوظة لتهيئة الترجمة المستقبلية. */
+  language?: 'ar' | 'en';
+  /** منطقة زمنية العرض والتقارير (IANA مثل Africa/Cairo). */
+  timezone?: string;
+  /** تنسيق التاريخ المعروض: ISO=YYYY-MM-DD، DMY=DD/MM/YYYY، MDY=MM/DD/YYYY. */
+  dateFormat?: 'ISO' | 'DMY' | 'MDY';
   defaultTaxPercentage: number;
   isTaxInclusive: boolean;
   enableNegativeStock: boolean;

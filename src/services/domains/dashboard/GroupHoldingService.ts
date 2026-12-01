@@ -381,7 +381,7 @@ export class GroupHoldingService {
         title: `${openMaint?.cnt} طلبات صيانة مجدولة أو قيد التنفيذ`,
         subtitle: 'مراجعة حالة الماكينات وأوامر الصيانة',
         severity: 'info',
-        link: '/manufacturing?tab=maintenance',
+        link: '/manufacturing/maintenance',
       });
     }
 

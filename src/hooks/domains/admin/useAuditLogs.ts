@@ -16,6 +16,8 @@ export function useAuditLogs() {
   const [page, setPage] = useState(1);
   const [selectedModule, setSelectedModuleState] = useState('');
   const [selectedSource, setSelectedSourceState] = useState<AuditTimelineSource | ''>('');
+  const [selectedUserId, setSelectedUserIdState] = useState('');
+  const [auditUsers, setAuditUsers] = useState<{ userId: string; userName: string; count: number }[]>([]);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [dateFrom, setDateFromState] = useState('');
@@ -38,6 +40,7 @@ export function useAuditLogs() {
     try {
       setStats(auditService.getAuditTimelineStats());
       setModules(auditService.getAuditTimelineModules());
+      setAuditUsers(auditService.getAuditTimelineUsers());
       setOverviewError(null);
     } catch (error) {
       setStats(null);
@@ -54,6 +57,7 @@ export function useAuditLogs() {
       const result = auditService.getAuditTimeline({
         module: selectedModule || undefined,
         source: selectedSource || undefined,
+        userId: selectedUserId || undefined,
         search: debouncedSearch || undefined,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
@@ -70,7 +74,7 @@ export function useAuditLogs() {
     } finally {
       setIsLoadingLogs(false);
     }
-  }, [selectedModule, selectedSource, debouncedSearch, dateFrom, dateTo, page]);
+  }, [selectedModule, selectedSource, selectedUserId, debouncedSearch, dateFrom, dateTo, page]);
 
   useEffect(() => {
     void loadOverview();
@@ -86,6 +90,10 @@ export function useAuditLogs() {
   };
   const setSelectedSource = (value: AuditTimelineSource | '') => {
     setSelectedSourceState(value);
+    setPage(1);
+  };
+  const setSelectedUserId = (value: string) => {
+    setSelectedUserIdState(value);
     setPage(1);
   };
   const setDateFrom = (value: string) => {
@@ -112,6 +120,8 @@ export function useAuditLogs() {
     totalPages,
     selectedModule,
     selectedSource,
+    selectedUserId,
+    auditUsers,
     search,
     dateFrom,
     dateTo,
@@ -122,6 +132,7 @@ export function useAuditLogs() {
     setPage,
     setSelectedModule,
     setSelectedSource,
+    setSelectedUserId,
     setSearch,
     setDateFrom,
     setDateTo,

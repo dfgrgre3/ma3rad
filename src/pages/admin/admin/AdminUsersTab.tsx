@@ -2,7 +2,7 @@ import React, { useEffect, useId, useMemo, useState } from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
 import {
   Search, UserPlus, Pencil, KeyRound, Trash2, ShieldCheck, RefreshCw,
-  ChevronDown, ChevronLeft, UserCog, Power, Building2,
+  ChevronDown, ChevronLeft, UserCog, Power, Building2, ShieldAlert, MonitorX,
 } from 'lucide-react';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
@@ -27,6 +27,7 @@ interface UserForm {
   fullName: string;
   role: UserRole;
   phone: string;
+  email: string;
   pinCode: string;
   pinMode: 'automatic' | 'custom';
 }
@@ -37,9 +38,12 @@ const emptyForm: UserForm = {
   fullName: '',
   role: 'CASHIER',
   phone: '',
+  email: '',
   pinCode: '',
   pinMode: 'automatic',
 };
+
+type DirectoryRow = ReturnType<AuthService['getUserDirectory']>[number];
 
 export const AdminUsersTab: React.FC = () => {
   const auth = useMemo(() => new AuthService(), []);
@@ -47,6 +51,7 @@ export const AdminUsersTab: React.FC = () => {
   const toast = useToast();
   const can = usePermission();
   const [users, setUsers] = useState<User[]>([]);
+  const [directory, setDirectory] = useState<DirectoryRow[]>([]);
   const [loginPins, setLoginPins] = useState<Record<string, string | null> | null>(null);
   const [pinChangeRequests, setPinChangeRequests] = useState<ReturnType<AuthService['getPendingLoginPinChanges']>>([]);
   const [roles, setRoles] = useState<Role[]>([]);
@@ -69,6 +74,7 @@ export const AdminUsersTab: React.FC = () => {
   const load = () => {
     try {
       setUsers(auth.getAllUsers());
+      try { setDirectory(auth.getUserDirectory()); } catch { setDirectory([]); }
       setRoles(PermissionService.getRoles().filter((r) => r.code !== 'SUPER_ADMIN'));
       const currentUser = AuthService.getCurrentUser();
       if (currentUser?.role === 'ADMIN') {
@@ -106,6 +112,8 @@ export const AdminUsersTab: React.FC = () => {
     );
   });
 
+  const directoryById = useMemo(() => new Map(directory.map((row) => [row.id, row])), [directory]);
+
   const openCreate = () => {
     setForm(emptyForm);
     setActive(null);
@@ -120,6 +128,7 @@ export const AdminUsersTab: React.FC = () => {
       fullName: user.fullName,
       role: user.role,
       phone: user.phone || '',
+      email: user.email || '',
       pinCode: '',
       pinMode: 'custom',
     });
@@ -229,6 +238,7 @@ export const AdminUsersTab: React.FC = () => {
           fullName: form.fullName.trim(),
           role: form.role,
           phone: form.phone,
+          email: form.email || undefined,
           pinCode: createdPin || undefined,
           pinCiphertext,
         });
@@ -252,6 +262,7 @@ export const AdminUsersTab: React.FC = () => {
           fullName: form.fullName.trim(),
           role: form.role,
           phone: form.phone,
+          email: form.email || null,
           pinCode: form.pinCode || undefined,
           pinCiphertext,
           isActive: active.isActive,
@@ -280,6 +291,18 @@ export const AdminUsersTab: React.FC = () => {
     void run(
       () => auth.updateUser(user.id, { isActive: !user.isActive }),
       user.isActive ? 'تم تعطيل الحساب.' : 'تم تنشيط الحساب.'
+    );
+  };
+
+  const forcePasswordChange = (user: User) => {
+    if (!window.confirm(`فرض تغيير كلمة المرور على "${user.fullName}" عند دخوله القادم؟ سيتم إنهاء جلساته الحالية.`)) return;
+    void run(() => auth.forcePasswordChange(user.id), 'تم فرض تغيير كلمة المرور للمستخدم.');
+  };
+
+  const revokeSessions = (user: User) => {
+    void run(
+      () => auth.revokeUserSessions(user.id),
+      (result) => `تم إنهاء ${Number(result) || 0} جلسة نشطة للمستخدم.`
     );
   };
 
@@ -400,19 +423,52 @@ export const AdminUsersTab: React.FC = () => {
                 ),
               },
               { key: 'phone', header: 'الهاتف', render: (user: any) => <span className="font-mono text-muted ">{user.phone || '-'}</span> },
+              {
+                key: 'email', header: 'البريد',
+                render: (user: any) => <span className="text-muted " dir="ltr">{user.email || directoryById.get(user.id)?.email || '-'}</span>,
+              },
+              {
+                key: 'assignment', header: 'القسم / المصنع',
+                render: (user: any) => {
+                  const row = directoryById.get(user.id);
+                  if (!row || (!row.departmentName && !row.branchName)) return <span className="text-muted">-</span>;
+                  return (
+                    <span className="flex flex-col text-[10px]">
+                      {row.departmentName && <span className="font-bold text-ink-secondary">{row.departmentName}</span>}
+                      {row.branchName && <span className="text-muted">{row.branchName}</span>}
+                    </span>
+                  );
+                },
+              },
+              {
+                key: 'lastlogin', header: 'آخر دخول',
+                render: (user: any) => {
+                  const at = directoryById.get(user.id)?.lastLoginAt;
+                  return <span className="text-[10px] text-muted">{at ? new Date(at).toLocaleString('ar-SA') : 'لم يسجّل بعد'}</span>;
+                },
+              },
               ...(currentUserIsAdmin ? [{
                 key: 'pin', header: 'رمز الدخول',
                 render: (user: any) => <span className="font-mono font-bold tracking-widest text-ink ">{loginPins === null ? 'جارٍ التحميل...' : loginPins[user.id] || 'غير متاح'}</span>,
               }] : []),
               {
                 key: 'status', header: 'الحالة',
-                render: (user: any) => user.isActive ? (
-                  <span className="inline-flex items-center gap-1 font-bold text-success ">
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" /> نشط
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 font-bold text-muted">
-                    <span className="h-1.5 w-1.5 rounded-full bg-line-strong" /> معطّل
+                render: (user: any) => (
+                  <span className="flex flex-col items-start gap-0.5">
+                    {user.isActive ? (
+                      <span className="inline-flex items-center gap-1 font-bold text-success ">
+                        <span className="h-1.5 w-1.5 rounded-full bg-success" /> نشط
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 font-bold text-muted">
+                        <span className="h-1.5 w-1.5 rounded-full bg-line-strong" /> معطّل
+                      </span>
+                    )}
+                    {user.mustChangePassword && (
+                      <span className="inline-flex items-center gap-1 rounded bg-warning/10 px-1.5 py-0.5 text-[9px] font-bold text-warning">
+                        <ShieldAlert className="h-3 w-3" /> تغيير كلمة مرور مطلوب
+                      </span>
+                    )}
                   </span>
                 ),
               },
@@ -431,8 +487,18 @@ export const AdminUsersTab: React.FC = () => {
                       </button>
                     )}
                     {can('users.reset_password') && (
-                      <button onClick={() => openPassword(user)} className="rounded-lg p-1.5 text-muted hover:bg-surface-sunken hover:text-warning dark:hover:bg-primary" title="تغيير كلمة المرور">
+                      <button onClick={() => openPassword(user)} className="rounded-lg p-1.5 text-muted hover:bg-surface-sunken hover:text-warning dark:hover:bg-primary" title="إعادة تعيين كلمة المرور">
                         <KeyRound className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {can('users.reset_password') && (
+                      <button onClick={() => forcePasswordChange(user)} className="rounded-lg p-1.5 text-muted hover:bg-surface-sunken hover:text-warning dark:hover:bg-primary" title="فرض تغيير كلمة المرور عند الدخول القادم">
+                        <ShieldAlert className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {can('users.update') && (
+                      <button onClick={() => revokeSessions(user)} className="rounded-lg p-1.5 text-muted hover:bg-surface-sunken hover:text-danger dark:hover:bg-primary" title="إنهاء كل الجلسات النشطة">
+                        <MonitorX className="h-3.5 w-3.5" />
                       </button>
                     )}
                     {can('users.update') && (
@@ -510,6 +576,9 @@ export const AdminUsersTab: React.FC = () => {
             <Field label="الهاتف">
               <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className={`${inputCls} font-mono`} />
             </Field>
+            <Field label="البريد الإلكتروني">
+              <input type="email" dir="ltr" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={inputCls} placeholder="user@company.com" />
+            </Field>
             <ModalActions busy={busy} onCancel={() => setModal(null)} submitLabel="إنشاء المستخدم" />
           </form>
         </Modal>
@@ -535,6 +604,9 @@ export const AdminUsersTab: React.FC = () => {
             </div>
             <Field label="الهاتف">
               <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className={`${inputCls} font-mono`} />
+            </Field>
+            <Field label="البريد الإلكتروني">
+              <input type="email" dir="ltr" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={inputCls} placeholder="user@company.com" />
             </Field>
             <div className="rounded-xl border border-line p-3 text-xs text-muted ">
               اسم المستخدم: <span className="font-mono font-bold">{active.username}</span> — لا يمكن تغييره من هنا.

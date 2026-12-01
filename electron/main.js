@@ -21,6 +21,7 @@ const { registerAppHandlers } = require('./appHandlers');
 const { ModuleStore, computeBuildId } = require('./modulePackages');
 const { createModuleDelivery, registerModuleHandlers, registerModuleProtocol } = require('./moduleDelivery');
 const { registerDocumentHandlers } = require('./documentHandlers');
+const { registerDeviceHubHandlers, stopAll: stopAllDeviceLinks } = require('./deviceHub');
 const { isAllowedAppUrl, isAllowedIpcSender, openExternalUrl } = require('./security');
 const { installGracefulClose } = require('./gracefulShutdown');
 const { createHttpSyncClient, createSyncRelay } = require('./syncRelay');
@@ -432,6 +433,15 @@ registerDocumentHandlers({
 });
 registerPrintingHandlers({ ipcMain, validateIpcSender, appDataDir: APP_DATA_DIR, MAX_PRINT_DATA });
 registerNotificationHandlers({ ipcMain, validateIpcSender });
+registerDeviceHubHandlers({
+  ipcMain,
+  validateIpcSender,
+  sendToAll: (channel, payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(channel, payload);
+    }
+  },
+});
 async function authorizeLicenseModeChange(username, password) {
   if (typeof username !== 'string' || username.trim().length === 0 || username.length > 128 ||
       typeof password !== 'string' || password.length === 0 || password.length > 1024) {
@@ -1026,6 +1036,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  try { stopAllDeviceLinks(); } catch { /* ignore */ }
   try { platformLiveSocket?.stop(); } catch { /* ignore */ }
   if (syncRelay) {
     void syncRelay.close().catch((error) => {

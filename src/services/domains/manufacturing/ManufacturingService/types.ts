@@ -126,6 +126,8 @@ export interface ProductionOrderMaterial {
   plannedQty: number;
   consumedQty: number;
   reservedQty: number;
+  /** Quantity issued to the line but later returned unused to the warehouse. */
+  returnedQty?: number;
   status: ProductionMaterialStatus;
   createdAt: string;
   updatedAt: string;
@@ -137,6 +139,12 @@ export interface ProductionOrderOperation {
   workCenterId: string;
   workCenterName?: string;
   sequence: number;
+  /** Routing template name copied from bom_operations when generated. */
+  operationName?: string | null;
+  /** Mandatory QC points declared on the BOM routing stage. */
+  qcPoints?: string | null;
+  /** bom_operations row this operation was generated from. */
+  bomOperationId?: string | null;
   plannedMinutes: number;
   actualMinutes: number;
   status: ProductionOperationStatus;
@@ -429,6 +437,9 @@ export interface QualityCheck {
   disposition: 'NONE' | 'ACCEPT' | 'SCRAP' | 'REWORK' | 'RETURN';
   dispositionQty: number;
   dispositionAt: string | null;
+  /** Routing operation (production_order_operations) this check inspected. */
+  operationId: string | null;
+  operationName?: string | null;
   notes: string | null;
   inspectorId: string | null;
   branchId: string | null;
@@ -453,6 +464,8 @@ export interface QualityCheckDefectInput {
 
 export interface CreateQualityCheckDTO {
   productionOrderId: string;
+  /** Optional routing operation this inspection covers (must belong to the order). */
+  operationId?: string;
   inspectionType?: 'INCOMING' | 'IN_PROCESS' | 'FINAL';
   result?: 'PASS' | 'FAIL' | 'PENDING' | 'CONDITIONAL';
   quantityInspected?: number;
@@ -621,6 +634,8 @@ export interface UpdateProductionLineDTO {
 }
 
 export interface UpdateBomDTO {
+  /** ETag / row_version captured when the form was opened (BR-027); a mismatch refuses the save. */
+  expectedVersion?: number;
   name?: string;
   version?: string;
   notes?: string | null;
@@ -663,6 +678,8 @@ export interface CreateProductionOrderDTO {
 }
 
 export interface UpdateProductionOrderDTO {
+  /** ETag / row_version captured when the form was opened (BR-027); a mismatch refuses the save. */
+  expectedVersion?: number;
   priority?: ProductionPriority;
   startDate?: string | null;
   dueDate?: string | null;
@@ -740,4 +757,123 @@ export interface ProductionScheduleOptions {
   excludeOrderIds?: string[];
   /** Scale factor applied to planned minutes (e.g. 1.2 = 20% slower). */
   minutesScale?: number;
+}
+
+/** One row of the scrap & rework registry (quality disposition log). */
+export interface ScrapReworkEntry {
+  checkId: string;
+  productionOrderId: string;
+  orderNumber: string;
+  orderStatus: ProductionOrderStatus;
+  productId: string;
+  productName: string;
+  branchId: string | null;
+  branchName: string | null;
+  inspectionType: 'INCOMING' | 'IN_PROCESS' | 'FINAL';
+  result: 'PASS' | 'FAIL' | 'PENDING' | 'CONDITIONAL';
+  quantityInspected: number;
+  quantityAccepted: number;
+  quantityRejected: number;
+  /** Rejected quantity still awaiting a disposition decision. */
+  pendingQty: number;
+  disposition: 'NONE' | 'ACCEPT' | 'SCRAP' | 'REWORK' | 'RETURN';
+  dispositionQty: number;
+  dispositionAt: string | null;
+  notes: string | null;
+  defects: QualityCheckDefect[];
+  /** Posted scrap loss value (ledger Dr 5201) for SCRAP dispositions. */
+  scrapCost: number;
+  /** Value returned to WIP (ledger Dr 1205) for REWORK dispositions. */
+  reworkValue: number;
+  reworkOrderId: string | null;
+  reworkOrderNumber: string | null;
+  reworkOrderStatus: ProductionOrderStatus | null;
+  createdAt: string;
+}
+
+/** Root-cause aggregation across scrapped/reworked quantities. */
+export interface ScrapCauseAnalysisRow {
+  defectCodeId: string;
+  defectCode: string;
+  defectName: string;
+  scrapQty: number;
+  reworkQty: number;
+  totalQty: number;
+  checksCount: number;
+}
+
+export interface ScrapReworkReport {
+  /** Checks that already have a disposition or rejected quantity. */
+  entries: ScrapReworkEntry[];
+  /** Rejected quantities still awaiting a quality decision. */
+  pending: ScrapReworkEntry[];
+  causeAnalysis: ScrapCauseAnalysisRow[];
+  totals: {
+    scrapQty: number;
+    scrapCost: number;
+    reworkQty: number;
+    reworkValue: number;
+    returnQty: number;
+    pendingQty: number;
+    pendingChecks: number;
+  };
+}
+
+/** Daily production snapshot for the manufacturing overview dashboard. */
+export interface DailyProductionSnapshot {
+  date: string;
+  /** Remaining quantity of orders due today (planned target). */
+  targetQty: number;
+  ordersDueToday: number;
+  /** Good output received into stock today (product batches). */
+  producedQty: number;
+  ordersRunning: number;
+  downtimeEvents: number;
+  downtimeMinutes: number;
+  scrapQtyToday: number;
+  progressPercent: number | null;
+  byProduct: Array<{ productName: string; qty: number }>;
+  byShift: Array<{
+    shiftName: string;
+    producedQty: number;
+    goodQty: number;
+    scrapQty: number;
+    downtimeMinutes: number;
+  }>;
+}
+
+/** One finished-goods receipt (product batch) for the receipt registry. */
+export interface ProductionReceiptRow {
+  batchId: string;
+  batchNumber: string;
+  productId: string;
+  productName: string;
+  orderId: string;
+  orderNumber: string;
+  orderStatus: ProductionOrderStatus;
+  quantity: number;
+  quantityRemaining: number;
+  warehouseId: string | null;
+  warehouseName: string | null;
+  productionDate: string | null;
+  receivedDate: string | null;
+  qcHeldQty: number;
+  createdAt: string;
+}
+
+/** Optional receipt details for completeOrder: units produced but not
+ * received as good output (rejected → scrap record, reworked → rework order). */
+export interface ProductionReceiptDetails {
+  rejectedQuantity?: number;
+  reworkQuantity?: number;
+  notes?: string;
+}
+
+/** A business document linked to a production order (detail-page related tab). */
+export interface ProductionOrderRelatedDocument {
+  kind: 'SALES_ORDER' | 'GOODS_RECEIPT' | 'PURCHASE_INVOICE' | 'REWORK_ORDER';
+  id: string;
+  number: string;
+  label: string;
+  status: string | null;
 }

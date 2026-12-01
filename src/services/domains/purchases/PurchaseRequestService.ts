@@ -1,3 +1,4 @@
+import { SodEngine } from '../security/SodEngine';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { v4 as uuidv4 } from 'uuid';
 import { AuthService } from '../auth/AuthService';
@@ -82,6 +83,26 @@ export class PurchaseRequestService {
     PermissionService.require(actor, 'ui.purchases.requests.view');
     const { sql, params } = this.buildRequestsQuery(actor, search, status);
     return this.db.queryAsync<PurchaseRequest>(sql, params);
+  }
+
+  public getRequest(id: string): PurchaseRequest | null {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.purchases.requests.view');
+    const scope = this.branchAccess.sqlScope('pr.branch_id', undefined, actor);
+    return this.db.query<PurchaseRequest>(
+      `SELECT pr.*, u.full_name AS requester_name, du.full_name AS decided_by_name,
+        b.name AS branch_name, w.name AS warehouse_name,
+        (SELECT COUNT(*) FROM purchase_request_items pri WHERE pri.request_id = pr.id) AS items_count,
+        (SELECT COALESCE(SUM(pri.quantity_m2 * pri.estimated_unit_cost), 0) / 100.0
+           FROM purchase_request_items pri WHERE pri.request_id = pr.id) AS estimated_total
+       FROM purchase_requests pr
+       LEFT JOIN users u ON u.id = pr.requested_by
+       LEFT JOIN users du ON du.id = pr.decided_by
+       LEFT JOIN branches b ON b.id = pr.branch_id
+       LEFT JOIN warehouses w ON w.id = pr.warehouse_id
+       WHERE pr.id = ? AND ${scope.clause}`,
+      [id, ...scope.params]
+    )[0] || null;
   }
 
   public getProjectRequests(projectId: string): PurchaseRequest[] {
@@ -179,11 +200,13 @@ export class PurchaseRequestService {
           ]
         );
       }
+      const estimatedTotal = items.reduce((sum, item) => sum + (Number(item.quantityM2) || 0) * (Number(item.estimatedUnitCost) || 0), 0);
+      new SodEngine().recordDuty('PURCHASE_REQUEST', id, 'CREATE', actor, round2(estimatedTotal));
       return this.getRequests().find((r) => r.id === id)!;
     });
   }
 
-  public decide(id: string, status: 'APPROVED' | 'REJECTED' | 'ORDERED' | 'CANCELLED'): void {
+  public decide(id: string, status: 'APPROVED' | 'REJECTED' | 'ORDERED' | 'CANCELLED', options: { sodOverrideReason?: string } = {}): void {
     const actor = AuthService.requireAuth();
     const requiredPermission = status === 'APPROVED' || status === 'ORDERED'
       ? 'ui.purchases.requests.approve'
@@ -192,17 +215,27 @@ export class PurchaseRequestService {
         : 'ui.purchases.requests.cancel_request';
     PermissionService.require(actor, requiredPermission);
     const scope = this.branchAccess.sqlScope('branch_id', undefined, actor);
-    const req = this.db.query<{ status: string }>(
-      `SELECT status FROM purchase_requests WHERE id = ? AND ${scope.clause}`,
+    const req = this.db.query<{ status: string; requestedBy: string }>(
+      `SELECT status, requested_by AS requestedBy FROM purchase_requests WHERE id = ? AND ${scope.clause}`,
       [id, ...scope.params]
     )[0];
     if (!req) throw new Error('الطلب غير موجود.');
     if (req.status !== 'PENDING' && !(req.status === 'APPROVED' && status === 'ORDERED')) {
       throw new Error('لا يمكن تعديل طلب مغلق أو تنفيذ هذا الانتقال من حالته الحالية.');
     }
+    const sod = new SodEngine();
+    if (status === 'APPROVED') {
+      const total = Number(this.db.query<{ t: number }>(
+        `SELECT COALESCE(SUM(quantity_m2 * estimated_unit_cost), 0) / 100.0 AS t FROM purchase_request_items WHERE request_id = ?`, [id])[0]?.t) || 0;
+      sod.evaluate({
+        recordType: 'PURCHASE_REQUEST', recordId: id, duty: 'APPROVE', actor, magnitude: round2(total),
+        priors: [{ duty: 'CREATE', userId: req.requestedBy }], overrideReason: options.sodOverrideReason,
+      });
+    }
     this.db.run(
       `UPDATE purchase_requests SET status = ?, decided_by = ?, decided_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [status, actor.id, id]
     );
+    if (status === 'APPROVED') sod.recordDuty('PURCHASE_REQUEST', id, 'APPROVE', actor);
   }
 }

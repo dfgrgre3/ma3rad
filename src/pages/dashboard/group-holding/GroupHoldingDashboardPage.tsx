@@ -92,7 +92,7 @@ export const GroupHoldingDashboardPage: React.FC = () => {
   const totals = data?.totals;
   const companyQs = (companyId?: string) => (companyId ? `?company=${encodeURIComponent(companyId)}` : '');
   const mfgQs = (companyId?: string) =>
-    `/manufacturing?tab=orders${companyId ? `&company=${encodeURIComponent(companyId)}` : ''}`;
+    `/manufacturing/orders${companyId ? `&company=${encodeURIComponent(companyId)}` : ''}`;
 
   return (
     <div className="erp-page space-y-4">

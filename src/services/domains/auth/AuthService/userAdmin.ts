@@ -1,3 +1,4 @@
+import { SodEngine } from '../../security/SodEngine';
 import { DatabaseManager } from '../../../../database/repositories/databaseManager';
 import type { User, UserRole } from '../../../../types';
 import bcrypt from 'bcryptjs';
@@ -16,21 +17,66 @@ import { CentralTenantUserSyncService } from '../../platform/CentralTenantUserSy
 export class AuthServiceUserAdmin extends AuthServicePins {
   public getAllUsers(): User[] {
     PermissionService.require(AuthServiceUserAdmin.requireAuth(), 'ui.users.users.view');
-    const rows = this.db.query<any>(`SELECT id, username, full_name, role, phone, is_active, created_at, updated_at FROM users ORDER BY full_name ASC`);
+    const rows = this.db.query<any>(`SELECT id, username, full_name, role, phone, email, is_active, must_change_password, created_at, updated_at FROM users ORDER BY full_name ASC`);
     return rows.map(r => ({
       id: r.id,
       username: r.username,
       fullName: r.fullName,
       role: r.role,
       phone: r.phone,
+      email: r.email ?? null,
       isActive: Boolean(r.isActive),
+      mustChangePassword: Boolean(r.mustChangePassword),
       createdAt: r.createdAt,
       updatedAt: r.updatedAt
     }));
   }
 
+  /**
+   * صفحة 87 — دليل المستخدمين المثرى: بريد، قسم، مصنع/فرع، آخر تسجيل دخول
+   * وعدد الجلسات النشطة — كل ذلك من الجداول الموجودة دون تكرار بيانات.
+   */
+  public getUserDirectory(): Array<{
+    id: string; username: string; fullName: string; email: string | null;
+    role: string; phone: string | null; isActive: boolean; mustChangePassword: boolean;
+    departmentName: string | null; branchName: string | null;
+    lastLoginAt: string | null; activeSessions: number;
+  }> {
+    PermissionService.require(AuthServiceUserAdmin.requireAuth(), 'ui.users.users.view');
+    return this.db.query<any>(`
+      SELECT u.id, u.username, u.full_name AS fullName, u.email, u.role, u.phone,
+             u.is_active AS isActive, u.must_change_password AS mustChangePassword,
+             d.name AS departmentName,
+             COALESCE(b.name, ub.name) AS branchName,
+             (SELECT MAX(lh.created_at) FROM login_history lh
+               WHERE lh.user_id = u.id AND lh.succeeded = 1) AS lastLoginAt,
+             (SELECT COUNT(*) FROM user_sessions s
+               WHERE s.user_id = u.id AND s.is_active = 1) AS activeSessions
+      FROM users u
+      LEFT JOIN employees e ON e.user_id = u.id AND e.is_active = 1
+      LEFT JOIN departments d ON d.id = e.department_id
+      LEFT JOIN branches b ON b.id = u.branch_id
+      LEFT JOIN users_branches ubr ON ubr.user_id = u.id
+      LEFT JOIN branches ub ON ub.id = ubr.branch_id
+      ORDER BY u.full_name ASC
+    `).map((r) => ({
+      id: r.id,
+      username: r.username,
+      fullName: r.fullName,
+      email: r.email ?? null,
+      role: r.role,
+      phone: r.phone ?? null,
+      isActive: Boolean(r.isActive),
+      mustChangePassword: Boolean(r.mustChangePassword),
+      departmentName: r.departmentName ?? null,
+      branchName: r.branchName ?? null,
+      lastLoginAt: r.lastLoginAt ?? null,
+      activeSessions: Number(r.activeSessions) || 0,
+    }));
+  }
+
   public createUser(
-    user: { username: string; password: string; fullName: string; role: UserRole; phone?: string; pinCode?: string; pinCiphertext?: string },
+    user: { username: string; password: string; fullName: string; role: UserRole; phone?: string; email?: string; pinCode?: string; pinCiphertext?: string },
     performedBy = 'usr_admin',
     actor?: User | null,
     options?: { approvalId?: string }
@@ -76,9 +122,9 @@ export class AuthServiceUserAdmin extends AuthServicePins {
 
     this.db.executeTransaction((db) => {
       db.run(`
-        INSERT INTO users (id, username, password_hash, full_name, role, phone, pin_code, pin_ciphertext, is_active, branch_id, branch_scope)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'ASSIGNED')
-      `, [id, user.username, hash, user.fullName, user.role, user.phone || null, pinHash, user.pinCiphertext || null, branchId]);
+        INSERT INTO users (id, username, password_hash, full_name, role, phone, email, pin_code, pin_ciphertext, is_active, branch_id, branch_scope)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'ASSIGNED')
+      `, [id, user.username, hash, user.fullName, user.role, user.phone || null, user.email?.trim() || null, pinHash, user.pinCiphertext || null, branchId]);
       if (approvalId) gate.consume(approvalId, 'USER', id, db);
       db.run(
         'INSERT INTO users_branches (user_id, branch_id) VALUES (?, ?)',
@@ -106,6 +152,7 @@ export class AuthServiceUserAdmin extends AuthServicePins {
       fullName: user.fullName,
       role: user.role,
       phone: user.phone,
+      email: user.email?.trim() || null,
       isActive: true,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
@@ -167,7 +214,7 @@ export class AuthServiceUserAdmin extends AuthServicePins {
 
   private getUserRecordById(id: string): { user: User; pinHash: string | null; pinCiphertext: string | null } | null {
     const row = this.db.query<any>(
-      `SELECT id, username, full_name, role, phone, pin_code, pin_ciphertext, is_active, created_at, updated_at
+      `SELECT id, username, full_name, role, phone, email, pin_code, pin_ciphertext, is_active, must_change_password, created_at, updated_at
        FROM users WHERE id = ?`,
       [id]
     )[0];
@@ -180,7 +227,7 @@ export class AuthServiceUserAdmin extends AuthServicePins {
 
   public updateUser(
     id: string,
-    patch: Partial<Pick<User, 'fullName' | 'role' | 'phone' | 'isActive'>> & { pinCode?: string; pinCiphertext?: string },
+    patch: Partial<Pick<User, 'fullName' | 'role' | 'phone' | 'email' | 'isActive'>> & { pinCode?: string; pinCiphertext?: string },
     actor?: User | null,
     options?: { approvalId?: string }
   ): User {
@@ -197,6 +244,9 @@ export class AuthServiceUserAdmin extends AuthServicePins {
     }
     if (existing.id === subject.id && patch.role && patch.role !== 'ADMIN' && existing.role === 'ADMIN') {
       throw new Error('لا يمكنك إزالة صلاحية مدير النظام عن حسابك الحالي.');
+    }
+    if (existing.id === subject.id && patch.role !== undefined && patch.role !== existing.role) {
+      new SodEngine().evaluate({ recordType: 'USER', recordId: id, duty: 'SELF_GRANT', actor: subject });
     }
     if (patch.role === 'SUPER_ADMIN' && existing.role !== 'SUPER_ADMIN') {
       throw new Error('لا يمكن ترقية أي مستخدم إلى دور مالك المنصة (SUPER_ADMIN) من إدارة المستخدمين.');
@@ -229,12 +279,13 @@ export class AuthServiceUserAdmin extends AuthServicePins {
 
     this.db.executeTransaction((db) => {
       db.run(
-        `UPDATE users SET full_name = ?, role = ?, phone = ?, pin_code = ?, pin_ciphertext = ?, is_active = ?, updated_at = ?
+        `UPDATE users SET full_name = ?, role = ?, phone = ?, email = ?, pin_code = ?, pin_ciphertext = ?, is_active = ?, updated_at = ?
          WHERE id = ?`,
         [
           patch.fullName ?? existing.fullName,
           patch.role ?? existing.role,
           patch.phone ?? existing.phone ?? null,
+          patch.email === undefined ? (existing.email ?? null) : (patch.email?.trim() || null),
           pinHash,
           pinCiphertext,
           (patch.isActive ?? existing.isActive) ? 1 : 0,
@@ -267,7 +318,7 @@ export class AuthServiceUserAdmin extends AuthServicePins {
     AuthServiceUserAdmin.validatePasswordPolicy(newPassword, existing.username);
     const hash = bcrypt.hashSync(newPassword, bcrypt.genSaltSync(10));
     this.db.executeTransaction(() => {
-      this.db.run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', [
+      this.db.run('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', [
         hash,
         new Date().toISOString(),
         id,
@@ -311,6 +362,45 @@ export class AuthServiceUserAdmin extends AuthServicePins {
       identityUserId: existing.id,
       username: existing.username,
     });
+  }
+
+  /** صفحة 87 — فرض تغيير كلمة المرور عند أول دخول قادم + إنهاء الجلسات. */
+  public forcePasswordChange(id: string, actor?: User | null): void {
+    const subject = this.requireActor(actor);
+    PermissionService.require(subject, 'ui.users.users.reset_password');
+    const existing = this.getUserRecordById(id)?.user;
+    if (!existing) throw new Error('المستخدم غير موجود.');
+    if (existing.id === subject.id) throw new Error('لا يمكنك إجبار حسابك الحالي على تغيير كلمة المرور.');
+    this.db.executeTransaction(() => {
+      this.db.run('UPDATE users SET must_change_password = 1, updated_at = ? WHERE id = ?', [
+        new Date().toISOString(), id,
+      ]);
+      this.db.run(
+        `UPDATE user_sessions SET is_active = 0, ended_at = ?, end_reason = 'REVOKED'
+         WHERE user_id = ? AND is_active = 1`,
+        [new Date().toISOString(), id]
+      );
+    });
+    this.audit(subject, 'فرض تغيير كلمة مرور مستخدم', 'USERS', id, null, { username: existing.username });
+  }
+
+  /** صفحة 87 — إنهاء جميع جلسات المستخدم النشطة (إخراج قسري). */
+  public revokeUserSessions(id: string, actor?: User | null): number {
+    const subject = this.requireActor(actor);
+    PermissionService.require(subject, 'ui.users.users.update');
+    const existing = this.getUserRecordById(id)?.user;
+    if (!existing) throw new Error('المستخدم غير موجود.');
+    const before = this.db.query<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM user_sessions WHERE user_id = ? AND is_active = 1', [id]
+    )[0];
+    this.db.run(
+      `UPDATE user_sessions SET is_active = 0, ended_at = ?, end_reason = 'REVOKED'
+       WHERE user_id = ? AND is_active = 1`,
+      [new Date().toISOString(), id]
+    );
+    const count = Number(before?.count) || 0;
+    this.audit(subject, 'إنهاء جلسات مستخدم', 'USERS', id, null, { username: existing.username, revoked: count });
+    return count;
   }
 
   public getLoginHistory(userId?: string, limit = 100): any[] {

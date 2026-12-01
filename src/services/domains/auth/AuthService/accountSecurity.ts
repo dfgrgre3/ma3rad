@@ -20,7 +20,7 @@ export class AuthServiceAccountSecurity extends AuthServiceUserAdmin {
     }
     AuthServiceAccountSecurity.validatePasswordPolicy(newPassword, currentUser.username);
     this.db.executeTransaction(() => {
-      this.db.run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', [
+      this.db.run('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', [
         bcrypt.hashSync(newPassword, bcrypt.genSaltSync(10)),
         new Date().toISOString(),
         currentUser.id,
@@ -61,7 +61,7 @@ export class AuthServiceAccountSecurity extends AuthServiceUserAdmin {
     const salt = await bcrypt.genSalt(10);
     const hash = await bcrypt.hash(newPassword, salt);
     this.db.executeTransaction(() => {
-      this.db.run('UPDATE users SET password_hash = ?, full_name = ?, updated_at = ? WHERE id = ?', [
+      this.db.run('UPDATE users SET password_hash = ?, full_name = ?, must_change_password = 0, updated_at = ? WHERE id = ?', [
         hash,
         updatedFullName ?? currentUser.fullName,
         new Date().toISOString(),

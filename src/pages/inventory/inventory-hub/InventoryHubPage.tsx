@@ -1,17 +1,15 @@
 import React, { lazy } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
-  Activity, ArrowLeftRight, Barcode, BookmarkPlus, ClipboardList, Layers,
-  PackageSearch, Scale, ShieldAlert, Wrench,
+  Activity, ArrowLeftRight, Barcode, BookmarkPlus, CalendarClock, ClipboardList, Layers,
+  Package, PackageSearch, Scale, ShieldAlert, Wrench, FileText,
 } from 'lucide-react';
 import { useRouteAccess } from '../../../hooks/domains/auth/useRouteAccess';
 import { useActivityPageCopy } from '../../../hooks/domains/config/useBusinessTerm';
 import { resolveHubTabs } from '../../../config/activityHubTabs';
-import { ActivityHubSummary } from '../../../components/dashboard/activity/ActivityHubSummary';
 import { WorkspaceHub } from '../../common/workspace-hub/WorkspaceHub';
 import type { WorkspaceHubTab } from '../../common/workspace-hub/WorkspaceHub';
 
-const InventoryView = lazy(() => import('../../../components/inventory/InventoryView').then((module) => ({ default: module.InventoryView })));
 const StockLedgerPage = lazy(() => import('../stock-ledger/StockLedgerPage').then((module) => ({ default: module.StockLedgerPage })));
 const InventoryCountPage = lazy(() => import('../inventory-count/InventoryCountPage').then((module) => ({ default: module.InventoryCountPage })));
 const InventoryValuationPage = lazy(() => import('../inventory-valuation/InventoryValuationPage').then((module) => ({ default: module.InventoryValuationPage })));
@@ -22,9 +20,16 @@ const WarehouseLocationsPage = lazy(() => import('../warehouse-locations/Warehou
 const DamageQuarantinePage = lazy(() => import('../damage-quarantine/DamageQuarantinePage').then((module) => ({ default: module.DamageQuarantinePage })));
 const InventoryReconciliationPage = lazy(() => import('../inventory-reconciliation/InventoryReconciliationPage').then((module) => ({ default: module.InventoryReconciliationPage })));
 const IntercompanyPage = lazy(() => import('../intercompany/IntercompanyPage').then((module) => ({ default: module.IntercompanyPage })));
+const MaterialIssuePage = lazy(() => import('../material-issues/MaterialIssuePage').then((module) => ({ default: module.MaterialIssuePage })));
+const LotsPage = lazy(() => import('../lots/LotsPage').then((module) => ({ default: module.LotsPage })));
+const InventoryDashboardPage = lazy(() => import('../dashboard/InventoryDashboardPage').then((module) => ({ default: module.InventoryDashboardPage })));
+const PackagingPage = lazy(() => import('../packaging/PackagingPage').then((module) => ({ default: module.PackagingPage })));
+const PickingPage = lazy(() => import('../picking/PickingPage').then((module) => ({ default: module.PickingPage })));
+const WarehouseReceivingPage = lazy(() => import('../receiving/WarehouseReceivingPage').then((module) => ({ default: module.WarehouseReceivingPage })));
 
 const TABS: WorkspaceHubTab[] = [
-  { id: 'overview', label: 'نظرة عامة', path: '/inventory', icon: Layers },
+  { id: 'overview', label: 'لوحة المخزون', path: '/inventory', icon: Layers },
+  { id: 'receiving', label: 'الاستلام المخزني', path: '/inventory/receiving', icon: Package },
   { id: 'ledger', label: 'سجل الحركة', path: '/inventory/ledger', icon: Activity },
   { id: 'counts', label: 'الجرد', path: '/inventory/counts', icon: ClipboardList },
   { id: 'valuation', label: 'التقييم', path: '/inventory/valuation', icon: Scale },
@@ -35,10 +40,15 @@ const TABS: WorkspaceHubTab[] = [
   { id: 'damage-quarantine', label: 'التالف والحجر', path: '/inventory/damage-quarantine', icon: ShieldAlert },
   { id: 'reconciliation', label: 'المطابقة', path: '/inventory/reconciliation', icon: Scale },
   { id: 'intercompany', label: 'بين الشركات', path: '/inventory/intercompany', icon: ArrowLeftRight },
+  { id: 'picking', label: 'الشحن الداخلي والتجهيز', path: '/inventory/picking', icon: Package },
+  { id: 'packaging', label: 'التعبئة والملصقات', path: '/inventory/packaging', icon: Package },
+  { id: 'material-issues', label: 'أذون الصرف', path: '/inventory/material-issues', icon: FileText },
+  { id: 'lots', label: 'التشغيلات والصلاحية', path: '/inventory/lots', icon: CalendarClock },
 ];
 
 const PAGE_BY_TAB = {
-  overview: InventoryView,
+  overview: InventoryDashboardPage,
+  receiving: WarehouseReceivingPage,
   ledger: StockLedgerPage,
   counts: InventoryCountPage,
   valuation: InventoryValuationPage,
@@ -49,6 +59,10 @@ const PAGE_BY_TAB = {
   'damage-quarantine': DamageQuarantinePage,
   reconciliation: InventoryReconciliationPage,
   intercompany: IntercompanyPage,
+  picking: PickingPage,
+  packaging: PackagingPage,
+  'material-issues': MaterialIssuePage,
+  'lots': LotsPage,
 } as const;
 
 export const InventoryHubPage: React.FC = () => {
@@ -80,7 +94,6 @@ export const InventoryHubPage: React.FC = () => {
       showHeading={false}
       showTabs={false}
     >
-      {activeTab === 'overview' && <ActivityHubSummary />}
       <ActivePage />
     </WorkspaceHub>
   );

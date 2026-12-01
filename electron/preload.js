@@ -163,4 +163,15 @@ contextBridge.exposeInMainWorld('ceramisys', {
   notifications: {
     show: (payload) => ipcRenderer.invoke('notifications:show', payload),
   },
+  devices: {
+    hubStart: (payload) => ipcRenderer.invoke('devices:hub-start', payload),
+    hubStop: (payload) => ipcRenderer.invoke('devices:hub-stop', payload),
+    hubStatus: () => ipcRenderer.invoke('devices:hub-status'),
+    listSerialPorts: () => ipcRenderer.invoke('devices:list-serial-ports'),
+    onPunch: (callback) => {
+      const handler = (_event, payload) => callback(payload);
+      ipcRenderer.on('devices:punch', handler);
+      return () => ipcRenderer.removeListener('devices:punch', handler);
+    },
+  },
 });

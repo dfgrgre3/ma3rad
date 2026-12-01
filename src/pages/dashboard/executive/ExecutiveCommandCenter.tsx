@@ -1,8 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import {
   Activity, AlertTriangle, ArrowDownRight, ArrowLeftRight, ArrowUpRight, Banknote, Boxes,
-  Building2, ChevronLeft, CircleDollarSign, Factory, Landmark, Loader2, Package, ReceiptText,
-  RefreshCw, ShoppingBag, ShoppingCart, TrendingDown, TrendingUp, Users, Wallet,
+  Building2, ChevronLeft, CircleDollarSign, Factory, Gauge, Landmark, Loader2, Package, ReceiptText,
+  RefreshCw, ShoppingBag, ShoppingCart, Target, Timer, TrendingDown, TrendingUp, Users, Wallet,
 } from 'lucide-react';
 import {
   Area, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -383,6 +383,40 @@ export const ExecutiveCommandCenter: React.FC = () => {
               hint="مكوّنات نشطة تحت حد الطلب"
               icon={AlertTriangle}
               tone={data.manufacturing.bomStockAlerts > 0 ? 'warning' : 'positive'}
+              onClick={open('manufacturing')}
+            />
+            <CommandKpiCard
+              label="الإنتاج: مستهدف / فعلي"
+              value={data.manufacturing.targetQty ? `${commandFormatters.numberAr(data.manufacturing.producedQty ?? 0)} / ${commandFormatters.numberAr(data.manufacturing.targetQty)}` : '—'}
+              hint={data.manufacturing.targetQty
+                ? `تحقيق ${Math.round(((data.manufacturing.producedQty ?? 0) / (data.manufacturing.targetQty || 1)) * 100)}% — سليم ${commandFormatters.numberAr(data.manufacturing.goodQty ?? 0)}`
+                : 'لا توجد سجلات ورديات في الفترة'}
+              icon={Target}
+              tone={data.manufacturing.targetQty && (data.manufacturing.producedQty ?? 0) >= (data.manufacturing.targetQty || 1) ? 'positive' : 'info'}
+              onClick={open('manufacturing')}
+            />
+            <CommandKpiCard
+              label="نسبة الهالك"
+              value={data.manufacturing.scrapRate !== undefined ? `${data.manufacturing.scrapRate}%` : '—'}
+              hint={`هالك ${commandFormatters.numberAr(data.manufacturing.scrapQty ?? 0)} من ${commandFormatters.numberAr(data.manufacturing.producedQty ?? 0)} منتج`}
+              icon={Gauge}
+              tone={(data.manufacturing.scrapRate ?? 0) > 5 ? 'negative' : (data.manufacturing.scrapRate ?? 0) > 0 ? 'warning' : 'positive'}
+              onClick={open('manufacturing')}
+            />
+            <CommandKpiCard
+              label="توقف الماكينات"
+              value={data.manufacturing.downtimeMinutes !== undefined ? `${commandFormatters.numberAr(data.manufacturing.downtimeMinutes ?? 0)} د` : '—'}
+              hint="دقائق التوقف المسجلة في الفترة"
+              icon={Timer}
+              tone={(data.manufacturing.downtimeMinutes ?? 0) > 240 ? 'negative' : (data.manufacturing.downtimeMinutes ?? 0) > 0 ? 'warning' : 'positive'}
+              onClick={open('manufacturing')}
+            />
+            <CommandKpiCard
+              label="الالتزام بالمواعيد"
+              value={data.manufacturing.onTimeRate !== undefined && data.manufacturing.onTimeRate !== null ? `${data.manufacturing.onTimeRate}%` : '—'}
+              hint="أوامر مكتملة في موعدها من المكتملة في الفترة"
+              icon={Package}
+              tone={(data.manufacturing.onTimeRate ?? 100) >= 90 ? 'positive' : (data.manufacturing.onTimeRate ?? 100) >= 70 ? 'warning' : 'negative'}
               onClick={open('manufacturing')}
             />
           </div>

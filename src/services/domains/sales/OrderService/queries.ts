@@ -142,3 +142,76 @@ export function getStatusHistory(db: DatabaseManager, access: BranchAccessServic
     [orderId]
   );
 }
+
+export interface OrderRelatedDocument {
+  kind: 'QUOTATION' | 'INVOICE' | 'DELIVERY' | 'PRODUCTION_ORDER';
+  id: string;
+  number: string;
+  label: string;
+  status?: string | null;
+  date?: string | null;
+}
+
+/**
+ * Cross-module document chain for the order detail page (spec: المستندات
+ * المرتبطة). Read-only aggregation — each source keeps owning its writes.
+ */
+export function getOrderRelatedDocuments(
+  db: DatabaseManager,
+  access: BranchAccessService,
+  orderId: string
+): OrderRelatedDocument[] {
+  PermissionService.require(AuthService.requireAuth(), 'sales.view');
+  const order = getOrder(db, access, orderId);
+  if (!order) return [];
+  const related: OrderRelatedDocument[] = [];
+
+  if (order.quotationId) {
+    const q = db.query<{ id: string; quotation_number: string; status: string | null; date: string | null }>(
+      `SELECT id, quotation_number, status, date FROM quotations WHERE id = ?`, [order.quotationId]
+    )[0];
+    if (q) related.push({ kind: 'QUOTATION', id: q.id, number: q.quotation_number, label: `عرض سعر ${q.quotation_number}`, status: q.status, date: q.date });
+  }
+
+  if (order.invoiceId) {
+    related.push({
+      kind: 'INVOICE',
+      id: order.invoiceId,
+      number: order.invoiceNumber || order.invoiceId,
+      label: `فاتورة ${order.invoiceNumber || ''}`.trim(),
+      status: order.billingStatus || null,
+    });
+  }
+
+  for (const d of db.query<{ id: string; delivery_number: string; status: string | null; date: string | null; driver_name: string | null }>(
+    `SELECT dl.id, dl.delivery_number, dl.status, dl.date, dr.full_name AS driver_name
+     FROM deliveries dl LEFT JOIN drivers dr ON dr.id = dl.driver_id
+     WHERE dl.order_id = ? ORDER BY dl.date DESC`,
+    [orderId]
+  )) {
+    related.push({
+      kind: 'DELIVERY',
+      id: d.id,
+      number: d.delivery_number,
+      label: `تسليم ${d.delivery_number}${d.driver_name ? ` — ${d.driver_name}` : ''}`,
+      status: d.status,
+      date: d.date,
+    });
+  }
+
+  for (const po of db.query<{ id: string; order_number: string; status: string | null; due_date: string | null }>(
+    `SELECT id, order_number, status, due_date FROM production_orders WHERE sales_order_id = ? ORDER BY created_at DESC`,
+    [orderId]
+  )) {
+    related.push({
+      kind: 'PRODUCTION_ORDER',
+      id: po.id,
+      number: po.order_number,
+      label: `أمر إنتاج ${po.order_number}`,
+      status: po.status,
+      date: po.due_date,
+    });
+  }
+
+  return related;
+}

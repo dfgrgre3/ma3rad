@@ -3,8 +3,8 @@ import { DataTable } from '../../../components/ui/DataTable';
 import { resolveActivitySubTabs } from '../../../config/activityElementSpec';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import {
-  CheckCircle2, Cpu, Download, Fingerprint, Plus, RefreshCw, Smartphone,
-  Trash2, Upload,
+  CheckCircle2, Cpu, Download, Fingerprint, Play, Plus, Radio, RefreshCw, Smartphone,
+  Square, Trash2, Upload,
 } from 'lucide-react';
 import {
   AttendanceDeviceService, AttendanceDevice, AttendanceDeviceInput, AttendanceDeviceRecord,
@@ -15,6 +15,11 @@ import { EmployeeService, Employee } from '../../../services/domains/hr/Employee
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
 import { useTabPermissions } from '../../../hooks/domains/auth/useTabPermissions';
 import { StatCard as UiStatCard } from '../../../components/ui/Card';
+import {
+  DeviceLinkService, DeviceLinkConfig, DeviceLinkProtocol, DeviceLinkStatus,
+  DevicePunchEvent, DEVICE_LINK_PROTOCOLS, deviceLinkKey, deviceLinkProtocolLabel,
+  isDeviceBridgeAvailable, toDeviceEventType,
+} from '../../../services/shared/DeviceLinkService';
 
 
 const statTone = (cls: string): 'default' | 'success' | 'danger' | 'warning' =>
@@ -23,12 +28,13 @@ const statTone = (cls: string): 'default' | 'success' | 'danger' | 'warning' =>
 const StatCard: React.FC<{ label: string; value: React.ReactNode; hint?: React.ReactNode; icon?: React.ReactNode; tone?: string }> = ({ label, value, hint, icon, tone }: any) => (
   <UiStatCard label={label} value={value} hint={hint} icon={icon} tone={statTone(tone || '')} />
 );
-type Tab = 'devices' | 'records' | 'import' | 'mobile';
+type Tab = 'devices' | 'records' | 'import' | 'live' | 'mobile';
 
 const TAB_PERMISSIONS: Record<Tab, readonly string[]> = {
   devices: ['hr.attendance.manage', 'employees.attendance.manage'],
   records: ['employees.attendance.view', 'employees.attendance.manage', 'employees.attendance.approve', 'hr.attendance.manage'],
   import: ['employees.attendance.manage', 'hr.attendance.manage'],
+  live: ['employees.attendance.manage', 'hr.attendance.manage'],
   mobile: ['employees.attendance.view', 'employees.attendance.manage', 'employees.attendance.approve', 'hr.attendance.manage'],
 };
 
@@ -87,11 +93,12 @@ const emptyDeviceForm = (): AttendanceDeviceInput & { port: number | null } => (
 export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const [tab, setTab] = useState<Tab>('devices');
   const canTab = useTabPermissions<Tab>(TAB_PERMISSIONS);
-  const anyTabAllowed = (['devices', 'records', 'import', 'mobile'] as Tab[]).some(canTab);
+  const anyTabAllowed = (['devices', 'records', 'import', 'live', 'mobile'] as Tab[]).some(canTab);
   const tabs: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
     { id: 'devices', label: 'الأجهزة', icon: <Cpu className="h-4 w-4" /> },
     { id: 'records', label: 'سجلات البصمة', icon: <Fingerprint className="h-4 w-4" /> },
     { id: 'import', label: 'استيراد السجلات', icon: <Upload className="h-4 w-4" /> },
+    { id: 'live', label: 'الربط المباشر', icon: <Radio className="h-4 w-4" /> },
     { id: 'mobile', label: 'حضور الجوال', icon: <Smartphone className="h-4 w-4" /> },
   ];
   const visibleTabs = resolveActivitySubTabs(tabs.filter((t) => canTab(t.id)), '/hr/attendance-devices');
@@ -118,6 +125,15 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
   const [mapCodeForm, setMapCodeForm] = useState({ employeeId: '', employeeCode: '' });
   const [selectedRawRecord, setSelectedRawRecord] = useState<AttendanceDeviceRecord | null>(null);
   const [linkEmployeeId, setLinkEmployeeId] = useState('');
+
+  const [liveLinks, setLiveLinks] = useState<DeviceLinkConfig[]>([]);
+  const [linkStatuses, setLinkStatuses] = useState<Record<string, DeviceLinkStatus>>({});
+  const [liveFeed, setLiveFeed] = useState<DevicePunchEvent[]>([]);
+  const [linkForm, setLinkForm] = useState({
+    hrDeviceId: '', protocol: 'adms-tcp' as DeviceLinkProtocol,
+    host: '', port: '4370', path: '', intervalMs: '30000', autoStart: true,
+  });
+  const bridgeAvailable = isDeviceBridgeAvailable();
 
   const [mobileFilter, setMobileFilter] = useState<'' | 'PENDING' | 'VERIFIED' | 'REJECTED'>('');
   const [mobileForm, setMobileForm] = useState({
@@ -176,8 +192,85 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
     }
   }, [mobileFilter]);
 
+  const loadLiveLinks = useCallback(() => {
+    if (!canTab('live')) return;
+    setLiveLinks(DeviceLinkService.getAll());
+    void DeviceLinkService.status().then((list) => {
+      const map: Record<string, DeviceLinkStatus> = {};
+      list.forEach((s) => { map[s.key] = s; });
+      setLinkStatuses(map);
+    }).catch(() => undefined);
+  }, [canTab]);
+
+  useEffect(() => { if (activeTab === 'live' && canTab('live')) loadLiveLinks(); }, [activeTab, loadLiveLinks, canTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'live' || !canTab('live') || !bridgeAvailable) return;
+    const unsub = DeviceLinkService.onPunch((event) => {
+      setLiveFeed((prev) => [event, ...prev].slice(0, 30));
+    });
+    const timer = setInterval(loadLiveLinks, 8000);
+    return () => { unsub(); clearInterval(timer); };
+  }, [activeTab, canTab, bridgeAvailable, loadLiveLinks]);
+
   useEffect(() => { if (activeTab === 'records' && canTab('records')) loadRecords(); }, [activeTab, loadRecords, canTab]);
   useEffect(() => { if (activeTab === 'mobile' && canTab('mobile')) loadMobile(); }, [activeTab, loadMobile, canTab]);
+
+  const defaultLinkPort = (protocol: DeviceLinkProtocol): string =>
+    protocol === 'serial' ? '9600'
+      : protocol === 'adms-https' ? '443'
+        : protocol === 'adms-http' || protocol === 'json-http' ? '80' : '4370';
+
+  const [serialPorts, setSerialPorts] = useState<Array<{ path: string; manufacturer: string | null }>>([]);
+  const [serialPortsLoading, setSerialPortsLoading] = useState(false);
+  const detectSerialPorts = async () => {
+    setSerialPortsLoading(true);
+    try {
+      const res = await window.ceramisys?.devices?.listSerialPorts?.();
+      if (res?.ok) setSerialPorts(res.ports || []);
+      else setError(res?.error || 'تعذر كشف منافذ السيريال.');
+    } catch {
+      setError('تعذر كشف منافذ السيريال — يتطلب تطبيق سطح المكتب.');
+    } finally {
+      setSerialPortsLoading(false);
+    }
+  };
+
+  const saveLink = () => {
+    setError(null);
+    if (!linkForm.hrDeviceId) { setError('اختر جهاز الحضور أولاً.'); return; }
+    if (!linkForm.host.trim()) { setError('أدخل عنوان IP/اسم مضيف الجهاز.'); return; }
+    DeviceLinkService.save({
+      hrDeviceId: linkForm.hrDeviceId,
+      protocol: linkForm.protocol,
+      host: linkForm.host.trim(),
+      port: Math.min(65535, Math.max(1, Number(linkForm.port) || Number(defaultLinkPort(linkForm.protocol)))),
+      path: linkForm.path.trim() || undefined,
+      intervalMs: linkForm.protocol.includes('http') ? Math.max(5000, Number(linkForm.intervalMs) || 30000) : undefined,
+      autoStart: linkForm.autoStart,
+    });
+    setNotice('تم حفظ إعداد الربط. اضغط «بدء» لتفعيل الاتصال الآن.');
+    loadLiveLinks();
+  };
+
+  const startLink = async (config: DeviceLinkConfig) => {
+    setError(null);
+    const res = await DeviceLinkService.start(config);
+    if (!res.ok) setError(res.error || 'تعذر بدء الاتصال بالجهاز.');
+    else setNotice(`بدأ الاتصال بـ ${devices.find((d) => d.id === config.hrDeviceId)?.deviceName || config.hrDeviceId}.`);
+    loadLiveLinks();
+  };
+
+  const stopLink = async (hrDeviceId: string) => {
+    await DeviceLinkService.stop(hrDeviceId);
+    loadLiveLinks();
+  };
+
+  const deleteLink = async (hrDeviceId: string) => {
+    await DeviceLinkService.stop(hrDeviceId);
+    DeviceLinkService.remove(hrDeviceId);
+    loadLiveLinks();
+  };
 
   const run = (action: () => void, success?: string) => {
     setError(null);
@@ -618,6 +711,156 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
                     <li>السجلات المكررة لنفس الموظف والوقت تُتجاهل تلقائياً.</li>
                   </ul>
                   <p className="text-[10px] leading-4 text-muted">بعد الاستيراد استخدم «سجلات البصمة» ثم «معالجة المعلقة» لتحويل السجلات إلى حضور فعلي.</p>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'live' && canTab('live') && (
+              <div className="space-y-4">
+                {!bridgeAvailable && (
+                  <div className="rounded-xl border border-warning-border bg-warning-soft px-4 py-3 text-xs font-semibold text-warning">
+                    الربط المباشر مع الأجهزة يتطلب تطبيق سطح المكتب (Electron). في المتصفح استخدم تبويب «استيراد السجلات».
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_400px]">
+                  <div className="space-y-3">
+                    <div className="rounded-xl border border-line bg-surface p-4">
+                      <h2 className="flex items-center gap-1.5 text-sm font-black"><Radio className="h-4 w-4 text-primary" /> إعداد ربط جهاز</h2>
+                      <p className="mt-1 text-[11px] leading-5 text-muted">
+                        يربط جهازاً فعلياً (بصمة/وجه/بطاقة) بسجل جهاز حضور. البصمات الواردة تُسجَّل تلقائياً في «سجلات البصمة» مع منع التكرار.
+                      </p>
+                      <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                        <label className="block text-[10px] font-bold text-muted md:col-span-2">جهاز الحضور
+                          <select value={linkForm.hrDeviceId} onChange={(e) => setLinkForm((p) => ({ ...p, hrDeviceId: e.target.value }))} className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm">
+                            <option value="">اختر الجهاز</option>
+                            {devices.filter((d) => d.isActive).map((d) => <option key={d.id} value={d.id}>{d.deviceName} ({deviceTypeLabel[d.deviceType]})</option>)}
+                          </select>
+                        </label>
+                        <label className="block text-[10px] font-bold text-muted">بروتوكول الاتصال
+                          <select value={linkForm.protocol} onChange={(e) => {
+                            const protocol = e.target.value as DeviceLinkProtocol;
+                            setLinkForm((p) => ({ ...p, protocol, port: defaultLinkPort(protocol) }));
+                          }} className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm">
+                            {DEVICE_LINK_PROTOCOLS.map((p) => <option key={p} value={p}>{deviceLinkProtocolLabel(p)}</option>)}
+                          </select>
+                        </label>
+                        {linkForm.protocol === 'serial' ? (
+                          <>
+                            <label className="block text-[10px] font-bold text-muted">منفذ السيريال
+                              <div className="mt-1 flex gap-1.5">
+                                <select
+                                  value={serialPorts.some((p) => p.path === linkForm.host) ? linkForm.host : ''}
+                                  onChange={(e) => e.target.value && setLinkForm((p) => ({ ...p, host: e.target.value }))}
+                                  className="w-full rounded-lg border border-line px-3 py-2 text-sm"
+                                >
+                                  <option value="">— اكتشف المنافذ أو اكتب يدوياً —</option>
+                                  {serialPorts.map((p) => <option key={p.path} value={p.path}>{p.path}{p.manufacturer ? ` (${p.manufacturer})` : ''}</option>)}
+                                </select>
+                                <button type="button" onClick={() => void detectSerialPorts()} disabled={serialPortsLoading} className="shrink-0 rounded-lg border border-line px-2.5 text-[10px] font-bold text-ink hover:bg-surface-muted">
+                                  {serialPortsLoading ? '…' : 'كشف'}
+                                </button>
+                              </div>
+                              <input value={linkForm.host} onChange={(e) => setLinkForm((p) => ({ ...p, host: e.target.value }))} dir="ltr" placeholder="COM3" className="mt-1.5 w-full rounded-lg border border-line px-3 py-2 text-sm" />
+                            </label>
+                            <label className="block text-[10px] font-bold text-muted">معدل الباود
+                              <select value={linkForm.port} onChange={(e) => setLinkForm((p) => ({ ...p, port: e.target.value }))} className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm" dir="ltr">
+                                {['9600', '19200', '38400', '57600', '115200'].map((b) => <option key={b} value={b}>{b}</option>)}
+                              </select>
+                            </label>
+                          </>
+                        ) : (
+                          <>
+                            <label className="block text-[10px] font-bold text-muted">عنوان IP / المضيف
+                              <input value={linkForm.host} onChange={(e) => setLinkForm((p) => ({ ...p, host: e.target.value }))} dir="ltr" placeholder="192.168.1.201" className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm" />
+                            </label>
+                            <label className="block text-[10px] font-bold text-muted">المنفذ
+                              <input value={linkForm.port} onChange={(e) => setLinkForm((p) => ({ ...p, port: e.target.value }))} dir="ltr" className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm" />
+                            </label>
+                          </>
+                        )}
+                        {linkForm.protocol.includes('http') && (
+                          <>
+                            <label className="block text-[10px] font-bold text-muted">مسار نقطة النهاية
+                              <input value={linkForm.path} onChange={(e) => setLinkForm((p) => ({ ...p, path: e.target.value }))} dir="ltr" placeholder="/attlog.php" className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm" />
+                            </label>
+                            <label className="block text-[10px] font-bold text-muted">فترة السحب (مللي ثانية)
+                              <input value={linkForm.intervalMs} onChange={(e) => setLinkForm((p) => ({ ...p, intervalMs: e.target.value }))} dir="ltr" className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm" />
+                            </label>
+                          </>
+                        )}
+                        <label className="flex items-center gap-2 pt-5 text-[11px] font-bold text-ink">
+                          <input type="checkbox" checked={linkForm.autoStart} onChange={(e) => setLinkForm((p) => ({ ...p, autoStart: e.target.checked }))} className="h-4 w-4 accent-primary" />
+                          بدء الاتصال تلقائياً عند تشغيل البرنامج
+                        </label>
+                      </div>
+                      <button onClick={saveLink} disabled={!bridgeAvailable} className="mt-3 w-full rounded-lg bg-primary px-4 py-2.5 text-xs font-bold text-white hover:bg-primary disabled:opacity-50">حفظ إعداد الربط</button>
+                    </div>
+
+                    <div className="rounded-xl border border-line bg-surface">
+                      <div className="border-b border-line px-4 py-3"><h2 className="text-sm font-black">الروابط المحفوظة ({liveLinks.length})</h2></div>
+                      {liveLinks.length === 0 ? (
+                        <p className="px-4 py-6 text-center text-[11px] text-muted">لا توجد روابط بعد — أعدّ جهازاً من تبويب «الأجهزة» ثم اربطه هنا.</p>
+                      ) : (
+                        <div className="divide-y divide-line">
+                          {liveLinks.map((link) => {
+                            const status = linkStatuses[deviceLinkKey(link.hrDeviceId)];
+                            const device = devices.find((d) => d.id === link.hrDeviceId);
+                            const running = status && ['CONNECTED', 'CONNECTING', 'RECONNECTING'].includes(status.status);
+                            return (
+                              <div key={link.hrDeviceId} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2">
+                                    <span className="truncate text-xs font-black">{device?.deviceName || link.hrDeviceId}</span>
+                                    <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${status?.status === 'CONNECTED' ? 'border-success-border bg-success-soft text-success' : status?.status === 'ERROR' ? 'border-danger-border bg-danger-soft text-danger' : 'border-warning-border bg-warning-soft text-warning'}`}>
+                                      {status?.status === 'CONNECTED' ? 'متصل' : status?.status === 'ERROR' ? 'خطأ' : status?.status === 'RECONNECTING' ? 'يعيد المحاولة' : status?.status === 'CONNECTING' ? 'جارٍ الاتصال' : 'متوقف'}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 text-[10px] text-muted" dir="ltr">
+                                    {deviceLinkProtocolLabel(link.protocol)} — {link.host}:{link.port}
+                                    {status ? ` · ${status.punchesReceived} بصمة` : ''}
+                                  </div>
+                                  {status?.lastError && <div className="mt-0.5 text-[10px] font-semibold text-danger">{status.lastError}</div>}
+                                </div>
+                                <div className="flex gap-1.5">
+                                  {running ? (
+                                    <button onClick={() => void stopLink(link.hrDeviceId)} className="flex items-center gap-1 rounded-lg border border-danger-border bg-danger-soft px-2.5 py-1.5 text-[10px] font-bold text-danger"><Square className="h-3 w-3" /> إيقاف</button>
+                                  ) : (
+                                    <button onClick={() => void startLink(link)} disabled={!bridgeAvailable} className="flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-primary disabled:opacity-50"><Play className="h-3 w-3" /> بدء</button>
+                                  )}
+                                  <button onClick={() => void deleteLink(link.hrDeviceId)} className="rounded-lg border border-line px-2 py-1.5 text-muted hover:bg-danger-soft hover:text-danger"><Trash2 className="h-3.5 w-3.5" /></button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-line bg-surface">
+                    <div className="flex items-center justify-between border-b border-line px-4 py-3">
+                      <h2 className="text-sm font-black">آخر البصمات الواردة</h2>
+                      <button onClick={() => setLiveFeed([])} className="text-[10px] font-bold text-muted hover:text-ink">مسح</button>
+                    </div>
+                    <div className="max-h-[480px] divide-y divide-line overflow-y-auto">
+                      {liveFeed.length === 0 ? (
+                        <p className="px-4 py-6 text-center text-[11px] text-muted">لا توجد بصمات بعد — عند بدء الربط ستظهر هنا لحظياً.</p>
+                      ) : liveFeed.map((event, i) => (
+                        <div key={`${event.linkKey}-${event.punch.rawData}-${i}`} className="px-4 py-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold">{devices.find((d) => d.id === event.hrDeviceId)?.deviceName || event.hrDeviceId}</span>
+                            <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${event.error ? 'bg-danger-soft text-danger' : event.imported?.recordsDuplicate ? 'bg-surface-sunken text-muted' : 'bg-success-soft text-success'}`}>
+                              {event.error ? 'فشل' : event.imported?.recordsDuplicate ? 'مكرر' : event.imported ? 'سُجّلت' : '—'}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-muted" dir="ltr">
+                            {event.punch.employeeCode || '؟'} · {event.punch.deviceTimestamp || event.punch.rawData.slice(0, 40)} · {eventTypeLabel[toDeviceEventType(event.punch.deviceEventType)]}
+                          </div>
+                          {event.error && <div className="mt-0.5 text-[10px] font-semibold text-danger">{event.error}</div>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}

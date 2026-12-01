@@ -159,6 +159,7 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/employees/documents', all: ['hr.documents.view'] },
   { path: '/employees/recruitment', all: ['hr.recruitment.view'] },
   { path: '/manufacturing', all: ['manufacturing.view'] },
+  { path: '/manufacturing/shop-floor', any: ['manufacturing.view', 'manufacturing.orders.execute'] },
   { path: '/manufacturing/routing', all: ['manufacturing.view'] },
   {
     path: '/operations/shifts',
@@ -213,6 +214,7 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/settings/configuration-studio', any: ['settings.config_studio.view', 'settings.view'] },
   { path: '/settings/approvals', any: ['approvals.view', 'approvals.settings.manage', 'settings.view', 'settings.backup'] },
   { path: '/settings/license-mode', any: ['settings.license_mode.view', 'settings.license_mode.manage', 'admin.license.manage', 'settings.view'] },
+  { path: '/settings/devices', any: ['settings.view', 'settings.printers.manage'] },
   { path: '/users', all: ['users.view'] },
   { path: '/backup', all: ['settings.backup'] },
   { path: '/system-health', all: ['settings.health.view'] },

@@ -1,3 +1,4 @@
+import { RecordVersion } from '../../../../services/shared/optimisticLock';
 import React, { useMemo, useState } from 'react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { ProductPicker } from '../../../../components/products/ProductPicker';
@@ -71,6 +72,8 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
   const [routingBom, setRoutingBom] = useState<any | null>(null);
   const [routingOps, setRoutingOps] = useState<BomOpDraft[]>([]);
   const [editingBom, setEditingBom] = useState<any | null>(null);
+  /** ETag of the BOM when the edit dialog was opened (BR-027). */
+  const [editingVersion, setEditingVersion] = useState<number | undefined>(undefined);
   const [editForm, setEditForm] = useState({ name: '', version: '1.0', notes: '', validFrom: '', validTo: '', requiresFinalQc: false });
   const [editItems, setEditItems] = useState<BomItemDraft[]>([]);
   const [editBusy, setEditBusy] = useState(false);
@@ -167,6 +170,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
 
   const openEdit = (bom: any) => {
     setEditingBom(bom);
+    setEditingVersion(RecordVersion.get('bills_of_materials', bom.id));
     setEditForm({
       name: bom.name || '',
       version: bom.version || '1.0',
@@ -183,6 +187,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
     setEditBusy(true);
     try {
       service.updateBom(editingBom.id, {
+        expectedVersion: editingVersion,
         name: editForm.name,
         version: editForm.version,
         notes: editForm.notes,

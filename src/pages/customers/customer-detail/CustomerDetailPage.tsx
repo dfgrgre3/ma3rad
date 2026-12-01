@@ -20,9 +20,10 @@ import { useBusinessProfileMeta, useBusinessTerm } from '../../../hooks/domains/
 import { useActivityPathHidden } from '../../../hooks/domains/config/useActivityUi';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 import { OperationalFieldsForm } from '../../../components/products/OperationalFieldsForm';
+import { CustomerRelationsPanel } from './CustomerRelationsPanel';
 import { DataTable as UiDataTable } from '../../../components/ui/DataTable';
 
-type Tab = 'overview' | 'sales' | 'quotations' | 'orders' | 'needs' | 'payments' | 'returns' | 'debts' | 'projects' | 'activities' | 'timeline' | 'prices';
+type Tab = 'overview' | 'sales' | 'quotations' | 'orders' | 'needs' | 'payments' | 'returns' | 'debts' | 'projects' | 'activities' | 'timeline' | 'prices' | 'relations';
 
 type CustomerDetailRow = {
   id?: string;
@@ -56,6 +57,7 @@ const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: 'activities', label: 'الأنشطة', icon: Activity },
   { id: 'timeline', label: 'الجدول الزمني', icon: Clock },
   { id: 'prices', label: 'أسعار خاصة', icon: Tag },
+  { id: 'relations', label: 'جهات الاتصال والشكاوى', icon: Phone },
 ];
 
 const TAB_PERMISSIONS: Partial<Record<Tab, string>> = {
@@ -574,6 +576,7 @@ export const CustomerDetailPage: React.FC = () => {
             rows={L('timeline').map((r) => [r.n1, r.kind, r.date ? new Date(r.date).toLocaleString('ar-EG') : '—'])} />
         )}
 
+        {tab === 'relations' && id && <CustomerRelationsPanel customerId={id} canEdit={can('customers.update')} />}
         {tab === 'prices' && can('pricing.view') && (
           <div className="space-y-5">
             {pricingError && <div role="alert" className="rounded-xl border border-danger-border bg-danger-soft px-4 py-3 text-sm text-danger">{pricingError}</div>}

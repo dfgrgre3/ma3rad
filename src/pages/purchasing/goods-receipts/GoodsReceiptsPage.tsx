@@ -1,15 +1,14 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import { DataTable } from '../../../components/ui/DataTable';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
 import {
   PackageCheck, Plus, Search, CheckCircle2,
   AlertTriangle, ShieldAlert, ChevronDown, X,
-  Clock, Sparkles
+  Clock
 } from 'lucide-react';
 import {
-  ProcurementService, GoodsReceiptRow, GoodsReceiptItem
+  ProcurementService, GoodsReceiptRow
 } from '../../../services/domains/procurement/ProcurementService';
 import { PurchaseOrderService } from '../../../services/domains/purchases/PurchaseOrderService';
 import { SupplierService } from '../../../services/domains/suppliers/SupplierService';
@@ -50,8 +49,6 @@ export const GoodsReceiptsPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [expandedDetails, setExpandedDetails] = useState<(GoodsReceiptRow & { items: GoodsReceiptItem[] }) | null>(null);
 
   // Modal: New Goods Receipt
   const [modalOpen, setModalOpen] = useState(false);
@@ -103,18 +100,6 @@ export const GoodsReceiptsPage: React.FC = () => {
   useEffect(() => {
     loadData();
   }, [loadData]);
-
-  const toggleDetails = (id: string) => {
-    if (expandedId === id) {
-      setExpandedId(null);
-      setExpandedDetails(null);
-      return;
-    }
-    service.getGoodsReceiptByIdAsync(id).then((details) => {
-      setExpandedDetails(details);
-      setExpandedId(id);
-    }).catch((e: any) => toast.error(e?.message));
-  };
 
   const openNewReceiptModal = () => {
     (async () => {
@@ -327,7 +312,6 @@ export const GoodsReceiptsPage: React.FC = () => {
         {receipts.map((r) => {
           const cfg = STATUS_CONFIG[r.status] || { label: r.status, color: 'bg-surface-sunken', icon: CheckCircle2 };
           const Icon = cfg.icon;
-          const isExpanded = expandedId === r.id;
 
           return (
             <article key={r.id} className="bg-surface border border-line rounded-2xl overflow-hidden shadow-sm hover:border-line-strong transition">
@@ -363,60 +347,14 @@ export const GoodsReceiptsPage: React.FC = () => {
                     )}
                   </div>
                   <button
-                    onClick={() => toggleDetails(r.id)}
+                    onClick={() => navigate(`/purchases/receipts/${r.id}`)}
                     className="p-2 border border-line rounded-xl text-ink-secondary hover:bg-surface-muted transition"
+                    title="عرض التفاصيل"
                   >
-                    <ChevronDown className={`w-4 h-4 transition ${isExpanded ? 'rotate-180' : ''}`} />
+                    <ChevronDown className="w-4 h-4 -rotate-90" />
                   </button>
                 </div>
               </div>
-
-              {/* Expanded details */}
-              {isExpanded && expandedDetails && (
-                <div className="border-t border-line bg-surface-muted/70 p-5">
-                  <h4 className="text-xs font-black text-ink mb-3 flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-warning" /> تقرير الفحص المخزني وتفاصيل الدفعات والتشغيلات:
-                  </h4>
-                  <div className="overflow-x-auto bg-surface border border-line rounded-xl">
-                    <DataTable
-                      ariaLabel="أصناف إذن الاستلام"
-                      rows={expandedDetails.items}
-                      rowKey={(it: any) => String(it.id)}
-                      dense
-                      tableClassName="text-xs"
-                      rowClassName={() => 'transition hover:bg-surface-muted'}
-                      columns={[
-                        { key: 'product', header: 'الصنف', render: (it: any) => <span className="font-bold text-ink">{it.productName}</span> },
-                        { key: 'lot', header: 'رقم التشغيلة (Lot)', render: (it: any) => <span className="font-mono font-bold text-ink">{it.batchNumber || '—'}</span> },
-                        { key: 'tone', header: 'الشيد (Tone)', render: (it: any) => <span className="font-bold text-primary">{it.toneShade || 'STD'}</span> },
-                        { key: 'cal', header: 'الكاليبر', render: (it: any) => <span className="font-bold text-ink">{it.caliber || '0'}</span> },
-                        { key: 'grade', header: 'الفرز', render: (it: any) => <span>{it.grade}</span> },
-                        { key: 'recv', header: 'المستلم', render: (it: any) => <span className="font-semibold">{formatProductQuantity(Number(it.receivedQuantityM2), it)}</span> },
-                        { key: 'ok', header: 'السليم (المقبول)', render: (it: any) => <span className="font-black text-success">{formatProductQuantity(Number(it.acceptedQuantityM2), it)}</span> },
-                        { key: 'dmg', header: 'التالف', render: (it: any) => <span className="font-bold text-danger">{it.damagedQuantityM2 > 0 ? formatProductQuantity(Number(it.damagedQuantityM2), it) : '—'}</span> },
-                        { key: 'short', header: 'العجز', render: (it: any) => <span className="font-bold text-warning">{it.shortageQuantityM2 > 0 ? formatProductQuantity(Number(it.shortageQuantityM2), it) : '—'}</span> },
-                        { key: 'notes', header: 'ملاحظات الفحص', render: (it: any) => <span className="text-muted">{it.inspectionNotes || '—'}</span> },
-                      ]}
-                    />
-                  </div>
-
-                  {/* Claim Button if defects */}
-                  {(expandedDetails.totalDamagedM2 > 0 || expandedDetails.totalShortageM2 > 0) && (
-                    <div className="mt-4 flex items-center justify-between p-3 bg-danger-soft border border-danger-border rounded-xl text-xs">
-                      <div className="text-danger font-bold flex items-center gap-2">
-                        <AlertTriangle className="w-4 h-4 text-danger" />
-                        يوجد كسر/تلف أو عجز توريد موثق في هذا الإذن. يمكنك رفع مطالبة رسمية لخصم القيمة من رصيد المورد.
-                      </div>
-                      <button
-                        onClick={() => navigate('/purchases/claims')}
-                        className="px-3 py-1.5 bg-danger hover:bg-danger text-white rounded-lg font-bold shadow-sm"
-                      >
-                        فتح صفحة المطالبات
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
             </article>
           );
         })}

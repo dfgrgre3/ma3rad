@@ -1,3 +1,4 @@
+import { runWithSodOverride } from '../../../utils/sod/runWithSodOverride';
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   ClipboardList, Plus, Search, FileText, Loader2, X, Trash2,
@@ -16,10 +17,11 @@ import { PermissionService } from '../../../services/domains/auth/PermissionServ
 import { usePageAccess } from '../../../hooks/domains/licensing/usePageAccess';
 import { useNavigate } from 'react-router-dom';
 import { Product } from '../../../types';
-import { formatProductQuantity, getProductUnitLabel } from '../../../utils/products/productUnits';
+import { getProductUnitLabel } from '../../../utils/products/productUnits';
 
 import { useToast } from '../../../components/ui/Toast';
 import { DataTable } from '../../../components/ui/DataTable';
+import { SavedFiltersMenu } from '../../../components/ui/SavedFiltersMenu';
 const STATUS_LABELS: Record<PurchaseRequestStatus, { label: string; color: string }> = {
   PENDING: { label: 'بانتظار الاعتماد', color: 'bg-surface-sunken text-ink-secondary border-line' },
   APPROVED: { label: 'تمت الموافقة', color: 'bg-accent-soft text-primary border-accent-border' },
@@ -51,7 +53,6 @@ export const PurchaseRequestsPage: React.FC = () => {
   // قيود أقسام طلبات الشراء من المنصة المركزية — قائمة/أصناف/موافقات.
   const pageAccess = usePageAccess('/purchases/requests');
   const canViewList = pageAccess.allows('ui.purchases.requests.section.list.view');
-  const canViewItems = pageAccess.allows('ui.purchases.requests.section.items.view');
   const canManageItems = pageAccess.allows('ui.purchases.requests.section.items.manage');
   const canViewApprovals = pageAccess.allows('ui.purchases.requests.section.approvals.view');
   const canApprove = canViewApprovals && PermissionService.can(currentUser, 'ui.purchases.requests.approve');
@@ -65,9 +66,6 @@ export const PurchaseRequestsPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'ALL' | PurchaseRequestStatus>('ALL');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [items, setItems] = useState<any[]>([]);
-  const [itemsLoading, setItemsLoading] = useState(false);
 
   // New Request Modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -99,23 +97,6 @@ export const PurchaseRequestsPage: React.FC = () => {
   useEffect(() => {
     load();
   }, [load]);
-
-  const openDetails = async (r: PurchaseRequest) => {
-    if (!canViewItems) { toast.warning('عرض بنود الطلب معطل من إعدادات المنصة.'); return; }
-    if (expanded === r.id) {
-      setExpanded(null);
-      return;
-    }
-    setExpanded(r.id);
-    setItemsLoading(true);
-    try {
-      setItems(await service.getItemsAsync(r.id));
-    } catch (e: any) {
-      toast.warning(e?.message);
-    } finally {
-      setItemsLoading(false);
-    }
-  };
 
   const openModal = () => {
     (async () => {
@@ -214,7 +195,7 @@ export const PurchaseRequestsPage: React.FC = () => {
 
     if (!confirm(`${text} الطلب ${r.requestNumber}؟ (القيمة التقديرية: ${fmt(r.estimatedTotal || 0)})`)) return;
     try {
-      service.decide(r.id, status);
+      runWithSodOverride((sodOverrideReason) => service.decide(r.id, status, { sodOverrideReason }));
       load();
     } catch (e: any) {
       toast.warning(e?.message);
@@ -272,6 +253,14 @@ export const PurchaseRequestsPage: React.FC = () => {
             <option key={k} value={k}>{v.label}</option>
           ))}
         </select>
+        <SavedFiltersMenu
+          scope="/purchases/requests"
+          getFilters={() => ({ search, status: statusFilter })}
+          onApply={(f) => {
+            setSearch(f.search ?? '');
+            setStatusFilter((f.status as typeof statusFilter) ?? 'ALL');
+          }}
+        />
       </div>
       )}
 
@@ -328,8 +317,8 @@ export const PurchaseRequestsPage: React.FC = () => {
                                 void st;
                                 return (
                                   <div className="flex items-center gap-1.5 flex-wrap">
-                                    <button onClick={() => openDetails(req)} className="flex items-center gap-1 text-xs text-primary hover:text-primary font-bold">
-                                      <FileText className="w-3.5 h-3.5" /> البنود
+                                    <button onClick={() => navigate(`/purchases/requests/${req.id}`)} className="flex items-center gap-1 text-xs text-primary hover:text-primary font-bold">
+                                      <FileText className="w-3.5 h-3.5" /> التفاصيل
                                     </button>
                                     {req.status === 'PENDING' && (canApprove || canReject || canCancelRequest) && (
                                       <div className="flex gap-1">
@@ -357,38 +346,6 @@ export const PurchaseRequestsPage: React.FC = () => {
                           ]}
                           emptyTitle="لا توجد طلبات شراء مسجلة"
                         />
-                        {expanded && (() => {
-                          const req = requests.find((r) => r.id === expanded);
-                          if (!req) return null;
-                          return (
-                            <div className="mt-2 rounded-xl border border-line bg-surface-muted/80 px-4 py-4">
-                              {itemsLoading ? (
-                                <Loader2 className="w-4 h-4 animate-spin text-muted" />
-                              ) : (
-                                <DataTable
-                                  ariaLabel="بنود طلب الشراء"
-                                  rows={items}
-                                  rowKey={(it: any) => it.id}
-                                  dense
-                                  columns={[
-                                    { key: 'product', header: 'الصنف والكود', render: (it: any) => <span className="font-bold">{it.productName} <span className="text-muted font-normal">({it.sku || '—'})</span></span> },
-                                    { key: 'qty', header: 'الكمية بوحدة الصنف', render: (it: any) => <span className="font-mono font-bold">{formatProductQuantity(it.quantityM2, it)}</span> },
-                                    { key: 'cost', header: 'التكلفة التقديرية', render: (it: any) => <span className="font-mono">{fmt(Number(it.estimatedUnitCost || 0))}</span> },
-                                    { key: 'total', header: 'الإجمالي التقديري', render: (it: any) => <span className="font-bold text-warning">{fmt(Number(it.quantityM2 || 0) * Number(it.estimatedUnitCost || 0))}</span> },
-                                    { key: 'notes', header: 'ملاحظات البند', render: (it: any) => <span className="text-muted">{it.notes || '—'}</span> },
-                                  ]}
-                                  emptyTitle="لا توجد بنود"
-                                />
-                              )}
-                              {req.notes && <div className="mt-2 text-[11px] text-ink-secondary font-medium">ملاحظات الطلب: {req.notes}</div>}
-                              {req.decidedByName && (
-                                <div className="mt-1 text-[11px] text-muted">
-                                  تم الاعتماد بواسطة: <strong>{req.decidedByName}</strong> في {req.decidedAt ? new Date(req.decidedAt).toLocaleString('ar-EG') : ''}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()}
                       </>
           </div>
         )}

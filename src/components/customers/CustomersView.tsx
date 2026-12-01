@@ -365,12 +365,15 @@ export const CustomersView: React.FC = () => {
                   >
                     سند قبض / تحصيل
                   </Button></ActivityGate>}
+                  <Link to={`/quotations?customerId=${encodeURIComponent(selectedCustomer.id)}`} className="erp-btn erp-btn--secondary erp-btn--sm">إنشاء عرض سعر</Link>
+                  <Link to={`/orders?customerId=${encodeURIComponent(selectedCustomer.id)}`} className="erp-btn erp-btn--secondary erp-btn--sm">إنشاء أمر بيع</Link>
+                  <Link to={`/customers/${encodeURIComponent(selectedCustomer.id)}`} className="erp-btn erp-btn--secondary erp-btn--sm">كشف الحساب وسجل الشراء</Link>
                   {canUpdate && selectedCustomer && <Button
                     variant="secondary"
                     size="sm"
                     onClick={() => handleToggleCustomerStatus(selectedCustomer)}
                   >
-                    {selectedCustomer.isActive === 0 ? 'تفعيل العميل' : 'إيقاف العميل'}
+                    {selectedCustomer.isActive === 0 ? 'تفعيل العميل' : 'تعليق التعامل'}
                   </Button>}
                   {canDelete && selectedCustomer && (
                     <Button

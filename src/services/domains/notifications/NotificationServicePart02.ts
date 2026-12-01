@@ -4,6 +4,7 @@ import { AuthService } from '../auth/AuthService';
 import { PermissionService } from '../auth/PermissionService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { HrAlertsService } from '../hr/HrAlertsService';
+import { OpsAlertsService } from './OpsAlertsService';
 
 export abstract class NotificationServicePart02 extends NotificationServicePart01 {
 public runScheduledChecks(): { created: number } {
@@ -147,6 +148,16 @@ public runScheduledChecks(): { created: number } {
         }
       } catch (error) {
         console.warn('HR scheduled alert checks failed:', error);
+      }
+
+      // ─── تنبيهات التشغيل (موافقات شراء، جودة، إنتاج، صيانة، ائتمان) ───
+      try {
+        const opsResult = new OpsAlertsService().runOpsAlerts();
+        if (opsResult.created > 0) {
+          console.log(`Ops alerts created: ${opsResult.created} — ${opsResult.details.join(', ')}`);
+        }
+      } catch (error) {
+        console.warn('Ops scheduled alert checks failed:', error);
       }
     } catch (error) {
       console.warn('Scheduled notification checks failed:', error);

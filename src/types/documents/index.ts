@@ -4,6 +4,7 @@ import './index_part03';
 export type { DocumentStatus } from './index_part01';
 export type { DocumentConfidentiality } from './index_part01';
 export type { EnterpriseDocument } from './index_part01';
+export type { DocumentLinkType, DocumentLinkOption } from './index_part01';
 export type { EnterpriseDocumentVersion } from './index_part01';
 export type { CreateDocumentDTO } from './index_part01';
 export type { UpdateDocumentDTO } from './index_part01';

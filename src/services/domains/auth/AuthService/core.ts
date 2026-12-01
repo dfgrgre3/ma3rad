@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { PermissionService } from '../PermissionService';
 import { authSession } from '../session';
 import { OperationApprovalGate } from '../../approvals/OperationApprovalGate';
+import { SESSION_ID_KEY } from './shared';
 
 /**
  * Base class for AuthService. Holds the shared database handle, the thin
@@ -73,17 +74,29 @@ export class AuthServiceCore {
       fullName: row.fullName,
       role: row.role,
       phone: row.phone,
+      email: row.email ?? null,
       isActive: Boolean(row.isActive),
+      mustChangePassword: Boolean(row.mustChangePassword),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
   }
 
-  protected audit(actor: User, action: string, module: string, recordId: string, oldValues: unknown, newValues: unknown): void {
+  protected audit(
+    actor: User,
+    action: string,
+    module: string,
+    recordId: string,
+    oldValues: unknown,
+    newValues: unknown,
+    meta?: { page?: string; reason?: string }
+  ): void {
     try {
+      let sessionId: string | null = null;
+      try { sessionId = localStorage.getItem(SESSION_ID_KEY); } catch { /* non-browser */ }
       this.db.run(
-        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, old_values, new_values)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, old_values, new_values, page, reason, session_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           `aud_${uuidv4().substring(0, 10)}`,
           actor.id,
@@ -93,6 +106,9 @@ export class AuthServiceCore {
           recordId,
           oldValues == null ? null : JSON.stringify(oldValues),
           newValues == null ? null : JSON.stringify(newValues),
+          meta?.page || null,
+          meta?.reason || null,
+          sessionId,
         ]
       );
     } catch {

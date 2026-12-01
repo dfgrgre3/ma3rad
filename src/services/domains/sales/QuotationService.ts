@@ -1,3 +1,4 @@
+import { assertRowVersion } from '../../shared/optimisticLock';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { v4 as uuidv4 } from 'uuid';
 import { AuthService } from '../auth/AuthService';
@@ -35,6 +36,8 @@ export interface QuotationItemInput {
 }
 
 export interface QuotationInput {
+  /** ETag / row_version captured when the form was opened (BR-027); a mismatch refuses the save. */
+  expectedVersion?: number;
   customerId: string;
   warehouseId?: string;
   validDays?: number;
@@ -400,6 +403,7 @@ export class QuotationService {
     this.validateSalesRep(input.salesRepId);
     const existing = this.getQuotation(id);
     if (!existing) throw new Error('عرض السعر غير موجود.');
+    assertRowVersion(this.db, 'quotations', id, input.expectedVersion);
     if (!['PENDING', 'EXPIRED'].includes(existing.status)) {
       throw new Error('لا يمكن تعديل عرض سعر تم تحويله أو إلغاؤه.');
     }
@@ -914,6 +918,23 @@ export class QuotationService {
       params.push(filters.dateTo);
     }
     return { where, params };
+  }
+
+  public getQuotationAuditTrail(id: string): Array<{ id: string; action: string; userName: string | null; details: string | null; createdAt: string }> {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'quotations.view');
+    return this.db.query<any>(
+      `SELECT id, action, user_name AS userName, new_values AS details, created_at AS createdAt
+       FROM audit_logs WHERE module = 'SALES' AND record_id = ?
+       ORDER BY created_at ASC, rowid ASC`,
+      [id]
+    ).map((r) => ({
+      id: r.id,
+      action: r.action,
+      userName: r.userName ?? null,
+      details: r.details ?? null,
+      createdAt: r.createdAt,
+    }));
   }
 
   private audit(userId: string, userName: string, action: string, recordId: string, values: any): void {

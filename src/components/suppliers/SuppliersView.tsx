@@ -1,3 +1,4 @@
+import { RecordVersion } from '../../services/shared/optimisticLock';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { DataTable } from '../ui/DataTable';
 import { useIdempotencyKey } from '../../hooks/shared/useIdempotencyKey';
@@ -60,6 +61,8 @@ export const SuppliersView: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
+  /** ETag of the supplier when the form was opened (BR-027). */
+  const [editingVersion, setEditingVersion] = useState<number | undefined>(undefined);
 
   const [formData, setFormData] = useState({
     name: '',
@@ -150,7 +153,7 @@ export const SuppliersView: React.FC = () => {
     try {
       operationalFieldService.validateRecordValues('suppliers', operationalFieldValues, editingSupplier ? 'update' : 'create', editingSupplier?.id);
       if (editingSupplier) {
-        const updated = supplierService.updateSupplier(editingSupplier.id, formData);
+        const updated = supplierService.updateSupplier(editingSupplier.id, { ...formData, expectedVersion: editingVersion });
         operationalFieldService.setRecordValues('suppliers', updated.id, operationalFieldValues, 'update');
         setSelectedSupplier(updated);
         if (canViewFinancials) setStatement(supplierService.getSupplierStatement(updated.id, statementFrom, statementTo));
@@ -218,6 +221,7 @@ export const SuppliersView: React.FC = () => {
 
   const openEditSupplier = (supplier: Supplier) => {
     setEditingSupplier(supplier);
+    setEditingVersion(RecordVersion.get('suppliers', supplier.id));
     setOperationalFieldValues(operationalFieldService.getRecordValues('suppliers', supplier.id));
     setFormData({
       name: supplier.name || '',

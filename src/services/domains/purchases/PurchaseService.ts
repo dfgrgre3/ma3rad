@@ -159,7 +159,12 @@ export class PurchaseService {
     if (invoiceRows.length === 0) return null;
     const inv = unscaleMoneyRow(invoiceRows[0], PURCHASE_INVOICE_MONEY_FIELDS);
     const items = itemsRows.map((row) => unscaleMoneyRow(row, PURCHASE_ITEM_MONEY_FIELDS));
-    return { ...inv, items };
+    const raw = invoiceRows[0] as any;
+    return {
+      ...inv,
+      purchaseOrderId: raw.purchase_order_id ?? raw.purchaseOrderId ?? null,
+      items,
+    };
   }
 
   /** Internal read used by mutations; public reads additionally require `purchases.view`. */
@@ -935,6 +940,63 @@ export class PurchaseService {
             : []),
       ],
     });
+  }
+
+  public getPurchaseAuditTrail(id: string): Array<{ id: string; action: string; userName: string | null; details: string | null; createdAt: string }> {
+    this.requirePurchasesView();
+    return this.db.query<any>(
+      `SELECT id, action, user_name AS userName, new_values AS details, created_at AS createdAt
+       FROM audit_logs WHERE module = 'PURCHASES' AND record_id = ?
+       ORDER BY created_at ASC, rowid ASC`,
+      [id]
+    ).map((r) => ({
+      id: r.id,
+      action: r.action,
+      userName: r.userName ?? null,
+      details: r.details ?? null,
+      createdAt: r.createdAt,
+    }));
+  }
+
+  public getPurchasePayments(id: string): Array<{ id: string; receiptNumber: string; date: string; paymentType: string; amount: number; notes: string | null; performedByName: string | null }> {
+    this.requirePurchasesView();
+    return this.db.query<any>(
+      `SELECT sp.id, sp.receipt_number AS receiptNumber, sp.date, sp.payment_type AS paymentType,
+              spa.amount, sp.notes, u.full_name AS performedByName
+       FROM supplier_payment_allocations spa
+       JOIN supplier_payments sp ON sp.id = spa.payment_id
+       LEFT JOIN users u ON u.id = sp.performed_by
+       WHERE spa.purchase_invoice_id = ?
+       ORDER BY sp.date DESC, sp.created_at DESC`,
+      [id]
+    ).map((r) => ({
+      ...unscaleMoneyRow(r, ['amount']),
+    }));
+  }
+
+  public getPurchaseRelatedDocuments(id: string): Array<{ kind: 'order' | 'return'; id: string; label: string; status?: string | null }> {
+    this.requirePurchasesView();
+    const docs: Array<{ kind: 'order' | 'return'; id: string; label: string; status?: string | null }> = [];
+    const invoice = this.db.query<any>(
+      `SELECT pi.purchase_order_id AS orderId, po.order_number AS orderNumber
+       FROM purchase_invoices pi
+       LEFT JOIN purchase_orders po ON po.id = pi.purchase_order_id
+       WHERE pi.id = ?`,
+      [id]
+    )[0];
+    if (invoice?.orderId) {
+      docs.push({ kind: 'order', id: invoice.orderId, label: `أمر الشراء ${invoice.orderNumber || ''}`, status: null });
+    }
+    const returns = this.db.query<any>(
+      `SELECT id, return_number AS returnNumber, date, total_amount AS totalAmount
+       FROM purchase_returns WHERE original_purchase_id = ?
+       ORDER BY date DESC`,
+      [id]
+    );
+    for (const ret of returns) {
+      docs.push({ kind: 'return', id: ret.id, label: `مرتجع شراء ${ret.returnNumber || ''}`, status: null });
+    }
+    return docs;
   }
 
   private logPurchaseDeletion(

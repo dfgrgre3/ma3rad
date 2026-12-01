@@ -128,10 +128,10 @@ export async function buildManufacturingKpiGroups(src: ManufacturingKpiSource): 
       cards: [
         { id: 'total_output', label: 'إجمالي الإنتاج', value: int(producedThisMonth), hint: 'قطعة هذا الشهر', to: '/reports/mfg-production-kpis' },
         { id: 'target_achievement', label: 'تحقيق المستهدف', value: pct(achievement), hint: 'الفعلي ÷ المخطط', to: '/reports/mfg-production-kpis' },
-        { id: 'orders_count', label: 'أوامر الإنتاج', value: int(ordersThisMonth), hint: 'أوامر جديدة هذا الشهر', to: '/manufacturing?tab=orders' },
-        { id: 'open_orders', label: 'أوامر قيد التنفيذ', value: int(openOrders.length), hint: 'لم تُغلق بعد', to: '/manufacturing?tab=orders' },
+        { id: 'orders_count', label: 'أوامر الإنتاج', value: int(ordersThisMonth), hint: 'أوامر جديدة هذا الشهر', to: '/manufacturing/orders' },
+        { id: 'open_orders', label: 'أوامر قيد التنفيذ', value: int(openOrders.length), hint: 'لم تُغلق بعد', to: '/manufacturing/orders' },
         { id: 'wip_value', label: 'قيمة تحت التصنيع', value: wip ? money(wip.totalMaterialCost) : DASH, hint: wip ? `${int(wip.totalQuantity)} وحدة` : undefined, to: '/manufacturing?tab=floor' },
-        { id: 'efficiency', label: 'كفاءة مراكز العمل', value: pct(avgEfficiency), to: '/manufacturing?tab=costing' },
+        { id: 'efficiency', label: 'كفاءة مراكز العمل', value: pct(avgEfficiency), to: '/manufacturing/costing' },
       ],
     });
   }
@@ -320,7 +320,7 @@ export async function buildManufacturingKpiGroups(src: ManufacturingKpiSource): 
           value: int(openMaintenance.length),
           hint: overdueMaintenance ? `${int(overdueMaintenance)} متأخرة عن موعدها` : 'غير منتهية',
           tone: overdueMaintenance ? 'warning' : 'default',
-          to: '/manufacturing?tab=maintenance',
+          to: '/manufacturing/maintenance',
         },
       ],
     });

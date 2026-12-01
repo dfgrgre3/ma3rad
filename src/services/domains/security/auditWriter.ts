@@ -10,6 +10,9 @@ export interface AuditWriteEntry {
   oldValues?: string;
   newValues?: string;
   ipAddress?: string;
+  page?: string;
+  reason?: string;
+  sessionId?: string;
 }
 
 /**
@@ -23,8 +26,8 @@ export function writeAuditLog(entry: AuditWriteEntry): void {
   try {
     DatabaseManager.getInstance().run(
       `INSERT INTO audit_logs
-         (id, user_id, user_name, action, module, record_id, old_values, new_values, ip_address, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, user_id, user_name, action, module, record_id, old_values, new_values, ip_address, page, reason, session_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         `aud_${uuidv4().substring(0, 10)}`,
         entry.userId || 'system',
@@ -35,6 +38,9 @@ export function writeAuditLog(entry: AuditWriteEntry): void {
         entry.oldValues || null,
         entry.newValues || null,
         entry.ipAddress || null,
+        entry.page || null,
+        entry.reason || null,
+        entry.sessionId || null,
         new Date().toISOString(),
       ]
     );

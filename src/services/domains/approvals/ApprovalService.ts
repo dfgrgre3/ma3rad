@@ -14,6 +14,10 @@ export class ApprovalService {
     return this.queries.getRequests(status, search, type, companyId);
   }
 
+  getRequestsForRecord(referenceId: string): ApprovalRequest[] {
+    return this.queries.getRequestsForRecord(referenceId);
+  }
+
   getStats(companyId?: string): { pending: number; approved: number; rejected: number; cancelled: number; expired: number } {
     return this.queries.getStats(companyId);
   }
@@ -22,8 +26,8 @@ export class ApprovalService {
     return this.requests.createRequest(input);
   }
 
-  decide(id: string, approved: boolean, notes?: string): void {
-    this.decisions.decide(id, approved, notes);
+  decide(id: string, approved: boolean, notes?: string, options: { sodOverrideReason?: string } = {}): void {
+    this.decisions.decide(id, approved, notes, options);
   }
 
   cancel(id: string): void {

@@ -1,4 +1,6 @@
+import { RecordVersion } from '../../../services/shared/optimisticLock';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   FileText, Plus, Search, Calendar, Printer, Check, Loader2, Eye,
   Pencil, RefreshCw, FileSpreadsheet, FileDown, ChevronLeft,
@@ -10,6 +12,7 @@ import { useActivityPageCopy, useBusinessTerm } from '../../../hooks/domains/con
 import { QuotationService, Quotation, QuotationStats, QuotationStatus } from '../../../services/domains/sales/QuotationService';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
+import { PricingService } from '../../../services/domains/sales/PricingService';
 import { ProductService } from '../../../services/domains/products/ProductService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { PrintService } from '../../../services/shared/PrintService';
@@ -29,6 +32,7 @@ import type { FormState, Line } from './QuotationModals';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
 import { OperationalFieldsChips } from '../../../components/products/OperationalFieldsChips';
+import { SavedFiltersMenu } from '../../../components/ui/SavedFiltersMenu';
 
 
 import { useToast } from '../../../components/ui/Toast';
@@ -45,6 +49,7 @@ const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigit
 
 export const QuotationsPage: React.FC = () => {
   const toast = useToast();
+  const navigate = useNavigate();
   const service = useMemo(() => new QuotationService(), []);
   const customerService = useMemo(() => new CustomerService(), []);
   const productService = useMemo(() => new ProductService(), []);
@@ -82,6 +87,8 @@ export const QuotationsPage: React.FC = () => {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  /** ETag of the quotation when the form was opened (BR-027). */
+  const [editingVersion, setEditingVersion] = useState<number | undefined>(undefined);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [saving, setSaving] = useState(false);
   const [operationalFields, setOperationalFields] = useState<OperationalFieldDefinition[]>([]);
@@ -132,6 +139,31 @@ export const QuotationsPage: React.FC = () => {
   }, [service, fieldService, search, statusFilter, dateFrom, dateTo, followUpOnly, fieldFilters]);
 
   useEffect(() => { load(); }, [load]);
+  // Deep link from the customer page: /quotations?customerId=... opens a prefilled new quotation.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const presetCustomerId = searchParams.get('customerId');
+  useEffect(() => {
+    if (!presetCustomerId) return;
+    try {
+      const whs = loadReferences();
+      setEditingId(null);
+      setForm({ ...emptyForm(), customerId: presetCustomerId, warehouseId: service.getDefaultWarehouseId() || whs[0]?.id || '' });
+      setOperationalFieldValues({});
+      setFormOpen(true);
+    } catch (e: any) { toast.error(e?.message || 'تعذر تحميل البيانات.'); }
+    setSearchParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetCustomerId]);
+  const presetEditId = searchParams.get('edit');
+  useEffect(() => {
+    if (!presetEditId) return;
+    try {
+      const q = service.getQuotation(presetEditId);
+      if (q) openEdit(q);
+    } catch (e: any) { toast.error(e?.message || 'تعذر فتح عرض السعر للتعديل.'); }
+    setSearchParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetEditId]);
   useEffect(() => { setPage(1); }, [search, statusFilter, dateFrom, dateTo, followUpOnly]);
   useEffect(() => {
     const branchId = warehouses.find((w) => w.id === form.warehouseId)?.branchId;
@@ -165,6 +197,7 @@ export const QuotationsPage: React.FC = () => {
       loadReferences();
       const full = service.getQuotation(quotation.id) || quotation;
       setEditingId(full.id);
+      setEditingVersion(RecordVersion.get('quotations', full.id));
       setOperationalFieldValues(fieldService.getRecordValues('quotations', full.id));
       const days = Math.max(1, Math.round((new Date(full.validUntil).getTime() - Date.now()) / 86400000)) || 15;
       setForm({
@@ -205,8 +238,17 @@ export const QuotationsPage: React.FC = () => {
     setLine(idx, {
       productId,
       uom: p ? (p.baseUnit || 'M2') : '',
-      unitPrice: p ? (p.sellingPriceM2 || 0) : 0,
+      unitPrice: p ? resolveCustomerPrice(p.id, p.sellingPriceM2 || 0) : 0,
     });
+  };
+
+  /** Price from the customer's assigned price list / overrides, falling back to the product base price. */
+  const resolveCustomerPrice = (productId: string, fallback: number) => {
+    if (!form.customerId) return fallback;
+    try {
+      const eff = new PricingService().getEffectivePrice(productId, form.customerId, 0).priceM2;
+      return eff > 0 ? eff : fallback;
+    } catch { return fallback; }
   };
 
   /** Switch the line unit while keeping the same effective base-unit price. */
@@ -272,7 +314,7 @@ export const QuotationsPage: React.FC = () => {
         })),
       };
       if (editingId) {
-        service.updateQuotation(editingId, payload);
+        service.updateQuotation(editingId, { ...payload, expectedVersion: editingVersion });
         fieldService.setRecordValues('quotations', editingId, operationalFieldValues, 'update');
       } else {
         const created = service.createQuotation(payload);
@@ -499,6 +541,17 @@ export const QuotationsPage: React.FC = () => {
               <PhoneCall className="w-3.5 h-3.5" /> متابعات مستحقة
             </button>
             <button onClick={load} className="p-2 bg-surface-muted border border-line rounded-xl text-ink-secondary hover:bg-surface-sunken" title="تحديث"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
+            <SavedFiltersMenu
+              scope="/quotations"
+              getFilters={() => ({ search, status: statusFilter, dateFrom, dateTo, followUpOnly })}
+              onApply={(f) => {
+                setSearch(f.search ?? '');
+                setStatusFilter((f.status as typeof statusFilter) ?? 'ALL');
+                setDateFrom(f.dateFrom ?? '');
+                setDateTo(f.dateTo ?? '');
+                setFollowUpOnly(!!f.followUpOnly);
+              }}
+            />
           </div>
         </div>
       </div>
@@ -555,7 +608,7 @@ export const QuotationsPage: React.FC = () => {
                       )}
                     </div>
                     <div className="mt-4 pt-3 border-t border-line flex items-center justify-end gap-1.5 flex-wrap">
-                      <Btn onClick={() => setDetail(service.getQuotation(q.id))} tone="slate"><Eye className="w-3.5 h-3.5" /> تفاصيل</Btn>
+                      <Btn onClick={() => navigate(`/quotations/${q.id}`)} tone="slate"><Eye className="w-3.5 h-3.5" /> تفاصيل</Btn>
                       <Btn onClick={() => printService.printQuotation(service.getQuotation(q.id))} tone="slate"><Printer className="w-3.5 h-3.5" /> طباعة</Btn>
                       <Btn onClick={() => shareOnWhatsApp(q)} tone="slate"><MessageCircle className="w-3.5 h-3.5 text-success" /> واتساب</Btn>
                       {canCreate && q.status === 'PENDING' && (

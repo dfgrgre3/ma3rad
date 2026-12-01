@@ -1,5 +1,6 @@
 import { DatabaseManager } from '../../../../database/repositories/databaseManager';
 import { writeAuditLog } from '../../security/auditWriter';
+import { SodEngine } from '../../security/SodEngine';
 import type { User } from '../../../../types';
 import type { PermissionEffect } from './types';
 
@@ -62,6 +63,12 @@ export class UserPermissionService {
     }
   }
 
+  /** SoD: nobody may change their own role/permission overrides (privilege escalation). */
+  private static assertNoSelfGrant(userId: string, actor?: User | null): void {
+    if (!actor || actor.id !== userId) return;
+    new SodEngine().evaluate({ recordType: 'USER', recordId: userId, duty: 'SELF_GRANT', actor });
+  }
+
   public static setUserOverride(
     userId: string,
     permissionCode: string,
@@ -74,6 +81,7 @@ export class UserPermissionService {
     if (requireCheck) {
       requireCheck(actor ?? null, 'users.permissions');
     }
+    UserPermissionService.assertNoSelfGrant(userId, actor);
     const db = DatabaseManager.getInstance();
     const dims = scopeColumns(scope);
     // PK = (user, code, company, site, project) — كل نطاق منحة مستقلة.
@@ -115,6 +123,7 @@ export class UserPermissionService {
     if (requireCheck) {
       requireCheck(actor ?? null, 'users.permissions');
     }
+    UserPermissionService.assertNoSelfGrant(userId, actor);
     const db = DatabaseManager.getInstance();
     db.run('DELETE FROM user_permissions WHERE user_id = ? AND permission_code = ?', [userId, permissionCode]);
     for (const entry of entries) {
@@ -140,6 +149,7 @@ export class UserPermissionService {
     if (requireCheck) {
       requireCheck(actor ?? null, 'users.permissions');
     }
+    UserPermissionService.assertNoSelfGrant(userId, actor);
     DatabaseManager.getInstance().run('DELETE FROM user_permissions WHERE user_id = ?', [userId]);
     if (onChanged) onChanged();
     UserPermissionService.audit(actor, 'مسح تخصيصات صلاحيات مستخدم', 'USERS', userId, null, null);

@@ -28,6 +28,8 @@ import { ErrorBoundary } from '../components/ui/ErrorBoundary';
 import { UpdateNotification } from '../components/shared/UpdateNotification';
 import { CentralRestoreNotification } from '../components/shared/CentralRestoreNotification';
 import { NotificationCenter } from '../components/notifications/NotificationCenter';
+import { BarcodeScanBridge } from '../components/shared/BarcodeScanBridge';
+import { DevicePunchBridge } from '../components/shared/DevicePunchBridge';
 import { useAppStartup } from '../hooks/domains/auth/useAppStartup';
 import { useAppSession } from '../hooks/domains/auth/useAppSession';
 
@@ -558,6 +560,8 @@ export const App: React.FC = () => {
             </React.Suspense>
           ) : (
             <HashRouter>
+              <BarcodeScanBridge />
+              <DevicePunchBridge />
               <GuardedRouter>
                 <AppRouter
                   key={centralConfigTick}

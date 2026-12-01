@@ -172,5 +172,138 @@ export function PurchaseReports<TBase extends Constructor<ReportCenterContext>>(
       rows: result,
     };
   }
+
+  /** Supplier scorecard: spend, fulfilment, delays and quality of receipts (page 81). */
+  public async supplierScorecard({ from, to }: ReportParams): Promise<ReportResult> {
+    const scope = this.purchaseScope();
+    const actor = this.actor();
+    const key = `supplier-scorecard:${this.cachePartition(actor)}:${from}:${to}`;
+    return this.withCache(key, async () => {
+      const pos = await this.db.queryAsync<any>(`
+        SELECT po.id, po.order_number AS orderNumber, po.date, po.expected_date AS expectedDate,
+               po.status, po.total_amount AS totalAmount, s.id AS supplierId, s.name AS supplier
+        FROM purchase_orders po
+        JOIN suppliers s ON s.id = po.supplier_id
+        WHERE po.date >= ? AND po.date <= ? AND ${scope.clause}
+        ORDER BY po.date DESC`,
+        [from, to, ...scope.params]);
+
+      const grns = pos.length > 0
+        ? await this.db.queryAsync<any>(`
+            SELECT grn.purchase_order_id AS poId, grn.date, grn.status,
+                   grn.total_received_m2 AS received, grn.total_accepted_m2 AS accepted,
+                   grn.total_damaged_m2 AS damaged, grn.total_shortage_m2 AS shortage
+            FROM goods_receipt_notes grn
+            WHERE grn.purchase_order_id IN (${pos.map(() => '?').join(',')})`,
+            pos.map((p) => p.id))
+        : [];
+      const grnByPo = new Map<string, typeof grns>();
+      for (const g of grns) {
+        const list = grnByPo.get(g.poId) || [];
+        list.push(g);
+        grnByPo.set(g.poId, list);
+      }
+
+      interface Agg {
+        supplier: string; pos: number; ordered: number; receivedPos: number; openPos: number;
+        cancelledPos: number; grns: number; rejectedGrns: number;
+        receivedQty: number; acceptedQty: number; damagedQty: number; shortageQty: number;
+        delayDays: number[]; spend: number;
+      }
+      const map = new Map<string, Agg>();
+      for (const po of pos) {
+        const key2 = po.supplierId;
+        const a: Agg = map.get(key2) || {
+          supplier: po.supplier, pos: 0, ordered: 0, receivedPos: 0, openPos: 0,
+          cancelledPos: 0, grns: 0, rejectedGrns: 0,
+          receivedQty: 0, acceptedQty: 0, damagedQty: 0, shortageQty: 0,
+          delayDays: [], spend: 0,
+        };
+        a.pos += 1;
+        a.ordered += num(po.totalAmount);
+        a.spend += ['RECEIVED', 'PARTIAL'].includes(po.status) ? num(po.totalAmount) : 0;
+        if (po.status === 'RECEIVED') a.receivedPos += 1;
+        else if (po.status === 'PARTIAL') a.receivedPos += 0.5;
+        else if (['DRAFT', 'SENT', 'CONFIRMED'].includes(po.status)) a.openPos += 1;
+        else if (po.status === 'CANCELLED') a.cancelledPos += 1;
+
+        const list = grnByPo.get(po.id) || [];
+        a.grns += list.length;
+        a.rejectedGrns += list.filter((g) => g.status === 'REJECTED').length;
+        for (const g of list) {
+          a.receivedQty += num(g.received);
+          a.acceptedQty += num(g.accepted);
+          a.damagedQty += num(g.damaged);
+          a.shortageQty += num(g.shortage);
+          if (po.expectedDate && g.date) {
+            const diff = Math.round((new Date(String(g.date)).getTime() - new Date(String(po.expectedDate)).getTime()) / 86400000);
+            a.delayDays.push(diff);
+          }
+        }
+        map.set(key2, a);
+      }
+
+      const rows = [...map.values()].map((a) => {
+        const avgDelay = a.delayDays.length
+          ? Math.round((a.delayDays.reduce((s, d) => s + d, 0) / a.delayDays.length) * 10) / 10
+          : null;
+        const fulfilment = a.pos > 0 ? Math.round((a.receivedPos / a.pos) * 1000) / 10 : null;
+        const quality = a.receivedQty > 0
+          ? Math.round((a.acceptedQty / a.receivedQty) * 1000) / 10
+          : null;
+        const lateRate = a.delayDays.length
+          ? Math.round((a.delayDays.filter((d) => d > 0).length / a.delayDays.length) * 1000) / 10
+          : null;
+        return {
+          supplier: a.supplier,
+          posCount: a.pos,
+          orderedAmount: round2(a.ordered),
+          spend: round2(a.spend),
+          openPos: a.openPos,
+          cancelledPos: a.cancelledPos,
+          fulfilmentPercent: fulfilment,
+          grnsCount: a.grns,
+          rejectedGrns: a.rejectedGrns,
+          qualityPercent: quality,
+          avgDelayDays: avgDelay,
+          lateRatePercent: lateRate,
+          damagedQty: round2(a.damagedQty),
+          shortageQty: round2(a.shortageQty),
+          score: fulfilment !== null && quality !== null
+            ? Math.round(((fulfilment + quality + Math.max(0, 100 - (lateRate ?? 0))) / 3) * 10) / 10
+            : null,
+        };
+      }).sort((x, y) => (y.score ?? -1) - (x.score ?? -1));
+
+      return {
+        kpis: [
+          { label: 'الموردون', value: rows.length, tone: 'info' },
+          { label: 'أوامر شراء', value: pos.length, tone: 'neutral' },
+          { label: 'أوامر مفتوحة', value: rows.reduce((s, r) => s + r.openPos, 0), tone: 'warning' },
+          { label: 'متوسط الإنجاز', value: rows.filter((r) => r.fulfilmentPercent !== null).length
+            ? `${Math.round(rows.reduce((s, r) => s + (r.fulfilmentPercent ?? 0), 0) / Math.max(1, rows.filter((r) => r.fulfilmentPercent !== null).length))}%` : '—', tone: 'success' },
+        ],
+        columns: [
+          { key: 'supplier', label: 'المورد' },
+          { key: 'posCount', label: 'أوامر', type: 'number', align: 'end' as const },
+          { key: 'orderedAmount', label: 'قيمة الأوامر', type: 'currency', align: 'end' as const },
+          { key: 'spend', label: 'المنفذ', type: 'currency', align: 'end' as const },
+          { key: 'openPos', label: 'مفتوحة', type: 'number', align: 'end' as const },
+          { key: 'cancelledPos', label: 'ملغاة', type: 'number', align: 'end' as const },
+          { key: 'fulfilmentPercent', label: 'الإنجاز %', align: 'end' as const },
+          { key: 'grnsCount', label: 'سندات استلام', type: 'number', align: 'end' as const },
+          { key: 'rejectedGrns', label: 'مرفوضة', type: 'number', align: 'end' as const },
+          { key: 'qualityPercent', label: 'جودة التوريد %', align: 'end' as const },
+          { key: 'avgDelayDays', label: 'متوسط التأخير (ي)', type: 'number', align: 'end' as const },
+          { key: 'lateRatePercent', label: 'نسبة التأخير %', align: 'end' as const },
+          { key: 'damagedQty', label: 'تالف', type: 'qty', align: 'end' as const },
+          { key: 'shortageQty', label: 'عجز', type: 'qty', align: 'end' as const },
+          { key: 'score', label: 'التقييم', type: 'number', align: 'end' as const },
+        ],
+        rows,
+        notes: ['الإنجاز = أوامر مستلمة ÷ إجمالي الأوامر. الجودة = المقبول ÷ المستلم من سندات الاستلام. التقييم = متوسط (الإنجاز + الجودة + الالتزام بالمواعيد).'],
+      };
+    });
+  }
   };
 }

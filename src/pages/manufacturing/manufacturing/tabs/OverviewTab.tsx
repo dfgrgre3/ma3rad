@@ -1,7 +1,7 @@
 import React from 'react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import type { ManufacturingService } from '../../../../services/domains/manufacturing/ManufacturingService';
-import type { ManufacturingData } from '../ManufacturingPage';
+import type { ManufacturingData } from '../manufacturingShared';
 
 interface ToastApi { success: (message: string) => void; error: (message: string) => void }
 export interface TabProps {
@@ -43,6 +43,16 @@ export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canMana
   const seriousIncidents = openIncidents.filter((row: any) => ['SERIOUS', 'CRITICAL'].includes(row.severity));
   const permitAlerts = data.hsePermitAlerts || { expiring: [], expired: [] };
 
+  const snap = data.dailySnapshot;
+  const todayKpis = [
+    { label: 'إنتاج اليوم المستهدف', value: snap.targetQty.toLocaleString(), sub: `${snap.ordersDueToday} أمر`, tone: 'text-ink' },
+    { label: 'الإنتاج المحقق اليوم', value: snap.producedQty.toLocaleString(), sub: snap.byProduct.slice(0, 2).map((r) => r.productName).join('، ') || '—', tone: 'text-success' },
+    { label: 'نسبة تحقيق الخطة', value: snap.progressPercent == null ? '—' : `${snap.progressPercent}%`, tone: snap.progressPercent == null ? 'text-muted' : snap.progressPercent >= 90 ? 'text-success' : snap.progressPercent >= 60 ? 'text-warning' : 'text-danger' },
+    { label: 'أوامر التشغيل الجارية', value: snap.ordersRunning, tone: 'text-primary' },
+    { label: 'توقفات اليوم', value: `${snap.downtimeEvents} (${snap.downtimeMinutes} د)`, tone: snap.downtimeEvents ? 'text-warning' : 'text-success' },
+    { label: 'هالك اليوم', value: snap.scrapQtyToday.toLocaleString(), tone: snap.scrapQtyToday ? 'text-danger' : 'text-success' },
+  ];
+
   const kpis = [
     { label: 'أوامر نشطة', value: active.length, tone: 'text-primary' },
     { label: 'أوامر مخططة', value: planned.length, tone: 'text-ink' },
@@ -73,6 +83,49 @@ export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canMana
             <div className={`mt-1 text-2xl font-black ${kpi.tone}`}>{kpi.value}</div>
           </div>
         ))}
+      </div>
+
+      <div className="rounded-xl border border-line bg-surface p-3">
+        <div className="mb-2 flex items-center justify-between">
+          <h3 className="text-sm font-black text-ink">إنتاج اليوم — {snap.date || '—'}</h3>
+          <span className="text-[11px] text-muted">المخطط مقابل الفعلي</span>
+        </div>
+        <div className="mb-3 grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          {todayKpis.map((kpi) => (
+            <div key={kpi.label} className="rounded-lg border border-line bg-surface-sunken/40 p-2.5">
+              <div className="text-[10px] font-bold text-muted">{kpi.label}</div>
+              <div className={`mt-0.5 text-lg font-black ${kpi.tone}`}>{kpi.value}</div>
+              {kpi.sub && <div className="truncate text-[10px] text-muted" title={kpi.sub}>{kpi.sub}</div>}
+            </div>
+          ))}
+        </div>
+        <div className="grid gap-3 lg:grid-cols-2">
+          <DataTable
+            ariaLabel="إنتاج اليوم حسب المنتج"
+            rows={snap.byProduct}
+            rowKey={(row) => row.productName}
+            dense
+            columns={[
+              { key: 'product', header: 'المنتج', render: (row) => row.productName },
+              { key: 'qty', header: 'الكمية المستلمة', render: (row) => row.qty.toLocaleString() },
+            ]}
+            emptyTitle="لا يوجد استلام إنتاج اليوم."
+          />
+          <DataTable
+            ariaLabel="إنتاج اليوم حسب الوردية"
+            rows={snap.byShift}
+            rowKey={(row) => row.shiftName}
+            dense
+            columns={[
+              { key: 'shift', header: 'الوردية', render: (row) => row.shiftName },
+              { key: 'produced', header: 'منتج', render: (row) => row.producedQty.toLocaleString() },
+              { key: 'good', header: 'سليم', render: (row) => row.goodQty.toLocaleString() },
+              { key: 'scrap', header: 'هالك', render: (row) => <span className={row.scrapQty ? 'font-bold text-danger' : ''}>{row.scrapQty.toLocaleString()}</span> },
+              { key: 'down', header: 'توقف (د)', render: (row) => row.downtimeMinutes.toLocaleString() },
+            ]}
+            emptyTitle="لا توجد تسجيلات إنتاج ورديات اليوم."
+          />
+        </div>
       </div>
 
       <div className="grid gap-3 lg:grid-cols-2">

@@ -21,7 +21,19 @@ export interface EnterpriseDocument {
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
+  linkedType?: string | null;
+  linkedId?: string | null;
+  linkedLabel?: string | null;
   versions?: EnterpriseDocumentVersion[];
+}
+
+export type DocumentLinkType =
+  | 'CUSTOMER' | 'SUPPLIER' | 'SALES_INVOICE' | 'PURCHASE_INVOICE'
+  | 'SALES_ORDER' | 'PURCHASE_ORDER' | 'PRODUCTION_ORDER' | 'QUOTATION' | 'DELIVERY' | 'GOODS_RECEIPT' | 'PURCHASE_REQUEST' | 'PRODUCT' | 'EMPLOYEE' | 'WORK_CENTER';
+
+export interface DocumentLinkOption {
+  id: string;
+  label: string;
 }
 
 export interface EnterpriseDocumentVersion {

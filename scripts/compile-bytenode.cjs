@@ -22,6 +22,7 @@ const filesToCompile = [
   'appHandlers.js',
   'centralApi.js',
   'documentHandlers.js',
+  'deviceHub.js',
   'printing.js',
   'syncClientConfig.js',
   'syncRelay.js',

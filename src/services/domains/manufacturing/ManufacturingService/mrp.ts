@@ -4,6 +4,7 @@ import type { BomsModule } from './boms';
 import type { ProductionOrdersModule } from './productionOrders';
 import type { CreateMpsEntryDTO, MpsEntry, PurchaseSuggestion } from './types';
 import { PurchaseRequestService, type RequestPriority } from '../../purchases/PurchaseRequestService';
+import { PurchaseOrderService } from '../../purchases/PurchaseOrderService';
 import { assertDate } from './shared';
 import { localDateString } from '../../../../utils/shared/date';
 
@@ -282,6 +283,150 @@ export class MrpModule {
     }
     this.ctx.audit('إنشاء طلبات شراء من خطة MRP', 'purchase_requests', { count: created.length });
     return created;
+  }
+
+  /**
+   * Convert MRP material needs directly into DRAFT purchase orders — one per
+   * (supplier, warehouse) group. Supplier resolution order:
+   *   1. supplier_items — cheapest active supply price for the product;
+   *   2. products.approved_supplier_ids — first approved supplier;
+   *   3. most recent product_batches.supplier_id (last purchased-from).
+   * Needs with no resolvable supplier are skipped and returned so the caller
+   * can fall back to purchase requests. PurchaseOrderService.createOrder
+   * enforces `ui.purchases.orders.create` per call.
+   */
+  public createPurchaseOrdersFromMrp(input?: { warehouseId?: string }): {
+    orders: Array<{ supplierId: string; supplierName: string; orderId: string; orderNumber: string; itemsCount: number }>;
+    skipped: MrpMaterialNeed[];
+  } {
+    this.ctx.guardWrites();
+    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
+    const needs = this.getMrpPlan().materialNeeds
+      .filter((row) => !input?.warehouseId || row.warehouseId === input.warehouseId);
+    if (needs.length === 0) throw new Error('لا توجد احتياجات شراء في خطة MRP.');
+
+    const productIds = [...new Set(needs.map((n) => n.componentProductId))];
+    const placeholders = productIds.map(() => '?').join(',');
+
+    // 1) supplier_items: cheapest active supply price per product.
+    const supplyRows = productIds.length === 0 ? [] : this.ctx.db.query<any>(
+      `SELECT si.product_id AS productId, si.supplier_id AS supplierId, si.supply_price AS supplyPrice
+       FROM supplier_items si
+       JOIN suppliers s ON s.id = si.supplier_id AND s.is_active = 1
+       WHERE si.is_active = 1 AND si.product_id IN (${placeholders})
+       ORDER BY si.supply_price ASC`,
+      productIds
+    );
+    const supplyByProduct = new Map<string, { supplierId: string; unitCost: number }>();
+    for (const row of supplyRows) {
+      if (supplyByProduct.has(row.productId)) continue; // cheapest first
+      supplyByProduct.set(row.productId, {
+        supplierId: row.supplierId,
+        unitCost: Math.round((Number(row.supplyPrice) || 0) / 100 * 10000) / 10000,
+      });
+    }
+
+    // 2)+3) fallbacks for products without a supplier_items row.
+    const unresolved = productIds.filter((id) => !supplyByProduct.has(id));
+    const fallback = new Map<string, { supplierId: string; unitCost: number | null }>();
+    if (unresolved.length > 0) {
+      const ph = unresolved.map(() => '?').join(',');
+      const approvedRows = this.ctx.db.query<any>(
+        `SELECT id, approved_supplier_ids AS approvedSupplierIds FROM products WHERE id IN (${ph})`,
+        unresolved
+      );
+      for (const row of approvedRows) {
+        try {
+          const ids = JSON.parse(row.approvedSupplierIds || '[]');
+          const supplierId = Array.isArray(ids) ? ids.find((v) => typeof v === 'string' && v) : null;
+          if (supplierId) fallback.set(row.id, { supplierId, unitCost: null });
+        } catch { /* malformed JSON — try batch fallback */ }
+      }
+      const stillMissing = unresolved.filter((id) => !fallback.has(id));
+      if (stillMissing.length > 0) {
+        const ph2 = stillMissing.map(() => '?').join(',');
+        const batchRows = this.ctx.db.query<any>(
+          `SELECT b.product_id AS productId, b.supplier_id AS supplierId
+           FROM product_batches b
+           JOIN (
+             SELECT product_id, MAX(created_at) AS maxCreated
+             FROM product_batches
+             WHERE supplier_id IS NOT NULL AND product_id IN (${ph2})
+             GROUP BY product_id
+           ) latest ON latest.product_id = b.product_id AND latest.maxCreated = b.created_at
+           WHERE b.supplier_id IS NOT NULL`,
+          stillMissing
+        );
+        for (const row of batchRows) {
+          if (!fallback.has(row.productId)) fallback.set(row.productId, { supplierId: row.supplierId, unitCost: null });
+        }
+      }
+    }
+
+    const resolved = new Map<string, { supplierId: string; unitCost: number | null }>();
+    for (const [productId, hit] of supplyByProduct) resolved.set(productId, hit);
+    for (const [productId, hit] of fallback) if (!resolved.has(productId)) resolved.set(productId, hit);
+
+    const skipped = needs.filter((n) => !resolved.has(n.componentProductId));
+    const usable = needs.filter((n) => resolved.has(n.componentProductId));
+
+    const supplierNames = new Map<string, string>();
+    const supplierIds = [...new Set([...resolved.values()].map((r) => r.supplierId))];
+    if (supplierIds.length > 0) {
+      const ph = supplierIds.map(() => '?').join(',');
+      for (const row of this.ctx.db.query<{ id: string; name: string }>(
+        `SELECT id, name FROM suppliers WHERE id IN (${ph})`, supplierIds)) {
+        supplierNames.set(row.id, row.name);
+      }
+    }
+
+    const byGroup = new Map<string, { supplierId: string; warehouseId: string; items: MrpMaterialNeed[] }>();
+    for (const need of usable) {
+      const supplierId = resolved.get(need.componentProductId)!.supplierId;
+      const key = `${supplierId}|${need.warehouseId}`;
+      const group = byGroup.get(key) || { supplierId, warehouseId: need.warehouseId, items: [] };
+      group.items.push(need);
+      byGroup.set(key, group);
+    }
+
+    const purchaseOrders = new PurchaseOrderService();
+    const orders: Array<{ supplierId: string; supplierName: string; orderId: string; orderNumber: string; itemsCount: number }> = [];
+    const errors: string[] = [];
+    for (const group of byGroup.values()) {
+      try {
+        const earliest = group.items.map((i) => i.orderByDate).filter((d): d is string => !!d).sort()[0];
+        const order = purchaseOrders.createOrder({
+          supplierId: group.supplierId,
+          warehouseId: group.warehouseId,
+          expectedDate: earliest || undefined,
+          notes: `أمر شراء من خطة MRP: ${[...new Set(group.items.flatMap((i) => i.orderNumbers))].slice(0, 10).join('، ')}`,
+          items: group.items.map((item) => {
+            const supplierCost = resolved.get(item.componentProductId)!.unitCost;
+            return {
+              productId: item.componentProductId,
+              quantityM2: item.suggestedQty,
+              unitCost: supplierCost && supplierCost > 0 ? supplierCost : item.unitCost,
+            };
+          }),
+        });
+        orders.push({
+          supplierId: group.supplierId,
+          supplierName: supplierNames.get(group.supplierId) || group.supplierId,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          itemsCount: group.items.length,
+        });
+      } catch (error: any) {
+        errors.push(`${supplierNames.get(group.supplierId) || group.supplierId}: ${error?.message || error}`);
+      }
+    }
+    this.ctx.audit('إنشاء أوامر شراء من خطة MRP', 'purchase_orders', {
+      orders: orders.length, skipped: skipped.length, errors: errors.length,
+    });
+    if (orders.length === 0 && errors.length > 0) {
+      throw new Error(`تعذر إنشاء أوامر الشراء: ${errors.slice(0, 3).join(' | ')}`);
+    }
+    return { orders, skipped };
   }
 
   /**

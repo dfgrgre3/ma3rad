@@ -14,6 +14,9 @@ export interface AuditLogEntry {
   oldValues?: string;
   newValues?: string;
   ipAddress?: string;
+  page?: string | null;
+  reason?: string | null;
+  sessionId?: string | null;
   createdAt: string;
 }
 
@@ -42,6 +45,9 @@ export interface AuditTimelineEntry extends Omit<AuditLogEntry, 'userId'> {
   succeeded: boolean | null;
   failureReason?: string | null;
   deviceLabel?: string | null;
+  page?: string | null;
+  reason?: string | null;
+  sessionId?: string | null;
 }
 
 export interface AuditTimelineFilters extends AuditFilters {
@@ -70,6 +76,9 @@ export class AuditService {
         al.old_values AS oldValues,
         al.new_values AS newValues,
         al.ip_address AS ipAddress,
+        al.page AS page,
+        al.reason AS reason,
+        al.session_id AS sessionId,
         al.created_at AS createdAt,
         'business' AS source,
         1 AS succeeded,
@@ -87,6 +96,9 @@ export class AuditService {
         NULL AS oldValues,
         NULL AS newValues,
         NULL AS ipAddress,
+        NULL AS page,
+        NULL AS reason,
+        NULL AS sessionId,
         lh.created_at AS createdAt,
         'login' AS source,
         lh.succeeded AS succeeded,
@@ -214,8 +226,22 @@ export class AuditService {
     oldValues?: string;
     newValues?: string;
     ipAddress?: string;
+    page?: string;
+    reason?: string;
+    sessionId?: string;
   }): void {
     writeAuditLog(entry);
+  }
+
+  /** Distinct users who appear in the audit trail — feeds the «سجل مستخدم» filter. */
+  public getAuditTimelineUsers(): { userId: string; userName: string; count: number }[] {
+    PermissionService.require(AuthService.requireAuth(), 'ui.audit.log.view');
+    return this.db.query<{ userId: string; userName: string; count: number }>(
+      `SELECT user_id AS userId, user_name AS userName, COUNT(*) AS count
+       FROM audit_logs
+       GROUP BY user_id, user_name
+       ORDER BY count DESC, user_name ASC`
+    );
   }
 
   public getAuditLogs(filters: AuditFilters = {}): { logs: AuditLogEntry[]; total: number } {

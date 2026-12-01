@@ -9,6 +9,7 @@ import {
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { ProductService } from '../../../services/domains/products/ProductService';
 import { useToast } from '../../../components/ui/Toast';
+import { Barcode128 } from '../../../components/labels/LabelCard';
 import { ProductPicker } from '../../../components/products/ProductPicker';
 import { formatProductQuantity, getProductUnitLabel } from '../../../utils/products/productUnits';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
@@ -622,9 +623,7 @@ export const WarehouseLocationsPage: React.FC = () => {
 
               {/* Barcode visual representation */}
               <div className="my-4 py-2 bg-surface-sunken rounded-lg">
-                <div className="font-mono text-2xl tracking-[0.3em] font-black text-ink">
-                  ||| | |||| | ||||| | ||
-                </div>
+                <Barcode128 text={printLocation.barcode} height={56} moduleWidth={2} />
                 <div className="font-mono text-xs font-black tracking-widest text-ink mt-1">
                   {printLocation.barcode}
                 </div>

@@ -9,6 +9,7 @@ import {
   getOrders,
   getStats,
   getStatusHistory,
+  getOrderRelatedDocuments,
 } from './OrderService/queries';
 import {
   addOrderNote,
@@ -77,6 +78,28 @@ export class OrderService {
     return createOrder(this.db, this.branchAccess, input);
   }
 
+  /** Create a new draft order copying this order's customer/items/totals. */
+  public duplicateOrder(id: string): Order {
+    const source = this.getOrder(id);
+    if (!source) throw new Error('الطلب غير موجود.');
+    return this.createOrder({
+      customerId: source.customerId,
+      warehouseId: source.warehouseId,
+      salesRepId: source.salesRepId || undefined,
+      expectedDeliveryDate: source.expectedDeliveryDate || undefined,
+      notes: source.notes ? `نسخة من ${source.orderNumber}: ${source.notes}` : `نسخة من ${source.orderNumber}`,
+      shippingCost: source.shippingCost,
+      discountAmount: source.discountAmount,
+      taxAmount: source.taxAmount,
+      items: (source.items || []).map((i) => ({
+        productId: i.productId,
+        quantityM2: i.quantityM2,
+        unitPrice: i.unitPrice,
+        discountAmount: i.discountAmount,
+      })),
+    });
+  }
+
   public updateOrder(id: string, input: OrderInput): Order {
     return updateOrder(this.db, this.branchAccess, id, input);
   }
@@ -101,6 +124,10 @@ export class OrderService {
 
   public getStatusHistory(orderId: string): OrderStatusEntry[] {
     return getStatusHistory(this.db, this.branchAccess, orderId);
+  }
+
+  public getRelatedDocuments(orderId: string) {
+    return getOrderRelatedDocuments(this.db, this.branchAccess, orderId);
   }
 
   public recordDeposit(id: string, amount: number, paymentType: PaymentType = 'CASH', notes?: string, bankAccountId?: string, idempotencyKey?: string): Order {

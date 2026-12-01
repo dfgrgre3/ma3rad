@@ -590,6 +590,10 @@ const PAGES: PageSpec[] = [
     actions: [...WRITE, 'manage', 'start', 'complete', 'print'] },
   { key: 'quality_hub', label: 'مراقبة الجودة التشغيلية', module: 'OPERATIONS', route: '/operations/quality', legacyView: 'operations.view',
     actions: [...WRITE, 'manage', 'approve', 'reject', 'print'] },
+  { key: 'logistics_hub', label: 'اللوجستيات والشحن', module: 'OPERATIONS', route: '/logistics', legacyView: 'deliveries.view',
+    actions: [...WRITE, 'manage', 'assign', 'dispatch', 'arrive', 'pod', 'timeline'] },
+  { key: 'custom_pages', label: 'الصفحات المخصصة', module: 'SETTINGS', route: '/custom', legacyView: 'dashboard.view',
+    actions: ['view'] },
 
   // التصنيع
   { key: 'overview', label: 'التصنيع', module: 'MANUFACTURING', route: '/manufacturing', legacyView: 'manufacturing.view',

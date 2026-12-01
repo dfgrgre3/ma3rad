@@ -308,5 +308,93 @@ export function SalesReports<TBase extends Constructor<ReportCenterContext>>(Bas
       notes: [`الفترة السابقة: ${previousRangeValue.from} إلى ${previousRangeValue.to}.`],
     };
   }
+
+  /** Cancelled sales orders and voided invoices in the period (page 82). */
+  public async salesCancelled({ from, to }: ReportParams): Promise<ReportResult> {
+    const actor = this.actor();
+    const scope = this.salesScope();
+    const key = `sales-cancelled:${this.cachePartition(actor)}:${from}:${to}`;
+    return this.withCache(key, async () => {
+      const orders = await this.db.queryAsync<any>(`
+        SELECT o.id, o.order_number AS orderNumber, o.date, o.status, o.total_amount AS totalAmount,
+               o.expected_delivery_date AS expectedDate, o.notes,
+               c.name AS customer, e.name AS repName, br.name AS branchName
+        FROM orders o
+        JOIN customers c ON c.id = o.customer_id
+        LEFT JOIN employees e ON e.id = o.sales_rep_id
+        LEFT JOIN branches br ON br.id = o.branch_id
+        WHERE o.status = 'CANCELLED' AND o.date >= ? AND o.date <= ?
+          AND ${scope.clause}
+        ORDER BY o.date DESC`,
+        [from, to, ...scope.params]);
+
+      const invoices = await this.db.queryAsync<any>(`
+        SELECT si.id, si.invoice_number AS invoiceNumber, si.date, si.invoice_status AS status,
+               si.total_amount / 100.0 AS totalAmount, si.paid_amount / 100.0 AS paidAmount,
+               c.name AS customer, br.name AS branchName
+        FROM sales_invoices si
+        JOIN customers c ON c.id = si.customer_id
+        LEFT JOIN branches br ON br.id = si.branch_id
+        WHERE si.invoice_status = 'VOID' AND si.date >= ? AND si.date <= ?
+          AND ${scope.clause}
+        ORDER BY si.date DESC`,
+        [from, to, ...scope.params]);
+
+      const orderRows = orders.map((row) => ({
+        kind: 'طلب ملغى',
+        number: row.orderNumber,
+        date: row.date,
+        customer: row.customer,
+        rep: row.repName || '—',
+        amount: round2(num(row.totalAmount)),
+        status: row.status,
+        detail: row.expectedDate ? `تسليم متوقع ${row.expectedDate}` : (row.notes || '—'),
+        branchName: row.branchName || '—',
+      }));
+      const invoiceRows = invoices.map((row) => ({
+        kind: 'فاتورة ملغاة',
+        number: row.invoiceNumber,
+        date: row.date,
+        customer: row.customer,
+        rep: '—',
+        amount: round2(num(row.totalAmount)),
+        status: row.status,
+        detail: `مدفوع ${round2(num(row.paidAmount))}`,
+        branchName: row.branchName || '—',
+      }));
+      const rows = [...orderRows, ...invoiceRows].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+      const cancelledAmount = rows.reduce((s, r) => s + r.amount, 0);
+      const allSales = await this.db.queryAsync<any>(`
+        SELECT COALESCE(SUM(si.total_amount),0) / 100.0 AS total
+        FROM sales_invoices si
+        WHERE si.date >= ? AND si.date <= ? AND si.invoice_status != 'VOID' AND ${scope.clause}`,
+        [from, to, ...scope.params]);
+      const grossSales = num((allSales[0] || {}).total) + cancelledAmount;
+      const cancelRate = grossSales > 0 ? Math.round((cancelledAmount / grossSales) * 1000) / 10 : null;
+
+      return {
+        kpis: [
+          { label: 'طلبات ملغاة', value: orderRows.length, tone: 'danger' },
+          { label: 'فواتير ملغاة', value: invoiceRows.length, tone: 'danger' },
+          { label: 'قيمة الملغى', value: round2(cancelledAmount), tone: 'warning' },
+          { label: 'معدل الإلغاء', value: cancelRate === null ? '—' : `${cancelRate}%`, tone: 'warning' },
+        ],
+        columns: [
+          { key: 'kind', label: 'النوع', type: 'badge' },
+          { key: 'number', label: 'الرقم' },
+          { key: 'date', label: 'التاريخ', type: 'date' },
+          { key: 'customer', label: 'العميل' },
+          { key: 'rep', label: 'المندوب' },
+          { key: 'amount', label: 'القيمة', type: 'currency', align: 'end' as const },
+          { key: 'status', label: 'الحالة' },
+          { key: 'detail', label: 'التفاصيل' },
+          { key: 'branchName', label: 'الفرع' },
+        ],
+        rows,
+        notes: ['يشمل أوامر البيع بحالة CANCELLED والفواتير بحالة VOID داخل الفترة المحددة.'],
+      };
+    });
+  }
   };
 }

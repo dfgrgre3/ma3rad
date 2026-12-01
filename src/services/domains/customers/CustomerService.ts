@@ -1,3 +1,4 @@
+import { assertRowVersion } from '../../shared/optimisticLock';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import type { Customer, CustomerPayment, PaymentType } from '../../../types';
 import { v4 as uuidv4 } from 'uuid';
@@ -302,11 +303,12 @@ export class CustomerService {
     });
   }
 
-  public updateCustomer(id: string, updates: Partial<Customer>): Customer {
+  public updateCustomer(id: string, updates: Partial<Customer> & { expectedVersion?: number }): Customer {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.customers.list.update');
     const existing = this.findCustomerById(id);
     if (!existing) throw new Error('العميل غير موجود.');
+    assertRowVersion(this.db, 'customers', id, updates.expectedVersion);
 
     if (updates.name !== undefined) {
       const cleanName = String(updates.name || '').trim();

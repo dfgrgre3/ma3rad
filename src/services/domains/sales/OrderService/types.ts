@@ -109,6 +109,8 @@ export interface OrderItemInput {
 }
 
 export interface OrderInput {
+  /** ETag / row_version captured when the form was opened (BR-027); a mismatch refuses the save. */
+  expectedVersion?: number;
   customerId: string;
   warehouseId?: string;
   quotationId?: string;

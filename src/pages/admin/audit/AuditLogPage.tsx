@@ -59,6 +59,8 @@ export const AuditLogPage: React.FC = () => {
     totalPages,
     selectedModule,
     selectedSource,
+    selectedUserId,
+    auditUsers,
     search,
     dateFrom,
     dateTo,
@@ -69,6 +71,7 @@ export const AuditLogPage: React.FC = () => {
     setPage,
     setSelectedModule,
     setSelectedSource,
+    setSelectedUserId,
     setSearch,
     setDateFrom,
     setDateTo,
@@ -116,7 +119,7 @@ export const AuditLogPage: React.FC = () => {
     }
   };
 
-  const activeFilters = Boolean(search || dateFrom || dateTo || selectedModule || selectedSource);
+  const activeFilters = Boolean(search || dateFrom || dateTo || selectedModule || selectedSource || selectedUserId);
 
   return (
     <main className="erp-page">
@@ -223,6 +226,7 @@ export const AuditLogPage: React.FC = () => {
                   setDateTo('');
                   setSelectedModule('');
                   setSelectedSource('');
+                  setSelectedUserId('');
                 }}
                 className="text-xs font-bold text-primary underline decoration-primary underline-offset-4 hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary"
               >
@@ -230,7 +234,7 @@ export const AuditLogPage: React.FC = () => {
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(240px,1fr)_170px_190px_190px]">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1.2fr)_repeat(4,minmax(150px,auto))]">
             <label className="relative block">
               <span className="sr-only">ابحث في أحداث السجل</span>
               <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
@@ -252,6 +256,21 @@ export const AuditLogPage: React.FC = () => {
                 <option value="">كل المصادر</option>
                 <option value="business">عمليات الأعمال</option>
                 <option value="login">محاولات الدخول</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="sr-only">المستخدم</span>
+              <select
+                value={selectedUserId}
+                onChange={(event) => setSelectedUserId(event.target.value)}
+                className="min-h-10 w-full rounded-lg border border-line-strong bg-surface-muted px-3 text-sm text-ink focus:border-primary focus:bg-surface focus:outline-none focus:ring-2 focus:ring-primary"
+              >
+                <option value="">كل المستخدمين</option>
+                {auditUsers.map((entry) => (
+                  <option key={entry.userId} value={entry.userId}>
+                    {entry.userName} ({number(entry.count)})
+                  </option>
+                ))}
               </select>
             </label>
             <label className="block">
@@ -372,6 +391,9 @@ export const AuditLogPage: React.FC = () => {
                                     </>
                                   ) : (
                                     <>
+                                      {log.page && <Detail label="الصفحة" value={log.page} />}
+                                      {log.reason && <Detail label="سبب العملية" value={log.reason} />}
+                                      {log.sessionId && <Detail label="معرف الجلسة" value={log.sessionId} mono />}
                                       {log.ipAddress && <Detail label="عنوان IP المسجل" value={log.ipAddress} mono />}
                                       {!log.oldValues && !log.newValues && !log.ipAddress && (
                                         <p className="text-xs text-ink-secondary sm:col-span-2">لا توجد تفاصيل إضافية محفوظة لهذا الحدث.</p>

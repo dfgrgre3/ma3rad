@@ -286,6 +286,33 @@ export async function runReport(id: string, params: ReportParams): Promise<Repor
     case 'manufacturing-oee':
       result = await service.manufacturingOee(params);
       break;
+    case 'manufacturing-downtime':
+      result = await service.manufacturingDowntime(params);
+      break;
+    case 'manufacturing-material-consumption':
+      result = await service.manufacturingMaterialConsumption(params);
+      break;
+    case 'manufacturing-scrap-rework':
+      result = await service.manufacturingScrapRework(params);
+      break;
+    case 'manufacturing-shift-performance':
+      result = await service.manufacturingShiftPerformance(params);
+      break;
+    case 'inventory-availability':
+      result = await service.inventoryAvailability(params);
+      break;
+    case 'inventory-turnover':
+      result = await service.inventoryTurnover(params);
+      break;
+    case 'supplier-scorecard':
+      result = await service.supplierScorecard(params);
+      break;
+    case 'sales-cancelled':
+      result = await service.salesCancelled(params);
+      break;
+    case 'expense-analysis':
+      result = await service.expenseAnalysis(params);
+      break;
     case 'sales-target-kpis':
       result = await service.salesTargetKpis(params);
       break;

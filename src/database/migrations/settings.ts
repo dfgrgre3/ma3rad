@@ -10,6 +10,9 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   commercialRecord: '',
   currency: 'EGP',
   currencySymbol: 'ج.م',
+  language: 'ar',
+  timezone: 'Africa/Cairo',
+  dateFormat: 'DMY',
   defaultTaxPercentage: '0',
   isTaxInclusive: '0',
   enableNegativeStock: '0',
@@ -112,6 +115,7 @@ export const EXTENDED_SETTINGS_KEYS = [
   'uiSuccessColor', 'uiDangerColor', 'uiWarningColor', 'uiButtonStyle',
   'uiCornerRadius', 'uiDensity', 'uiFontScale', 'interfaceDirection',
   'navigationLayout', 'businessTerminologyOverrides', 'loginPinLength', 'switchableUserIds',
+  'language', 'timezone', 'dateFormat',
   'sellingPriceTiersCount', 'sellingPriceTierNames', 'posShowCashButton', 'posShowCardButton', 'posShowBankTransferButton', 'posShowChequeButton', 'posShowCreditButton', 'posShowMixedPaymentButton', 'posShowCouponCode', 'posShowLoyaltyPoints', 'posAllowDuplicateItems', 'posAutoSaveInvoice', 'posMultiSelectSearch', 'invoiceTableStyle', 'invoiceShowItemCode', 'invoiceShowItemSpecs', 'invoiceShowBoxesCount', 'invoiceShowLineDiscount', 'invoiceShowTableSummary', 'invoiceTableColumns', 'invoiceShowPromotions', 'invoiceShowShipping', 'invoiceShowPaymentSplits', 'invoiceShowNotes', 'invoiceShowBrandLogo', 'invoiceFontFamily', 'invoiceSectionOrder', 'allowOverdraftSale', 'insufficientStockAsReserved', 'lockSaleOnReservedQty', 'preventPermitSaleWithoutStock', 'preventOverdraftDeliveryPermit', 'allowAdminOverdraftSale', 'allowPermissionHoldersOverdraftSale', 'allowLineItemDiscount', 'returnRequiresInvoiceOrCustomer', 'newInvoicesUnderDelivery', 'vatOnDeliveryFee', 'cashierMaxDiscountPercentWithoutApproval', 'requireRemoteManagerApproval', 'posItemRemovalReasons',
 ];
 

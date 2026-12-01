@@ -1,3 +1,4 @@
+import { assertRowVersion } from '../../../shared/optimisticLock';
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseManager } from '../../../../database/repositories/databaseManager';
 import { AuthService } from '../../auth/AuthService';
@@ -82,6 +83,7 @@ export function updateOrder(db: DatabaseManager, access: BranchAccessService, id
   PermissionService.require(actor, 'orders.update');
   const existing = getOrder(db, access, id);
   if (!existing) throw new Error('الطلب غير موجود.');
+  assertRowVersion(db, 'orders', id, input.expectedVersion);
   if (existing.status !== 'PENDING') {
     throw new Error('لا يمكن تعديل طلب بعد تأكيده. يمكنك إلغاؤه وإنشاء طلب جديد.');
   }

@@ -48,6 +48,41 @@ export const PARTY_LABEL: Record<ContractPartyType, string> = {
   OTHER: 'أخرى',
 };
 
+export const DOCUMENT_CATEGORIES: Array<{ value: string; label: string }> = [
+  { value: 'CUSTOMER_CONTRACT', label: 'عقد عميل' },
+  { value: 'SUPPLIER_CONTRACT', label: 'عقد مورد' },
+  { value: 'PURCHASE_INVOICE', label: 'فاتورة شراء' },
+  { value: 'SALES_INVOICE', label: 'فاتورة بيع' },
+  { value: 'QC_CERTIFICATE', label: 'شهادة جودة' },
+  { value: 'MACHINE_MANUAL', label: 'كتيب ماكينة' },
+  { value: 'OPERATION_INSTRUCTIONS', label: 'تعليمات تشغيل' },
+  { value: 'MAINTENANCE_REPORT', label: 'تقرير صيانة' },
+  { value: 'EMPLOYEE_FILE', label: 'ملف موظف' },
+  { value: 'SAFETY_DOCUMENT', label: 'مستند سلامة' },
+  { value: 'GENERAL', label: 'عام' },
+];
+
+export const DOCUMENT_CATEGORY_LABEL: Record<string, string> = Object.fromEntries(
+  DOCUMENT_CATEGORIES.map((c) => [c.value, c.label])
+);
+
+export const DOCUMENT_LINK_TYPE_LABEL: Record<string, string> = {
+  CUSTOMER: 'عميل',
+  SUPPLIER: 'مورد',
+  SALES_INVOICE: 'فاتورة بيع',
+  PURCHASE_INVOICE: 'فاتورة شراء',
+  SALES_ORDER: 'أمر بيع',
+  PURCHASE_ORDER: 'أمر شراء',
+  PRODUCTION_ORDER: 'أمر إنتاج',
+  QUOTATION: 'عرض سعر',
+  DELIVERY: 'أمر تسليم',
+  GOODS_RECEIPT: 'إذن استلام',
+  PURCHASE_REQUEST: 'طلب شراء',
+  PRODUCT: 'صنف',
+  EMPLOYEE: 'موظف',
+  WORK_CENTER: 'ماكينة / مركز عمل',
+};
+
 export interface DocumentDraft {
   companyId: string;
   title: string;

@@ -1,18 +1,20 @@
 import React, { useState } from 'react';
-import { Activity, Link2, ShieldCheck, RefreshCw } from 'lucide-react';
+import { Activity, Link2, ShieldCheck, RefreshCw, Inbox } from 'lucide-react';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { SyncStatusPanel } from '../../../components/sync/SyncStatusPanel';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { AccountLinksPanel } from '../../../components/sync/AccountLinksPanel';
 import { SyncChangeApprovalsPanel } from '../../../components/sync/SyncChangeApprovalsPanel';
+import { DeadLetterPanel } from '../../../components/sync/DeadLetterPanel';
 
-type TabKey = 'status' | 'links' | 'approvals';
+type TabKey = 'status' | 'links' | 'approvals' | 'deadletter';
 
 const TABS: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
   { key: 'status', label: 'حالة المزامنة', icon: <Activity className="h-4 w-4" /> },
   { key: 'links', label: 'الحسابات المرتبطة', icon: <Link2 className="h-4 w-4" /> },
   { key: 'approvals', label: 'اعتماد التعديلات', icon: <ShieldCheck className="h-4 w-4" /> },
+  { key: 'deadletter', label: 'الأحداث المتعثرة', icon: <Inbox className="h-4 w-4" /> },
 ];
 
 /**
@@ -70,6 +72,7 @@ export const SyncStatusPage: React.FC = () => {
         {tab === 'links' && (canManage
           ? <AccountLinksPanel />
           : <div className="rounded-2xl border border-warning-border bg-warning-soft p-6 text-center text-sm text-warning">إدارة الحسابات المرتبطة متاحة لصاحب النشاط فقط.</div>)}
+        {tab === 'deadletter' && <DeadLetterPanel canManage={canManage} refreshToken={refreshToken} onChanged={() => setRefreshToken((value) => value + 1)} />}
         {tab === 'approvals' && (
           <SyncChangeApprovalsPanel
             canDecide={isOwner}

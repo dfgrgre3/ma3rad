@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Command, Search, ArrowDown, ArrowUp, Clock3, CornerDownLeft, Star, X, Package, Users, Receipt, LayoutDashboard, Building2 } from 'lucide-react';
+import { Command, Search, ArrowDown, ArrowUp, Clock3, CornerDownLeft, Star, X, Package, Users, Receipt, LayoutDashboard, Building2, ShoppingCart, FileText, Truck, PackageCheck, Factory } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { DatabaseManager } from '../../database/repositories/databaseManager';
 import { useSharedNavigationGroups } from '../../hooks/domains/config/useNavigationGroups';
@@ -8,9 +8,13 @@ import { useBusinessTerm } from '../../hooks/domains/config/useBusinessTerm';
 import { getNavigationShortcuts, toggleNavigationFavorite, type NavigationShortcuts } from '../../router/navigationShortcuts';
 import type { User } from '../../types';
 
-type SearchResult = { label: string; meta: string; path: string; kind: 'page' | 'product' | 'customer' | 'supplier' | 'invoice' };
+type SearchResult = { label: string; meta: string; path: string; kind: 'page' | 'product' | 'customer' | 'supplier' | 'invoice' | 'order' | 'quotation' | 'delivery' | 'receipt' | 'production' | 'loadUnit' };
 
-const ICONS = { page: LayoutDashboard, product: Package, customer: Users, supplier: Building2, invoice: Receipt };
+const ICONS = {
+  page: LayoutDashboard, product: Package, customer: Users, supplier: Building2, invoice: Receipt,
+  order: ShoppingCart, quotation: FileText, delivery: Truck, receipt: PackageCheck,
+  production: Factory, loadUnit: PackageCheck,
+};
 
 interface GlobalSearchProps {
   open: boolean;
@@ -108,8 +112,8 @@ export function GlobalSearch({ open, onClose, currentUser }: GlobalSearchProps) 
             }))));
           }
           if (PermissionService.can(currentUser, 'ui.sales.invoices.view')) {
-            jobs.push(db.queryAsync<{ invoice_number: string; total_amount: number; customer_name: string }>(
-              `SELECT si.invoice_number, si.total_amount, c.name AS customer_name
+            jobs.push(db.queryAsync<{ id: string; invoice_number: string; total_amount: number; customer_name: string }>(
+              `SELECT si.id, si.invoice_number, si.total_amount, c.name AS customer_name
                FROM sales_invoices si
                JOIN customers c ON c.id = si.customer_id
                WHERE si.invoice_number LIKE ? OR c.name LIKE ? LIMIT 5`,
@@ -117,13 +121,13 @@ export function GlobalSearch({ open, onClose, currentUser }: GlobalSearchProps) 
             ).then((rows) => rows.map((invoice) => ({
               label: invoice.invoice_number,
               meta: `${salesInvoicesLabel} · ${invoice.customer_name} · ${invoice.total_amount}`,
-              path: '/sales',
+              path: `/sales/invoices/${invoice.id}`,
               kind: 'invoice' as const,
             }))));
           }
           if (PermissionService.can(currentUser, 'ui.purchases.invoices.view')) {
-            jobs.push(db.queryAsync<{ invoice_number: string; supplier_invoice_number: string | null; supplier_name: string }>(
-              `SELECT pi.invoice_number, pi.supplier_invoice_number, s.name AS supplier_name
+            jobs.push(db.queryAsync<{ id: string; invoice_number: string; supplier_invoice_number: string | null; supplier_name: string }>(
+              `SELECT pi.id, pi.invoice_number, pi.supplier_invoice_number, s.name AS supplier_name
                FROM purchase_invoices pi
                JOIN suppliers s ON s.id = pi.supplier_id
                WHERE pi.invoice_number LIKE ? OR pi.supplier_invoice_number LIKE ? OR s.name LIKE ? LIMIT 5`,
@@ -131,8 +135,88 @@ export function GlobalSearch({ open, onClose, currentUser }: GlobalSearchProps) 
             ).then((rows) => rows.map((invoice) => ({
               label: invoice.invoice_number,
               meta: `فاتورة مشتريات · ${invoice.supplier_name}`,
-              path: '/purchases',
+              path: `/purchases/invoices/${invoice.id}`,
               kind: 'invoice' as const,
+            }))));
+          }
+          // Unified document search — every numbered document links to its detail page.
+          if (PermissionService.can(currentUser, 'orders.view')) {
+            jobs.push(db.queryAsync<{ id: string; order_number: string; customer_name: string | null }>(
+              `SELECT o.id, o.order_number, c.name AS customer_name
+               FROM orders o LEFT JOIN customers c ON c.id = o.customer_id
+               WHERE o.order_number LIKE ? LIMIT 5`,
+              [term],
+            ).then((rows) => rows.map((o) => ({
+              label: o.order_number,
+              meta: `أمر بيع${o.customer_name ? ` · ${o.customer_name}` : ''}`,
+              path: `/orders/${o.id}`,
+              kind: 'order' as const,
+            }))));
+          }
+          if (PermissionService.can(currentUser, 'quotations.view')) {
+            jobs.push(db.queryAsync<{ id: string; quotation_number: string }>(
+              `SELECT id, quotation_number FROM quotations WHERE quotation_number LIKE ? LIMIT 5`,
+              [term],
+            ).then((rows) => rows.map((q) => ({
+              label: q.quotation_number,
+              meta: 'عرض سعر',
+              path: `/quotations/${q.id}`,
+              kind: 'quotation' as const,
+            }))));
+          }
+          if (PermissionService.can(currentUser, 'deliveries.view')) {
+            jobs.push(db.queryAsync<{ id: string; delivery_number: string }>(
+              `SELECT id, delivery_number FROM deliveries WHERE delivery_number LIKE ? LIMIT 5`,
+              [term],
+            ).then((rows) => rows.map((d) => ({
+              label: d.delivery_number,
+              meta: 'أمر تسليم',
+              path: `/deliveries/${d.id}`,
+              kind: 'delivery' as const,
+            }))));
+          }
+          if (PermissionService.canAny(currentUser, ['purchases.orders.view', 'purchases.view'])) {
+            jobs.push(db.queryAsync<{ id: string; order_number: string }>(
+              `SELECT id, order_number FROM purchase_orders WHERE order_number LIKE ? LIMIT 5`,
+              [term],
+            ).then((rows) => rows.map((p) => ({
+              label: p.order_number,
+              meta: 'أمر شراء',
+              path: `/purchases/orders/${p.id}`,
+              kind: 'order' as const,
+            }))));
+          }
+          if (PermissionService.canAny(currentUser, ['purchases.receipts.view', 'purchases.view'])) {
+            jobs.push(db.queryAsync<{ id: string; grn_number: string }>(
+              `SELECT id, grn_number FROM goods_receipt_notes WHERE grn_number LIKE ? LIMIT 5`,
+              [term],
+            ).then((rows) => rows.map((g) => ({
+              label: g.grn_number,
+              meta: 'إذن استلام',
+              path: `/purchases/receipts/${g.id}`,
+              kind: 'receipt' as const,
+            }))));
+          }
+          if (PermissionService.can(currentUser, 'manufacturing.view')) {
+            jobs.push(db.queryAsync<{ id: string; order_number: string }>(
+              `SELECT id, order_number FROM production_orders WHERE order_number LIKE ? LIMIT 5`,
+              [term],
+            ).then((rows) => rows.map((m) => ({
+              label: m.order_number,
+              meta: 'أمر إنتاج',
+              path: `/manufacturing/orders/${m.id}`,
+              kind: 'production' as const,
+            }))));
+          }
+          if (PermissionService.can(currentUser, 'inventory.view')) {
+            jobs.push(db.queryAsync<{ code: string; sscc: string }>(
+              `SELECT code, sscc FROM load_units WHERE code LIKE ? OR sscc LIKE ? LIMIT 5`,
+              [term, term],
+            ).then((rows) => rows.map((u) => ({
+              label: u.code,
+              meta: `وحدة تحميل · SSCC ${u.sscc}`,
+              path: '/inventory/packaging',
+              kind: 'loadUnit' as const,
             }))));
           }
           const settled = await Promise.all(jobs.map((job) => job.catch(() => [] as SearchResult[])));

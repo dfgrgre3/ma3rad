@@ -1,519 +1,651 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  GitBranch,
-  Plus,
-  Trash2,
-  ArrowUp,
-  ArrowDown,
-  UserCheck,
-  Play,
-  Power,
-  CheckCircle2,
-  Clock,
-  AlertCircle,
+  GitBranch, Plus, Trash2, ArrowUp, ArrowDown, UserCheck, Power,
+  CheckCircle2, XCircle, Clock, AlertCircle, Eye, Save, Users, History,
 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useToast } from '../../../components/ui/Toast';
+import { usePermission } from '../../../hooks/domains/auth/usePermission';
+import { AuthService } from '../../../services/domains/auth/AuthService';
+import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
+import { DatabaseManager } from '../../../database/repositories/databaseManager';
+import {
+  ApprovalChainService,
+  type ApprovalChainTemplate,
+  type ChainScopeType,
+} from '../../../services/domains/approvals/ApprovalChainService';
+import { ApprovalQueryService } from '../../../services/domains/approvals/ApprovalQueryService';
+import type { ApprovalRequest } from '../../../services/domains/approvals/approvalTypes';
 
-export interface WorkflowStage {
-  id: string;
-  name: string;
-  actionLabel: string;
+interface StepDraft {
+  approverKind: 'ROLE' | 'EMPLOYEE';
   approverRole: string;
-  backupApproverRole: string;
-  targetHours: number;
-  escalateOnDelay: boolean;
-  skipCondition: string;
+  approverEmployeeId: string;
+  label: string;
 }
 
-export interface ApprovalWorkflowDefinition {
-  id: string;
+interface TemplateDraft {
+  id: string | null;
   name: string;
-  transactionType: string;
-  mode: 'SEQUENTIAL' | 'PARALLEL';
+  scopeType: ChainScopeType;
+  scopeId: string;
+  minAmount: string;
+  maxAmount: string;
   isActive: boolean;
-  stages: WorkflowStage[];
-  decisionLog: Array<{ at: string; summary: string }>;
+  steps: StepDraft[];
 }
 
-const STORAGE_KEY = 'hr_approval_workflows_v1';
+const EMPTY_DRAFT: TemplateDraft = {
+  id: null,
+  name: '',
+  scopeType: 'GLOBAL',
+  scopeId: '',
+  minAmount: '',
+  maxAmount: '',
+  isActive: true,
+  steps: [{ approverKind: 'ROLE', approverRole: '', approverEmployeeId: '', label: '' }],
+};
 
-const DEFAULT_WORKFLOWS: ApprovalWorkflowDefinition[] = [
-  {
-    id: 'wf-salary-change',
-    name: 'مسار اعتماد تغيير الراتب',
-    transactionType: 'طلب تغيير راتب',
-    mode: 'SEQUENTIAL',
-    isActive: true,
-    stages: [
-      {
-        id: 'st-1',
-        name: 'المرحلة الأولى',
-        actionLabel: 'مراجعة',
-        approverRole: 'مدير الإدارة',
-        backupApproverRole: 'نائب مدير الإدارة',
-        targetHours: 24,
-        escalateOnDelay: true,
-        skipCondition: 'لا يوجد',
-      },
-      {
-        id: 'st-2',
-        name: 'المرحلة الثانية',
-        actionLabel: 'مراجعة',
-        approverRole: 'مدير الموارد البشرية',
-        backupApproverRole: 'مسؤول شؤون العاملين',
-        targetHours: 24,
-        escalateOnDelay: true,
-        skipCondition: 'لا يوجد',
-      },
-      {
-        id: 'st-3',
-        name: 'المرحلة الثالثة',
-        actionLabel: 'مراجعة الأثر المالي',
-        approverRole: 'المدير المالي',
-        backupApproverRole: 'المالية',
-        targetHours: 48,
-        escalateOnDelay: true,
-        skipCondition: 'تجاوز إذا كانت الزيادة أقل من 5%',
-      },
-      {
-        id: 'st-4',
-        name: 'المرحلة الأخيرة',
-        actionLabel: 'اعتماد نهائي',
-        approverRole: 'المدير العام',
-        backupApproverRole: 'مدير المصنع',
-        targetHours: 48,
-        escalateOnDelay: false,
-        skipCondition: 'لا يوجد',
-      },
-    ],
-    decisionLog: [
-      { at: new Date().toISOString(), summary: 'تم إنشاء المسار الافتراضي لطلبات تغيير الراتب' },
-    ],
-  },
-];
+const STATUS_LABELS: Record<string, { label: string; cls: string }> = {
+  PENDING: { label: 'معلق', cls: 'bg-warning-soft text-warning border-warning-border' },
+  APPROVED: { label: 'معتمد', cls: 'bg-success-soft text-success border-success-border' },
+  REJECTED: { label: 'مرفوض', cls: 'bg-danger-soft text-danger border-danger-border' },
+  CANCELLED: { label: 'ملغي', cls: 'bg-surface-sunken text-muted border-line' },
+  EXPIRED: { label: 'منتهي', cls: 'bg-surface-sunken text-muted border-line' },
+};
+
+const TYPE_LABELS: Record<string, string> = {
+  DISCOUNT: 'خصم بيع', PRICE_CHANGE: 'تغيير سعر', PRICE_OVERRIDE: 'تجاوز سعر',
+  SALES_RETURN: 'مرتجع مبيعات', PURCHASE_RETURN: 'مرتجع مشتريات',
+  STOCK_ADJUSTMENT: 'تسوية مخزون', PURCHASE_ORDER: 'أمر شراء', EXPENSE: 'مصروف',
+  SUPPLIER_PAYMENT: 'دفعة مورد', INVOICE_VOID: 'إلغاء فاتورة',
+  CREDIT_LIMIT: 'حد ائتماني', LEAVE: 'إجازة', DATA_DELETE: 'حذف بيانات', OTHER: 'أخرى',
+};
 
 export const ApprovalWorkflowsPage: React.FC = () => {
   const toast = useToast();
-  const [workflows, setWorkflows] = useState<ApprovalWorkflowDefinition[]>([]);
+  const can = usePermission();
+  const canManage = can('approvals.settings.manage');
+  const canViewInbox = can('ui.approvals.inbox.view');
+
+  const service = useMemo(() => new ApprovalChainService(), []);
+  const [templates, setTemplates] = useState<ApprovalChainTemplate[]>([]);
+  const [draft, setDraft] = useState<TemplateDraft | null>(null);
   const [selectedId, setSelectedId] = useState<string>('');
-  const [testResult, setTestResult] = useState<string | null>(null);
+  const [lookups, setLookups] = useState<ReturnType<ApprovalChainService['getEditorLookups']> | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [previewValue, setPreviewValue] = useState('');
+  const [previewResult, setPreviewResult] = useState<string | null>(null);
+  const [recentRequests, setRecentRequests] = useState<ApprovalRequest[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+
+  const loadTemplates = useCallback(() => {
+    try {
+      setTemplates(service.listTemplates());
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : String(e));
+      setTemplates([]);
+    }
+  }, [service]);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      const parsed: ApprovalWorkflowDefinition[] = raw ? JSON.parse(raw) : DEFAULT_WORKFLOWS;
-      const list = parsed.length > 0 ? parsed : DEFAULT_WORKFLOWS;
-      setWorkflows(list);
-      setSelectedId(list[0].id);
-    } catch {
-      setWorkflows(DEFAULT_WORKFLOWS);
-      setSelectedId(DEFAULT_WORKFLOWS[0].id);
+    loadTemplates();
+    if (canManage) {
+      try {
+        setLookups(service.getEditorLookups());
+      } catch { /* handled by listTemplates error */ }
     }
-  }, []);
+  }, [canManage, loadTemplates, service]);
 
-  const saveWorkflows = (next: ApprovalWorkflowDefinition[]) => {
-    setWorkflows(next);
+  useEffect(() => {
+    if (!canViewInbox) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore storage errors
+      setRecentRequests(new ApprovalQueryService().getRequests('ALL', '', 'ALL').slice(0, 10));
+    } catch { /* inbox permission may differ */ }
+  }, [canViewInbox]);
+
+  const scopeOptions = useMemo(() => {
+    if (!lookups) return [] as { id: string; name: string }[];
+    switch (draft?.scopeType) {
+      case 'BRANCH': return lookups.branches;
+      case 'COMPANY': return lookups.companies;
+      case 'SITE': return lookups.sites;
+      default: return [];
+    }
+  }, [lookups, draft?.scopeType]);
+
+  const openTemplate = (tpl: ApprovalChainTemplate) => {
+    setSelectedId(tpl.id);
+    setPreviewResult(null);
+    setDraft({
+      id: tpl.id,
+      name: tpl.name,
+      scopeType: tpl.scopeType,
+      scopeId: tpl.scopeId || '',
+      minAmount: tpl.minAmount != null ? String(tpl.minAmount) : '',
+      maxAmount: tpl.maxAmount != null ? String(tpl.maxAmount) : '',
+      isActive: tpl.isActive,
+      steps: tpl.steps.map((s) => ({
+        approverKind: s.approverKind === 'EMPLOYEE' ? 'EMPLOYEE' : 'ROLE',
+        approverRole: s.approverRole || '',
+        approverEmployeeId: s.approverEmployeeId || '',
+        label: s.label || '',
+      })),
+    });
+  };
+
+  const startNew = () => {
+    setSelectedId('');
+    setPreviewResult(null);
+    setDraft({ ...EMPTY_DRAFT, steps: [{ ...EMPTY_DRAFT.steps[0] }] });
+  };
+
+  const updateDraft = (patch: Partial<TemplateDraft>) => {
+    setDraft((d) => (d ? { ...d, ...patch } : d));
+  };
+
+  const updateStep = (index: number, patch: Partial<StepDraft>) => {
+    setDraft((d) => d ? {
+      ...d,
+      steps: d.steps.map((s, i) => (i === index ? { ...s, ...patch } : s)),
+    } : d);
+  };
+
+  const moveStep = (index: number, dir: -1 | 1) => {
+    setDraft((d) => {
+      if (!d) return d;
+      const target = index + dir;
+      if (target < 0 || target >= d.steps.length) return d;
+      const steps = [...d.steps];
+      const [moved] = steps.splice(index, 1);
+      steps.splice(target, 0, moved);
+      return { ...d, steps };
+    });
+  };
+
+  const handleSave = () => {
+    if (!draft || saving) return;
+    setSaving(true);
+    try {
+      const steps = draft.steps.map((s) => ({
+        approverKind: s.approverKind,
+        approverRole: s.approverKind === 'ROLE' ? s.approverRole : null,
+        approverEmployeeId: s.approverKind === 'EMPLOYEE' ? s.approverEmployeeId : null,
+        label: s.label || null,
+      }));
+      const input = {
+        name: draft.name,
+        scopeType: draft.scopeType,
+        scopeId: draft.scopeId || null,
+        minAmount: draft.minAmount === '' ? null : Number(draft.minAmount),
+        maxAmount: draft.maxAmount === '' ? null : Number(draft.maxAmount),
+        steps,
+      };
+      if (draft.id) {
+        service.updateTemplate(draft.id, input);
+        toast.success('تم حفظ سلسلة الاعتماد');
+      } else {
+        const { id } = service.createTemplate(input);
+        toast.success('تم إنشاء سلسلة الاعتماد');
+        setSelectedId(id);
+        setDraft({ ...draft, id });
+      }
+      loadTemplates();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const selected = workflows.find((w) => w.id === selectedId) || workflows[0] || null;
-
-  const updateSelected = (updater: (wf: ApprovalWorkflowDefinition) => ApprovalWorkflowDefinition) => {
-    if (!selected) return;
-    const next = workflows.map((w) => (w.id === selected.id ? updater(w) : w));
-    saveWorkflows(next);
+  const handleToggle = (tpl: ApprovalChainTemplate) => {
+    try {
+      service.setTemplateActive(tpl.id, !tpl.isActive);
+      toast.success(tpl.isActive ? 'تم إيقاف السلسلة' : 'تم تفعيل السلسلة');
+      loadTemplates();
+      if (draft?.id === tpl.id) updateDraft({ isActive: !tpl.isActive });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
-  const handleCreateWorkflow = () => {
-    const newWf: ApprovalWorkflowDefinition = {
-      id: `wf-${Date.now()}`,
-      name: 'مسار اعتماد جديد',
-      transactionType: 'طلب إجازة',
-      mode: 'SEQUENTIAL',
-      isActive: true,
-      stages: [
-        {
-          id: `st-${Date.now()}`,
-          name: 'المرحلة الأولى',
-          actionLabel: 'مراجعة واعتماد',
-          approverRole: 'المدير المباشر',
-          backupApproverRole: 'مدير HR',
-          targetHours: 24,
-          escalateOnDelay: true,
-          skipCondition: 'لا يوجد',
-        },
-      ],
-      decisionLog: [{ at: new Date().toISOString(), summary: 'تم إنشاء مسار اعتماد جديد' }],
-    };
-    const next = [newWf, ...workflows];
-    saveWorkflows(next);
-    setSelectedId(newWf.id);
-    toast.success('تم إنشاء مسار اعتماد جديد');
+  const handleDelete = (tpl: ApprovalChainTemplate) => {
+    if (!confirm(`حذف سلسلة الاعتماد "${tpl.name}"؟`)) return;
+    try {
+      service.deleteTemplate(tpl.id);
+      toast.success('تم حذف السلسلة');
+      if (draft?.id === tpl.id) setDraft(null);
+      setSelectedId('');
+      loadTemplates();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
-  const handleAddStage = () => {
-    if (!selected) return;
-    const stage: WorkflowStage = {
-      id: `st-${Date.now()}`,
-      name: `المرحلة ${selected.stages.length + 1}`,
-      actionLabel: 'مراجعة',
-      approverRole: 'مدير الموارد البشرية',
-      backupApproverRole: 'مسؤول النظام',
-      targetHours: 24,
-      escalateOnDelay: true,
-      skipCondition: 'لا يوجد',
-    };
-    updateSelected((wf) => ({
-      ...wf,
-      stages: [...wf.stages, stage],
-      decisionLog: [{ at: new Date().toISOString(), summary: `إضافة مرحلة: ${stage.name}` }, ...wf.decisionLog],
-    }));
-  };
-
-  const handleDeleteStage = (stageId: string) => {
-    if (!selected) return;
-    if (selected.stages.length <= 1) {
-      toast.error('يجب أن يحتوي المسار على مرحلة واحدة على الأقل');
+  const handlePreview = () => {
+    const value = Number(previewValue);
+    if (!Number.isFinite(value) || value < 0) {
+      setPreviewResult('أدخل قيمة رقمية صحيحة للمعاينة.');
       return;
     }
-    updateSelected((wf) => ({
-      ...wf,
-      stages: wf.stages.filter((s) => s.id !== stageId),
-      decisionLog: [{ at: new Date().toISOString(), summary: 'تم حذف مرحلة من المسار' }, ...wf.decisionLog],
-    }));
-  };
-
-  const handleMoveStage = (index: number, dir: -1 | 1) => {
-    if (!selected) return;
-    const targetIndex = index + dir;
-    if (targetIndex < 0 || targetIndex >= selected.stages.length) return;
-    const nextStages = [...selected.stages];
-    const [moved] = nextStages.splice(index, 1);
-    nextStages.splice(targetIndex, 0, moved);
-    updateSelected((wf) => ({ ...wf, stages: nextStages }));
-  };
-
-  const handleTestWorkflow = () => {
-    if (!selected) return;
-    if (selected.stages.length === 0) {
-      setTestResult('فشل الاختبار: لا توجد مراحل في المسار.');
-      return;
+    try {
+      const actor = AuthService.getCurrentUser();
+      let branchId: string | null = null;
+      if (actor) {
+        try {
+          branchId = new BranchAccessService().getDefaultAccessibleBranchId(actor);
+        } catch { branchId = null; }
+      }
+      const steps = service.resolveChain(
+        DatabaseManager.getInstance(),
+        [],
+        { requestedValue: value, branchId }
+      );
+      if (!steps.length) {
+        setPreviewResult('لا توجد سلسلة قالب مطابقة لهذه القيمة والنطاق — يُعتمد الطلب عبر سياسة الأدوار الافتراضية.');
+        return;
+      }
+      const names = steps.map((s, i) => `${i + 1}. ${s.label || s.approverRole || s.approverEmployeeId || 'معتمد'}`).join(' ← ');
+      setPreviewResult(`السلسلة المطبقة (${steps.length} مراحل): ${names}`);
+    } catch (e) {
+      setPreviewResult(e instanceof Error ? e.message : String(e));
     }
-    const summary = `نجح اختبار "${selected.name}" (${selected.mode === 'SEQUENTIAL' ? 'متسلسل' : 'متوازٍ'}) عبر ${selected.stages.length} مراحل: ${selected.stages.map((s) => s.approverRole).join(' ← ')}.`;
-    setTestResult(summary);
-    updateSelected((wf) => ({
-      ...wf,
-      decisionLog: [{ at: new Date().toISOString(), summary: 'تم اختبار المسار بنجاح' }, ...wf.decisionLog],
-    }));
-    toast.success('تم اختبار المسار بنجاح');
   };
 
-  const handleToggleActive = () => {
-    if (!selected) return;
-    const nextState = !selected.isActive;
-    updateSelected((wf) => ({
-      ...wf,
-      isActive: nextState,
-      decisionLog: [
-        { at: new Date().toISOString(), summary: nextState ? 'تم تفعيل المسار' : 'تم إيقاف المسار' },
-        ...wf.decisionLog,
-      ],
-    }));
-    toast.success(nextState ? 'تم تفعيل المسار' : 'تم إيقاف المسار');
-  };
+  const stepLabel = (s: { approverKind?: string; approverRole?: string | null; approverEmployeeId?: string | null; label?: string | null }) =>
+    s.label || (s.approverKind === 'EMPLOYEE'
+      ? lookups?.employees.find((e) => e.id === s.approverEmployeeId)?.name || 'موظف'
+      : lookups?.roles.find((r) => r.code === s.approverRole)?.name || s.approverRole || 'دور');
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="محرك مسارات الموافقات (Approval Workflow)"
-        description="إعداد مسارات الاعتماد الموحدة، المراحل، المسؤولين والبدلاء، التصعيد، وشروط التجاوز"
+        title="محرك مسارات الموافقات"
+        description="سلاسل اعتماد متعددة المراحل قابلة للضبط: مراحل مرتبة، أدوار أو موظفون محددون، وشروط قيمة ونطاق — تُلتقط لحظة إنشاء كل طلب اعتماد"
         icon={<GitBranch className="w-5 h-5 text-primary" />}
         actions={
-          <button
-            onClick={handleCreateWorkflow}
-            className="px-3 py-2 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90 flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            إنشاء مسار
-          </button>
+          <div className="flex items-center gap-2">
+            {canViewInbox && (
+              <Link
+                to="/approvals"
+                className="px-3 py-2 rounded-xl border border-line bg-surface text-ink text-xs font-semibold hover:bg-surface-muted flex items-center gap-1.5"
+              >
+                <Users className="w-4 h-4" />
+                صندوق الموافقات
+              </Link>
+            )}
+            {canManage && (
+              <button
+                onClick={startNew}
+                className="px-3 py-2 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90 flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                سلسلة جديدة
+              </button>
+            )}
+          </div>
         }
       />
 
+      {loadError && (
+        <div className="p-4 rounded-2xl bg-danger-soft border border-danger-border text-danger text-sm flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          {loadError}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* قائمة المسارات */}
+        {/* قائمة السلاسل */}
         <div className="lg:col-span-4 space-y-2">
-          {workflows.map((wf) => (
+          {templates.length === 0 && !loadError && (
+            <div className="bg-surface border border-line rounded-2xl p-8 text-center text-xs text-muted">
+              لا توجد سلاسل اعتماد بعد — أنشئ أول سلسلة لتبدأ.
+            </div>
+          )}
+          {templates.map((tpl) => (
             <button
-              key={wf.id}
-              onClick={() => {
-                setSelectedId(wf.id);
-                setTestResult(null);
-              }}
+              key={tpl.id}
+              onClick={() => openTemplate(tpl)}
               className={`w-full text-right p-4 rounded-2xl border transition ${
-                selected?.id === wf.id
+                selectedId === tpl.id
                   ? 'bg-primary/5 border-primary'
                   : 'bg-surface border-line hover:border-line-strong'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-ink">{wf.name}</span>
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-lg font-bold border ${
-                    wf.isActive
-                      ? 'bg-success-soft text-success border-success-border'
-                      : 'bg-surface-sunken text-muted border-line'
-                  }`}
-                >
-                  {wf.isActive ? 'مفعل' : 'متوقف'}
+                <span className="text-sm font-bold text-ink">{tpl.name}</span>
+                <span className={`text-[10px] px-2 py-0.5 rounded-lg font-bold border ${
+                  tpl.isActive
+                    ? 'bg-success-soft text-success border-success-border'
+                    : 'bg-surface-sunken text-muted border-line'
+                }`}>
+                  {tpl.isActive ? 'مفعلة' : 'موقوفة'}
                 </span>
               </div>
               <p className="text-xs text-muted mt-1">
-                {wf.transactionType} · {wf.stages.length} مراحل · {wf.mode === 'SEQUENTIAL' ? 'متسلسل' : 'متوازٍ'}
+                {tpl.steps.length} مراحل · {tpl.scopeType}
+                {tpl.minAmount != null || tpl.maxAmount != null
+                  ? ` · القيمة ${tpl.minAmount ?? '0'} – ${tpl.maxAmount ?? '∞'}`
+                  : ' · كل القيم'}
+              </p>
+              <p className="text-[11px] text-primary mt-1 truncate">
+                {tpl.steps.map(stepLabel).join(' ← ')}
               </p>
             </button>
           ))}
         </div>
 
-        {/* تفاصيل المسار المحدد */}
-        {selected && (
-          <div className="lg:col-span-8 space-y-4">
-            <div className="bg-surface border border-line rounded-2xl p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-sm font-bold text-ink">إعدادات المسار</h3>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    onClick={handleTestWorkflow}
-                    className="px-3 py-1.5 rounded-xl bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 flex items-center gap-1"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    اختبار المسار
-                  </button>
-                  <button
-                    onClick={handleToggleActive}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1 ${
-                      selected.isActive
-                        ? 'bg-danger-soft text-danger border-danger-border'
-                        : 'bg-success-soft text-success border-success-border'
-                    }`}
-                  >
-                    <Power className="w-3.5 h-3.5" />
-                    {selected.isActive ? 'إيقاف' : 'تفعيل'}
-                  </button>
+        {/* المحرر */}
+        <div className="lg:col-span-8 space-y-4">
+          {draft ? (
+            <>
+              <div className="bg-surface border border-line rounded-2xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-sm font-bold text-ink">
+                    {draft.id ? 'تعديل سلسلة الاعتماد' : 'سلسلة اعتماد جديدة'}
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    {draft.id && canManage && (
+                      <button
+                        onClick={() => {
+                          const tpl = templates.find((t) => t.id === draft.id);
+                          if (tpl) handleToggle(tpl);
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1 ${
+                          draft.isActive
+                            ? 'bg-danger-soft text-danger border-danger-border'
+                            : 'bg-success-soft text-success border-success-border'
+                        }`}
+                      >
+                        <Power className="w-3.5 h-3.5" />
+                        {draft.isActive ? 'إيقاف' : 'تفعيل'}
+                      </button>
+                    )}
+                    {draft.id && canManage && (
+                      <button
+                        onClick={() => {
+                          const tpl = templates.find((t) => t.id === draft.id);
+                          if (tpl) handleDelete(tpl);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-danger-soft text-danger border border-danger-border text-xs font-semibold flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        حذف
+                      </button>
+                    )}
+                    {canManage && (
+                      <button
+                        onClick={handleSave}
+                        disabled={saving}
+                        className="px-4 py-1.5 rounded-xl bg-primary text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        {saving ? 'جارٍ الحفظ…' : 'حفظ السلسلة'}
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="md:col-span-1">
+                    <label className="text-[11px] text-muted block mb-1">اسم السلسلة</label>
+                    <input
+                      value={draft.name}
+                      onChange={(e) => updateDraft({ name: e.target.value })}
+                      disabled={!canManage}
+                      placeholder="مثال: اعتماد أوامر الشراء الكبيرة"
+                      className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs text-ink disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted block mb-1">نطاق التطبيق</label>
+                    <select
+                      value={draft.scopeType}
+                      onChange={(e) => updateDraft({ scopeType: e.target.value as ChainScopeType, scopeId: '' })}
+                      disabled={!canManage}
+                      className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs text-ink disabled:opacity-60"
+                    >
+                      <option value="GLOBAL">عام (كل النظام)</option>
+                      <option value="BRANCH">فرع</option>
+                      <option value="COMPANY">شركة</option>
+                      <option value="SITE">موقع</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted block mb-1">
+                      {draft.scopeType === 'GLOBAL' ? 'النطاق' : 'اختر ' + { BRANCH: 'الفرع', COMPANY: 'الشركة', SITE: 'الموقع' }[draft.scopeType]}
+                    </label>
+                    <select
+                      value={draft.scopeId}
+                      onChange={(e) => updateDraft({ scopeId: e.target.value })}
+                      disabled={!canManage || draft.scopeType === 'GLOBAL'}
+                      className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs text-ink disabled:opacity-60"
+                    >
+                      <option value="">{draft.scopeType === 'GLOBAL' ? 'كل النطاقات' : 'اختر…'}</option>
+                      {scopeOptions.map((o) => (
+                        <option key={o.id} value={o.id}>{o.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted block mb-1">الحد الأدنى للقيمة (ج.م)</label>
+                    <input
+                      type="number" min="0" value={draft.minAmount}
+                      onChange={(e) => updateDraft({ minAmount: e.target.value })}
+                      disabled={!canManage}
+                      placeholder="بدون حد"
+                      className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs text-ink disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted block mb-1">الحد الأقصى للقيمة (ج.م)</label>
+                    <input
+                      type="number" min="0" value={draft.maxAmount}
+                      onChange={(e) => updateDraft({ maxAmount: e.target.value })}
+                      disabled={!canManage}
+                      placeholder="بدون حد"
+                      className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs text-ink disabled:opacity-60"
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-muted">
+                  تُطبَّق السلسلة على طلبات الاعتماد التي تقع قيمتها داخل الشريحة والنطاق المحددين.
+                  عند تطابق أكثر من سلسلة تُختار الأعلى تخصّصاً (نطاق أضيق ثم شريحة أضيق).
+                </p>
               </div>
 
-              {testResult && (
-                <div className="p-3 rounded-xl bg-success-soft border border-success-border text-success text-xs flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{testResult}</span>
+              {/* المراحل */}
+              <div className="bg-surface border border-line rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-ink">مراحل الاعتماد ({draft.steps.length})</h3>
+                  {canManage && (
+                    <button
+                      onClick={() => updateDraft({ steps: [...draft.steps, { approverKind: 'ROLE', approverRole: '', approverEmployeeId: '', label: '' }] })}
+                      className="px-3 py-1.5 rounded-xl bg-surface-muted border border-line text-xs font-semibold text-ink hover:bg-surface-sunken flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      إضافة مرحلة
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  {draft.steps.map((step, idx) => (
+                    <div key={idx} className="p-4 rounded-xl bg-surface-muted border border-line space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-primary">
+                          #{idx + 1} · المرحلة {idx + 1}
+                          {step.label ? ` — ${step.label}` : ''}
+                        </span>
+                        {canManage && (
+                          <div className="flex items-center gap-1">
+                            <button onClick={() => moveStep(idx, -1)} disabled={idx === 0} title="تحريك لأعلى"
+                              className="p-1.5 rounded-lg bg-surface border border-line text-ink disabled:opacity-40">
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button onClick={() => moveStep(idx, 1)} disabled={idx === draft.steps.length - 1} title="تحريك لأسفل"
+                              className="p-1.5 rounded-lg bg-surface border border-line text-ink disabled:opacity-40">
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => updateDraft({ steps: draft.steps.filter((_, i) => i !== idx) })}
+                              disabled={draft.steps.length <= 1}
+                              title="حذف مرحلة"
+                              className="p-1.5 rounded-lg bg-danger-soft text-danger border border-danger-border disabled:opacity-40"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="text-[11px] text-muted block mb-1">نوع المعتمد</label>
+                          <select
+                            value={step.approverKind}
+                            onChange={(e) => updateStep(idx, { approverKind: e.target.value as 'ROLE' | 'EMPLOYEE' })}
+                            disabled={!canManage}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-xs text-ink disabled:opacity-60"
+                          >
+                            <option value="ROLE">دور (أي مستخدم بالدور)</option>
+                            <option value="EMPLOYEE">موظف محدد</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[11px] text-muted block mb-1 flex items-center gap-1">
+                            <UserCheck className="w-3 h-3" />
+                            {step.approverKind === 'ROLE' ? 'الدور المعتمد' : 'الموظف المعتمد'}
+                          </label>
+                          {step.approverKind === 'ROLE' ? (
+                            <select
+                              value={step.approverRole}
+                              onChange={(e) => updateStep(idx, { approverRole: e.target.value })}
+                              disabled={!canManage}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-xs text-ink disabled:opacity-60"
+                            >
+                              <option value="">اختر الدور…</option>
+                              {(lookups?.roles || []).map((r) => (
+                                <option key={r.code} value={r.code}>{r.name} ({r.code})</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <select
+                              value={step.approverEmployeeId}
+                              onChange={(e) => updateStep(idx, { approverEmployeeId: e.target.value })}
+                              disabled={!canManage}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-xs text-ink disabled:opacity-60"
+                            >
+                              <option value="">اختر الموظف…</option>
+                              {(lookups?.employees || []).map((e) => (
+                                <option key={e.id} value={e.id}>{e.name}</option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                        <div>
+                          <label className="text-[11px] text-muted block mb-1">وصف المرحلة (اختياري)</label>
+                          <input
+                            value={step.label}
+                            onChange={(e) => updateStep(idx, { label: e.target.value })}
+                            disabled={!canManage}
+                            placeholder="مثال: مدير المشتريات"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-xs text-ink disabled:opacity-60"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted flex items-center gap-1">
+                  <Clock className="w-3 h-3" />
+                  تُنفَّذ المراحل بالتتابع: كل مرحلة تنتظر اعتماد المعين قبل انتقال الطلب للتالية.
+                  تُسجَّل كل موافقة/رفض مع اسم المعتمد والتوقيت والسبب في سجل القرارات.
+                </p>
+              </div>
+
+              {/* المعاينة */}
+              <div className="bg-surface border border-line rounded-2xl p-5 space-y-3">
+                <h3 className="text-sm font-bold text-ink flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-primary" />
+                  معاينة تطبيق السلاسل
+                </h3>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number" min="0" value={previewValue}
+                    onChange={(e) => setPreviewValue(e.target.value)}
+                    placeholder="قيمة الطلب التجريبية (ج.م)"
+                    className="w-56 px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs text-ink"
+                  />
+                  <button
+                    onClick={handlePreview}
+                    className="px-4 py-2 rounded-xl bg-primary/10 text-primary text-xs font-bold hover:bg-primary/20"
+                  >
+                    اختبار
+                  </button>
+                </div>
+                {previewResult && (
+                  <p className="text-xs text-ink bg-surface-muted rounded-xl p-3 border border-line">{previewResult}</p>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="bg-surface border border-line rounded-2xl p-12 text-center text-xs text-muted">
+              {canManage
+                ? 'اختر سلسلة من القائمة أو أنشئ سلسلة جديدة.'
+                : 'لا توجد سلاسل للاختيار — يتطلب العرض صلاحية إدارة سلاسل الاعتماد.'}
+            </div>
+          )}
+
+          {/* آخر الطلبات */}
+          {canViewInbox && recentRequests.length > 0 && (
+            <div className="bg-surface border border-line rounded-2xl p-5 space-y-3">
+              <button
+                onClick={() => setShowHistory((v) => !v)}
+                className="flex items-center gap-2 text-sm font-bold text-ink"
+              >
+                <History className="w-4 h-4 text-primary" />
+                آخر طلبات الاعتماد ({recentRequests.length})
+                {showHistory ? <XCircle className="w-3.5 h-3.5 text-muted" /> : <CheckCircle2 className="w-3.5 h-3.5 text-muted" />}
+              </button>
+              {showHistory && (
+                <div className="space-y-2">
+                  {recentRequests.map((req) => {
+                    const st = STATUS_LABELS[req.status] || STATUS_LABELS.PENDING;
+                    let history: Array<{ decision?: string; user?: string; notes?: string; at?: string }> = [];
+                    try { history = req.decisionHistory ? JSON.parse(req.decisionHistory) : []; } catch { /* ignore */ }
+                    return (
+                      <div key={req.id} className="p-3 rounded-xl bg-surface-muted border border-line">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-ink">
+                            {req.requestNumber} — {req.title}
+                          </span>
+                          <span className={`text-[10px] px-2 py-0.5 rounded-lg font-bold border ${st.cls}`}>
+                            {st.label}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted mt-1">
+                          {TYPE_LABELS[req.requestType] || req.requestType}
+                          {req.requestedValue != null ? ` · القيمة ${Number(req.requestedValue).toFixed(2)} ج.م` : ''}
+                          {req.requestedByName ? ` · مقدم الطلب: ${req.requestedByName}` : ''}
+                          {req.decidedByName ? ` · آخر قرار: ${req.decidedByName}` : ''}
+                        </p>
+                        {history.length > 0 && (
+                          <p className="text-[10px] text-muted mt-1">
+                            سجل القرارات: {history.map((h) => `${h.user || '—'}: ${h.decision || ''}${h.notes ? ` (${h.notes})` : ''}`).join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div>
-                  <label className="text-[11px] text-muted block mb-1">اسم المسار</label>
-                  <input
-                    value={selected.name}
-                    onChange={(e) => updateSelected((wf) => ({ ...wf, name: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs text-ink"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] text-muted block mb-1">نوع المعاملة</label>
-                  <input
-                    value={selected.transactionType}
-                    onChange={(e) => updateSelected((wf) => ({ ...wf, transactionType: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs text-ink"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] text-muted block mb-1">نمط الاعتماد</label>
-                  <select
-                    value={selected.mode}
-                    onChange={(e) =>
-                      updateSelected((wf) => ({ ...wf, mode: e.target.value as 'SEQUENTIAL' | 'PARALLEL' }))
-                    }
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs text-ink"
-                  >
-                    <option value="SEQUENTIAL">متسلسل (مرحلة تلو الأخرى)</option>
-                    <option value="PARALLEL">متوازٍ (جميع المراحل معاً)</option>
-                  </select>
-                </div>
-              </div>
             </div>
-
-            {/* المراحل */}
-            <div className="bg-surface border border-line rounded-2xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-ink">مراحل الاعتماد ({selected.stages.length})</h3>
-                <button
-                  onClick={handleAddStage}
-                  className="px-3 py-1.5 rounded-xl bg-surface-muted border border-line text-xs font-semibold text-ink hover:bg-surface-sunken flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  إضافة مرحلة
-                </button>
-              </div>
-
-              <div className="space-y-3">
-                {selected.stages.map((stage, idx) => (
-                  <div key={stage.id} className="p-4 rounded-xl bg-surface-muted border border-line space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-primary">
-                        #{idx + 1} · {stage.name}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          onClick={() => handleMoveStage(idx, -1)}
-                          disabled={idx === 0}
-                          title="تحريك لأعلى"
-                          className="p-1.5 rounded-lg bg-surface border border-line text-ink disabled:opacity-40"
-                        >
-                          <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleMoveStage(idx, 1)}
-                          disabled={idx === selected.stages.length - 1}
-                          title="تحريك لأسفل"
-                          className="p-1.5 rounded-lg bg-surface border border-line text-ink disabled:opacity-40"
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteStage(stage.id)}
-                          title="حذف مرحلة"
-                          className="p-1.5 rounded-lg bg-danger-soft text-danger border border-danger-border"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                      <div>
-                        <label className="text-[11px] text-muted block mb-1">اسم المرحلة</label>
-                        <input
-                          value={stage.name}
-                          onChange={(e) =>
-                            updateSelected((wf) => ({
-                              ...wf,
-                              stages: wf.stages.map((s) => (s.id === stage.id ? { ...s, name: e.target.value } : s)),
-                            }))
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-xs text-ink"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-muted block mb-1 flex items-center gap-1">
-                          <UserCheck className="w-3 h-3" /> المسؤول
-                        </label>
-                        <input
-                          value={stage.approverRole}
-                          onChange={(e) =>
-                            updateSelected((wf) => ({
-                              ...wf,
-                              stages: wf.stages.map((s) =>
-                                s.id === stage.id ? { ...s, approverRole: e.target.value } : s
-                              ),
-                            }))
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-xs text-ink"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-muted block mb-1">بديل المسؤول</label>
-                        <input
-                          value={stage.backupApproverRole}
-                          onChange={(e) =>
-                            updateSelected((wf) => ({
-                              ...wf,
-                              stages: wf.stages.map((s) =>
-                                s.id === stage.id ? { ...s, backupApproverRole: e.target.value } : s
-                              ),
-                            }))
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-xs text-ink"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-muted block mb-1 flex items-center gap-1">
-                          <Clock className="w-3 h-3" /> مدة الاستجابة (ساعة)
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          value={stage.targetHours}
-                          onChange={(e) =>
-                            updateSelected((wf) => ({
-                              ...wf,
-                              stages: wf.stages.map((s) =>
-                                s.id === stage.id ? { ...s, targetHours: Number(e.target.value) || 24 } : s
-                              ),
-                            }))
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-xs text-ink"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-muted block mb-1">شروط تجاوز المرحلة</label>
-                        <input
-                          value={stage.skipCondition}
-                          onChange={(e) =>
-                            updateSelected((wf) => ({
-                              ...wf,
-                              stages: wf.stages.map((s) =>
-                                s.id === stage.id ? { ...s, skipCondition: e.target.value } : s
-                              ),
-                            }))
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-xs text-ink"
-                        />
-                      </div>
-                      <div className="flex items-end pb-1">
-                        <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={stage.escalateOnDelay}
-                            onChange={(e) =>
-                              updateSelected((wf) => ({
-                                ...wf,
-                                stages: wf.stages.map((s) =>
-                                  s.id === stage.id ? { ...s, escalateOnDelay: e.target.checked } : s
-                                ),
-                              }))
-                            }
-                          />
-                          التصعيد عند التأخير
-                        </label>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* سجل القرارات */}
-            <div className="bg-surface border border-line rounded-2xl p-5 space-y-2">
-              <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
-                <AlertCircle className="w-4 h-4 text-primary" />
-                سجل القرارات والتعديلات
-              </h3>
-              <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                {selected.decisionLog.map((log, i) => (
-                  <div key={i} className="text-xs flex justify-between text-muted bg-surface-muted px-3 py-2 rounded-xl">
-                    <span className="text-ink">{log.summary}</span>
-                    <span className="font-mono">{log.at.replace('T', ' ').slice(0, 16)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

@@ -22,7 +22,7 @@ const DISPOSITIONS = [
   { value: 'RETURN', label: 'إرجاع' },
 ];
 
-const EMPTY_CHECK_FORM = { productionOrderId: '', inspectionType: 'FINAL', result: 'PENDING', quantityInspected: '', quantityAccepted: '', quantityRejected: '', sampleSize: '', acceptNumber: '', rejectNumber: '', notes: '' };
+const EMPTY_CHECK_FORM = { productionOrderId: '', operationId: '', inspectionType: 'FINAL', result: 'PENDING', quantityInspected: '', quantityAccepted: '', quantityRejected: '', sampleSize: '', acceptNumber: '', rejectNumber: '', notes: '' };
 
 export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
   const [form, setForm] = useState(EMPTY_CHECK_FORM);
@@ -41,6 +41,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
     try {
       service.createQualityCheck({
         productionOrderId: form.productionOrderId,
+        operationId: form.operationId || undefined,
         inspectionType: form.inspectionType as any,
         result: form.result as any,
         quantityInspected: Number(form.quantityInspected) || 0,
@@ -93,6 +94,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
     setEditingCheck(check);
     setEditForm({
       productionOrderId: check.productionOrderId || '',
+      operationId: check.operationId || '',
       inspectionType: check.inspectionType || 'FINAL',
       result: check.result || 'PENDING',
       quantityInspected: String(check.quantityInspected ?? ''),
@@ -191,6 +193,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
               },
             },
             { key: 'type', header: 'النوع', render: (row) => INSPECTION_TYPES.find((t) => t.value === row.inspectionType)?.label || row.inspectionType },
+            { key: 'operation', header: 'العملية', render: (row) => row.operationName || (row.operationId ? 'مرتبطة بعملية' : '—') },
             { key: 'result', header: 'النتيجة', render: (row) => RESULTS.find((r) => r.value === row.result)?.label || row.result },
             { key: 'inspected', header: 'مفحوص', render: (row) => row.quantityInspected },
             { key: 'accepted', header: 'مقبول', render: (row) => row.quantityAccepted },
@@ -250,10 +253,25 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
       {canManage && (
         <form onSubmit={create} className="space-y-2 rounded-xl border border-line bg-surface p-3 text-xs">
           <h3 className="font-black text-ink">فحص جديد</h3>
-          <select required value={form.productionOrderId} onChange={(e) => setForm({ ...form, productionOrderId: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5">
+          <select required value={form.productionOrderId} onChange={(e) => setForm({ ...form, productionOrderId: e.target.value, operationId: '' })} className="w-full rounded-lg border border-line px-2 py-1.5">
             <option value="">أمر الإنتاج</option>
             {data.orders.filter((o) => !['CANCELLED'].includes(o.status)).map((order) => <option key={order.id} value={order.id}>{order.orderNumber} — {order.productName}</option>)}
           </select>
+          {form.inspectionType === 'IN_PROCESS' && (() => {
+            const order = data.orders.find((o) => o.id === form.productionOrderId);
+            const ops = order?.operations || [];
+            if (!ops.length) return null;
+            return (
+              <select value={form.operationId} onChange={(e) => setForm({ ...form, operationId: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5">
+                <option value="">العملية (اختياري — بدون ربط بمسار)</option>
+                {ops.map((op: any) => (
+                  <option key={op.id} value={op.id}>
+                    #{op.sequence} {op.operationName || op.workCenterName || ''}{op.qcPoints ? ` — QC: ${op.qcPoints}` : ''}
+                  </option>
+                ))}
+              </select>
+            );
+          })()}
           <div className="grid grid-cols-2 gap-2">
             <select value={form.inspectionType} onChange={(e) => setForm({ ...form, inspectionType: e.target.value })} className="rounded-lg border border-line px-2 py-1.5">
               {INSPECTION_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}

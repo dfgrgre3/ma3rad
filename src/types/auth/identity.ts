@@ -20,6 +20,7 @@ export interface User {
   fullName: string;
   role: UserRole;
   phone?: string;
+  email?: string | null;
   isActive: boolean;
   mustChangePassword?: boolean;
   securityKeySetupRequired?: boolean;

@@ -1,5 +1,6 @@
 import React from 'react';
 import { DataTable } from '../../../../components/ui/DataTable';
+import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 import type { TabProps } from './OverviewTab';
 
 /**
@@ -8,6 +9,8 @@ import type { TabProps } from './OverviewTab';
  * purchase needs, plus the weekly time-phased MRP buckets.
  */
 export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+  const can = usePermission();
+  const canCreatePo = can('ui.purchases.orders.create');
   const [mpsForm, setMpsForm] = React.useState({ productId: '', quantity: '', needDate: '', warehouseId: '', notes: '' });
   const run = (action: () => void, success: string) => {
     try { action(); toast.success(success); reload(); }
@@ -54,6 +57,24 @@ export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
             onClick={() => run(() => service.createPurchaseRequestsFromMrp({ priority: 'HIGH' }), 'تم إنشاء طلبات الشراء من خطة MRP.')}
           >
             إنشاء طلبات شراء من الاحتياجات
+          </button>
+        )}
+        {canManage && canCreatePo && needs.length > 0 && (
+          <button
+            className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white"
+            title="تجميع الاحتياجات حسب المورد وإنشاء أوامر شراء مسودة مباشرة — المتبقي بلا مورد يُترك لطلبات الشراء"
+            onClick={() => {
+              try {
+                const result = service.createPurchaseOrdersFromMrp();
+                const skippedNote = result.skipped.length > 0 ? ` — ${result.skipped.length} حاجة بلا مورد محدد (استخدم طلبات الشراء)` : '';
+                toast.success(`تم إنشاء ${result.orders.length} أمر شراء مجمّع حسب المورد${skippedNote}.`);
+                reload();
+              } catch (error: any) {
+                toast.error(error?.message || 'تعذر إنشاء أوامر الشراء.');
+              }
+            }}
+          >
+            أوامر شراء مجمعة حسب المورد
           </button>
         )}
       </div>

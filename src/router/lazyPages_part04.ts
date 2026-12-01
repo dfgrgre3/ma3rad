@@ -45,6 +45,8 @@ export const ApprovalSettingsPage = lazy(() => import('../pages/settings/approva
 
 export const LicenseModeSettingsPage = lazy(() => import('../pages/settings/license-mode/LicenseModeSettingsPage').then(m => ({ default: m.LicenseModeSettingsPage })));
 
+export const DevicesSettingsPage = lazy(() => import('../pages/settings/devices/DevicesSettingsPage').then(m => ({ default: m.DevicesSettingsPage })));
+
 export const CentralActivationView = lazy(() => import('../components/auth/CentralActivationView').then(m => ({ default: m.CentralActivationView })));
 
 export const UsersView = lazy(() => import('../components/admin/UsersView').then(m => ({ default: m.UsersView })));
@@ -65,4 +67,5 @@ export const CommercialContractsPage = lazy(() => import('../pages/contracts/Com
 export const IntercompanyPage = lazy(() => import('../pages/finance/intercompany/IntercompanyPage').then(m => ({ default: m.IntercompanyPage })));
 export const MaintenanceHubPage = lazy(() => import('../pages/operations/maintenance/MaintenanceHubPage').then(m => ({ default: m.MaintenanceHubPage })));
 export const QualityHubPage = lazy(() => import('../pages/operations/quality/QualityHubPage').then(m => ({ default: m.QualityHubPage })));
+export const LogisticsHubPage = lazy(() => import('../pages/operations/logistics/LogisticsHubPage').then(m => ({ default: m.LogisticsHubPage })));
 export const FinancialConsolidationPage = lazy(() => import('../pages/finance/consolidation/FinancialConsolidationPage').then(m => ({ default: m.FinancialConsolidationPage })));

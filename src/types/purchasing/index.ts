@@ -11,6 +11,7 @@ export interface PurchaseInvoice {
   warehouseId: string;
   branchId?: string;
   warehouseName?: string;
+  purchaseOrderId?: string | null;
   
   subtotal: number;
   discountAmount: number;
@@ -25,6 +26,7 @@ export interface PurchaseInvoice {
   
   notes?: string;
   createdBy: string;
+  createdByName?: string;
   createdAt: string;
   items?: PurchaseInvoiceItem[];
 }

@@ -313,6 +313,45 @@ declare global {
         finishOcr?: () => Promise<{ ok: boolean; error?: string }>;
         info?: () => Promise<{ ok: boolean; directory?: string; maxBytes?: number }>;
       };
+      devices?: {
+        hubStart?: (payload: {
+          key: string;
+          host: string;
+          port?: number;
+          protocol?: 'adms-tcp' | 'adms-http' | 'adms-https' | 'raw-tcp' | 'json-http' | 'serial';
+          path?: string;
+          intervalMs?: number;
+        }) => Promise<{ ok: boolean; error?: string }>;
+        hubStop?: (payload: { key: string }) => Promise<{ ok: boolean; error?: string }>;
+        hubStatus?: () => Promise<{
+          ok: boolean;
+          connections?: Array<{
+            key: string;
+            transport: 'tcp' | 'http' | 'serial';
+            status: string;
+            lastError: string | null;
+            connectedAt: string | null;
+            lastPollAt: string | null;
+            startedAt: string;
+            punchesReceived: number;
+          }>;
+          error?: string;
+        }>;
+        listSerialPorts?: () => Promise<{
+          ok: boolean;
+          ports?: Array<{ path: string; manufacturer: string | null; serialNumber: string | null; vendorId: string | null; productId: string | null }>;
+          error?: string;
+        }>;
+        onPunch?: (callback: (payload: {
+          key: string;
+          punch: {
+            employeeCode: string | null;
+            deviceTimestamp: string | null;
+            deviceEventType: string;
+            rawData: string;
+          };
+        }) => void) => () => void;
+      };
     };
   }
 }

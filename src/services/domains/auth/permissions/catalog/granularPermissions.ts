@@ -110,6 +110,8 @@ export const GRANULAR_PAGE_PERMISSIONS: PermissionDef[] = [
   { code: 'finance.journal.view', name: 'عرض القيود اليومية', module: 'FINANCE' },
   { code: 'finance.journal.create', name: 'إنشاء قيد يومية', module: 'FINANCE' },
   { code: 'finance.journal.post', name: 'ترحيل قيد يومية', module: 'FINANCE' },
+  { code: 'finance.journal.delete_draft', name: 'حذف قيد يومية غير مرحّل (مسودة)', module: 'FINANCE' },
+  { code: 'finance.journal.reverse', name: 'عكس قيد يومية مرحّل بقيد عكسي', module: 'FINANCE' },
   { code: 'finance.cheques.view', name: 'عرض الشيكات', module: 'FINANCE' },
   { code: 'finance.cheques.manage', name: 'إدارة الشيكات', module: 'FINANCE' },
   { code: 'finance.bank_reconciliation.view', name: 'عرض مطابقة البنك', module: 'FINANCE' },

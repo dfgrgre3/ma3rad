@@ -17,13 +17,15 @@ import type {
   CreateContractDTO,
   DocumentCompanyOption,
   DocumentConfidentiality,
+  DocumentLinkOption,
+  DocumentLinkType,
   DocumentModuleSummary,
   DocumentStatus,
   EnterpriseContract,
   EnterpriseDocument,
   EnterpriseDocumentVersion,
 } from '../../../types';
-import { CONFIDENTIALITY_LABEL, CONTRACT_STATUS_LABEL, DOC_STATUS_LABEL, SummaryCard, inputCls } from './documentsShared';
+import { CONFIDENTIALITY_LABEL, CONTRACT_STATUS_LABEL, DOC_STATUS_LABEL, DOCUMENT_CATEGORIES, SummaryCard, inputCls } from './documentsShared';
 import type { ContractDraft, DocumentDraft, VersionDraft } from './documentsShared';
 import { ContractsTable, DocumentsTable } from './DocumentsTables';
 import { DocumentsDialogs } from './DocumentsDialogs';
@@ -97,6 +99,10 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [linkType, setLinkType] = useState<DocumentLinkType | ''>('');
+  const [linkId, setLinkId] = useState('');
+  const [linkOptions, setLinkOptions] = useState<DocumentLinkOption[]>([]);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -161,6 +167,7 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
         const result = service.getDocuments({
           search: search || undefined,
           status: (statusFilter as DocumentStatus | 'ALL') || 'ALL',
+          category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
           pageSize: 100,
         });
         setDocuments(result.documents);
@@ -187,7 +194,17 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
     } finally {
       setLoading(false);
     }
-  }, [canViewDocuments, canViewContracts, search, service, statusFilter]);
+  }, [canViewDocuments, canViewContracts, search, service, statusFilter, categoryFilter]);
+
+  useEffect(() => {
+    setLinkId('');
+    if (!linkType) { setLinkOptions([]); return; }
+    try {
+      setLinkOptions(service.getLinkOptions(linkType));
+    } catch {
+      setLinkOptions([]);
+    }
+  }, [linkType, service]);
 
   useEffect(() => {
     if (!canViewDocuments && !canViewContracts) {
@@ -324,6 +341,32 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
       toast.error('تعذر إضافة النسخة', err?.message || String(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleLinkDocument = () => {
+    if (!selected || !linkType || !linkId) return;
+    try {
+      const updated = service.linkDocument(selected.id, linkType, linkId);
+      setSelected(updated);
+      setLinkType('');
+      setLinkId('');
+      load();
+      toast.success('تم ربط المستند بالسجل');
+    } catch (err: any) {
+      toast.error('تعذر ربط المستند', err?.message || String(err));
+    }
+  };
+
+  const handleUnlinkDocument = () => {
+    if (!selected) return;
+    try {
+      const updated = service.unlinkDocument(selected.id);
+      setSelected(updated);
+      load();
+      toast.success('تم إلغاء ربط المستند');
+    } catch (err: any) {
+      toast.error('تعذر إلغاء الربط', err?.message || String(err));
     }
   };
 
@@ -508,6 +551,12 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
           <option value="ALL">كل الحالات</option>
           {statusOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
+        {tab === 'documents' && (
+          <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className={`${inputCls} sm:w-48 py-2.5`}>
+            <option value="ALL">كل التصنيفات</option>
+            {DOCUMENT_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </select>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
@@ -547,6 +596,13 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
         setVersionDraft={setVersionDraft}
         attachFile={attachFile}
         submitVersion={submitVersion}
+        linkType={linkType}
+        setLinkType={setLinkType}
+        linkId={linkId}
+        setLinkId={setLinkId}
+        linkOptions={linkOptions}
+        onLinkDocument={handleLinkDocument}
+        onUnlinkDocument={handleUnlinkDocument}
         contractOpen={contractOpen}
         setContractOpen={setContractOpen}
         contractDraft={contractDraft}

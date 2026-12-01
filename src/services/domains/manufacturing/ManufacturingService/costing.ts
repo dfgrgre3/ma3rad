@@ -776,12 +776,15 @@ export class CostingModule {
     // history. Legacy orders without stamped costs fall back to consumed ×
     // current cost_price.
     const issued = this.ctx.db.query<{ cost: number }>(
-      `SELECT COALESCE(SUM(total_cost), 0) / 100.0 AS cost
+      `SELECT (COALESCE(SUM(CASE WHEN type = 'ADJUSTMENT_SUB' THEN total_cost ELSE -total_cost END), 0)) / 100.0 AS cost
        FROM inventory_transactions
-       WHERE reference_type = 'PRODUCTION_ORDER' AND reference_id = ? AND type = 'ADJUSTMENT_SUB'`,
+       WHERE reference_id = ? AND (
+         (reference_type = 'PRODUCTION_ORDER' AND type = 'ADJUSTMENT_SUB')
+         OR reference_type = 'PRODUCTION_MATERIAL_RETURN'
+       )`,
       [order.id]
     )[0];
-    let materialCost = round2(Number(issued?.cost || 0));
+    let materialCost = round2(Math.max(0, Number(issued?.cost || 0)));
     if (materialCost <= 0) {
       const materialRows = this.ctx.db.query<any>(
         `SELECT m.consumed_qty AS consumedQty, pr.cost_price AS costPrice

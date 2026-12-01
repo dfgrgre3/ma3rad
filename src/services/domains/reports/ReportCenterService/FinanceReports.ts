@@ -346,5 +346,68 @@ export function FinanceReports<TBase extends Constructor<ReportCenterContext>>(B
       notes: ['يُصنَّف كل مصروف إلى ثابت أو متغير أو شبه متغير، فلا تُعامل جميع المصروفات كتكاليف ثابتة.'],
     };
   }
+
+  /** Expense analysis by category, cost center and branch (page 83). */
+  public async expenseAnalysis({ from, to }: ReportParams): Promise<ReportResult> {
+    const actor = this.actor();
+    const scope = this.branchAccess.sqlScope('e.branch_id', undefined, actor);
+    const key = `expense-analysis:${this.cachePartition(actor)}:${from}:${to}`;
+    return this.withCache(key, async () => {
+      const rows = await this.db.queryAsync<any>(`
+        SELECT e.id, e.date, e.category, e.description, e.recipient, e.payment_type AS paymentType,
+               e.amount / 100.0 AS amount, e.cost_center_id AS costCenterId,
+               cc.name AS costCenterName, br.name AS branchName
+        FROM expenses e
+        LEFT JOIN cost_centers cc ON cc.id = e.cost_center_id
+        LEFT JOIN branches br ON br.id = e.branch_id
+        WHERE e.date >= ? AND e.date <= ? AND ${scope.clause}
+        ORDER BY e.date DESC`,
+        [from, to, ...scope.params]);
+
+      const byCategory = new Map<string, number>();
+      const byCenter = new Map<string, number>();
+      const byBranch = new Map<string, number>();
+      for (const row of rows) {
+        const amount = num(row.amount);
+        byCategory.set(row.category || 'غير مصنف', (byCategory.get(row.category || 'غير مصنف') || 0) + amount);
+        byCenter.set(row.costCenterName || 'بدون مركز', (byCenter.get(row.costCenterName || 'بدون مركز') || 0) + amount);
+        byBranch.set(row.branchName || '—', (byBranch.get(row.branchName || '—') || 0) + amount);
+      }
+      const total = rows.reduce((s, r) => s + num(r.amount), 0);
+      const reportRows = rows.map((row) => ({
+        date: row.date,
+        category: classifyExpense(row.category || ''),
+        description: row.description || '—',
+        recipient: row.recipient || '—',
+        paymentType: row.paymentType || '—',
+        amount: round2(num(row.amount)),
+        costCenter: row.costCenterName || '—',
+        branchName: row.branchName || '—',
+      }));
+      return {
+        kpis: [
+          { label: 'إجمالي المصروفات', value: round2(total), tone: 'danger' },
+          { label: 'عدد السندات', value: rows.length, tone: 'neutral' },
+          { label: 'أعلى بند', value: [...byCategory.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '—', tone: 'warning' },
+          { label: 'مراكز تكلفة', value: byCenter.size, tone: 'info' },
+        ],
+        columns: [
+          { key: 'date', label: 'التاريخ', type: 'date' },
+          { key: 'category', label: 'التصنيف' },
+          { key: 'description', label: 'البيان' },
+          { key: 'recipient', label: 'المستفيد' },
+          { key: 'paymentType', label: 'طريقة الدفع' },
+          { key: 'amount', label: 'المبلغ', type: 'currency', align: 'end' as const },
+          { key: 'costCenter', label: 'مركز التكلفة' },
+          { key: 'branchName', label: 'الفرع' },
+        ],
+        rows: reportRows,
+        notes: [
+          ...[...byCategory.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)
+            .map(([cat, amount]) => `• ${cat}: ${round2(amount)}`),
+        ],
+      };
+    });
+  }
   };
 }

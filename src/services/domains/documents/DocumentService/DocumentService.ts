@@ -10,7 +10,7 @@ import type {
   DocumentModuleSummary,
 } from '../../../../types/documents';
 import { CONTRACT_STATUSES, MODULE_ID } from './validation';
-import { ContractOperations } from './contracts';
+import { DocumentLinkOperations } from './linkedDocuments';
 
 /**
  * Central document and contract registry.
@@ -23,7 +23,7 @@ import { ContractOperations } from './contracts';
  * - immutable version rows: a version is only ever appended, never rewritten;
  * - append-only event history and audit entries for material actions.
  */
-export class DocumentService extends ContractOperations {
+export class DocumentService extends DocumentLinkOperations {
   // ─── Company options ───────────────────────────────────────────────────────
 
   /** Companies the current user may file documents against. Does not require `companies.view`. */
