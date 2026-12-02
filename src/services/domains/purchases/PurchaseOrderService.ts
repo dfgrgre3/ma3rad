@@ -35,6 +35,7 @@ export interface PurchaseOrderRow {
   warehouseName?: string;
   requestId?: string | null;
   expectedDate?: string | null;
+  paymentTerms?: string | null;
   subtotal: number;
   discountAmount: number;
   taxAmount: number;
@@ -76,6 +77,7 @@ export interface CreatePurchaseOrderDTO {
   discountAmount?: number;
   taxAmount?: number;
   shippingCost?: number;
+  paymentTerms?: string;
   notes?: string;
   items: { productId: string; quantityM2: number; boxesCount?: number; unitCost: number }[];
 }
@@ -154,6 +156,7 @@ export class PurchaseOrderService {
       supplierId: source.supplierId,
       warehouseId: source.warehouseId,
       expectedDate: source.expectedDate || undefined,
+      paymentTerms: source.paymentTerms || undefined,
       notes: source.notes ? `نسخة من ${source.orderNumber}: ${source.notes}` : `نسخة من ${source.orderNumber}`,
       discountAmount: source.discountAmount,
       taxAmount: source.taxAmount,
@@ -184,6 +187,78 @@ export class PurchaseOrderService {
     return this.mapOrderById(row, items);
   }
 
+  /** Validates order lines against the catalogue and computes per-line / subtotal costs. */
+  private prepareLines(db: DatabaseManager, lines: CreatePurchaseOrderDTO['items']) {
+    let subtotal = 0;
+    const unitGuard = new UnitConsistencyService();
+    const prepared = lines.map((line) => {
+      const product = db.query<any>(
+        `SELECT name, grade, product_type AS productType, base_unit AS baseUnit, custom_unit AS customUnit,
+                sell_unit AS sellUnit, meters_per_box AS metersPerBox, pieces_per_box AS piecesPerBox
+         FROM products WHERE id = ?`,
+        [line.productId]
+      )[0];
+      if (!product) throw new Error('أحد الأصناف غير موجود.');
+      // منع اختلاف الوحدات: كمية أمر الشراء تُسجّل دائماً بوحدة الصنف المعتمدة.
+      unitGuard.assertCompatible('أمر الشراء', product, unitGuard.productUnit(product), product.name);
+      const totalCost = round2(Number(line.quantityM2) * Number(line.unitCost));
+      subtotal = round2(subtotal + totalCost);
+      return {
+        id: `poitem_${uuidv4().substring(0, 8)}`,
+        productId: line.productId,
+        productName: product.name,
+        quantityM2: Number(line.quantityM2),
+        boxesCount: line.boxesCount || round2(Number(line.quantityM2) / (Number(product.metersPerBox) || 1.44)),
+        unitCost: Number(line.unitCost),
+        totalCost,
+      };
+    });
+    return { prepared, subtotal };
+  }
+
+  /** Edit a DRAFT order: header fields and the full item list are replaced. */
+  public updateOrder(id: string, dto: CreatePurchaseOrderDTO): PurchaseOrderRow {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.purchases.orders.update');
+    if (!dto.supplierId) throw new Error('يجب اختيار المورد.');
+    if (!dto.warehouseId) throw new Error('يجب اختيار المخزن.');
+    const lines = (dto.items || []).filter((i) => i.productId && Number(i.quantityM2) > 0);
+    if (lines.length === 0) throw new Error('يجب إضافة صنف واحد على الأقل.');
+    const current = this.db.query<{ status: string }>(`SELECT status FROM purchase_orders WHERE id = ?`, [id])[0];
+    if (!current) throw new Error('أمر الشراء غير موجود.');
+    if (current.status !== 'DRAFT') throw new Error('لا يمكن تعديل أمر الشراء إلا وهو مسودة.');
+
+    return this.db.executeFinancialTransaction((db) => {
+      const { prepared, subtotal } = this.prepareLines(db, lines);
+      const discount = round2(dto.discountAmount || 0);
+      const tax = round2(dto.taxAmount || 0);
+      const shipping = round2(dto.shippingCost || 0);
+      const total = round2(subtotal - discount + tax + shipping);
+      db.run(`
+        UPDATE purchase_orders SET supplier_id = ?, warehouse_id = ?, expected_date = ?, payment_terms = ?, notes = ?,
+          subtotal = ROUND(?*100), discount_amount = ROUND(?*100), tax_amount = ROUND(?*100),
+          shipping_cost = ROUND(?*100), total_amount = ROUND(?*100)
+        WHERE id = ? AND status = 'DRAFT'
+      `, [dto.supplierId, dto.warehouseId, dto.expectedDate || null, dto.paymentTerms?.trim() || null, dto.notes || null,
+        subtotal, discount, tax, shipping, total, id]);
+      db.run(`DELETE FROM purchase_order_items WHERE purchase_order_id = ?`, [id]);
+      for (const item of prepared) {
+        db.run(`
+          INSERT INTO purchase_order_items (
+            id, purchase_order_id, product_id, product_name, quantity_m2,
+            boxes_count, received_m2, unit_cost, total_cost
+          ) VALUES (?, ?, ?, ?, ?, ?, 0, ROUND(?*100), ROUND(?*100))
+        `, [item.id, id, item.productId, item.productName, item.quantityM2, item.boxesCount, item.unitCost, item.totalCost]);
+      }
+      db.run(`
+        INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
+        VALUES (?, ?, ?, 'تعديل أمر شراء', 'PURCHASES', ?, ?)
+      `, [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify({ total })]);
+      new BusinessRecordSyncService(db).capture(db, 'purchase_order', id, 'UPDATE');
+      return this.getOrderById(id)!;
+    });
+  }
+
   public createOrder(dto: CreatePurchaseOrderDTO): PurchaseOrderRow {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.orders.create');
@@ -197,30 +272,7 @@ export class PurchaseOrderService {
 
     return this.db.executeFinancialTransaction((db) => {
       const orderNumber = db.nextNumber('PO');
-      let subtotal = 0;
-      const unitGuard = new UnitConsistencyService();
-      const prepared = lines.map((line) => {
-        const product = db.query<any>(
-          `SELECT name, grade, product_type AS productType, base_unit AS baseUnit, custom_unit AS customUnit,
-                  sell_unit AS sellUnit, meters_per_box AS metersPerBox, pieces_per_box AS piecesPerBox
-           FROM products WHERE id = ?`,
-          [line.productId]
-        )[0];
-        if (!product) throw new Error('أحد الأصناف غير موجود.');
-        // منع اختلاف الوحدات: كمية أمر الشراء تُسجّل دائماً بوحدة الصنف المعتمدة.
-        unitGuard.assertCompatible('أمر الشراء', product, unitGuard.productUnit(product), product.name);
-        const totalCost = round2(Number(line.quantityM2) * Number(line.unitCost));
-        subtotal = round2(subtotal + totalCost);
-        return {
-          id: `poitem_${uuidv4().substring(0, 8)}`,
-          productId: line.productId,
-          productName: product.name,
-          quantityM2: Number(line.quantityM2),
-          boxesCount: line.boxesCount || round2(Number(line.quantityM2) / (Number(product.metersPerBox) || 1.44)),
-          unitCost: Number(line.unitCost),
-          totalCost,
-        };
-      });
+      const { prepared, subtotal } = this.prepareLines(db, lines);
 
       const discount = round2(dto.discountAmount || 0);
       const tax = round2(dto.taxAmount || 0);
@@ -229,12 +281,12 @@ export class PurchaseOrderService {
 
       db.run(`
         INSERT INTO purchase_orders (
-          id, order_number, date, supplier_id, warehouse_id, request_id, expected_date,
+          id, order_number, date, supplier_id, warehouse_id, request_id, expected_date, payment_terms,
           subtotal, discount_amount, tax_amount, shipping_cost, total_amount, status, notes, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), 'DRAFT', ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), 'DRAFT', ?, ?)
       `, [
         orderId, orderNumber, today, dto.supplierId, dto.warehouseId, dto.requestId || null,
-        dto.expectedDate || null, subtotal, discount, tax, shipping, total, dto.notes || null, actor.id,
+        dto.expectedDate || null, dto.paymentTerms?.trim() || null, subtotal, discount, tax, shipping, total, dto.notes || null, actor.id,
       ]);
 
       for (const item of prepared) {

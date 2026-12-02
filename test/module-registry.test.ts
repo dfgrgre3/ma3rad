@@ -75,10 +75,11 @@ test('module activation lifecycle is persisted, audited and dependency-guarded',
   AuthService.setCurrentUser(admin);
   PermissionService.invalidate(admin);
 
-  // Defaults come from the ceramics profile: every module is enabled.
+  // Defaults come from the ceramics profile: every module is enabled except the
+  // restaurant module, which only ships with the restaurant activity.
   assert.deepEqual(
     [...ModuleRegistryService.getEnabledModuleIds()].sort(),
-    MODULE_REGISTRY.map((module) => module.id).sort()
+    MODULE_REGISTRY.map((module) => module.id).filter((id) => id !== 'restaurant').sort()
   );
 
   // A pending approval prevents deactivation of the approvals module.

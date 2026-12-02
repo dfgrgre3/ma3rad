@@ -16,6 +16,7 @@ export const BUSINESS_ACTIVITY_FAMILIES: ActivityFamilyDefinition[] = [
   { id: 'retail', label: 'التجارة والمعارض', labelEn: 'Retail and trade', defaultProfileId: 'ceramics' },
   { id: 'manufacturing', label: 'التصنيع والإنتاج', labelEn: 'Manufacturing and production', defaultProfileId: 'manufacturing' },
   { id: 'professional_services', label: 'الخدمات المهنية والإدارية', labelEn: 'Professional services', defaultProfileId: 'custom' },
+  { id: 'food_service', label: 'الأغذية والمشروبات', labelEn: 'Food and beverage', defaultProfileId: 'restaurant' },
 ];
 
 type ActivityRow = readonly [id: string, label: string, profileId?: string];
@@ -32,6 +33,9 @@ const ACTIVITY_ROWS: Record<string, ActivityRow[]> = {
   ],
   professional_services: [
     ['custom', 'نشاط آخر مخصص', 'custom'],
+  ],
+  food_service: [
+    ['restaurant', 'مطاعم ومقاهي', 'restaurant'],
   ],
 };
 

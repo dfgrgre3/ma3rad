@@ -19,6 +19,7 @@ export const FEATURE_REGISTRY: readonly FeatureDefinition[] = [
   { id: 'module.finance', label: 'الحسابات', module: 'finance', permissions: ['finance.view'] },
   { id: 'module.operations', label: 'العمليات', module: 'operations', permissions: ['operations.view'] },
   { id: 'module.manufacturing', label: 'التصنيع', module: 'manufacturing', permissions: ['manufacturing.view'] },
+  { id: 'module.restaurant', label: 'المطاعم والمقاهي', module: 'restaurant', permissions: ['restaurant.view'] },
   { id: 'module.approvals', label: 'الموافقات', module: 'approvals', permissions: ['approvals.view'] },
   { id: 'module.crm', label: 'علاقات العملاء', module: 'crm', permissions: ['crm.view'] },
   { id: 'module.projects', label: 'المشاريع', module: 'projects', permissions: ['projects.view'] },

@@ -174,4 +174,14 @@ contextBridge.exposeInMainWorld('ceramisys', {
       return () => ipcRenderer.removeListener('devices:punch', handler);
     },
   },
+  qrMenu: {
+    configure: (config) => ipcRenderer.invoke('qrMenu:configure', config),
+    getInfo: () => ipcRenderer.invoke('qrMenu:info'),
+    onRequest: (callback) => {
+      const handler = (_event, payload) => callback(payload);
+      ipcRenderer.on('qr-menu:request', handler);
+      return () => ipcRenderer.removeListener('qr-menu:request', handler);
+    },
+    respond: (payload) => ipcRenderer.send('qr-menu:response', payload),
+  },
 });

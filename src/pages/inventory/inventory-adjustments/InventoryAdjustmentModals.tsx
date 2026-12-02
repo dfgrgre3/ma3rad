@@ -1,6 +1,7 @@
 import React from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
-import { Wrench, FileText, X, AlertTriangle } from 'lucide-react';
+import { Modal } from '../../../components/ui/Modal';
+import { Wrench, FileText, AlertTriangle } from 'lucide-react';
 import { formatProductQuantity } from '../../../utils/products/productUnits';
 import { ProductPicker } from '../../../components/products/ProductPicker';
 
@@ -97,18 +98,23 @@ export const AdjustmentModals: React.FC<AdjustmentModalsProps> = ({
   <>
 {/* Detail Modal */}
 {showDetailModal && selectedAdjustment && (
-  <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-surface backdrop-blur-sm">
-    <div className="bg-surface border border-line rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl">
-      <div className="bg-surface-muted px-6 py-4 flex items-center justify-between border-b border-line">
-        <div className="flex items-center gap-2">
-          <FileText className="w-5 h-5 text-warning" />
-          <h3 className="text-base font-black text-ink">تفاصيل تسوية المخزون: {selectedAdjustment.code}</h3>
-        </div>
-        <button onClick={() => setShowDetailModal(false)} className="text-muted hover:text-ink transition">
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-      <div className="p-6 space-y-6">
+  <Modal
+    open
+    onClose={() => setShowDetailModal(false)}
+    title={`تفاصيل تسوية المخزون: ${selectedAdjustment.code}`}
+    icon={<FileText className="h-4 w-4" />}
+    size="xl"
+    footer={
+      <button
+        type="button"
+        onClick={() => setShowDetailModal(false)}
+        className="px-4 py-2 bg-surface-muted hover:bg-surface-sunken text-ink-secondary rounded-xl text-xs font-bold transition border border-line"
+      >
+        إغلاق التفاصيل
+      </button>
+    }
+  >
+      <div className="space-y-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs bg-surface p-4 rounded-xl border border-line/60">
           <div>
             <div className="text-muted mb-0.5">المستودع</div>
@@ -159,33 +165,19 @@ export const AdjustmentModals: React.FC<AdjustmentModalsProps> = ({
           />
         </div>
       </div>
-      <div className="bg-surface-muted px-6 py-4 flex justify-end gap-2 border-t border-line">
-        <button
-          onClick={() => setShowDetailModal(false)}
-          className="px-4 py-2 bg-surface-muted hover:bg-surface-sunken text-ink-secondary rounded-xl text-xs font-bold transition border border-line"
-        >
-          إغلاق التفاصيل
-        </button>
-      </div>
-    </div>
-  </div>
+  </Modal>
 )}
 
 {/* Create Modal Form */}
 {showCreateModal && (
-  <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-surface backdrop-blur-sm">
-    <form onSubmit={handleCreateAdjustment} className="bg-surface border border-line rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl">
-      <div className="bg-surface-muted px-6 py-4 flex items-center justify-between border-b border-line">
-        <div className="flex items-center gap-2">
-          <Wrench className="w-5 h-5 text-warning" />
-          <h3 className="text-base font-black text-ink">طلب تسوية مخزنية جديدة</h3>
-        </div>
-        <button type="button" onClick={() => setShowCreateModal(false)} className="text-muted hover:text-ink transition">
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-
-      <div className="p-6 space-y-4">
+  <Modal
+    open
+    onClose={() => setShowCreateModal(false)}
+    title="طلب تسوية مخزنية جديدة"
+    icon={<Wrench className="h-4 w-4" />}
+    size="lg"
+  >
+    <form onSubmit={handleCreateAdjustment} className="space-y-4">
         {errorMsg && (
           <div className="flex items-center gap-2 p-3 bg-danger/10 border border-danger/20 text-danger text-xs font-semibold rounded-xl">
             <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -278,9 +270,8 @@ export const AdjustmentModals: React.FC<AdjustmentModalsProps> = ({
             className="w-full px-3.5 py-2.5 bg-surface-muted border border-line rounded-xl text-xs text-ink focus:outline-none focus:border-warning resize-none"
           />
         </div>
-      </div>
 
-      <div className="bg-surface-muted px-6 py-4 flex justify-end gap-2 border-t border-line">
+      <div className="pt-3 border-t border-line flex justify-end gap-2">
         <button
           type="button"
           onClick={() => setShowCreateModal(false)}
@@ -296,7 +287,7 @@ export const AdjustmentModals: React.FC<AdjustmentModalsProps> = ({
         </button>
       </div>
     </form>
-  </div>
+  </Modal>
 )}
 
   </>

@@ -1,6 +1,6 @@
 import React, { lazy } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Receipt, BarChart3, Workflow, UserRound, BookmarkPlus, ShieldCheck, FileText, Package2, RotateCcw, FileWarning } from 'lucide-react';
+import { Receipt, BarChart3, Workflow, UserRound, BookmarkPlus, ShieldCheck, FileText, Package2, RotateCcw, FileWarning, Target, ShieldAlert } from 'lucide-react';
 import { useRouteAccess } from '../../../hooks/domains/auth/useRouteAccess';
 import { useActivityPageCopy } from '../../../hooks/domains/config/useBusinessTerm';
 import { resolveHubTabs } from '../../../config/activityHubTabs';
@@ -18,6 +18,8 @@ const QuotationsPage = lazy(() => import('../quotations/QuotationsPage').then((m
 const OrdersPage = lazy(() => import('../orders/OrdersPage').then((module) => ({ default: module.OrdersPage })));
 const ReturnsPage = lazy(() => import('../returns/ReturnsPage').then((module) => ({ default: module.ReturnsPage })));
 const ElectronicInvoiceReadinessPage = lazy(() => import('../electronic-invoicing/ElectronicInvoiceReadinessPage').then((module) => ({ default: module.ElectronicInvoiceReadinessPage })));
+const SalesTargetsPage = lazy(() => import('../sales-targets/SalesTargetsPage').then((module) => ({ default: module.SalesTargetsPage })));
+const CreditControlPage = lazy(() => import('../credit-control/CreditControlPage').then((module) => ({ default: module.CreditControlPage })));
 
 const TABS: WorkspaceHubTab[] = [
   { id: 'invoices', label: 'فواتير المبيعات', path: '/sales', icon: Receipt },
@@ -30,6 +32,8 @@ const TABS: WorkspaceHubTab[] = [
   { id: 'orders', label: 'الطلبات', path: '/orders', icon: Package2 },
   { id: 'returns', label: 'المرتجعات', path: '/returns', icon: RotateCcw },
   { id: 'electronic-invoicing', label: 'الفاتورة الإلكترونية', path: '/sales/e-invoicing', icon: FileWarning },
+  { id: 'targets', label: 'أهداف المبيعات', path: '/sales/targets', icon: Target },
+  { id: 'credit-control', label: 'الرقابة الائتمانية', path: '/sales/credit-control', icon: ShieldAlert },
 ];
 
 const PAGE_BY_TAB = {
@@ -43,6 +47,8 @@ const PAGE_BY_TAB = {
   orders: OrdersPage,
   returns: ReturnsPage,
   'electronic-invoicing': ElectronicInvoiceReadinessPage,
+  targets: SalesTargetsPage,
+  'credit-control': CreditControlPage,
 } as const;
 
 export const SalesHubPage: React.FC = () => {

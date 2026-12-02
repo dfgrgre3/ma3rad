@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { InventoryService } from '../../../../services/domains/inventory/InventoryService';
 import { useToast } from '../../../../components/ui/Toast';
+import { localDateString } from '../../../../utils/shared/date';
 import type { ReceiptInput, TransferRequestItem } from '../../../../types/inventory/stockTransfers';
 
 const inventoryService = new InventoryService();
@@ -11,6 +12,7 @@ export function useTransferActions(onSuccess: () => void) {
   const [fromWhId, setFromWhId] = useState('');
   const [toWhId, setToWhId] = useState('');
   const [requestNotes, setRequestNotes] = useState('');
+  const [transferDate, setTransferDate] = useState(localDateString());
   const [requestItems, setRequestItems] = useState<TransferRequestItem[]>([]);
   const [receivingTransfer, setReceivingTransfer] = useState<any | null>(null);
   const [receivingKey, setReceivingKey] = useState('');
@@ -18,14 +20,16 @@ export function useTransferActions(onSuccess: () => void) {
   const [receiptInputs, setReceiptInputs] = useState<Record<string, ReceiptInput>>({});
   const [detailTransfer, setDetailTransfer] = useState<any | null>(null);
   const [detailItems, setDetailItems] = useState<any[]>([]);
+  const [detailReceipts, setDetailReceipts] = useState<any[]>([]);
+  const [detailBatches, setDetailBatches] = useState<any[]>([]);
 
   const handleOpenCreate = (defId: string) => {
     setRequestItems([{ productId: defId, quantityM2: 10, notes: '' }]);
+    setTransferDate(localDateString());
     setShowCreateModal(true);
   };
 
-  const handleCreateSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitCreate = (asDraft: boolean) => {
     if (fromWhId === toWhId) return toast.error('لا يمكن التحويل لنفس المخزن.');
     if (!requestItems.length) return toast.error('أضف صنفاً واحداً على الأقل.');
     try {
@@ -34,8 +38,10 @@ export function useTransferActions(onSuccess: () => void) {
         toWarehouseId: toWhId,
         items: requestItems,
         notes: requestNotes,
+        date: transferDate,
+        asDraft,
       });
-      toast.success('تم إنشاء طلب التحويل المخزني بنجاح وبانتظار الاعتماد.');
+      toast.success(asDraft ? 'تم حفظ التحويل كمسودة.' : 'تم إنشاء طلب التحويل المخزني بنجاح وبانتظار الاعتماد.');
       setShowCreateModal(false);
       setRequestNotes('');
       onSuccess();
@@ -43,6 +49,12 @@ export function useTransferActions(onSuccess: () => void) {
       toast.error(err?.message || 'فشلت العملية.');
     }
   };
+
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitCreate(false);
+  };
+  const handleSaveDraft = () => submitCreate(true);
 
   const runAction = (promptMsg: string | null, fn: () => void, successMsg: string) => {
     if (promptMsg && !confirm(promptMsg)) return;
@@ -102,20 +114,25 @@ export function useTransferActions(onSuccess: () => void) {
 
   return {
     showCreateModal, setShowCreateModal, fromWhId, setFromWhId, toWhId, setToWhId,
-    requestNotes, setRequestNotes, requestItems, setRequestItems,
+    requestNotes, setRequestNotes, transferDate, setTransferDate, handleSaveDraft, requestItems, setRequestItems,
     receivingTransfer, setReceivingTransfer, receivingItems, receiptInputs, setReceiptInputs,
-    detailTransfer, setDetailTransfer, detailItems,
+    detailTransfer, setDetailTransfer, detailItems, detailReceipts, detailBatches,
     handleOpenCreate,
     handleAddItemRow: (id: string) => setRequestItems((p) => [...p, { productId: id, quantityM2: 10, notes: '' }]),
     handleRemoveItemRow: (idx: number) => setRequestItems((p) => p.filter((_, i) => i !== idx)),
     handleCreateSubmit,
+    handleSubmitDraft: (id: string) => runAction('إرسال المسودة للاعتماد؟', () => inventoryService.submitTransferDraft(id), 'تم إرسال التحويل للاعتماد.'),
     handleApprove: (id: string) => runAction('هل تريد اعتماد أمر التحويل؟', () => inventoryService.approveTransfer(id), 'تم اعتماد التحويل.'),
     handlePrepare: (id: string) => runAction(null, () => inventoryService.prepareTransfer(id), 'تم بدء تجهيز البضاعة.'),
     handleDispatch: (id: string) => runAction('هل تأكدت من خروج الشحنة؟', () => inventoryService.dispatchTransfer(id), 'تم إرسال الشحنة.'),
     handleOpenReceive, handleReceiveSubmit, handleReject,
     handleViewDetails: (trf: any) => {
       setDetailTransfer(trf);
-      try { setDetailItems(inventoryService.getTransferItems(trf.id)); } catch (e: any) { toast.error(e?.message); }
+      try {
+        setDetailItems(inventoryService.getTransferItems(trf.id));
+        setDetailReceipts(inventoryService.getTransferReceipts(trf.id));
+        setDetailBatches(inventoryService.getTransferBatchAllocations(trf.id));
+      } catch (e: any) { toast.error(e?.message); }
     },
   };
 }

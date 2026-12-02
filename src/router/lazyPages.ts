@@ -176,4 +176,11 @@ export const WorkshopPage = moduleLazy('operations', () => import('../pages/oper
 export const RetailWorkspacePage = moduleLazy('sales', () => import('../pages/retail/workspace/RetailWorkspacePage').then(m => ({ default: m.RetailWorkspacePage })));
 export const ExpiryPage = moduleLazy('inventory', () => import('../pages/inventory/expiry/ExpiryPage').then(m => ({ default: m.ExpiryPage })));
 export const ProductSerialsPage = moduleLazy('inventory', () => import('../pages/inventory/product-serials/ProductSerialsPage').then(m => ({ default: m.ProductSerialsPage })));
-export { MaterialIssuePage, LotsPage, InventoryDashboardPage, WarehouseReceivingPage, PickingPage, PackagingPage } from './lazyPages_part01';
+export { MaterialIssuePage, LotsPage, InventoryDashboardPage, WarehouseReceivingPage, PickingPage, PackagingPage, InventoryAnalyticsPage, BinPutawayPage, CycleCountingPage } from './lazyPages_part01';
+export {
+  RestaurantDashboardPage, RestaurantFloorPage, RestaurantPosPage, RestaurantOrdersPage,
+  RestaurantKitchenPage, RestaurantTablesPage, RestaurantMenuPage, RestaurantModifiersPage,
+  RestaurantRecipesPage, RestaurantWastePage, RestaurantShiftsPage, RestaurantReservationsPage, RestaurantDeliveryPage,
+  RestaurantDispatchPage, RestaurantExternalDeliveryPage, RestaurantLoyaltyPage, RestaurantCustomersPage,
+  RestaurantCouponsPage, RestaurantFeedbackPage, RestaurantReportsPage, RestaurantSettingsPage,
+} from './lazyPages_part01';

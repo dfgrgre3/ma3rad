@@ -64,6 +64,8 @@ export const GoodsReceiptsPage: React.FC = () => {
   const [deliveryNoteNumber, setDeliveryNoteNumber] = useState('');
   const [vehicleNumber, setVehicleNumber] = useState('');
   const [driverName, setDriverName] = useState('');
+  const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState('');
+  const [supplierInvoiceAttachment, setSupplierInvoiceAttachment] = useState('');
   const [notes, setNotes] = useState('');
 
   const [items, setItems] = useState<Array<{
@@ -81,6 +83,8 @@ export const GoodsReceiptsPage: React.FC = () => {
     grade: string;
     unitCost: number;
     inspectionNotes: string;
+    expiryDate: string;
+    rejectionReason: string;
   }>>([]);
 
   const loadData = useCallback(() => {
@@ -137,6 +141,8 @@ export const GoodsReceiptsPage: React.FC = () => {
         grade: 'GRADE_1',
         unitCost: prods[0]?.costPrice || 120,
         inspectionNotes: 'فحص سليم مطابق',
+        expiryDate: '',
+        rejectionReason: '',
       }]);
 
         setModalOpen(true);
@@ -172,6 +178,8 @@ export const GoodsReceiptsPage: React.FC = () => {
             grade: 'GRADE_1',
             unitCost: it.unitCost,
             inspectionNotes: 'فحص استلام مطابق لأمر الشراء',
+        expiryDate: '',
+        rejectionReason: '',
           };
         })
       );
@@ -210,6 +218,8 @@ export const GoodsReceiptsPage: React.FC = () => {
         grade: 'GRADE_1',
         unitCost: p?.costPrice || 100,
         inspectionNotes: '',
+        expiryDate: '',
+        rejectionReason: '',
       },
     ]);
   };
@@ -221,6 +231,10 @@ export const GoodsReceiptsPage: React.FC = () => {
     const validLines = items.filter((it) => it.productId && Number(it.receivedQuantityM2) > 0);
     if (!validLines.length) return toast.error('أدخل صنفاً مستلماً واحداً على الأقل.');
 
+    if (validLines.some((it) => (Number(it.damagedQuantityM2 || 0) + Number(it.shortageQuantityM2 || 0)) > 0 && !it.rejectionReason.trim())) {
+      return toast.error('سجّل سبب الرفض للأصناف التالفة أو الناقصة.');
+    }
+
     try {
       const res = service.createGoodsReceipt({
         purchaseOrderId: selectedPoId || undefined,
@@ -229,6 +243,8 @@ export const GoodsReceiptsPage: React.FC = () => {
         deliveryNoteNumber: deliveryNoteNumber || undefined,
         vehicleNumber: vehicleNumber || undefined,
         driverName: driverName || undefined,
+        supplierInvoiceNumber: supplierInvoiceNumber || undefined,
+        supplierInvoiceAttachment: supplierInvoiceAttachment || undefined,
         notes: notes || undefined,
         items: validLines.map((it) => ({
           purchaseOrderItemId: it.purchaseOrderItemId,
@@ -244,6 +260,8 @@ export const GoodsReceiptsPage: React.FC = () => {
           grade: it.grade,
           unitCost: Number(it.unitCost),
           inspectionNotes: it.inspectionNotes,
+          expiryDate: it.expiryDate || undefined,
+          rejectionReason: it.rejectionReason || undefined,
         })),
       });
 
@@ -428,6 +446,38 @@ export const GoodsReceiptsPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Supplier invoice */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="grn-supplier-invoice" className="block text-xs font-bold text-ink mb-1">رقم فاتورة المورد</label>
+                  <input
+                    id="grn-supplier-invoice"
+                    type="text"
+                    value={supplierInvoiceNumber}
+                    onChange={(e) => setSupplierInvoiceNumber(e.target.value)}
+                    className="w-full px-3 py-2 border rounded-xl text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="grn-supplier-invoice-file" className="block text-xs font-bold text-ink mb-1">إرفاق صورة الفاتورة</label>
+                  <input
+                    id="grn-supplier-invoice-file"
+                    type="file"
+                    accept="image/*,application/pdf"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) { setSupplierInvoiceAttachment(''); return; }
+                      if (file.size > 2 * 1024 * 1024) { toast.error('حجم المرفق يجب ألا يتجاوز 2 ميجابايت.'); e.target.value = ''; return; }
+                      const reader = new FileReader();
+                      reader.onload = () => setSupplierInvoiceAttachment(String(reader.result || ''));
+                      reader.readAsDataURL(file);
+                    }}
+                    className="w-full px-3 py-1.5 border rounded-xl text-xs"
+                  />
+                  {supplierInvoiceAttachment && <span className="text-[10px] text-success">تم إرفاق الملف</span>}
+                </div>
+              </div>
+
               {/* Transport & Note info */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
@@ -578,7 +628,23 @@ export const GoodsReceiptsPage: React.FC = () => {
                           />
                         </div>
                         <div>
-                          <label htmlFor={`grn-item-${idx}-inspection-note`} className="block text-[10px] text-muted">ملاحظات الفحص</label>
+                          <label htmlFor={`grn-item-${idx}-expiry`} className="block text-[10px] text-muted">تاريخ الصلاحية</label>
+                          <input
+                            id={`grn-item-${idx}-expiry`}
+                            type="date"
+                            value={it.expiryDate}
+                            onChange={(e) => handleItemChange(idx, { expiryDate: e.target.value })}
+                            className="w-full bg-surface border rounded-lg px-2 py-1 text-xs"
+                          />
+                          <label htmlFor={`grn-item-${idx}-reject-reason`} className="mt-1 block text-[10px] text-muted">سبب الرفض / التلف</label>
+                          <input
+                            id={`grn-item-${idx}-reject-reason`}
+                            type="text"
+                            value={it.rejectionReason}
+                            onChange={(e) => handleItemChange(idx, { rejectionReason: e.target.value })}
+                            className="w-full bg-surface border rounded-lg px-2 py-1 text-xs"
+                          />
+                          <label htmlFor={`grn-item-${idx}-inspection-note`} className="mt-1 block text-[10px] text-muted">ملاحظات الفحص</label>
                           <input
                             id={`grn-item-${idx}-inspection-note`}
                             type="text"

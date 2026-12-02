@@ -92,6 +92,23 @@ export class CashierService {
     return rows.length > 0 ? rows[0] : null;
   }
 
+  /** Recent cash shifts across registers the actor can access (money unscaled to major units). */
+  public getRecentShifts(limit = 50): CashShift[] {
+    const actor = AuthService.requireAuth();
+    PermissionService.requireAny(actor, ['cashier.view', 'cashier.shift', 'restaurant.view']);
+    const scope = this.branchAccess.sqlScope('cr.branch_id', undefined, actor);
+    const safeLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 50, 1), 200);
+    return this.db.query<CashShift>(`
+      SELECT cs.*, cs.branch_id AS branchId, cr.name AS registerName, u.full_name AS userName
+      FROM cash_shifts cs
+      JOIN cash_registers cr ON cs.register_id = cr.id
+      JOIN users u ON cs.user_id = u.id
+      WHERE ${scope.clause}
+      ORDER BY cs.opened_at DESC LIMIT ?
+    `, [...scope.params, safeLimit])
+      .map((row) => unscaleMoneyRow(row, CASH_SHIFT_MONEY_FIELDS));
+  }
+
   public getLastClosedShift(registerId: string): CashShift | null {
     const actor = AuthService.requireAuth();
     this.branchAccess.requireRegisterAccess(registerId, actor);
@@ -564,10 +581,12 @@ export class CashierService {
              e.register_id AS registerId, e.branch_id AS branchId, e.shift_id AS shiftId,
              e.payment_type AS paymentType, e.date, e.recipient, e.description,
              e.performed_by AS performedBy, e.created_at AS createdAt,
-             u.full_name AS performedByName
+             u.full_name AS performedByName, e.expense_number AS expenseNumber, e.attachment, e.attachment_name AS attachmentName,
+             b.name AS branchName
       FROM expenses e
       LEFT JOIN users u ON e.performed_by = u.id
       LEFT JOIN cash_registers cr ON cr.id = e.register_id
+      LEFT JOIN branches b ON b.id = e.branch_id
     `;
     const params: any[] = [];
     sql += ` WHERE ${scope.clause}`;
@@ -607,11 +626,12 @@ export class CashierService {
     paymentType: PaymentType = 'CASH',
     recipient = '',
     performedBy = 'usr_admin',
-    options: { approvalId?: string } = {}
+    options: { approvalId?: string; attachment?: string | null; attachmentName?: string | null } = {}
   ): Expense {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.cashier.expenses.expense');
     if (amount <= 0) throw new Error('مبلغ المصروف يجب أن يكون أكبر من الصفر.');
+    if (options.attachment && options.attachment.length > 3_000_000) throw new Error('المرفق كبير جدًا (الحد 2 ميجابايت).');
     const branchId = this.branchAccess.requireRegisterAccess(registerId, actor);
 
     // ── Approval gate: سقف المصروف-policy.maxValue أو الحد اليومي للمصروفات ──
@@ -680,9 +700,11 @@ export class CashierService {
       // 1. Insert Expense
       sqliteDb.run(`
         INSERT INTO expenses (
-          id, category, amount, register_id, shift_id, branch_id, payment_type, date, recipient, description, performed_by
-        ) VALUES (?, ROUND(?*100), ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `, [expId, category, amount, registerId, shiftId || null, branchId, paymentType, today, recipient || null, description, actor.id]);
+          id, category, amount, register_id, shift_id, branch_id, payment_type, date, recipient, description, performed_by,
+          expense_number, attachment, attachment_name
+        ) VALUES (?, ?, ROUND(?*100), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [expId, category, amount, registerId, shiftId || null, branchId, paymentType, today, recipient || null, description, actor.id,
+        sqliteDb.nextNumber('EXP'), options.attachment ?? null, options.attachmentName ?? null]);
 
       // 2. Deduct from Cash register if cash
       if (paymentType === 'CASH') {

@@ -11,6 +11,9 @@ import type { StockTransferTab } from '../../../../types/inventory/stockTransfer
 const inventoryService = new InventoryService();
 const productService = new ProductService();
 
+// حالات نهائية لا تظهر في جدول "قيد التنفيذ" — تُعرض في سجل التحويلات.
+const TERMINAL_TRANSFER_STATUSES = new Set(['RECEIVED_FULL', 'COMPLETED', 'REJECTED']);
+
 export function useStockTransfersData() {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<StockTransferTab>('workflow');
@@ -22,8 +25,8 @@ export function useStockTransfersData() {
   const [selectedWarehouse, setSelectedWarehouse] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [interSiteOnly, setInterSiteOnly] = useState(false);
-  const [dateFrom, _setDateFrom] = useState('');
-  const [dateTo, _setDateTo] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [loading, setLoading] = useState(true);
 
   const loadData = useCallback(() => {
@@ -43,7 +46,9 @@ export function useStockTransfersData() {
         isInterSite: !!(t.fromSiteId && t.toSiteId && t.fromSiteId !== t.toSiteId),
       });
       setWorkflowTransfers(
-        wfList.map((t) => ({ ...withSite(t), ...buildTransferSummaryFields(inventoryService.getTransferItems(t.id)) }))
+        wfList
+          .filter((t) => !TERMINAL_TRANSFER_STATUSES.has(t.status))
+          .map((t) => ({ ...withSite(t), ...buildTransferSummaryFields(inventoryService.getTransferItems(t.id)) }))
       );
 
       setTransfers(
@@ -75,6 +80,10 @@ export function useStockTransfersData() {
     warehouseSummary,
     selectedWarehouse,
     setSelectedWarehouse,
+    dateFrom,
+    setDateFrom,
+    dateTo,
+    setDateTo,
     statusFilter,
     setStatusFilter,
     interSiteOnly,

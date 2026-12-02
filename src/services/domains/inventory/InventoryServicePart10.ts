@@ -391,11 +391,17 @@ public receiveTransfer(transferId: string, receipts: Array<{
 
     if (lossCost <= 0) return;
 
+    const lossWhRow = txDb.query<{ branch_id: string | null }>(
+      `SELECT branch_id FROM warehouses WHERE id = ?`,
+      [lossWarehouseId]
+    )[0];
+
     postLedgerEntry(txDb.getDatabase(), {
       date: localDateString(),
       description: `فقد/تلف أثناء التحويل المخزني ${transferNumber} - الصنف ${productName}`,
       referenceType: 'TRANSFER_LOSS',
       referenceId: lossTransactionId,
+      branchId: lossWhRow?.branch_id ?? undefined,
       createdBy: actor.id,
       lines: [
         { accountCode: '5201', debit: lossCost, credit: 0 },

@@ -60,6 +60,8 @@ export interface WorkflowTransfersTableProps {
   onViewDetails: (trf: any) => void;
   onApprove: (trfId: string) => void;
   onReject: (trfId: string) => void;
+  canCreate?: boolean;
+  onSubmitDraft?: (trfId: string) => void;
   onPrepare: (trfId: string) => void;
   onDispatch: (trfId: string) => void;
   onOpenReceive: (trf: any) => void;
@@ -80,6 +82,9 @@ export interface CreateTransferModalProps {
   toWhId: string;
   onFromWhChange: (value: string) => void;
   onToWhChange: (value: string) => void;
+  transferDate: string;
+  onTransferDateChange: (value: string) => void;
+  onSaveDraft: () => void;
   requestNotes: string;
   onRequestNotesChange: (value: string) => void;
   requestItems: TransferRequestItem[];
@@ -102,5 +107,7 @@ export interface ReceiveTransferModalProps {
 export interface TransferDetailsModalProps {
   transfer: any;
   items: any[];
+  receipts?: any[];
+  batchAllocations?: any[];
   onClose: () => void;
 }

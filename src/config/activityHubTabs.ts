@@ -500,6 +500,31 @@ const FAMILY_TAB_LABELS: Record<ActivityHubId, Record<string, Record<string, str
   },
 };
 
+/** Restaurant & café wording for the shared hubs (family `food_service`). */
+const RESTAURANT_TAB_LABELS: Record<ActivityHubId, Record<string, string>> = {
+  sales: {
+    invoices: 'فواتير المطعم', analytics: 'تحليلات مبيعات المطعم', statement: 'كشف حساب ضيف',
+    'electronic-invoicing': 'الفاتورة الإلكترونية',
+  },
+  inventory: {
+    overview: 'مخزون المواد الخام', receiving: 'استلام المواد', 'reorder-planning': 'تجديد المواد',
+    'stock-reservations': 'حجوزات المواد', 'damage-quarantine': 'الهالك والتالف', lots: 'الصلاحية والتشغيلات',
+  },
+  purchasing: {
+    invoices: 'فواتير الموردين', requests: 'طلبات المواد', quotations: 'عروض الموردين', orders: 'أوامر التوريد',
+    receipts: 'استلام المواد', incoming: 'المواد الواردة', returns: 'مرتجعات الموردين',
+    claims: 'مطالبات الموردين', statement: 'كشف حساب المورد',
+  },
+  crm: {
+    customers: 'الضيوف والعملاء', leads: 'ضيوف محتملون', pipeline: 'مسار الضيوف',
+  },
+  receivables: {},
+  products: {
+    products: 'الأصناف والمواد الخام', categories: 'تصنيفات الأصناف', brands: 'الموردون والعلامات',
+    attributes: 'مواصفات الأصناف',
+  },
+};
+
 /**
  * Per-activity tab ordering: tab ids listed here surface first, in the given
  * order; unlisted tabs keep their default order after them. Used so each
@@ -520,8 +545,10 @@ const ACTIVITY_TAB_ORDER: Partial<Record<ActivityHubId, Record<string, string[]>
     services: ['orders', 'statement', 'quotations', 'invoices', 'orders-deposits', 'after-sales', 'returns', 'analytics', 'cycle', 'electronic-invoicing'],
     ecommerce: ['orders', 'invoices', 'returns', 'quotations', 'orders-deposits', 'after-sales', 'analytics', 'statement', 'cycle', 'electronic-invoicing'],
     food: ['invoices', 'orders', 'returns', 'orders-deposits', 'quotations', 'after-sales', 'analytics', 'statement', 'cycle', 'electronic-invoicing'],
+    restaurant: ['invoices', 'analytics', 'statement', 'electronic-invoicing'],
   },
   inventory: {
+    restaurant: ['overview', 'reorder-planning', 'damage-quarantine', 'expiry', 'stock-reservations'],
     manufacturing: ['overview', 'reorder-planning', 'damage-quarantine', 'counts', 'ledger', 'adjustments', 'valuation', 'stock-reservations', 'locations', 'reconciliation'],
     construction: ['overview', 'reorder-planning', 'damage-quarantine', 'counts', 'ledger', 'adjustments', 'valuation', 'locations', 'reconciliation', 'stock-reservations'],
     ecommerce: ['overview', 'reorder-planning', 'stock-reservations', 'counts', 'ledger', 'adjustments', 'valuation', 'damage-quarantine', 'locations', 'reconciliation'],
@@ -542,6 +569,7 @@ const ACTIVITY_TAB_ORDER: Partial<Record<ActivityHubId, Record<string, string[]>
     logistics: ['orders', 'receipts', 'incoming', 'invoices', 'returns', 'claims', 'requests', 'quotations', 'statement'],
     ecommerce: ['orders', 'receipts', 'incoming', 'invoices', 'returns', 'requests', 'quotations', 'claims', 'statement'],
     food: ['orders', 'receipts', 'incoming', 'invoices', 'returns', 'requests', 'quotations', 'claims', 'statement'],
+    restaurant: ['requests', 'orders', 'receipts', 'invoices', 'returns', 'statement', 'incoming', 'quotations', 'claims'],
     workshop: ['orders', 'receipts', 'incoming', 'invoices', 'returns', 'requests', 'quotations', 'claims', 'statement'],
     hospitality: ['orders', 'receipts', 'incoming', 'invoices', 'returns', 'requests', 'quotations', 'claims', 'statement'],
     healthcare_admin: ['orders', 'receipts', 'incoming', 'invoices', 'returns', 'requests', 'quotations', 'claims', 'statement'],
@@ -550,6 +578,7 @@ const ACTIVITY_TAB_ORDER: Partial<Record<ActivityHubId, Record<string, string[]>
     services: ['orders', 'invoices', 'receipts', 'incoming', 'statement', 'returns', 'requests', 'quotations', 'claims'],
   },
   crm: {
+    restaurant: ['customers', 'leads', 'pipeline'],
     hospitality: ['customers', 'activities', 'leads', 'pipeline', 'campaigns', 'dashboard'],
     education: ['customers', 'leads', 'pipeline', 'activities', 'campaigns', 'dashboard'],
     healthcare_admin: ['customers', 'leads', 'pipeline', 'activities', 'campaigns', 'dashboard'],
@@ -577,9 +606,10 @@ export function resolveHubTabLabel(
   fallback: string,
   businessType: string = getEffectiveBusinessType(),
 ): string {
-  const familyId = getBusinessProfile(businessType).familyId;
+  const familyId = getBusinessProfile(businessType)?.familyId;
   return (
     ACTIVITY_TAB_LABELS[hub]?.[tabId]?.[businessType]
+    ?? (businessType === 'restaurant' ? RESTAURANT_TAB_LABELS[hub]?.[tabId] : undefined)
     ?? (familyId ? FAMILY_TAB_LABELS[hub]?.[tabId]?.[familyId] : undefined)
     ?? fallback
   );

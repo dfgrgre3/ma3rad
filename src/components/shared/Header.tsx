@@ -11,6 +11,7 @@ import { ProfileMenu } from '../ui/ProfileMenu';
 import { GlobalSearch } from './GlobalSearch';
 import { HeaderNav } from './HeaderNav';
 import { useToast } from '../ui/Toast';
+import { getActivityHomePath } from '../../config/activityPageVisibility';
 
 interface HeaderProps {
   currentUser: User | null;
@@ -106,7 +107,7 @@ export const Header: React.FC<HeaderProps> = ({
       </button>
 
       {/* Brand identity and header navigation */}
-      <NavLink to="/dashboard" className="flex min-w-0 shrink-0 items-center gap-2">
+      <NavLink to={getActivityHomePath()} className="flex min-w-0 shrink-0 items-center gap-2">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-[var(--win-radius)] bg-[var(--win-accent)] text-xs font-bold text-[var(--win-accent-text)]">
           {settings.brandLogoDataUrl ? (
             <img src={settings.brandLogoDataUrl} alt="الشعار" className="h-full w-full object-cover" />

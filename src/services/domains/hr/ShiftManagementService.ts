@@ -5,7 +5,7 @@ import { requireView as getCurrentActor } from './AttendanceService/context';
 
 export type ShiftType = 'morning' | 'evening' | 'night' | 'admin';
 export type ShiftTemplateStatus = 'draft' | 'approved' | 'inactive';
-export type ShiftScheduleStatus = 'draft' | 'approved' | 'published';
+export type ShiftScheduleStatus = 'draft' | 'approved' | 'published' | 'cancelled';
 
 export interface InternalBreak {
   name: string;
@@ -494,6 +494,18 @@ export function updateScheduleStatus(
       `UPDATE hr_shift_schedules SET status = 'published', published_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND ${scope.clause}`,
       [scheduleId, ...scope.params]
     );
+  } else if (status === 'cancelled') {
+    // A cancelled schedule keeps its entries for history but is no longer a working roster. Terminal: it cannot be re-approved.
+    db.run(
+      `UPDATE hr_shift_schedules SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status <> 'cancelled' AND ${scope.clause}`,
+      [scheduleId, ...scope.params]
+    );
+    try {
+      db.run(
+        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values) VALUES (?, ?, ?, ?, 'HR', ?, ?)`,
+        [`aud_${Math.random().toString(36).slice(2, 10)}`, actor.id, (actor as { fullName?: string }).fullName ?? actor.id, 'إلغاء جدول ورديات', scheduleId, JSON.stringify({ status: 'cancelled' })]
+      );
+    } catch { /* audit is best-effort */ }
   }
 }
 

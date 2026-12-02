@@ -4,13 +4,14 @@ import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import {
   BookOpen, ChevronDown, ChevronLeft, ChevronsDownUp, ChevronsUpDown,
-  Loader2, Pencil, Plus, Power, RotateCcw, Search, Trash2, X,
+  Loader2, Pencil, Plus, Power, Printer, RotateCcw, ScrollText, Search, Trash2, X,
 } from 'lucide-react';
 import { FinanceExtrasService, Account, AccountType } from '../../../services/domains/finance/FinanceExtrasService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 
 import { useToast } from '../../../components/ui/Toast';
+import { buildExportHtml, printHtml } from '../../../utils/export/export';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
 const TYPE_LABELS: Record<AccountType, string> = {
   ASSET: 'أصول',
@@ -97,6 +98,36 @@ export const ChartOfAccountsPage: React.FC = () => {
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<Account | null>(null);
   const [form, setForm] = useState({ code: '', name: '', type: 'ASSET' as AccountType, parentCode: '', notes: '' });
+
+  const [statementAccount, setStatementAccount] = useState<Account | null>(null);
+  const [statementRange, setStatementRange] = useState({ from: '', to: '' });
+  const statement = useMemo(() => {
+    if (!statementAccount) return null;
+    try { return service.getAccountStatement(statementAccount.id, { from: statementRange.from || undefined, to: statementRange.to || undefined }); }
+    catch (e: any) { toast.error(e?.message || 'تعذر تحميل حركة الحساب.'); return null; }
+  }, [statementAccount, statementRange, service, toast]);
+  const printStatement = () => {
+    if (!statement) return;
+    try {
+      printHtml(buildExportHtml({
+        title: `كشف حساب: ${statement.account.code} — ${statement.account.name}`,
+        subtitle: `${statementRange.from || 'البداية'} → ${statementRange.to || 'اليوم'}`,
+        permission: 'finance.view',
+        columns: [
+          { key: 'date', label: 'التاريخ' }, { key: 'no', label: 'رقم القيد' }, { key: 'desc', label: 'البيان' },
+          { key: 'debit', label: 'مدين', type: 'number' }, { key: 'credit', label: 'دائن', type: 'number' }, { key: 'balance', label: 'الرصيد', type: 'number' },
+        ],
+        rows: [
+          { date: '', no: '', desc: 'رصيد افتتاحي', debit: '', credit: '', balance: statement.opening },
+          ...statement.rows.map((r) => ({ date: r.date, no: r.entryNumber, desc: r.description, debit: r.debit, credit: r.credit, balance: r.balance })),
+        ],
+        kpis: [
+          { label: 'إجمالي المدين', value: fmt(statement.totalDebit) }, { label: 'إجمالي الدائن', value: fmt(statement.totalCredit) },
+          { label: 'الرصيد الختامي', value: fmt(statement.closing) },
+        ],
+      } as any));
+    } catch (e: any) { toast.error(e?.message || 'تعذرت الطباعة.'); }
+  };
 
   const load = useCallback(() => {
     setLoading(true);
@@ -392,14 +423,17 @@ export const ChartOfAccountsPage: React.FC = () => {
                           <span className="font-mono font-black tabular-nums text-ink" dir="ltr">{fmt(balance)}</span>
                         </div>
                       </div>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button type="button" onClick={() => setStatementAccount(account)} title="حركة الحساب" aria-label={`حركة ${account.name}`} className="rounded-md p-1.5 text-primary hover:bg-accent-soft"><ScrollText className="h-3.5 w-3.5" /></button>
                       {canManage && (
-                        <div className="flex shrink-0 items-center gap-0.5">
+                        <>
                           {account.isActive && <button type="button" onClick={() => openNew(account)} title="إضافة حساب فرعي" aria-label={`إضافة حساب فرعي تحت ${account.name}`} className="rounded-md p-1.5 text-success hover:bg-success-soft focus:outline-none focus:ring-2 focus:ring-success"><Plus className="h-3.5 w-3.5" /></button>}
                           <button type="button" onClick={() => toggle(account)} title="تفعيل/إيقاف" aria-label={`${account.isActive ? 'إيقاف' : 'تفعيل'} ${account.name}`} className="rounded-md p-1.5 text-muted hover:bg-surface-sunken focus:outline-none focus:ring-2 focus:ring-line-strong"><Power className="h-3.5 w-3.5" /></button>
                           <button type="button" onClick={() => openEdit(account)} title="تعديل الحساب" aria-label={`تعديل ${account.name}`} className="rounded-md p-1.5 text-primary hover:bg-accent-soft focus:outline-none focus:ring-2 focus:ring-primary"><Pencil className="h-3.5 w-3.5" /></button>
                           <button type="button" onClick={() => remove(account)} title="حذف" aria-label={`حذف ${account.name}`} className="rounded-md p-1.5 text-danger hover:bg-danger-soft focus:outline-none focus:ring-2 focus:ring-danger"><Trash2 className="h-3.5 w-3.5" /></button>
-                        </div>
+                        </>
                       )}
+                      </div>
                     </div>
                   </article>
                 );
@@ -499,8 +533,12 @@ export const ChartOfAccountsPage: React.FC = () => {
                     key: 'actions', header: '',
                     render: (row: any) => {
                       const account = row.node.account;
-                      return canManage ? (
+                      return (
                         <div className="flex items-center justify-end gap-1 opacity-100 transition sm:opacity-70 sm:group-hover:opacity-100">
+                          <button type="button" onClick={() => setStatementAccount(account)} title="حركة الحساب" aria-label={`حركة ${account.name}`} className="rounded-md p-1.5 text-primary hover:bg-accent-soft focus:outline-none focus:ring-2 focus:ring-primary">
+                            <ScrollText className="h-3.5 w-3.5" />
+                          </button>
+                          {canManage && (<>
                           {account.isActive ? (
                             <button type="button" onClick={() => openNew(account)} title="إضافة حساب فرعي" aria-label={`إضافة حساب فرعي تحت ${account.name}`} className="rounded-md p-1.5 text-success hover:bg-success-soft focus:outline-none focus:ring-2 focus:ring-success">
                               <Plus className="h-3.5 w-3.5" />
@@ -515,8 +553,9 @@ export const ChartOfAccountsPage: React.FC = () => {
                           <button type="button" onClick={() => remove(account)} title="حذف" aria-label={`حذف ${account.name}`} className="rounded-md p-1.5 text-danger hover:bg-danger-soft focus:outline-none focus:ring-2 focus:ring-danger">
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
+                          </>)}
                         </div>
-                      ) : null;
+                      );
                     },
                   },
                 ]}
@@ -577,6 +616,42 @@ export const ChartOfAccountsPage: React.FC = () => {
                 <button type="submit" className="rounded-lg bg-primary px-5 py-2.5 font-bold text-white hover:bg-primary focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2">حفظ الحساب</button>
               </div>
             </form>
+          </section>
+        </div>
+      )}
+      {statementAccount && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-primary/40 p-4" role="presentation">
+          <section role="dialog" aria-modal="true" aria-label="حركة الحساب" className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-xl border border-line bg-surface p-5 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="text-base font-black text-ink">حركة الحساب: <span dir="ltr">{statementAccount.code}</span> — {statementAccount.name}</h2>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={printStatement} disabled={!statement} className="inline-flex items-center gap-1 rounded-lg bg-surface-sunken px-3 py-2 text-xs font-bold text-ink disabled:opacity-50"><Printer className="h-3.5 w-3.5" /> طباعة كشف الحساب</button>
+                <button type="button" onClick={() => setStatementAccount(null)} aria-label="إغلاق" className="rounded-md p-2 text-muted hover:bg-surface-sunken"><X className="h-4 w-4" /></button>
+              </div>
+            </div>
+            <div className="mb-3 flex flex-wrap items-center gap-3 text-xs">
+              <label className="flex items-center gap-1">من <input type="date" value={statementRange.from} onChange={(e) => setStatementRange({ ...statementRange, from: e.target.value })} className="rounded-lg border border-line bg-surface-muted px-2 py-1.5" /></label>
+              <label className="flex items-center gap-1">إلى <input type="date" value={statementRange.to} onChange={(e) => setStatementRange({ ...statementRange, to: e.target.value })} className="rounded-lg border border-line bg-surface-muted px-2 py-1.5" /></label>
+              {statement && <span className="font-bold">رصيد افتتاحي: <span dir="ltr">{fmt(statement.opening)}</span> · مدين: <span dir="ltr">{fmt(statement.totalDebit)}</span> · دائن: <span dir="ltr">{fmt(statement.totalCredit)}</span> · ختامي: <span dir="ltr">{fmt(statement.closing)}</span></span>}
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-line">
+              <table className="w-full text-xs">
+                <thead className="sticky top-0 bg-surface-sunken"><tr>
+                  <th className="p-2 text-start">التاريخ</th><th className="p-2 text-start">رقم القيد</th><th className="p-2 text-start">البيان</th>
+                  <th className="p-2 text-end">مدين</th><th className="p-2 text-end">دائن</th><th className="p-2 text-end">الرصيد</th>
+                </tr></thead>
+                <tbody>
+                  {statement?.rows.map((r, i) => (
+                    <tr key={`${r.entryId}-${i}`} className="border-t border-line">
+                      <td className="p-2 whitespace-nowrap">{r.date}</td><td className="p-2 font-mono" dir="ltr">{r.entryNumber}</td><td className="p-2">{r.description}</td>
+                      <td className="p-2 text-end font-mono" dir="ltr">{r.debit ? fmt(r.debit) : ''}</td><td className="p-2 text-end font-mono" dir="ltr">{r.credit ? fmt(r.credit) : ''}</td>
+                      <td className="p-2 text-end font-mono font-bold" dir="ltr">{fmt(r.balance)}</td>
+                    </tr>
+                  ))}
+                  {statement && statement.rows.length === 0 && <tr><td colSpan={6} className="p-8 text-center text-muted">لا توجد حركات في الفترة المحددة.</td></tr>}
+                </tbody>
+              </table>
+            </div>
           </section>
         </div>
       )}

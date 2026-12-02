@@ -97,7 +97,9 @@
       "hr",
       "manufacturing"
     ],
-    "optional": []
+    "optional": [
+      "restaurant"
+    ]
   },
   "support": {
     "profileDefaults": "implemented",

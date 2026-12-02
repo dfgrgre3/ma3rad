@@ -313,6 +313,16 @@ declare global {
         finishOcr?: () => Promise<{ ok: boolean; error?: string }>;
         info?: () => Promise<{ ok: boolean; directory?: string; maxBytes?: number }>;
       };
+      qrMenu?: {
+        configure?: (config: { enabled: boolean; port?: number }) => Promise<{
+          enabled: boolean; running: boolean; port: number; addresses: string[]; error: string | null;
+        }>;
+        getInfo?: () => Promise<{
+          enabled: boolean; running: boolean; port: number; addresses: string[]; error: string | null;
+        }>;
+        onRequest?: (callback: (request: { id: number; op: string; payload?: Record<string, unknown> }) => void) => () => void;
+        respond?: (payload: { id: number; ok: boolean; data?: unknown; error?: string }) => void;
+      };
       devices?: {
         hubStart?: (payload: {
           key: string;

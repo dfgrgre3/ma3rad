@@ -2,9 +2,10 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
-import { 
-  Barcode, Plus, Search, RefreshCw, Printer, 
-  Eye, Edit3, Trash2, X
+import { Modal } from '../../../components/ui/Modal';
+import {
+  Barcode, Plus, Search, RefreshCw, Printer,
+  Eye, Edit3, Trash2
 } from 'lucide-react';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { ProductService } from '../../../services/domains/products/ProductService';
@@ -215,7 +216,7 @@ export const WarehouseLocationsPage: React.FC = () => {
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && loadData()}
               placeholder="بحث بالباركود، الممر، الرف..."
-              className="pr-9 pl-3 py-1.5 bg-surface-muted border border-line rounded-xl text-xs font-bold w-56 focus:outline-none focus:ring-2 focus:ring-primary"
+              className="ui-input w-56 pr-9 text-xs font-bold"
             />
           </div>
 
@@ -350,18 +351,14 @@ export const WarehouseLocationsPage: React.FC = () => {
 
       {/* Add / Edit Location Modal */}
       {canManage && showModal && (
-        <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl p-6 w-full max-w-md shadow-2xl border border-line animate-in fade-in zoom-in duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-line">
-              <h3 className="font-black text-ink text-sm">
-                {editingLocation ? 'تعديل موقع التخزين' : 'إضافة موقع تخزين جديد'}
-              </h3>
-              <button onClick={() => setShowModal(false)} className="p-1 rounded-lg text-muted hover:bg-surface-sunken">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveLocation} className="mt-4 space-y-3">
+        <Modal
+          open
+          onClose={() => setShowModal(false)}
+          title={editingLocation ? 'تعديل موقع التخزين' : 'إضافة موقع تخزين جديد'}
+          icon={<Barcode className="h-4 w-4" />}
+          size="md"
+        >
+            <form onSubmit={handleSaveLocation} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-ink-secondary mb-1">المستودع</label>
                 <select
@@ -476,27 +473,20 @@ export const WarehouseLocationsPage: React.FC = () => {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* View Stored Products Modal */}
       {viewingLocation && (
-        <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl p-6 w-full max-w-2xl shadow-2xl border border-line animate-in fade-in zoom-in duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-line">
-              <div>
-                <h3 className="font-black text-ink text-sm">البضائع المخزنة في الموقع</h3>
-                <p className="text-[11px] text-muted font-mono">
-                  {viewingLocation.warehouseName} • {viewingLocation.barcode} (منطقة {viewingLocation.zone} - ممر {viewingLocation.aisle} - رف {viewingLocation.shelf} - خانة {viewingLocation.bin})
-                </p>
-              </div>
-              <button onClick={() => setViewingLocation(null)} className="p-1 rounded-lg text-muted hover:bg-surface-sunken">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="my-4 flex justify-between items-center">
+        <Modal
+          open
+          onClose={() => setViewingLocation(null)}
+          title="البضائع المخزنة في الموقع"
+          description={`${viewingLocation.warehouseName} • ${viewingLocation.barcode} (منطقة ${viewingLocation.zone} - ممر ${viewingLocation.aisle} - رف ${viewingLocation.shelf} - خانة ${viewingLocation.bin})`}
+          icon={<Eye className="h-4 w-4" />}
+          size="xl"
+        >
+            <div className="mb-4 flex justify-between items-center">
               <span className="text-xs font-bold text-ink-secondary">الأصناف الموجودة حالياً:</span>
               {canManage && (
                 <button
@@ -542,24 +532,18 @@ export const WarehouseLocationsPage: React.FC = () => {
                   emptyTitle="الرف فارغ حالياً، لم يتم تسكين أي بضائع به"
                 />
             </div>
-
-            <div className="mt-4 pt-3 border-t border-line flex justify-end">
-              <button
-                onClick={() => setViewingLocation(null)}
-                className="px-4 py-2 rounded-xl bg-surface-sunken hover:bg-surface-sunken text-xs font-bold text-ink"
-              >
-                إغلاق
-              </button>
-            </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* Assign Stock Modal */}
       {canManage && showAssignModal && viewingLocation && (
-        <div className="fixed inset-0 bg-primary/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl p-6 w-full max-w-md shadow-2xl border border-line animate-in fade-in zoom-in duration-150">
-            <h3 className="font-black text-ink text-sm mb-3">تسكين صنف في الرف</h3>
+        <Modal
+          open
+          onClose={() => setShowAssignModal(false)}
+          title="تسكين صنف في الرف"
+          icon={<Plus className="h-4 w-4" />}
+          size="md"
+        >
             <form onSubmit={handleAssignStock} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-ink-secondary mb-1">اختر الصنف</label>
@@ -601,16 +585,35 @@ export const WarehouseLocationsPage: React.FC = () => {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* Print Barcode Label Modal */}
       {printLocation && (
-        <div className="fixed inset-0 bg-primary/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl p-6 w-full max-w-sm shadow-2xl border border-line text-center">
-            <h3 className="font-black text-ink text-sm mb-4">معاينة ملصق باركود الرف</h3>
-
+        <Modal
+          open
+          onClose={() => setPrintLocation(null)}
+          title="معاينة ملصق باركود الرف"
+          icon={<Printer className="h-4 w-4" />}
+          size="sm"
+          footer={
+            <div className="flex w-full gap-2 justify-center">
+              <button
+                onClick={() => setPrintLocation(null)}
+                className="px-4 py-2 rounded-xl border border-line text-xs font-bold text-ink-secondary hover:bg-surface-muted"
+              >
+                إغلاق
+              </button>
+              <button
+                onClick={triggerBrowserPrint}
+                className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-primary hover:bg-primary text-white text-xs font-black shadow-md shadow-primary/20"
+              >
+                <Printer className="w-4 h-4" />
+                طباعة الملصق
+              </button>
+            </div>
+          }
+        >
             {/* Printable Label Preview Box */}
             <div id="printable-shelf-label" className="border-2 border-dashed border-line-strong p-6 rounded-2xl bg-surface mb-6">
               <div className="text-xs font-bold text-muted">{printLocation.warehouseName}</div>
@@ -631,24 +634,7 @@ export const WarehouseLocationsPage: React.FC = () => {
 
               <div className="text-[10px] text-muted">سيراميسيس • ملصق موقع الرف</div>
             </div>
-
-            <div className="flex gap-2 justify-center">
-              <button
-                onClick={() => setPrintLocation(null)}
-                className="px-4 py-2 rounded-xl border border-line text-xs font-bold text-ink-secondary hover:bg-surface-muted"
-              >
-                إغلاق
-              </button>
-              <button
-                onClick={triggerBrowserPrint}
-                className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-primary hover:bg-primary text-white text-xs font-black shadow-md shadow-primary/20"
-              >
-                <Printer className="w-4 h-4" />
-                طباعة الملصق
-              </button>
-            </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

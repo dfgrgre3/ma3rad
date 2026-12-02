@@ -86,7 +86,7 @@ export const InventoryCountPage: React.FC = () => {
     setErrorMsg('');
 
     try {
-      PermissionService.require(AuthService.requireAuth(), 'inventory.count');
+      PermissionService.require(AuthService.requireAuth(), 'ui.inventory.counts.count');
     } catch (error: any) {
       setErrorMsg(error?.message || 'ليس لديك صلاحية بدء جلسة جرد.');
       return;

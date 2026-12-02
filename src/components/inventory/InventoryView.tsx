@@ -208,7 +208,7 @@ export const InventoryView: React.FC = () => {
           <FilterToolbar ariaLabel="بحث وتصفية المخزون" className="flex flex-wrap items-center gap-3">
             <div className="relative flex-1 min-w-[240px]">
               <label htmlFor="inventory-stock-search" className="sr-only">بحث في المخزون</label>
-              <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cerami-muted)]" />
+              <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cerami-muted)]" />
               <input
                 id="inventory-stock-search"
                 type="text"
@@ -216,7 +216,7 @@ export const InventoryView: React.FC = () => {
                 placeholder="بحث في المخزون بالصنف أو الكود..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="ui-input w-full pe-9"
+                className="ui-input w-full ps-9"
               />
             </div>
 

@@ -44,7 +44,10 @@ export class ProductSerialService {
   private requireView() {
     ModuleRegistryService.assertModuleEnabled('inventory');
     const actor = AuthService.requireAuth();
-    PermissionService.require(actor, 'inventory.serials.view');
+    // الصفحة تسمح أيضاً بعرض المخزون العام — نطابق نفس الأكواد هنا.
+    const canView = ['inventory.serials.view', 'inventory.view', 'ui.inventory.hub.view']
+      .some((perm) => PermissionService.can(actor, perm));
+    if (!canView) PermissionService.require(actor, 'inventory.serials.view');
     return actor;
   }
 

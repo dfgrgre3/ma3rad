@@ -1,5 +1,6 @@
 ﻿import React from 'react';
-import { AlertTriangle, ScanLine, Search, X } from 'lucide-react';
+import { Modal } from '../../../components/ui/Modal';
+import { AlertTriangle, ScanLine, Search } from 'lucide-react';
 import { formatProductQuantity } from '../../../utils/products/productUnits';
 import type { CountProductOption, CountType, WarehouseOption } from '../../../types/inventory/countSessions';
 
@@ -43,20 +44,15 @@ export const StartCountSessionModal: React.FC<StartCountSessionModalProps> = ({
   onClose,
 }) => {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-surface backdrop-blur-sm">
-      <form onSubmit={onSubmit} className="bg-surface border border-line rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
-        <div className="bg-surface-muted px-6 py-4 flex items-center justify-between border-b border-line">
-          <div className="flex items-center gap-2">
-            <ScanLine className="w-5 h-5 text-primary" />
-            <h3 className="text-base font-black text-ink">بدء جلسة جرد مخازن جديدة</h3>
-          </div>
-          <button type="button" onClick={onClose} className="text-muted hover:text-ink transition">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="p-6 space-y-4">
-          {errorMsg && (
+    <Modal
+      open
+      onClose={onClose}
+      title="بدء جلسة جرد مخازن جديدة"
+      icon={<ScanLine className="h-4 w-4" />}
+      size="md"
+    >
+    <form onSubmit={onSubmit} className="space-y-4">
+        {errorMsg && (
             <div className="flex items-center gap-2 p-3 bg-danger/10 border border-danger/20 text-danger text-xs font-semibold rounded-xl">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{errorMsg}</span>
@@ -147,9 +143,8 @@ export const StartCountSessionModal: React.FC<StartCountSessionModalProps> = ({
           <div className="text-xs text-muted bg-primary/5 p-3 rounded-lg border border-primary/10 leading-relaxed">
             * عند الضغط على "بدء الجرد"، سيقوم النظام بتثبيت وحفظ الأرصدة الدفترية الحالية للأصناف لمقارنتها لاحقاً مع الكميات التي ستقوم بعدّها وإدخالها.
           </div>
-        </div>
 
-        <div className="bg-surface-muted px-6 py-4 flex justify-end gap-2 border-t border-line">
+        <div className="pt-3 border-t border-line flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
@@ -164,7 +159,7 @@ export const StartCountSessionModal: React.FC<StartCountSessionModalProps> = ({
             توليد جلسة وبدء الجرد
           </button>
         </div>
-      </form>
-    </div>
+    </form>
+    </Modal>
   );
 };

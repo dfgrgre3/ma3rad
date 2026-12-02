@@ -2,9 +2,10 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
-import { 
-  ShieldAlert, AlertTriangle, Eye, 
-  RefreshCw, Plus, Search, 
+import { Modal } from '../../../components/ui/Modal';
+import {
+  ShieldAlert, AlertTriangle, Eye,
+  RefreshCw, Plus, Search,
   Package
 } from 'lucide-react';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
@@ -285,7 +286,7 @@ export const DamageQuarantinePage: React.FC = () => {
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && loadData()}
               placeholder="بحث بالصنف، الكود، رقم السجل..."
-              className="pr-9 pl-3 py-1.5 bg-surface border border-line rounded-xl text-xs font-bold w-56 focus:outline-none focus:ring-2 focus:ring-danger"
+              className="ui-input w-56 pr-9 text-xs font-bold"
             />
           </div>
 
@@ -411,18 +412,6 @@ export const DamageQuarantinePage: React.FC = () => {
                         فحص
                       </button>
                     )}
-                    {canManage && row.status === 'RECORDED' && (
-                      <button
-                        onClick={() => {
-                          setInspectingItem(row);
-                          setInspectionNotes('');
-                        }}
-                        className="rounded-lg bg-accent-soft px-2.5 py-1 text-xs font-bold text-primary transition hover:bg-accent-soft"
-                        title="فحص السجل"
-                      >
-                        فحص
-                      </button>
-                    )}
                     {canManage && row.status === 'INSPECTED' && (
                       <button
                         onClick={() => {
@@ -461,13 +450,14 @@ export const DamageQuarantinePage: React.FC = () => {
 
       {/* Record Damage / Quarantine Modal */}
       {canManage && showCreateModal && (
-        <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl p-6 w-full max-w-md shadow-2xl border border-line animate-in fade-in zoom-in duration-150">
-            <h3 className="font-black text-ink text-sm mb-3">تسجيل بضاعة تالفة / كسر / حجر صحي</h3>
-            <p className="text-xs text-muted mb-4">
-              سيتم خصم الكمية فوراً من الرصيد الصالح للبيع لحماية طلبيات العملاء، وتسجيل حركة خروج غير قابلة للمحو.
-            </p>
-
+        <Modal
+          open
+          onClose={() => setShowCreateModal(false)}
+          title="تسجيل بضاعة تالفة / كسر / حجر صحي"
+          description="سيتم خصم الكمية فوراً من الرصيد الصالح للبيع لحماية طلبيات العملاء، وتسجيل حركة خروج غير قابلة للمحو."
+          icon={<ShieldAlert className="h-4 w-4" />}
+          size="md"
+        >
             <form onSubmit={handleCreateSpecial} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-ink-secondary mb-1">المستودع المصدر</label>
@@ -550,17 +540,19 @@ export const DamageQuarantinePage: React.FC = () => {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* Inspect Modal */}
       {canManage && inspectingItem && (
-        <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl p-6 w-full max-w-md shadow-2xl border border-line">
-            <h3 className="font-black text-ink text-sm mb-2">فحص ومعاينة البضاعة المعزولة</h3>
-            <p className="text-xs text-muted mb-4">{inspectingItem.productName} ({formatProductQuantity(Number(inspectingItem.quantityM2), inspectingItem)})</p>
-
+        <Modal
+          open
+          onClose={() => setInspectingItem(null)}
+          title="فحص ومعاينة البضاعة المعزولة"
+          description={`${inspectingItem.productName} (${formatProductQuantity(Number(inspectingItem.quantityM2), inspectingItem)})`}
+          icon={<Eye className="h-4 w-4" />}
+          size="md"
+        >
             <form onSubmit={handleInspectSubmit} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-ink-secondary mb-1">تقرير الفحص الفني والملاحظات</label>
@@ -590,17 +582,19 @@ export const DamageQuarantinePage: React.FC = () => {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* Resolution Modal */}
       {canManage && resolvingItem && (
-        <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl p-6 w-full max-w-md shadow-2xl border border-line">
-            <h3 className="font-black text-ink text-sm mb-2">معالجة واتخاذ قرار بشأن التالف</h3>
-            <p className="text-xs text-muted mb-4">{resolvingItem.productName} ({formatProductQuantity(Number(resolvingItem.quantityM2), resolvingItem)} - بقيمة {fmtCur(resolvingItem.totalCost)})</p>
-
+        <Modal
+          open
+          onClose={() => setResolvingItem(null)}
+          title="معالجة واتخاذ قرار بشأن التالف"
+          description={`${resolvingItem.productName} (${formatProductQuantity(Number(resolvingItem.quantityM2), resolvingItem)} - بقيمة ${fmtCur(resolvingItem.totalCost)})`}
+          icon={<AlertTriangle className="h-4 w-4" />}
+          size="md"
+        >
             <form onSubmit={handleResolveSubmit} className="space-y-3">
               {resolvingItem.status !== 'DOWNGRADED_SALE' && <div>
                 <label className="block text-xs font-bold text-ink-secondary mb-1">القرار المتخذ</label>
@@ -669,8 +663,7 @@ export const DamageQuarantinePage: React.FC = () => {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   CheckCircle2, ClipboardList, FileSpreadsheet, FileText, History,
-  Paperclip, ShieldCheck, Sparkles, StickyNote, Truck, XCircle,
+  Paperclip, Printer, ShieldCheck, Sparkles, StickyNote, Truck, XCircle,
 } from 'lucide-react';
 import {
   PurchaseRequestService, type PurchaseRequest, type PurchaseRequestStatus, type RequestPriority,
 } from '../../../services/domains/purchases/PurchaseRequestService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
+import { ConvertToOrderModal } from './ConvertToOrderModal';
+import { printPurchaseRequest } from '../../../utils/purchases/printPurchaseRequest';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { usePageAccess } from '../../../hooks/domains/licensing/usePageAccess';
 import { runWithSodOverride } from '../../../utils/sod/runWithSodOverride';
@@ -69,6 +71,7 @@ export const PurchaseRequestDetailPage: React.FC = () => {
 
   const [request, setRequest] = useState<PurchaseRequest | null>(null);
   const [items, setItems] = useState<any[]>([]);
+  const [converting, setConverting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -155,6 +158,10 @@ export const PurchaseRequestDetailPage: React.FC = () => {
         visible: canExport, onClick: exportRequest,
       },
       {
+        id: 'print', label: 'طباعة', icon: Printer, tone: 'neutral',
+        visible: true, onClick: () => printPurchaseRequest(request, items),
+      },
+      {
         id: 'approve', label: 'اعتماد', icon: CheckCircle2, tone: 'success',
         visible: pending && canApprove, onClick: () => decide('APPROVED'),
       },
@@ -164,7 +171,7 @@ export const PurchaseRequestDetailPage: React.FC = () => {
       },
       {
         id: 'toOrder', label: 'أمر شراء', icon: Truck, tone: 'primary',
-        visible: approved && canApprove, onClick: () => decide('ORDERED'),
+        visible: approved && canApprove, onClick: () => setConverting(true),
       },
       {
         id: 'rfq', label: 'طرح عروض أسعار', icon: Sparkles, tone: 'warning',
@@ -265,7 +272,17 @@ export const PurchaseRequestDetailPage: React.FC = () => {
     );
   }
 
+  const convertToOrder = (input: { supplierId: string; warehouseId?: string }) => {
+    if (!request) return;
+    const order = service.convertToOrder(request.id, input);
+    toast.success(`تم إنشاء أمر الشراء ${order.orderNumber} كمسودة.`);
+    setConverting(false);
+    navigate(`/purchases/orders/${order.id}`);
+  };
+
   return (
+    <>
+    {converting && request && <ConvertToOrderModal request={request} onClose={() => setConverting(false)} onConfirm={convertToOrder} />}
     <DocumentDetailShell
       title={request ? `طلب شراء ${request.requestNumber}` : 'طلب شراء'}
       subtitle={request ? `${request.date} • ${request.requesterName || '—'} • ${request.warehouseName || ''}` : undefined}
@@ -299,6 +316,7 @@ export const PurchaseRequestDetailPage: React.FC = () => {
         { key: 'comments', label: 'التعليقات', icon: StickyNote, content: <DocumentCommentsSection documentType="PURCHASE_REQUEST" documentId={id!} /> },
       ]}
     />
+    </>
   );
 };
 

@@ -378,9 +378,11 @@ export class DailyOperationsService {
     const rows = this.db.query<DailyExpenseRow>(
       `SELECT e.id, e.category, e.description, e.amount / 100.0 AS amount, e.date, e.created_at AS createdAt,
               e.payment_type AS paymentType, e.recipient, e.register_id AS registerId,
-              r.name AS registerName, e.performed_by AS performedBy, u.full_name AS performedByName
+              r.name AS registerName, e.performed_by AS performedBy, u.full_name AS performedByName,
+              e.expense_number AS expenseNumber, e.attachment, e.attachment_name AS attachmentName, b.name AS branchName
        FROM expenses e
        LEFT JOIN cash_registers r ON r.id = e.register_id
+       LEFT JOIN branches b ON b.id = e.branch_id
        LEFT JOIN users u ON u.id = e.performed_by
        WHERE e.date = ? AND ${scope.clause}
        ORDER BY e.created_at DESC`,

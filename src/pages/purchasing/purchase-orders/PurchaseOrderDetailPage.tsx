@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Ban, CalendarClock, CheckCircle2, ClipboardCheck, Copy, FileSpreadsheet, History,
-  Loader2, Paperclip, Receipt, Send, ShieldCheck, StickyNote, Truck,
+  Loader2, Paperclip, Printer, Receipt, Send, ShieldCheck, StickyNote, Truck,
 } from 'lucide-react';
+import { printPurchaseOrder } from '../../../utils/purchases/printPurchaseOrder';
 import {
   PurchaseOrderService, PurchaseOrderStatus, type PurchaseOrderRelatedDocument,
 } from '../../../services/domains/purchases/PurchaseOrderService';
@@ -225,6 +226,10 @@ export const PurchaseOrderDetailPage: React.FC = () => {
         onClick: receive,
       },
       {
+        id: 'print', label: 'طباعة', icon: Printer, tone: 'neutral',
+        visible: true, onClick: () => printPurchaseOrder(order),
+      },
+      {
         id: 'duplicate', label: 'نسخ الأمر', icon: Copy, tone: 'neutral',
         visible: canCreate && s !== 'CANCELLED', onClick: duplicateOrder,
       },
@@ -274,7 +279,7 @@ export const PurchaseOrderDetailPage: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <Info label="المورد" value={order.supplierName || '—'} sub={order.supplierPhone || order.supplierAddress || ''} />
         <Info label="المخزن" value={order.warehouseName || '—'} />
-        <Info label="التسليم المتوقع" value={order.expectedDate || '—'} sub={order.createdByName ? `أنشأه: ${order.createdByName}` : undefined} />
+        <Info label="التسليم المتوقع" value={order.expectedDate || '—'} sub={[order.createdByName ? `أنشأه: ${order.createdByName}` : '', order.paymentTerms ? `شروط الدفع: ${order.paymentTerms}` : ''].filter(Boolean).join(' — ') || undefined} />
         <Info label="الإجمالي" value={fmt(order.totalAmount)} sub={`${order.items?.length || 0} بند`} />
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">

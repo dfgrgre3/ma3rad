@@ -8,7 +8,7 @@ import { getBusinessModuleForPath, parseBusinessConfiguration, parseEnabledModul
 import { getModulePathOwner, withModuleDependencies } from '../config/moduleRegistry';
 import { DEPLOYMENT_MODULES } from '../modules/featureModuleLoader';
 import { OPEN_ALL_PAGES } from '../config/setupLifecycle';
-import { isActivityPathHidden } from '../config/activityPageVisibility';
+import { isActivityPathHidden, getActivityHomePath } from '../config/activityPageVisibility';
 import { CentralLicenseService } from '../services/domains/licensing/CentralLicenseService';
 import { CentralFeaturePermissionService } from '../services/domains/licensing/CentralFeaturePermissionService';
 import { PermissionService } from '../services/domains/auth/PermissionService';
@@ -55,11 +55,31 @@ export const ModuleGuard: React.FC<ModuleGuardProps> = ({ currentUser, children 
     );
   }
 
+  // Central license/config gating (best-effort, cached)
+  const centralCfg = CentralLicenseService.getCachedConfig();
+  const allowedModules = centralCfg?.config?.allowedModules;
+
+  // Landing target for every redirect below. The activity home (e.g. the
+  // restaurant dashboard) wins, but only when it would itself pass the same
+  // guards — otherwise we fall back to /dashboard, then /settings, so a
+  // redirect can never loop back onto a hidden or disabled page.
+  const homePath = [getActivityHomePath(businessType), '/dashboard', '/settings'].find((candidate) => {
+    if (isActivityPathHidden(candidate, businessType)) return false;
+    if (!CentralFeaturePermissionService.isPageVisible(candidate)) return false;
+    if (!AppConfigService.isPageEnabled(candidate)) return false;
+    const candidateModule = getBusinessModuleForPath(candidate);
+    if (candidateModule && !modules.includes(candidateModule)) return false;
+    const candidateOwner = getModulePathOwner(candidate);
+    if (candidateOwner && !DEPLOYMENT_MODULES.enabled.includes(candidateOwner)) return false;
+    if (allowedModules && Array.isArray(allowedModules) && candidateModule && !allowedModules.includes(candidateModule)) return false;
+    return true;
+  }) ?? '/dashboard';
+
   // Feature-based deployment: a module that this build does not include is never
   // routed, even in open-pages mode. Core pages (no owning module) are always included.
   const deploymentOwner = getModulePathOwner(pathname);
   if (deploymentOwner && !DEPLOYMENT_MODULES.enabled.includes(deploymentOwner)) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={homePath} replace />;
   }
 
   // وضع التشغيل المحلي: فتح كل الصفحات دون أي بوابة (وحدات/مظهر/قيود مركزية).
@@ -67,25 +87,21 @@ export const ModuleGuard: React.FC<ModuleGuardProps> = ({ currentUser, children 
     return <Suspense fallback={<PageLoader />}><div key={pathname} className="page-transition-wrapper min-h-full w-full">{children}</div></Suspense>;
   }
 
-  // Central license/config gating (best-effort, cached)
-  const centralCfg = CentralLicenseService.getCachedConfig();
-  const allowedModules = centralCfg?.config?.allowedModules;
-
   if (!CentralFeaturePermissionService.isPageVisible(pathname)) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={homePath} replace />;
   }
   if (allowedModules && Array.isArray(allowedModules) && moduleId && !allowedModules.includes(moduleId)) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={homePath} replace />;
   }
 
   if (!AppConfigService.isPageEnabled(pathname)) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={homePath} replace />;
   }
   if (isActivityPathHidden(pathname, businessType)) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={homePath} replace />;
   }
   if (moduleId && (!modules.includes(moduleId) || (moduleId === 'inventory' && !businessConfig.trackInventory))) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={homePath} replace />;
   }
 
   return <Suspense fallback={<PageLoader />}><div key={pathname} className="page-transition-wrapper min-h-full w-full">{children}</div></Suspense>;

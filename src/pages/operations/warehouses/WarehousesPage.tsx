@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { Warehouse, Plus, Search, MapPin, Database, Loader2, X, AlertTriangle, Pencil, Power, Star, ArrowLeftRight } from 'lucide-react';
+import { Warehouse, Plus, Search, MapPin, Database, Loader2, AlertTriangle, Pencil, Power, Star, ArrowLeftRight } from 'lucide-react';
 import { OperationsService, WarehouseRow } from '../../../services/domains/operations/OperationsService';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
@@ -12,6 +12,7 @@ import { OperationalFieldsForm } from '../../../components/products/OperationalF
 import { OperationalFieldsSummary } from '../../../components/products/OperationalFieldsSummary';
 import { OperationalFieldsRecordEditor } from '../../../components/products/OperationalFieldsRecordEditor';
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
+import { Modal } from '../../../components/ui/Modal';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { isWarehouseType, WAREHOUSE_TYPES, WAREHOUSE_TYPE_LABELS, type WarehouseType } from '../../../types/products/catalog';
 import { getProductUnitLabel } from '../../../utils/products/productUnits';
@@ -344,7 +345,7 @@ export const WarehousesPage: React.FC = () => {
       <div className="p-4 bg-surface border-b border-line">
         <form onSubmit={(e) => { e.preventDefault(); load(); }} className="relative">
           <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث باسم المخزن أو العنوان ثم اضغط إدخال..." className="w-full pl-4 pr-10 py-2.5 bg-surface border border-line rounded-xl text-sm focus:outline-none focus:border-primary" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث باسم المخزن أو العنوان ثم اضغط إدخال..." className="ui-input w-full pr-10" />
         </form>
         <div className="mt-3"><OperationalFieldsFilter fields={fields} values={fieldFilters} onChange={setFieldFilters} /></div>
       </div>
@@ -409,10 +410,30 @@ export const WarehousesPage: React.FC = () => {
                             <span className="text-muted shrink-0">المحجوز للطلبيات</span>
                             <span className="font-bold text-warning text-left">{formatQuantitiesByUnit(m.reservedByUnit)}</span>
                           </div>
-                          <div className="flex items-center justify-between text-xs">
+                          <div className="flex items-center justify-between text-xs mb-2">
                             <span className="text-muted">قيمة المخزون</span>
                             <span className="font-bold text-primary">{m.totalValue.toLocaleString('ar-EG', { maximumFractionDigits: 2 })}</span>
                           </div>
+                          {(() => {
+                            const totalAvail = Object.values(m.availableByUnit).reduce((a, b) => a + b, 0);
+                            const totalRes = Object.values(m.reservedByUnit).reduce((a, b) => a + b, 0);
+                            const totalQty = totalAvail + totalRes;
+                            const reservedPct = totalQty > 0 ? Math.min(100, Math.round((totalRes / totalQty) * 100)) : 0;
+                            return (
+                              <div className="pt-2 border-t border-line/60">
+                                <div className="flex items-center justify-between text-[10px] mb-1">
+                                  <span className="text-muted">نسبة الحجز من الرصيد</span>
+                                  <span className="font-bold text-ink">{reservedPct}%</span>
+                                </div>
+                                <div className="w-full bg-surface rounded-full h-1.5 overflow-hidden">
+                                  <div
+                                    className={`h-1.5 rounded-full ${reservedPct >= 80 ? 'bg-danger' : reservedPct >= 50 ? 'bg-warning' : 'bg-success'}`}
+                                    style={{ width: `${reservedPct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
                       )}
                       {m && m.lowStockCount > 0 && (
@@ -491,15 +512,17 @@ export const WarehousesPage: React.FC = () => {
       </div>
 
       {modalOpen && (
-        <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-surface rounded-2xl border border-line shadow-2xl max-w-md w-full p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-extrabold text-ink">{editingWarehouse ? 'تعديل بيانات المخزن' : newWarehouseLabel}</h3>
-              <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken"><X className="w-4 h-4" /></button>
-            </div>
+        <Modal
+          open
+          onClose={() => { setModalOpen(false); setEditingWarehouse(null); }}
+          title={editingWarehouse ? 'تعديل بيانات المخزن' : newWarehouseLabel}
+          icon={<Warehouse className="h-4 w-4" />}
+          size="md"
+          busy={saving}
+        >
             <form onSubmit={handleSaveWarehouse} className="space-y-3 text-xs">
-              <div><label className="font-bold text-ink block mb-1">اسم المخزن *</label><input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-semibold" /></div>
-              <div><label className="font-bold text-ink block mb-1">الموقع</label><input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line" /></div>
+              <div><label className="font-bold text-ink block mb-1">اسم المخزن *</label><input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="ui-input w-full font-semibold" /></div>
+              <div><label className="font-bold text-ink block mb-1">الموقع</label><input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} className="ui-input w-full" /></div>
               <div>
                 <label className="font-bold text-ink block mb-1">نوع المستودع</label>
                 <select
@@ -508,7 +531,7 @@ export const WarehousesPage: React.FC = () => {
                   onChange={(e) => {
                     if (isWarehouseType(e.target.value)) setForm({ ...form, warehouseType: e.target.value });
                   }}
-                  className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold"
+                  className="ui-input w-full font-bold"
                 >
                   {WAREHOUSE_TYPES.map((warehouseType) => (
                     <option key={warehouseType} value={warehouseType}>{WAREHOUSE_TYPE_LABELS[warehouseType]}</option>
@@ -517,33 +540,32 @@ export const WarehousesPage: React.FC = () => {
               </div>
               <div>
                 <label className="font-bold text-ink block mb-1">الفرع</label>
-                <select value={form.branchId} onChange={(e) => setForm({ ...form, branchId: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold">
+                <select value={form.branchId} onChange={(e) => setForm({ ...form, branchId: e.target.value })} className="ui-input w-full font-bold">
                   <option value="">— بدون فرع —</option>
                   {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
               </div>
               <OperationalFieldsForm fields={fields} values={values} onChange={setValues} title="بيانات إضافية للمخزن" />
               <div className="flex justify-end gap-2 pt-3 border-t border-line">
-                <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl">إلغاء</button>
+                <button type="button" onClick={() => { setModalOpen(false); setEditingWarehouse(null); }} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl">إلغاء</button>
                 <button type="submit" disabled={saving} className="px-5 py-2 bg-primary hover:bg-primary text-white font-bold rounded-xl flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} {editingWarehouse ? 'حفظ التعديلات' : 'إضافة'}</button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {transferWarehouse && (
-        <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-surface rounded-2xl border border-line shadow-2xl max-w-md w-full p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-extrabold text-ink">طلب نقل الرصيد قبل تعطيل المخزن</h3>
-              <button onClick={() => setTransferWarehouse(null)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken"><X className="w-4 h-4" /></button>
-            </div>
-            <p className="text-sm text-ink-secondary mb-4">
-              سيتم إنشاء طلب لنقل جميع أرصدة «{transferWarehouse.name}» بما فيها أرصدة الأصناف المعطلة. يبقى المخزن نشطًا حتى اعتماد التحويل وإرساله واستلامه، ثم يمكنك تعطيله. تُرفض المخازن التي لديها حجوزات أو أرصدة سالبة.
-            </p>
+        <Modal
+          open
+          onClose={() => setTransferWarehouse(null)}
+          title="طلب نقل الرصيد قبل تعطيل المخزن"
+          icon={<ArrowLeftRight className="h-4 w-4" />}
+          size="md"
+          busy={transferSaving}
+          description={`سيتم إنشاء طلب لنقل جميع أرصدة «${transferWarehouse.name}» بما فيها أرصدة الأصناف المعطلة. يبقى المخزن نشطًا حتى اعتماد التحويل وإرساله واستلامه، ثم يمكنك تعطيله. تُرفض المخازن التي لديها حجوزات أو أرصدة سالبة.`}
+        >
             <label className="font-bold text-ink block mb-1 text-xs">المخزن المستهدف</label>
-            <select value={transferDestinationId} onChange={(e) => setTransferDestinationId(e.target.value)} className="w-full px-3 py-2.5 bg-surface-muted rounded-xl border border-line text-sm font-bold">
+            <select value={transferDestinationId} onChange={(e) => setTransferDestinationId(e.target.value)} className="ui-input w-full text-sm font-bold">
               {warehouses.filter((warehouse) => warehouse.isActive && warehouse.id !== transferWarehouse.id).map((warehouse) => (
                 <option key={warehouse.id} value={warehouse.id}>{warehouse.name} — {warehouse.branchName || 'بدون فرع'}</option>
               ))}
@@ -554,8 +576,7 @@ export const WarehousesPage: React.FC = () => {
                 {transferSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} إنشاء طلب نقل
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

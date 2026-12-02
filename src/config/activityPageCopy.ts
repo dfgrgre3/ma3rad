@@ -22,7 +22,7 @@ export function getActivityPageCopy(
 ): ActivityPageCopy | undefined {
   const activity = ACTIVITY_PAGE_COPY[businessType]?.[page];
   if (activity) return activity;
-  const familyId = getBusinessProfile(businessType).familyId;
+  const familyId = getBusinessProfile(businessType)?.familyId;
   if (familyId) {
     const family = FAMILY_PAGE_COPY[familyId]?.[page];
     if (family) return family;

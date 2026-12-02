@@ -1,0 +1,937 @@
+import { v4 as uuidv4 } from 'uuid';
+import { DatabaseManager } from '../../../database/repositories/databaseManager';
+import { AuthService } from '../auth/AuthService';
+import { BranchAccessService } from '../auth/BranchAccessService';
+import { ModuleRegistryService } from '../config/ModuleRegistryService';
+import { PermissionService } from '../auth/PermissionService';
+import type {
+  RestaurantMenuCategory,
+  RestaurantBranchPrice,
+  RestaurantMenuItem,
+  RestaurantMenuSize,
+  RestaurantModifier,
+  RestaurantModifierGroup,
+  RestaurantStation,
+} from './types';
+
+export interface MenuImportRow {
+  sku?: string; barcode?: string; name?: string; category?: string;
+  price?: number | null; description?: string; station?: string; available?: boolean | null;
+  /** Branch names the item is shown in, separated by ; or ، — or «كل الفروع». Empty = leave unchanged. */
+  branches?: string;
+  /** Per-branch base prices as «اسم الفرع=السعر» pairs separated by ; or ، (blank price removes the override). */
+  branchPrices?: string;
+}
+
+const LIST_SPLIT = /[;؛،|\n]+/;
+
+/** Parse «فرع أ؛ فرع ب» / «كل الفروع» into branch ids. */
+function parseBranchNames(text: string, byName: Map<string, string>, allIds: string[]): { ids?: string[]; error?: string } {
+  const parts = text.split(LIST_SPLIT).map((t) => t.trim()).filter(Boolean);
+  if (parts.some((p) => ['كل الفروع', 'all', 'الكل'].includes(p.toLowerCase()))) return { ids: allIds };
+  const ids: string[] = [];
+  for (const p of parts) {
+    const id = byName.get(p.toLowerCase());
+    if (!id) return { error: `الفرع «${p}» غير موجود أو لا تملك صلاحية عليه.` };
+    ids.push(id);
+  }
+  return { ids };
+}
+
+/** Parse «فرع أ=50؛ فرع ب=55» into branchId → price (null = remove the override). */
+function parseBranchPricePairs(text: string, byName: Map<string, string>): { prices?: Map<string, number | null>; error?: string } {
+  const prices = new Map<string, number | null>();
+  for (const part of text.split(LIST_SPLIT).map((t) => t.trim()).filter(Boolean)) {
+    const m = /^(.+?)\s*[=:]\s*(.*)$/.exec(part);
+    if (!m) return { error: `صيغة سعر الفرع «${part}» غير صحيحة — استخدم: اسم الفرع=السعر.` };
+    const id = byName.get(m[1].trim().toLowerCase());
+    if (!id) return { error: `الفرع «${m[1].trim()}» غير موجود أو لا تملك صلاحية عليه.` };
+    const raw = m[2].trim().replace(/,/g, '.');
+    if (raw === '') { prices.set(id, null); continue; }
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) return { error: `سعر الفرع «${m[1].trim()}» غير صالح.` };
+    prices.set(id, value);
+  }
+  return { prices };
+}
+
+export interface MenuImportResult {
+  line: number; name: string; action: 'CREATE' | 'UPDATE' | 'ERROR'; message?: string;
+}
+
+const minor = (value: number) => Math.round(value * 100);
+const major = (value: number | null | undefined) => Number(value || 0) / 100;
+
+interface MenuItemRow {
+  id: string;
+  branchId: string;
+  productId: string;
+  productName: string;
+  productSku: string | null;
+  productBarcode: string | null;
+  baseUnit: string;
+  menuCategoryId: string | null;
+  categoryName: string | null;
+  description: string | null;
+  unitPriceMinor: number | null;
+  productPriceMinor: number;
+  imagePath: string | null;
+  spiceLevel: number | null;
+  allergens: string | null;
+  isFeaturedFlag: number;
+  sortOrder: number;
+  isAvailableFlag: number;
+  isHiddenFlag: number;
+  stationId: string | null;
+  stationName: string | null;
+  modifierGroupIds: string | null;
+}
+
+function mapMenuItem(row: MenuItemRow): RestaurantMenuItem {
+  return {
+    id: row.id,
+    branchId: row.branchId,
+    productId: row.productId,
+    productName: row.productName,
+    productSku: row.productSku,
+    productBarcode: row.productBarcode ?? null,
+    baseUnit: row.baseUnit,
+    menuCategoryId: row.menuCategoryId,
+    categoryName: row.categoryName,
+    description: row.description,
+    unitPrice: major(row.unitPriceMinor ?? row.productPriceMinor),
+    basePrice: major(row.unitPriceMinor ?? row.productPriceMinor),
+    branchPrices: [],
+    imagePath: row.imagePath,
+    spiceLevel: row.spiceLevel,
+    allergens: row.allergens,
+    isFeatured: row.isFeaturedFlag === 1,
+    sortOrder: row.sortOrder,
+    isAvailable: row.isAvailableFlag === 1,
+    isHidden: row.isHiddenFlag === 1,
+    stationId: row.stationId,
+    stationName: row.stationName,
+    modifierGroupIds: row.modifierGroupIds ? row.modifierGroupIds.split(',').filter(Boolean) : [],
+    visibleBranchIds: [row.branchId],
+    sizes: [],
+  };
+}
+
+const MENU_ITEM_SELECT = `
+  SELECT m.id, m.branch_id AS branchId, m.product_id AS productId,
+         p.name AS productName, p.sku AS productSku, p.barcode AS productBarcode, p.base_unit AS baseUnit,
+         m.menu_category_id AS menuCategoryId, cat.name AS categoryName,
+         m.description, m.unit_price_minor AS unitPriceMinor,
+         p.selling_price_m2 AS productPriceMinor,
+         m.image_path AS imagePath, m.spice_level AS spiceLevel, m.allergens,
+         m.is_featured AS isFeaturedFlag, m.sort_order AS sortOrder,
+         m.is_available AS isAvailableFlag, m.is_hidden AS isHiddenFlag,
+         m.station_id AS stationId, st.name AS stationName,
+         (SELECT GROUP_CONCAT(mmap.group_id) FROM restaurant_item_modifier_map mmap
+          WHERE mmap.menu_item_id = m.id) AS modifierGroupIds
+  FROM restaurant_menu_items m
+  JOIN products p ON p.id = m.product_id
+  LEFT JOIN restaurant_menu_categories cat ON cat.id = m.menu_category_id
+  LEFT JOIN restaurant_kitchen_stations st ON st.id = m.station_id
+`;
+
+export class RestaurantMenuService {
+  private db = DatabaseManager.getInstance();
+  private branchAccess = new BranchAccessService();
+
+  private requirePermission(permission: string) {
+    ModuleRegistryService.assertModuleEnabled('restaurant');
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, permission);
+    return actor;
+  }
+
+  // ── Categories ──────────────────────────────────────────────────────────
+
+  public getCategories(): RestaurantMenuCategory[] {
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('c.branch_id', undefined, actor);
+    const rows = this.db.query<any>(
+      `SELECT c.id, c.branch_id AS branchId, c.name, c.name_en AS nameEn,
+              c.image_path AS imagePath, c.icon, c.sort_order AS sortOrder,
+              c.is_active AS isActiveFlag, c.available_from AS availableFrom,
+              c.available_until AS availableUntil
+       FROM restaurant_menu_categories c
+       WHERE (c.branch_id IS NULL OR ${scope.clause}
+              OR EXISTS (SELECT 1 FROM restaurant_menu_category_branches vb WHERE vb.category_id = c.id AND vb.branch_id = ?))
+       ORDER BY c.sort_order, c.name`,
+      [...scope.params, this.branchAccess.getCurrentBranchId(actor)]
+    );
+    const extra = this.db.query<{ categoryId: string; branchId: string }>(
+      `SELECT category_id AS categoryId, branch_id AS branchId FROM restaurant_menu_category_branches`
+    );
+    return rows.map((row: any) => ({
+      ...row,
+      isActive: row.isActiveFlag === 1,
+      allBranches: !row.branchId,
+      visibleBranchIds: row.branchId
+        ? Array.from(new Set([row.branchId, ...extra.filter((e) => e.categoryId === row.id).map((e) => e.branchId)]))
+        : [],
+    }));
+  }
+
+  /** Active branches the current user may pick when choosing where a menu record is shown. */
+  public getBranchOptions(): Array<{ id: string; name: string; isCurrent: boolean }> {
+    const actor = this.requirePermission('restaurant.view');
+    const current = this.branchAccess.getCurrentBranchId(actor);
+    return this.branchAccess.getSelectableBranches(actor).map((b) => ({ id: b.id, name: b.name, isCurrent: b.id === current }));
+  }
+
+  /** Set the branches an item is shown in. The owning branch is always kept. */
+  public setMenuItemBranches(menuItemId: string, branchIds: string[]): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const item = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_menu_items WHERE id = ?`, [menuItemId]
+    )[0];
+    if (!item) throw new Error('صنف المنيو غير موجود.');
+    this.branchAccess.requireBranchAccess(item.branchId, actor);
+    const allowed = new Set(this.branchAccess.getSelectableBranches(actor).map((b) => b.id));
+    const extras = Array.from(new Set(branchIds)).filter((id) => id !== item.branchId);
+    for (const id of extras) if (!allowed.has(id)) throw new Error('لا تملك صلاحية على أحد الفروع المختارة.');
+    this.db.run(`DELETE FROM restaurant_menu_item_branches WHERE menu_item_id = ?`, [menuItemId]);
+    this.db.run(`DELETE FROM restaurant_menu_branch_prices WHERE menu_item_id = ?`, [menuItemId]);
+    for (const id of extras) this.db.run(`INSERT INTO restaurant_menu_item_branches (menu_item_id, branch_id) VALUES (?, ?)`, [menuItemId, id]);
+    this.audit(actor.id, actor.fullName, 'تحديد فروع ظهور صنف منيو', menuItemId, { extraBranches: extras });
+  }
+
+  /**
+   * Set where a category is shown: all branches (no owner) or the owning branch plus the chosen ones.
+   * Turning a global category into a branch-specific one makes the current branch its owner.
+   */
+  public setCategoryBranches(categoryId: string, scope: { allBranches: true } | { allBranches: false; branchIds: string[] }): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const cat = this.db.query<{ id: string; branchId: string | null; name: string }>(
+      `SELECT id, branch_id AS branchId, name FROM restaurant_menu_categories WHERE id = ?`, [categoryId]
+    )[0];
+    if (!cat) throw new Error('الفئة غير موجودة.');
+    if (cat.branchId) this.branchAccess.requireBranchAccess(cat.branchId, actor);
+    this.db.run(`DELETE FROM restaurant_menu_category_branches WHERE category_id = ?`, [categoryId]);
+    if (scope.allBranches) {
+      this.db.run(`UPDATE restaurant_menu_categories SET branch_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [categoryId]);
+    } else {
+      const allowed = new Set(this.branchAccess.getSelectableBranches(actor).map((b) => b.id));
+      const owner = cat.branchId ?? this.branchAccess.getCurrentBranchId(actor);
+      const extras = Array.from(new Set(scope.branchIds)).filter((id) => id !== owner);
+      for (const id of extras) if (!allowed.has(id)) throw new Error('لا تملك صلاحية على أحد الفروع المختارة.');
+      this.db.run(`UPDATE restaurant_menu_categories SET branch_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [owner, categoryId]);
+      for (const id of extras) this.db.run(`INSERT INTO restaurant_menu_category_branches (category_id, branch_id) VALUES (?, ?)`, [categoryId, id]);
+    }
+    this.audit(actor.id, actor.fullName, 'تحديد فروع ظهور فئة منيو', categoryId, { name: cat.name, ...scope });
+  }
+
+  public saveCategory(input: {
+    id?: string; name: string; nameEn?: string; icon?: string; sortOrder?: number;
+    isActive?: boolean; availableFrom?: string; availableUntil?: string; branchId?: string | null;
+  }): RestaurantMenuCategory {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const name = input.name.trim();
+    if (!name) throw new Error('اسم الفئة مطلوب.');
+    const branchId = input.branchId === undefined
+      ? this.branchAccess.getDefaultAccessibleBranchId(actor)
+      : input.branchId;
+    if (branchId) this.branchAccess.requireBranchAccess(branchId, actor);
+    const now = new Date().toISOString();
+    let resultId = input.id;
+    if (input.id) {
+      this.db.run(
+        `UPDATE restaurant_menu_categories SET name = ?, name_en = ?, icon = ?, sort_order = ?,
+           is_active = ?, available_from = ?, available_until = ?, updated_at = ? WHERE id = ?`,
+        [name, input.nameEn?.trim() || null, input.icon?.trim() || null, input.sortOrder ?? 0,
+          input.isActive === false ? 0 : 1, input.availableFrom || null, input.availableUntil || null,
+          now, input.id]
+      );
+    } else {
+      const id = `rmc_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+      this.db.run(
+        `INSERT INTO restaurant_menu_categories
+          (id, branch_id, name, name_en, icon, sort_order, available_from, available_until)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, branchId, name, input.nameEn?.trim() || null, input.icon?.trim() || null,
+          input.sortOrder ?? 0, input.availableFrom || null, input.availableUntil || null]
+      );
+      resultId = id;
+    }
+    return this.getCategories().find((c) => c.id === resultId)!;
+  }
+
+  public deleteCategory(id: string): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const row = this.db.query<{ id: string; branchId: string | null }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_menu_categories WHERE id = ?`, [id]
+    )[0];
+    if (!row) throw new Error('الفئة غير موجودة.');
+    if (row.branchId) this.branchAccess.requireBranchAccess(row.branchId, actor);
+    const used = this.db.query<{ c: number }>(
+      `SELECT COUNT(*) AS c FROM restaurant_menu_items WHERE menu_category_id = ?`, [id]
+    )[0]?.c ?? 0;
+    if (used > 0) throw new Error('لا يمكن حذف فئة مرتبطة بأصناف منيو.');
+    this.db.run(`DELETE FROM restaurant_menu_categories WHERE id = ?`, [id]);
+  }
+
+  // ── Stations ────────────────────────────────────────────────────────────
+
+  public getStations(): RestaurantStation[] {
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('s.branch_id', undefined, actor);
+    return this.db.query<any>(
+      `SELECT s.id, s.branch_id AS branchId, s.name, s.printer_target AS printerTarget,
+              s.sort_order AS sortOrder, s.is_active AS isActiveFlag
+       FROM restaurant_kitchen_stations s
+       WHERE ${scope.clause}
+       ORDER BY s.sort_order, s.name`,
+      scope.params
+    ).map((row: any) => ({ ...row, isActive: row.isActiveFlag === 1 }));
+  }
+
+  public saveStation(input: { id?: string; name: string; printerTarget?: string; sortOrder?: number; isActive?: boolean }): RestaurantStation {
+    const actor = this.requirePermission('restaurant.settings.manage');
+    const name = input.name.trim();
+    if (!name) throw new Error('اسم المحطة مطلوب.');
+    const branchId = this.branchAccess.getDefaultAccessibleBranchId(actor);
+    const now = new Date().toISOString();
+    let resultId = input.id;
+    if (input.id) {
+      this.db.run(
+        `UPDATE restaurant_kitchen_stations SET name = ?, printer_target = ?, sort_order = ?,
+           is_active = ?, updated_at = ? WHERE id = ?`,
+        [name, input.printerTarget?.trim() || null, input.sortOrder ?? 0,
+          input.isActive === false ? 0 : 1, now, input.id]
+      );
+    } else {
+      const id = `rks_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+      this.db.run(
+        `INSERT INTO restaurant_kitchen_stations (id, branch_id, name, printer_target, sort_order)
+         VALUES (?, ?, ?, ?, ?)`,
+        [id, branchId, name, input.printerTarget?.trim() || null, input.sortOrder ?? 0]
+      );
+      resultId = id;
+    }
+    return this.getStations().find((s) => s.id === resultId)!;
+  }
+
+  public deleteStation(id: string): void {
+    const actor = this.requirePermission('restaurant.settings.manage');
+    const row = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_kitchen_stations WHERE id = ?`, [id]
+    )[0];
+    if (!row) throw new Error('المحطة غير موجودة.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    this.db.run(`UPDATE restaurant_kitchen_stations SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [id]);
+  }
+
+  // ── Menu items ──────────────────────────────────────────────────────────
+
+  public getMenuItems(filters: { categoryId?: string; availableOnly?: boolean; includeHidden?: boolean } = {}): RestaurantMenuItem[] {
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('m.branch_id', undefined, actor);
+    const company = this.branchAccess.companyScope('p.company_id', actor);
+    const clauses = [
+      `(${scope.clause} OR EXISTS (SELECT 1 FROM restaurant_menu_item_branches vb WHERE vb.menu_item_id = m.id AND vb.branch_id = ?))`,
+      company.clause,
+    ];
+    const params: unknown[] = [...scope.params, this.branchAccess.getCurrentBranchId(actor), ...company.params];
+    if (filters.categoryId) {
+      clauses.push('(m.menu_category_id = ? OR m.menu_category_id IS NULL)');
+      params.push(filters.categoryId);
+    }
+    if (filters.availableOnly) {
+      clauses.push('m.is_available = 1 AND m.is_hidden = 0');
+    }
+    if (!filters.includeHidden) {
+      clauses.push('m.is_hidden = 0');
+    }
+    const rows = this.db.query<MenuItemRow>(
+      `${MENU_ITEM_SELECT} WHERE ${clauses.join(' AND ')}
+       ORDER BY cat.sort_order, m.sort_order, p.name`,
+      params
+    );
+    const items = rows.map(mapMenuItem);
+    this.attachSizes(items);
+    this.attachBranchPrices(items);
+    return items;
+  }
+
+  /** Apply per-branch price overrides: `unitPrice` / size `price` become the effective price in the current branch. */
+  private attachBranchPrices(items: RestaurantMenuItem[]): void {
+    if (items.length === 0) return;
+    const ids = items.map((i) => i.id);
+    const rows = this.db.query<{ menuItemId: string; sizeId: string; branchId: string; priceMinor: number }>(
+      `SELECT menu_item_id AS menuItemId, size_id AS sizeId, branch_id AS branchId, price_minor AS priceMinor
+       FROM restaurant_menu_branch_prices WHERE menu_item_id IN (${ids.map(() => '?').join(',')})`,
+      ids
+    );
+    if (rows.length === 0) return;
+    const current = this.branchAccess.getCurrentBranchId();
+    for (const item of items) {
+      const mine = rows.filter((r) => r.menuItemId === item.id);
+      item.branchPrices = mine.map((r): RestaurantBranchPrice => ({ branchId: r.branchId, sizeId: r.sizeId || null, price: major(r.priceMinor) }));
+      const base = mine.find((r) => r.branchId === current && r.sizeId === '');
+      if (base) item.unitPrice = major(base.priceMinor);
+      for (const size of item.sizes) {
+        const o = mine.find((r) => r.branchId === current && r.sizeId === size.id);
+        if (o) size.price = major(o.priceMinor);
+      }
+    }
+  }
+
+  /**
+   * Replace all per-branch price overrides of an item. `price: null` (or a missing entry) means "use the base price".
+   * Branch prices may only be set for branches the user can access.
+   */
+  public saveMenuItemBranchPrices(
+    menuItemId: string,
+    prices: Array<{ branchId: string; sizeId?: string | null; price: number | null }>
+  ): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const item = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_menu_items WHERE id = ?`, [menuItemId]
+    )[0];
+    if (!item) throw new Error('صنف المنيو غير موجود.');
+    this.branchAccess.requireBranchAccess(item.branchId, actor);
+    const allowed = new Set(this.branchAccess.getSelectableBranches(actor).map((b) => b.id));
+    const sizeIds = new Set(this.db.query<{ id: string }>(`SELECT id FROM restaurant_menu_item_sizes WHERE menu_item_id = ?`, [menuItemId]).map((r) => r.id));
+    const valid = prices.filter((p) => p.price != null);
+    for (const p of valid) {
+      if (!allowed.has(p.branchId)) throw new Error('لا تملك صلاحية على أحد الفروع المختارة.');
+      if (!Number.isFinite(p.price as number) || (p.price as number) < 0) throw new Error('سعر الفرع غير صالح.');
+      if (p.sizeId && !sizeIds.has(p.sizeId)) throw new Error('الحجم غير موجود لهذا الصنف.');
+    }
+    // Keep overrides of branches the user cannot manage; replace only the manageable ones.
+    this.db.run(
+      `DELETE FROM restaurant_menu_branch_prices WHERE menu_item_id = ? AND branch_id IN (${Array.from(allowed).map(() => '?').join(',') || "''"})`,
+      [menuItemId, ...Array.from(allowed)]
+    );
+    for (const p of valid) {
+      this.db.run(
+        `INSERT OR REPLACE INTO restaurant_menu_branch_prices (menu_item_id, size_id, branch_id, price_minor) VALUES (?, ?, ?, ?)`,
+        [menuItemId, p.sizeId ?? '', p.branchId, minor(p.price as number)]
+      );
+    }
+    this.audit(actor.id, actor.fullName, 'تحديد أسعار الفروع لصنف منيو', menuItemId, { overrides: valid.length });
+  }
+
+  /** Write a price so it takes effect in the current branch: its override if one exists, otherwise the base price. */
+  private writeEffectivePrice(item: RestaurantMenuItem, next: number): void {
+    const current = this.branchAccess.getCurrentBranchId();
+    const hasOverride = item.branchPrices.some((b) => b.branchId === current && !b.sizeId);
+    const value = minor(Math.round(next * 100) / 100);
+    if (hasOverride) {
+      this.db.run(
+        `UPDATE restaurant_menu_branch_prices SET price_minor = ?, updated_at = CURRENT_TIMESTAMP WHERE menu_item_id = ? AND size_id = '' AND branch_id = ?`,
+        [value, item.id, current]
+      );
+    } else {
+      this.db.run(`UPDATE restaurant_menu_items SET unit_price_minor = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [value, item.id]);
+    }
+  }
+
+  private attachSizes(items: RestaurantMenuItem[]): void {
+    if (items.length === 0) return;
+    const ids = items.map((i) => i.id);
+    const rows = this.db.query<any>(
+      `SELECT id, menu_item_id AS menuItemId, name, price_minor AS priceMinor, sku, volume_ml AS volumeMl,
+              is_available AS availableFlag, is_default AS defaultFlag, sort_order AS sortOrder
+       FROM restaurant_menu_item_sizes WHERE menu_item_id IN (${ids.map(() => '?').join(',')})
+       ORDER BY sort_order, price_minor`,
+      ids
+    );
+    const byItem = new Map<string, RestaurantMenuSize[]>();
+    for (const r of rows) {
+      const list = byItem.get(r.menuItemId) ?? [];
+      list.push({
+        id: r.id, menuItemId: r.menuItemId, name: r.name, price: major(r.priceMinor), basePrice: major(r.priceMinor), sku: r.sku ?? null,
+        volumeMl: r.volumeMl ?? null, isAvailable: r.availableFlag === 1, isDefault: r.defaultFlag === 1, sortOrder: r.sortOrder,
+      });
+      byItem.set(r.menuItemId, list);
+    }
+    for (const item of items) item.sizes = byItem.get(item.id) ?? [];
+    const shared = this.db.query<{ menuItemId: string; branchId: string }>(
+      `SELECT menu_item_id AS menuItemId, branch_id AS branchId FROM restaurant_menu_item_branches
+       WHERE menu_item_id IN (${ids.map(() => '?').join(',')})`,
+      ids
+    );
+    for (const item of items) {
+      item.visibleBranchIds = Array.from(new Set([item.branchId, ...shared.filter((x) => x.menuItemId === item.id).map((x) => x.branchId)]));
+    }
+  }
+
+  /** Replace all sizes of a menu item (e.g. small/medium/large, each with its own price). */
+  public saveMenuItemSizes(
+    menuItemId: string,
+    sizes: Array<{ id?: string; name: string; price: number; sku?: string; volumeMl?: number | null; isAvailable?: boolean; isDefault?: boolean }>
+  ): RestaurantMenuSize[] {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const item = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_menu_items WHERE id = ?`, [menuItemId]
+    )[0];
+    if (!item) throw new Error('صنف المنيو غير موجود.');
+    this.branchAccess.requireBranchAccess(item.branchId, actor);
+    const clean = sizes.map((z) => ({ ...z, name: z.name.trim() })).filter((z) => z.name);
+    const names = new Set<string>();
+    for (const z of clean) {
+      if (!Number.isFinite(z.price) || z.price < 0) throw new Error(`سعر الحجم «${z.name}» غير صالح.`);
+      if (names.has(z.name.toLowerCase())) throw new Error(`اسم الحجم «${z.name}» مكرر.`);
+      names.add(z.name.toLowerCase());
+    }
+    if (clean.length === 1) throw new Error('أضف حجمين على الأقل أو احذف الأحجام واستخدم سعرًا واحدًا.');
+    const existingIds = new Set(this.db.query<{ id: string }>(`SELECT id FROM restaurant_menu_item_sizes WHERE menu_item_id = ?`, [menuItemId]).map((r) => r.id));
+    const keptIds = new Set(clean.filter((z) => z.id && existingIds.has(z.id)).map((z) => z.id as string));
+    for (const id of existingIds) {
+      if (!keptIds.has(id)) {
+        this.db.run(`DELETE FROM restaurant_menu_item_sizes WHERE id = ?`, [id]);
+        this.db.run(`DELETE FROM restaurant_menu_branch_prices WHERE menu_item_id = ? AND size_id = ?`, [menuItemId, id]);
+        this.db.run(`DELETE FROM restaurant_recipe_size_factors WHERE size_id = ?`, [id]);
+        this.db.run(`DELETE FROM restaurant_recipe_size_items WHERE size_id = ?`, [id]);
+      }
+    }
+    const defaultIdx = Math.max(0, clean.findIndex((z) => z.isDefault));
+    clean.forEach((z, i) => {
+      if (z.id && keptIds.has(z.id)) {
+        this.db.run(
+          `UPDATE restaurant_menu_item_sizes SET name = ?, price_minor = ?, sku = ?, volume_ml = ?, is_available = ?, is_default = ?, sort_order = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          [z.name, minor(z.price), z.sku?.trim() || null, z.volumeMl ?? null, z.isAvailable === false ? 0 : 1, i === defaultIdx ? 1 : 0, i, z.id]
+        );
+      } else {
+        this.db.run(
+          `INSERT INTO restaurant_menu_item_sizes (id, menu_item_id, name, price_minor, sku, volume_ml, is_available, is_default, sort_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [`rsz_${uuidv4().replace(/-/g, '').slice(0, 12)}`, menuItemId, z.name, minor(z.price), z.sku?.trim() || null,
+            z.volumeMl ?? null, z.isAvailable === false ? 0 : 1, i === defaultIdx ? 1 : 0, i]
+        );
+      }
+    });
+    this.audit(actor.id, actor.fullName, 'تحديث أحجام صنف منيو', menuItemId, { sizes: clean.map((z) => `${z.name}:${z.price}`) });
+    const saved = this.getMenuItems({ includeHidden: true }).find((m) => m.id === menuItemId);
+    return saved?.sizes ?? [];
+  }
+
+  public saveMenuItem(input: {
+    id?: string; productId: string; menuCategoryId?: string | null;
+    unitPrice?: number; description?: string; imagePath?: string;
+    spiceLevel?: number | null; allergens?: string; isFeatured?: boolean;
+    sortOrder?: number; stationId?: string | null; modifierGroupIds?: string[];
+    availableFrom?: string; availableUntil?: string;
+  }): RestaurantMenuItem {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    PermissionService.require(actor, 'products.view');
+    const branchId = this.branchAccess.getDefaultAccessibleBranchId(actor);
+    const company = this.branchAccess.companyScope('p.company_id', actor);
+    const product = this.db.query<{ id: string }>(
+      `SELECT p.id FROM products p WHERE p.id = ? AND p.is_active = 1 AND ${company.clause}`,
+      [input.productId, ...company.params]
+    )[0];
+    if (!product) throw new Error('المنتج غير موجود أو غير نشط.');
+
+    const now = new Date().toISOString();
+    let resultId = input.id;
+    if (input.id) {
+      const existing = this.db.query<{ id: string; branchId: string }>(
+        `SELECT id, branch_id AS branchId FROM restaurant_menu_items WHERE id = ?`, [input.id]
+      )[0];
+      if (!existing) throw new Error('صنف المنيو غير موجود.');
+      this.branchAccess.requireBranchAccess(existing.branchId, actor);
+      // Fields the caller did not supply keep their stored value (the edit form must not wipe links/images).
+      const cur = this.db.query<any>(
+        `SELECT image_path AS imagePath, allergens, sort_order AS sortOrder, available_from AS availableFrom,
+                available_until AS availableUntil, unit_price_minor AS priceMinor, description, spice_level AS spiceLevel,
+                station_id AS stationId, menu_category_id AS categoryId, is_featured AS isFeatured
+         FROM restaurant_menu_items WHERE id = ?`, [input.id]
+      )[0];
+      const pick = <T,>(v: T | undefined, keep: T) => (v === undefined ? keep : v);
+      this.db.run(
+        `UPDATE restaurant_menu_items SET menu_category_id = ?, unit_price_minor = ?,
+           description = ?, image_path = ?, spice_level = ?, allergens = ?,
+           is_featured = ?, sort_order = ?, station_id = ?,
+           available_from = ?, available_until = ?, updated_at = ? WHERE id = ?`,
+        [pick(input.menuCategoryId, cur.categoryId) || null,
+          input.unitPrice != null ? minor(input.unitPrice) : cur.priceMinor,
+          (input.description !== undefined ? input.description.trim() : cur.description) || null,
+          (input.imagePath !== undefined ? input.imagePath.trim() : cur.imagePath) || null,
+          pick(input.spiceLevel, cur.spiceLevel) ?? null,
+          (input.allergens !== undefined ? input.allergens.trim() : cur.allergens) || null,
+          input.isFeatured === undefined ? cur.isFeatured : (input.isFeatured ? 1 : 0),
+          pick(input.sortOrder, cur.sortOrder) ?? 0, pick(input.stationId, cur.stationId) || null,
+          pick(input.availableFrom, cur.availableFrom) || null, pick(input.availableUntil, cur.availableUntil) || null, now, input.id]
+      );
+      if (input.modifierGroupIds !== undefined) {
+        this.db.run(`DELETE FROM restaurant_item_modifier_map WHERE menu_item_id = ?`, [input.id]);
+      }
+    } else {
+      const id = `rmi_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+      this.db.run(
+        `INSERT INTO restaurant_menu_items
+          (id, branch_id, product_id, menu_category_id, unit_price_minor, description,
+           image_path, spice_level, allergens, is_featured, sort_order, station_id,
+           available_from, available_until, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, branchId, input.productId, input.menuCategoryId || null,
+          input.unitPrice != null ? minor(input.unitPrice) : null,
+          input.description?.trim() || null, input.imagePath?.trim() || null,
+          input.spiceLevel ?? null, input.allergens?.trim() || null,
+          input.isFeatured ? 1 : 0, input.sortOrder ?? 0, input.stationId || null,
+          input.availableFrom || null, input.availableUntil || null, actor.id]
+      );
+      this.audit(actor.id, actor.fullName, 'إضافة صنف منيو', id, { productId: input.productId });
+      resultId = id;
+    }
+    for (const groupId of input.modifierGroupIds ?? []) {
+      this.db.run(
+        `INSERT OR IGNORE INTO restaurant_item_modifier_map (menu_item_id, group_id) VALUES (?, ?)`,
+        [resultId, groupId]
+      );
+    }
+    return this.getMenuItems({ includeHidden: true }).find((m) => m.id === resultId)!;
+  }
+
+  public setMenuItemAvailability(menuItemId: string, isAvailable: boolean): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const row = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_menu_items WHERE id = ?`, [menuItemId]
+    )[0];
+    if (!row) throw new Error('صنف المنيو غير موجود.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    this.db.run(
+      `UPDATE restaurant_menu_items SET is_available = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [isAvailable ? 1 : 0, menuItemId]
+    );
+  }
+
+  public setMenuItemHidden(menuItemId: string, isHidden: boolean): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const row = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_menu_items WHERE id = ?`, [menuItemId]
+    )[0];
+    if (!row) throw new Error('صنف المنيو غير موجود.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    this.db.run(
+      `UPDATE restaurant_menu_items SET is_hidden = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [isHidden ? 1 : 0, menuItemId]
+    );
+  }
+
+  /**
+   * Import menu items from spreadsheet rows. Each row must match an existing active product (by SKU, barcode or exact name).
+   * Existing menu items of that product are updated (price/category/description/station); otherwise a new item is created.
+   * Categories missing by name are created. With `dryRun` nothing is written — used for the preview step.
+   */
+  public importMenuItems(
+    rows: MenuImportRow[],
+    options: { dryRun?: boolean } = {}
+  ): MenuImportResult[] {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    PermissionService.require(actor, 'products.view');
+    const company = this.branchAccess.companyScope('p.company_id', actor);
+    const existingItems = this.getMenuItems({ includeHidden: true });
+    const categories = new Map(this.getCategories().map((c) => [c.name.trim().toLowerCase(), c]));
+    const stations = new Map(this.getStations().map((st) => [st.name.trim().toLowerCase(), st]));
+    const pendingCategoryNames = new Set<string>();
+    const results: MenuImportResult[] = [];
+    const branchOptions = this.getBranchOptions();
+    const branchByName = new Map(branchOptions.map((b) => [b.name.trim().toLowerCase(), b.id]));
+    const allBranchIds = branchOptions.map((b) => b.id);
+    const currentBranchId = this.branchAccess.getCurrentBranchId(actor);
+
+    rows.forEach((row, index) => {
+      const line = index + 2; // header is line 1
+      const fail = (message: string) => results.push({ line, name: row.name || row.sku || '', action: 'ERROR', message });
+      const key = (row.sku || row.barcode || row.name || '').trim();
+      if (!key) return fail('الصف لا يحتوي SKU أو باركود أو اسم منتج.');
+      const matches = this.db.query<{ id: string; name: string }>(
+        `SELECT p.id, p.name FROM products p
+         WHERE p.is_active = 1 AND ${company.clause}
+           AND (p.sku = ? OR p.barcode = ? OR p.name = ?)`,
+        [...company.params, key, key, key]
+      );
+      if (matches.length === 0) return fail(`المنتج «${key}» غير موجود في المخزون أو غير نشط.`);
+      if (matches.length > 1) return fail(`أكثر من منتج يطابق «${key}» — استخدم SKU.`);
+      const product = matches[0];
+      if (row.price != null && (!Number.isFinite(row.price) || row.price < 0)) return fail('السعر غير صالح.');
+
+      const warnings: string[] = [];
+      let station: RestaurantStation | undefined;
+      if (row.station) {
+        station = stations.get(row.station.trim().toLowerCase());
+        if (!station) warnings.push(`المحطة «${row.station}» غير موجودة — تُركت بدون محطة`);
+      }
+      const existing = existingItems.find((m) => m.productId === product.id);
+
+      // Branch visibility + per-branch prices (validated even in dry-run so the preview shows the errors).
+      let visibleIds: string[] | undefined; // explicit visibility from the file
+      if (row.branches?.trim()) {
+        const parsed = parseBranchNames(row.branches, branchByName, allBranchIds);
+        if (parsed.error) return fail(parsed.error);
+        visibleIds = Array.from(new Set([existing?.branchId ?? currentBranchId, ...(parsed.ids ?? [])]));
+      }
+      let pairs = new Map<string, number | null>();
+      if (row.branchPrices?.trim()) {
+        const parsed = parseBranchPricePairs(row.branchPrices, branchByName);
+        if (parsed.error) return fail(parsed.error);
+        pairs = parsed.prices ?? pairs;
+        if (existing && existing.sizes.length > 0) return fail('الصنف له أحجام — أسعار الفروع للأحجام تُضبط من نموذج الصنف.');
+        const visibleNow = new Set(visibleIds ?? existing?.visibleBranchIds ?? [currentBranchId]);
+        for (const id of pairs.keys()) {
+          if (!visibleNow.has(id)) {
+            return fail(`الفرع «${branchOptions.find((b) => b.id === id)?.name}» لا يظهر فيه الصنف — أضفه في عمود الفروع أولًا.`);
+          }
+        }
+      }
+
+      let categoryId: string | null | undefined;
+      const catName = row.category?.trim();
+      if (catName) {
+        const found = categories.get(catName.toLowerCase());
+        if (found) categoryId = found.id;
+        else {
+          pendingCategoryNames.add(catName);
+          if (!options.dryRun) {
+            const created = this.saveCategory({ name: catName });
+            categories.set(catName.toLowerCase(), created);
+            categoryId = created.id;
+          }
+        }
+      }
+
+      if (!options.dryRun) {
+        try {
+          const hasBranchOverride = !!existing?.branchPrices.some((b) => b.branchId === currentBranchId && !b.sizeId);
+          // A generic price for an item that has its own price in this branch updates that branch price.
+          if (hasBranchOverride && row.price != null && !pairs.has(currentBranchId)) pairs.set(currentBranchId, row.price);
+          const saved = this.saveMenuItem({
+            id: existing?.id,
+            productId: product.id,
+            menuCategoryId: categoryId,
+            unitPrice: hasBranchOverride ? undefined : (row.price ?? undefined),
+            description: row.description,
+            stationId: station ? station.id : undefined,
+          });
+          if (visibleIds) this.setMenuItemBranches(saved.id, visibleIds);
+          if (visibleIds || pairs.size > 0) {
+            const keepVisible = new Set(visibleIds ?? existing?.visibleBranchIds ?? [currentBranchId]);
+            const merged = (existing?.branchPrices ?? [])
+              .filter((b) => keepVisible.has(b.branchId) && !(b.sizeId == null && pairs.has(b.branchId)))
+              .map((b) => ({ branchId: b.branchId, sizeId: b.sizeId, price: b.price as number | null }));
+            pairs.forEach((price, branchId) => { if (price != null) merged.push({ branchId, sizeId: null, price }); });
+            this.saveMenuItemBranchPrices(saved.id, merged);
+          }
+          if (row.available != null) this.setMenuItemAvailability(saved.id, row.available);
+        } catch (e) {
+          return fail(e instanceof Error ? e.message : 'تعذر الحفظ.');
+        }
+      }
+      results.push({
+        line, name: product.name, action: existing ? 'UPDATE' : 'CREATE',
+        message: warnings.join('؛ ') || undefined,
+      });
+    });
+
+    if (!options.dryRun) {
+      this.audit(actor.id, actor.fullName, 'استيراد منيو من ملف', 'import', {
+        created: results.filter((r) => r.action === 'CREATE').length,
+        updated: results.filter((r) => r.action === 'UPDATE').length,
+        failed: results.filter((r) => r.action === 'ERROR').length,
+      });
+    }
+    return results;
+  }
+
+  /** Copy a menu item (same product, e.g. to create another size/variant), including modifier links. Starts hidden. */
+  public duplicateMenuItem(menuItemId: string): RestaurantMenuItem {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const src = this.getMenuItems({ includeHidden: true }).find((m) => m.id === menuItemId);
+    if (!src) throw new Error('صنف المنيو غير موجود.');
+    const copy = this.saveMenuItem({
+      productId: src.productId, menuCategoryId: src.menuCategoryId, unitPrice: src.basePrice,
+      description: src.description ?? undefined, imagePath: src.imagePath ?? undefined, spiceLevel: src.spiceLevel,
+      allergens: src.allergens ?? undefined, isFeatured: src.isFeatured, sortOrder: src.sortOrder,
+      stationId: src.stationId, modifierGroupIds: src.modifierGroupIds,
+    });
+    if (src.sizes.length > 0) this.saveMenuItemSizes(copy.id, src.sizes.map((z) => ({ name: z.name, price: z.basePrice, sku: z.sku ?? undefined, volumeMl: z.volumeMl, isAvailable: z.isAvailable, isDefault: z.isDefault })));
+    if (src.visibleBranchIds.length > 1) this.setMenuItemBranches(copy.id, src.visibleBranchIds);
+    this.setMenuItemHidden(copy.id, true);
+    this.audit(actor.id, actor.fullName, 'نسخ صنف منيو', copy.id, { from: menuItemId });
+    return this.getMenuItems({ includeHidden: true }).find((m) => m.id === copy.id)!;
+  }
+
+  /** Bulk price change: percent (e.g. 10 = +10%) or fixed amount, applied to the given items. */
+  public bulkUpdatePrices(menuItemIds: string[], change: { percent?: number; amount?: number }): number {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    if (change.percent == null && change.amount == null) throw new Error('حدد نسبة أو مبلغًا.');
+    const items = this.getMenuItems({ includeHidden: true }).filter((m) => menuItemIds.includes(m.id));
+    for (const it of items) {
+      const next = change.percent != null ? it.unitPrice * (1 + change.percent / 100) : it.unitPrice + (change.amount ?? 0);
+      if (!Number.isFinite(next) || next < 0) throw new Error(`السعر الناتج للصنف «${it.productName}» غير صالح.`);
+    }
+    for (const it of items) {
+      const next = change.percent != null ? it.unitPrice * (1 + change.percent / 100) : it.unitPrice + (change.amount ?? 0);
+      this.writeEffectivePrice(it, next);
+    }
+    this.audit(actor.id, actor.fullName, 'تعديل أسعار منيو جماعي', 'bulk', { count: items.length, ...change });
+    return items.length;
+  }
+
+  public deleteMenuItem(menuItemId: string): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const row = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_menu_items WHERE id = ?`, [menuItemId]
+    )[0];
+    if (!row) throw new Error('صنف المنيو غير موجود.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    this.db.run(`DELETE FROM restaurant_menu_item_sizes WHERE menu_item_id = ?`, [menuItemId]);
+    this.db.run(`DELETE FROM restaurant_menu_item_branches WHERE menu_item_id = ?`, [menuItemId]);
+    this.db.run(`DELETE FROM restaurant_menu_items WHERE id = ?`, [menuItemId]);
+  }
+
+  /** All modifier groups with their modifiers, for a branch. */
+  public getModifierGroups(): RestaurantModifierGroup[] {
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('g.branch_id', undefined, actor);
+    const groups = this.db.query<any>(
+      `SELECT g.id, g.branch_id AS branchId, g.name, g.is_required AS isRequiredFlag,
+              g.min_select AS minSelect, g.max_select AS maxSelect, g.free_select_count AS freeSelectCount, g.sort_order AS sortOrder,
+              g.is_active AS isActiveFlag
+       FROM restaurant_modifier_groups g
+       WHERE ${scope.clause}
+       ORDER BY g.sort_order, g.name`,
+      scope.params
+    );
+    return groups.map((row: any) => ({
+      id: row.id,
+      branchId: row.branchId,
+      name: row.name,
+      isRequired: row.isRequiredFlag === 1,
+      minSelect: row.minSelect,
+      maxSelect: row.maxSelect,
+      freeSelectCount: row.freeSelectCount ?? 0,
+      sortOrder: row.sortOrder,
+      isActive: row.isActiveFlag === 1,
+      modifiers: this.db.query<RestaurantModifier>(
+        `SELECT id, group_id AS groupId, name, price_minor AS priceMinor,
+                sort_order AS sortOrder, is_active AS isActiveFlag
+         FROM restaurant_modifiers WHERE group_id = ? ORDER BY sort_order, name`,
+        [row.id]
+      ).map((m: any) => ({ ...m, isActive: m.isActiveFlag === 1 })),
+    }));
+  }
+
+  public saveModifierGroup(input: {
+    id?: string; name: string; isRequired?: boolean; minSelect?: number;
+    maxSelect?: number; freeSelectCount?: number; sortOrder?: number; isActive?: boolean;
+  }): RestaurantModifierGroup {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const name = input.name.trim();
+    if (!name) throw new Error('اسم المجموعة مطلوب.');
+    const branchId = this.branchAccess.getDefaultAccessibleBranchId(actor);
+    const now = new Date().toISOString();
+    const minSelect = Math.max(input.isRequired ? 1 : 0, input.minSelect ?? 0);
+    const maxSelect = input.maxSelect ?? 1;
+    if (maxSelect > 0 && minSelect > maxSelect) throw new Error('الحد الأدنى للاختيار أكبر من الحد الأقصى.');
+    const freeCount = Math.max(0, Math.floor(input.freeSelectCount ?? 0));
+    let resultId = input.id;
+    if (input.id) {
+      this.db.run(
+        `UPDATE restaurant_modifier_groups SET name = ?, is_required = ?, min_select = ?,
+           max_select = ?, free_select_count = ?, sort_order = ?, is_active = ?, updated_at = ? WHERE id = ?`,
+        [name, input.isRequired ? 1 : 0, minSelect, maxSelect, freeCount,
+          input.sortOrder ?? 0, input.isActive === false ? 0 : 1, now, input.id]
+      );
+    } else {
+      const id = `rmg_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+      this.db.run(
+        `INSERT INTO restaurant_modifier_groups
+          (id, branch_id, name, is_required, min_select, max_select, free_select_count, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, branchId, name, input.isRequired ? 1 : 0, minSelect,
+          maxSelect, freeCount, input.sortOrder ?? 0]
+      );
+      resultId = id;
+    }
+    return this.getModifierGroups().find((g) => g.id === resultId)!;
+  }
+
+  /** Replace the set of menu items that offer this modifier group. */
+  public setGroupMenuItems(groupId: string, menuItemIds: string[]): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const group = this.db.query<{ id: string; branchId: string; name: string }>(
+      `SELECT id, branch_id AS branchId, name FROM restaurant_modifier_groups WHERE id = ?`, [groupId]
+    )[0];
+    if (!group) throw new Error('المجموعة غير موجودة.');
+    this.branchAccess.requireBranchAccess(group.branchId, actor);
+    this.db.run(`DELETE FROM restaurant_item_modifier_map WHERE group_id = ?`, [groupId]);
+    for (const itemId of new Set(menuItemIds)) {
+      this.db.run(`INSERT OR IGNORE INTO restaurant_item_modifier_map (menu_item_id, group_id) VALUES (?, ?)`, [itemId, groupId]);
+    }
+    this.audit(actor.id, actor.fullName, 'ربط مجموعة إضافات بمنتجات', groupId, { group: group.name, count: menuItemIds.length });
+  }
+
+  public deleteModifierGroup(id: string): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const row = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_modifier_groups WHERE id = ?`, [id]
+    )[0];
+    if (!row) throw new Error('المجموعة غير موجودة.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    this.db.run(`DELETE FROM restaurant_modifier_groups WHERE id = ?`, [id]);
+  }
+
+  public saveModifier(input: {
+    id?: string; groupId: string; name: string; price?: number; sortOrder?: number; isActive?: boolean;
+  }): RestaurantModifier {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const name = input.name.trim();
+    if (!name) throw new Error('اسم الإضافة مطلوب.');
+    const group = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_modifier_groups WHERE id = ?`, [input.groupId]
+    )[0];
+    if (!group) throw new Error('مجموعة الإضافات غير موجودة.');
+    this.branchAccess.requireBranchAccess(group.branchId, actor);
+    const now = new Date().toISOString();
+    let resultId = input.id;
+    if (input.id) {
+      this.db.run(
+        `UPDATE restaurant_modifiers SET name = ?, price_minor = ?, sort_order = ?,
+           is_active = ?, updated_at = ? WHERE id = ?`,
+        [name, minor(input.price ?? 0), input.sortOrder ?? 0,
+          input.isActive === false ? 0 : 1, now, input.id]
+      );
+    } else {
+      const id = `rmod_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+      this.db.run(
+        `INSERT INTO restaurant_modifiers (id, group_id, name, price_minor, sort_order)
+         VALUES (?, ?, ?, ?, ?)`,
+        [id, input.groupId, name, minor(input.price ?? 0), input.sortOrder ?? 0]
+      );
+      resultId = id;
+    }
+    return this.db.query<any>(
+      `SELECT id, group_id AS groupId, name, price_minor AS priceMinor,
+              sort_order AS sortOrder, is_active AS isActiveFlag
+       FROM restaurant_modifiers WHERE id = ?`,
+      [resultId]
+    )[0] as RestaurantModifier;
+  }
+
+  public deleteModifier(id: string): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const row = this.db.query<{ id: string; groupId: string; branchId: string }>(
+      `SELECT m.id, m.group_id AS groupId, g.branch_id AS branchId
+       FROM restaurant_modifiers m JOIN restaurant_modifier_groups g ON g.id = m.group_id
+       WHERE m.id = ?`, [id]
+    )[0];
+    if (!row) throw new Error('الإضافة غير موجودة.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    this.db.run(`DELETE FROM restaurant_modifiers WHERE id = ?`, [id]);
+  }
+
+  private audit(userId: string, userName: string, action: string, recordId: string, values: object): void {
+    this.db.run(
+      `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
+       VALUES (?, ?, ?, ?, 'RESTAURANT', ?, ?)`,
+      [`aud_${uuidv4().substring(0, 8)}`, userId, userName, action, recordId, JSON.stringify(values)]
+    );
+  }
+}

@@ -1,0 +1,262 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Plus, Pencil, Power, QrCode, Copy, RefreshCw, Printer } from 'lucide-react';
+import QRCode from 'qrcode';
+import { PageHeader } from '../../../components/ui/PageHeader';
+import { Card } from '../../../components/ui/Card';
+import { Button } from '../../../components/ui/Button';
+import { DataTable, type DataTableColumn } from '../../../components/ui/DataTable';
+import { Modal } from '../../../components/ui/Modal';
+import { FormField } from '../../../components/ui/FormField';
+import { useToast } from '../../../components/ui/Toast';
+import { LoadingState } from '../../../components/ui/StateViews';
+import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
+import type { RestaurantSection, RestaurantTable, RestaurantTableShape } from '../../../services/domains/restaurant/types';
+import { RestaurantExportBar } from '../shared/RestaurantExportBar';
+import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
+import { useAutoRefresh } from '../shared/useAutoRefresh';
+
+interface TableForm {
+  id?: string; tableNumber: number; label: string; capacity: number;
+  sectionId: string; shape: RestaurantTableShape; isActive: boolean;
+}
+interface SectionForm { id?: string; name: string; color: string; sortOrder: number; isActive: boolean }
+
+const emptyTable: TableForm = { tableNumber: 1, label: '', capacity: 2, sectionId: '', shape: 'SQUARE', isActive: true };
+const emptySection: SectionForm = { name: '', color: '#3b82f6', sortOrder: 0, isActive: true };
+
+export const RestaurantTablesPage: React.FC = () => {
+  const toast = useToast();
+  const service = useMemo(() => new RestaurantService(), []);
+  const [loading, setLoading] = useState(true);
+  const [tables, setTables] = useState<RestaurantTable[]>([]);
+  const [sections, setSections] = useState<RestaurantSection[]>([]);
+  const [tableModal, setTableModal] = useState<TableForm | null>(null);
+  const [sectionModal, setSectionModal] = useState<SectionForm | null>(null);
+  const [qrTable, setQrTable] = useState<RestaurantTable | null>(null);
+  const [qrUrl, setQrUrl] = useState('');
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [qrServerOn, setQrServerOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [tableSearch, setTableSearch] = useState('');
+  const [tableSection, setTableSection] = useState('ALL');
+
+  const load = (silent?: unknown) => {
+    if (silent !== true) setLoading(true);
+    try {
+      setTables(service.getTables());
+      setSections(service.getSections());
+    } catch (e: any) {
+      toast.error('تعذر تحميل الطاولات', e?.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
+  const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
+
+  const stats = useMemo(() => ({
+    total: tables.length,
+    occupied: tables.filter((t) => t.occupied).length,
+    cleaning: tables.filter((t) => t.needsCleaning).length,
+    inactive: tables.filter((t) => !t.isActive).length,
+  }), [tables]);
+
+  const openQr = async (t: RestaurantTable) => {
+    try {
+      const token = service.ensureTableQrToken(t.id);
+      const info = await window.ceramisys?.qrMenu?.getInfo?.().catch(() => null);
+      const port = info?.port ?? 47823;
+      const host = info?.addresses?.[0] ?? 'localhost';
+      const url = `http://${host}:${port}/m/${token}`;
+      const dataUrl = await QRCode.toDataURL(url, { width: 320, margin: 1 });
+      setQrUrl(url);
+      setQrDataUrl(dataUrl);
+      setQrServerOn(info ? info.running : null);
+      setQrTable(t);
+    } catch (e: any) {
+      toast.error('تعذر إنشاء رمز QR', e?.message);
+    }
+  };
+
+  const regenerateQr = async () => {
+    if (!qrTable) return;
+    try {
+      service.regenerateTableQrToken(qrTable.id);
+      toast.success('تم تجديد الرمز — الرمز القديم لم يعد يعمل');
+      await openQr(service.getTables().find((t) => t.id === qrTable.id) ?? qrTable);
+    } catch (e: any) { toast.error('تعذر تجديد الرمز', e?.message); }
+  };
+
+  const printQr = () => {
+    if (!qrDataUrl || !qrTable) return;
+    const win = window.open('', '_blank', 'width=360,height=480');
+    if (!win) return;
+    win.document.write(`<html dir="rtl"><head><title>QR</title><style>body{font-family:Tahoma;text-align:center;padding:24px}img{width:280px}h2{font-size:18px}</style></head><body><h2>امسح الرمز لطلب من القائمة</h2><img src="${qrDataUrl}"><p style="font-size:12px;word-break:break-all">${qrUrl}</p><p><b>${qrTable.label ?? `طاولة ${qrTable.tableNumber}`}</b></p><script>window.onload=function(){window.print();}</script></body></html>`);
+    win.document.close();
+  };
+
+  const copyQrUrl = async () => {
+    try { await navigator.clipboard.writeText(qrUrl); toast.success('تم نسخ الرابط'); }
+    catch { toast.error('تعذر النسخ'); }
+  };
+
+  const saveTable = () => {
+    if (!tableModal) return;
+    setBusy(true);
+    try {
+      service.saveTable({
+        id: tableModal.id, tableNumber: tableModal.tableNumber, label: tableModal.label || undefined,
+        capacity: tableModal.capacity, sectionId: tableModal.sectionId || null,
+        shape: tableModal.shape, isActive: tableModal.isActive,
+      });
+      toast.success('تم حفظ الطاولة');
+      setTableModal(null); load();
+    } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
+    finally { setBusy(false); }
+  };
+
+  const saveSection = () => {
+    if (!sectionModal) return;
+    setBusy(true);
+    try {
+      service.saveSection(sectionModal);
+      toast.success('تم حفظ القسم');
+      setSectionModal(null); load();
+    } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
+    finally { setBusy(false); }
+  };
+
+  const columns: DataTableColumn<RestaurantTable>[] = [
+    { key: 'num', header: 'رقم الطاولة', render: (t) => <span className="font-bold">{t.tableNumber}</span> },
+    { key: 'label', header: 'الاسم', render: (t) => t.label ?? '—' },
+    { key: 'section', header: 'القسم', render: (t) => t.sectionName ?? '—' },
+    { key: 'capacity', header: 'السعة', render: (t) => t.capacity },
+    { key: 'shape', header: 'الشكل', render: (t) => t.shape === 'ROUND' ? 'دائري' : t.shape === 'RECTANGLE' ? 'مستطيل' : 'مربع' },
+    { key: 'status', header: 'الحالة', render: (t) => (
+      <span className={`rounded-full px-2 py-0.5 text-xs ${!t.isActive ? 'bg-surface-muted' : t.occupied ? 'bg-danger-soft text-danger' : t.needsCleaning ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success'}`}>
+        {!t.isActive ? 'موقوفة' : t.occupied ? 'مشغولة' : t.needsCleaning ? 'للتنظيف' : 'فارغة'}
+      </span>
+    )},
+    {
+      key: 'actions', header: '', render: (t) => (
+        <div className="flex gap-1">
+          <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<Pencil size={14} />}
+            onClick={() => setTableModal({ id: t.id, tableNumber: t.tableNumber, label: t.label ?? '', capacity: t.capacity, sectionId: t.sectionId ?? '', shape: t.shape, isActive: t.isActive })} />
+          <Button size="sm" variant="ghost" iconOnly title={t.isActive ? 'إيقاف' : 'تفعيل'}
+            leadingIcon={<Power size={14} className={t.isActive ? 'text-success' : 'text-muted'} />}
+            onClick={() => { try { service.setTableActive(t.id, !t.isActive); load(); } catch (e: any) { toast.error(e?.message); } }} />
+          <Button size="sm" variant="ghost" iconOnly title="QR طلب ذاتي" leadingIcon={<QrCode size={14} />} onClick={() => openQr(t)} />
+        </div>
+      ),
+    },
+  ];
+
+  const shownTables = tables.filter((t) => {
+    if (tableSection !== 'ALL' && t.sectionId !== tableSection) return false;
+    const q = tableSearch.trim().toLowerCase();
+    return !q || `${t.tableNumber} ${t.label ?? ''}`.toLowerCase().includes(q);
+  });
+
+  return (
+    <div className="space-y-4 p-6" dir="rtl">
+      <PageHeader title="الطاولات والأقسام" description="إدارة أقسام الصالة والطاولات"
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <input className="rounded-lg border px-2 py-1 text-xs" placeholder="بحث برقم الطاولة" value={tableSearch} onChange={(e) => setTableSearch(e.target.value)} />
+            <select className="rounded-lg border px-2 py-1 text-xs" value={tableSection} onChange={(e) => setTableSection(e.target.value)}>
+              <option value="ALL">كل الأقسام</option>
+              {sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+            <AutoRefreshToggle value={autoRefresh} onChange={setAutoRefresh} />
+            <RestaurantExportBar
+              title="الطاولات" fileName="restaurant-tables"
+              columns={[{ key: 'num', label: 'الرقم', type: 'number' }, { key: 'label', label: 'الاسم' }, { key: 'section', label: 'القسم' },
+                { key: 'capacity', label: 'السعة', type: 'number' }, { key: 'waiter', label: 'النادل' }, { key: 'status', label: 'الحالة' }]}
+              rows={shownTables.map((t) => ({ num: t.tableNumber, label: t.label ?? '', section: t.sectionName ?? '', capacity: t.capacity, waiter: t.waiterName ?? '',
+                status: !t.isActive ? 'موقوفة' : t.occupied ? 'مشغولة' : t.needsCleaning ? 'للتنظيف' : 'فارغة' }))}
+            />
+            <Button variant="secondary" leadingIcon={<Plus size={16} />} onClick={() => setSectionModal({ ...emptySection })}>قسم جديد</Button>
+            <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setTableModal({ ...emptyTable })}>طاولة جديدة</Button>
+          </div>
+        } />
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {[['إجمالي الطاولات', stats.total], ['مشغولة', stats.occupied], ['للتنظيف', stats.cleaning], ['موقوفة', stats.inactive]].map(([l, v]) => (
+          <Card key={l as string} className="p-3 text-center"><div className="text-2xl font-bold">{v}</div><div className="text-xs text-[var(--cerami-muted)]">{l}</div></Card>
+        ))}
+      </div>
+
+      <Card className="p-4">
+        {loading ? <LoadingState /> : (
+          <DataTable ariaLabel="طاولات المطعم" columns={columns} rows={shownTables} rowKey={(t) => t.id}
+            emptyTitle="لا توجد طاولات" emptyDescription="أضف أول طاولة للبدء" />
+        )}
+      </Card>
+
+      <Modal open={!!tableModal} onClose={() => setTableModal(null)} title={tableModal?.id ? 'تعديل طاولة' : 'طاولة جديدة'} size="md"
+        footer={<><Button variant="secondary" onClick={() => setTableModal(null)}>إلغاء</Button><Button variant="primary" loading={busy} onClick={saveTable}>حفظ</Button></>}>
+        {tableModal && (
+          <div className="grid grid-cols-2 gap-3">
+            <FormField label="رقم الطاولة" required><input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={tableModal.tableNumber} onChange={(e) => setTableModal({ ...tableModal, tableNumber: Number(e.target.value) })} /></FormField>
+            <FormField label="اسم/وصف"><input className="w-full rounded-lg border px-2 py-1.5" value={tableModal.label} onChange={(e) => setTableModal({ ...tableModal, label: e.target.value })} placeholder="VIP، تراس…" /></FormField>
+            <FormField label="السعة"><input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={tableModal.capacity} onChange={(e) => setTableModal({ ...tableModal, capacity: Number(e.target.value) })} /></FormField>
+            <FormField label="القسم">
+              <select className="w-full rounded-lg border px-2 py-1.5" value={tableModal.sectionId} onChange={(e) => setTableModal({ ...tableModal, sectionId: e.target.value })}>
+                <option value="">بدون قسم</option>
+                {sections.filter((s) => s.isActive).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </FormField>
+            <FormField label="الشكل">
+              <select className="w-full rounded-lg border px-2 py-1.5" value={tableModal.shape} onChange={(e) => setTableModal({ ...tableModal, shape: e.target.value as RestaurantTableShape })}>
+                <option value="SQUARE">مربع</option><option value="ROUND">دائري</option><option value="RECTANGLE">مستطيل</option>
+              </select>
+            </FormField>
+            <FormField label="الحالة">
+              <select className="w-full rounded-lg border px-2 py-1.5" value={tableModal.isActive ? '1' : '0'} onChange={(e) => setTableModal({ ...tableModal, isActive: e.target.value === '1' })}>
+                <option value="1">نشطة</option><option value="0">موقوفة</option>
+              </select>
+            </FormField>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!sectionModal} onClose={() => setSectionModal(null)} title={sectionModal?.id ? 'تعديل قسم' : 'قسم جديد'} size="sm"
+        footer={<><Button variant="secondary" onClick={() => setSectionModal(null)}>إلغاء</Button><Button variant="primary" loading={busy} onClick={saveSection}>حفظ</Button></>}>
+        {sectionModal && (
+          <div className="space-y-3">
+            <FormField label="اسم القسم" required><input className="w-full rounded-lg border px-2 py-1.5" value={sectionModal.name} onChange={(e) => setSectionModal({ ...sectionModal, name: e.target.value })} /></FormField>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="اللون"><input type="color" className="h-9 w-full rounded border" value={sectionModal.color} onChange={(e) => setSectionModal({ ...sectionModal, color: e.target.value })} /></FormField>
+              <FormField label="الترتيب"><input type="number" className="w-full rounded-lg border px-2 py-1.5" value={sectionModal.sortOrder} onChange={(e) => setSectionModal({ ...sectionModal, sortOrder: Number(e.target.value) })} /></FormField>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!qrTable} onClose={() => setQrTable(null)} title={qrTable ? `QR الطلب الذاتي — ${qrTable.label ?? `طاولة ${qrTable.tableNumber}`}` : ''} size="sm"
+        footer={<>
+          <Button variant="secondary" leadingIcon={<RefreshCw size={14} />} onClick={regenerateQr}>تجديد الرمز</Button>
+          <Button variant="secondary" leadingIcon={<Copy size={14} />} onClick={copyQrUrl}>نسخ الرابط</Button>
+          <Button variant="secondary" leadingIcon={<Printer size={14} />} onClick={printQr}>طباعة</Button>
+          <Button variant="primary" onClick={() => setQrTable(null)}>إغلاق</Button>
+        </>}>
+        {qrTable && (
+          <div className="space-y-3 text-center">
+            {qrServerOn === false && (
+              <div className="rounded-lg border border-warning-border bg-warning-soft p-2 text-xs text-warning">
+                سيرفر QR غير مفعّل — فعّله من «إعدادات المطعم ← الطلب الذاتي عبر QR» ثم أعد فتح هذا المودال.
+              </div>
+            )}
+            {qrDataUrl ? (
+              <img src={qrDataUrl} alt="QR" className="mx-auto rounded-lg border" width={220} height={220} />
+            ) : (
+              <div className="py-8 text-sm text-[var(--cerami-muted)]">جارٍ توليد الرمز…</div>
+            )}
+            <div className="break-all rounded-lg bg-[var(--cerami-surface-2)] p-2 text-xs" dir="ltr">{qrUrl}</div>
+            <p className="text-xs text-[var(--cerami-muted)]">يمسح الضيف الرمز من موبايله (نفس شبكة الواي فاي) لفتح المنيو والطلب بنفسه.</p>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+};

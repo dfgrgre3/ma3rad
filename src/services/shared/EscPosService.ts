@@ -1,5 +1,6 @@
 import type { SalesInvoice, SystemSettings } from '../../types';
 import { CeramicMath } from '../../utils/products/ceramicMath';
+import { receiptSummaryRows, type ThermalReceiptOptions } from './PrintService/receiptOptions';
 
 /**
  * Builds raw ESC/POS byte streams for 80mm thermal receipt printers.
@@ -89,7 +90,8 @@ export class EscPosService {
   public static buildReceiptBytes(
     invoice: SalesInvoice & { items: any[] },
     settings: SystemSettings,
-    width = 32
+    width = 32,
+    options?: ThermalReceiptOptions,
   ): Uint8Array {
     const bytes: number[] = [];
     const push = (...b: number[]) => bytes.push(...b);
@@ -108,9 +110,10 @@ export class EscPosService {
     if (settings.tagline) centered(settings.tagline);
     if (settings.address) centered(settings.address);
     if (settings.phone) centered('ت: ' + settings.phone);
+    if (options?.headerLine?.trim()) centered(options.headerLine.trim());
     line(dashes);
 
-    line(EscPosService.row('إيصال بيع', invoice.invoiceNumber, width));
+    line(EscPosService.row(options?.title ?? 'إيصال بيع', invoice.invoiceNumber, width));
     line(EscPosService.row('التاريخ', invoice.date, width));
     line(EscPosService.row('العميل', invoice.customerName || 'عميل نقدي', width));
     if (invoice.warehouseName) line(EscPosService.row('المخزن', invoice.warehouseName, width));
@@ -119,19 +122,7 @@ export class EscPosService {
     EscPosService.writeInvoiceItems(invoice.items, width, line, centered);
     line(dashes);
 
-    line(EscPosService.row('المجموع الفرعي', CeramicMath.formatCurrency(invoice.subtotal), width));
-    if (invoice.discountAmount > 0) {
-      line(EscPosService.row('خصم الفاتورة', `-${CeramicMath.formatCurrency(invoice.discountAmount)}`, width));
-    }
-    if (invoice.taxAmount > 0) {
-      line(EscPosService.row('ضريبة', `+${CeramicMath.formatCurrency(invoice.taxAmount)}`, width));
-    }
-    if (invoice.shippingCost > 0) {
-      line(EscPosService.row('مشال ونقل', `+${CeramicMath.formatCurrency(invoice.shippingCost)}`, width));
-    }
-    if (Number(invoice.extraFees || 0) > 0) {
-      line(EscPosService.row('مصاريف إضافية', `+${CeramicMath.formatCurrency(Number(invoice.extraFees))}`, width));
-    }
+    for (const r of receiptSummaryRows(invoice, options)) line(EscPosService.row(r.label, r.text, width));
     push(ESC, 0x45, 0x01); // bold the grand total
     line(EscPosService.row('الإجمالي', CeramicMath.formatCurrency(invoice.totalAmount), width));
     push(ESC, 0x45, 0x00);
@@ -141,8 +132,9 @@ export class EscPosService {
     }
     line(EscPosService.row('الدفع', invoice.paymentType === 'CASH' ? 'نقدي' : invoice.paymentType === 'CARD' ? 'بطاقة' : 'آجل', width));
     line(dashes);
-    if (settings.receiptFooter) {
-      for (const l of String(settings.receiptFooter).split('\n')) centered(l.trim());
+    const footer = options?.footerText?.trim() ? options.footerText : settings.receiptFooter;
+    if (footer) {
+      for (const l of String(footer).split('\n')) centered(l.trim());
     }
 
     // feed + partial cut

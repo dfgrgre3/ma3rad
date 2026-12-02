@@ -65,7 +65,7 @@ export const MODULE_REGISTRY: ModuleDefinition[] = [
     description: 'الأصناف والوحدات والمخازن والحركات والجرد والتقييم.',
     dependencies: [],
     permissions: ['inventory.view'],
-    paths: ['/inventory', '/inventory/hub', '/inventory/ledger', '/inventory/counts', '/inventory/valuation', '/inventory/adjustments', '/inventory/stock-reservations', '/inventory/reservations', '/inventory/reorder-planning', '/inventory/locations', '/inventory/damage-quarantine', '/inventory/reconciliation', '/inventory/expiry', '/inventory/serials', '/products', '/products/catalog', '/categories', '/brands', '/products/attributes', '/pricing', '/promotions', '/products/barcodes'],
+    paths: ['/inventory', '/inventory/hub', '/inventory/transfers', '/inventory/ledger', '/inventory/counts', '/inventory/valuation', '/inventory/adjustments', '/inventory/stock-reservations', '/inventory/reservations', '/inventory/reorder-planning', '/inventory/locations', '/inventory/damage-quarantine', '/inventory/reconciliation', '/inventory/expiry', '/inventory/serials', '/inventory/intercompany', '/inventory/material-issues', '/inventory/lots', '/inventory/receiving', '/inventory/picking', '/inventory/packaging', '/inventory/analytics', '/inventory/bin-putaway', '/inventory/cycle-counting', '/products', '/products/catalog', '/categories', '/brands', '/products/attributes', '/pricing', '/promotions', '/products/barcodes'],
     businessEvents: ['stock.movement.posted', 'stock.count.posted', 'stock.adjusted'],
     settings: [
       { key: 'allowNegativeStock', label: 'السماح بالمخزون السالب', type: 'boolean', defaultValue: false },
@@ -119,7 +119,7 @@ export const MODULE_REGISTRY: ModuleDefinition[] = [
     description: 'الفروع والمخازن والموظفون والحضور والرواتب والتوصيل.',
     dependencies: [],
     permissions: ['branches.view'],
-    paths: ['/fleet/dashboard', '/facility-management', '/branches', '/warehouses', '/deliveries', '/drivers', '/vehicles', '/operations/shifts', '/operations/calendar', '/factories/dashboard', '/workshop'],
+    paths: ['/fleet/dashboard', '/facility-management', '/branches', '/warehouses', '/deliveries', '/drivers', '/vehicles', '/operations/shifts', '/operations/calendar', '/factories/dashboard', '/workshop', '/factories', '/operations/maintenance', '/operations/quality', '/logistics'],
     businessEvents: ['payroll.posted', 'attendance.recorded', 'delivery.completed'],
     settings: [
       { key: 'payrollCurrency', label: 'عملة الرواتب', type: 'string', defaultValue: '' },
@@ -179,7 +179,7 @@ export const MODULE_REGISTRY: ModuleDefinition[] = [
     description: 'الموظفون والحضور والرواتب والإجازات والعقود والمستندات والتوظيف.',
     dependencies: ['finance'],
     permissions: ['employees.view'],
-    paths: ['/employees', '/employees/attendance', '/employees/payroll', '/employees/commissions', '/employees/leave', '/employees/contracts', '/employees/documents', '/employees/recruitment', '/hr/dashboard', '/hr/organization', '/hr/performance', '/hr/training', '/hr/discipline', '/hr/benefits', '/hr/self-service', '/hr/workforce-planning', '/hr/clearance', '/hr/social-insurance', '/hr/attendance-devices', '/employees/payroll/payslips', '/employees/payroll/calendar'],
+    paths: ['/employees', '/employees/attendance', '/employees/payroll', '/employees/commissions', '/employees/leave', '/employees/contracts', '/employees/documents', '/employees/recruitment', '/hr/dashboard', '/hr/organization', '/hr/performance', '/hr/training', '/hr/discipline', '/hr/benefits', '/hr/self-service', '/hr/workforce-planning', '/hr/clearance', '/hr/social-insurance', '/hr/attendance-devices', '/employees/payroll/payslips', '/employees/payroll/calendar', '/hr/permissions-missions', '/hr/overtime', '/hr/shifts', '/hr/complaints', '/hr/hse', '/hr/movements', '/hr/reports', '/hr/notifications', '/hr/incentives', '/hr/advances-loans', '/hr/onboarding'],
     businessEvents: ['employee.created', 'attendance.recorded', 'payroll.posted', 'recruitment.job.opened', 'recruitment.candidate.updated'],
     settings: [],
     activation: {},
@@ -193,6 +193,21 @@ export const MODULE_REGISTRY: ModuleDefinition[] = [
     paths: ['/manufacturing'],
     businessEvents: ['bom.created', 'production.order.released', 'production.order.completed'],
     settings: [],
+    activation: {},
+  },
+  {
+    id: 'restaurant',
+    label: 'المطاعم والمقاهي',
+    description: 'الصالة والطاولات وPOS والمطبخ KDS والمنيو والوصفات والتوصيل والولاء.',
+    dependencies: ['sales', 'inventory', 'customers'],
+    permissions: ['restaurant.view'],
+    paths: ['/restaurant'],
+    businessEvents: ['restaurant.order.created', 'restaurant.order.billed', 'restaurant.order.cancelled'],
+    settings: [
+      { key: 'serviceChargePercent', label: 'نسبة الخدمة %', type: 'number', defaultValue: 0 },
+      { key: 'defaultTaxPercent', label: 'نسبة الضريبة الافتراضية', type: 'number', defaultValue: 0 },
+      { key: 'defaultDeliveryFee', label: 'رسوم التوصيل الافتراضية', type: 'number', defaultValue: 0 },
+    ],
     activation: {},
   },
 ];

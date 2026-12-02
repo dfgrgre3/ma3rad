@@ -7,6 +7,7 @@ import { InventoryService } from '../../../services/domains/inventory/InventoryS
 import { ProductService } from '../../../services/domains/products/ProductService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import type { Product, Warehouse } from '../../../types';
+import { LoadingState } from '../../../components/ui/StateViews';
 
 type LocationStockPageProps = {
   mode: 'warehouse' | 'showroom';
@@ -179,7 +180,7 @@ export const LocationStockPage: React.FC<LocationStockPageProps> = ({ mode, embe
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="بحث باسم الصنف أو الكود أو المقاس..."
-            className="w-full rounded-xl border border-line bg-surface-muted py-2.5 pl-3 pr-9 text-xs focus:border-primary focus:outline-none"
+            className="ui-input w-full pr-9 text-xs"
           />
         </label>
 
@@ -194,7 +195,7 @@ export const LocationStockPage: React.FC<LocationStockPageProps> = ({ mode, embe
                   setShowroomWarehouseId(nextId);
                   if (nextId && nextId === storeWarehouseId) setStoreWarehouseId('');
                 }}
-                className="min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 py-2.5 text-xs font-semibold"
+                className="ui-input min-w-0 flex-1 text-xs font-semibold"
               >
                 <option value="">اختر مخزن المعرض</option>
                 {showroomWarehouses.map((warehouse) => <option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}
@@ -209,7 +210,7 @@ export const LocationStockPage: React.FC<LocationStockPageProps> = ({ mode, embe
                   setStoreWarehouseId(nextId);
                   if (nextId && nextId === showroomWarehouseId) setShowroomWarehouseId('');
                 }}
-                className="min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 py-2.5 text-xs font-semibold"
+                className="ui-input min-w-0 flex-1 text-xs font-semibold"
               >
                 <option value="">اختر المخزن</option>
                 {storeWarehouses.map((warehouse) => <option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}
@@ -220,7 +221,7 @@ export const LocationStockPage: React.FC<LocationStockPageProps> = ({ mode, embe
               <select
                 value={comparisonFilter}
                 onChange={(event) => setComparisonFilter(event.target.value as ComparisonFilter)}
-                className="min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 py-2.5 text-xs font-semibold"
+                className="ui-input min-w-0 flex-1 text-xs font-semibold"
               >
                 <option value="all">كل الأصناف</option>
                 <option value="showroom-only">موجود في المعرض فقط</option>
@@ -236,7 +237,7 @@ export const LocationStockPage: React.FC<LocationStockPageProps> = ({ mode, embe
             <select
               value={selectedWarehouseId}
               onChange={(event) => setSelectedWarehouseId(event.target.value)}
-              className="min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 py-2.5 text-xs font-semibold"
+              className="ui-input min-w-0 flex-1 text-xs font-semibold"
             >
               <option value="">كل المخازن</option>
               {warehouses.map((warehouse) => <option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}
@@ -249,7 +250,7 @@ export const LocationStockPage: React.FC<LocationStockPageProps> = ({ mode, embe
 
       <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-sm">
         {loading ? (
-          <div className="py-16 text-center text-sm font-semibold text-muted">جاري تحميل بيانات المخزون...</div>
+          <LoadingState label="جاري تحميل بيانات المخزون..." />
         ) : isComparison ? (
           <div className="overflow-x-auto">
             <DataTable

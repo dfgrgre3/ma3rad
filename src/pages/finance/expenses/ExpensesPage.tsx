@@ -2,14 +2,14 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
-import { CalendarDays, Download, Loader2, Pencil, Plus, Printer, RefreshCw, Search, Tag, Trash2, TrendingDown, Wallet } from 'lucide-react';
+import { CalendarDays, Download, Loader2, Paperclip, Pencil, Plus, Printer, RefreshCw, Search, Tag, Trash2, TrendingDown, Wallet } from 'lucide-react';
 import { CashierService } from '../../../services/domains/finance/CashierService';
 import { DailyOperationsService, type DailyExpenseResult } from '../../../services/domains/operations/DailyOperationsService';
 import { SettingsService } from '../../../services/domains/config/SettingsService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { ExpenseModal } from '../../../components/daily/ExpenseModal';
-import { exportToExcel, exportToPdf } from '../../../utils/export/export';
+import { buildExportHtml, exportToExcel, exportToPdf, printHtml } from '../../../utils/export/export';
 import { useToast } from '../../../components/ui/Toast';
 import type { Expense } from '../../../types';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
@@ -166,6 +166,27 @@ const ExpensesManagement: React.FC<{ dateMode: 'today' | 'range' }> = ({ dateMod
     }
   };
 
+  const printVoucher = (expense: any) => {
+    try {
+      printHtml(buildExportHtml({
+        title: `سند صرف ${expense.expenseNumber || expense.id}`,
+        subtitle: `${expense.date}${expense.branchName ? ` — ${expense.branchName}` : ''}`,
+        permission: 'finance.export',
+        columns: [
+          { key: 'category', label: 'نوع المصروف' }, { key: 'recipient', label: 'المستفيد' }, { key: 'method', label: 'وسيلة الدفع' },
+          { key: 'desc', label: 'البيان' }, { key: 'by', label: 'الموظف' }, { key: 'amount', label: 'المبلغ', type: 'number' },
+        ],
+        rows: [{
+          category: expense.category, recipient: expense.recipient || '', method: PAYMENT_LABELS[expense.paymentType] || expense.paymentType,
+          desc: expense.description, by: expense.performedByName || '', amount: Number(expense.amount),
+        }],
+        kpis: [{ label: 'المبلغ المصروف', value: fmt(Number(expense.amount)) }],
+      } as any));
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : 'تعذرت طباعة السند.');
+    }
+  };
+
   const printExpenses = () => {
     try {
       exportToPdf({
@@ -288,6 +309,7 @@ const ExpensesManagement: React.FC<{ dateMode: 'today' | 'range' }> = ({ dateMod
               rowKey={(expense: any) => String(expense.id)}
               tableClassName="text-sm"
               columns={[
+                { key: 'number', header: 'رقم المصروف', render: (expense: any) => <span className="font-mono text-xs" dir="ltr">{expense.expenseNumber || '—'}</span> },
                 {
                   key: 'category', header: 'الفئة',
                   render: (expense: any) => <span className="inline-flex items-center gap-1 rounded border border-line bg-surface-sunken px-2.5 py-1 text-[11px] text-ink-secondary"><Tag className="h-3 w-3" />{expense.category}</span>,
@@ -297,6 +319,7 @@ const ExpensesManagement: React.FC<{ dateMode: 'today' | 'range' }> = ({ dateMod
                   key: 'method', header: 'طريقة الدفع',
                   render: (expense: any) => <span className="inline-flex items-center gap-1 font-semibold text-ink"><Wallet className="h-3.5 w-3.5" />{PAYMENT_LABELS[expense.paymentType] || expense.paymentType}</span>,
                 },
+                { key: 'branch', header: 'الفرع', render: (expense: any) => <span className="text-muted">{expense.branchName || '—'}</span> },
                 { key: 'recipient', header: 'المستفيد', render: (expense: any) => <span className="text-muted">{expense.recipient || '—'}</span> },
                 { key: 'desc', header: 'الوصف والبيان', render: (expense: any) => <span className="block max-w-[260px] truncate text-muted">{expense.description}</span> },
                 { key: 'amount', header: 'المبلغ', render: (expense: any) => <span className="font-black text-danger">{fmt(Number(expense.amount))}</span> },
@@ -304,6 +327,8 @@ const ExpensesManagement: React.FC<{ dateMode: 'today' | 'range' }> = ({ dateMod
                   key: 'actions', header: 'إجراءات',
                   render: (expense: any) => (
                     <span>
+                      {expense.attachment && <a href={expense.attachment} download={expense.attachmentName || 'attachment'} title="المرفق" aria-label="تنزيل المرفق" className="inline-block rounded-lg p-2 text-muted hover:bg-surface-sunken"><Paperclip className="h-4 w-4" /></a>}
+                      {canExport && <button aria-label="طباعة سند الصرف" title="طباعة سند الصرف" onClick={() => printVoucher(expense)} className="rounded-lg p-2 text-muted hover:bg-surface-sunken"><Printer className="h-4 w-4" /></button>}
                       {canEdit && <button aria-label={`تعديل مصروف ${expense.description}`} onClick={() => setEditor({ initial: expense })} className="rounded-lg p-2 text-primary hover:bg-accent-soft"><Pencil className="h-4 w-4" /></button>}
                       {canDelete && <button aria-label={`حذف مصروف ${expense.description}`} onClick={() => removeExpense(expense)} className="rounded-lg p-2 text-danger hover:bg-danger-soft"><Trash2 className="h-4 w-4" /></button>}
                     </span>

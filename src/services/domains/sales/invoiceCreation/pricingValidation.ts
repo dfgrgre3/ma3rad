@@ -5,6 +5,7 @@ import { round2 } from '../../finance/financials';
 import type { CreateSaleDTO } from '../../../../types/sales/serviceTypes';
 
 export function validateProductPricing(sqliteDb: { query: <T = any>(sql: string, params?: any[]) => T[] }, dto: CreateSaleDTO, item: CreateSaleDTO['items'][number], product: any, actor: any, baseUnitPrice: number, quantityM2: number): void {
+  if (item.skipPriceValidation) return;
   if (!Number.isFinite(baseUnitPrice) || baseUnitPrice < 0) throw new Error('سعر بيع الصنف غير صحيح.');
   if (item.pricingSource === 'ORDER') {
     const agreed = dto.orderId && item.orderItemId ? sqliteDb.query<any>(

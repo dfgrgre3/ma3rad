@@ -41,6 +41,10 @@ export interface FormState {
   trackSerials: boolean;
   expiryDate: string;
   storageDurationDays: number;
+  /** Item has a shelf life (expiry lots tracked). */
+  trackExpiry: boolean;
+  /** Default warehouse id, "" when none. */
+  defaultWarehouseId: string;
   /** ids as strings; converted to arrays when building the service payload. */
   approvedSupplierIds: string[];
   storageLocationIds: string[];

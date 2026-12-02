@@ -1,0 +1,409 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ClipboardList, Eye, Ban, Banknote, Printer, Bike, UserRound, StickyNote } from 'lucide-react';
+import { CustomerService } from '../../../services/domains/customers/CustomerService';
+import { RestaurantRecipeService, type RestorableConsumption } from '../../../services/domains/restaurant/RestaurantRecipeService';
+import { PageHeader } from '../../../components/ui/PageHeader';
+import { Card } from '../../../components/ui/Card';
+import { Button } from '../../../components/ui/Button';
+import { DataTable, type DataTableColumn } from '../../../components/ui/DataTable';
+import { Modal } from '../../../components/ui/Modal';
+import { FormField } from '../../../components/ui/FormField';
+import { useToast } from '../../../components/ui/Toast';
+import type { PaymentType } from '../../../types';
+import { LoadingState } from '../../../components/ui/StateViews';
+import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
+import type { RestaurantKitchenStatus, RestaurantOrder, RestaurantServiceMode } from '../../../services/domains/restaurant/types';
+import { PromptModal } from '../shared/PromptModal';
+import { RestaurantExportBar } from '../shared/RestaurantExportBar';
+import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
+import { useAutoRefresh } from '../shared/useAutoRefresh';
+
+const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
+const dateFmt = new Intl.DateTimeFormat('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
+
+const STATUS_LABEL: Record<string, string> = { OPEN: 'مفتوح', BILLED: 'مفوتر', CANCELLED: 'ملغى' };
+const STATUS_COLOR: Record<string, string> = {
+  OPEN: 'bg-accent-soft text-accent-text', BILLED: 'bg-success-soft text-success', CANCELLED: 'bg-danger-soft text-danger',
+};
+const KITCHEN_LABEL: Record<RestaurantKitchenStatus, string> = {
+  NEW: 'جديد', PREPARING: 'قيد التحضير', READY: 'جاهز', SERVED: 'تم التقديم', VOID: 'ملغى',
+};
+const KITCHEN_COLOR: Record<RestaurantKitchenStatus, string> = {
+  NEW: 'bg-accent-soft text-accent-text', PREPARING: 'bg-warning-soft text-warning',
+  READY: 'bg-success-soft text-success', SERVED: 'bg-surface-muted text-muted', VOID: 'bg-danger-soft text-danger',
+};
+const MODE_LABEL: Record<RestaurantServiceMode, string> = {
+  DINE_IN: 'صالة', TAKEAWAY: 'سفري', DELIVERY: 'توصيل', COUNTER: 'كاونتر',
+};
+
+const TABS = [
+  { key: 'OPEN', label: 'نشطة' },
+  { key: 'TODAY', label: 'اليوم' },
+  { key: 'ALL', label: 'الكل' },
+  { key: 'CANCELLED', label: 'ملغاة' },
+] as const;
+type TabKey = typeof TABS[number]['key'];
+
+export const RestaurantOrdersPage: React.FC = () => {
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const toast = useToast();
+  const service = useMemo(() => new RestaurantService(), []);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<TabKey>('OPEN');
+  const [search, setSearch] = useState('');
+  const [modeFilter, setModeFilter] = useState('');
+  const [orders, setOrders] = useState<RestaurantOrder[]>([]);
+  const [selected, setSelected] = useState<RestaurantOrder | null>(null);
+  const [payOpen, setPayOpen] = useState(false);
+  const [paymentType, setPaymentType] = useState<PaymentType>('CASH');
+  const [busy, setBusy] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const recipeService = useMemo(() => new RestaurantRecipeService(), []);
+  const [restoreRows, setRestoreRows] = useState<RestorableConsumption[] | null>(null);
+  const [restoreSel, setRestoreSel] = useState<Record<string, boolean>>({});
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [customerOpen, setCustomerOpen] = useState(false);
+  const [customerId, setCustomerId] = useState('');
+  const customers = useMemo(() => { try { return new CustomerService().getAllCustomers(); } catch { return []; } }, []);
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [waiterFilter, setWaiterFilter] = useState('');
+  const [payFilter, setPayFilter] = useState('');
+  const [minTotal, setMinTotal] = useState('');
+  const [maxTotal, setMaxTotal] = useState('');
+  const [allOrders, setAllOrders] = useState<RestaurantOrder[]>([]);
+
+  const load = (silent?: unknown) => {
+    if (silent !== true) setLoading(true);
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const filters = tab === 'TODAY'
+        ? { status: 'ALL' as const, dateFrom: today, dateTo: today, search: search || undefined }
+        : tab === 'CANCELLED'
+          ? { status: 'CANCELLED' as const, search: search || undefined }
+          : { status: tab === 'OPEN' ? 'OPEN' as const : 'ALL' as const, search: search || undefined };
+      if (modeFilter) (filters as any).serviceMode = modeFilter;
+      if (dateFrom) (filters as any).dateFrom = dateFrom;
+      if (dateTo) (filters as any).dateTo = dateTo;
+      const list = service.getOrders(filters);
+      setAllOrders(list);
+      setOrders(list.filter((o) =>
+        (!waiterFilter || (o.waiterName ?? '').includes(waiterFilter))
+        && (!payFilter || (payFilter === 'PAID' ? o.status === 'BILLED' : o.status === 'OPEN'))
+        && (!minTotal || o.total >= Number(minTotal))
+        && (!maxTotal || o.total <= Number(maxTotal))));
+      const focusId = params.get('order');
+      if (focusId) {
+        const found = service.getOrder(focusId);
+        if (found) setSelected(found);
+      }
+    } catch (e: any) {
+      toast.error('تعذر تحميل الطلبات', e?.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, [tab, search, modeFilter, dateFrom, dateTo, waiterFilter, payFilter, minTotal, maxTotal]);
+
+  const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
+
+  const refreshSelected = (id?: string) => {
+    const target = id ?? selected?.id;
+    if (target) setSelected(service.getOrder(target));
+    load();
+  };
+
+  const columns: DataTableColumn<RestaurantOrder>[] = [
+    { key: 'num', header: 'رقم الطلب', render: (o) => (
+      <span className="font-mono font-semibold">
+        {o.orderNumber}
+        {o.channel === 'QR' && <span className="ms-1 rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-accent-text" title={o.guestName ? `طلب ذاتي — ${o.guestName}` : 'طلب ذاتي QR'}>QR</span>}
+      </span>
+    ) },
+    { key: 'customer', header: 'العميل', render: (o) => <>{o.customerName}{o.tableNumber ? <span className="text-[var(--cerami-muted)]"> — ط{o.tableNumber}</span> : ''}</> },
+    { key: 'mode', header: 'النمط', render: (o) => MODE_LABEL[o.serviceMode] },
+    { key: 'pay', header: 'الدفع', render: (o) => o.status === 'BILLED' ? 'مدفوع' : o.status === 'CANCELLED' ? '—' : 'غير مدفوع' },
+    { key: 'waiter', header: 'الموظف', render: (o) => o.waiterName ?? '—' },
+    { key: 'items', header: 'الأصناف', render: (o) => o.items.filter((i) => i.kitchenStatus !== 'VOID').length },
+    { key: 'total', header: 'الإجمالي', render: (o) => currency.format(o.total) },
+    { key: 'status', header: 'الحالة', render: (o) => <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_COLOR[o.status]}`}>{STATUS_LABEL[o.status]}</span> },
+    { key: 'time', header: 'الوقت', render: (o) => dateFmt.format(new Date(o.createdAt)) },
+    {
+      key: 'actions', header: '', render: (o) => (
+        <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
+          <Button size="sm" variant="ghost" iconOnly leadingIcon={<Eye size={14} />} onClick={() => setSelected(service.getOrder(o.id))} />
+          {o.serviceMode === 'DELIVERY' && (
+            <Button size="sm" variant="ghost" iconOnly title="تتبع التوصيل" leadingIcon={<Bike size={14} />} onClick={() => navigate('/restaurant/delivery')} />
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  const bill = () => {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      const invoice = service.billOrder(selected.id, paymentType, {});
+      toast.success(`تم التحصيل — فاتورة ${invoice.invoiceNumber}`);
+      setPayOpen(false);
+      refreshSelected(selected.id);
+    } catch (e: any) {
+      toast.error('تعذر التحصيل', e?.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openRestore = () => {
+    if (!selected) return;
+    try {
+      const rows = recipeService.getRestorableConsumptions(selected.id);
+      setRestoreRows(rows);
+      setRestoreSel(Object.fromEntries(rows.filter((r) => r.restorableFraction > 0).map((r) => [r.consumptionId, true])));
+    } catch (e: any) { toast.error('تعذر قراءة خصومات المكونات', e?.message); }
+  };
+
+  const doRestore = () => {
+    if (!selected || !restoreRows) return;
+    const picks = restoreRows.filter((r) => restoreSel[r.consumptionId] && r.restorableFraction > 0)
+      .map((r) => ({ consumptionId: r.consumptionId, fraction: r.restorableFraction }));
+    try {
+      const res = recipeService.restoreConsumptions(selected.id, picks);
+      toast.success(`تم رد مكونات ${res.restoredLines} سطر إلى المخزون`);
+      setRestoreRows(null);
+      refreshSelected(selected.id);
+    } catch (e: any) { toast.error('تعذر رد المكونات', e?.message); }
+  };
+
+  const printOrder = (kind: 'ORDER' | 'INVOICE') => {
+    if (!selected) return;
+    try { service.logOrderReprint(selected.id, kind); } catch { /* audit is best-effort for print */ }
+    window.print();
+    refreshSelected(selected.id);
+  };
+
+  const act = (fn: () => void, success: string) => {
+    try { fn(); toast.success(success); refreshSelected(); }
+    catch (e: any) { toast.error('تعذر تنفيذ العملية', e?.message); }
+  };
+
+  return (
+    <div className="space-y-4 p-6" dir="rtl">
+      <PageHeader
+        title="الطلبات"
+        description="الطلبات النشطة والسجل الكامل مع التفاصيل والإجراءات"
+        actions={(
+          <div className="flex flex-wrap items-center gap-2">
+            <AutoRefreshToggle value={autoRefresh} onChange={setAutoRefresh} />
+            <RestaurantExportBar
+              title="طلبات المطعم" subtitle={`التبويب: ${TABS.find((t) => t.key === tab)?.label ?? ''}`} fileName={`restaurant-orders-${tab.toLowerCase()}`}
+              kpis={[{ label: 'عدد الطلبات', value: orders.length }, { label: 'الإجمالي', value: currency.format(orders.reduce((s, o) => s + o.total, 0)) }]}
+              columns={[{ key: 'number', label: 'رقم الطلب' }, { key: 'customer', label: 'العميل' }, { key: 'table', label: 'الطاولة' },
+                { key: 'mode', label: 'النمط' }, { key: 'waiter', label: 'النادل' }, { key: 'items', label: 'الأصناف', type: 'number' },
+                { key: 'total', label: 'الإجمالي', type: 'number' }, { key: 'status', label: 'الحالة' }, { key: 'time', label: 'الوقت' }]}
+              rows={orders.map((o) => ({
+                number: o.orderNumber, customer: o.customerName, table: o.tableNumber ?? '', mode: MODE_LABEL[o.serviceMode], waiter: o.waiterName ?? '',
+                items: o.items.filter((i) => i.kitchenStatus !== 'VOID').length, total: o.total, status: STATUS_LABEL[o.status], time: dateFmt.format(new Date(o.createdAt)),
+              }))}
+            />
+            <Button variant="primary" leadingIcon={<ClipboardList size={16} />} onClick={() => navigate('/restaurant/pos')}>طلب جديد</Button>
+          </div>
+        )}
+      />
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {[
+          { label: 'إجمالي الطلبات', value: allOrders.length },
+          { label: 'الطلبات المفتوحة', value: allOrders.filter((o) => o.status === 'OPEN').length },
+          { label: 'الطلبات المكتملة', value: allOrders.filter((o) => o.status === 'BILLED').length },
+          { label: 'الطلبات الملغاة', value: allOrders.filter((o) => o.status === 'CANCELLED').length },
+        ].map((k) => (
+          <Card key={k.label} className="p-3"><div className="text-xs text-[var(--cerami-muted)]">{k.label}</div><div className="text-xl font-black">{k.value}</div></Card>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <input type="date" className="rounded-lg border px-2 py-1.5" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} aria-label="من تاريخ" />
+        <input type="date" className="rounded-lg border px-2 py-1.5" value={dateTo} onChange={(e) => setDateTo(e.target.value)} aria-label="إلى تاريخ" />
+        <input className="rounded-lg border px-2 py-1.5" placeholder="الكاشير / الموظف" value={waiterFilter} onChange={(e) => setWaiterFilter(e.target.value)} />
+        <select className="rounded-lg border px-2 py-1.5" value={payFilter} onChange={(e) => setPayFilter(e.target.value)}>
+          <option value="">كل حالات الدفع</option><option value="PAID">مدفوع</option><option value="UNPAID">غير مدفوع</option>
+        </select>
+        <input type="number" className="w-24 rounded-lg border px-2 py-1.5" placeholder="السعر من" value={minTotal} onChange={(e) => setMinTotal(e.target.value)} />
+        <input type="number" className="w-24 rounded-lg border px-2 py-1.5" placeholder="السعر إلى" value={maxTotal} onChange={(e) => setMaxTotal(e.target.value)} />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {TABS.map((t) => (
+          <button key={t.key} onClick={() => setTab(t.key)}
+            className={`rounded-full px-4 py-1.5 text-sm border ${tab === t.key ? 'bg-[var(--cerami-primary)] text-white border-transparent' : 'bg-white'}`}>
+            {t.label}
+          </button>
+        ))}
+        <input className="ms-auto rounded-lg border px-3 py-1.5 text-sm" placeholder="بحث برقم الطلب أو العميل…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select className="rounded-lg border px-2 py-1.5 text-sm" value={modeFilter} onChange={(e) => setModeFilter(e.target.value)}>
+          <option value="">كل الأنماط</option>
+          <option value="DINE_IN">صالة</option><option value="TAKEAWAY">سفري</option>
+          <option value="DELIVERY">توصيل</option><option value="COUNTER">كاونتر</option>
+        </select>
+      </div>
+
+      <Card className="p-4">
+        {loading ? <LoadingState /> : (
+          <DataTable ariaLabel="طلبات المطعم" columns={columns} rows={orders}
+            rowKey={(o) => o.id} onRowClick={(o) => setSelected(service.getOrder(o.id))}
+            emptyTitle="لا توجد طلبات" emptyDescription="جرّب تغيير التبويب أو الفلاتر" />
+        )}
+      </Card>
+
+      <PromptModal open={cancelOpen} onClose={() => setCancelOpen(false)} title="إلغاء الطلب" label="سبب الإلغاء (اختياري)" confirmLabel="إلغاء الطلب" danger
+        onSubmit={(reason) => { setCancelOpen(false); if (selected) act(() => service.cancelOrder(selected.id, reason || undefined), 'تم إلغاء الطلب'); }} />
+
+      <PromptModal open={noteOpen} onClose={() => setNoteOpen(false)} title="إضافة ملاحظة" label="الملاحظة" confirmLabel="حفظ"
+        onSubmit={(text) => { setNoteOpen(false); if (selected) act(() => service.addOrderNote(selected.id, text), 'تمت إضافة الملاحظة'); }} />
+
+      <Modal open={!!restoreRows} onClose={() => setRestoreRows(null)} title="ردّ مكونات الوصفات إلى المخزون" size="lg"
+        footer={<>
+          <Button variant="secondary" onClick={() => setRestoreRows(null)}>إغلاق</Button>
+          <Button variant="primary" disabled={!restoreRows?.some((r) => restoreSel[r.consumptionId] && r.restorableFraction > 0)} onClick={doRestore}>ردّ المحدد</Button>
+        </>}>
+        {restoreRows && restoreRows.length === 0 && <p className="text-sm text-[var(--cerami-muted)]">لم تُخصم مكونات لهذه الفاتورة (الوصفات غير مفعّل بها الخصم، أو الطلب قديم).</p>}
+        {restoreRows && restoreRows.length > 0 && (
+          <div className="space-y-2 text-sm">
+            <p className="text-xs text-[var(--cerami-muted)]">
+              يُرد فقط ما يبرره مرتجع أو إلغاء الفاتورة. الطبق المقدَّم استُهلكت مكوناته فعليًا — لا تردّها إلا إذا لم تُستهلك فعلًا (خطأ إدخال، إلغاء قبل التحضير).
+            </p>
+            {restoreRows.map((r) => (
+              <label key={r.consumptionId} className={`flex items-start gap-2 rounded-lg border p-2 ${r.restorableFraction <= 0 ? 'opacity-50' : ''}`}>
+                <input type="checkbox" disabled={r.restorableFraction <= 0} checked={!!restoreSel[r.consumptionId]}
+                  onChange={(e) => setRestoreSel({ ...restoreSel, [r.consumptionId]: e.target.checked })} />
+                <span className="flex-1">
+                  <b>{r.soldProductName}</b>{r.soldQuantity != null ? ` ×${r.soldQuantity}` : ''}
+                  <span className="block text-xs">{r.lines.map((l) => `${l.productName} ${Number(l.quantity.toFixed(3))}`).join('، ')}</span>
+                  <span className="block text-xs text-[var(--cerami-muted)]">
+                    {r.reason}{r.reversedFraction > 0 ? ` — رُد سابقًا ${Math.round(r.reversedFraction * 100)}%` : ''}
+                    {r.restorableFraction > 0 ? ` — قابل للرد ${Math.round(r.restorableFraction * 100)}%` : ' — لا شيء قابل للرد'}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={customerOpen} onClose={() => setCustomerOpen(false)} title="تغيير العميل" size="sm"
+        footer={<>
+          <Button variant="secondary" onClick={() => setCustomerOpen(false)}>إلغاء</Button>
+          <Button variant="primary" onClick={() => { setCustomerOpen(false); if (selected) act(() => service.changeOrderCustomer(selected.id, customerId), 'تم تغيير العميل'); }}>حفظ</Button>
+        </>}>
+        <FormField label="العميل" required>
+          <select className="w-full rounded-lg border px-2 py-1.5" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+            {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </FormField>
+      </Modal>
+
+      <Modal open={!!selected} onClose={() => setSelected(null)} title={selected ? `طلب ${selected.orderNumber}` : ''} size="xl"
+        footer={selected?.status === 'OPEN' ? (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" leadingIcon={<Printer size={14} />} onClick={() => printOrder('ORDER')}>طباعة</Button>
+            <Button variant="secondary" leadingIcon={<UserRound size={14} />} onClick={() => { setCustomerId(selected.customerId); setCustomerOpen(true); }}>تغيير العميل</Button>
+            <Button variant="secondary" leadingIcon={<StickyNote size={14} />} onClick={() => setNoteOpen(true)}>إضافة ملاحظة</Button>
+            <Button variant="danger" leadingIcon={<Ban size={14} />} onClick={() => setCancelOpen(true)}>إلغاء الطلب</Button>
+            <Button variant="primary" leadingIcon={<Banknote size={14} />} onClick={() => setPayOpen(true)}>تحصيل</Button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {selected?.status === 'BILLED' && <Button variant="secondary" leadingIcon={<Printer size={14} />} onClick={() => printOrder('INVOICE')}>إعادة طباعة الفاتورة</Button>}
+            {selected?.status === 'BILLED' && <Button variant="secondary" onClick={openRestore}>ردّ المكونات للمخزون</Button>}
+            <Button variant="secondary" leadingIcon={<StickyNote size={14} />} onClick={() => setNoteOpen(true)}>إضافة ملاحظة</Button>
+          </div>
+        )}>
+        {selected && selected.status === 'OPEN' && (
+          <Modal open={payOpen} onClose={() => setPayOpen(false)} title={`تحصيل الطلب ${selected.orderNumber}`} size="sm"
+            footer={<>
+              <Button variant="secondary" onClick={() => setPayOpen(false)}>إلغاء</Button>
+              <Button variant="primary" loading={busy} onClick={bill}>تحصيل — {currency.format(selected.total)}</Button>
+            </>}>
+            <FormField label="وسيلة الدفع" required>
+              <select className="w-full rounded-lg border px-2 py-1.5" value={paymentType} onChange={(e) => setPaymentType(e.target.value as PaymentType)}>
+                <option value="CASH">نقدي</option>
+                <option value="CARD">بطاقة</option>
+                <option value="WALLET">محفظة إلكترونية</option>
+                <option value="BANK_TRANSFER">تحويل بنكي</option>
+              </select>
+            </FormField>
+          </Modal>
+        )}
+        {selected && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+              <div><span className="text-[var(--cerami-muted)]">العميل: </span>{selected.customerName}{selected.channel === 'QR' && selected.guestName ? <span className="text-[var(--cerami-muted)]"> ({selected.guestName}{selected.guestPhone ? ` — ${selected.guestPhone}` : ''})</span> : null}</div>
+              <div><span className="text-[var(--cerami-muted)]">النمط: </span>{MODE_LABEL[selected.serviceMode]}</div>
+              <div><span className="text-[var(--cerami-muted)]">النادل: </span>{selected.waiterName ?? '—'}</div>
+              <div><span className="text-[var(--cerami-muted)]">الوقت: </span>{dateFmt.format(new Date(selected.createdAt))}</div>
+              {selected.tableNumber != null && <div><span className="text-[var(--cerami-muted)]">الطاولة: </span>{selected.tableNumber}</div>}
+              {selected.deliveryAddress && <div className="col-span-2"><span className="text-[var(--cerami-muted)]">التوصيل: </span>{selected.deliveryAddress} {selected.deliveryPhone ? `— ${selected.deliveryPhone}` : ''}</div>}
+              {selected.notes && <div className="col-span-2"><span className="text-[var(--cerami-muted)]">ملاحظات: </span>{selected.notes}</div>}
+            </div>
+
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b text-[var(--cerami-muted)]">
+                  <th className="py-2 text-start font-medium">الصنف</th>
+                  <th className="py-2 text-start font-medium">الإضافات</th>
+                  <th className="py-2 text-start font-medium">ملاحظة</th>
+                  <th className="py-2 text-start font-medium">الكمية</th>
+                  <th className="py-2 text-start font-medium">السعر</th>
+                  <th className="py-2 text-start font-medium">حالة المطبخ</th>
+                  <th className="py-2 text-start font-medium"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {selected.items.map((i) => (
+                  <tr key={i.id} className={`border-b last:border-0 ${i.kitchenStatus === 'VOID' ? 'opacity-50 line-through' : ''}`}>
+                    <td className="py-2">{i.productName}</td>
+                    <td className="py-2 text-xs text-[var(--cerami-muted)]">{i.modifiers.map((m) => m.name).join('، ') || '—'}</td>
+                    <td className="py-2 text-xs">{i.notes ?? '—'}</td>
+                    <td className="py-2">{i.quantity}</td>
+                    <td className="py-2">{currency.format(i.lineTotal)}</td>
+                    <td className="py-2"><span className={`rounded-full px-2 py-0.5 text-xs ${KITCHEN_COLOR[i.kitchenStatus]}`}>{KITCHEN_LABEL[i.kitchenStatus]}</span></td>
+                    <td className="py-2">
+                      {selected.status === 'OPEN' && i.kitchenStatus !== 'VOID' && i.kitchenStatus !== 'SERVED' && (
+                        <Button size="sm" variant="ghost" onClick={() => act(() => service.voidOrderItem(i.id, 'إلغاء من شاشة الطلبات'), 'تم إلغاء البند')}>إلغاء البند</Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <div className="text-sm">
+              <div className="mb-1 font-bold">سجل المراجعة والحالة</div>
+              <ul className="max-h-40 space-y-1 overflow-auto text-xs">
+                {(() => { try { return service.getOrderAuditLog(selected.id); } catch { return []; } })().map((a) => (
+                  <li key={a.id} className="flex gap-2 border-b py-1">
+                    <span className="text-[var(--cerami-muted)]">{a.createdAt}</span>
+                    <b>{a.action}</b><span>— {a.userName}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="flex justify-end gap-6 text-sm border-t pt-3">
+              <span>الإجمالي الفرعي: <b>{currency.format(selected.subtotal)}</b></span>
+              <span>الخصم: <b>{currency.format(selected.discountMinor / 100)}</b></span>
+              <span>الخدمة: <b>{currency.format(selected.serviceChargeMinor / 100)}</b></span>
+              <span>الضريبة: <b>{currency.format(selected.taxMinor / 100)}</b></span>
+              <span className="text-base">الإجمالي: <b className="text-[var(--cerami-primary)]">{currency.format(selected.total)}</b></span>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+};

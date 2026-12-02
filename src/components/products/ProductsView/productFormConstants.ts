@@ -50,6 +50,8 @@ export const PRODUCT_FORM_FIELD_LABELS: Record<keyof FormState, string> = {
   trackSerials: 'يتطلب رقمًا تسلسليًا (Serial)',
   expiryDate: 'تاريخ الصلاحية',
   storageDurationDays: 'مدة التخزين (يوم)',
+  trackExpiry: 'للصنف تاريخ صلاحية',
+  defaultWarehouseId: 'المخزن الافتراضي',
   approvedSupplierIds: 'الموردون المعتمدون',
   storageLocationIds: 'أماكن التخزين المناسبة',
   altUnits: 'وحدات القياس البديلة',

@@ -2,7 +2,7 @@ import { runWithSodOverride } from '../../../utils/sod/runWithSodOverride';
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   ClipboardList, Plus, Search, FileText, Loader2, X, Trash2,
-  XCircle, Truck, FileSpreadsheet, Sparkles, CheckCircle2
+  XCircle, Truck, FileSpreadsheet, Sparkles, CheckCircle2, Printer, Pencil
 } from 'lucide-react';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -20,6 +20,8 @@ import { Product } from '../../../types';
 import { getProductUnitLabel } from '../../../utils/products/productUnits';
 
 import { useToast } from '../../../components/ui/Toast';
+import { ConvertToOrderModal } from './ConvertToOrderModal';
+import { printPurchaseRequest } from '../../../utils/purchases/printPurchaseRequest';
 import { DataTable } from '../../../components/ui/DataTable';
 import { SavedFiltersMenu } from '../../../components/ui/SavedFiltersMenu';
 const STATUS_LABELS: Record<PurchaseRequestStatus, { label: string; color: string }> = {
@@ -70,6 +72,8 @@ export const PurchaseRequestsPage: React.FC = () => {
   // New Request Modal
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [convertTarget, setConvertTarget] = useState<PurchaseRequest | null>(null);
   const [warehouseId, setWarehouseId] = useState('');
   const [neededBy, setNeededBy] = useState('');
   const [priority, setPriority] = useState<RequestPriority>('NORMAL');
@@ -98,16 +102,19 @@ export const PurchaseRequestsPage: React.FC = () => {
     load();
   }, [load]);
 
-  const openModal = () => {
+  const openModal = (editRow?: PurchaseRequest) => {
     (async () => {
       try {
         setProducts(await new ProductService().getAllProductsAsync());
         setWarehouses(new OperationsService().getWarehouses().map((w) => ({ id: w.id, name: w.name })));
-        setWarehouseId('');
-        setNeededBy('');
-        setPriority('NORMAL');
-        setNotes('');
-        setLines([{ productId: '', quantityM2: 0, estimatedUnitCost: 0, notes: '' }]);
+        setEditingId(editRow ? editRow.id : null);
+        setWarehouseId(editRow?.warehouseId || '');
+        setNeededBy(editRow?.neededBy || '');
+        setPriority(editRow?.priority || 'NORMAL');
+        setNotes(editRow?.notes || '');
+        setLines(editRow
+          ? service.getItems(editRow.id).map((i: any) => ({ productId: i.product_id, quantityM2: Number(i.quantity_m2), estimatedUnitCost: Number(i.estimated_unit_cost) || 0, notes: i.notes || '' }))
+          : [{ productId: '', quantityM2: 0, estimatedUnitCost: 0, notes: '' }]);
         setModalOpen(true);
       } catch (e: any) {
         toast.warning(e?.message);
@@ -129,6 +136,7 @@ export const PurchaseRequestsPage: React.FC = () => {
     try {
       setProducts(new ProductService().getAllProducts());
       setWarehouses(new OperationsService().getWarehouses().map((w) => ({ id: w.id, name: w.name })));
+      setEditingId(null);
       setWarehouseId('');
       setNeededBy('');
       setPriority('HIGH');
@@ -164,13 +172,14 @@ export const PurchaseRequestsPage: React.FC = () => {
     if (payload.length === 0) return toast.warning('أضف صنفاً واحداً على الأقل.');
     setSaving(true);
     try {
-      service.createRequest({
+      const input = {
         warehouseId: warehouseId || undefined,
         neededBy: neededBy || undefined,
         priority,
         notes: notes || undefined,
         items: payload,
-      });
+      };
+      if (editingId) service.updateRequest(editingId, input); else service.createRequest(input);
       setModalOpen(false);
       load();
     } catch (err: any) {
@@ -178,6 +187,20 @@ export const PurchaseRequestsPage: React.FC = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  const printRequest = (r: PurchaseRequest) => {
+    try { printPurchaseRequest(r, service.getItems(r.id)); }
+    catch (e: any) { toast.error(e?.message || 'تعذرت الطباعة.'); }
+  };
+
+  const convertToOrder = (input: { supplierId: string; warehouseId?: string }) => {
+    if (!convertTarget) return;
+    const order = service.convertToOrder(convertTarget.id, input);
+    toast.success(`تم إنشاء أمر الشراء ${order.orderNumber} كمسودة.`);
+    setConvertTarget(null);
+    load();
+    navigate(`/purchases/orders/${order.id}`);
   };
 
   const decide = (r: PurchaseRequest, status: 'APPROVED' | 'REJECTED' | 'ORDERED' | 'CANCELLED') => {
@@ -221,7 +244,7 @@ export const PurchaseRequestsPage: React.FC = () => {
             )}
             {canCreate && canManageItems && (
               <ActivityGate element="new-request"><button
-                onClick={openModal}
+                onClick={() => openModal()}
                 className="flex items-center gap-2 px-4 py-2 bg-warning hover:bg-warning text-white rounded-xl text-sm font-semibold transition shrink-0"
               >
                 <Plus className="w-4 h-4" /> {newRequestLabel}
@@ -320,6 +343,8 @@ export const PurchaseRequestsPage: React.FC = () => {
                                     <button onClick={() => navigate(`/purchases/requests/${req.id}`)} className="flex items-center gap-1 text-xs text-primary hover:text-primary font-bold">
                                       <FileText className="w-3.5 h-3.5" /> التفاصيل
                                     </button>
+                                    <button onClick={() => printRequest(req)} className="p-1 rounded-lg bg-surface-muted text-ink-secondary border border-line" title="طباعة الطلب"><Printer className="w-3.5 h-3.5" /></button>
+                                    {req.status === 'PENDING' && canCreate && <button onClick={() => openModal(req)} className="p-1 rounded-lg bg-surface-muted text-ink-secondary border border-line" title="تعديل الطلب"><Pencil className="w-3.5 h-3.5" /></button>}
                                     {req.status === 'PENDING' && (canApprove || canReject || canCancelRequest) && (
                                       <div className="flex gap-1">
                                         {canApprove && <button onClick={() => decide(req, 'APPROVED')} className="p-1 rounded-lg bg-success-soft text-success border border-success-border hover:bg-success-soft" title="اعتماد الطلب"><CheckCircle2 className="w-3.5 h-3.5" /></button>}
@@ -333,7 +358,7 @@ export const PurchaseRequestsPage: React.FC = () => {
                                           <FileSpreadsheet className="w-3 h-3" /> RFQ
                                         </button>
                                         {canApprove && (
-                                          <button onClick={() => decide(req, 'ORDERED')} className="flex items-center gap-1 px-2 py-1 rounded-lg bg-success-soft text-success border border-success-border text-[10px] font-bold hover:bg-success-soft" title="أمر شراء مباشر">
+                                          <button onClick={() => setConvertTarget(req)} className="flex items-center gap-1 px-2 py-1 rounded-lg bg-success-soft text-success border border-success-border text-[10px] font-bold hover:bg-success-soft" title="تحويل إلى أمر شراء">
                                             <Truck className="w-3 h-3" /> أمر شراء
                                           </button>
                                         )}
@@ -414,11 +439,13 @@ export const PurchaseRequestsPage: React.FC = () => {
       )}
 
       {/* Modal: New Purchase Request */}
+      {convertTarget && <ConvertToOrderModal request={convertTarget} onClose={() => setConvertTarget(null)} onConfirm={convertToOrder} />}
+
       {modalOpen && (
         <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-surface rounded-2xl border border-line shadow-2xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-extrabold text-ink">تقديم طلب توريد جديد</h3>
+              <h3 className="text-base font-extrabold text-ink">{editingId ? 'تعديل طلب الشراء' : 'تقديم طلب توريد جديد'}</h3>
               <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken">
                 <X className="w-4 h-4" />
               </button>

@@ -309,6 +309,18 @@ export const App: React.FC = () => {
       });
   }, [dbReady]);
 
+  // QR self-ordering: register the IPC bridge and push the persisted QR
+  // settings to the main-process HTTP server once the DB and session exist.
+  useEffect(() => {
+    if (!dbReady || !currentUser) return;
+    void import('../services/domains/restaurant/QrMenuBridge')
+      .then((m) => {
+        m.initQrMenuBridge();
+        void m.pushQrMenuConfig();
+      })
+      .catch(() => { /* QR menu unavailable in this build */ });
+  }, [dbReady, currentUser?.id]);
+
   useEffect(() => {
     if (!currentUser) return;
     let cancelled = false;

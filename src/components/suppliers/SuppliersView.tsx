@@ -5,7 +5,7 @@ import { useIdempotencyKey } from '../../hooks/shared/useIdempotencyKey';
 import { 
   Plus, Search, DollarSign, FileText, Download, Printer,
   Building2, Pencil, Power,
-  CalendarDays, Upload, ExternalLink
+  CalendarDays, Upload, ExternalLink, FilePlus, ShoppingBag
 } from 'lucide-react';
 import { SupplierService } from '../../services/domains/suppliers/SupplierService';
 import { Supplier, PaymentType } from '../../types';
@@ -101,6 +101,7 @@ export const SuppliersView: React.FC = () => {
   const canPay = PermissionService.can(currentUser, 'ui.suppliers.suppliers.payment');
   const canExport = PermissionService.can(currentUser, 'ui.suppliers.suppliers.export');
   const canViewPurchases = PermissionService.can(currentUser, 'ui.purchases.invoices.view');
+  const canCreatePurchase = PermissionService.can(currentUser, 'ui.purchases.invoices.create');
   const canViewFinancials = PermissionService.can(currentUser, 'ui.finance.receivables.view');
   const canApproveFinancials = PermissionService.can(currentUser, 'ui.finance.receivables.approve');
   const canImport = PermissionService.can(currentUser, 'ui.settings.hub.view');
@@ -399,6 +400,10 @@ export const SuppliersView: React.FC = () => {
                 ),
               },
               { key: 'phone', header: 'الهاتف', render: (s: any) => <span className="font-mono">{s.phone}</span> },
+              { key: 'email', header: 'البريد الإلكتروني', render: (s: any) => <span className="text-xs">{s.email || '—'}</span> },
+              { key: 'address', header: 'العنوان', render: (s: any) => <span className="text-xs">{s.address || '—'}</span> },
+              { key: 'taxNumber', header: 'الرقم الضريبي', render: (s: any) => <span className="font-mono text-xs">{s.taxNumber || '—'}</span> },
+              { key: 'status', header: 'الحالة', render: (s: any) => <span className="erp-badge">{s.isActive === 0 ? 'غير نشط' : 'نشط'}</span> },
               ...(canViewPurchases ? [{
                 key: 'purchases', header: 'إجمالي المشتريات',
                 render: (s: any) => <span className="font-bold">{CeramicMath.formatCurrency(s.totalPurchases)}</span>,
@@ -444,6 +449,34 @@ export const SuppliersView: React.FC = () => {
                     >
                       <FileText className="h-4 w-4" />
                     </Button>}
+                    {canPay && s.isActive !== 0 && <Button
+                      variant="success"
+                      size="sm"
+                      iconOnly
+                      title="تسجيل دفعة"
+                      aria-label="تسجيل دفعة"
+                      onClick={(e) => { e.stopPropagation(); handleOpenStatement(s); setIsPaymentModalOpen(true); }}
+                    >
+                      <DollarSign className="h-4 w-4" />
+                    </Button>}
+                    {canCreatePurchase && s.isActive !== 0 && <Link
+                      to={`/purchases?supplierId=${encodeURIComponent(s.id)}&new=1`}
+                      onClick={(e) => e.stopPropagation()}
+                      title="تسجيل فاتورة"
+                      aria-label="تسجيل فاتورة"
+                      className="erp-btn erp-btn--secondary erp-btn--sm erp-btn--icon"
+                    >
+                      <FilePlus className="h-4 w-4" />
+                    </Link>}
+                    {canViewPurchases && <Link
+                      to={`/suppliers/${s.id}?tab=invoices`}
+                      onClick={(e) => e.stopPropagation()}
+                      title="عرض المشتريات"
+                      aria-label="عرض المشتريات"
+                      className="erp-btn erp-btn--secondary erp-btn--sm erp-btn--icon"
+                    >
+                      <ShoppingBag className="h-4 w-4" />
+                    </Link>}
                     <Link
                       to={`/suppliers/${s.id}`}
                       onClick={(e) => e.stopPropagation()}

@@ -25,7 +25,11 @@ export class ReservationService {
   private branchAccess = new BranchAccessService();
 
   public getReservations(filters: { status?: string; search?: string } = {}): StockReservation[] {
-    PermissionService.require(AuthService.requireAuth(), 'ui.inventory.hub.view');
+    const actor = AuthService.requireAuth();
+    // نفس أكواد العرض التي تستخدمها الصفحات: صلاحية الحجوزات أو عرض المخزون.
+    const canView = ['ui.inventory.hub.view', 'ui.inventory.reservations.view', 'inventory.reservations.view', 'inventory.view']
+      .some((perm) => PermissionService.can(actor, perm));
+    if (!canView) PermissionService.require(actor, 'ui.inventory.hub.view');
     let sql = `
       SELECT r.id, r.product_id AS productId, p.name AS productName, p.sku AS productSku,
              p.product_type AS productType, p.base_unit AS baseUnit, p.custom_unit AS customUnit,

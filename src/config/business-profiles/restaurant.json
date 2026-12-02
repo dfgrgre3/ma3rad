@@ -1,0 +1,357 @@
+{
+  "schemaVersion": 1,
+  "profileVersion": 1,
+  "id": "restaurant",
+  "name": {
+    "ar": "مطاعم ومقاهي",
+    "en": "Restaurants and cafés"
+  },
+  "description": {
+    "ar": "صالة وطاولات وطلبات POS ومطبخ وصفات ومخزون وتوصيل وولاء",
+    "en": "Floor plan, POS orders, kitchen, recipes, inventory, delivery and loyalty"
+  },
+  "category": "food_service",
+  "configuration": {
+    "businessModel": "mixed",
+    "trackInventory": true,
+    "units": [
+      "PIECE",
+      "KG",
+      "LITER",
+      "BOX",
+      "PACK"
+    ],
+    "customUnits": [
+      "حصة",
+      "وجبة"
+    ],
+    "productAttributes": [
+      "نوع الوجبة",
+      "مستوى الحدة",
+      "النظام الغذائي",
+      "مدة التحضير",
+      "المكونات الرئيسية",
+      "درجة الحرارة"
+    ],
+    "productAttributeDefinitions": [
+      {
+        "code": "MEAL_TYPE",
+        "name": "نوع الوجبة",
+        "dataType": "SELECT",
+        "options": [
+          "مقبلات",
+          "طبق رئيسي",
+          "حلويات",
+          "مشروبات",
+          "قهوة",
+          "شاي"
+        ]
+      },
+      {
+        "code": "SPICE_LEVEL",
+        "name": "مستوى الحدة",
+        "dataType": "SELECT",
+        "options": [
+          "عادي",
+          "وسط",
+          "حار",
+          "حار جدًا"
+        ]
+      },
+      {
+        "code": "DIET_TAG",
+        "name": "النظام الغذائي",
+        "dataType": "MULTI_SELECT",
+        "options": [
+          "نباتي",
+          "صيام",
+          "خالٍ من الغلوتين",
+          "خالٍ من المكسرات",
+          "حلال"
+        ]
+      },
+      {
+        "code": "PREP_TIME",
+        "name": "مدة التحضير",
+        "dataType": "NUMBER",
+        "unit": "دقيقة"
+      },
+      {
+        "code": "SERVING_TEMP",
+        "name": "درجة الحرارة",
+        "dataType": "SELECT",
+        "options": [
+          "ساخن",
+          "دافئ",
+          "بارد",
+          "مثلج"
+        ]
+      }
+    ]
+  },
+  "modules": {
+    "enabledByDefault": [
+      "restaurant",
+      "sales",
+      "inventory",
+      "customers",
+      "finance",
+      "operations",
+      "reports",
+      "manufacturing"
+    ],
+    "optional": [
+      "purchasing",
+      "approvals",
+      "documents",
+      "projects",
+      "hr"
+    ]
+  },
+  "support": {
+    "profileDefaults": "implemented",
+    "productAttributes": "text-and-typed-profile-fields",
+    "industrySpecificWorkflows": "implemented",
+    "industrySpecificReports": "implemented",
+    "industrySpecificDocumentTemplates": "implemented",
+    "typedCustomFieldStorage": "implemented-for-profile-declared-fields"
+  },
+  "dashboard": [
+    {
+      "id": "today_sales",
+      "label": {
+        "ar": "مبيعات اليوم",
+        "en": "today_sales"
+      },
+      "source": "sales",
+      "format": "currency"
+    },
+    {
+      "id": "today_orders",
+      "label": {
+        "ar": "طلبات اليوم",
+        "en": "today_orders"
+      },
+      "source": "sales",
+      "format": "number"
+    },
+    {
+      "id": "avg_ticket",
+      "label": {
+        "ar": "متوسط الفاتورة",
+        "en": "avg_ticket"
+      },
+      "source": "sales",
+      "format": "currency"
+    },
+    {
+      "id": "low_stock",
+      "label": {
+        "ar": "نواقص المخزون",
+        "en": "low_stock"
+      },
+      "source": "inventory",
+      "format": "number"
+    },
+    {
+      "id": "receivables",
+      "label": {
+        "ar": "ديون العملاء",
+        "en": "receivables"
+      },
+      "source": "finance",
+      "format": "currency"
+    }
+  ],
+  "reports": [
+    {
+      "id": "r0",
+      "reportId": "sales-analysis",
+      "category": "sales",
+      "label": {
+        "ar": "تحليل المبيعات",
+        "en": "sales-analysis"
+      }
+    },
+    {
+      "id": "r1",
+      "reportId": "product-sales",
+      "category": "sales",
+      "label": {
+        "ar": "مبيعات الأصناف",
+        "en": "product-sales"
+      }
+    },
+    {
+      "id": "r2",
+      "reportId": "branch-performance",
+      "category": "sales",
+      "label": {
+        "ar": "أداء الفروع",
+        "en": "branch-performance"
+      }
+    },
+    {
+      "id": "r3",
+      "reportId": "shift-closing",
+      "category": "sales",
+      "label": {
+        "ar": "إغلاق الورديات",
+        "en": "shift-closing"
+      }
+    },
+    {
+      "id": "r4",
+      "reportId": "inventory-balances",
+      "category": "inventory",
+      "label": {
+        "ar": "أرصدة المخزون",
+        "en": "inventory-balances"
+      }
+    }
+  ],
+  "printTemplates": [
+    {
+      "id": "restaurant_receipt",
+      "documentType": "sales_invoice",
+      "templateId": "table",
+      "label": {
+        "ar": "فاتورة مطعم حرارية",
+        "en": "Restaurant thermal receipt"
+      }
+    }
+  ],
+  "features": [
+    "خريطة صالة وطاولات",
+    "شاشة طلبات POS",
+    "شاشة مطبخ KDS",
+    "وصفات وخصم مخزون تلقائي",
+    "إضافات ومجموعات تعديل",
+    "حجوزات وقائمة انتظار",
+    "توصيل داخلي ومنصات خارجية",
+    "نقاط ولاء وكوبونات",
+    "تقييمات العملاء",
+    "تقارير مطعم",
+    "فروع متعددة"
+  ],
+  "permissions": {
+    "roles": [
+      {
+        "role": "RESTAURANT_CASHIER",
+        "name": "كاشير مطعم",
+        "permissions": [
+          "restaurant.view",
+          "restaurant.orders.create",
+          "restaurant.orders.update",
+          "restaurant.menu.view",
+          "sales.create",
+          "sales.invoice.print",
+          "customers.view",
+          "cashier.view",
+          "cashier.shift",
+          "cashier.shift.open",
+          "cashier.shift.close"
+        ]
+      },
+      {
+        "role": "RESTAURANT_WAITER",
+        "name": "نادل",
+        "permissions": [
+          "restaurant.view",
+          "restaurant.orders.create",
+          "restaurant.orders.update",
+          "restaurant.reservations.manage",
+          "customers.view"
+        ]
+      },
+      {
+        "role": "RESTAURANT_CHEF",
+        "name": "طباخ / محضر",
+        "permissions": [
+          "restaurant.view",
+          "restaurant.kitchen.manage",
+          "restaurant.menu.view"
+        ]
+      },
+      {
+        "role": "RESTAURANT_MANAGER",
+        "name": "مدير مطعم",
+        "permissions": [
+          "restaurant.view",
+          "restaurant.manage",
+          "restaurant.menu.manage",
+          "restaurant.recipes.manage",
+          "restaurant.kitchen.manage",
+          "restaurant.reservations.manage",
+          "restaurant.delivery.manage",
+          "restaurant.loyalty.manage",
+          "restaurant.coupons.manage",
+          "restaurant.feedback.manage",
+          "restaurant.reports.view",
+          "restaurant.settings.manage",
+          "sales.view",
+          "inventory.view",
+          "reports.view",
+          "finance.view"
+        ]
+      },
+      {
+        "role": "RESTAURANT_DRIVER",
+        "name": "سائق توصيل",
+        "permissions": [
+          "restaurant.view",
+          "restaurant.delivery.manage"
+        ]
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "order_lifecycle",
+      "label": {
+        "ar": "دورة طلب المطعم",
+        "en": "Restaurant order lifecycle"
+      },
+      "steps": [
+        "فتح طاولة أو اختيار نمط خدمة",
+        "إضافة الأصناف والإضافات",
+        "إرسال إلى المطبخ",
+        "تحضير وتسليم",
+        "طلب الحساب والدفع",
+        "إغلاق الفاتورة وخصم المخزون"
+      ]
+    }
+  ],
+  "navigation": {
+    "groups": [
+      {
+        "id": "restaurant",
+        "label": {
+          "ar": "المطعم",
+          "en": "Restaurant"
+        },
+        "items": [
+          { "path": "/restaurant", "order": 1 },
+          { "path": "/restaurant/floor", "order": 2 },
+          { "path": "/restaurant/pos", "order": 3 },
+          { "path": "/restaurant/kitchen", "order": 4 },
+          { "path": "/restaurant/orders", "order": 5 },
+          { "path": "/restaurant/menu", "order": 6 },
+          { "path": "/restaurant/modifiers", "order": 7 },
+          { "path": "/restaurant/recipes", "order": 8 },
+          { "path": "/restaurant/shifts", "order": 9 },
+          { "path": "/restaurant/tables", "order": 10 },
+          { "path": "/restaurant/reservations", "order": 11 },
+          { "path": "/restaurant/delivery", "order": 12 },
+          { "path": "/restaurant/delivery/dispatch", "order": 13 },
+          { "path": "/restaurant/external-delivery", "order": 14 },
+          { "path": "/restaurant/loyalty", "order": 15 },
+          { "path": "/restaurant/coupons", "order": 16 },
+          { "path": "/restaurant/feedback", "order": 17 },
+          { "path": "/restaurant/reports", "order": 18 },
+          { "path": "/restaurant/settings", "order": 19 }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,223 @@
+import React from 'react';
+import { Minus, Plus, Send, UtensilsCrossed } from 'lucide-react';
+import type { RestaurantMenuItem, RestaurantModifierGroup } from '../../../../services/domains/restaurant/types';
+import { Modal } from '../../../../components/ui/Modal';
+import { Button } from '../../../../components/ui/Button';
+import { FormField } from '../../../../components/ui/FormField';
+import { fmt } from '../posShared';
+
+const REMOVE_OPTIONS = ['سكر', 'كريمة', 'ثلج', 'لبن', 'بصل', 'طماطم', 'صوص'];
+
+interface PosItemModalProps {
+  open: boolean;
+  item: RestaurantMenuItem | null;
+  groups: RestaurantModifierGroup[];
+  selectedMods: Record<string, string[]>;
+  onToggleMod: (group: RestaurantModifierGroup, modId: string) => void;
+  selectedSizeId: string;
+  onSize: (sizeId: string) => void;
+  quantity: number;
+  onQuantity: (v: number) => void;
+  seatNo: number | '';
+  onSeatNo: (v: number | '') => void;
+  notes: string;
+  onNotes: (v: string) => void;
+  discount: number;
+  onDiscount: (v: number) => void;
+  price: string;
+  onPrice: (v: string) => void;
+  canEditPrice: boolean;
+  previewUnitPrice: number;
+  previewTotal: number;
+  isEdit: boolean;
+  onClose: () => void;
+  onConfirm: (sendToKitchen: boolean) => void;
+  processing: boolean;
+}
+
+export const PosItemModal: React.FC<PosItemModalProps> = (props) => {
+  const { item } = props;
+  if (!item) return null;
+  return (
+    <Modal
+      open={props.open}
+      onClose={props.onClose}
+      title={props.isEdit ? `تعديل: ${item.productName}` : item.productName}
+      size="lg"
+      footer={
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <div className="text-sm font-black text-[var(--cerami-primary)]">
+            الإجمالي: {fmt(props.previewTotal)}
+          </div>
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={props.onClose}>إلغاء</Button>
+            {!props.isEdit && (
+              <Button
+                variant="secondary"
+                leadingIcon={<Send size={15} />}
+                loading={props.processing}
+                onClick={() => props.onConfirm(true)}
+              >
+                إضافة وإرسال للمطبخ
+              </Button>
+            )}
+            <Button variant="primary" loading={props.processing} onClick={() => props.onConfirm(false)}>
+              {props.isEdit ? 'حفظ التعديل' : 'إضافة إلى الطلب'}
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      <div className="grid gap-4 sm:grid-cols-[140px_1fr]">
+        <div className="overflow-hidden rounded-xl border border-line bg-[var(--cerami-surface-2,#f5f5f5)]">
+          {item.imagePath ? (
+            <img src={item.imagePath} alt={item.productName} className="h-32 w-full object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+          ) : (
+            <div className="flex h-32 items-center justify-center text-[var(--cerami-muted)]">
+              <UtensilsCrossed size={30} strokeWidth={1.2} />
+            </div>
+          )}
+        </div>
+        <div className="space-y-3">
+          {item.description && <p className="text-xs text-[var(--cerami-muted)]">{item.description}</p>}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-full bg-[var(--cerami-surface-2,#f1f1f1)] px-2 py-0.5 font-bold">السعر: {fmt(item.unitPrice)}</span>
+            {item.stationName && <span className="rounded-full bg-[var(--cerami-surface-2,#f1f1f1)] px-2 py-0.5 font-bold">المطبخ: {item.stationName}</span>}
+            {item.modifierGroupIds.length === 0 && <span className="rounded-full bg-[var(--cerami-surface-2,#f1f1f1)] px-2 py-0.5 font-bold">بدون تخصيص</span>}
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <FormField label="الكمية" required>
+              <div className="flex items-center gap-1">
+                <button type="button" className="rounded-lg border border-line p-1.5" onClick={() => props.onQuantity(Math.max(0.001, props.quantity - 1))}><Minus size={13} /></button>
+                <input
+                  type="number" min={0.001} step={1}
+                  className="w-full rounded-lg border border-line px-2 py-1.5 text-center text-sm font-bold"
+                  value={props.quantity}
+                  onChange={(e) => props.onQuantity(Math.max(0.001, Number(e.target.value) || 1))}
+                />
+                <button type="button" className="rounded-lg border border-line p-1.5" onClick={() => props.onQuantity(props.quantity + 1)}><Plus size={13} /></button>
+              </div>
+            </FormField>
+            <FormField label="مقعد">
+              <input
+                type="number" min={1}
+                className="w-full rounded-lg border border-line px-2 py-1.5 text-sm"
+                value={props.seatNo}
+                onChange={(e) => props.onSeatNo(e.target.value === '' ? '' : Number(e.target.value))}
+                placeholder="—"
+              />
+            </FormField>
+            <FormField label="ملاحظة">
+              <input
+                className="w-full rounded-lg border border-line px-2 py-1.5 text-sm"
+                value={props.notes}
+                onChange={(e) => props.onNotes(e.target.value)}
+                placeholder="بدون سكر…"
+              />
+            </FormField>
+          </div>
+          {props.canEditPrice && (
+            <FormField label="سعر خاص للوحدة (اختياري)">
+              <input
+                type="number" min={0} step="0.01"
+                className="w-full rounded-lg border border-line px-2 py-1.5 text-sm"
+                value={props.price}
+                onChange={(e) => props.onPrice(e.target.value)}
+                placeholder={String(item.unitPrice)}
+              />
+            </FormField>
+          )}
+          <FormField label="خصم الصنف">
+            <input
+              type="number" min={0} step="0.01"
+              className="w-full rounded-lg border border-line px-2 py-1.5 text-sm"
+              value={props.discount || ''}
+              onChange={(e) => props.onDiscount(Math.max(0, Number(e.target.value) || 0))}
+              placeholder="0"
+            />
+          </FormField>
+        </div>
+      </div>
+
+      {item.sizes.length > 0 && (
+        <div className="mt-4">
+          <div className="mb-1.5 text-sm font-bold">الحجم <span className="text-danger">*</span></div>
+          <div className="flex flex-wrap gap-1.5">
+            {item.sizes.map((z) => (
+              <button
+                key={z.id}
+                type="button"
+                disabled={!z.isAvailable}
+                aria-pressed={props.selectedSizeId === z.id}
+                onClick={() => props.onSize(z.id)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${props.selectedSizeId === z.id ? 'border-primary bg-primary text-white' : 'border-line bg-surface text-ink hover:border-primary'}`}
+              >
+                {z.name}{z.volumeMl ? ` (${z.volumeMl} مل)` : ''} — {fmt(z.price)}{!z.isAvailable ? ' · غير متاح' : ''}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Quick "remove ingredient" chips: toggle "بدون X" inside the preparation note */}
+      <div className="mt-4">
+        <div className="mb-1.5 text-sm font-bold">إزالة مكونات</div>
+        <div className="flex flex-wrap gap-1.5">
+          {REMOVE_OPTIONS.map((opt) => {
+            const tag = `بدون ${opt}`;
+            const parts = props.notes.split('،').map((s) => s.trim()).filter(Boolean);
+            const active = parts.includes(tag);
+            return (
+              <button
+                key={opt}
+                type="button"
+                aria-pressed={active}
+                onClick={() => props.onNotes((active ? parts.filter((p) => p !== tag) : [...parts, tag]).join('، '))}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${active ? 'border-danger bg-danger text-white' : 'border-line bg-surface text-ink hover:border-danger'}`}
+              >
+                {tag}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Modifier groups: size / temperature / milk / sugar / extras… */}
+      {props.groups.length > 0 && (
+        <div className="mt-4 space-y-3">
+          {props.groups.map((g) => (
+            <div key={g.id}>
+              <div className="mb-1.5 text-sm font-bold">
+                {g.name}
+                {g.isRequired && <span className="text-danger"> *</span>}
+                <span className="ms-2 text-[11px] font-normal text-[var(--cerami-muted)]">
+                  (اختر {g.minSelect}{g.maxSelect > 0 ? `–${g.maxSelect}` : '+'})
+                  {(g.freeSelectCount ?? 0) > 0 && ` — أول ${g.freeSelectCount} مجانًا`}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {g.modifiers.filter((m) => m.isActive).map((m) => {
+                  const selected = (props.selectedMods[g.id] ?? []).includes(m.id);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => props.onToggleMod(g, m.id)}
+                      aria-pressed={selected}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${selected ? 'border-primary bg-primary text-white' : 'border-line bg-surface text-ink hover:border-primary'}`}
+                    >
+                      {m.name}{m.priceMinor > 0 ? ` (+${fmt(m.priceMinor / 100)})` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {props.groups.length === 0 && (
+        <p className="mt-3 text-xs text-[var(--cerami-muted)]">هذا الصنف بدون خيارات تخصيص.</p>
+      )}
+    </Modal>
+  );
+};

@@ -68,6 +68,10 @@ export interface Expense {
   performedBy: string;
   performedByName?: string;
   createdAt: string;
+  expenseNumber?: string | null;
+  branchName?: string | null;
+  attachment?: string | null;
+  attachmentName?: string | null;
 }
 
 export interface CustomerPayment {

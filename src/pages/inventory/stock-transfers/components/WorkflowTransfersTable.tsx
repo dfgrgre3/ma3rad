@@ -11,6 +11,8 @@ export const WorkflowTransfersTable: React.FC<WorkflowTransfersTableProps> = ({
   onViewDetails,
   onApprove,
   onReject,
+  canCreate,
+  onSubmitDraft,
   onPrepare,
   onDispatch,
   onOpenReceive,
@@ -73,6 +75,16 @@ export const WorkflowTransfersTable: React.FC<WorkflowTransfersTableProps> = ({
               <button onClick={() => onViewDetails(t)} className="rounded-lg border border-line px-2.5 py-1 text-xs font-bold text-ink-secondary hover:bg-surface-sunken">
                 التفاصيل
               </button>
+              {t.status === 'DRAFT' && canCreate && onSubmitDraft && (
+                <button onClick={() => onSubmitDraft(t.id)} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-bold text-white hover:bg-primary">
+                  إرسال للاعتماد
+                </button>
+              )}
+              {t.status === 'DRAFT' && canApprove && (
+                <button onClick={() => onReject(t.id)} className="rounded-lg bg-danger-soft px-2.5 py-1 text-xs font-bold text-danger">
+                  إلغاء
+                </button>
+              )}
               {t.status === 'REQUESTED' && canApprove && (
                 <>
                   <button onClick={() => onApprove(t.id)} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-bold text-white hover:bg-primary">

@@ -1,8 +1,8 @@
 import {
-  Activity, BadgeCheck, BadgeDollarSign, BarChart3, Bell, Boxes, Briefcase, Building2, Calendar, CalendarDays, Car,
-  CheckSquare, Clock3, Cpu, CreditCard, Download, Factory, FileBarChart2, FileSignature, FileSpreadsheet, FileText, GitBranch,
-  Gift, Gauge, GraduationCap, HardHat, Landmark, Lock, MessageCircle, MonitorSmartphone, Network, RefreshCw, Settings, ShieldAlert, ShieldCheck,
-  ShoppingCart, SlidersHorizontal, Sparkles, Star, Trash2, Truck, Usb, UserPlus, UserRound, Wallet, Warehouse, Wrench,
+  Activity, Armchair, BadgeCheck, BadgeDollarSign, BarChart3, Bell, Bike, BookOpen, Boxes, Briefcase, Building2, Calendar, CalendarDays, Car,
+  CheckSquare, ChefHat, ClipboardList, Clock3, Cpu, CreditCard, Download, Factory, FileBarChart2, FileSignature, FileSpreadsheet, FileText, GitBranch,
+  Gift, Gauge, GraduationCap, HardHat, Landmark, Lock, MapPin, MessageCircle, MonitorSmartphone, Network, Percent, RefreshCw, Settings, ShieldAlert, ShieldCheck,
+  ShoppingCart, SlidersHorizontal, Sparkles, Star, Trash2, Truck, Usb, UserPlus, UserRound, UtensilsCrossed, Wallet, Warehouse, Wrench,
 } from 'lucide-react';
 import type { NavGroupDef } from '../types/config/navigation';
 import { DATA_IMPORT_ACCESS_PERMISSIONS } from './routePermissions';
@@ -74,6 +74,54 @@ export const NAV_GROUPS_02: NavGroupDef[] = [
       { label: 'الصيانة', to: '/manufacturing/maintenance', icon: Factory, perm: 'manufacturing.view' },
       { label: 'السلامة', to: '/manufacturing/hse', icon: Factory, perm: 'manufacturing.view' },
       { label: 'التكاليف والسعة', to: '/manufacturing/costing', icon: Factory, perm: 'manufacturing.view' },
+    ],
+  },
+  {
+    id: 'restaurant',
+    label: 'المطعم — التشغيل اليومي',
+    icon: UtensilsCrossed,
+    color: 'text-muted',
+    anyPerms: ['restaurant.view', 'restaurant.manage', 'restaurant.orders.create', 'restaurant.kitchen.manage', 'restaurant.menu.manage'],
+    items: [
+      { label: 'لوحة تحكم المطعم', to: '/restaurant', icon: UtensilsCrossed, perm: 'restaurant.view' },
+      { label: 'طلبات المطعم POS', to: '/restaurant/pos', icon: ShoppingCart, highlight: true, anyPerms: ['restaurant.orders.create', 'restaurant.orders.update', 'restaurant.view'] },
+      { label: 'الطلبات', to: '/restaurant/orders', icon: ClipboardList, anyPerms: ['restaurant.view', 'restaurant.orders.update'] },
+      { label: 'شاشة المطبخ KDS', to: '/restaurant/kitchen', icon: ChefHat, anyPerms: ['restaurant.kitchen.manage', 'restaurant.view'] },
+      { label: 'خريطة الصالة', to: '/restaurant/floor', icon: Armchair, anyPerms: ['restaurant.view', 'restaurant.manage'] },
+      { label: 'الورديات', to: '/restaurant/shifts', icon: Clock3, anyPerms: ['restaurant.view', 'cashier.view', 'cashier.shift'] },
+    ],
+  },
+  {
+    id: 'restaurant-menu',
+    label: 'المطعم — المنيو والحجوزات',
+    icon: BookOpen,
+    color: 'text-muted',
+    anyPerms: ['restaurant.view', 'restaurant.manage', 'restaurant.orders.create', 'restaurant.kitchen.manage', 'restaurant.menu.manage'],
+    items: [
+      { label: 'المنيو', to: '/restaurant/menu', icon: BookOpen, anyPerms: ['restaurant.menu.manage', 'restaurant.menu.view', 'restaurant.view'] },
+      { label: 'الإضافات', to: '/restaurant/modifiers', icon: SlidersHorizontal, anyPerms: ['restaurant.menu.manage', 'restaurant.menu.view', 'restaurant.view'] },
+      { label: 'الوصفات', to: '/restaurant/recipes', icon: ChefHat, anyPerms: ['restaurant.recipes.manage', 'restaurant.menu.manage', 'restaurant.menu.view', 'restaurant.view'] },
+      { label: 'الهالك والتالف', to: '/restaurant/waste', icon: Trash2, anyPerms: ['restaurant.waste.manage', 'restaurant.waste.approve', 'restaurant.view'] },
+      { label: 'الطاولات والأقسام', to: '/restaurant/tables', icon: MapPin, anyPerms: ['restaurant.manage', 'restaurant.view'] },
+      { label: 'الحجوزات والانتظار', to: '/restaurant/reservations', icon: CalendarDays, anyPerms: ['restaurant.reservations.manage', 'restaurant.view'] },
+    ],
+  },
+  {
+    id: 'restaurant-customers',
+    label: 'المطعم — التوصيل والعملاء',
+    icon: Bike,
+    color: 'text-muted',
+    anyPerms: ['restaurant.view', 'restaurant.manage', 'restaurant.orders.create', 'restaurant.kitchen.manage', 'restaurant.menu.manage'],
+    items: [
+      { label: 'التوصيل', to: '/restaurant/delivery', icon: Bike, anyPerms: ['restaurant.delivery.manage', 'restaurant.view'] },
+      { label: 'سائقي التوصيل', to: '/restaurant/delivery/dispatch', icon: Truck, anyPerms: ['restaurant.delivery.manage', 'restaurant.view'] },
+      { label: 'منصات التوصيل الخارجية', to: '/restaurant/external-delivery', icon: Truck, anyPerms: ['restaurant.delivery.manage', 'restaurant.view'] },
+      { label: 'عملاء المطعم (CRM)', to: '/restaurant/customers', icon: UserRound, anyPerms: ['restaurant.view', 'restaurant.manage'] },
+      { label: 'نقاط الولاء', to: '/restaurant/loyalty', icon: Star, anyPerms: ['restaurant.loyalty.manage', 'restaurant.view'] },
+      { label: 'الكوبونات', to: '/restaurant/coupons', icon: Percent, anyPerms: ['restaurant.coupons.manage', 'restaurant.view'] },
+      { label: 'تقييمات العملاء', to: '/restaurant/feedback', icon: MessageCircle, anyPerms: ['restaurant.feedback.manage', 'restaurant.view'] },
+      { label: 'تقارير المطعم', to: '/restaurant/reports', icon: BarChart3, anyPerms: ['restaurant.reports.view', 'restaurant.view', 'reports.view'] },
+      { label: 'إعدادات المطعم', to: '/restaurant/settings', icon: Settings, anyPerms: ['restaurant.settings.manage', 'restaurant.manage', 'restaurant.view'] },
     ],
   },
   {

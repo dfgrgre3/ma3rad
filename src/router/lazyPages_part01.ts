@@ -91,3 +91,31 @@ export const PackagingPage = moduleLazy('inventory', () => import('../pages/inve
 export const InventoryDashboardPage = moduleLazy('inventory', () => import('../pages/inventory/dashboard/InventoryDashboardPage').then(m => ({ default: m.InventoryDashboardPage })));
 
 export const WarehouseReceivingPage = moduleLazy('inventory', () => import('../pages/inventory/receiving/WarehouseReceivingPage').then(m => ({ default: m.WarehouseReceivingPage })));
+
+export const InventoryAnalyticsPage = moduleLazy('inventory', () => import('../pages/inventory/inventory-analytics/InventoryAnalyticsPage').then(m => ({ default: m.InventoryAnalyticsPage })));
+
+export const BinPutawayPage = moduleLazy('inventory', () => import('../pages/inventory/bin-putaway/BinPutawayPage').then(m => ({ default: m.BinPutawayPage })));
+
+export const CycleCountingPage = moduleLazy('inventory', () => import('../pages/inventory/cycle-counting/CycleCountingPage').then(m => ({ default: m.CycleCountingPage })));
+
+export const RestaurantDashboardPage = moduleLazy('restaurant', () => import('../pages/restaurant/dashboard/RestaurantDashboardPage').then(m => ({ default: m.RestaurantDashboardPage })));
+export const RestaurantFloorPage = moduleLazy('restaurant', () => import('../pages/restaurant/floor/RestaurantFloorPage').then(m => ({ default: m.RestaurantFloorPage })));
+export const RestaurantPosPage = moduleLazy('restaurant', () => import('../pages/restaurant/pos/RestaurantPosPage').then(m => ({ default: m.RestaurantPosPage })));
+export const RestaurantOrdersPage = moduleLazy('restaurant', () => import('../pages/restaurant/orders/RestaurantOrdersPage').then(m => ({ default: m.RestaurantOrdersPage })));
+export const RestaurantKitchenPage = moduleLazy('restaurant', () => import('../pages/restaurant/kitchen/RestaurantKitchenPage').then(m => ({ default: m.RestaurantKitchenPage })));
+export const RestaurantTablesPage = moduleLazy('restaurant', () => import('../pages/restaurant/tables/RestaurantTablesPage').then(m => ({ default: m.RestaurantTablesPage })));
+export const RestaurantMenuPage = moduleLazy('restaurant', () => import('../pages/restaurant/menu/RestaurantMenuPage').then(m => ({ default: m.RestaurantMenuPage })));
+export const RestaurantModifiersPage = moduleLazy('restaurant', () => import('../pages/restaurant/modifiers/RestaurantModifiersPage').then(m => ({ default: m.RestaurantModifiersPage })));
+export const RestaurantRecipesPage = moduleLazy('restaurant', () => import('../pages/restaurant/recipes/RestaurantRecipesPage').then(m => ({ default: m.RestaurantRecipesPage })));
+export const RestaurantWastePage = moduleLazy('restaurant', () => import('../pages/restaurant/waste/RestaurantWastePage').then(m => ({ default: m.RestaurantWastePage })));
+export const RestaurantShiftsPage = moduleLazy('restaurant', () => import('../pages/restaurant/shifts/RestaurantShiftsPage').then(m => ({ default: m.RestaurantShiftsPage })));
+export const RestaurantReservationsPage = moduleLazy('restaurant', () => import('../pages/restaurant/reservations/RestaurantReservationsPage').then(m => ({ default: m.RestaurantReservationsPage })));
+export const RestaurantDeliveryPage = moduleLazy('restaurant', () => import('../pages/restaurant/delivery/RestaurantDeliveryPage').then(m => ({ default: m.RestaurantDeliveryPage })));
+export const RestaurantDispatchPage = moduleLazy('restaurant', () => import('../pages/restaurant/dispatch/RestaurantDispatchPage').then(m => ({ default: m.RestaurantDispatchPage })));
+export const RestaurantExternalDeliveryPage = moduleLazy('restaurant', () => import('../pages/restaurant/external-delivery/RestaurantExternalDeliveryPage').then(m => ({ default: m.RestaurantExternalDeliveryPage })));
+export const RestaurantCustomersPage = moduleLazy('restaurant', () => import('../pages/restaurant/customers/RestaurantCustomersPage').then(m => ({ default: m.RestaurantCustomersPage })));
+export const RestaurantLoyaltyPage = moduleLazy('restaurant', () => import('../pages/restaurant/loyalty/RestaurantLoyaltyPage').then(m => ({ default: m.RestaurantLoyaltyPage })));
+export const RestaurantCouponsPage = moduleLazy('restaurant', () => import('../pages/restaurant/coupons/RestaurantCouponsPage').then(m => ({ default: m.RestaurantCouponsPage })));
+export const RestaurantFeedbackPage = moduleLazy('restaurant', () => import('../pages/restaurant/feedback/RestaurantFeedbackPage').then(m => ({ default: m.RestaurantFeedbackPage })));
+export const RestaurantReportsPage = moduleLazy('restaurant', () => import('../pages/restaurant/reports/RestaurantReportsPage').then(m => ({ default: m.RestaurantReportsPage })));
+export const RestaurantSettingsPage = moduleLazy('restaurant', () => import('../pages/restaurant/settings/RestaurantSettingsPage').then(m => ({ default: m.RestaurantSettingsPage })));

@@ -6,6 +6,8 @@ import { useSharedNavigationGroups } from '../../hooks/domains/config/useNavigat
 import { PermissionService } from '../../services/domains/auth/PermissionService';
 import { useBusinessTerm } from '../../hooks/domains/config/useBusinessTerm';
 import { getNavigationShortcuts, toggleNavigationFavorite, type NavigationShortcuts } from '../../router/navigationShortcuts';
+import { isActivityPathHidden } from '../../config/activityPageVisibility';
+import { getEffectiveBusinessType } from '../../services/domains/config/BusinessTypeService';
 import type { User } from '../../types';
 
 type SearchResult = { label: string; meta: string; path: string; kind: 'page' | 'product' | 'customer' | 'supplier' | 'invoice' | 'order' | 'quotation' | 'delivery' | 'receipt' | 'production' | 'loadUnit' };
@@ -238,10 +240,10 @@ export function GlobalSearch({ open, onClose, currentUser }: GlobalSearchProps) 
     };
   }, [deferredQuery, currentUser, customersLabel, productsLabel, salesInvoicesLabel, suppliersLabel]);
 
-  const results = useMemo(
-    () => [...matchingPages, ...dbResults],
-    [matchingPages, dbResults]
-  );
+  const results = useMemo(() => {
+    const businessType = getEffectiveBusinessType();
+    return [...matchingPages, ...dbResults].filter((item) => !isActivityPathHidden(item.path, businessType));
+  }, [matchingPages, dbResults]);
   const error = searchError;
   const shortcutMatches = (item: SearchResult) =>
     !deferredQuery.trim() || `${item.label} ${item.meta}`.toLowerCase().includes(deferredQuery.trim().toLowerCase());

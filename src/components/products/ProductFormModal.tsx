@@ -612,6 +612,9 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                       <label className="flex items-center gap-2 text-xs font-bold">
                         <input type="checkbox" checked={formData.trackSerials} onChange={(e) => setFormData({ ...formData, trackSerials: e.target.checked })} className="h-4 w-4" /> يحتاج رقمًا تسلسليًا (Serial)
                       </label>
+                      <label className="flex items-center gap-2 text-xs font-bold">
+                        <input type="checkbox" checked={formData.trackExpiry} onChange={(e) => setFormData({ ...formData, trackExpiry: e.target.checked })} className="h-4 w-4" /> للصنف تاريخ صلاحية
+                      </label>
                     </div>
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                       <Field label="تاريخ الصلاحية">
@@ -629,6 +632,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                       <Field label="الموردون المعتمدون">
                         <select multiple value={formData.approvedSupplierIds} onChange={(e) => setFormData({ ...formData, approvedSupplierIds: Array.from(e.target.selectedOptions, (o) => o.value) })} className="h-28 w-full px-2 py-1 bg-surface rounded-xl border border-line font-bold">
                           {supplierOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                        </select>
+                      </Field>
+                      <Field label="المخزن الافتراضي">
+                        <select value={formData.defaultWarehouseId} onChange={(e) => setFormData({ ...formData, defaultWarehouseId: e.target.value })} className="w-full px-3 py-2 bg-surface rounded-xl border border-line font-bold">
+                          <option value="">— بدون —</option>
+                          {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
                         </select>
                       </Field>
                       <Field label="أماكن التخزين المناسبة">

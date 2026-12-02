@@ -29,6 +29,7 @@ import { OperationalFieldsChips } from '../products/OperationalFieldsChips';
 import { OperationalFieldsRecordEditor } from '../products/OperationalFieldsRecordEditor';
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../products/OperationalFieldsFilter';
 import { PrintService } from '../../services/shared/PrintService';
+import { useSearchParams } from 'react-router-dom';
 import { ActivityGate } from '../ui/ActivityGate';
 import { useDocElements } from '../../hooks/domains/config/useActivityUi';
 
@@ -55,6 +56,10 @@ export const PurchasesView: React.FC = () => {
   const canCreatePurchase = PermissionService.can(currentUser, 'ui.purchases.invoices.create');
   const canUpdatePurchase = PermissionService.can(currentUser, 'ui.purchases.invoices.update');
   const toast = useToast();
+  // ?supplierId=…&new=1 (from the supplier page) opens the new-invoice form for that supplier.
+  const [searchParams] = useSearchParams();
+  const presetSupplierId = searchParams.get('supplierId') || '';
+  const openNewFromLink = searchParams.get('new') === '1' && canCreatePurchase;
 
   const [purchases, setPurchases] = useState<PurchaseInvoice[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -71,9 +76,9 @@ export const PurchasesView: React.FC = () => {
   const [fieldFilters, setFieldFilters] = useState<OperationalFieldFilters>({});
 
   // Modal
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(openNewFromLink);
   const [dto, setDto] = useState<PurchaseInvoiceDto>({
-    supplierId: '',
+    supplierId: presetSupplierId,
     supplierInvoiceNumber: '',
     warehouseId: 'wh_main',
     items: [{ productId: '', quantityM2: 100, boxesCount: 69.44, unitCost: 150 }],

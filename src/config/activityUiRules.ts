@@ -54,7 +54,7 @@ const HIDDEN_CONTROLS: Record<string, string[]> = {
 function resolveHidden(controlId: string, businessType: string): boolean {
   const rule = HIDDEN_CONTROLS[controlId];
   if (!rule?.length) return false;
-  const familyId = getBusinessProfile(businessType).familyId;
+  const familyId = getBusinessProfile(businessType)?.familyId;
   return rule.includes(businessType) || (familyId ? rule.includes(familyId) : false);
 }
 

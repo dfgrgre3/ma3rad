@@ -3,6 +3,7 @@ import { DataTable } from '../../../components/ui/DataTable';
 import {
   Search, UserPlus, Pencil, KeyRound, Trash2, ShieldCheck, RefreshCw,
   ChevronDown, ChevronLeft, UserCog, Power, Building2, ShieldAlert, MonitorX,
+  History, Copy,
 } from 'lucide-react';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
@@ -56,7 +57,7 @@ export const AdminUsersTab: React.FC = () => {
   const [pinChangeRequests, setPinChangeRequests] = useState<ReturnType<AuthService['getPendingLoginPinChanges']>>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [search, setSearch] = useState('');
-  const [modal, setModal] = useState<'create' | 'edit' | 'password' | 'permissions' | 'branch-scope' | 'department-scope' | 'warehouse-scope' | null>(null);
+  const [modal, setModal] = useState<'create' | 'edit' | 'password' | 'permissions' | 'branch-scope' | 'department-scope' | 'warehouse-scope' | 'login-history' | 'copy-permissions' | null>(null);
   const [active, setActive] = useState<User | null>(null);
   const [form, setForm] = useState<UserForm>(emptyForm);
   const [newPassword, setNewPassword] = useState('');
@@ -69,7 +70,10 @@ export const AdminUsersTab: React.FC = () => {
   const [warehouseOptions, setWarehouseOptions] = useState<Array<{ id: string; name: string }>>([]);
   const [assignedWarehouseIds, setAssignedWarehouseIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const currentUserIsAdmin = AuthService.getCurrentUser()?.role === 'ADMIN';
+  const [loginHistory, setLoginHistory] = useState<any[] | null>(null);
+  const [copySourceId, setCopySourceId] = useState('');
+  const currentUser = AuthService.getCurrentUser();
+  const currentUserIsAdmin = currentUser?.role === 'ADMIN';
 
   const load = () => {
     try {
@@ -306,6 +310,83 @@ export const AdminUsersTab: React.FC = () => {
     );
   };
 
+  const openLoginHistory = (user: User) => {
+    setActive(user);
+    try {
+      setLoginHistory(auth.getLoginHistory(user.id, 100));
+    } catch (error: any) {
+      toast.error('تعذر تحميل سجل الدخول', error?.message || String(error));
+      setLoginHistory([]);
+    }
+    setModal('login-history');
+  };
+
+  const openCopyPermissions = (user: User) => {
+    setActive(user);
+    setCopySourceId('');
+    setModal('copy-permissions');
+  };
+
+  const submitCopyPermissions = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!active) return;
+    const source = users.find((u) => u.id === copySourceId);
+    if (!source) {
+      toast.error('اختر المستخدم المصدر أولاً.');
+      return;
+    }
+    if (source.id === active.id) {
+      toast.error('لا يمكن نسخ الصلاحيات إلى نفس المستخدم.');
+      return;
+    }
+    const actor = AuthService.getCurrentUser();
+    void run(
+      () => {
+        // الدور: مصدر الصلاحيات الأساسي.
+        if (source.role !== active.role) {
+          auth.updateUser(active.id, { role: source.role }, actor ?? undefined);
+        }
+        // تجاوزات الصلاحيات المخصصة: استبدال كامل بما لدى المصدر.
+        const grouped = new Map<string, { effect: 'GRANT' | 'DENY'; scope?: PermissionScope }[]>();
+        for (const row of PermissionService.getUserOverrides(source.id)) {
+          const entries = grouped.get(row.code) ?? [];
+          entries.push({
+            effect: row.effect === 'DENY' ? 'DENY' : 'GRANT',
+            scope: {
+              companyId: row.companyId || undefined,
+              siteId: row.siteId || undefined,
+              projectId: row.projectId || undefined,
+            },
+          });
+          grouped.set(row.code, entries);
+        }
+        PermissionService.clearUserOverrides(active.id, actor ?? undefined);
+        for (const [code, entries] of grouped) {
+          PermissionService.replaceUserOverrideScopes(active.id, code, entries, actor ?? undefined);
+        }
+        // نطاقات البيانات: الفروع، الأقسام، المخازن.
+        branchService.updateUserBranchAccess(
+          active.id,
+          branchService.getUserBranchScope(source.id),
+          branchService.getUserAssignedBranchIds(source.id)
+        );
+        const deptService = new EmployeeDepartmentAccessService();
+        deptService.updateAccess(
+          active.id,
+          deptService.getScope(source.id),
+          deptService.getAssignedDepartmentIds(source.id)
+        );
+        AuthorizationAdminService.setWarehouseGrants(
+          active.id,
+          AuthorizationAdminService.listWarehouseGrants(source.id).map((g) => g.warehouseId)
+        );
+        // تغيير الصلاحيات يتطلب إنهاء الجلسات القائمة لتطبيقها فورًا.
+        auth.revokeUserSessions(active.id);
+      },
+      `تم نسخ صلاحيات "${source.fullName}" إلى "${active.fullName}".`
+    );
+  };
+
   const removeUser = (user: User) => {
     if (!window.confirm(`حذف المستخدم "${user.fullName}" نهائياً؟`)) return;
     void run(() => auth.deleteUser(user.id), 'تم حذف المستخدم.');
@@ -428,6 +509,13 @@ export const AdminUsersTab: React.FC = () => {
                 render: (user: any) => <span className="text-muted " dir="ltr">{user.email || directoryById.get(user.id)?.email || '-'}</span>,
               },
               {
+                key: 'branch', header: 'الفرع',
+                render: (user: any) => {
+                  const branchName = directoryById.get(user.id)?.branchName;
+                  return <span className="text-[10px] font-bold text-ink-secondary">{branchName || '—'}</span>;
+                },
+              },
+              {
                 key: 'assignment', header: 'القسم / المصنع',
                 render: (user: any) => {
                   const row = directoryById.get(user.id);
@@ -504,6 +592,16 @@ export const AdminUsersTab: React.FC = () => {
                     {can('users.update') && (
                       <button onClick={() => toggleActive(user)} className="rounded-lg p-1.5 text-muted hover:bg-surface-sunken hover:text-success dark:hover:bg-primary" title={user.isActive ? 'تعطيل' : 'تنشيط'}>
                         <Power className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {can('users.view') && (
+                      <button onClick={() => openLoginHistory(user)} className="rounded-lg p-1.5 text-muted hover:bg-surface-sunken hover:text-primary dark:hover:bg-primary" title="عرض سجل الدخول">
+                        <History className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {can('users.permissions') && user.id !== currentUser?.id && (
+                      <button onClick={() => openCopyPermissions(user)} className="rounded-lg p-1.5 text-muted hover:bg-surface-sunken hover:text-primary dark:hover:bg-primary" title="نسخ الصلاحيات من مستخدم آخر">
+                        <Copy className="h-3.5 w-3.5" />
                       </button>
                     )}
                     {can('users.delete') && (
@@ -712,6 +810,60 @@ export const AdminUsersTab: React.FC = () => {
             </div>
             <p className="text-[11px] leading-5 text-muted">بدون تحديد أي مخزن يكون المستخدم غير مقيّد (كل المخازن). عند التحديد يرى فقط المخازن المختارة — والمخزن التابع لفرع مسموح يُقبل أيضًا.</p>
             <ModalActions busy={busy} onCancel={() => setModal(null)} submitLabel="حفظ نطاق المخازن" />
+          </form>
+        </Modal>
+      )}
+
+      {modal === 'login-history' && active && (
+        <Modal title={`سجل الدخول: ${active.fullName}`} onClose={() => setModal(null)}>
+          <div className="overflow-x-auto rounded-xl border border-line">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-line bg-surface-muted text-[10px] font-bold text-muted">
+                  <th className="px-3 py-2 text-right">التاريخ والوقت</th>
+                  <th className="px-3 py-2 text-right">اسم المستخدم</th>
+                  <th className="px-3 py-2 text-right">النتيجة</th>
+                  <th className="px-3 py-2 text-right">السبب</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(loginHistory ?? []).length === 0 && (
+                  <tr><td colSpan={4} className="px-3 py-6 text-center text-muted">لا توجد محاولات دخول مسجلة.</td></tr>
+                )}
+                {(loginHistory ?? []).map((row: any) => (
+                  <tr key={row.id} className="border-b border-line last:border-0">
+                    <td className="px-3 py-2 font-mono text-[10px] text-muted">{row.createdAt ? new Date(row.createdAt).toLocaleString('ar-SA') : '—'}</td>
+                    <td className="px-3 py-2 font-mono font-bold text-ink " dir="ltr">{row.username || '—'}</td>
+                    <td className="px-3 py-2">
+                      {row.succeeded
+                        ? <span className="font-bold text-success">ناجح</span>
+                        : <span className="font-bold text-danger">فاشل</span>}
+                    </td>
+                    <td className="px-3 py-2 text-[10px] text-muted">{row.failureReason || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-[11px] text-muted">آخر {loginHistory?.length ?? 0} محاولة دخول لهذا الحساب.</p>
+        </Modal>
+      )}
+
+      {modal === 'copy-permissions' && active && (
+        <Modal title={`نسخ الصلاحيات إلى: ${active.fullName}`} onClose={() => setModal(null)}>
+          <form onSubmit={submitCopyPermissions} className="space-y-4">
+            <Field label="نسخ الصلاحيات من المستخدم *">
+              <select required value={copySourceId} onChange={(e) => setCopySourceId(e.target.value)} className={inputCls}>
+                <option value="">— اختر المستخدم المصدر —</option>
+                {users.filter((u) => u.id !== active.id).map((u) => (
+                  <option key={u.id} value={u.id}>{u.fullName} (@{u.username})</option>
+                ))}
+              </select>
+            </Field>
+            <div className="rounded-xl border border-line p-3 text-[11px] leading-5 text-muted">
+              سيتم نسخ <b className="text-ink-secondary">الدور</b> و<b className="text-ink-secondary">تجاوزات الصلاحيات</b> و<b className="text-ink-secondary">نطاق البيانات</b> (الفروع والأقسام والمخازن) من المستخدم المصدر، وإنهاء جلسات «{active.fullName}» الحالية لتطبيق التغييرات فورًا.
+            </div>
+            <ModalActions busy={busy} onCancel={() => setModal(null)} submitLabel="نسخ الصلاحيات" />
           </form>
         </Modal>
       )}

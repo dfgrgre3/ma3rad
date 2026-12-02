@@ -7,6 +7,7 @@ import { Button } from '../../../components/ui/Button';
 import { Modal } from '../../../components/ui/Modal';
 import { FormField } from '../../../components/ui/FormField';
 import { DataTable } from '../../../components/ui/DataTable';
+import { getStatusTone } from '../../../config/statusColors';
 import { useToast } from '../../../components/ui/Toast';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { ProductService } from '../../../services/domains/products/ProductService';
@@ -15,9 +16,10 @@ import { MaterialIssueService, type MaterialIssue } from '../../../services/doma
 import type { Product, Warehouse } from '../../../types';
 import { formatProductQuantity, getProductUnitLabel } from '../../../utils/products/productUnits';
 import { useActivityControlHidden } from '../../../hooks/domains/config/useActivityUi';
+import { LoadingState } from '../../../components/ui/StateViews';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
-const inputCls = 'w-full rounded-lg border border-[var(--cerami-border)] bg-[var(--cerami-surface)] px-3 py-2 text-sm';
+const inputCls = 'ui-input w-full';
 const selectCls = inputCls;
 
 export const MaterialIssuePage: React.FC = () => {
@@ -75,15 +77,7 @@ export const MaterialIssuePage: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const statusTone = (status: string) => {
-    switch (status) {
-      case 'POSTED': return 'bg-success-soft text-success';
-      case 'APPROVED': return 'bg-primary-soft text-primary';
-      case 'DRAFT': return 'bg-warning-soft text-warning';
-      case 'CANCELLED': return 'bg-danger-soft text-danger';
-      default: return 'bg-surface-muted text-muted';
-    }
-  };
+  const statusTone = (status: string) => getStatusTone(status).badge;
 
   const statusLabel = (status: string) => {
     switch (status) {
@@ -314,7 +308,7 @@ export const MaterialIssuePage: React.FC = () => {
   ], [canApprove, canManage]);
 
   return (
-    <div className="space-y-4">
+    <div className="erp-page">
       <PageHeader
         title={issueLabel || 'أذون صرف المواد'}
         description="إدارة أذون صرف الخامات والمستلزمات وقطع الغيار من المخازن"
@@ -352,7 +346,7 @@ export const MaterialIssuePage: React.FC = () => {
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-16"><div className="w-8 h-8 border-2 border-line border-primary rounded-full animate-spin" /></div>
+        <LoadingState />
       ) : (
         <Card padding="none">
           <DataTable

@@ -2,6 +2,7 @@ import { NavigationService } from '../services/domains/config/NavigationService'
 import { PermissionService } from '../services/domains/auth/PermissionService';
 import { getEffectiveBusinessType } from '../services/domains/config/BusinessTypeService';
 import { getBusinessProfile } from '../config/businessProfiles';
+import { getActivityHomePath } from '../config/activityPageVisibility';
 import type { User } from '../types';
 
 /**
@@ -36,12 +37,22 @@ export function resolveUserLandingPath(
     return persistedLocation!;
   }
 
-  const preferred = ROLE_HOME_CANDIDATES[role] ?? DEFAULT_HOME_CANDIDATES;
+  // Food-service activities hide the generic dashboard, so their home screen
+  // is the restaurant hub (cashiers/servers start on the restaurant POS).
+  const foodService = isFoodServiceActivity();
+  const roleCandidates = ROLE_HOME_CANDIDATES[role] ?? DEFAULT_HOME_CANDIDATES;
+  const preferred = foodService
+    ? [
+        ...(role === 'CASHIER' || role === 'SALES' ? ['/restaurant/pos'] : []),
+        '/restaurant',
+        ...roleCandidates,
+      ]
+    : roleCandidates;
   for (const path of preferred) {
     if (accessible(path) && isUserAllowedPath(user, path, accessiblePaths)) return path;
   }
 
-  return NavigationService.getFirstAccessiblePath(user) ?? '/dashboard';
+  return NavigationService.getFirstAccessiblePath(user) ?? getActivityHomePath(getEffectiveBusinessType());
 }
 
 const DEFAULT_HOME_CANDIDATES = ['/dashboard'];
@@ -54,6 +65,14 @@ const PRIVILEGED_HOME_ROLES = new Set([
 function isFactoryActivity(): boolean {
   try {
     return getBusinessProfile(getEffectiveBusinessType()).familyId === 'manufacturing';
+  } catch {
+    return false;
+  }
+}
+
+function isFoodServiceActivity(): boolean {
+  try {
+    return getBusinessProfile(getEffectiveBusinessType()).familyId === 'food_service';
   } catch {
     return false;
   }

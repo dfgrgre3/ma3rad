@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useIdempotencyKey } from '../../../hooks/shared/useIdempotencyKey';
 import {
   RotateCcw, Plus, Search, Calendar, Printer, Loader2, X, AlertTriangle, Eye,
@@ -113,10 +114,17 @@ export const PurchaseReturnsPage: React.FC = () => {
   }, [service, fieldService, search, dateFrom, dateTo, fieldFilters, setLoading, setOperationalFields, setValuesByReturn, setRows, setStats, setTopReasons, setError]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (openFromLink) openModal(); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => { setPage(1); }, [search, dateFrom, dateTo]);
 
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const pageItems = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  // ?supplierId=…&new=1 (from the supplier page) opens the form limited to that supplier's invoices.
+  const [searchParams] = useSearchParams();
+  const presetSupplierId = searchParams.get('supplierId') || '';
+  const openFromLink = searchParams.get('new') === '1';
 
   const openModal = () => {
     (async () => {
@@ -361,7 +369,7 @@ export const PurchaseReturnsPage: React.FC = () => {
               <label className="font-bold text-ink block mb-1">فاتورة الشراء *</label>
               <select required value={purchaseId} onChange={(e) => pickPurchase(e.target.value)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl font-bold">
                 <option value="">— اختر فاتورة —</option>
-                {purchases.map((p) => <option key={p.id} value={p.id}>{p.invoiceNumber} — {p.supplierName} — {fmt(p.totalAmount)}</option>)}
+                {purchases.filter((p) => !presetSupplierId || p.supplierId === presetSupplierId).map((p) => <option key={p.id} value={p.id}>{p.invoiceNumber} — {p.supplierName} — {fmt(p.totalAmount)}</option>)}
               </select>
             </div>
 

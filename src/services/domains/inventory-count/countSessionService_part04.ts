@@ -83,11 +83,16 @@ export function postCountVariance(
     });
   }
   if (value > 0) {
+    const whRow = txDb.query<{ branch_id: string | null }>(
+      `SELECT branch_id FROM warehouses WHERE id = ?`,
+      [warehouseId]
+    )[0];
     postLedgerEntry(txDb.getDatabase(), {
       date: localDateString(),
       description: `Stock count adjustment ${activeSession.code} - ${item.discrepancyReason || ''}`,
       referenceType: 'INVENTORY_ADJUSTMENT',
       referenceId: txId,
+      branchId: whRow?.branch_id ?? undefined,
       createdBy: actorId,
       lines: diffM2 > 0
         ? [{ accountCode: '1104', debit: value, credit: 0 }, { accountCode: '5201', debit: 0, credit: value }]

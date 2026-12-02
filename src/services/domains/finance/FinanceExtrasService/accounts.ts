@@ -19,6 +19,49 @@ export abstract class ExtrasAccountsBase extends ExtrasCoreBase {
     );
   }
 
+  /** Account movement (كشف حساب): opening balance before `from`, posted lines in range with a running balance. */
+  getAccountStatement(accountId: string, range: { from?: string; to?: string } = {}): {
+    account: Account; opening: number; rows: Array<{
+      entryId: string; entryNumber: string; date: string; description: string; referenceType: string | null;
+      debit: number; credit: number; balance: number;
+    }>; totalDebit: number; totalCredit: number; closing: number;
+  } {
+    this.requireView();
+    const account = this.db.query<Account>('SELECT * FROM chart_of_accounts WHERE id = ?', [accountId])[0];
+    if (!account) throw new Error('الحساب غير موجود.');
+    const creditNature = ['LIABILITY', 'EQUITY', 'REVENUE'].includes(account.type);
+    const signed = (debit: number, credit: number) => (creditNature ? credit - debit : debit - credit);
+    const opening = range.from
+      ? this.db.query<{ v: number }>(
+        `SELECT COALESCE(SUM(l.debit), 0) AS d, COALESCE(SUM(l.credit), 0) AS c FROM journal_entry_lines l
+         JOIN journal_entries e ON e.id = l.entry_id WHERE l.account_id = ? AND e.is_posted = 1 AND e.date < ?`,
+        [accountId, range.from]
+      ).map((r: any) => signed(Number(r.d) / 100, Number(r.c) / 100))[0] ?? 0
+      : 0;
+    const where = ['l.account_id = ?', 'e.is_posted = 1'];
+    const params: unknown[] = [accountId];
+    if (range.from) { where.push('e.date >= ?'); params.push(range.from); }
+    if (range.to) { where.push('e.date <= ?'); params.push(range.to); }
+    const lines = this.db.query<any>(
+      `SELECT e.id AS entryId, e.entry_number AS entryNumber, e.date, COALESCE(l.description, e.description) AS description,
+              e.reference_type AS referenceType, l.debit, l.credit
+       FROM journal_entry_lines l JOIN journal_entries e ON e.id = l.entry_id
+       WHERE ${where.join(' AND ')} ORDER BY e.date, e.created_at, e.entry_number LIMIT 5000`,
+      params
+    );
+    let balance = opening;
+    let totalDebit = 0;
+    let totalCredit = 0;
+    const rows = lines.map((l: any) => {
+      const debit = Number(l.debit) / 100;
+      const credit = Number(l.credit) / 100;
+      totalDebit += debit; totalCredit += credit;
+      balance += signed(debit, credit);
+      return { entryId: l.entryId, entryNumber: l.entryNumber, date: l.date, description: l.description, referenceType: l.referenceType, debit, credit, balance: Math.round(balance * 100) / 100 };
+    });
+    return { account, opening, rows, totalDebit, totalCredit, closing: Math.round(balance * 100) / 100 };
+  }
+
   createAccount(input: { code: string; name: string; type: AccountType; parentCode?: string; notes?: string }): void {
     this.requireManage();
     const code = input.code.trim();

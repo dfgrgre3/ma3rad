@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { useIdempotencyKey } from '../../../hooks/shared/useIdempotencyKey';
-import { useParams, useNavigate } from 'react-router-dom';
+import { CeramicMath } from '../../../utils/products/ceramicMath';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Loader2, AlertTriangle, ArrowRight } from 'lucide-react';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { SupplierService } from '../../../services/domains/suppliers/SupplierService';
@@ -11,6 +12,7 @@ import { BranchAccessService } from '../../../services/domains/auth/BranchAccess
 import { Supplier, PaymentType } from '../../../types';
 import {
   Tab,
+  TABS,
   SupplierInvoiceRow,
   SupplierPaymentRow,
   SupplierOrderRow,
@@ -44,7 +46,12 @@ export const SupplierDetailPage: React.FC = () => {
   const paymentIdempotency = useIdempotencyKey();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>('overview');
+  // ?tab=invoices (from the suppliers list) opens that tab directly.
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() => {
+    const requested = searchParams.get('tab');
+    return TABS.some((t) => t.id === requested) ? (requested as Tab) : 'overview';
+  });
   const [supplier, setSupplier] = useState<Supplier | null>(null);
   const [operationalFields, setOperationalFields] = useState<OperationalFieldDefinition[]>([]);
   const [operationalFieldValues, setOperationalFieldValues] = useState<Record<string, string>>({});
@@ -363,6 +370,22 @@ export const SupplierDetailPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  // Opens the mail client with the account summary; the full statement is attached via CSV export.
+  const sendStatement = () => {
+    if (!supplier) return;
+    if (!supplier.email) {
+      toast.error('لا يوجد بريد إلكتروني مسجل لهذا المورد. أضفه من تعديل البيانات.');
+      return;
+    }
+    const subject = `كشف حساب - ${supplier.name}`;
+    const body = [
+      `السادة / ${supplier.name}`,
+      `الرصيد الحالي المستحق: ${CeramicMath.formatCurrency(supplier.currentBalance)}`,
+      statement ? `عدد الحركات: ${statement.transactions.length}` : '',
+    ].filter(Boolean).join('\n');
+    window.location.href = `mailto:${encodeURIComponent(supplier.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  };
+
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center bg-surface-muted">
@@ -415,6 +438,10 @@ export const SupplierDetailPage: React.FC = () => {
           setTab('statement');
           setTimeout(() => window.print(), 200);
         }}
+        canCreatePurchase={PermissionService.can(currentUser, 'ui.purchases.invoices.create')}
+        onNewInvoice={() => navigate(`/purchases?supplierId=${encodeURIComponent(supplier.id)}&new=1`)}
+        onNewReturn={() => navigate(`/purchases/returns?supplierId=${encodeURIComponent(supplier.id)}&new=1`)}
+        onSendStatement={sendStatement}
       />
 
       {/* Main Content Area */}

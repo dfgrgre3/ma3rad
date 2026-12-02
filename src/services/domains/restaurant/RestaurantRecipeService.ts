@@ -1,0 +1,656 @@
+import { v4 as uuidv4 } from 'uuid';
+import { DatabaseManager } from '../../../database/repositories/databaseManager';
+import { AuthService } from '../auth/AuthService';
+import { BranchAccessService } from '../auth/BranchAccessService';
+import { ModuleRegistryService } from '../config/ModuleRegistryService';
+import { PermissionService } from '../auth/PermissionService';
+import { MaterialIssueService } from '../inventory/MaterialIssueService';
+import { StockTrackedProductPolicy } from '../inventory/StockTrackedProductPolicy';
+
+export interface RestaurantRecipeItem {
+  id: string;
+  productId: string;
+  productName: string;
+  productSku: string | null;
+  quantity: number;
+  unit: string | null;
+  notes: string | null;
+  unitCost: number;
+  lineCost: number;
+}
+
+export interface RestaurantRecipeSizeItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  unit: string | null;
+  unitCost: number;
+  lineCost: number;
+  /** True when the quantity comes from an explicit per-size override (not the multiplier). */
+  overridden: boolean;
+}
+
+/** Recipe quantities, cost and margin for one size of a menu item. */
+export interface RestaurantRecipeSizePlan {
+  sizeId: string;
+  sizeName: string;
+  /** Effective selling price of the size in the current branch. */
+  price: number;
+  multiplier: number;
+  overrides: Array<{ productId: string; quantity: number }>;
+  items: RestaurantRecipeSizeItem[];
+  totalCost: number;
+  margin: number;
+  marginPercent: number;
+}
+
+export interface IngredientStockCheck {
+  ok: boolean;
+  /** Servings that the current stock can still produce (null when the item has no recipe). */
+  servings: number | null;
+  shortages: Array<{ productId: string; productName: string; required: number; available: number }>;
+}
+
+export interface BilledItemForConsumption {
+  id: string;
+  menuItemId: string | null;
+  productId: string;
+  quantity: number;
+  /** Modifier names of the line; «الحجم: X» identifies the chosen size. */
+  modifierNames: string[];
+}
+
+export interface RestorableConsumption {
+  consumptionId: string;
+  invoiceId: string | null;
+  soldProductName: string;
+  soldQuantity: number | null;
+  lines: Array<{ productId: string; productName: string; quantity: number }>;
+  reversedFraction: number;
+  /** 0..1 — share of this line that the invoice's return / void allows to put back. */
+  restorableFraction: number;
+  reason: string;
+}
+
+export interface RecipeConsumptionResult { deducted: number; failed: number; error?: string }
+
+export interface FailedRecipeConsumption {
+  id: string; orderId: string; orderNumber: string | null; createdAt: string; error: string | null;
+  lines: Array<{ productId: string; productName: string; quantity: number }>;
+}
+
+export interface RestaurantRecipe {
+  /** When true, billing deducts this recipe's ingredients from stock (opt-in). */
+  deductStock: boolean;
+  sizePlans: RestaurantRecipeSizePlan[];
+  id: string;
+  menuItemId: string;
+  productName: string;
+  menuCategoryName: string | null;
+  yieldQuantity: number;
+  yieldUnit: string;
+  sellingPrice: number;
+  notes: string | null;
+  isActive: boolean;
+  items: RestaurantRecipeItem[];
+  totalCost: number;
+  margin: number;
+  marginPercent: number;
+}
+
+export class RestaurantRecipeService {
+  private db = DatabaseManager.getInstance();
+  private branchAccess = new BranchAccessService();
+
+  private requirePermission(permission: string) {
+    ModuleRegistryService.assertModuleEnabled('restaurant');
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, permission);
+    return actor;
+  }
+
+  private readonly SELECT = `
+    SELECT r.id, r.menu_item_id AS menuItemId, p.name AS productName,
+           mc.name AS menuCategoryName, r.yield_quantity AS yieldQuantity,
+           r.yield_unit AS yieldUnit, mi.unit_price_minor AS unitPriceMinor,
+           r.notes, r.is_active AS isActiveFlag, r.deduct_stock AS deductFlag
+    FROM restaurant_recipes r
+    JOIN restaurant_menu_items mi ON mi.id = r.menu_item_id
+    JOIN products p ON p.id = mi.product_id
+    LEFT JOIN restaurant_menu_categories mc ON mc.id = mi.menu_category_id
+  `;
+
+  private hydrate(row: any): RestaurantRecipe {
+    const items = this.db.query<any>(
+      `SELECT ri.id, ri.product_id AS productId, p.name AS productName,
+              p.sku AS productSku, ri.quantity, ri.unit, ri.notes,
+              COALESCE(p.cost_price, 0) AS unitCostMinor
+       FROM restaurant_recipe_items ri
+       JOIN products p ON p.id = ri.product_id
+       WHERE ri.recipe_id = ?`,
+      [row.id]
+    ).map((i: any) => ({
+      id: i.id, productId: i.productId, productName: i.productName,
+      productSku: i.productSku, quantity: i.quantity, unit: i.unit, notes: i.notes,
+      unitCost: i.unitCostMinor / 100, lineCost: (i.unitCostMinor / 100) * i.quantity,
+    }));
+    const totalCost = items.reduce((s, i) => s + i.lineCost, 0) / (row.yieldQuantity || 1);
+    const sellingPrice = (row.unitPriceMinor ?? 0) / 100;
+    const margin = sellingPrice - totalCost;
+    const sizePlans = this.buildSizePlans(row, items);
+    return {
+      deductStock: row.deductFlag === 1,
+      sizePlans,
+      id: row.id, menuItemId: row.menuItemId, productName: row.productName,
+      menuCategoryName: row.menuCategoryName, yieldQuantity: row.yieldQuantity,
+      yieldUnit: row.yieldUnit, sellingPrice, notes: row.notes,
+      isActive: row.isActiveFlag === 1, items, totalCost,
+      margin, marginPercent: sellingPrice > 0 ? (margin / sellingPrice) * 100 : 0,
+    };
+  }
+
+  /** Size plans: ingredient quantities = override ?? base quantity × size multiplier; cost and margin per size. */
+  private buildSizePlans(row: any, items: RestaurantRecipeItem[]): RestaurantRecipeSizePlan[] {
+    const sizes = this.db.query<{ id: string; name: string; priceMinor: number }>(
+      `SELECT id, name, price_minor AS priceMinor FROM restaurant_menu_item_sizes WHERE menu_item_id = ? ORDER BY sort_order, price_minor`,
+      [row.menuItemId]
+    );
+    if (sizes.length === 0) return [];
+    const branchId = this.branchAccess.getCurrentBranchId();
+    const branchPrices = new Map(this.db.query<{ sizeId: string; priceMinor: number }>(
+      `SELECT size_id AS sizeId, price_minor AS priceMinor FROM restaurant_menu_branch_prices WHERE menu_item_id = ? AND branch_id = ? AND size_id <> ''`,
+      [row.menuItemId, branchId]
+    ).map((b) => [b.sizeId, b.priceMinor]));
+    const factors = new Map(this.db.query<{ sizeId: string; multiplier: number }>(
+      `SELECT size_id AS sizeId, multiplier FROM restaurant_recipe_size_factors WHERE recipe_id = ?`, [row.id]
+    ).map((f) => [f.sizeId, f.multiplier]));
+    const overrideRows = this.db.query<{ sizeId: string; productId: string; quantity: number }>(
+      `SELECT size_id AS sizeId, product_id AS productId, quantity FROM restaurant_recipe_size_items WHERE recipe_id = ?`, [row.id]
+    );
+    const yieldQty = row.yieldQuantity || 1;
+    return sizes.map((z): RestaurantRecipeSizePlan => {
+      const multiplier = factors.get(z.id) ?? 1;
+      const overrides = overrideRows.filter((o) => o.sizeId === z.id).map((o) => ({ productId: o.productId, quantity: o.quantity }));
+      const planItems = items.map((i): RestaurantRecipeSizeItem => {
+        const o = overrides.find((x) => x.productId === i.productId);
+        const quantity = o ? o.quantity : i.quantity * multiplier;
+        return { productId: i.productId, productName: i.productName, quantity, unit: i.unit, unitCost: i.unitCost, lineCost: i.unitCost * quantity, overridden: !!o };
+      });
+      const totalCost = planItems.reduce((sum, i) => sum + i.lineCost, 0) / yieldQty;
+      const price = (branchPrices.get(z.id) ?? z.priceMinor) / 100;
+      const margin = price - totalCost;
+      return { sizeId: z.id, sizeName: z.name, price, multiplier, overrides, items: planItems, totalCost, margin, marginPercent: price > 0 ? (margin / price) * 100 : 0 };
+    });
+  }
+
+  /** Save per-size recipe quantities for a menu item that already has a recipe. */
+  public saveRecipeSizePlans(
+    menuItemId: string,
+    plans: Array<{ sizeId: string; multiplier: number; overrides: Array<{ productId: string; quantity: number }> }>
+  ): RestaurantRecipe {
+    const actor = this.requirePermission('restaurant.recipes.manage');
+    const recipe = this.getRecipes({ menuItemId })[0];
+    if (!recipe) throw new Error('احفظ الوصفة الأساسية أولًا.');
+    const sizeIds = new Set(this.db.query<{ id: string }>(`SELECT id FROM restaurant_menu_item_sizes WHERE menu_item_id = ?`, [menuItemId]).map((z) => z.id));
+    const ingredientIds = new Set(recipe.items.map((i) => i.productId));
+    for (const p of plans) {
+      if (!sizeIds.has(p.sizeId)) throw new Error('أحد الأحجام لا يتبع هذا الصنف.');
+      if (!Number.isFinite(p.multiplier) || p.multiplier <= 0) throw new Error('معامل الكمية يجب أن يكون أكبر من صفر.');
+      for (const o of p.overrides) {
+        if (!ingredientIds.has(o.productId)) throw new Error('أحد المكونات المعدّلة ليس ضمن الوصفة.');
+        if (!Number.isFinite(o.quantity) || o.quantity < 0) throw new Error('كمية مكوّن غير صالحة.');
+      }
+    }
+    this.db.executeTransaction((db) => {
+      db.run(`DELETE FROM restaurant_recipe_size_factors WHERE recipe_id = ?`, [recipe.id]);
+      db.run(`DELETE FROM restaurant_recipe_size_items WHERE recipe_id = ?`, [recipe.id]);
+      for (const p of plans) {
+        db.run(`INSERT INTO restaurant_recipe_size_factors (recipe_id, size_id, multiplier) VALUES (?, ?, ?)`, [recipe.id, p.sizeId, p.multiplier]);
+        for (const o of p.overrides) {
+          db.run(`INSERT INTO restaurant_recipe_size_items (recipe_id, size_id, product_id, quantity) VALUES (?, ?, ?, ?)`, [recipe.id, p.sizeId, o.productId, o.quantity]);
+        }
+      }
+      this.auditIn(db, actor.id, actor.fullName, 'حفظ كميات وصفة حسب الحجم', recipe.id, { menuItemId, sizes: plans.length });
+    });
+    return this.getRecipes({ menuItemId })[0];
+  }
+
+  /**
+   * Can the current stock cover `quantity` servings of this menu item (and size)? Reads warehouse stock only —
+   * it never moves stock. Recipe units are assumed to equal the ingredient product's base unit.
+   */
+  public checkIngredientStock(menuItemId: string, sizeId: string | null, quantity: number, warehouseId?: string): IngredientStockCheck {
+    const actor = this.requirePermission('restaurant.view');
+    const recipe = this.getRecipes({ menuItemId, onlyActive: true })[0];
+    if (!recipe || recipe.items.length === 0) return { ok: true, servings: null, shortages: [] };
+    const plan = sizeId ? recipe.sizePlans.find((p) => p.sizeId === sizeId) : undefined;
+    const lines = plan
+      ? plan.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity }))
+      : recipe.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity }));
+    const yieldQty = recipe.yieldQuantity || 1;
+    let warehouses: string[];
+    if (warehouseId) warehouses = [warehouseId];
+    else {
+      const scope = this.branchAccess.sqlScope('branch_id', undefined, actor);
+      warehouses = this.db.query<{ id: string }>(`SELECT id FROM warehouses WHERE is_active = 1 AND ${scope.clause}`, scope.params).map((w) => w.id);
+    }
+    const shortages: IngredientStockCheck['shortages'] = [];
+    let servings = Number.POSITIVE_INFINITY;
+    for (const l of lines) {
+      const perServing = l.qty / yieldQty;
+      if (!(perServing > 0)) continue;
+      const available = warehouses.length === 0 ? 0 : Math.max(0, Number(this.db.query<{ q: number }>(
+        `SELECT COALESCE(SUM(quantity_m2 - reserved_m2), 0) AS q FROM warehouse_stock
+         WHERE product_id = ? AND warehouse_id IN (${warehouses.map(() => '?').join(',')})`,
+        [l.productId, ...warehouses]
+      )[0]?.q) || 0);
+      servings = Math.min(servings, Math.floor(available / perServing));
+      const required = perServing * quantity;
+      if (available + 1e-9 < required) shortages.push({ productId: l.productId, productName: l.productName, required, available });
+    }
+    return { ok: shortages.length === 0, servings: Number.isFinite(servings) ? servings : null, shortages };
+  }
+
+  /**
+   * Only made-to-order (non-stock-tracked) products without an active BOM may deduct ingredients at billing.
+   * A stock-tracked finished product is already deducted by the sale, and a BOM consumes ingredients through production —
+   * deducting the recipe as well would count the same cost twice.
+   */
+  private deductBlocker(productId: string): string | null {
+    const p = this.db.query<{ productType: string; baseUnit: string; name: string }>(
+      `SELECT product_type AS productType, base_unit AS baseUnit, name FROM products WHERE id = ?`, [productId]
+    )[0];
+    if (!p) return 'المنتج غير موجود.';
+    if (StockTrackedProductPolicy.isStockTracked(p)) {
+      return `«${p.name}» منتج بمخزون فعلي — يُخصم هو نفسه عند البيع. اجعله من نوع «خدمة» ليُخصم من مكونات الوصفة بدلًا منه.`;
+    }
+    const bom = this.db.query<{ id: string }>(
+      `SELECT id FROM bills_of_materials WHERE product_id = ? AND status = 'ACTIVE' LIMIT 1`, [productId]
+    )[0];
+    if (bom) return `«${p.name}» له قائمة مواد (BOM) فعّالة تستهلك المكونات عبر أمر التحضير.`;
+    return null;
+  }
+
+  private assertDeductible(productId: string): void {
+    const reason = this.deductBlocker(productId);
+    if (reason) throw new Error(`لا يمكن تفعيل خصم المخزون: ${reason}`);
+  }
+
+  private insertConsumption(
+    args: { orderId: string; orderNumber: string; invoiceId: string; warehouseId: string },
+    entry: { itemId: string; productId?: string; quantity?: number; lines: FailedRecipeConsumption['lines'] },
+    status: 'DONE' | 'FAILED', issueId: string | null, error: string | null
+  ): void {
+    this.db.run(
+      `INSERT OR IGNORE INTO restaurant_recipe_consumptions
+         (id, order_id, order_number, order_item_id, invoice_id, warehouse_id, lines_json, status, issue_id, error, sold_product_id, sold_quantity)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [`rcc_${uuidv4().replace(/-/g, '').slice(0, 12)}`, args.orderId, args.orderNumber, entry.itemId, args.invoiceId,
+        args.warehouseId, JSON.stringify(entry.lines), status, issueId, error, entry.productId ?? null, entry.quantity ?? null]
+    );
+  }
+
+  /**
+   * Deduct recipe ingredients for billed order lines (called by billing). Idempotent per order line.
+   * One stock issue is posted per bill. Never throws: a failed deduction (e.g. short stock) is stored as FAILED
+   * so it can be retried from the recipes page — it must not undo a bill the customer has already paid.
+   */
+  public consumeForBilledItems(args: {
+    orderId: string; orderNumber: string; invoiceId: string; warehouseId: string; items: BilledItemForConsumption[];
+  }): RecipeConsumptionResult {
+    try {
+      const entries: Array<{ itemId: string; productId: string; quantity: number; lines: FailedRecipeConsumption['lines'] }> = [];
+      for (const item of args.items) {
+        if (!item.menuItemId) continue;
+        const done = this.db.query<{ id: string }>(`SELECT id FROM restaurant_recipe_consumptions WHERE order_item_id = ?`, [item.id])[0];
+        if (done) continue;
+        const recipe = this.getRecipes({ menuItemId: item.menuItemId, onlyActive: true })[0];
+        if (!recipe?.deductStock || recipe.items.length === 0) continue;
+        if (this.deductBlocker(item.productId)) continue; // product changed since the flag was set — never double count
+        const sizeName = item.modifierNames.find((n) => n.startsWith('الحجم: '))?.slice('الحجم: '.length);
+        const plan = sizeName ? recipe.sizePlans.find((p) => p.sizeName === sizeName) : undefined;
+        const yieldQty = recipe.yieldQuantity || 1;
+        const source = plan
+          ? plan.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity }))
+          : recipe.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity }));
+        const lines = source
+          .map((l) => ({ productId: l.productId, productName: l.productName, quantity: (l.qty / yieldQty) * item.quantity }))
+          .filter((l) => l.quantity > 0);
+        if (lines.length > 0) entries.push({ itemId: item.id, productId: item.productId, quantity: item.quantity, lines });
+      }
+      if (entries.length === 0) return { deducted: 0, failed: 0 };
+      try {
+        const issue = new MaterialIssueService().postSystemIssue({
+          requestorType: 'SALES', requestorId: args.orderId, requestorName: `طلب مطعم ${args.orderNumber}`,
+          warehouseId: args.warehouseId,
+          items: entries.flatMap((e) => e.lines.map((l) => ({ productId: l.productId, quantity: l.quantity }))),
+          notes: `خصم مكونات الوصفات — فاتورة طلب مطعم ${args.orderNumber}`,
+        });
+        entries.forEach((e) => this.insertConsumption(args, e, 'DONE', issue.id, null));
+        return { deducted: entries.length, failed: 0 };
+      } catch (e) {
+        const message = e instanceof Error ? e.message : 'تعذر خصم المكونات.';
+        entries.forEach((en) => this.insertConsumption(args, en, 'FAILED', null, message));
+        return { deducted: 0, failed: entries.length, error: message };
+      }
+    } catch (e) {
+      return { deducted: 0, failed: 0, error: e instanceof Error ? e.message : 'تعذر خصم المكونات.' };
+    }
+  }
+
+  /**
+   * Ingredient deductions of a billed order that can be put back, based on the invoice's returns / void.
+   * Restorable fraction of a line = share of its product returned on the invoice (1 when voided) − what was already restored.
+   */
+  public getRestorableConsumptions(orderId: string): RestorableConsumption[] {
+    this.requirePermission('restaurant.view');
+    const rows = this.db.query<any>(
+      `SELECT c.id, c.order_item_id AS orderItemId, c.invoice_id AS invoiceId, c.issue_id AS issueId, c.lines_json AS linesJson,
+              c.sold_product_id AS soldProductId, c.sold_quantity AS soldQuantity, c.reversed_fraction AS reversedFraction,
+              p.name AS soldProductName
+       FROM restaurant_recipe_consumptions c LEFT JOIN products p ON p.id = c.sold_product_id
+       WHERE c.order_id = ? AND c.status = 'DONE' AND c.issue_id IS NOT NULL`,
+      [orderId]
+    );
+    return rows.map((r: any): RestorableConsumption => {
+      let allowed = 0;
+      let reason = 'لا يوجد مرتجع على الفاتورة';
+      const inv = this.db.query<{ status: string }>(`SELECT invoice_status AS status FROM sales_invoices WHERE id = ?`, [r.invoiceId])[0];
+      if (inv?.status === 'VOID') { allowed = 1; reason = 'الفاتورة ملغاة'; }
+      else if (r.soldProductId) {
+        const sold = Number(this.db.query<any>(
+          `SELECT COALESCE(SUM(quantity_m2), 0) AS q FROM sales_invoice_items WHERE invoice_id = ? AND product_id = ?`, [r.invoiceId, r.soldProductId])[0]?.q) || 0;
+        const returned = Number(this.db.query<any>(
+          `SELECT COALESCE(SUM(sri.quantity_m2), 0) AS q FROM sales_return_items sri JOIN sales_returns sr ON sr.id = sri.return_id
+           WHERE sr.original_invoice_id = ? AND sri.product_id = ?`, [r.invoiceId, r.soldProductId])[0]?.q) || 0;
+        if (sold > 0 && returned > 0) { allowed = Math.min(1, returned / sold); reason = `مرتجع ${Number(returned.toFixed(2))} من ${Number(sold.toFixed(2))}`; }
+      } else reason = 'سطر قديم بدون ربط بالمنتج المباع — لا يمكن مطابقته مع المرتجع';
+      const restorable = Math.max(0, Math.round((allowed - Number(r.reversedFraction || 0)) * 10000) / 10000);
+      return {
+        consumptionId: r.id, invoiceId: r.invoiceId ?? null, soldProductName: r.soldProductName ?? '—', soldQuantity: r.soldQuantity ?? null,
+        lines: JSON.parse(r.linesJson), reversedFraction: Number(r.reversedFraction || 0), restorableFraction: restorable, reason,
+      };
+    });
+  }
+
+  /**
+   * Hint for the returns screen: did billing deduct recipe ingredients for this invoice, and is anything restorable now?
+   * Returns null when the invoice is not a restaurant invoice or nothing was deducted (also when restaurant access is missing).
+   */
+  public getInvoiceRestoreHint(invoiceId: string): { orderId: string; orderNumber: string | null; deductedLines: number; restorableLines: number } | null {
+    try {
+      const head = this.db.query<{ orderId: string; orderNumber: string | null }>(
+        `SELECT order_id AS orderId, order_number AS orderNumber FROM restaurant_recipe_consumptions
+         WHERE invoice_id = ? AND status = 'DONE' LIMIT 1`, [invoiceId]
+      )[0];
+      if (!head) return null;
+      const rows = this.getRestorableConsumptions(head.orderId).filter((r) => r.invoiceId === invoiceId);
+      if (rows.length === 0) return null;
+      return {
+        orderId: head.orderId, orderNumber: head.orderNumber, deductedLines: rows.length,
+        restorableLines: rows.filter((r) => r.restorableFraction > 0).length,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Put recipe ingredients back into stock for the chosen consumption lines (fraction 0..1 of each line).
+   * Only what the invoice's returns / void justify can be restored. Posts a stock + ledger reversal per original issue.
+   */
+  public restoreConsumptions(orderId: string, selections: Array<{ consumptionId: string; fraction: number }>): { restoredLines: number } {
+    const actor = this.requirePermission('restaurant.recipes.manage');
+    const available = new Map(this.getRestorableConsumptions(orderId).map((c) => [c.consumptionId, c]));
+    const byIssue = new Map<string, { productId: string; quantity: number }[]>();
+    const applied: Array<{ id: string; fraction: number }> = [];
+    for (const sel of selections) {
+      const c = available.get(sel.consumptionId);
+      if (!c) throw new Error('أحد الأسطر غير موجود أو غير قابل للرد.');
+      if (!Number.isFinite(sel.fraction) || sel.fraction <= 0) continue;
+      if (sel.fraction > c.restorableFraction + 1e-6) throw new Error(`النسبة المطلوبة للرد تتجاوز المسموح (${Math.round(c.restorableFraction * 100)}%) لصنف «${c.soldProductName}».`);
+      const row = this.db.query<{ issueId: string }>(`SELECT issue_id AS issueId FROM restaurant_recipe_consumptions WHERE id = ?`, [sel.consumptionId])[0];
+      const list = byIssue.get(row.issueId) ?? [];
+      c.lines.forEach((l) => list.push({ productId: l.productId, quantity: l.quantity * sel.fraction }));
+      byIssue.set(row.issueId, list);
+      applied.push({ id: sel.consumptionId, fraction: sel.fraction });
+    }
+    if (applied.length === 0) throw new Error('لا توجد أسطر محددة للرد.');
+    byIssue.forEach((lines, issueId) => {
+      new MaterialIssueService().postSystemReturn({ issueId, lines, notes: 'رد مكونات الوصفات بعد مرتجع/إلغاء فاتورة مطعم' });
+    });
+    applied.forEach((a) => this.db.run(
+      `UPDATE restaurant_recipe_consumptions SET reversed_fraction = MIN(1, reversed_fraction + ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [a.fraction, a.id]));
+    this.auditAction(actor, 'رد مكونات وصفات إلى المخزون', { orderId, lines: applied.length });
+    return { restoredLines: applied.length };
+  }
+
+  /** Deductions that failed at billing (usually short stock) and still need to be applied. */
+  public getFailedConsumptions(): FailedRecipeConsumption[] {
+    const actor = this.requirePermission('restaurant.view');
+    const wh = this.branchAccess.sqlScope('w.branch_id', undefined, actor);
+    return this.db.query<any>(
+      `SELECT c.id, c.order_id AS orderId, c.order_number AS orderNumber, c.created_at AS createdAt, c.error, c.lines_json AS linesJson
+       FROM restaurant_recipe_consumptions c JOIN warehouses w ON w.id = c.warehouse_id
+       WHERE c.status = 'FAILED' AND ${wh.clause} ORDER BY c.created_at`,
+      wh.params
+    ).map((r: any) => ({ id: r.id, orderId: r.orderId, orderNumber: r.orderNumber, createdAt: r.createdAt, error: r.error, lines: JSON.parse(r.linesJson) }));
+  }
+
+  /** Retry every failed deduction (one stock issue per bill's warehouse+order group). */
+  public retryFailedConsumptions(): { done: number; stillFailed: number } {
+    const actor = this.requirePermission('restaurant.recipes.manage');
+    const wh = this.branchAccess.sqlScope('w.branch_id', undefined, actor);
+    const rows = this.db.query<any>(
+      `SELECT c.id, c.order_id AS orderId, c.order_number AS orderNumber, c.warehouse_id AS warehouseId, c.lines_json AS linesJson
+       FROM restaurant_recipe_consumptions c JOIN warehouses w ON w.id = c.warehouse_id
+       WHERE c.status = 'FAILED' AND ${wh.clause}`, wh.params
+    );
+    const groups = new Map<string, any[]>();
+    rows.forEach((r) => { const k = `${r.orderId}|${r.warehouseId}`; groups.set(k, [...(groups.get(k) ?? []), r]); });
+    let done = 0; let stillFailed = 0;
+    groups.forEach((group) => {
+      const first = group[0];
+      try {
+        const issue = new MaterialIssueService().postSystemIssue({
+          requestorType: 'SALES', requestorId: first.orderId, requestorName: `طلب مطعم ${first.orderNumber ?? ''}`.trim(),
+          warehouseId: first.warehouseId,
+          items: group.flatMap((r) => (JSON.parse(r.linesJson) as FailedRecipeConsumption['lines']).map((l) => ({ productId: l.productId, quantity: l.quantity }))),
+          notes: `إعادة محاولة خصم مكونات الوصفات — ${first.orderNumber ?? ''}`,
+        });
+        group.forEach((r) => this.db.run(
+          `UPDATE restaurant_recipe_consumptions SET status = 'DONE', issue_id = ?, error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [issue.id, r.id]));
+        done += group.length;
+      } catch (e) {
+        const message = e instanceof Error ? e.message : 'تعذر خصم المكونات.';
+        group.forEach((r) => this.db.run(`UPDATE restaurant_recipe_consumptions SET error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [message, r.id]));
+        stillFailed += group.length;
+      }
+    });
+    this.auditAction(actor, 'إعادة محاولة خصم مكونات الوصفات', { done, stillFailed });
+    return { done, stillFailed };
+  }
+
+  private auditAction(actor: { id: string; fullName: string }, action: string, values: object): void {
+    try {
+      this.db.run(
+        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values) VALUES (?, ?, ?, ?, 'RESTAURANT', 'recipes', ?)`,
+        [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, action, JSON.stringify(values)]
+      );
+    } catch { /* audit is best-effort */ }
+  }
+
+  public getRecipes(filters: { menuItemId?: string; onlyActive?: boolean } = {}): RestaurantRecipe[] {
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('r.branch_id', undefined, actor);
+    const clauses = [scope.clause];
+    const params: unknown[] = [...scope.params];
+    if (filters.menuItemId) { clauses.push('r.menu_item_id = ?'); params.push(filters.menuItemId); }
+    if (filters.onlyActive) clauses.push('r.is_active = 1');
+    const rows = this.db.query<any>(
+      `${this.SELECT} WHERE ${clauses.join(' AND ')} ORDER BY p.name`,
+      params
+    );
+    return rows.map((r) => this.hydrate(r));
+  }
+
+  public getRecipeForMenuItem(menuItemId: string): RestaurantRecipe | null {
+    return this.getRecipes({ menuItemId })[0] ?? null;
+  }
+
+  public saveRecipe(input: {
+    menuItemId: string; yieldQuantity?: number; yieldUnit?: string;
+    notes?: string; isActive?: boolean; deductStock?: boolean;
+    items: Array<{ productId: string; quantity: number; unit?: string; notes?: string }>;
+  }): RestaurantRecipe {
+    const actor = this.requirePermission('restaurant.recipes.manage');
+    const menuItem = this.db.query<{ id: string; branchId: string; productId: string }>(
+      `SELECT id, branch_id AS branchId, product_id AS productId
+       FROM restaurant_menu_items WHERE id = ?`,
+      [input.menuItemId]
+    )[0];
+    if (!menuItem) throw new Error('صنف المنيو غير موجود.');
+    this.branchAccess.requireBranchAccess(menuItem.branchId, actor);
+    if (!input.items.length) throw new Error('الوصفة يجب أن تحتوي على مكوّن واحد على الأقل.');
+    if (input.deductStock) this.assertDeductible(menuItem.productId);
+    for (const item of input.items) {
+      if (!item.productId || !(item.quantity > 0)) throw new Error('بيانات أحد المكونات غير صالحة.');
+      const exists = this.db.query<{ id: string }>(
+        `SELECT id FROM products WHERE id = ? AND is_active = 1`, [item.productId]
+      )[0];
+      if (!exists) throw new Error(`المكوّن ${item.productId} غير موجود.`);
+    }
+
+    const existing = this.db.query<{ id: string }>(
+      `SELECT id FROM restaurant_recipes WHERE menu_item_id = ?`, [input.menuItemId]
+    )[0];
+    const recipeId = existing?.id ?? `rrc_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+
+    this.db.executeTransaction((db) => {
+      if (existing) {
+        db.run(
+          `UPDATE restaurant_recipes SET yield_quantity = ?, yield_unit = ?, notes = ?,
+             is_active = ?, deduct_stock = COALESCE(?, deduct_stock), updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          [input.yieldQuantity ?? 1, input.yieldUnit ?? 'PIECE', input.notes?.trim() || null,
+            input.isActive === false ? 0 : 1, input.deductStock === undefined ? null : (input.deductStock ? 1 : 0), recipeId]
+        );
+        db.run(`DELETE FROM restaurant_recipe_items WHERE recipe_id = ?`, [recipeId]);
+      } else {
+        db.run(
+          `INSERT INTO restaurant_recipes (id, branch_id, menu_item_id, yield_quantity, yield_unit, notes, created_by, deduct_stock)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [recipeId, menuItem.branchId, input.menuItemId, input.yieldQuantity ?? 1,
+            input.yieldUnit ?? 'PIECE', input.notes?.trim() || null, actor.id, input.deductStock ? 1 : 0]
+        );
+      }
+      for (const item of input.items) {
+        db.run(
+          `INSERT INTO restaurant_recipe_items (id, recipe_id, product_id, quantity, unit, notes)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [`rri_${uuidv4().replace(/-/g, '').slice(0, 12)}`, recipeId, item.productId,
+            item.quantity, item.unit?.trim() || null, item.notes?.trim() || null]
+        );
+      }
+      this.auditIn(db, actor.id, actor.fullName, 'حفظ وصفة مطعم', recipeId, { menuItemId: input.menuItemId, deductStock: input.deductStock ?? null });
+      this.syncRecipeBom(db, {
+        recipeId, productId: menuItem.productId, actorId: actor.id,
+        active: input.isActive !== false,
+        yieldQuantity: input.yieldQuantity ?? 1,
+        items: input.items,
+      });
+    });
+    return this.getRecipes({ menuItemId: input.menuItemId })[0];
+  }
+
+  /** Marker in bills_of_materials.notes identifying BOMs owned by a restaurant recipe. */
+  private static readonly BOM_MARKER = 'RESTAURANT_RECIPE:';
+
+  /**
+   * Mirrors a restaurant recipe into an ACTIVE bill of materials so the kitchen
+   * flow (PREPARING → production order → READY) actually consumes the
+   * ingredients from stock. Only BOMs owned by this recipe are replaced; a
+   * hand-made active BOM for the same product is never touched. Skipped when the
+   * manufacturing module is off (the kitchen flow would otherwise fail).
+   */
+  private syncRecipeBom(
+    db: DatabaseManager,
+    p: { recipeId: string; productId: string; actorId: string; active: boolean; yieldQuantity: number;
+         items: Array<{ productId: string; quantity: number }> }
+  ): void {
+    if (!ModuleRegistryService.isModuleEnabled('manufacturing')) return;
+    const marker = `${RestaurantRecipeService.BOM_MARKER}${p.recipeId}`;
+    const now = new Date().toISOString();
+    db.run(
+      `UPDATE bills_of_materials SET status = 'ARCHIVED', updated_at = ?
+       WHERE product_id = ? AND status = 'ACTIVE' AND notes = ?`,
+      [now, p.productId, marker]
+    );
+    if (!p.active) return;
+    const foreign = db.query<{ id: string }>(
+      `SELECT id FROM bills_of_materials WHERE product_id = ? AND status = 'ACTIVE' LIMIT 1`,
+      [p.productId]
+    )[0];
+    if (foreign) return;
+    const yieldQty = p.yieldQuantity > 0 ? p.yieldQuantity : 1;
+    const bomId = `bom_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    db.run(
+      `INSERT INTO bills_of_materials (id, product_id, name, version, status, approval_status, notes, approved_by, approved_at, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'ACTIVE', 'APPROVED', ?, ?, ?, ?, ?, ?)`,
+      [bomId, p.productId, 'وصفة مطعم', now.slice(0, 19), marker, p.actorId, now, p.actorId, now, now]
+    );
+    for (const item of p.items) {
+      const unit = db.query<{ baseUnit: string | null }>(
+        `SELECT base_unit AS baseUnit FROM products WHERE id = ?`, [item.productId]
+      )[0]?.baseUnit || 'PIECE';
+      db.run(
+        `INSERT INTO bom_items (id, bom_id, component_product_id, quantity, unit, waste_percent, created_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?)`,
+        [`bomi_${uuidv4().replace(/-/g, '').slice(0, 12)}`, bomId, item.productId, item.quantity / yieldQty, unit, now]
+      );
+    }
+  }
+
+  public deleteRecipe(id: string): void {
+    const actor = this.requirePermission('restaurant.recipes.manage');
+    const row = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_recipes WHERE id = ?`, [id]
+    )[0];
+    if (!row) throw new Error('الوصفة غير موجودة.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    this.db.executeTransaction((db) => {
+      db.run(
+        `UPDATE bills_of_materials SET status = 'ARCHIVED', updated_at = CURRENT_TIMESTAMP
+         WHERE status = 'ACTIVE' AND notes = ?`,
+        [`${RestaurantRecipeService.BOM_MARKER}${id}`]
+      );
+      db.run(`DELETE FROM restaurant_recipe_items WHERE recipe_id = ?`, [id]);
+      db.run(`DELETE FROM restaurant_recipe_size_factors WHERE recipe_id = ?`, [id]);
+      db.run(`DELETE FROM restaurant_recipe_size_items WHERE recipe_id = ?`, [id]);
+      db.run(`DELETE FROM restaurant_recipes WHERE id = ?`, [id]);
+    });
+  }
+
+  /** Menu items with no recipe yet — for the "missing recipe" alert. */
+  public getItemsWithoutRecipe(): Array<{ menuItemId: string; productName: string; categoryName: string | null }> {
+    this.requirePermission('restaurant.view');
+    return this.db.query<any>(
+      `SELECT mi.id AS menuItemId, p.name AS productName, mc.name AS categoryName
+       FROM restaurant_menu_items mi
+       JOIN products p ON p.id = mi.product_id
+       LEFT JOIN restaurant_menu_categories mc ON mc.id = mi.menu_category_id
+       LEFT JOIN restaurant_recipes r ON r.menu_item_id = mi.id
+       WHERE r.id IS NULL AND mi.is_available = 1 AND mi.is_hidden = 0
+       ORDER BY p.name LIMIT 200`
+    );
+  }
+
+  private auditIn(db: DatabaseManager, userId: string, userName: string, action: string, recordId: string, values: object): void {
+    try {
+      db.run(
+        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
+         VALUES (?, ?, ?, ?, 'RESTAURANT', ?, ?)`,
+        [`aud_${uuidv4().substring(0, 8)}`, userId, userName, action, recordId, JSON.stringify(values)]
+      );
+    } catch { /* audit is best-effort */ }
+  }
+}

@@ -1,0 +1,385 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChefHat, Plus, Pencil, Trash2, AlertTriangle, Percent } from 'lucide-react';
+import { PageHeader } from '../../../components/ui/PageHeader';
+import { Card, StatCard } from '../../../components/ui/Card';
+import { Button } from '../../../components/ui/Button';
+import { DataTable, type DataTableColumn } from '../../../components/ui/DataTable';
+import { Modal } from '../../../components/ui/Modal';
+import { FormField } from '../../../components/ui/FormField';
+import { useToast } from '../../../components/ui/Toast';
+import { LoadingState } from '../../../components/ui/StateViews';
+import { RestaurantRecipeService, type FailedRecipeConsumption, type RestaurantRecipe } from '../../../services/domains/restaurant/RestaurantRecipeService';
+import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
+import { ProductService } from '../../../services/domains/products/ProductService';
+import type { RestaurantMenuItem } from '../../../services/domains/restaurant/types';
+import type { Product } from '../../../types/products';
+import { ConfirmModal } from '../shared/ConfirmModal';
+import { RestaurantExportBar } from '../shared/RestaurantExportBar';
+import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
+import { useAutoRefresh } from '../shared/useAutoRefresh';
+
+const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
+
+interface SizePlanForm { sizeId: string; sizeName: string; multiplier: number; overrides: Record<string, string> }
+interface RecipeForm {
+  deductStock: boolean;
+  sizePlans: SizePlanForm[];
+  menuItemId: string; yieldQuantity: number; yieldUnit: string; notes: string;
+  items: Array<{ productId: string; quantity: number; unit: string; notes: string }>;
+}
+const emptyForm: RecipeForm = { deductStock: false, sizePlans: [], menuItemId: '', yieldQuantity: 1, yieldUnit: 'PIECE', notes: '', items: [] };
+
+export const RestaurantRecipesPage: React.FC = () => {
+  const toast = useToast();
+  const service = useMemo(() => new RestaurantRecipeService(), []);
+  const menuService = useMemo(() => new RestaurantMenuService(), []);
+  const productsService = useMemo(() => new ProductService(), []);
+  const [loading, setLoading] = useState(true);
+  const [pendingConfirm, setPendingConfirm] = useState<{ title: string; message: string; run: () => void } | null>(null);
+  const [recipeSearch, setRecipeSearch] = useState('');
+  const [marginFilter, setMarginFilter] = useState<'ALL' | 'LOW' | 'MID' | 'HIGH'>('ALL');
+  const [recipes, setRecipes] = useState<RestaurantRecipe[]>([]);
+  const [missing, setMissing] = useState<Array<{ menuItemId: string; productName: string; categoryName: string | null }>>([]);
+  const [menuItems, setMenuItems] = useState<RestaurantMenuItem[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [form, setForm] = useState<RecipeForm | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failedDeductions, setFailedDeductions] = useState<FailedRecipeConsumption[]>([]);
+
+  const load = (silent?: unknown) => {
+    if (silent !== true) setLoading(true);
+    try {
+      setRecipes(service.getRecipes());
+      setFailedDeductions(service.getFailedConsumptions());
+      setMissing(service.getItemsWithoutRecipe());
+      setMenuItems(menuService.getMenuItems({ availableOnly: true }));
+      setProducts(productsService.getAllProducts());
+    } catch (e: any) {
+      toast.error('تعذر تحميل الوصفات', e?.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
+  const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
+
+  /** One plan per size of the menu item, seeded from the saved plans (if any). */
+  const plansFor = (menuItemId: string, saved: RestaurantRecipe['sizePlans'] = []): SizePlanForm[] => {
+    const item = menuItems.find((m) => m.id === menuItemId);
+    return (item?.sizes ?? []).map((z) => {
+      const plan = saved.find((p) => p.sizeId === z.id);
+      return {
+        sizeId: z.id, sizeName: z.name, multiplier: plan?.multiplier ?? 1,
+        overrides: Object.fromEntries((plan?.overrides ?? []).map((o) => [o.productId, String(o.quantity)])),
+      };
+    });
+  };
+
+  const openEdit = (recipe: RestaurantRecipe) => {
+    setForm({
+      deductStock: recipe.deductStock,
+      sizePlans: plansFor(recipe.menuItemId, recipe.sizePlans),
+      menuItemId: recipe.menuItemId, yieldQuantity: recipe.yieldQuantity, yieldUnit: recipe.yieldUnit,
+      notes: recipe.notes ?? '',
+      items: recipe.items.map((i) => ({ productId: i.productId, quantity: i.quantity, unit: i.unit ?? '', notes: i.notes ?? '' })),
+    });
+  };
+
+  const openNew = (menuItemId?: string) => {
+    setForm({ ...emptyForm, menuItemId: menuItemId ?? '', items: [{ productId: '', quantity: 1, unit: '', notes: '' }] });
+  };
+
+  const save = () => {
+    if (!form) return;
+    if (!form.menuItemId) { toast.error('اختر صنف المنيو'); return; }
+    if (form.items.some((i) => !i.productId || !(i.quantity > 0))) { toast.error('أكمل بيانات المكونات'); return; }
+    setBusy(true);
+    try {
+      const hasSizes = form.sizePlans.length > 0;
+      service.saveRecipe({
+        menuItemId: form.menuItemId, yieldQuantity: form.yieldQuantity, yieldUnit: form.yieldUnit,
+        notes: form.notes || undefined, deductStock: form.deductStock,
+        items: form.items.map((i) => ({ productId: i.productId, quantity: i.quantity, unit: i.unit || undefined, notes: i.notes || undefined })),
+      });
+      if (hasSizes) {
+        const ingredientIds = new Set(form.items.map((i) => i.productId));
+        service.saveRecipeSizePlans(form.menuItemId, form.sizePlans.map((p) => ({
+          sizeId: p.sizeId,
+          multiplier: p.multiplier,
+          overrides: Object.entries(p.overrides)
+            .filter(([productId, v]) => v !== '' && ingredientIds.has(productId))
+            .map(([productId, v]) => ({ productId, quantity: Number(v) })),
+        })));
+      }
+      toast.success('تم حفظ الوصفة');
+      setForm(null); load();
+    } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
+    finally { setBusy(false); }
+  };
+
+  const shownRecipes = recipes.filter((r) => {
+    if (recipeSearch.trim() && !r.productName.toLowerCase().includes(recipeSearch.trim().toLowerCase())) return false;
+    if (marginFilter === 'LOW') return r.marginPercent < 30;
+    if (marginFilter === 'MID') return r.marginPercent >= 30 && r.marginPercent < 60;
+    if (marginFilter === 'HIGH') return r.marginPercent >= 60;
+    return true;
+  });
+
+  const columns: DataTableColumn<RestaurantRecipe>[] = [
+    { key: 'item', header: 'صنف المنيو', render: (r) => <span className="font-medium">{r.productName}</span> },
+    { key: 'cat', header: 'الفئة', render: (r) => r.menuCategoryName ?? '—' },
+    { key: 'components', header: 'المكونات', render: (r) => `${r.items.length} مكوّن` },
+    { key: 'cost', header: 'تكلفة الحصة', render: (r) => currency.format(r.totalCost) },
+    { key: 'price', header: 'سعر البيع', render: (r) => currency.format(r.sellingPrice) },
+    { key: 'margin', header: 'الهامش', render: (r) => (
+      <span className={`font-semibold ${r.marginPercent >= 60 ? 'text-success' : r.marginPercent >= 30 ? 'text-warning' : 'text-danger'}`}>
+        {r.marginPercent.toFixed(0)}%
+      </span>
+    )},
+    {
+      key: 'actions', header: '', render: (r) => (
+        <div className="flex gap-1">
+          <Button size="sm" variant="ghost" iconOnly title="عرض المكونات" leadingIcon={<ChefHat size={14} />} onClick={() => setExpanded(expanded === r.id ? null : r.id)} />
+          <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<Pencil size={14} />} onClick={() => openEdit(r)} />
+          <Button size="sm" variant="ghost" iconOnly title="حذف" leadingIcon={<Trash2 size={14} className="text-danger" />}
+            onClick={() => setPendingConfirm({ title: 'حذف وصفة', message: `حذف وصفة «${r.productName}»؟`, run: () => { try { service.deleteRecipe(r.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className="space-y-4 p-6" dir="rtl">
+      <PageHeader title="الوصفات (BOM)" description="مكونات كل صنف منيو وحساب التكلفة والهامش تلقائياً"
+        actions={(
+          <div className="flex flex-wrap items-center gap-2">
+            <input className="rounded-lg border px-2 py-1 text-xs" placeholder="بحث باسم الصنف" value={recipeSearch} onChange={(e) => setRecipeSearch(e.target.value)} />
+            <select className="rounded-lg border px-2 py-1 text-xs" value={marginFilter} onChange={(e) => setMarginFilter(e.target.value as typeof marginFilter)}>
+              <option value="ALL">كل الهوامش</option>
+              <option value="LOW">أقل من 30%</option>
+              <option value="MID">30% – 60%</option>
+              <option value="HIGH">60% فأكثر</option>
+            </select>
+            <AutoRefreshToggle value={autoRefresh} onChange={setAutoRefresh} />
+            <RestaurantExportBar
+              title="الوصفات وتكلفتها" fileName="restaurant-recipes"
+              columns={[{ key: 'item', label: 'الصنف' }, { key: 'cat', label: 'الفئة' }, { key: 'components', label: 'المكونات', type: 'number' },
+                { key: 'cost', label: 'التكلفة', type: 'number' }, { key: 'price', label: 'سعر البيع', type: 'number' }, { key: 'margin', label: 'الهامش %', type: 'number' }]}
+              rows={shownRecipes.map((r) => ({ item: r.productName, cat: r.menuCategoryName ?? '', components: r.items.length, cost: r.totalCost,
+                price: r.sellingPrice, margin: Number(r.marginPercent.toFixed(1)) }))}
+            />
+            <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => openNew()}>وصفة جديدة</Button>
+          </div>
+        )} />
+      <ConfirmModal open={!!pendingConfirm} title={pendingConfirm?.title ?? ''} message={pendingConfirm?.message ?? ''} confirmLabel="حذف"
+        onConfirm={() => { const c = pendingConfirm; setPendingConfirm(null); c?.run(); }} onClose={() => setPendingConfirm(null)} />
+
+
+      {failedDeductions.length > 0 && (
+        <Card className="border-danger-border bg-danger-soft p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-danger"><AlertTriangle size={16} /> {failedDeductions.length} خصم مكونات لم يُنفَّذ (غالبًا نقص رصيد)</div>
+            <Button size="sm" variant="primary" onClick={() => {
+              try {
+                const r = service.retryFailedConsumptions();
+                if (r.stillFailed > 0) toast.warning('بعض الخصومات ما زالت متعثرة', `نُفّذ ${r.done} وتعثّر ${r.stillFailed}`);
+                else toast.success(`تم خصم ${r.done} سطر`);
+                load();
+              } catch (e: any) { toast.error('تعذر إعادة المحاولة', e?.message); }
+            }}>إعادة المحاولة</Button>
+          </div>
+          <ul className="mt-1 space-y-0.5 text-xs">
+            {failedDeductions.slice(0, 6).map((f) => (
+              <li key={f.id}><b>{f.orderNumber ?? f.orderId}</b>: {f.lines.map((l) => `${l.productName} ${Number(l.quantity.toFixed(3))}`).join('، ')} — {f.error}</li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {missing.length > 0 && (
+        <Card className="border-warning-border bg-warning-soft p-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-warning"><AlertTriangle size={16} /> {missing.length} صنف بلا وصفة</div>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {missing.slice(0, 12).map((m) => (
+              <button key={m.menuItemId} onClick={() => openNew(m.menuItemId)}
+                className="rounded-full bg-white border border-warning-border px-2 py-0.5 text-xs hover:bg-warning-soft">
+                {m.productName}
+              </button>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <div className="grid grid-cols-3 gap-3">
+        <StatCard label="وصفات معرفة" value={recipes.length} icon={<ChefHat size={18} />} />
+        <StatCard label="أصناف بلا وصفة" value={missing.length} icon={<AlertTriangle size={18} />} tone={missing.length ? 'warning' : 'default'} />
+        <StatCard label="متوسط الهامش" value={`${recipes.length ? (recipes.reduce((s, r) => s + r.marginPercent, 0) / recipes.length).toFixed(0) : 0}%`} icon={<Percent size={18} />} />
+      </div>
+
+      <Card className="p-4">
+        {loading ? <LoadingState /> : (
+          <DataTable ariaLabel="وصفات المطعم" columns={columns} rows={shownRecipes} rowKey={(r) => r.id}
+            isRowExpanded={(r) => expanded === r.id}
+            renderExpandedRow={(r) => (
+              <div className="p-3 text-sm">
+                <table className="w-full">
+                  <thead><tr className="text-[var(--cerami-muted)]"><th className="py-1 text-start">المكوّن</th><th className="py-1 text-start">الكمية</th><th className="py-1 text-start">تكلفة الوحدة</th><th className="py-1 text-start">إجمالي</th></tr></thead>
+                  <tbody>
+                    {r.items.map((i) => (
+                      <tr key={i.id} className="border-t">
+                        <td className="py-1">{i.productName} {i.productSku ? <span className="text-xs text-[var(--cerami-muted)]">({i.productSku})</span> : ''}</td>
+                        <td className="py-1">{i.quantity} {i.unit ?? ''}</td>
+                        <td className="py-1">{currency.format(i.unitCost)}</td>
+                        <td className="py-1 font-semibold">{currency.format(i.lineCost)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {r.sizePlans.length > 0 && (
+                  <div className="mt-4">
+                    <h4 className="mb-1 font-semibold">الأحجام — الكميات والتكلفة والمخزون</h4>
+                    <table className="w-full">
+                      <thead><tr className="text-[var(--cerami-muted)]">
+                        <th className="py-1 text-start">الحجم</th><th className="py-1 text-start">المكونات (كمية الحصة)</th><th className="py-1 text-start">التكلفة</th>
+                        <th className="py-1 text-start">السعر</th><th className="py-1 text-start">الهامش</th><th className="py-1 text-start">يكفي المخزون لـ</th>
+                      </tr></thead>
+                      <tbody>
+                        {r.sizePlans.map((p) => {
+                          let servings: number | null = null;
+                          try { servings = service.checkIngredientStock(r.menuItemId, p.sizeId, 1).servings; } catch { /* stock read is best-effort */ }
+                          return (
+                            <tr key={p.sizeId} className="border-t align-top">
+                              <td className="py-1 font-medium">{p.sizeName}{p.multiplier !== 1 ? <span className="text-xs text-[var(--cerami-muted)]"> ×{p.multiplier}</span> : null}</td>
+                              <td className="py-1 text-xs">{p.items.map((i) => `${i.productName} ${Number(i.quantity.toFixed(3))}${i.unit ? ` ${i.unit}` : ''}${i.overridden ? ' *' : ''}`).join(' · ')}</td>
+                              <td className="py-1">{currency.format(p.totalCost)}</td>
+                              <td className="py-1">{currency.format(p.price)}</td>
+                              <td className={`py-1 font-semibold ${p.marginPercent >= 60 ? 'text-success' : p.marginPercent >= 30 ? 'text-warning' : 'text-danger'}`}>{p.marginPercent.toFixed(0)}%</td>
+                              <td className={`py-1 ${servings != null && servings < 5 ? 'font-bold text-danger' : ''}`}>{servings == null ? '—' : `${servings} حصة`}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                    <p className="mt-1 text-[11px] text-[var(--cerami-muted)]">* كمية محددة يدويًا لهذا الحجم. المخزون محسوب من أرصدة مخازن الفرع المتاحة بعد الحجز.</p>
+                  </div>
+                )}
+              </div>
+            )}
+            emptyTitle="لا توجد وصفات" emptyDescription="أنشئ وصفة لربط مكونات المخزون بأصناف المنيو" />
+        )}
+      </Card>
+
+      <Modal open={!!form} onClose={() => setForm(null)} title={form?.menuItemId ? 'تعديل وصفة' : 'وصفة جديدة'} size="xl"
+        footer={<><Button variant="secondary" onClick={() => setForm(null)}>إلغاء</Button><Button variant="primary" loading={busy} onClick={save}>حفظ الوصفة</Button></>}>
+        {form && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-3">
+              <FormField label="صنف المنيو" required>
+                <select className="w-full rounded-lg border px-2 py-1.5" value={form.menuItemId} onChange={(e) => setForm({ ...form, menuItemId: e.target.value, sizePlans: plansFor(e.target.value) })}>
+                  <option value="">اختر…</option>
+                  {menuItems.map((m) => <option key={m.id} value={m.id}>{m.productName} — {currency.format(m.unitPrice)}</option>)}
+                </select>
+              </FormField>
+              <FormField label="الكمية المنتجة"><input type="number" min={0.01} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={form.yieldQuantity} onChange={(e) => setForm({ ...form, yieldQuantity: Number(e.target.value) })} /></FormField>
+              <FormField label="وحدة الإنتاج"><input className="w-full rounded-lg border px-2 py-1.5" value={form.yieldUnit} onChange={(e) => setForm({ ...form, yieldUnit: e.target.value })} placeholder="PIECE" /></FormField>
+            </div>
+            <FormField label="ملاحظات"><input className="w-full rounded-lg border px-2 py-1.5" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></FormField>
+            <label className="flex items-start gap-2 rounded-lg border p-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={form.deductStock} onChange={(e) => setForm({ ...form, deductStock: e.target.checked })} />
+              <span>
+                <b>خصم المكونات من المخزون عند الفوترة</b>
+                <span className="block text-xs text-[var(--cerami-muted)]">
+                  عند تحصيل الطلب تُخصم كميات المكونات (حسب الحجم المباع) من مخزن الطلب بسند صرف تلقائي وقيد تكلفة. متاح فقط للصنف من نوع «خدمة» وبدون BOM فعّال، حتى لا تُحتسب التكلفة مرتين.
+                </span>
+              </span>
+            </label>
+
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <h4 className="text-sm font-semibold">المكونات</h4>
+                <Button size="sm" variant="secondary" leadingIcon={<Plus size={13} />} onClick={() => setForm({ ...form, items: [...form.items, { productId: '', quantity: 1, unit: '', notes: '' }] })}>مكوّن</Button>
+              </div>
+              <div className="space-y-2">
+                {form.items.map((item, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-end">
+                    <div className="col-span-5">
+                      <FormField label="المنتج" visuallyHidden={idx > 0}>
+                        <select className="w-full rounded-lg border px-2 py-1.5 text-sm" value={item.productId}
+                          onChange={(e) => { const items = [...form.items]; items[idx] = { ...item, productId: e.target.value }; setForm({ ...form, items }); }}>
+                          <option value="">اختر منتجاً…</option>
+                          {products.filter((p) => p.isActive).map((p) => <option key={p.id} value={p.id}>{p.name} {p.sku ? `(${p.sku})` : ''}</option>)}
+                        </select>
+                      </FormField>
+                    </div>
+                    <div className="col-span-2">
+                      <FormField label="الكمية" visuallyHidden={idx > 0}>
+                        <input type="number" min={0.001} step="0.001" className="w-full rounded-lg border px-2 py-1.5 text-sm" value={item.quantity}
+                          onChange={(e) => { const items = [...form.items]; items[idx] = { ...item, quantity: Number(e.target.value) }; setForm({ ...form, items }); }} />
+                      </FormField>
+                    </div>
+                    <div className="col-span-2">
+                      <FormField label="الوحدة" visuallyHidden={idx > 0}>
+                        <input className="w-full rounded-lg border px-2 py-1.5 text-sm" value={item.unit} placeholder="g / ml…"
+                          onChange={(e) => { const items = [...form.items]; items[idx] = { ...item, unit: e.target.value }; setForm({ ...form, items }); }} />
+                      </FormField>
+                    </div>
+                    <div className="col-span-2">
+                      <FormField label="ملاحظة" visuallyHidden={idx > 0}>
+                        <input className="w-full rounded-lg border px-2 py-1.5 text-sm" value={item.notes}
+                          onChange={(e) => { const items = [...form.items]; items[idx] = { ...item, notes: e.target.value }; setForm({ ...form, items }); }} />
+                      </FormField>
+                    </div>
+                    <div className="col-span-1">
+                      <Button size="sm" variant="ghost" iconOnly leadingIcon={<Trash2 size={14} className="text-danger" />}
+                        onClick={() => setForm({ ...form, items: form.items.filter((_, j) => j !== idx) })} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {form.sizePlans.length > 0 && (
+              <div className="rounded-lg border p-3">
+                <h4 className="mb-1 text-sm font-semibold">الكميات حسب الحجم</h4>
+                <p className="mb-2 text-xs text-[var(--cerami-muted)]">
+                  المعامل يضرب كل كميات الوصفة (صغير 0.75، كبير 1.5…). ويمكن تحديد كمية مكوّن بعينه للحجم، وهي تتفوق على المعامل (مثال: شوت الإسبريسو 1 للصغير و2 للكبير).
+                </p>
+                <div className="space-y-3">
+                  {form.sizePlans.map((plan, pi) => {
+                    const setPlan = (patch: Partial<SizePlanForm>) => setForm({ ...form, sizePlans: form.sizePlans.map((x, n) => (n === pi ? { ...x, ...patch } : x)) });
+                    return (
+                      <div key={plan.sizeId} className="rounded-lg bg-[var(--cerami-surface-2)] p-2">
+                        <div className="mb-1 flex items-center gap-3 text-sm">
+                          <b>{plan.sizeName}</b>
+                          <label className="flex items-center gap-1 text-xs">المعامل
+                            <input type="number" min={0.01} step="0.05" className="w-20 rounded border px-1 py-1" value={plan.multiplier}
+                              onChange={(e) => setPlan({ multiplier: Number(e.target.value) })} />
+                          </label>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {form.items.filter((i) => i.productId).map((i) => {
+                            const name = products.find((p) => p.id === i.productId)?.name ?? i.productId;
+                            return (
+                              <label key={i.productId} className="flex items-center gap-1 rounded border bg-white px-2 py-1 text-xs">
+                                {name}
+                                <input type="number" min={0} step="0.001" className="w-20 rounded border px-1 py-0.5"
+                                  placeholder={String(Number((i.quantity * plan.multiplier).toFixed(3)))}
+                                  value={plan.overrides[i.productId] ?? ''}
+                                  onChange={(e) => setPlan({ overrides: { ...plan.overrides, [i.productId]: e.target.value } })} />
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+};

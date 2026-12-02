@@ -42,7 +42,8 @@
     "optional": [
       "sales",
       "projects",
-      "customers"
+      "customers",
+      "restaurant"
     ]
   },
   "support": {

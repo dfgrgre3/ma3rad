@@ -141,6 +141,15 @@ export const LeavePage: React.FC = () => {
 
   // --- UI state ---
   const [activeTab, setActiveTab] = useState<MainTab>('requests');
+  // ?employeeId=<id> (from the employees list) opens a new leave request for that employee
+  const prefillEmployeeId = useMemo(() => new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('employeeId'), []);
+  useEffect(() => {
+    if (!prefillEmployeeId || employees.length === 0) return;
+    if (employees.some((e) => e.id === prefillEmployeeId)) {
+      setForm({ ...emptyForm, employeeId: prefillEmployeeId });
+      setShowForm(true);
+    }
+  }, [prefillEmployeeId, employees]);
   const [leaveTypes, setLeaveTypes] = useState<LeaveTypeConfig[]>(() => loadLeaveTypes());
   const [workflowRow, setWorkflowRow] = useState<EmployeeLeaveRequest | null>(null);
 

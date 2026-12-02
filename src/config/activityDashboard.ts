@@ -118,7 +118,7 @@ export function getActivityDashboardKind(
 ): ActivityDashboardKind {
   const direct = ACTIVITY_KIND[businessType];
   if (direct) return direct;
-  const familyId = getBusinessProfile(businessType).familyId;
+  const familyId = getBusinessProfile(businessType)?.familyId;
   return (familyId && FAMILY_KIND[familyId]) || 'generic';
 }
 

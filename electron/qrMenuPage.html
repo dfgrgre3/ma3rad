@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>القائمة — طلب ذاتي</title>
+<style>
+  :root { --primary:#0f766e; --primary-soft:#ccfbf1; --ink:#111827; --muted:#6b7280; --line:#e5e7eb; --bg:#f8fafc; --card:#fff; --danger:#dc2626; --warn:#d97706; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font-family:'Segoe UI',Tahoma,Arial,sans-serif; background:var(--bg); color:var(--ink); }
+  header { position:sticky; top:0; z-index:20; background:var(--primary); color:#fff; padding:.9rem 1rem .7rem; box-shadow:0 2px 8px rgba(0,0,0,.15); }
+  header h1 { margin:0; font-size:1.15rem; }
+  header .sub { font-size:.8rem; opacity:.85; margin-top:.15rem; }
+  .wrap { max-width:760px; margin:0 auto; padding:.75rem .75rem 6rem; }
+  .cats { display:flex; gap:.4rem; overflow-x:auto; padding:.25rem 0 .75rem; scrollbar-width:none; }
+  .cats::-webkit-scrollbar { display:none; }
+  .cat { flex:0 0 auto; border:1px solid var(--line); background:#fff; border-radius:999px; padding:.4rem .9rem; font-size:.85rem; cursor:pointer; }
+  .cat.on { background:var(--primary); color:#fff; border-color:var(--primary); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:.6rem; }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:.7rem; cursor:pointer; transition:transform .08s, box-shadow .15s; }
+  .item:active { transform:scale(.97); }
+  .item .nm { font-weight:700; font-size:.92rem; line-height:1.35; }
+  .item .ds { color:var(--muted); font-size:.75rem; margin-top:.25rem; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .item .pr { color:var(--primary); font-weight:800; margin-top:.45rem; font-size:.95rem; }
+  .item .sp { font-size:.7rem; color:var(--warn); }
+  .empty { text-align:center; color:var(--muted); padding:3rem 1rem; }
+  .cartbar { position:fixed; bottom:0; right:0; left:0; z-index:30; background:var(--ink); color:#fff; display:flex; align-items:center; justify-content:space-between; padding:.8rem 1rem; }
+  .cartbar .cnt { font-size:.85rem; opacity:.85; }
+  .cartbar button { background:var(--primary); color:#fff; border:0; border-radius:10px; padding:.6rem 1.4rem; font-size:.95rem; font-weight:700; cursor:pointer; }
+  .cartbar button:disabled { opacity:.4; }
+  .overlay { position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:40; display:none; align-items:flex-end; justify-content:center; }
+  .overlay.open { display:flex; }
+  .sheet { background:#fff; width:100%; max-width:640px; max-height:88vh; border-radius:18px 18px 0 0; overflow-y:auto; padding:1rem; }
+  .sheet h2 { margin:.2rem 0 .5rem; font-size:1.1rem; }
+  .sheet .price { color:var(--primary); font-weight:800; }
+  .grp { margin-top:1rem; }
+  .grp .gt { font-weight:700; font-size:.9rem; margin-bottom:.4rem; }
+  .grp .gr { font-size:.72rem; color:var(--muted); font-weight:400; }
+  .opts { display:flex; flex-wrap:wrap; gap:.4rem; }
+  .opt { border:1px solid var(--line); background:#fff; border-radius:10px; padding:.45rem .8rem; font-size:.85rem; cursor:pointer; }
+  .opt.on { background:var(--primary); color:#fff; border-color:var(--primary); }
+  .opt .pp { font-size:.7rem; opacity:.8; }
+  .qty { display:flex; align-items:center; gap:.8rem; margin-top:1rem; }
+  .qty button { width:38px; height:38px; border-radius:10px; border:1px solid var(--line); background:#fff; font-size:1.2rem; cursor:pointer; }
+  .qty span { font-weight:800; font-size:1.1rem; min-width:2rem; text-align:center; }
+  textarea, input[type=text], input[type=tel], input[type=number] { width:100%; border:1px solid var(--line); border-radius:10px; padding:.6rem .8rem; font-size:.9rem; font-family:inherit; }
+  .actions { display:flex; gap:.5rem; margin-top:1rem; }
+  .btn { flex:1; border:0; border-radius:12px; padding:.75rem; font-size:.95rem; font-weight:700; cursor:pointer; }
+  .btn.primary { background:var(--primary); color:#fff; }
+  .btn.ghost { background:#f1f5f9; color:var(--ink); }
+  .err { background:#fef2f2; color:var(--danger); border:1px solid #fecaca; border-radius:10px; padding:.6rem .8rem; font-size:.85rem; margin-top:.7rem; display:none; }
+  .cartlist { margin-top:.5rem; }
+  .cline { display:flex; justify-content:space-between; align-items:center; padding:.55rem 0; border-bottom:1px solid var(--line); font-size:.9rem; }
+  .cline .rm { color:var(--danger); cursor:pointer; border:0; background:none; font-size:.8rem; }
+  .stars { display:flex; gap:.3rem; justify-content:center; font-size:2rem; cursor:pointer; }
+  .stars span { color:#d1d5db; }
+  .stars span.on { color:#f59e0b; }
+  .status-chip { display:inline-block; border-radius:999px; padding:.25rem .8rem; font-size:.8rem; font-weight:700; background:var(--primary-soft); color:var(--primary); }
+  .kstat { font-size:.78rem; color:var(--muted); }
+  .kstat b { color:var(--ink); }
+  .toast { position:fixed; top:1rem; left:50%; transform:translateX(-50%); background:var(--ink); color:#fff; padding:.6rem 1.2rem; border-radius:999px; font-size:.85rem; z-index:99; display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="restName">القائمة</h1>
+  <div class="sub" id="tableLabel"></div>
+</header>
+<div class="wrap" id="app"><div class="empty">جارٍ تحميل المنيو…</div></div>
+
+<div class="cartbar" id="cartbar" style="display:none">
+  <span class="cnt" id="cartCount"></span>
+  <button id="openCart">عرض الطلب</button>
+</div>
+
+<div class="overlay" id="overlay"><div class="sheet" id="sheet"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+  var token = (location.pathname.match(/\/m\/([A-Za-z0-9]+)/) || [])[1] || '';
+  var state = { menu: null, cart: [], cat: null, item: null, draft: null, order: null, feedbackSent: false };
+  var fmt = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
+  var money = function (n) { return fmt.format(n) + ' ج.م'; };
+
+  function toast(msg) { var t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(function(){ t.style.display='none'; }, 2200); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function api(path, opts) {
+    opts = opts || {};
+    opts.headers = { 'Content-Type': 'application/json' };
+    return fetch('/api/m/' + token + path, opts).then(function (r) {
+      return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'خطأ'); return j; });
+    });
+  }
+  function cartCount() { return state.cart.reduce(function (s, l) { return s + l.qty; }, 0); }
+  function cartTotal() {
+    return state.cart.reduce(function (s, l) {
+      var extra = (l.mods || []).reduce(function (a, m) { return a + (m.price || 0); }, 0);
+      return s + (l.price + extra) * l.qty;
+    }, 0);
+  }
+
+  function loadMenu() {
+    api('/menu').then(function (menu) {
+      state.menu = menu;
+      document.getElementById('restName').textContent = menu.restaurantName || 'القائمة';
+      document.getElementById('tableLabel').textContent = menu.tableLabel || '';
+      document.title = (menu.restaurantName || 'القائمة') + ' — ' + (menu.tableLabel || '');
+      state.cat = menu.categories[0] ? menu.categories[0].id : null;
+      render();
+    }).catch(function (e) {
+      document.getElementById('app').innerHTML = '<div class="empty">' + esc(e.message || 'المنيو غير متاح') + '</div>';
+    });
+  }
+
+  function render() {
+    var app = document.getElementById('app');
+    var cats = state.menu.categories;
+    var active = cats.filter(function (c) { return c.id === state.cat; })[0] || cats[0];
+    var html = '<div class="cats">' + cats.map(function (c) {
+      return '<button class="cat' + (c.id === active.id ? ' on' : '') + '" data-cat="' + esc(c.id) + '">' + esc(c.name) + '</button>';
+    }).join('') + '</div>';
+    html += '<div class="grid">' + active.items.map(function (it) {
+      return '<div class="item" data-item="' + esc(it.id) + '"><div class="nm">' + esc(it.name) + '</div>' +
+        (it.description ? '<div class="ds">' + esc(it.description) + '</div>' : '') +
+        (it.spiceLevel ? '<div class="sp">' + '🌶'.repeat(Math.min(5, it.spiceLevel)) + '</div>' : '') +
+        '<div class="pr">' + money(it.price) + '</div></div>';
+    }).join('') + '</div>';
+    app.innerHTML = html;
+    var bar = document.getElementById('cartbar');
+    bar.style.display = cartCount() > 0 ? 'flex' : 'none';
+    document.getElementById('cartCount').textContent = cartCount() + ' صنف — ' + money(cartTotal());
+    app.querySelectorAll('.cat').forEach(function (b) { b.onclick = function () { state.cat = b.getAttribute('data-cat'); render(); }; });
+    app.querySelectorAll('.item').forEach(function (el) { el.onclick = function () { openItem(el.getAttribute('data-item')); }; });
+  }
+
+  function openItem(id) {
+    var found = null;
+    state.menu.categories.forEach(function (c) { c.items.forEach(function (i) { if (i.id === id) found = i; }); });
+    if (!found) return;
+    state.item = found;
+    state.draft = { qty: 1, notes: '', mods: {} };
+    var sheet = document.getElementById('sheet');
+    var html = '<h2>' + esc(found.name) + ' <span class="price">' + money(found.price) + '</span></h2>';
+    if (found.description) html += '<div style="color:var(--muted);font-size:.85rem">' + esc(found.description) + '</div>';
+    found.modifierGroups.forEach(function (g) {
+      html += '<div class="grp"><div class="gt">' + esc(g.name) +
+        (g.isRequired ? ' <span style="color:var(--danger)">*</span>' : '') +
+        ' <span class="gr">(اختر ' + g.minSelect + (g.maxSelect > 0 ? '–' + g.maxSelect : '+') + ')</span></div><div class="opts">';
+      g.modifiers.forEach(function (m) {
+        html += '<button class="opt" data-g="' + esc(g.id) + '" data-m="' + esc(m.id) + '" data-p="' + m.price + '">' + esc(m.name) +
+          (m.price ? ' <span class="pp">(+' + money(m.price) + ')</span>' : '') + '</button>';
+      });
+      html += '</div></div>';
+    });
+    html += '<div class="grp"><div class="gt">ملاحظة</div><textarea id="dnotes" rows="2" placeholder="مثال: بدون بصل"></textarea></div>';
+    html += '<div class="qty"><button id="dqminus">−</button><span id="dqty">1</span><button id="dqplus">+</button>' +
+      '<span class="price" id="dtotal" style="margin-inline-start:auto">' + money(found.price) + '</span></div>';
+    html += '<div class="err" id="derr"></div>';
+    html += '<div class="actions"><button class="btn ghost" id="dcancel">إلغاء</button><button class="btn primary" id="dadd">أضف للطلب</button></div>';
+    sheet.innerHTML = html;
+    document.getElementById('overlay').classList.add('open');
+    var err = document.getElementById('derr');
+    function showErr(m) { err.textContent = m; err.style.display = 'block'; }
+    function selected(gid) { return state.draft.mods[gid] || []; }
+    function validateGroups() {
+      for (var i = 0; i < found.modifierGroups.length; i++) {
+        var g = found.modifierGroups[i];
+        var sel = selected(g.id);
+        if (g.isRequired && sel.length < g.minSelect) return 'مجموعة «' + g.name + '» مطلوبة';
+        if (g.maxSelect > 0 && sel.length > g.maxSelect) return 'مجموعة «' + g.name + '» تسمح بحد أقصى ' + g.maxSelect;
+      }
+      return null;
+    }
+    function refreshTotal() {
+      var extra = 0;
+      Object.keys(state.draft.mods).forEach(function (gid) {
+        state.draft.mods[gid].forEach(function (m) { extra += m.price; });
+      });
+      document.getElementById('dqty').textContent = state.draft.qty;
+      document.getElementById('dtotal').textContent = money((found.price + extra) * state.draft.qty);
+      sheet.querySelectorAll('.opt').forEach(function (b) {
+        var gid = b.getAttribute('data-g'), mid = b.getAttribute('data-m');
+        b.classList.toggle('on', selected(gid).some(function (m) { return m.id === mid; }));
+      });
+    }
+    sheet.querySelectorAll('.opt').forEach(function (b) {
+      b.onclick = function () {
+        var gid = b.getAttribute('data-g'), mid = b.getAttribute('data-m'), price = Number(b.getAttribute('data-p')) || 0;
+        var g = found.modifierGroups.filter(function (x) { return x.id === gid; })[0];
+        var name = b.childNodes[0].textContent.trim();
+        var sel = selected(gid);
+        var idx = sel.findIndex(function (m) { return m.id === mid; });
+        if (idx >= 0) sel.splice(idx, 1);
+        else {
+          if (g.maxSelect > 0 && sel.length >= g.maxSelect) { showErr('حد أقصى ' + g.maxSelect + ' من «' + g.name + '»'); return; }
+          sel.push({ id: mid, name: name, price: price });
+        }
+        state.draft.mods[gid] = sel;
+        refreshTotal();
+      };
+    });
+    document.getElementById('dqminus').onclick = function () { state.draft.qty = Math.max(1, state.draft.qty - 1); refreshTotal(); };
+    document.getElementById('dqplus').onclick = function () { state.draft.qty = Math.min(99, state.draft.qty + 1); refreshTotal(); };
+    document.getElementById('dnotes').oninput = function (e) { state.draft.notes = e.target.value; };
+    document.getElementById('dcancel').onclick = closeSheet;
+    document.getElementById('dadd').onclick = function () {
+      var gerr = validateGroups();
+      if (gerr) { showErr(gerr); return; }
+      var mods = [];
+      Object.keys(state.draft.mods).forEach(function (gid) { mods = mods.concat(state.draft.mods[gid]); });
+      state.cart.push({ menuItemId: found.id, name: found.name, price: found.price, qty: state.draft.qty, notes: state.draft.notes, mods: mods });
+      closeSheet(); render();
+      toast('تمت الإضافة');
+    };
+    refreshTotal();
+  }
+  function closeSheet() { document.getElementById('overlay').classList.remove('open'); state.item = null; }
+  document.getElementById('overlay').addEventListener('click', function (e) { if (e.target.id === 'overlay') closeSheet(); });
+
+  function renderCart() {
+    var sheet = document.getElementById('sheet');
+    var html = '<h2>طلبك</h2><div class="cartlist">';
+    state.cart.forEach(function (l, idx) {
+      var mods = (l.mods || []).map(function (m) { return m.name; }).join('، ');
+      html += '<div class="cline"><div><b>' + esc(l.name) + '</b> ×' + l.qty +
+        (mods ? '<div style="font-size:.75rem;color:var(--muted)">+ ' + esc(mods) + '</div>' : '') +
+        (l.notes ? '<div style="font-size:.75rem;color:var(--warn)">' + esc(l.notes) + '</div>' : '') +
+        '</div><div>' + money((l.price + (l.mods||[]).reduce(function(a,m){return a+m.price;},0)) * l.qty) +
+        ' <button class="rm" data-rm="' + idx + '">حذف</button></div></div>';
+    });
+    html += '</div><div style="display:flex;justify-content:space-between;font-weight:800;margin-top:.8rem"><span>الإجمالي</span><span>' + money(cartTotal()) + '</span></div>';
+    html += '<div class="grp"><div class="gt">بياناتك (اختياري)</div>' +
+      '<input type="text" id="gname" placeholder="الاسم" style="margin-bottom:.5rem">' +
+      '<input type="tel" id="gphone" placeholder="رقم الموبايل" style="margin-bottom:.5rem">' +
+      '<input type="number" id="gcount" min="1" max="50" value="2" placeholder="عدد الضيوف"></div>';
+    html += '<div class="err" id="cerr"></div>';
+    html += '<div class="actions"><button class="btn ghost" id="ccancel">رجوع</button><button class="btn primary" id="csend">إرسال الطلب — ' + money(cartTotal()) + '</button></div>';
+    sheet.innerHTML = html;
+    document.getElementById('overlay').classList.add('open');
+    document.getElementById('ccancel').onclick = function () { closeSheet(); render(); };
+    sheet.querySelectorAll('[data-rm]').forEach(function (b) {
+      b.onclick = function () { state.cart.splice(Number(b.getAttribute('data-rm')), 1); renderCart(); };
+    });
+    document.getElementById('csend').onclick = function () {
+      var err = document.getElementById('cerr');
+      var items = state.cart.map(function (l) {
+        return { menuItemId: l.menuItemId, quantity: l.qty, notes: l.notes || undefined, modifierIds: (l.mods || []).map(function (m) { return m.id; }) };
+      });
+      var body = {
+        items: items,
+        guestName: document.getElementById('gname').value || undefined,
+        guestPhone: document.getElementById('gphone').value || undefined,
+        guestCount: Number(document.getElementById('gcount').value) || 1,
+      };
+      var btn = document.getElementById('csend'); btn.disabled = true; btn.textContent = 'جارٍ الإرسال…';
+      api('/orders', { method: 'POST', body: JSON.stringify(body) }).then(function (res) {
+        state.cart = [];
+        state.order = res;
+        renderSuccess(res);
+      }).catch(function (e) {
+        btn.disabled = false; btn.textContent = 'إرسال الطلب — ' + money(cartTotal());
+        err.textContent = e.message || 'تعذر إرسال الطلب'; err.style.display = 'block';
+      });
+    };
+  }
+  document.getElementById('openCart').onclick = renderCart;
+
+  var KSTAT = { NEW: 'جديد', PREPARING: 'قيد التحضير', READY: 'جاهز', SERVED: 'تم التقديم', VOID: 'ملغى' };
+  function renderSuccess(res) {
+    var sheet = document.getElementById('sheet');
+    var html = '<div style="text-align:center;padding:1rem 0"><div style="font-size:3rem">✓</div>' +
+      '<h2>تم استلام طلبك</h2><div style="font-size:1.4rem;font-weight:800;color:var(--primary)">' + esc(res.orderNumber) + '</div>' +
+      (res.appended ? '<div style="color:var(--muted);font-size:.85rem;margin-top:.3rem">أُضيف إلى طلبك المفتوح على الطاولة</div>' : '') +
+      '<div style="margin-top:1rem" id="track"></div></div>';
+    html += '<div class="actions"><button class="btn ghost" id="sclose">إغلاق</button></div>';
+    sheet.innerHTML = html;
+    document.getElementById('overlay').classList.add('open');
+    document.getElementById('sclose').onclick = function () { closeSheet(); render(); };
+    function poll() {
+      api('/orders/' + encodeURIComponent(res.orderNumber)).then(function (st) {
+        var el = document.getElementById('track');
+        if (!el) { if (state._poll) { clearInterval(state._poll); state._poll = null; } return; }
+        var rows = st.items.map(function (i) {
+          return '<div class="kstat"><b>' + esc(i.name) + '</b> ×' + i.quantity + ' — <b>' + (KSTAT[i.kitchenStatus] || i.kitchenStatus) + '</b></div>';
+        }).join('');
+        el.innerHTML = '<div style="text-align:start"><span class="status-chip">' + (st.status === 'BILLED' ? 'تم التحصيل' : st.status === 'CANCELLED' ? 'ملغى' : 'قيد التنفيذ') + '</span><div style="margin-top:.6rem">' + rows + '</div></div>' +
+          '<div class="grp" style="margin-top:1rem"><div class="gt">قيّم تجربتك</div><div class="stars" id="stars">' +
+          [1,2,3,4,5].map(function(n){ return '<span data-r="'+n+'">★</span>'; }).join('') + '</div>' +
+          '<textarea id="fcomment" rows="2" placeholder="رأيك (اختياري)" style="margin-top:.5rem"></textarea>' +
+          '<button class="btn primary" id="fsend" style="margin-top:.6rem">إرسال التقييم</button></div>';
+        var rating = 0;
+        el.querySelectorAll('#stars span').forEach(function (s) {
+          s.onclick = function () { rating = Number(s.getAttribute('data-r')); el.querySelectorAll('#stars span').forEach(function(x){ x.classList.toggle('on', Number(x.getAttribute('data-r')) <= rating); }); };
+        });
+        var fbtn = document.getElementById('fsend');
+        fbtn.onclick = function () {
+          if (!rating) { toast('اختر عدد النجوم'); return; }
+          api('/feedback', { method: 'POST', body: JSON.stringify({ orderNumber: res.orderNumber, rating: rating, comment: document.getElementById('fcomment').value || undefined }) })
+            .then(function () { fbtn.textContent = 'شكراً لك!'; fbtn.disabled = true; })
+            .catch(function () { toast('تعذر إرسال التقييم'); });
+        };
+      }).catch(function () {});
+    }
+    poll();
+    state._poll = setInterval(poll, 15000);
+  }
+
+  if (!token) {
+    document.getElementById('app').innerHTML = '<div class="empty">رمز غير صالح — امسح رمز QR الخاص بالطاولة.</div>';
+    return;
+  }
+  loadMenu();
+})();
+</script>
+</body>
+</html>

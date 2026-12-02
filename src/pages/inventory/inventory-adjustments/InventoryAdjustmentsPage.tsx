@@ -3,7 +3,7 @@ import { DataTable } from '../../../components/ui/DataTable';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ChevronRight, FileText, Plus, Search, Wrench } from 'lucide-react';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../../../services/domains/auth/AuthService';
@@ -12,9 +12,11 @@ import { usePageAccess } from '../../../hooks/domains/licensing/usePageAccess';
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { formatProductQuantity, getStockQuantityLabel } from '../../../utils/products/productUnits';
+import { getStatusTone } from '../../../config/statusColors';
 import { AdjustmentModals } from './InventoryAdjustmentModals';
 
 import { useToast } from '../../../components/ui/Toast';
+import { LoadingState, EmptyState } from '../../../components/ui/StateViews';
 interface Adjustment {
   id: string;
   code: string;
@@ -102,6 +104,7 @@ export const InventoryAdjustmentsPage: React.FC = () => {
   const newAdjustmentLabel = useBusinessTerm('actions.newAdjustment');
   const toast = useToast();
   const actor = AuthService.getCurrentUser();
+  const navigate = useNavigate();
   const canCreate = PermissionService.can(actor, 'inventory.adjust');
   // قيود أقسام التسويات من المنصة المركزية — قائمة/أصناف/موافقات.
   const pageAccess = usePageAccess('/inventory/adjustments');
@@ -234,16 +237,6 @@ export const InventoryAdjustmentsPage: React.FC = () => {
     }
   };
 
-  const runWorkflowAction = (action: 'approve' | 'post', adjustment: Adjustment) => {
-    try {
-      if (action === 'approve') inventoryService.approveAdjustment(adjustment.id);
-      else inventoryService.postAdjustment(adjustment.id);
-      loadData();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'تعذر تنفيذ إجراء التسوية.');
-    }
-  };
-
   const filtered = adjustments.filter((adjustment) =>
     adjustment.code.toLowerCase().includes(search.toLowerCase()) ||
     adjustment.warehouse.includes(search) ||
@@ -303,7 +296,7 @@ export const InventoryAdjustmentsPage: React.FC = () => {
             placeholder="بحث برقم التسوية، المخزن، أو السبب..."
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className="w-full pl-4 pr-10 py-2.5 bg-surface border border-line rounded-xl text-sm text-ink placeholder-muted focus:outline-none focus:border-warning/50 transition"
+            className="ui-input w-full pr-10"
           />
         </div>
       </div>
@@ -313,14 +306,9 @@ export const InventoryAdjustmentsPage: React.FC = () => {
           <div className="mb-4 rounded-xl border border-danger-border bg-danger-soft p-3 text-xs text-danger">{errorMsg}</div>
         )}
         {loading ? (
-          <div className="flex items-center justify-center h-32">
-            <div className="w-6 h-6 bg-warning rounded-lg animate-bounce" />
-          </div>
+<LoadingState compact />
         ) : filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-48 gap-3 text-muted">
-            <Wrench className="w-10 h-10 opacity-30" />
-            <p className="text-sm">لا توجد تسويات مسجلة</p>
-          </div>
+<EmptyState icon={Wrench} title="لا توجد تسويات مسجلة" />
         ) : (
           <div className="bg-surface border border-line rounded-xl overflow-hidden">
             <DataTable
@@ -340,11 +328,19 @@ export const InventoryAdjustmentsPage: React.FC = () => {
                 { key: 'val', header: 'القيمة', render: (adjustment: any) => <span className="font-mono text-ink">{fmt(adjustment.totalValue)}</span> },
                 {
                   key: 'status', header: 'الحالة',
-                  render: (adjustment: any) => (
-                    <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${adjustment.status === 'POSTED' ? 'bg-success-soft text-success' : adjustment.approvalStatus === 'APPROVED' ? 'bg-accent-soft text-primary' : 'bg-warning-soft text-warning'}`}>
-                      {adjustment.status === 'POSTED' ? 'مرحّلة' : adjustment.approvalStatus === 'APPROVED' ? 'معتمدة - بانتظار الترحيل' : 'بانتظار الاعتماد'}
-                    </span>
-                  ),
+                  render: (adjustment: any) => {
+                    const effectiveStatus = adjustment.status === 'POSTED' ? 'POSTED'
+                      : (adjustment.status === 'REJECTED' || adjustment.approvalStatus === 'REJECTED') ? 'REJECTED'
+                      : adjustment.approvalStatus === 'APPROVED' ? 'APPROVED' : 'PENDING_APPROVAL';
+                    const label = effectiveStatus === 'POSTED' ? 'مرحّلة'
+                      : effectiveStatus === 'REJECTED' ? 'مرفوضة'
+                      : effectiveStatus === 'APPROVED' ? 'معتمدة - بانتظار الترحيل' : 'بانتظار الاعتماد';
+                    return (
+                      <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${getStatusTone(effectiveStatus).badge}`}>
+                        {label}
+                      </span>
+                    );
+                  },
                 },
                 {
                   key: 'actors', header: 'منشئ الطلب / المعتمد / المرحّل',
@@ -365,18 +361,14 @@ export const InventoryAdjustmentsPage: React.FC = () => {
                         <span>عرض البنود</span>
                         <ChevronRight className="h-3 w-3" />
                       </button>
-                      {canApprove && adjustment.status === 'PENDING_APPROVAL'
-                        && adjustment.approvalStatus !== 'APPROVED'
-                        && adjustment.createdBy !== actor?.id && (
-                          <button onClick={() => runWorkflowAction('approve', adjustment)} className="mt-2 flex items-center gap-1 text-xs font-bold text-success">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            اعتماد
-                          </button>
-                        )}
-                      {canPost && adjustment.status === 'PENDING_APPROVAL' && adjustment.approvalStatus === 'APPROVED' && (
-                        <button onClick={() => runWorkflowAction('post', adjustment)} className="mt-2 flex items-center gap-1 text-xs font-bold text-warning">
+                      {adjustment.status === 'PENDING_APPROVAL' && (
+                        <button
+                          onClick={() => navigate('/approvals')}
+                          className="mt-2 flex items-center gap-1 text-xs font-bold text-warning"
+                          title="تُعالج اعتمادات التسويات من صندوق الموافقات"
+                        >
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          ترحيل
+                          مراجعة في صندوق الموافقات
                         </button>
                       )}
                     </span>

@@ -4,9 +4,11 @@ import { postLedgerEntry } from '../../../database/repositories/ledger';
 import { localDateString } from '../../../utils/shared/date';
 import { round2 } from '../finance/financials';
 import { AuthService } from '../auth/AuthService';
+import { BranchAccessService } from '../auth/BranchAccessService';
 import { PermissionService } from '../auth/PermissionService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { InventoryCostingService } from './InventoryCostingService';
+import { ExpiryService } from './ExpiryService';
 import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export interface MaterialIssueItem {
@@ -51,6 +53,14 @@ export interface MaterialIssue {
 
 export class MaterialIssueService {
   private db = DatabaseManager.getInstance();
+  private branchAccess = new BranchAccessService();
+
+  /** SQL scope limiting material issues to warehouses in branches/companies the actor can access. */
+  private issueScope(actor: NonNullable<ReturnType<typeof AuthService.requireAuth>>): { clause: string; params: unknown[] } {
+    const branch = this.branchAccess.warehouseBranchScope('w', undefined, actor);
+    const company = this.branchAccess.companyScope('w.company_id', actor);
+    return { clause: `${branch.clause} AND ${company.clause}`, params: [...branch.params, ...company.params] };
+  }
 
   private requireView() {
     ModuleRegistryService.assertModuleEnabled('inventory');
@@ -80,17 +90,23 @@ export class MaterialIssueService {
     dateFrom?: string;
     dateTo?: string;
   }): MaterialIssue[] {
-    this.requireView();
-    const where: string[] = ['1=1'];
-    const params: unknown[] = [];
+    const actor = this.requireView();
+    const scope = this.issueScope(actor);
+    const where: string[] = ['1=1', scope.clause];
+    const params: unknown[] = [...scope.params];
 
     if (filters?.warehouseId) {
       where.push('mi.warehouse_id = ?');
       params.push(filters.warehouseId);
     }
     if (filters?.status) {
-      where.push('mi.status = ?');
-      params.push(filters.status);
+      if (filters.status === 'PENDING' || filters.status === 'APPROVED') {
+        where.push(`(mi.status = ? OR (mi.status = 'DRAFT' AND mi.approval_status = ?))`);
+        params.push(filters.status, filters.status);
+      } else {
+        where.push('mi.status = ?');
+        params.push(filters.status);
+      }
     }
     if (filters?.requestorType) {
       where.push('mi.requestor_type = ?');
@@ -166,7 +182,8 @@ export class MaterialIssueService {
   }
 
   public getIssueById(id: string): MaterialIssue | null {
-    this.requireView();
+    const actor = this.requireView();
+    const scope = this.issueScope(actor);
     const issue = this.db.query<any>(`
       SELECT 
         mi.id,
@@ -192,8 +209,8 @@ export class MaterialIssueService {
       LEFT JOIN users u_issued ON mi.issued_by = u_issued.id
       LEFT JOIN users u_approved ON mi.approved_by = u_approved.id
       LEFT JOIN users u_posted ON mi.posted_by = u_posted.id
-      WHERE mi.id = ?
-    `, [id])[0];
+      WHERE mi.id = ? AND ${scope.clause}
+    `, [id, ...scope.params])[0];
 
     if (!issue) return null;
 
@@ -233,6 +250,14 @@ export class MaterialIssueService {
     if (!input.items.length) {
       throw new Error('يجب إضافة صنف واحد على الأقل.');
     }
+
+    // نفس ضوابط المستودعات المستخدمة في بقية خدمات المخزون: فرع + شركة.
+    this.branchAccess.requireWarehouseAuthorization(input.warehouseId, actor);
+    const whCompany = this.db.query<{ companyId: string | null }>(
+      `SELECT company_id AS companyId FROM warehouses WHERE id = ?`,
+      [input.warehouseId]
+    )[0];
+    if (whCompany?.companyId) this.branchAccess.requireCompanyAccess(whCompany.companyId, actor);
 
     // Validate stock availability
     for (const item of input.items) {
@@ -357,70 +382,7 @@ export class MaterialIssueService {
     }
 
     this.db.executeFinancialTransaction((txDb) => {
-      // Re-validate stock availability
-      for (const item of issue.items) {
-        const stock = txDb.query<any>(
-          `SELECT quantity_m2 - COALESCE(reserved_m2, 0) AS available
-           FROM warehouse_stock
-           WHERE product_id = ? AND warehouse_id = ?`,
-          [item.productId, issue.warehouseId]
-        )[0];
-
-        const available = Number(stock?.available || 0);
-        if (available < item.quantityM2) {
-          throw new Error(`الرصيد المتاح غير كافٍ للصنف ${item.productName}.`);
-        }
-      }
-
-      // Create inventory transactions and update stock
-      for (const item of issue.items) {
-        const transactionId = `tx_${uuidv4().substring(0, 8)}`;
-        const transactionNumber = txDb.nextNumber('TX-ISSUE');
-
-        // Update warehouse stock
-        txDb.run(`
-          UPDATE warehouse_stock
-          SET quantity_m2 = quantity_m2 - ?, updated_at = CURRENT_TIMESTAMP
-          WHERE product_id = ? AND warehouse_id = ?
-        `, [item.quantityM2, item.productId, issue.warehouseId]);
-
-        // Create inventory transaction
-        txDb.run(`
-          INSERT INTO inventory_transactions (
-            id, transaction_number, type, product_id, warehouse_id, quantity_m2,
-            boxes_count, unit_cost, total_cost, reference_type, reference_id,
-            notes, performed_by, created_at
-          ) VALUES (?, ?, 'MATERIAL_ISSUE', ?, ?, ?, ?, ?, ?, 'MATERIAL_ISSUE', ?, ?, ?, CURRENT_TIMESTAMP)
-        `, [
-          transactionId, transactionNumber, item.productId, issue.warehouseId,
-          -item.quantityM2, -item.quantityBoxes, item.unitCost * 100, item.totalValue * 100,
-          issueId, `صرف مواد - ${issue.issueNumber}`, actor.id
-        ]);
-
-        new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', transactionId, 'CREATE');
-
-        // Handle FIFO costing
-        const fifoEnabled = InventoryCostingService.costingMethod(txDb) === 'FIFO';
-        if (fifoEnabled) {
-          const fifoPlan = InventoryCostingService.planFifo(txDb, item.productId, issue.warehouseId, item.quantityM2);
-          if (fifoPlan) {
-            InventoryCostingService.consumeFifo(txDb, transactionId, fifoPlan);
-          }
-        }
-
-        // Post ledger entry
-        postLedgerEntry(txDb.getDatabase(), {
-          date: issue.date,
-          description: `Material issue ${issue.issueNumber}: ${item.productName}`,
-          referenceType: 'MATERIAL_ISSUE',
-          referenceId: issueId,
-          createdBy: actor.id,
-          lines: [
-            { accountCode: '5201', debit: item.totalValue, credit: 0 }, // Cost of goods sold
-            { accountCode: '1104', debit: 0, credit: item.totalValue }, // Inventory
-          ],
-        });
-      }
+      this.applyIssuePosting(txDb, issue, actor);
 
       // Update issue status
       txDb.run(`
@@ -428,6 +390,250 @@ export class MaterialIssueService {
         SET status = 'POSTED', posted_by = ?, posted_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `, [actor.id, issueId]);
+    });
+  }
+
+  /**
+   * Stock + costing + ledger effects of posting an issue. Shared by the approval workflow (`postIssue`)
+   * and by policy-approved system issues (`postSystemIssue`).
+   */
+  private applyIssuePosting(
+    txDb: DatabaseManager,
+    issue: { id: string; issueNumber: string; date: string; warehouseId: string; items: MaterialIssueItem[] },
+    actor: { id: string }
+  ): void {
+    const issueId = issue.id;
+    // Re-validate stock availability
+    for (const item of issue.items) {
+      const stock = txDb.query<any>(
+        `SELECT quantity_m2 - COALESCE(reserved_m2, 0) AS available
+         FROM warehouse_stock
+         WHERE product_id = ? AND warehouse_id = ?`,
+        [item.productId, issue.warehouseId]
+      )[0];
+
+      const available = Number(stock?.available || 0);
+      if (available < item.quantityM2) {
+        throw new Error(`الرصيد المتاح غير كافٍ للصنف ${item.productName}.`);
+      }
+    }
+
+    const whRow = txDb.query<{ branch_id: string | null }>(
+      `SELECT branch_id FROM warehouses WHERE id = ?`,
+      [issue.warehouseId]
+    )[0];
+    const branchId = whRow?.branch_id ?? undefined;
+
+    // Create inventory transactions and update stock
+    for (const item of issue.items) {
+      const transactionId = `tx_${uuidv4().substring(0, 8)}`;
+      const transactionNumber = txDb.nextNumber('TX-ISSUE');
+
+      // Update warehouse stock
+      txDb.run(`
+        UPDATE warehouse_stock
+        SET quantity_m2 = quantity_m2 - ?, last_updated = CURRENT_TIMESTAMP
+        WHERE product_id = ? AND warehouse_id = ?
+      `, [item.quantityM2, item.productId, issue.warehouseId]);
+
+      // Create inventory transaction
+      txDb.run(`
+        INSERT INTO inventory_transactions (
+          id, transaction_number, type, product_id, warehouse_id, quantity_m2,
+          boxes_count, unit_cost, total_cost, reference_type, reference_id,
+          notes, performed_by, created_at
+        ) VALUES (?, ?, 'ADJUSTMENT_SUB', ?, ?, ?, ?, ?, ?, 'MATERIAL_ISSUE', ?, ?, ?, CURRENT_TIMESTAMP)
+      `, [
+        transactionId, transactionNumber, item.productId, issue.warehouseId,
+        -item.quantityM2, -(item.quantityBoxes ?? 0), item.unitCost * 100, item.totalValue * 100,
+        issueId, `صرف مواد - ${issue.issueNumber}`, actor.id
+      ]);
+
+      new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', transactionId, 'CREATE');
+
+      // Handle FIFO costing
+      const fifoEnabled = InventoryCostingService.costingMethod(txDb) === 'FIFO';
+      if (fifoEnabled) {
+        const fifoPlan = InventoryCostingService.planFifo(txDb, item.productId, issue.warehouseId, item.quantityM2);
+        if (fifoPlan) {
+          InventoryCostingService.consumeFifo(txDb, transactionId, fifoPlan);
+        }
+      }
+
+      // Deplete expiry lots FEFO so tracked shelf-life stock actually runs down.
+      ExpiryService.consumeFefoOn(txDb, item.productId, item.quantityM2, issue.warehouseId);
+
+      // Post ledger entry
+      postLedgerEntry(txDb.getDatabase(), {
+        date: issue.date,
+        description: `Material issue ${issue.issueNumber}: ${item.productName}`,
+        referenceType: 'MATERIAL_ISSUE',
+        referenceId: issueId,
+        branchId,
+        createdBy: actor.id,
+        lines: [
+          { accountCode: '5201', debit: item.totalValue, credit: 0 }, // Cost of goods sold
+          { accountCode: '1104', debit: 0, credit: item.totalValue }, // Inventory
+        ],
+      });
+    }
+
+  }
+
+  /**
+   * Create AND post a material issue in one transaction without the manual approval step.
+   * Only for system-triggered consumption that was authorised by configuration
+   * (e.g. a restaurant recipe flagged "deduct stock on billing"); the issue is stamped APPROVED by SYSTEM.
+   * Requires only an authenticated user with access to the warehouse — not the inventory.issue permission.
+   */
+  public postSystemIssue(input: {
+    requestorType: 'SALES' | 'PRODUCTION';
+    requestorId: string;
+    requestorName: string;
+    warehouseId: string;
+    items: Array<{ productId: string; quantity: number; notes?: string }>;
+    notes?: string;
+  }): MaterialIssue {
+    ModuleRegistryService.assertModuleEnabled('inventory');
+    const actor = AuthService.requireAuth();
+    if (!input.items.length) throw new Error('لا توجد أصناف للصرف.');
+    this.branchAccess.requireWarehouseAuthorization(input.warehouseId, actor);
+
+    const issueId = `mi_${uuidv4().substring(0, 8)}`;
+    const issueNumber = this.db.nextNumber('MI');
+    const date = localDateString();
+
+    // Merge duplicate products so stock validation is exact.
+    const merged = new Map<string, { quantity: number; notes?: string }>();
+    for (const it of input.items) {
+      if (!(it.quantity > 0)) continue;
+      const cur = merged.get(it.productId);
+      merged.set(it.productId, { quantity: (cur?.quantity ?? 0) + it.quantity, notes: it.notes ?? cur?.notes });
+    }
+    if (merged.size === 0) throw new Error('كميات الصرف غير صالحة.');
+
+    this.db.executeFinancialTransaction((txDb) => {
+      const rows: MaterialIssueItem[] = [];
+      let totalQuantity = 0;
+      let totalValue = 0;
+      for (const [productId, line] of merged) {
+        const product = txDb.query<any>(`SELECT name, sku, cost_price FROM products WHERE id = ?`, [productId])[0];
+        if (!product) throw new Error(`المنتج ${productId} غير موجود.`);
+        const unitCost = Number(product.cost_price || 0) / 100;
+        const itemValue = round2(line.quantity * unitCost);
+        totalQuantity += line.quantity;
+        totalValue += itemValue;
+        rows.push({
+          id: `mii_${uuidv4().substring(0, 8)}`, issueId, productId, productName: product.name, productSku: product.sku || '',
+          quantityM2: line.quantity, quantityBoxes: 0, unitCost, totalValue: itemValue,
+          warehouseLocation: null, lotNumber: null, notes: line.notes ?? null,
+        });
+      }
+
+      txDb.run(`
+        INSERT INTO material_issues (
+          id, issue_number, requestor_type, requestor_id, requestor_name,
+          warehouse_id, date, status, approval_status, total_quantity, total_value,
+          notes, issued_by, created_by, approved_by, approved_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'DRAFT', 'APPROVED', ?, ?, ?, ?, ?, 'SYSTEM', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      `, [issueId, issueNumber, input.requestorType, input.requestorId, input.requestorName, input.warehouseId, date,
+        totalQuantity, totalValue * 100, input.notes || null, actor.id, actor.id]);
+
+      for (const r of rows) {
+        txDb.run(`
+          INSERT INTO material_issue_items (
+            id, issue_id, product_id, product_name, product_sku,
+            quantity_m2, quantity_boxes, unit_cost, total_value,
+            warehouse_location, lot_number, notes
+          ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, NULL, NULL, ?)
+        `, [r.id, issueId, r.productId, r.productName, r.productSku, r.quantityM2, r.unitCost * 100, r.totalValue * 100, r.notes]);
+      }
+
+      this.applyIssuePosting(txDb, { id: issueId, issueNumber, date, warehouseId: input.warehouseId, items: rows }, actor);
+
+      txDb.run(`
+        UPDATE material_issues SET status = 'POSTED', posted_by = ?, posted_at = CURRENT_TIMESTAMP WHERE id = ?
+      `, [actor.id, issueId]);
+    });
+
+    return this.getIssueById(issueId)!;
+  }
+
+  /**
+   * Put (part of) the stock of a POSTED issue back, in one transaction: warehouse stock, an ADJUSTMENT_ADD movement at the
+   * original cost, FIFO layer restoration and the reversing ledger entry (Dr inventory / Cr cost of goods).
+   * Never restores more than was issued minus what was already restored. Expiry-lot balances are NOT re-created.
+   */
+  public postSystemReturn(input: {
+    issueId: string;
+    lines: Array<{ productId: string; quantity: number }>;
+    notes?: string;
+  }): void {
+    ModuleRegistryService.assertModuleEnabled('inventory');
+    const actor = AuthService.requireAuth();
+    const issue = this.getIssueById(input.issueId);
+    if (!issue) throw new Error('إذن الصرف غير موجود.');
+    if (issue.status !== 'POSTED') throw new Error('لا يمكن رد مكونات من إذن صرف غير مرحّل.');
+    this.branchAccess.requireWarehouseAuthorization(issue.warehouseId, actor);
+
+    const merged = new Map<string, number>();
+    for (const l of input.lines) if (l.quantity > 0) merged.set(l.productId, (merged.get(l.productId) ?? 0) + l.quantity);
+    if (merged.size === 0) throw new Error('كميات الرد غير صالحة.');
+
+    this.db.executeFinancialTransaction((txDb) => {
+      const whRow = txDb.query<{ branch_id: string | null }>(`SELECT branch_id FROM warehouses WHERE id = ?`, [issue.warehouseId])[0];
+      const branchId = whRow?.branch_id ?? undefined;
+      for (const [productId, quantity] of merged) {
+        const out = txDb.query<any>(
+          `SELECT id, quantity_m2, unit_cost FROM inventory_transactions
+           WHERE reference_type = 'MATERIAL_ISSUE' AND reference_id = ? AND product_id = ? AND type = 'ADJUSTMENT_SUB' LIMIT 1`,
+          [input.issueId, productId]
+        )[0];
+        if (!out) throw new Error('لم يُعثر على حركة الصرف الأصلية لأحد المكونات.');
+        const issued = Math.abs(Number(out.quantity_m2));
+        const restored = Number(txDb.query<any>(
+          `SELECT COALESCE(SUM(quantity_m2), 0) AS q FROM inventory_transactions
+           WHERE reference_type = 'MATERIAL_ISSUE_RETURN' AND reference_id = ? AND product_id = ?`,
+          [input.issueId, productId]
+        )[0]?.q) || 0;
+        if (quantity > issued - restored + 0.0005) {
+          throw new Error(`كمية الرد تتجاوز المصروف الأصلي للمكوّن (المصروف ${issued}، المردود سابقًا ${restored}).`);
+        }
+
+        const unitCostMinor = Number(out.unit_cost);
+        const valueMajor = round2(quantity * (unitCostMinor / 100));
+        const transactionId = `tx_${uuidv4().substring(0, 8)}`;
+        txDb.run(
+          `UPDATE warehouse_stock SET quantity_m2 = quantity_m2 + ?, last_updated = CURRENT_TIMESTAMP WHERE product_id = ? AND warehouse_id = ?`,
+          [quantity, productId, issue.warehouseId]
+        );
+        txDb.run(
+          `INSERT INTO inventory_transactions (
+             id, transaction_number, type, product_id, warehouse_id, quantity_m2, boxes_count, unit_cost, total_cost,
+             reference_type, reference_id, notes, performed_by, created_at
+           ) VALUES (?, ?, 'ADJUSTMENT_ADD', ?, ?, ?, 0, ?, ?, 'MATERIAL_ISSUE_RETURN', ?, ?, ?, CURRENT_TIMESTAMP)`,
+          [transactionId, txDb.nextNumber('TX-ISSUE-RET'), productId, issue.warehouseId, quantity, unitCostMinor,
+            Math.round(valueMajor * 100), input.issueId, input.notes || `رد مواد - ${issue.issueNumber}`, actor.id]
+        );
+        new BusinessRecordSyncService(txDb).capture(txDb, 'inventory_transaction', transactionId, 'CREATE');
+
+        if (InventoryCostingService.costingMethod(txDb) === 'FIFO') {
+          InventoryCostingService.restoreIssue(txDb, out.id, quantity);
+        }
+
+        postLedgerEntry(txDb.getDatabase(), {
+          date: localDateString(),
+          description: `Material issue return ${issue.issueNumber}: ${productId}`,
+          referenceType: 'MATERIAL_ISSUE_RETURN',
+          referenceId: input.issueId,
+          branchId,
+          createdBy: actor.id,
+          lines: [
+            { accountCode: '1104', debit: valueMajor, credit: 0 }, // Inventory
+            { accountCode: '5201', debit: 0, credit: valueMajor }, // Cost of goods sold
+          ],
+        });
+      }
     });
   }
 
@@ -457,17 +663,20 @@ export class MaterialIssueService {
     postedToday: number;
     totalValue: number;
   } {
-    this.requireView();
+    const actor = this.requireView();
+    const scope = this.issueScope(actor);
     const today = localDateString();
 
     const stats = this.db.query<any>(`
-      SELECT 
+      SELECT
         COUNT(*) AS totalIssues,
-        SUM(CASE WHEN approval_status = 'PENDING' AND status = 'DRAFT' THEN 1 ELSE 0 END) AS pendingApproval,
-        SUM(CASE WHEN status = 'POSTED' AND date = ? THEN 1 ELSE 0 END) AS postedToday,
-        SUM(CASE WHEN status = 'POSTED' THEN total_value ELSE 0 END) / 100.0 AS totalValue
-      FROM material_issues
-    `, [today])[0];
+        SUM(CASE WHEN mi.approval_status = 'PENDING' AND mi.status = 'DRAFT' THEN 1 ELSE 0 END) AS pendingApproval,
+        SUM(CASE WHEN mi.status = 'POSTED' AND mi.date = ? THEN 1 ELSE 0 END) AS postedToday,
+        SUM(CASE WHEN mi.status = 'POSTED' THEN mi.total_value ELSE 0 END) / 100.0 AS totalValue
+      FROM material_issues mi
+      JOIN warehouses w ON mi.warehouse_id = w.id
+      WHERE ${scope.clause}
+    `, [today, ...scope.params])[0];
 
     return {
       totalIssues: Number(stats?.totalIssues || 0),

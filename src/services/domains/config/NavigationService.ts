@@ -11,7 +11,7 @@ import { AppConfigService } from './AppConfigService';
 import { CentralLicenseService } from '../licensing/CentralLicenseService';
 import { CentralFeaturePermissionService } from '../licensing/CentralFeaturePermissionService';
 import { ROUTE_PERMISSIONS } from '../../../config/routePermissions';
-import { isActivityPathHidden } from '../../../config/activityPageVisibility';
+import { getActivityGroupMerge, getActivityGroupOrder, isActivityPathHidden } from '../../../config/activityPageVisibility';
 import { getActivityNavLabel } from '../../../config/activityNavLabels';
 import { getActivityPathCopy } from '../../../config/activityPathCopy';
 import { FileText, Folder } from 'lucide-react';
@@ -342,10 +342,11 @@ export class NavigationService {
         ? term(NavigationService.pathTerms[item.to]!)
         : item.label);
 
+    const activityGroupMerge = getActivityGroupMerge(businessType);
     const assignedItems = NAV_GROUPS.flatMap((defaultGroup) =>
       defaultGroup.items.map((item) => ({
         item,
-        groupId: groupAssignments[item.to] ?? defaultGroup.id,
+        groupId: groupAssignments[item.to] ?? activityGroupMerge[defaultGroup.id] ?? defaultGroup.id,
       }))
     );
 
@@ -381,8 +382,9 @@ export class NavigationService {
       };
     });
 
-    if (groupsOrder.length > 0) {
-      const groupRank = new Map(groupsOrder.map((id, index) => [id, index]));
+    const effectiveGroupsOrder = groupsOrder.length > 0 ? groupsOrder : getActivityGroupOrder(businessType);
+    if (effectiveGroupsOrder.length > 0) {
+      const groupRank = new Map(effectiveGroupsOrder.map((id, index) => [id, index]));
       merged.sort((a, b) => {
         const ra = groupRank.has(a.id) ? groupRank.get(a.id)! : 9999;
         const rb = groupRank.has(b.id) ? groupRank.get(b.id)! : 9999;

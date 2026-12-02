@@ -75,7 +75,7 @@ export function startCountSession(input: StartCountSessionInput): void {
         : (countType === 'FULL' ? [selectedWarehouseId] : [selectedWarehouseId, ...selectedIds]));
 
     if (products.length === 0) {
-      throw new Error('لا توجد منتجات مسجلة في هذا الرف لبدء الجرد.');
+      throw new Error(locationId ? 'لا توجد منتجات مسجلة في هذا الرف لبدء الجرد.' : 'لا توجد منتجات مطابقة لبدء الجرد.');
     }
 
     const countId = `cnt_${uuidv4().substring(0, 8)}`;

@@ -1,0 +1,148 @@
+import type {
+  RestaurantMenuItem,
+  RestaurantModifierGroup,
+  RestaurantOrderItem,
+  RestaurantServiceMode,
+} from '../../../services/domains/restaurant/types';
+
+export interface PosModifierSelection {
+  modifierId?: string;
+  name: string;
+  priceMinor: number;
+}
+
+/** A cart line that has not been sent to the kitchen yet. */
+export interface PosCartLine {
+  key: string;
+  menuItem: RestaurantMenuItem;
+  quantity: number;
+  modifiers: PosModifierSelection[];
+  notes: string;
+  seatNo: number | null;
+  /** Flat line discount in major currency units. */
+  discount: number;
+  /** Optional price override for the base unit (major units); modifiers are added on top. */
+  unitPrice?: number;
+}
+
+export interface PosDraft {
+  mode: RestaurantServiceMode;
+  tableId: string;
+  customerId: string;
+  guestCount: number;
+  orderNotes: string;
+  guestName: string;
+  guestPhone: string;
+  deliveryZone: string;
+  deliveryAddress: string;
+  deliveryPhone: string;
+  deliveryFee: number;
+  /** موقع العميل: «lat, lng» أو رابط خرائط. */
+  deliveryLocation: string;
+  lines: PosCartLine[];
+}
+
+export interface HeldPosOrder {
+  id: string;
+  savedAt: string;
+  label: string;
+  draft: PosDraft;
+}
+
+export const HELD_POS_KEY = 'restaurant_pos_held_v1';
+
+export const MODE_LABELS: Record<RestaurantServiceMode, string> = {
+  DINE_IN: 'صالة',
+  TAKEAWAY: 'سفري',
+  DELIVERY: 'توصيل',
+  COUNTER: 'كاونتر',
+};
+
+export const KITCHEN_STATUS_LABELS: Record<string, string> = {
+  NEW: 'جديد',
+  PREPARING: 'قيد التحضير',
+  READY: 'جاهز',
+  SERVED: 'سُلِّم',
+  VOID: 'ملغى',
+};
+
+export const fmt = (value: number) =>
+  new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(value || 0);
+
+export const round2 = (value: number) => Math.round((value || 0) * 100) / 100;
+
+export function modifierTotal(line: { modifiers: PosModifierSelection[] }): number {
+  return line.modifiers.reduce((sum, m) => sum + (m.priceMinor || 0) / 100, 0);
+}
+
+/** Final per-unit price of a cart line: base (or override) + modifier prices. */
+export function lineUnitPrice(line: PosCartLine): number {
+  return round2((line.unitPrice ?? line.menuItem.unitPrice) + modifierTotal(line));
+}
+
+export function lineTotal(line: PosCartLine): number {
+  return round2(lineUnitPrice(line) * line.quantity - (line.discount || 0));
+}
+
+export function orderItemTotal(item: RestaurantOrderItem): number {
+  return item.lineTotal;
+}
+
+export function groupsForItem(item: RestaurantMenuItem, groups: RestaurantModifierGroup[]): RestaurantModifierGroup[] {
+  return groups.filter((g) => item.modifierGroupIds.includes(g.id) && g.isActive);
+}
+
+export function cartToItemInputs(lines: PosCartLine[]) {
+  return lines.map((line) => ({
+    productId: line.menuItem.productId,
+    menuItemId: line.menuItem.id,
+    quantity: line.quantity,
+    unitPrice: line.unitPrice,
+    discount: line.discount || undefined,
+    notes: line.notes || undefined,
+    seatNo: line.seatNo ?? undefined,
+    modifiers: line.modifiers.map((m) => ({
+      modifierId: m.modifierId,
+      name: m.name,
+      priceMinor: m.priceMinor,
+    })),
+  }));
+}
+
+export function loadHeldOrders(): HeldPosOrder[] {
+  try {
+    const raw = localStorage.getItem(HELD_POS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveHeldOrders(list: HeldPosOrder[]): void {
+  try {
+    localStorage.setItem(HELD_POS_KEY, JSON.stringify(list));
+  } catch { /* storage full/blocked — held orders are best-effort */ }
+}
+
+export function orderItemToCartLine(item: RestaurantOrderItem, menuItem?: RestaurantMenuItem): PosCartLine {
+  return {
+    key: `edit-${item.id}`,
+    menuItem: menuItem ?? {
+      id: item.menuItemId ?? `product-${item.productId}`,
+      branchId: '', productId: item.productId, productName: item.productName,
+      sizes: [], visibleBranchIds: [], basePrice: item.unitPrice, branchPrices: [],
+      productSku: null, productBarcode: null, baseUnit: item.baseUnit,
+      menuCategoryId: null, categoryName: null, description: null,
+      unitPrice: item.unitPrice, imagePath: null, spiceLevel: null, allergens: null,
+      isFeatured: false, sortOrder: 0, isAvailable: true, isHidden: false,
+      stationId: null, stationName: item.stationName ?? null, modifierGroupIds: [],
+    },
+    quantity: item.quantity,
+    modifiers: item.modifiers.map((m) => ({ modifierId: m.modifierId ?? undefined, name: m.name, priceMinor: m.priceMinor })),
+    notes: item.notes ?? '',
+    seatNo: item.seatNo,
+    discount: item.discountMinor / 100,
+    unitPrice: item.unitPrice,
+  };
+}

@@ -121,7 +121,8 @@ export const AttendancePage: React.FC = () => {
   const [auditHistory, setAuditHistory] = useState<AttendanceAuditEntry[]>([]);
   const [breaks, setBreaks] = useState<AttendanceBreakEntry[]>([]);
   const [forms, setForms] = useState<Record<string, ManualForm>>({});
-  const [search, setSearch] = useState('');
+  // ?employee=<name> (from the employees list) pre-fills the search so the record is one click away
+  const [search, setSearch] = useState(() => new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('employee') ?? '');
   const [tab, setTab] = useState<Tab>('daily');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);

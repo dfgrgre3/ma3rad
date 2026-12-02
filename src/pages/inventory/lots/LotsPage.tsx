@@ -16,9 +16,10 @@ import { SupplierService } from '../../../services/domains/suppliers/SupplierSer
 import type { Product, Warehouse } from '../../../types';
 import { formatProductQuantity, getProductUnitLabel } from '../../../utils/products/productUnits';
 import { useActivityControlHidden } from '../../../hooks/domains/config/useActivityUi';
+import { LoadingState } from '../../../components/ui/StateViews';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
-const inputCls = 'w-full rounded-lg border border-[var(--cerami-border)] bg-[var(--cerami-surface)] px-3 py-2 text-sm';
+const inputCls = 'ui-input w-full';
 const selectCls = inputCls;
 
 export const LotsPage: React.FC = () => {
@@ -36,9 +37,12 @@ export const LotsPage: React.FC = () => {
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [trackedProducts, setTrackedProducts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<'all' | 'expired' | 'expiring' | 'ok' | 'reserved' | 'blocked'>('all');
+  const [filter, setFilter] = useState<'all' | 'expired' | 'expiring' | 'ok'>('all');
   const [lotModal, setLotModal] = useState(false);
+  const [trackModal, setTrackModal] = useState(false);
+  const [trackProductId, setTrackProductId] = useState('');
   const [detailModal, setDetailModal] = useState<ExpiryLot | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ExpiryLot | null>(null);
   const [lotForm, setLotForm] = useState({
     productId: '',
     warehouseId: '',
@@ -86,24 +90,18 @@ export const LotsPage: React.FC = () => {
     return `متبقي ${lot.daysToExpiry} يوم`;
   };
 
-  const qualityStatusTone = (status: string) => {
-    switch (status) {
-      case 'APPROVED': return 'bg-success-soft text-success';
-      case 'PENDING': return 'bg-warning-soft text-warning';
-      case 'REJECTED': return 'bg-danger-soft text-danger';
-      case 'QUARANTINE': return 'bg-warning-soft text-warning';
-      default: return 'bg-surface-muted text-muted';
-    }
+  const handleDeleteLot = (lot: ExpiryLot) => {
+    setDeleteTarget(lot);
   };
 
-  const qualityStatusLabel = (status: string) => {
-    switch (status) {
-      case 'APPROVED': return 'معتمد';
-      case 'PENDING': return 'قيد الفحص';
-      case 'REJECTED': return 'مرفوض';
-      case 'QUARANTINE': return 'حجر صحي';
-      default: return status;
-    }
+  const confirmDeleteLot = () => {
+    if (!deleteTarget) return;
+    run(() => {
+      expiryService.deleteLot(deleteTarget.id);
+      toast.success('تم حذف التشغيلة');
+      setDeleteTarget(null);
+      load();
+    });
   };
 
   const handleCreateLot = () => {
@@ -146,14 +144,6 @@ export const LotsPage: React.FC = () => {
         costPrice: '',
         notes: '',
       });
-      load();
-    });
-  };
-
-  const handleDeleteLot = (lotId: string) => {
-    run(() => {
-      expiryService.deleteLot(lotId);
-      toast.success('تم حذف التشغيلة');
       load();
     });
   };
@@ -239,16 +229,6 @@ export const LotsPage: React.FC = () => {
       ),
     },
     {
-      key: 'qualityStatus',
-      header: 'حالة الجودة',
-      align: 'center' as const,
-      render: (lot: ExpiryLot) => (
-        <span className={`px-2 py-1 rounded-full text-xs font-bold ${qualityStatusTone('APPROVED')}`}>
-          {qualityStatusLabel('APPROVED')}
-        </span>
-      ),
-    },
-    {
       key: 'actions',
       header: 'الإجراءات',
       align: 'center' as const,
@@ -262,7 +242,7 @@ export const LotsPage: React.FC = () => {
           </button>
           {canManage && (
             <button
-              onClick={() => handleDeleteLot(lot.id)}
+              onClick={() => handleDeleteLot(lot)}
               className="rounded-lg bg-danger-soft px-2.5 py-1 text-xs font-bold text-danger hover:bg-danger-soft"
             >
               حذف
@@ -274,7 +254,7 @@ export const LotsPage: React.FC = () => {
   ], [canManage, products]);
 
   return (
-    <div className="space-y-4">
+    <div className="erp-page">
       <PageHeader
         title={lotLabel || 'إدارة التشغيلات والصلاحية'}
         description="تتبع التشغيلات وتواريخ انتهاء الصلاحية وإدارة حالة الجودة"
@@ -319,13 +299,11 @@ export const LotsPage: React.FC = () => {
           <button key={k} onClick={() => setFilter(k)}
             className={`px-3 py-1.5 rounded-full text-xs font-medium ${filter === k ? 'bg-[var(--cerami-primary)] text-white' : 'bg-[var(--cerami-bg)] text-[var(--cerami-muted)]'}`}>{v}</button>
         ))}
-        {canManage && <Button size="sm" variant="ghost" className="ms-auto" onClick={() => {
-          // TODO: Add track modal
-        }}>تفعيل التتبع لمنتج</Button>}
+        {canManage && <Button size="sm" variant="ghost" className="ms-auto" onClick={() => setTrackModal(true)}>تفعيل التتبع لمنتج</Button>}
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-16"><div className="w-8 h-8 border-2 border-line border-primary rounded-full animate-spin" /></div>
+        <LoadingState />
       ) : (
         <Card padding="none">
           <DataTable
@@ -443,12 +421,6 @@ export const LotsPage: React.FC = () => {
                   {lotLabelText(detailModal)}
                 </span>
               </div>
-              <div>
-                <div className="text-xs text-muted">حالة الجودة</div>
-                <span className={`px-2 py-1 rounded-full text-xs font-bold ${qualityStatusTone('APPROVED')}`}>
-                  {qualityStatusLabel('APPROVED')}
-                </span>
-              </div>
             </div>
 
             {detailModal.notes && (
@@ -458,6 +430,66 @@ export const LotsPage: React.FC = () => {
               </div>
             )}
           </div>
+        </Modal>
+      )}
+
+      {trackModal && (
+        <Modal
+          open
+          onClose={() => setTrackModal(false)}
+          title="تفعيل تتبع الصلاحية لمنتج"
+          footer={(
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setTrackModal(false)}>إلغاء</Button>
+              <Button
+                size="sm"
+                disabled={!trackProductId}
+                onClick={() => run(() => {
+                  expiryService.setExpiryTracking(trackProductId, true);
+                  toast.success('تم تفعيل تتبع الصلاحية للمنتج');
+                  setTrackModal(false);
+                  setTrackProductId('');
+                  load();
+                })}
+              >
+                تفعيل
+              </Button>
+            </div>
+          )}
+        >
+          <div className="space-y-3">
+            <label className="block text-xs font-medium text-muted">اختر المنتج</label>
+            <select
+              className="ui-input w-full"
+              value={trackProductId}
+              onChange={(e) => setTrackProductId(e.target.value)}
+            >
+              <option value="">-- اختر منتجاً --</option>
+              {products
+                .filter((p) => !trackedProducts.some((tp) => tp.id === p.id))
+                .map((p) => (
+                  <option key={p.id} value={p.id}>{p.name} ({p.sku})</option>
+                ))}
+            </select>
+          </div>
+        </Modal>
+      )}
+
+      {deleteTarget && (
+        <Modal
+          open
+          onClose={() => setDeleteTarget(null)}
+          title="حذف التشغيلة"
+          footer={(
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setDeleteTarget(null)}>إلغاء</Button>
+              <Button variant="danger" size="sm" onClick={confirmDeleteLot}>تأكيد الحذف</Button>
+            </div>
+          )}
+        >
+          <p className="text-sm text-ink">
+            هل أنت متأكد من حذف تشغيلة «{deleteTarget.lotNumber || deleteTarget.productName}»؟ لا يمكن التراجع عن هذا الإجراء.
+          </p>
         </Modal>
       )}
     </div>

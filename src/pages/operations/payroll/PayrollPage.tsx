@@ -193,6 +193,31 @@ export const PayrollPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  /** Printable payroll register (كشف الرواتب) for the whole run, with totals. */
+  const printRun = () => {
+    if (!run) return;
+    const printWindow = window.open('', '_blank', 'width=1100,height=800');
+    if (!printWindow) {
+      setError('تعذر فتح نافذة الطباعة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة.');
+      return;
+    }
+    const sum = (pick: (item: PayrollRunItem) => number) => run.items.reduce((total, item) => total + pick(item), 0);
+    const rows = run.items.map((item) => `<tr>
+      <td>${escapeHtml(item.employeeName)}</td><td>${escapeHtml(fmt(item.baseAmount))}</td><td>${escapeHtml(fmt(item.overtimeAmount))}</td>
+      <td>${escapeHtml(fmt(item.bonusAmount + item.commissionAmount))}</td><td>${escapeHtml(fmt(item.attendanceDeductionAmount + item.manualDeductionAmount))}</td>
+      <td>${escapeHtml(fmt(item.advanceAmount))}</td><td>${escapeHtml(fmt(item.taxAmount))}</td><td><b>${escapeHtml(fmt(item.netAmount))}</b></td></tr>`).join('');
+    printWindow.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>كشف رواتب ${escapeHtml(run.period)}</title>
+      <style>body{font-family:Arial,sans-serif;margin:24px;color:#0f172a}h1{font-size:20px}table{width:100%;border-collapse:collapse;margin-top:16px;font-size:12px}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:right}th{background:#f1f5f9}tfoot td{font-weight:bold;background:#f8fafc}</style>
+      <h1>كشف الرواتب — ${escapeHtml(run.period)}</h1><p>الحالة: ${escapeHtml(RUN_STATUS_LABELS[run.status])} • عدد الموظفين: ${run.items.length}</p>
+      <table><thead><tr><th>الموظف</th><th>الأساسي</th><th>الإضافي</th><th>مكافآت وعمولات</th><th>خصومات</th><th>السلف</th><th>الضريبة</th><th>الصافي</th></tr></thead>
+      <tbody>${rows}</tbody>
+      <tfoot><tr><td>الإجمالي</td><td>${escapeHtml(fmt(sum((i) => i.baseAmount)))}</td><td>${escapeHtml(fmt(sum((i) => i.overtimeAmount)))}</td>
+      <td>${escapeHtml(fmt(sum((i) => i.bonusAmount + i.commissionAmount)))}</td><td>${escapeHtml(fmt(sum((i) => i.attendanceDeductionAmount + i.manualDeductionAmount)))}</td>
+      <td>${escapeHtml(fmt(sum((i) => i.advanceAmount)))}</td><td>${escapeHtml(fmt(sum((i) => i.taxAmount)))}</td><td>${escapeHtml(fmt(sum((i) => i.netAmount)))}</td></tr></tfoot></table>
+      <script>window.onload=()=>window.print()</script></html>`);
+    printWindow.document.close();
+  };
+
   const printPayslip = (item: PayrollRunItem) => {
     const printWindow = window.open('', '_blank', 'width=850,height=700');
     if (!printWindow) {
@@ -333,6 +358,9 @@ export const PayrollPage: React.FC = () => {
                   {run && <ActivityGate element="export"><button onClick={exportRun} className="flex items-center gap-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-ink">
                     <FileDown className="h-3.5 w-3.5" /> تصدير CSV
                   </button></ActivityGate>}
+                  {run && <button onClick={printRun} className="flex items-center gap-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-ink">
+                    <Printer className="h-3.5 w-3.5" /> طباعة كشف الرواتب
+                  </button>}
                   {canManagePayroll && <button onClick={() => setTaxOpen(true)} className="flex items-center gap-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-ink">
                     قواعد الضريبة
                   </button>}

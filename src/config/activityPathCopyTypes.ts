@@ -12,7 +12,8 @@ export type ActivityCopyFamilyId =
   | 'hospitality'
   | 'healthcare'
   | 'education'
-  | 'professional_services';
+  | 'professional_services'
+  | 'food_service';
 
 /**
  * Route paths already covered by the semantic page-copy system

@@ -1,0 +1,237 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Truck, Plus, CheckCircle2, RefreshCw } from 'lucide-react';
+import { PageHeader } from '../../../components/ui/PageHeader';
+import { Card } from '../../../components/ui/Card';
+import { Button } from '../../../components/ui/Button';
+import { DataTable, type DataTableColumn } from '../../../components/ui/DataTable';
+import { Modal } from '../../../components/ui/Modal';
+import { FormField } from '../../../components/ui/FormField';
+import { useToast } from '../../../components/ui/Toast';
+import { LoadingState } from '../../../components/ui/StateViews';
+import { RestaurantDeliveryService } from '../../../services/domains/restaurant/RestaurantDeliveryService';
+import type { RestaurantDeliveryOrder, RestaurantDriver, RestaurantDriverSettlement, RestaurantDriverVehicle } from '../../../services/domains/restaurant/types';
+import { RestaurantExportBar } from '../shared/RestaurantExportBar';
+import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
+import { useAutoRefresh } from '../shared/useAutoRefresh';
+
+const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
+const VEHICLE_LABEL: Record<RestaurantDriverVehicle, string> = { MOTORCYCLE: 'دراجة نارية', CAR: 'سيارة', BICYCLE: 'دراجة هوائية', OTHER: 'أخرى' };
+const DRIVER_STATUS_LABEL = { AVAILABLE: 'متاح', BUSY: 'في توصيل', OFF_SHIFT: 'خارج الوردية' } as const;
+interface DriverForm { id?: string; name: string; phone: string; vehicle: RestaurantDriverVehicle; isActive: boolean }
+interface LedgerForm { driverId: string; type: 'CUSTODY' | 'COLLECTION_SETTLEMENT'; amount: number; notes: string }
+const today = () => new Date().toISOString().slice(0, 10);
+
+interface SettleForm { driverName: string; periodFrom: string; periodTo: string; method: 'CASH' | 'TRANSFER'; notes: string }
+
+export const RestaurantDispatchPage: React.FC = () => {
+  const toast = useToast();
+  const service = useMemo(() => new RestaurantDeliveryService(), []);
+  const [loading, setLoading] = useState(true);
+  const [deliveries, setDeliveries] = useState<RestaurantDeliveryOrder[]>([]);
+  const [settlements, setSettlements] = useState<RestaurantDriverSettlement[]>([]);
+  const [form, setForm] = useState<SettleForm | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [drivers, setDrivers] = useState<RestaurantDriver[]>([]);
+  const [driverForm, setDriverForm] = useState<DriverForm | null>(null);
+  const [ledgerForm, setLedgerForm] = useState<LedgerForm | null>(null);
+  const [assignFor, setAssignFor] = useState<{ driverId: string; deliveryId: string } | null>(null);
+
+  const run = (fn: () => void, ok: string) => {
+    try { fn(); toast.success(ok); load(); } catch (e) { toast.error(e instanceof Error ? e.message : 'فشلت العملية.'); }
+  };
+
+  const load = (silent?: unknown) => {
+    if (silent !== true) setLoading(true);
+    try {
+      setDeliveries(service.getDeliveryOrders('ALL'));
+      setSettlements(service.getDriverSettlements());
+      setDrivers(service.getDrivers());
+      setError(null);
+    } catch (e) { setError(e instanceof Error ? e.message : 'تعذر تحميل بيانات السائقين.'); }
+    finally { setLoading(false); }
+  };
+  useEffect(() => { load(); }, []);
+  const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
+
+  const createSettlement = () => {
+    if (!form?.driverName.trim()) { toast.error('اسم السائق مطلوب.'); return; }
+    try {
+      service.createDriverSettlement({
+        driverName: form.driverName.trim(), periodFrom: form.periodFrom, periodTo: form.periodTo,
+        method: form.method, notes: form.notes || undefined,
+      });
+      toast.success('تم إنشاء التسوية.');
+      setForm(null);
+      load();
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل إنشاء التسوية.'); }
+  };
+
+  const settleCols: DataTableColumn<RestaurantDriverSettlement>[] = [
+    { key: 'driver', header: 'السائق', render: (s) => <span className="font-bold">{s.driverName}</span> },
+    { key: 'period', header: 'الفترة', render: (s) => `${s.periodFrom} → ${s.periodTo}` },
+    { key: 'orders', header: 'طلبات مسلّمة', align: 'end', render: (s) => s.orderCount },
+    { key: 'amount', header: 'المستحق', align: 'end', render: (s) => currency.format(s.amount) },
+    { key: 'method', header: 'الطريقة', render: (s) => (s.method === 'CASH' ? 'نقدي' : 'تحويل') },
+    { key: 'status', header: 'الحالة', render: (s) => (s.status === 'SETTLED' ? 'مسددة' : 'معلقة') },
+    {
+      key: 'actions', header: '', render: (s) => s.status === 'PENDING' && (
+        <Button size="sm" variant="secondary" onClick={() => {
+          try { service.settleDriverSettlement(s.id); toast.success('تمت التسوية.'); load(); }
+          catch (e) { toast.error(e instanceof Error ? e.message : 'فشل.'); }
+        }}><CheckCircle2 className="h-3.5 w-3.5" /></Button>
+      ),
+    },
+  ];
+
+  const [settleFilter, setSettleFilter] = useState<'ALL' | 'PENDING' | 'SETTLED'>('ALL');
+  const shownSettlements = settlements.filter((s) => settleFilter === 'ALL' || s.status === settleFilter);
+  const pendingAmount = settlements.filter((s) => s.status === 'PENDING').reduce((sum, s) => sum + s.amount, 0);
+
+  if (loading) return <LoadingState />;
+
+  return (
+    <div className="space-y-4 p-4" dir="rtl">
+      <PageHeader
+        title="لوحة السائقين"
+        description="السائقون النشطون وأحمالهم اليومية وتسويات المستحقات"
+        icon={<Truck className="h-5 w-5" />}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <select className="rounded-lg border px-2 py-1 text-xs" value={settleFilter} onChange={(e) => setSettleFilter(e.target.value as typeof settleFilter)}>
+              <option value="ALL">كل التسويات</option>
+              <option value="PENDING">معلقة</option>
+              <option value="SETTLED">مسددة</option>
+            </select>
+            <AutoRefreshToggle value={autoRefresh} onChange={setAutoRefresh} />
+            <RestaurantExportBar
+              title="تسويات السائقين" fileName="restaurant-driver-settlements"
+              kpis={[{ label: 'مستحقات معلقة', value: currency.format(pendingAmount) }, { label: 'عدد المناديب', value: drivers.length }]}
+              columns={[{ key: 'driver', label: 'السائق' }, { key: 'period', label: 'الفترة' }, { key: 'orders', label: 'طلبات مسلّمة', type: 'number' },
+                { key: 'amount', label: 'المستحق', type: 'number' }, { key: 'method', label: 'الطريقة' }, { key: 'status', label: 'الحالة' }]}
+              rows={shownSettlements.map((s) => ({ driver: s.driverName, period: `${s.periodFrom} → ${s.periodTo}`, orders: s.orderCount, amount: s.amount,
+                method: s.method === 'CASH' ? 'نقدي' : 'تحويل', status: s.status === 'SETTLED' ? 'مسددة' : 'معلقة' }))}
+            />
+            <Button size="sm" variant="primary" onClick={() => setDriverForm({ name: '', phone: '', vehicle: 'MOTORCYCLE', isActive: true })}><Plus className="ml-1 h-4 w-4" />إضافة مندوب</Button>
+            <Button size="sm" onClick={() => setForm({ driverName: drivers[0]?.name ?? '', periodFrom: today(), periodTo: today(), method: 'CASH', notes: '' })}><Plus className="ml-1 h-4 w-4" />تسوية جديدة</Button>
+            <Button size="sm" variant="ghost" onClick={load}><RefreshCw className="h-4 w-4" /></Button>
+          </div>
+        }
+      />
+      {error && <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-xs font-bold text-danger">{error}</div>}
+
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {drivers.map((d) => (
+          <Card key={d.id}>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-extrabold">{d.name}{!d.isActive && <span className="mr-1 text-[10px] text-muted">(موقوف)</span>}</h4>
+                <div className="text-[11px] text-muted">{d.phone ?? '—'} · {VEHICLE_LABEL[d.vehicle]}</div>
+              </div>
+              <span className="rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-bold">{DRIVER_STATUS_LABEL[d.status]}</span>
+            </div>
+            <div className="mt-2 grid grid-cols-3 gap-1 text-center text-[11px]">
+              <div><div className="font-extrabold text-primary">{d.currentOrders}</div><div className="text-muted">طلبات حالية</div></div>
+              <div><div className="font-extrabold">{d.completedOrders}</div><div className="text-muted">مكتملة</div></div>
+              <div><div className="font-extrabold">{currency.format(d.cashCollected)}</div><div className="text-muted">تحصيل نقدي</div></div>
+            </div>
+            <div className="mt-1 grid grid-cols-3 gap-1 text-center text-[11px]">
+              <div><div className="font-bold">{currency.format(d.custody)}</div><div className="text-muted">عهدة</div></div>
+              <div><div className="font-bold">{currency.format(d.cashSettled)}</div><div className="text-muted">تم توريده</div></div>
+              <div><div className="font-extrabold text-danger">{currency.format(d.balance)}</div><div className="text-muted">في ذمته</div></div>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-1">
+              <Button size="sm" variant="secondary" onClick={() => setDriverForm({ id: d.id, name: d.name, phone: d.phone ?? '', vehicle: d.vehicle, isActive: d.isActive })}>تعديل</Button>
+              {d.isActive && d.status !== 'OFF_SHIFT' && <Button size="sm" variant="secondary" onClick={() => setAssignFor({ driverId: d.id, deliveryId: '' })}>تعيين طلب</Button>}
+              {d.isActive && (d.status === 'OFF_SHIFT'
+                ? <Button size="sm" variant="primary" onClick={() => run(() => service.setDriverShift(d.id, true), 'بدأت الوردية.')}>بدء وردية</Button>
+                : <Button size="sm" variant="secondary" onClick={() => run(() => service.setDriverShift(d.id, false), 'انتهت الوردية.')}>إنهاء وردية</Button>)}
+              <Button size="sm" variant="secondary" onClick={() => setLedgerForm({ driverId: d.id, type: 'CUSTODY', amount: 0, notes: '' })}>تسجيل عهدة</Button>
+              <Button size="sm" variant="secondary" onClick={() => setLedgerForm({ driverId: d.id, type: 'COLLECTION_SETTLEMENT', amount: d.balance > 0 ? d.balance : 0, notes: '' })}>تسوية التحصيل</Button>
+            </div>
+          </Card>
+        ))}
+        {drivers.length === 0 && <Card className="col-span-full"><p className="py-6 text-center text-xs text-muted">لا يوجد مناديب — أضف مندوبًا جديدًا.</p></Card>}
+      </div>
+
+      <Card>
+        <h3 className="mb-3 text-sm font-extrabold">تسويات المستحقات</h3>
+        <DataTable ariaLabel="تسويات السائقين" columns={settleCols} rows={shownSettlements} rowKey={(s) => s.id} emptyTitle="لا توجد تسويات" />
+      </Card>
+
+      <Modal open={!!form} onClose={() => setForm(null)} title="تسوية مستحقات سائق" size="sm"
+        footer={<><Button variant="secondary" onClick={() => setForm(null)}>إلغاء</Button><Button onClick={createSettlement}>إنشاء</Button></>}>
+        {form && (
+          <div className="space-y-3">
+            <FormField label="السائق" required>
+              <select className="w-full rounded-lg border px-2 py-1.5" value={form.driverName} onChange={(e) => setForm({ ...form, driverName: e.target.value })}>
+                {drivers.map((d) => <option key={d.id} value={d.name}>{d.name}</option>)}
+              </select>
+            </FormField>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="من">
+                <input type="date" className="w-full rounded-lg border px-2 py-1.5" value={form.periodFrom} onChange={(e) => setForm({ ...form, periodFrom: e.target.value })} />
+              </FormField>
+              <FormField label="إلى">
+                <input type="date" className="w-full rounded-lg border px-2 py-1.5" value={form.periodTo} onChange={(e) => setForm({ ...form, periodTo: e.target.value })} />
+              </FormField>
+            </div>
+            <FormField label="طريقة الدفع">
+              <select className="w-full rounded-lg border px-2 py-1.5" value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value as any })}>
+                <option value="CASH">نقدي</option>
+                <option value="TRANSFER">تحويل</option>
+              </select>
+            </FormField>
+            <FormField label="ملاحظات">
+              <input className="w-full rounded-lg border px-2 py-1.5" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+            </FormField>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!driverForm} onClose={() => setDriverForm(null)} title={driverForm?.id ? 'تعديل مندوب' : 'إضافة مندوب'} size="sm"
+        footer={<><Button variant="secondary" onClick={() => setDriverForm(null)}>إلغاء</Button>
+          <Button onClick={() => driverForm && run(() => { service.saveDriver(driverForm); setDriverForm(null); }, 'تم حفظ المندوب.')}>حفظ</Button></>}>
+        {driverForm && (
+          <div className="space-y-3">
+            <FormField label="اسم المندوب" required><input className="w-full rounded-lg border px-2 py-1.5" value={driverForm.name} onChange={(e) => setDriverForm({ ...driverForm, name: e.target.value })} /></FormField>
+            <FormField label="رقم الهاتف"><input className="w-full rounded-lg border px-2 py-1.5" value={driverForm.phone} onChange={(e) => setDriverForm({ ...driverForm, phone: e.target.value })} /></FormField>
+            <FormField label="وسيلة النقل">
+              <select className="w-full rounded-lg border px-2 py-1.5" value={driverForm.vehicle} onChange={(e) => setDriverForm({ ...driverForm, vehicle: e.target.value as RestaurantDriverVehicle })}>
+                {(Object.keys(VEHICLE_LABEL) as RestaurantDriverVehicle[]).map((v) => <option key={v} value={v}>{VEHICLE_LABEL[v]}</option>)}
+              </select>
+            </FormField>
+            <label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={driverForm.isActive} onChange={(e) => setDriverForm({ ...driverForm, isActive: e.target.checked })} />مندوب نشط</label>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!ledgerForm} onClose={() => setLedgerForm(null)} title={ledgerForm?.type === 'CUSTODY' ? 'تسجيل عهدة' : 'تسوية التحصيل النقدي'} size="sm"
+        footer={<><Button variant="secondary" onClick={() => setLedgerForm(null)}>إلغاء</Button>
+          <Button onClick={() => ledgerForm && run(() => { service.addDriverLedgerEntry(ledgerForm.driverId, ledgerForm.type, ledgerForm.amount, ledgerForm.notes); setLedgerForm(null); }, 'تم التسجيل.')}>تسجيل</Button></>}>
+        {ledgerForm && (
+          <div className="space-y-3">
+            <FormField label="المبلغ" required><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={ledgerForm.amount} onChange={(e) => setLedgerForm({ ...ledgerForm, amount: Number(e.target.value) })} /></FormField>
+            <FormField label="ملاحظات"><input className="w-full rounded-lg border px-2 py-1.5" value={ledgerForm.notes} onChange={(e) => setLedgerForm({ ...ledgerForm, notes: e.target.value })} /></FormField>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!assignFor} onClose={() => setAssignFor(null)} title="تعيين طلب للمندوب" size="sm"
+        footer={<><Button variant="secondary" onClick={() => setAssignFor(null)}>إلغاء</Button>
+          <Button onClick={() => assignFor && run(() => { if (!assignFor.deliveryId) throw new Error('اختر الطلب.'); service.assignDriverById(assignFor.deliveryId, assignFor.driverId); setAssignFor(null); }, 'تم تعيين الطلب.')}>تعيين</Button></>}>
+        {assignFor && (
+          <FormField label="الطلب" required>
+            <select className="w-full rounded-lg border px-2 py-1.5" value={assignFor.deliveryId} onChange={(e) => setAssignFor({ ...assignFor, deliveryId: e.target.value })}>
+              <option value="">— اختر —</option>
+              {deliveries.filter((d) => !d.driverName && ['NEW', 'ACCEPTED', 'PREPARING', 'READY'].includes(d.status)).map((d) => (
+                <option key={d.id} value={d.id}>{d.orderNumber} — {d.customerName}</option>
+              ))}
+            </select>
+          </FormField>
+        )}
+      </Modal>
+    </div>
+  );
+};
+
+export default RestaurantDispatchPage;

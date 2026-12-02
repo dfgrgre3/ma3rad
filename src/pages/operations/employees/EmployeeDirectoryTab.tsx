@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Clock, CalendarPlus } from 'lucide-react';
 import {
   ArrowRightLeft,
   Briefcase,
@@ -15,6 +17,8 @@ import {
   UserX,
 } from 'lucide-react';
 import { STATUS_LABELS, type Employee } from '../../../types/hr/employeesPage';
+import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
+import { fmtCurrency } from './helpers';
 import type { OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 
 interface EmployeeDirectoryTabProps {
@@ -52,6 +56,11 @@ export const EmployeeDirectoryTab: React.FC<EmployeeDirectoryTabProps> = ({
   onBulkUpdateShift,
   onBulkExport,
 }) => {
+  const navigate = useNavigate();
+  const branchNames = React.useMemo(() => {
+    try { return new Map(new BranchAccessService().getSelectableBranches().map((b) => [b.id, b.name])); }
+    catch { return new Map<string, string>(); }
+  }, []);
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkShift, setBulkShift] = useState('صباحية');
@@ -162,12 +171,14 @@ export const EmployeeDirectoryTab: React.FC<EmployeeDirectoryTabProps> = ({
                 <th className="p-3 whitespace-nowrap">الصورة</th>
                 <th className="p-3 whitespace-nowrap">الاسم</th>
                 <th className="p-3 whitespace-nowrap">المصنع</th>
+                <th className="p-3 whitespace-nowrap">الفرع</th>
                 <th className="p-3 whitespace-nowrap">الإدارة</th>
                 <th className="p-3 whitespace-nowrap">القسم</th>
                 <th className="p-3 whitespace-nowrap">الوظيفة</th>
                 <th className="p-3 whitespace-nowrap">المدير المباشر</th>
                 <th className="p-3 whitespace-nowrap">نوع التعيين</th>
                 <th className="p-3 whitespace-nowrap">تاريخ التعيين</th>
+                {canManageEmployees && <th className="p-3 whitespace-nowrap">الراتب</th>}
                 <th className="p-3 whitespace-nowrap">الحالة</th>
                 <th className="p-3 whitespace-nowrap">الوردية</th>
                 <th className="p-3 whitespace-nowrap">رقم الهاتف</th>
@@ -206,6 +217,7 @@ export const EmployeeDirectoryTab: React.FC<EmployeeDirectoryTabProps> = ({
                       </button>
                     </td>
                     <td className="p-3 whitespace-nowrap text-muted font-bold">{emp.location}</td>
+                    <td className="p-3 whitespace-nowrap text-muted">{(emp.branchId && branchNames.get(emp.branchId)) || '—'}</td>
                     <td className="p-3 whitespace-nowrap text-muted">{emp.departmentName || '—'}</td>
                     <td className="p-3 whitespace-nowrap text-muted">{emp.sectionName || '—'}</td>
                     <td className="p-3 whitespace-nowrap font-bold text-ink">{emp.role}</td>
@@ -214,6 +226,7 @@ export const EmployeeDirectoryTab: React.FC<EmployeeDirectoryTabProps> = ({
                       {EMPLOYMENT_TYPE_LABELS[emp.contractType || emp.employmentType || 'FULL_TIME'] || 'دائم'}
                     </td>
                     <td className="p-3 whitespace-nowrap font-mono text-muted">{emp.joinedDate}</td>
+                    {canManageEmployees && <td className="p-3 whitespace-nowrap font-mono text-ink">{fmtCurrency(emp.baseSalary)}<span className="block text-[10px] text-muted">{emp.salaryType === 'MONTHLY' ? 'شهري' : 'يومي'}</span></td>}
                     <td className="p-3 whitespace-nowrap">
                       <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${st.color}`}>
                         {st.label}
@@ -240,6 +253,22 @@ export const EmployeeDirectoryTab: React.FC<EmployeeDirectoryTabProps> = ({
                               className="p-1.5 rounded-lg bg-surface-muted hover:bg-primary/15 text-ink hover:text-primary transition"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="تسجيل حضور"
+                              onClick={() => navigate(`/employees/attendance?employee=${encodeURIComponent(emp.name)}`)}
+                              className="p-1.5 rounded-lg bg-surface-muted hover:bg-success/15 text-ink hover:text-success transition"
+                            >
+                              <Clock className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="تسجيل إجازة"
+                              onClick={() => navigate(`/employees/leave?employeeId=${encodeURIComponent(emp.id)}`)}
+                              className="p-1.5 rounded-lg bg-surface-muted hover:bg-accent/15 text-ink hover:text-primary transition"
+                            >
+                              <CalendarPlus className="w-3.5 h-3.5" />
                             </button>
                             {onQuickAction && (
                               <>

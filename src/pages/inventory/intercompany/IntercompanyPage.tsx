@@ -7,7 +7,11 @@ import { ProductService } from '../../../services/domains/products/ProductServic
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { useToast } from '../../../components/ui/Toast';
+import { PageHeader } from '../../../components/ui/PageHeader';
+import { Modal } from '../../../components/ui/Modal';
+import { getStatusTone } from '../../../config/statusColors';
 import type { IntercompanyBalance, IntercompanyRequest, IntercompanyStatus } from '../../../services/domains/inventory/IntercompanySupplyService';
+import { LoadingState, EmptyState } from '../../../components/ui/StateViews';
 
 const STATUS_LABELS: Record<IntercompanyStatus, string> = {
   DRAFT: 'مسودة',
@@ -19,15 +23,7 @@ const STATUS_LABELS: Record<IntercompanyStatus, string> = {
   CANCELLED: 'ملغى',
 };
 
-const STATUS_TONES: Record<IntercompanyStatus, string> = {
-  DRAFT: 'bg-surface-sunken text-muted',
-  SUBMITTED: 'bg-warning-soft text-warning',
-  APPROVED: 'bg-accent-soft text-primary',
-  REJECTED: 'bg-danger-soft text-danger',
-  IN_PROGRESS: 'bg-accent-soft text-primary',
-  COMPLETED: 'bg-success-soft text-success',
-  CANCELLED: 'bg-surface-sunken text-muted',
-};
+const statusTone = (status: IntercompanyStatus) => getStatusTone(status).badge;
 
 const TRANSFER_STATUS_LABELS: Record<string, string> = {
   REQUESTED: 'مطلوب',
@@ -41,7 +37,7 @@ const TRANSFER_STATUS_LABELS: Record<string, string> = {
   CANCELLED: 'ملغى',
 };
 
-const inputClass = 'w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink outline-none focus:border-primary';
+const inputClass = 'ui-input w-full';
 
 interface DraftItem {
   productId: string;
@@ -153,36 +149,40 @@ export const IntercompanyPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4 p-4 sm:p-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-primary">
-            <ArrowLeftRight className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-lg font-black text-ink">التوريد بين شركات المجموعة</h1>
-            <p className="text-xs text-muted">طلبات توريد داخلية معتمدة تنشئ تحويلًا مخزنيًا بين شركتين وتقيّدها محاسبيًا كذمم متبادلة.</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as IntercompanyStatus | 'ALL')} className={`${inputClass} w-auto`}>
-            <option value="ALL">كل الحالات</option>
-            {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-          <button onClick={load} className="inline-flex items-center gap-1.5 rounded-xl border border-line px-3 py-2 text-xs font-bold text-ink-secondary hover:bg-surface-muted">
-            <RefreshCw className="h-3.5 w-3.5" /> تحديث
-          </button>
-          {canCreate && (
-            <button onClick={() => setFormOpen(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white">
-              <Plus className="h-4 w-4" /> طلب توريد جديد
+    <div className="erp-page">
+      <PageHeader
+        icon={<ArrowLeftRight className="h-5 w-5" />}
+        eyebrow="المخازن WMS"
+        title="التوريد بين شركات المجموعة"
+        description="طلبات توريد داخلية معتمدة تنشئ تحويلًا مخزنيًا بين شركتين وتقيّدها محاسبيًا كذمم متبادلة."
+        actions={
+          <>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as IntercompanyStatus | 'ALL')} className={`${inputClass} w-auto`} aria-label="تصفية حسب الحالة">
+              <option value="ALL">كل الحالات</option>
+              {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <button onClick={load} className="inline-flex items-center gap-1.5 rounded-xl border border-line px-3 py-2 text-xs font-bold text-ink-secondary hover:bg-surface-muted">
+              <RefreshCw className="h-3.5 w-3.5" /> تحديث
             </button>
-          )}
-        </div>
-      </header>
+            {canCreate && (
+              <button onClick={() => setFormOpen(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white">
+                <Plus className="h-4 w-4" /> طلب توريد جديد
+              </button>
+            )}
+          </>
+        }
+      />
 
       {formOpen && (
-        <form onSubmit={submitForm} className="space-y-4 rounded-2xl border border-line bg-surface p-4">
-          <h2 className="text-sm font-black">طلب توريد داخلي جديد</h2>
+        <Modal
+          open
+          onClose={() => setFormOpen(false)}
+          title="طلب توريد داخلي جديد"
+          icon={<ArrowLeftRight className="h-4 w-4" />}
+          size="xl"
+          busy={saving}
+        >
+        <form onSubmit={submitForm} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="text-xs font-bold text-ink-secondary">
               الشركة المورّدة
@@ -214,9 +214,8 @@ export const IntercompanyPage: React.FC = () => {
             </label>
             <label className="text-xs font-bold text-ink-secondary">
               نوع التسعير
-              <select value={form.pricingType} onChange={(e) => setForm({ ...form, pricingType: e.target.value as 'COST' | 'LIST' | 'MANUAL' })} className={`${inputClass} mt-1`}>
+              <select value={form.pricingType} onChange={(e) => setForm({ ...form, pricingType: e.target.value as 'COST' | 'MANUAL' })} className={`${inputClass} mt-1`}>
                 <option value="COST">بتكلفة الصنف</option>
-                <option value="LIST">بسعر القائمة</option>
                 <option value="MANUAL">سعر تحويل يدوي</option>
               </select>
             </label>
@@ -255,6 +254,7 @@ export const IntercompanyPage: React.FC = () => {
             </button>
           </div>
         </form>
+        </Modal>
       )}
 
       {balances.length > 0 && (
@@ -275,19 +275,19 @@ export const IntercompanyPage: React.FC = () => {
 
       <section className="space-y-3">
         {loading ? (
-          <div className="flex items-center justify-center py-16 text-muted"><Loader2 className="h-6 w-6 animate-spin" /></div>
+          <LoadingState />
         ) : requests.length === 0 ? (
-          <div className="rounded-2xl border-2 border-dashed border-line bg-surface py-16 text-center">
-            <Building2 className="mx-auto mb-3 h-8 w-8 text-muted" />
-            <p className="font-bold text-ink-secondary">لا توجد طلبات توريد داخلي{statusFilter !== 'ALL' ? ' بهذه الحالة' : ''}.</p>
-          </div>
+          <EmptyState
+            icon={Building2}
+            title={`لا توجد طلبات توريد داخلي${statusFilter !== 'ALL' ? ' بهذه الحالة' : ''}.`}
+          />
         ) : requests.map((request) => (
           <article key={request.id} className="rounded-2xl border border-line bg-surface p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs font-black text-ink">{request.requestNumber}</span>
-                  <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${STATUS_TONES[request.status]}`}>{STATUS_LABELS[request.status]}</span>
+                  <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${statusTone(request.status)}`}>{STATUS_LABELS[request.status]}</span>
                   {request.transferStatus && (
                     <span className="rounded-full bg-surface-sunken px-2.5 py-0.5 text-[10px] font-bold text-muted">
                       التحويل: {TRANSFER_STATUS_LABELS[request.transferStatus] ?? request.transferStatus}

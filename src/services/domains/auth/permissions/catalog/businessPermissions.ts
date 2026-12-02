@@ -150,6 +150,26 @@ export const BUSINESS_PERMISSIONS: PermissionDef[] = [
   { code: 'crm.update', name: 'تعديل ومتابعة العملاء المحتملين', module: 'CRM' },
   { code: 'crm.delete', name: 'حذف عميل محتمل', module: 'CRM' },
 
+  // Restaurant & café
+  { code: 'restaurant.view', name: 'عرض المطعم والطلبات', module: 'RESTAURANT' },
+  { code: 'restaurant.manage', name: 'إدارة المطعم والطاولات', module: 'RESTAURANT' },
+  { code: 'restaurant.orders.create', name: 'إنشاء طلب مطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.orders.update', name: 'تعديل طلب مطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.menu.view', name: 'عرض منيو المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.menu.manage', name: 'إدارة منيو وفئات المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.recipes.manage', name: 'إدارة وصفات المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.waste.manage', name: 'تسجيل وإدارة هالك المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.waste.approve', name: 'اعتماد هالك المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.kitchen.manage', name: 'إدارة شاشة المطبخ وحالات التحضير', module: 'RESTAURANT' },
+  { code: 'restaurant.reservations.manage', name: 'إدارة حجوزات وقائمة انتظار المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.delivery.manage', name: 'إدارة توصيل المطعم والسائقين', module: 'RESTAURANT' },
+  { code: 'restaurant.loyalty.manage', name: 'إدارة نقاط الولاء', module: 'RESTAURANT' },
+  { code: 'restaurant.coupons.manage', name: 'إدارة كوبونات المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.feedback.manage', name: 'إدارة تقييمات العملاء', module: 'RESTAURANT' },
+  { code: 'restaurant.reports.view', name: 'عرض تقارير المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.reports.export', name: 'تصدير تقارير المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.settings.manage', name: 'إدارة إعدادات المطعم', module: 'RESTAURANT' },
+
   // Manufacturing
   { code: 'manufacturing.view', name: 'عرض التصنيع وأوامر الإنتاج', module: 'MANUFACTURING' },
   { code: 'manufacturing.manage', name: 'إدارة BOM وأوامر الإنتاج', module: 'MANUFACTURING' },

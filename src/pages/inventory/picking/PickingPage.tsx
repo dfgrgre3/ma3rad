@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PackageCheck, Play, ScanLine } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Modal } from '../../../components/ui/Modal';
+import { DataTable } from '../../../components/ui/DataTable';
 import { useToast } from '../../../components/ui/Toast';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import {
@@ -89,22 +90,21 @@ export const PickingPage: React.FC = () => {
             </div>
           )}
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-right text-xs">
-            <thead className="border-b border-line bg-surface-muted text-[11px] text-ink-secondary"><tr><th className="w-8 px-2 py-2"></th><th className="px-3 py-2">الأمر</th><th className="px-3 py-2">العميل</th><th className="px-3 py-2">موعد التسليم</th><th className="px-3 py-2">المتبقي للالتقاط</th></tr></thead>
-            <tbody className="divide-y divide-line">
-              {orders.length === 0 ? <tr><td colSpan={5} className="px-3 py-6 text-center text-muted">لا توجد أوامر بكميات متبقية.</td></tr> : orders.map((o) => (
-                <tr key={o.orderId} className="hover:bg-surface-muted/40">
-                  <td className="px-2 py-2"><input type="checkbox" checked={selected.has(o.orderId)} onChange={() => toggle(o.orderId)} disabled={!canManage} /></td>
-                  <td className="px-3 py-2 font-mono font-bold text-primary">{o.orderNumber}</td>
-                  <td className="px-3 py-2">{o.customerName || '—'}</td>
-                  <td className="px-3 py-2 font-mono">{o.expectedDeliveryDate || '—'}</td>
-                  <td className="px-3 py-2">{Math.round(o.remainingQty * 1000) / 1000}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          ariaLabel="أوامر بيع جاهزة للتجهيز"
+          dense
+          tableClassName="text-xs"
+          rows={orders}
+          rowKey={(o) => o.orderId}
+          columns={[
+            { key: 'select', header: '', width: 40, render: (o) => <input type="checkbox" aria-label={`تحديد الأمر ${o.orderNumber}`} checked={selected.has(o.orderId)} onChange={() => toggle(o.orderId)} disabled={!canManage} /> },
+            { key: 'order', header: 'الأمر', render: (o) => <span className="font-mono font-bold text-primary">{o.orderNumber}</span> },
+            { key: 'customer', header: 'العميل', render: (o) => o.customerName || '—' },
+            { key: 'delivery', header: 'موعد التسليم', render: (o) => <span className="font-mono">{o.expectedDeliveryDate || '—'}</span> },
+            { key: 'remaining', header: 'المتبقي للالتقاط', align: 'center', render: (o) => Math.round(o.remainingQty * 1000) / 1000 },
+          ]}
+          emptyTitle="لا توجد أوامر بكميات متبقية"
+        />
       </section>
 
       <section className="rounded-[2px] border border-line bg-surface p-3">
@@ -116,8 +116,8 @@ export const PickingPage: React.FC = () => {
               <span className="font-mono font-bold text-primary">{w.code}</span>
               <span className="rounded-full bg-surface-muted px-2 py-0.5 text-[10px] font-bold">{WAVE_STATUS[w.status]}</span>
               <span className="text-muted">{w.listsCount} قائمة {w.notes ? `• ${w.notes}` : ''}</span>
-              {canManage && w.status === 'OPEN' && <button onClick={() => run(() => service.releaseWave(w.id), 'تم إصدار الموجة')} className="mr-auto inline-flex items-center gap-1 rounded bg-success px-2 py-1 text-[10px] font-bold text-white"><Play className="h-3 w-3" />إصدار</button>}
-              {canManage && (w.status === 'OPEN' || w.status === 'RELEASED') && <button onClick={() => run(() => service.cancelWave(w.id), 'تم إلغاء الموجة')} className={`${w.status === 'RELEASED' ? 'mr-auto ' : ''}rounded border border-danger px-2 py-1 text-[10px] font-bold text-danger`}>إلغاء</button>}
+              {canManage && w.status === 'OPEN' && <button onClick={() => run(() => service.releaseWave(w.id), 'تم إصدار الموجة')} className="ms-auto inline-flex items-center gap-1 rounded bg-success px-2 py-1 text-[10px] font-bold text-white"><Play className="h-3 w-3" />إصدار</button>}
+              {canManage && (w.status === 'OPEN' || w.status === 'RELEASED') && <button onClick={() => run(() => service.cancelWave(w.id), 'تم إلغاء الموجة')} className={`${w.status === 'RELEASED' ? 'ms-auto ' : ''}rounded border border-danger px-2 py-1 text-[10px] font-bold text-danger`}>إلغاء</button>}
             </li>
           ))}
         </ul>
@@ -129,29 +129,31 @@ export const PickingPage: React.FC = () => {
             <button key={s} onClick={() => setFilter(s)} className={`rounded px-3 py-1.5 text-xs font-bold ${filter === s ? 'bg-primary text-white' : 'bg-surface-muted text-ink-secondary'}`}>{s ? LIST_STATUS[s].label : 'كل القوائم'}</button>
           ))}
         </div>
-        <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-          <table className="w-full text-right text-xs">
-            <thead className="border-b border-line bg-surface-muted text-[11px] text-ink-secondary"><tr><th className="px-3 py-2">القائمة</th><th className="px-3 py-2">الموجة</th><th className="px-3 py-2">الأمر</th><th className="px-3 py-2">العميل</th><th className="px-3 py-2">المخزن</th><th className="px-3 py-2">التقدم</th><th className="px-3 py-2">الحالة</th><th className="px-3 py-2"></th></tr></thead>
-            <tbody className="divide-y divide-line">
-              {visible.length === 0 ? <tr><td colSpan={8} className="px-3 py-8 text-center text-muted">لا توجد قوائم التقاط.</td></tr> : visible.map((l) => {
+        <DataTable
+          ariaLabel="قوائم الالتقاط"
+          dense
+          tableClassName="text-xs"
+          rows={visible}
+          rowKey={(l) => l.id}
+          columns={[
+            { key: 'list', header: 'القائمة', render: (l) => <span className="font-mono font-bold text-primary">{l.code}</span> },
+            { key: 'wave', header: 'الموجة', render: (l) => <span className="font-mono">{l.waveCode || '—'}</span> },
+            { key: 'order', header: 'الأمر', render: (l) => <span className="font-mono">{l.orderNumber}</span> },
+            { key: 'customer', header: 'العميل', render: (l) => l.customerName || '—' },
+            { key: 'warehouse', header: 'المخزن', render: (l) => l.warehouseName || '—' },
+            {
+              key: 'progress', header: 'التقدم', align: 'center',
+              render: (l) => {
                 const picked = l.lines.reduce((s, x) => s + x.qtyPicked, 0);
                 const required = l.lines.reduce((s, x) => s + x.qtyRequired, 0);
-                return (
-                  <tr key={l.id} className="hover:bg-surface-muted/40">
-                    <td className="px-3 py-2 font-mono font-bold text-primary">{l.code}</td>
-                    <td className="px-3 py-2 font-mono">{l.waveCode || '—'}</td>
-                    <td className="px-3 py-2 font-mono">{l.orderNumber}</td>
-                    <td className="px-3 py-2">{l.customerName || '—'}</td>
-                    <td className="px-3 py-2">{l.warehouseName || '—'}</td>
-                    <td className="px-3 py-2">{Math.round(picked * 1000) / 1000} / {Math.round(required * 1000) / 1000}{l.unallocatedLines > 0 && <span className="mr-1 text-danger" title="أسطر بلا موقع">⚠</span>}</td>
-                    <td className="px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${LIST_STATUS[l.status].cls}`}>{LIST_STATUS[l.status].label}</span></td>
-                    <td className="px-3 py-2"><button onClick={() => { setActiveId(l.id); setReason(''); setScanForm({ productBarcode: '', locationBarcode: '', qty: '1' }); setPack({ packages: '1', weight: '' }); }} className="rounded bg-primary px-2 py-1 text-[10px] font-bold text-white">فتح</button></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                return <>{Math.round(picked * 1000) / 1000} / {Math.round(required * 1000) / 1000}{l.unallocatedLines > 0 && <span className="mr-1 text-danger" title="أسطر بلا موقع">⚠</span>}</>;
+              },
+            },
+            { key: 'status', header: 'الحالة', render: (l) => <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${LIST_STATUS[l.status].cls}`}>{LIST_STATUS[l.status].label}</span> },
+            { key: 'open', header: '', align: 'center', render: (l) => <button onClick={() => { setActiveId(l.id); setReason(''); setScanForm({ productBarcode: '', locationBarcode: '', qty: '1' }); setPack({ packages: '1', weight: '' }); }} className="rounded bg-primary px-2 py-1 text-[10px] font-bold text-white">فتح</button> },
+          ]}
+          emptyTitle="لا توجد قوائم التقاط"
+        />
       </section>
 
       {active && (
@@ -164,21 +166,22 @@ export const PickingPage: React.FC = () => {
               {active.packagesCount && <span className="text-muted">{active.packagesCount} طرد {active.totalWeightKg ? `• ${active.totalWeightKg} كجم` : ''}</span>}
             </div>
 
-            <div className="overflow-x-auto rounded border border-line">
-              <table className="w-full text-right text-xs">
-                <thead className="border-b border-line bg-surface-muted text-[11px] text-ink-secondary"><tr><th className="px-2 py-1.5">الموقع</th><th className="px-2 py-1.5">الصنف</th><th className="px-2 py-1.5">باركود</th><th className="px-2 py-1.5">المطلوب</th><th className="px-2 py-1.5">الملتقط</th></tr></thead>
-                <tbody className="divide-y divide-line">
-                  {active.lines.map((ln) => (
-                    <tr key={ln.id} className={ln.done ? 'bg-success-soft/40' : ''}>
-                      <td className="px-2 py-1.5 font-mono">{ln.locationPath ? `${ln.locationPath} (${ln.locationBarcode})` : <span className="text-danger">بدون موقع</span>}</td>
-                      <td className="px-2 py-1.5 font-bold">{ln.productName}</td>
-                      <td className="px-2 py-1.5 font-mono">{ln.productBarcode || '—'}</td>
-                      <td className="px-2 py-1.5">{ln.qtyRequired}</td>
-                      <td className="px-2 py-1.5 font-bold">{ln.qtyPicked}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="rounded border border-line">
+              <DataTable
+                ariaLabel="بنود قائمة الالتقاط"
+                dense
+                tableClassName="text-xs"
+                rows={active.lines}
+                rowKey={(ln) => ln.id}
+                rowClassName={(ln) => ln.done ? 'bg-success-soft/40' : ''}
+                columns={[
+                  { key: 'location', header: 'الموقع', render: (ln) => ln.locationPath ? <span className="font-mono">{ln.locationPath} ({ln.locationBarcode})</span> : <span className="text-danger">بدون موقع</span> },
+                  { key: 'product', header: 'الصنف', render: (ln) => <span className="font-bold">{ln.productName}</span> },
+                  { key: 'barcode', header: 'باركود', render: (ln) => <span className="font-mono">{ln.productBarcode || '—'}</span> },
+                  { key: 'required', header: 'المطلوب', align: 'center', render: (ln) => ln.qtyRequired },
+                  { key: 'picked', header: 'الملتقط', align: 'center', render: (ln) => <span className="font-bold">{ln.qtyPicked}</span> },
+                ]}
+              />
             </div>
 
             {canManage && active.status === 'OPEN' && (

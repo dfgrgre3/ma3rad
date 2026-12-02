@@ -32,6 +32,9 @@ export interface CreateSaleDTO {
     discountAmount?: number;
     /** Serial/IMEI numbers assigned to this line — required when the product tracks serials. */
     serialNumbers?: string[];
+    /** Skip catalog price validation — used by trusted internal flows (e.g. restaurant orders
+     *  whose price was already agreed when the order was created). */
+    skipPriceValidation?: boolean;
   }[];
   discountPercentage?: number;
   discountAmount?: number;

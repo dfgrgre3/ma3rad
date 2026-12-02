@@ -2,6 +2,7 @@ import ceramicsProfile from './business-profiles/ceramics.json' with { type: 'js
 import customProfile from './business-profiles/custom.json' with { type: 'json' };
 import manufacturingProfile from './business-profiles/manufacturing.json' with { type: 'json' };
 import showroomProfile from './business-profiles/showroom.json' with { type: 'json' };
+import restaurantProfile from './business-profiles/restaurant.json' with { type: 'json' };
 import {
   MODULE_IDS,
   MODULE_REGISTRY,
@@ -113,7 +114,7 @@ export interface BusinessProfileAttributeDefinition {
 }
 
 const PROFILE_FILES: unknown[] = [
-  ceramicsProfile, showroomProfile, customProfile, manufacturingProfile,
+  ceramicsProfile, showroomProfile, customProfile, manufacturingProfile, restaurantProfile,
 ];
 
 export const BUSINESS_UNITS = [

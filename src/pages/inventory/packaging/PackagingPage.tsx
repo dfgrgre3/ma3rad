@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Boxes, Package, Plus, Printer } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Modal } from '../../../components/ui/Modal';
+import { DataTable } from '../../../components/ui/DataTable';
 import { useToast } from '../../../components/ui/Toast';
 import { ProductPicker } from '../../../components/products/ProductPicker';
 import { LabelCard, LabelPrintArea } from '../../../components/labels/LabelCard';
@@ -111,49 +112,55 @@ export const PackagingPage: React.FC = () => {
           {(['', 'OPEN', 'SEALED', 'SHIPPED', 'DISSOLVED'] as const).map((s) => (
             <button key={s} onClick={() => setFilter(s)} className={`rounded px-3 py-1.5 text-xs font-bold ${filter === s ? 'bg-primary text-white' : 'bg-surface-muted text-ink-secondary'}`}>{s ? STATUS[s].label : 'الكل'}</button>
           ))}
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث: كود / SSCC / تشغيلة / صنف" className="w-56 rounded border border-line bg-surface-muted px-2.5 py-1.5 text-xs" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث: كود / SSCC / تشغيلة / صنف" className="ui-input w-56 text-xs" />
         </div>
         {canManage && <button onClick={() => { setForm({ ...emptyForm, warehouseId: warehouses[0]?.id || '' }); setShowForm(true); }} className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-bold text-white"><Plus className="h-3.5 w-3.5" />وحدة تحميل جديدة</button>}
       </div>
-      <section className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-        <table className="w-full text-right text-xs">
-          <thead className="border-b border-line bg-surface-muted text-[11px] text-ink-secondary"><tr><th className="px-3 py-2">الكود</th><th className="px-3 py-2">SSCC</th><th className="px-3 py-2">النوع</th><th className="px-3 py-2">المحتوى</th><th className="px-3 py-2">التشغيلة</th><th className="px-3 py-2">الوزن</th><th className="px-3 py-2">ضمن</th><th className="px-3 py-2">الحالة</th><th className="px-3 py-2">طباعات</th><th className="px-3 py-2"></th></tr></thead>
-          <tbody className="divide-y divide-line">
-            {units.length === 0 ? <tr><td colSpan={10} className="px-3 py-8 text-center text-muted">لا توجد وحدات تحميل.</td></tr> : units.map((u) => (
-              <tr key={u.id} className="hover:bg-surface-muted/40">
-                <td className="px-3 py-2 font-mono font-bold text-primary">{u.code}</td>
-                <td className="px-3 py-2 font-mono text-[11px]">{u.sscc}</td>
-                <td className="px-3 py-2">{UNIT_LABEL[u.unitType]}</td>
-                <td className="px-3 py-2">{u.isContainer ? `${u.childCount} وحدة` : u.productName ? `${u.productName} × ${u.qty}` : '—'}</td>
-                <td className="px-3 py-2 font-mono">{u.lotRef || '—'}</td>
-                <td className="px-3 py-2">{u.grossWeightKg || '—'}</td>
-                <td className="px-3 py-2 font-mono">{u.parentCode || '—'}</td>
-                <td className="px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${STATUS[u.status].cls}`}>{STATUS[u.status].label}</span></td>
-                <td className="px-3 py-2 text-center">{u.printCount}</td>
-                <td className="px-3 py-2"><button onClick={() => open(u.id)} className="rounded bg-primary px-2 py-1 text-[10px] font-bold text-white">فتح</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <section>
+        <DataTable
+          ariaLabel="وحدات التحميل"
+          dense
+          tableClassName="text-xs"
+          rows={units}
+          rowKey={(u) => u.id}
+          onRowClick={(u) => open(u.id)}
+          columns={[
+            { key: 'code', header: 'الكود', render: (u) => <span className="font-mono font-bold text-primary">{u.code}</span> },
+            { key: 'sscc', header: 'SSCC', render: (u) => <span className="font-mono text-[11px]">{u.sscc}</span> },
+            { key: 'type', header: 'النوع', render: (u) => UNIT_LABEL[u.unitType] },
+            { key: 'content', header: 'المحتوى', render: (u) => u.isContainer ? `${u.childCount} وحدة` : u.productName ? `${u.productName} × ${u.qty}` : '—' },
+            { key: 'lot', header: 'التشغيلة', render: (u) => <span className="font-mono">{u.lotRef || '—'}</span> },
+            { key: 'weight', header: 'الوزن', render: (u) => u.grossWeightKg || '—' },
+            { key: 'parent', header: 'ضمن', render: (u) => <span className="font-mono">{u.parentCode || '—'}</span> },
+            { key: 'status', header: 'الحالة', render: (u) => <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${STATUS[u.status].cls}`}>{STATUS[u.status].label}</span> },
+            { key: 'prints', header: 'طباعات', align: 'center', render: (u) => u.printCount },
+            { key: 'open', header: '', align: 'center', render: (u) => <button onClick={(e) => { e.stopPropagation(); open(u.id); }} className="rounded bg-primary px-2 py-1 text-[10px] font-bold text-white">فتح</button> },
+          ]}
+          emptyTitle="لا توجد وحدات تحميل"
+        />
       </section>
     </>
   );
 
   const templatesTab = (
     <div className="space-y-3">
-      <section className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-        <table className="w-full text-right text-xs">
-          <thead className="border-b border-line bg-surface-muted text-[11px] text-ink-secondary"><tr><th className="px-3 py-2">الكود</th><th className="px-3 py-2">الإصدار</th><th className="px-3 py-2">الاسم</th><th className="px-3 py-2">المقاس</th><th className="px-3 py-2">الباركود</th><th className="px-3 py-2">الحقول</th></tr></thead>
-          <tbody className="divide-y divide-line">
-            {templates.map((t) => (
-              <tr key={t.id}>
-                <td className="px-3 py-2 font-mono font-bold">{t.code}</td><td className="px-3 py-2">v{t.version}</td><td className="px-3 py-2">{t.name}</td>
-                <td className="px-3 py-2">{t.widthMm}×{t.heightMm} مم</td><td className="px-3 py-2">{t.barcodeKind === 'SSCC' ? 'GS1-128 SSCC' : 'Code128 كود داخلي'}</td>
-                <td className="px-3 py-2 text-muted">{t.fields.map((f) => FIELD_LABEL[f]).join('، ')}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <section>
+        <DataTable
+          ariaLabel="قوالب الملصقات"
+          dense
+          tableClassName="text-xs"
+          rows={templates}
+          rowKey={(t) => t.id}
+          columns={[
+            { key: 'code', header: 'الكود', render: (t) => <span className="font-mono font-bold">{t.code}</span> },
+            { key: 'version', header: 'الإصدار', align: 'center', render: (t) => `v${t.version}` },
+            { key: 'name', header: 'الاسم', render: (t) => t.name },
+            { key: 'size', header: 'المقاس', render: (t) => `${t.widthMm}×${t.heightMm} مم` },
+            { key: 'barcode', header: 'الباركود', render: (t) => t.barcodeKind === 'SSCC' ? 'GS1-128 SSCC' : 'Code128 كود داخلي' },
+            { key: 'fields', header: 'الحقول', render: (t) => <span className="text-muted">{t.fields.map((f) => FIELD_LABEL[f]).join('، ')}</span> },
+          ]}
+          emptyTitle="لا توجد قوالب ملصقات"
+        />
       </section>
       {canAdmin && (
         <form onSubmit={(e) => { e.preventDefault(); run(() => service.createTemplate({ ...tplForm, widthMm: Number(tplForm.widthMm), heightMm: Number(tplForm.heightMm) }), 'تم إنشاء القالب'); }} className="space-y-2 rounded-[2px] border border-line bg-surface p-3">
@@ -179,20 +186,24 @@ export const PackagingPage: React.FC = () => {
   );
 
   const logTab = (
-    <section className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-      <table className="w-full text-right text-xs">
-        <thead className="border-b border-line bg-surface-muted text-[11px] text-ink-secondary"><tr><th className="px-3 py-2">الوقت</th><th className="px-3 py-2">الوحدة</th><th className="px-3 py-2">القالب</th><th className="px-3 py-2">الطبعة</th><th className="px-3 py-2">النسخ</th><th className="px-3 py-2">السبب</th><th className="px-3 py-2">بواسطة</th></tr></thead>
-        <tbody className="divide-y divide-line">
-          {log.length === 0 ? <tr><td colSpan={7} className="px-3 py-8 text-center text-muted">لا توجد طباعات.</td></tr> : log.map((p) => (
-            <tr key={p.id}>
-              <td className="px-3 py-2 font-mono">{p.printedAt.slice(0, 16).replace('T', ' ')}</td><td className="px-3 py-2 font-mono font-bold text-primary">{p.unitCode}</td>
-              <td className="px-3 py-2">{p.templateCode} v{p.templateVersion}</td>
-              <td className="px-3 py-2">{p.isReprint ? <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-bold text-warning">إعادة #{p.printNo}</span> : 'أولى'}</td>
-              <td className="px-3 py-2">{p.copies}</td><td className="px-3 py-2">{p.reason || '—'}</td><td className="px-3 py-2">{p.printedBy || '—'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <section>
+      <DataTable
+        ariaLabel="سجل طباعة الملصقات"
+        dense
+        tableClassName="text-xs"
+        rows={log}
+        rowKey={(p) => p.id}
+        columns={[
+          { key: 'time', header: 'الوقت', render: (p) => <span className="font-mono">{p.printedAt.slice(0, 16).replace('T', ' ')}</span> },
+          { key: 'unit', header: 'الوحدة', render: (p) => <span className="font-mono font-bold text-primary">{p.unitCode}</span> },
+          { key: 'template', header: 'القالب', render: (p) => `${p.templateCode} v${p.templateVersion}` },
+          { key: 'printNo', header: 'الطبعة', align: 'center', render: (p) => p.isReprint ? <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-bold text-warning">إعادة #{p.printNo}</span> : 'أولى' },
+          { key: 'copies', header: 'النسخ', align: 'center', render: (p) => p.copies },
+          { key: 'reason', header: 'السبب', render: (p) => p.reason || '—' },
+          { key: 'by', header: 'بواسطة', render: (p) => p.printedBy || '—' },
+        ]}
+        emptyTitle="لا توجد طباعات"
+      />
     </section>
   );
 
@@ -202,7 +213,7 @@ export const PackagingPage: React.FC = () => {
         <span className="font-mono font-bold text-primary">{node.code}</span><span>{UNIT_LABEL[node.unitType]}</span>
         <span className="text-muted">{node.productName ? `${node.productName} × ${node.qty}` : ''}</span>
         <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${STATUS[node.status].cls}`}>{STATUS[node.status].label}</span>
-        {depth > 0 && canManage && active && <button onClick={() => act(() => service.unpack(node.id), 'تم التفكيك')} className="mr-auto rounded border border-warning px-1.5 py-0.5 text-[10px] text-warning">فك</button>}
+        {depth > 0 && canManage && active && <button onClick={() => act(() => service.unpack(node.id), 'تم التفكيك')} className="ms-auto rounded border border-warning px-1.5 py-0.5 text-[10px] text-warning">فك</button>}
       </div>
       {node.children.length > 0 && <ul className="mt-1 space-y-1">{node.children.map((c) => <TreeNode key={c.id} node={c} depth={depth + 1} />)}</ul>}
     </li>

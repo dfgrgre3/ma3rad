@@ -1,6 +1,7 @@
 ﻿import React from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
-import { CheckCircle2, ClipboardList, Search, X } from 'lucide-react';
+import { Modal } from '../../../components/ui/Modal';
+import { CheckCircle2, ClipboardList, Search } from 'lucide-react';
 import { formatProductQuantity } from '../../../utils/products/productUnits';
 import { fmtCountCurrency } from './helpers';
 import { exportToExcel, exportToPdf } from '../../../utils/export/export';
@@ -71,28 +72,67 @@ export const SessionCountModal: React.FC<SessionCountModalProps> = ({
   onCancelSession,
   onClose,
 }) => {
+  const exportColumns = [
+    { key: 'product', label: 'الصنف' }, { key: 'system', label: 'الكمية بالنظام' }, { key: 'counted', label: 'الكمية المعدودة' },
+    { key: 'variance', label: 'الفرق' }, { key: 'reason', label: 'السبب' }, { key: 'notes', label: 'ملاحظات' },
+  ];
+  const exportRows = items.map(item => ({
+    product: item.productName, system: item.systemQuantityM2, counted: item.countedQuantityM2,
+    variance: item.varianceM2, reason: item.discrepancyReason, notes: item.notes,
+  }));
+  const exportSubtitle = `${session.warehouse} · ${session.startDate}`;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-surface backdrop-blur-sm">
-      <div className="bg-surface border border-line rounded-2xl w-full max-w-4xl max-h-[85vh] overflow-hidden shadow-2xl flex flex-col">
-        <div className="bg-surface-muted px-6 py-4 flex items-center justify-between border-b border-line shrink-0">
-          <div className="flex items-center gap-2">
-            <ClipboardList className="w-5 h-5 text-primary" />
-            <h3 className="text-base font-black text-ink">
-              جلسة الجرد: {session.code} ({session.warehouse})
-            </h3>
-          </div>
-          <div className="flex gap-2">
+    <Modal
+      open
+      onClose={onClose}
+      title={`جلسة الجرد: ${session.code} (${session.warehouse})`}
+      icon={<ClipboardList className="h-4 w-4" />}
+      size="xl"
+      footer={
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {session.status === 'COUNTING' && (
+              <>
+                <button
+                  onClick={onSaveDraft}
+                  className="px-4 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink rounded-xl text-xs font-bold transition border border-line-strong"
+                >
+                  حفظ كمسودة
+                </button>
+                <button onClick={onCancelSession} className="px-4 py-2 text-danger rounded-xl text-xs font-bold border border-danger-border">إلغاء الجلسة</button>
+              </>
+            )}
             {session.status === 'POSTED' && <>
-              <button onClick={() => exportToExcel({ title: `Inventory count ${session.code}`, subtitle: `${session.warehouse} · ${session.startDate}`, fileName: `count-${session.code}`, columns: [{ key: 'product', label: 'Product' }, { key: 'system', label: 'System quantity' }, { key: 'counted', label: 'Counted quantity' }, { key: 'variance', label: 'Variance' }, { key: 'reason', label: 'Reason' }, { key: 'notes', label: 'Notes' }], rows: items.map(item => ({ product: item.productName, system: item.systemQuantityM2, counted: item.countedQuantityM2, variance: item.varianceM2, reason: item.discrepancyReason, notes: item.notes })), permission: 'inventory.export' })} className="rounded-lg border px-3 py-1 text-xs">Excel</button>
-              <button onClick={() => exportToPdf({ title: `Inventory count ${session.code}`, subtitle: `${session.warehouse} · ${session.startDate}`, fileName: `count-${session.code}`, columns: [{ key: 'product', label: 'Product' }, { key: 'system', label: 'System quantity' }, { key: 'counted', label: 'Counted quantity' }, { key: 'variance', label: 'Variance' }, { key: 'reason', label: 'Reason' }, { key: 'notes', label: 'Notes' }], rows: items.map(item => ({ product: item.productName, system: item.systemQuantityM2, counted: item.countedQuantityM2, variance: item.varianceM2, reason: item.discrepancyReason, notes: item.notes })), permission: 'inventory.export' })} className="rounded-lg border px-3 py-1 text-xs">PDF / Print</button>
+              <button onClick={() => exportToExcel({ title: `تقرير الجرد ${session.code}`, subtitle: exportSubtitle, fileName: `count-${session.code}`, columns: exportColumns, rows: exportRows, permission: 'inventory.export' })} className="rounded-lg border px-3 py-1 text-xs">تصدير Excel</button>
+              <button onClick={() => exportToPdf({ title: `تقرير الجرد ${session.code}`, subtitle: exportSubtitle, fileName: `count-${session.code}`, columns: exportColumns, rows: exportRows, permission: 'inventory.export' })} className="rounded-lg border px-3 py-1 text-xs">طباعة / PDF</button>
             </>}
           </div>
-          <button onClick={onClose} className="text-muted hover:text-ink transition">
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={onClose}
+              className="px-4 py-2 bg-surface-muted hover:bg-surface-sunken text-ink-secondary rounded-xl text-xs font-bold transition border border-line"
+            >
+              إغلاق
+            </button>
+            {session.status === 'COUNTING' && (
+              <button
+                onClick={onPost}
+                className="px-4 py-2 bg-primary hover:bg-primary text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                إرسال الجرد للمراجعة والاعتماد
+              </button>
+            )}
+            {session.status === 'REVIEW' && canApprove && <>
+              <button onClick={onReject} className="px-4 py-2 bg-danger-soft text-danger rounded-xl text-xs font-bold border border-danger-border">رفض وإعادة للعد</button>
+              <button onClick={onApprove} className="px-4 py-2 bg-success text-white rounded-xl text-xs font-bold">اعتماد وترحيل الفروقات</button>
+            </>}
+          </div>
         </div>
-
-        <div className="p-6 flex-1 overflow-y-auto space-y-4">
+      }
+    >
+        <div className="space-y-4">
           {session.rejectionReason && session.status === 'COUNTING' && <div className="rounded-lg border border-danger-border bg-danger-soft p-3 text-xs text-danger"><strong>سبب الرفض السابق:</strong> {session.rejectionReason}</div>}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
             <div className="rounded-xl border border-line bg-surface-muted p-3"><div className="text-lg font-black text-ink">{countedItems}/{items.length}</div><div className="text-[11px] text-muted">أصناف تم جردها</div></div>
@@ -215,42 +255,6 @@ export const SessionCountModal: React.FC<SessionCountModalProps> = ({
             />
           </div>
         </div>
-
-        <div className="bg-surface-muted px-6 py-4 border-t border-line flex justify-between shrink-0">
-          <div>
-            {session.status === 'COUNTING' && (
-              <button
-                onClick={onSaveDraft}
-                className="px-4 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink rounded-xl text-xs font-bold transition border border-line-strong"
-              >
-                حفظ كمسودة
-              </button>
-            )}
-            {session.status === 'COUNTING' && <button onClick={onCancelSession} className="mr-2 px-4 py-2 text-danger rounded-xl text-xs font-bold border border-danger-border">إلغاء الجلسة</button>}
-          </div>
-          <div className="flex gap-2">
-            <button
-              onClick={onClose}
-              className="px-4 py-2 bg-surface-muted hover:bg-surface-sunken text-ink-secondary rounded-xl text-xs font-bold transition border border-line"
-            >
-              إغلاق
-            </button>
-            {session.status === 'COUNTING' && (
-              <button
-                onClick={onPost}
-                className="px-4 py-2 bg-primary hover:bg-primary text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                اعتماد وترحيل فروقات الجرد
-              </button>
-            )}
-            {session.status === 'REVIEW' && canApprove && <>
-              <button onClick={onReject} className="px-4 py-2 bg-danger-soft text-danger rounded-xl text-xs font-bold border border-danger-border">رفض وإعادة للعد</button>
-              <button onClick={onApprove} className="px-4 py-2 bg-success text-white rounded-xl text-xs font-bold">اعتماد وترحيل الفروقات</button>
-            </>}
-          </div>
-        </div>
-      </div>
-    </div>
+    </Modal>
   );
 };

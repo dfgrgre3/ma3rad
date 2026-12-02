@@ -33,6 +33,7 @@ const {
 const tailscaleService = require('./tailscaleService');
 const { registerLicenseHandlers } = require('./licenseGuard');
 const { registerNotificationHandlers } = require('./notificationHandlers');
+const qrMenuServer = require('./qrMenuServer');
 const { configureAutoUpdater, createRollbackBackup } = require('./autoUpdater');
 const { registerPlatformCommandHandlers } = require('./platformCommands');
 const { startPlatformLiveSocket } = require('./platformLiveSocket');
@@ -533,7 +534,7 @@ const licenseGuard = registerLicenseHandlers({
 
 const { FileIntegrityChecker } = require('./security/fileIntegrity');
 const integrityChecker = new FileIntegrityChecker(path.join(__dirname, '..'));
-const PRELOAD_INTEGRITY_SHA256 = '158837b9020709f8e4f0db47e4105e1a83ac27d024f166913dbf77f9a4a62aaf';
+const PRELOAD_INTEGRITY_SHA256 = 'a91cf7df7c7ae76a46d904fd3725b8cb921c3525261fd6f530bcafb9626ef22d';
 const ENTRY_SOURCE_INTEGRITY_SHA256 = '3b1873352455d5a2d2132b3d677fb41df810410c9467a7e0b5477023148b134e';
 const SECURITY_SOURCE_INTEGRITY_SHA256 = '0010fb4c0e6c72bc45ab67fd8a9e10254720794afcd624643608757bdd795f0b';
 const SECURITY_PACKAGED_LOADER_INTEGRITY_SHA256 = 'a9c3529f826ef81f74b6f8638af4ca9595f18d3663c3c03999e68ad13605c463';
@@ -977,6 +978,15 @@ app.whenReady().then(async () => {
     console.warn('[central] CENTRAL_API_URL is unset or invalid; central API requests are disabled.');
   }
   createWindow();
+  // QR self-ordering: local HTTP server for customer phones on the same LAN.
+  // Disabled until the renderer pushes qrMenu:configure after DB init/login.
+  qrMenuServer.register({
+    ipcMain,
+    getWebContents: () => {
+      const win = BrowserWindow.getAllWindows()[0];
+      return win && !win.isDestroyed() ? win.webContents : null;
+    },
+  });
   // Periodically detect platform-requested ERP restores and notify the UI;
   // applying still requires an explicit user action in the backup page.
   startPendingRestoreWatcher({

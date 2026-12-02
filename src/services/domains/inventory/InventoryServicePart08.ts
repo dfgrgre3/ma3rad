@@ -56,6 +56,26 @@ public getTransferItems(transferId: string): any[] {
     `, [transferId]);
   }
 
+  public getTransferReceipts(transferId: string): any[] {
+    const actor = AuthService.requireAuth();
+    PermissionService.requireAny(actor, [
+      'inventory.transfer',
+      'inventory.transfer.workflow.approve',
+      'inventory.transfer.execute',
+      'inventory.transfer.receive',
+    ]);
+    this.requireTransferWarehouseAuthorization(transferId, actor);
+    return this.db.query<any>(`
+      SELECT r.receipt_number AS receiptNumber, r.received_at AS receivedAt,
+        r.total_received_m2 AS totalReceivedM2, r.total_lost_m2 AS totalLostM2,
+        r.notes, u.full_name AS receivedByName
+      FROM stock_transfer_receipts r
+      LEFT JOIN users u ON u.id = r.received_by
+      WHERE r.transfer_id = ?
+      ORDER BY r.received_at, r.id
+    `, [transferId]);
+  }
+
 protected requireTransferWarehouseAuthorization(
     transferId: string,
     actor: ReturnType<typeof AuthService.requireAuth>,
@@ -107,6 +127,10 @@ public createTransferRequest(input: {
     toWarehouseId: string;
     items: Array<{ productId: string; quantityM2: number; notes?: string }>;
     notes?: string;
+    /** تاريخ التحويل (YYYY-MM-DD)، الافتراضي اليوم. */
+    date?: string;
+    /** حفظ كمسودة بدون إرسال للاعتماد. */
+    asDraft?: boolean;
   }, options: { approvalId?: string } = {}): string {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
@@ -143,7 +167,12 @@ public createTransferRequest(input: {
       totalQuantity: Math.round(input.items.reduce((sum, item) => sum + (Number(item.quantityM2) || 0), 0) * 1000) / 1000,
       itemsKey,
     };
-    const { policy: transferPolicy, required: transferApprovalRequired } = gate.evaluate('inventory.transfer.create');
+    if (input.date && !/^\d{4}-\d{2}-\d{2}$/.test(input.date)) {
+      throw new Error('تاريخ التحويل غير صالح.');
+    }
+    const { policy: transferPolicy, required: transferApprovalRequired0 } = gate.evaluate('inventory.transfer.create');
+    // المسودة لا تمر ببوابة الموافقة؛ تُطبّق عند إرسالها.
+    const transferApprovalRequired = transferApprovalRequired0 && !input.asDraft;
     let transferApprovalId: string | null = null;
     if (transferApprovalRequired) {
       transferApprovalId = options.approvalId
@@ -222,10 +251,10 @@ public createTransferRequest(input: {
           id, transfer_number, date, from_warehouse_id, to_warehouse_id,
           status, total_quantity_m2, total_cost, total_shipped_m2, total_received_m2,
           total_lost_m2, notes, created_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, 'REQUESTED', ?, ROUND(?*100), 0, 0, 0, ?, ?, CURRENT_TIMESTAMP)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ROUND(?*100), 0, 0, 0, ?, ?, CURRENT_TIMESTAMP)
       `, [
-        transferId, transferNum, localDateString(), input.fromWarehouseId, input.toWarehouseId,
-        totalQty, totalCost, input.notes?.trim() || null, actor.id
+        transferId, transferNum, input.date || localDateString(), input.fromWarehouseId, input.toWarehouseId,
+        input.asDraft ? 'DRAFT' : 'REQUESTED', totalQty, totalCost, input.notes?.trim() || null, actor.id
       ]);
 
       // 2. Insert child stock_transfer_items records
@@ -251,6 +280,56 @@ public createTransferRequest(input: {
       return transferId;
     });
   }
+
+public submitTransferDraft(transferId: string): void {
+  this.assertInventoryModuleEnabled();
+  const actor = AuthService.requireAuth();
+  PermissionService.require(actor, 'inventory.transfer');
+  const t = this.db.query<any>(
+    `SELECT status, created_by AS createdBy, from_warehouse_id AS fromId, to_warehouse_id AS toId FROM stock_transfers WHERE id = ?`,
+    [transferId]
+  )[0];
+  if (!t) throw new Error('التحويل غير موجود.');
+  this.requireTransferWarehouseAuthorization(transferId, actor);
+  if (t.status !== 'DRAFT') throw new Error('الإرسال متاح للمسودات فقط.');
+
+  const items = this.db.query<any>(
+    `SELECT product_id AS productId, quantity_m2 AS q FROM stock_transfer_items WHERE transfer_id = ?`, [transferId]);
+  if (!items.length) throw new Error('المسودة لا تحتوي على أصناف.');
+  for (const it of items) {
+    const stock = this.getProductStock(it.productId, t.fromId);
+    if (!stock || stock.availableM2 < it.q) throw new Error(`الرصيد المتاح لا يكفي لتحويل الصنف ${it.productId}.`);
+  }
+  const gate = new OperationApprovalGate(this.db);
+  const { policy, required } = gate.evaluate('inventory.transfer.create');
+  let approvalId: string | null = null;
+  if (required) {
+    const itemsKey = items.map((i: any) => `${i.productId}:${Number(i.q) || 0}`).sort().join('|');
+    const details = {
+      fromWarehouseId: t.fromId,
+      toWarehouseId: t.toId,
+      totalQuantity: Math.round(items.reduce((a: number, i: any) => a + (Number(i.q) || 0), 0) * 1000) / 1000,
+      itemsKey,
+    };
+    approvalId = gate.findApproved('inventory.transfer.create', 'OTHER', details);
+    if (!approvalId) {
+      const id = gate.requestApproval({
+        operationCode: 'inventory.transfer.create',
+        requestType: 'OTHER',
+        title: 'نقل مخزون بين المستودعات',
+        description: `${details.totalQuantity} وحدة من ${t.fromId} إلى ${t.toId}`,
+        branchId: null,
+        details: { ...details, itemsCount: items.length, dedupeKey: `transfer:${t.fromId}:${t.toId}:${itemsKey}`, policy },
+      });
+      gate.throwRequested(id);
+    }
+  }
+  this.db.executeFinancialTransaction((txDb) => {
+    txDb.run(`UPDATE stock_transfers SET status = 'REQUESTED' WHERE id = ? AND status = 'DRAFT'`, [transferId]);
+    if (InventoryTransferTrackingService.changedRows(txDb) !== 1) throw new Error('تم تحديث حالة التحويل؛ أعد تحميله.');
+    if (approvalId) gate.consume(approvalId, 'STOCK_TRANSFER', transferId, txDb);
+  });
+}
 
 public approveTransfer(transferId: string): void {
     this.assertInventoryModuleEnabled();

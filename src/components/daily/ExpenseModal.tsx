@@ -22,6 +22,14 @@ export const ExpenseModal: React.FC<{ initial?: any; onClose: () => void; onSave
     registerId: initial?.registerId || '',
   });
   const [saving, setSaving] = useState(false);
+  const [attachment, setAttachment] = useState<{ data: string; name: string } | null>(initial?.attachment ? { data: initial.attachment, name: initial.attachmentName || 'مرفق' } : null);
+  const onFile = (file?: File) => {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { toast.error('المرفق أكبر من 2 ميجابايت'); return; }
+    const reader = new FileReader();
+    reader.onload = () => setAttachment({ data: String(reader.result), name: file.name });
+    reader.readAsDataURL(file);
+  };
 
   useEffect(() => {
     if (!form.category && categories.length) {
@@ -51,7 +59,7 @@ export const ExpenseModal: React.FC<{ initial?: any; onClose: () => void; onSave
         });
         toast.success('تم تعديل المصروف');
       } else {
-        service.addExpense(form.category, amount, form.description, form.registerId, undefined, form.paymentType, form.recipient);
+        service.addExpense(form.category, amount, form.description, form.registerId, undefined, form.paymentType, form.recipient, undefined, { attachment: attachment?.data ?? null, attachmentName: attachment?.name ?? null });
         toast.success('تم تسجيل المصروف');
       }
       onSaved();
@@ -105,6 +113,13 @@ export const ExpenseModal: React.FC<{ initial?: any; onClose: () => void; onSave
             </select>
           </div>
         </div>
+        {!initial?.id && (
+          <div>
+            <label htmlFor="expense-attachment" className={label}>إرفاق مستند (فاتورة/إيصال — حتى 2 ميجابايت)</label>
+            <input id="expense-attachment" type="file" accept="image/*,application/pdf" onChange={(e) => onFile(e.target.files?.[0])} className="text-sm" />
+            {attachment && <p className="mt-1 text-xs text-muted">{attachment.name} <button type="button" className="text-danger underline" onClick={() => setAttachment(null)}>إزالة</button></p>}
+          </div>
+        )}
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} disabled={saving} className="px-4 py-2 text-sm font-semibold text-ink-secondary rounded-lg hover:bg-surface-sunken disabled:opacity-50">إلغاء</button>
           <button type="button" onClick={save} disabled={saving || Boolean(listsError) || categories.length === 0 || registers.length === 0} className="flex items-center gap-1.5 px-5 py-2 bg-danger text-white rounded-lg text-sm font-bold hover:bg-danger disabled:opacity-50">

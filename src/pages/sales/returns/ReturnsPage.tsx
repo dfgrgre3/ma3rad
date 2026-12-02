@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useIdempotencyKey } from '../../../hooks/shared/useIdempotencyKey';
 import { useActivityPageCopy, useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   RotateCcw, Plus, Search, Calendar, Printer, Loader2, X, AlertTriangle, Eye,
   RefreshCw, FileSpreadsheet, FileDown, ChevronLeft, ChevronRight, Banknote,
@@ -24,6 +24,7 @@ import {
   convertQuantity, fromBaseQuantity, getSellableUnits, getUomLabel, isWholeUnit, pricePerUnit, toBaseQuantity,
 } from '../../../utils/products/uom';
 import { calculateDiscountedReturnAmount, calculateReturnTax, computeReturnImpact, round2 } from '../../../services/domains/finance/financials';
+import { RestaurantRecipeService } from '../../../services/domains/restaurant/RestaurantRecipeService';
 import { HistoricalReturnReconciliationPanel } from './HistoricalReturnReconciliationPanel';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 import { OperationalFieldsForm } from '../../../components/products/OperationalFieldsForm';
@@ -89,6 +90,10 @@ export const ReturnsPage: React.FC = () => {
   const pageCopy = useActivityPageCopy('returns');
   const newReturnLabel = useBusinessTerm('actions.newReturn');
   const [showHistoricalReconciliation, setShowHistoricalReconciliation] = useState(false);
+  const navigate = useNavigate();
+  const recipeService = useMemo(() => new RestaurantRecipeService(), []);
+  /** Shown after a return is saved: the restaurant invoice has recipe ingredients that can be put back into stock. */
+  const [restoreBanner, setRestoreBanner] = useState<{ orderId: string; orderNumber: string | null; restorableLines: number; invoiceNumber: string } | null>(null);
 
   const [docPreview, setDocPreview] = useState<{
     title: string;
@@ -383,6 +388,10 @@ export const ReturnsPage: React.FC = () => {
         fieldService.setRecordValues('sales_returns', returned.id, operationalFieldValues, 'create');
         returnIdempotency.resetKey();
       }
+      const hint = recipeService.getInvoiceRestoreHint(invoiceId);
+      if (hint && hint.restorableLines > 0) {
+        setRestoreBanner({ orderId: hint.orderId, orderNumber: hint.orderNumber, restorableLines: hint.restorableLines, invoiceNumber: invoiceInfo?.invoiceNumber ?? '' });
+      }
       setModalOpen(false);
       setOperationalFieldValues({});
       setExchangeMode(false);
@@ -455,6 +464,19 @@ export const ReturnsPage: React.FC = () => {
           </>}
         />
       </div>
+
+      {restoreBanner && (
+        <div role="status" className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning-border bg-warning-soft p-3 text-xs text-ink">
+          <span>
+            سُجّل المرتجع على فاتورة المطعم <b>{restoreBanner.invoiceNumber}</b>: {restoreBanner.restorableLines} سطر من مكونات الوصفات المخصومة قابل للرد إلى المخزون.
+            ردّها فقط إذا لم تُستهلك فعلًا.
+          </span>
+          <span className="flex gap-2">
+            <button onClick={() => navigate(`/restaurant/orders?order=${restoreBanner.orderId}`)} className="rounded-lg bg-primary px-3 py-1.5 font-bold text-white">فتح الطلب {restoreBanner.orderNumber ?? ''}</button>
+            <button onClick={() => setRestoreBanner(null)} className="rounded-lg border border-line bg-surface px-3 py-1.5 font-bold">تجاهل</button>
+          </span>
+        </div>
+      )}
 
       <div className="p-4 bg-surface border-b border-line space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
@@ -582,6 +604,16 @@ export const ReturnsPage: React.FC = () => {
               </select>
             </div>
             <OperationalFieldsForm fields={operationalFields} values={operationalFieldValues} onChange={setOperationalFieldValues} title="بيانات إضافية للمرتجع" />
+
+            {invoiceInfo && (() => {
+              const hint = recipeService.getInvoiceRestoreHint(invoiceInfo.id);
+              if (!hint) return null;
+              return (
+                <div className="bg-accent-soft border border-line rounded-xl p-3 text-[11px] text-ink">
+                  فاتورة مطعم خُصمت مكونات وصفاتها من المخزون ({hint.deductedLines} سطر). بعد حفظ المرتجع يمكنك ردّ المكونات من شاشة الطلبات — يُرد فقط ما لم يُستهلك فعلًا.
+                </div>
+              );
+            })()}
 
             {invoiceInfo && lines.length === 0 && (
               <div className="bg-warning-soft border border-warning-border rounded-xl p-3 text-[11px] text-warning flex items-center gap-2"><PackageX className="w-4 h-4" /> لا توجد كميات متاحة للإرجاع من هذه الفاتورة (تم إرجاع كل الكميات سابقاً).</div>
@@ -793,6 +825,16 @@ export const ReturnsPage: React.FC = () => {
             </div>
             <button onClick={() => setDetail(null)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken"><X className="w-4 h-4" /></button>
           </div>
+          {(() => {
+            const hint = recipeService.getInvoiceRestoreHint(detail.originalInvoiceId);
+            if (!hint || hint.restorableLines === 0) return null;
+            return (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning-border bg-warning-soft p-3 text-xs">
+                <span>{hint.restorableLines} سطر من مكونات الوصفات المخصومة لهذه الفاتورة قابل للرد إلى المخزون.</span>
+                <button onClick={() => navigate(`/restaurant/orders?order=${hint.orderId}`)} className="rounded-lg bg-primary px-3 py-1.5 font-bold text-white">فتح الطلب {hint.orderNumber ?? ''}</button>
+              </div>
+            );
+          })()}
           <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-3 mb-4">
             <Info label="العميل" value={detail.customerName || '—'} />
             <Info label="صافي المرتجع قبل الضريبة" value={fmt(detail.totalAmount)} />

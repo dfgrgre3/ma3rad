@@ -17,6 +17,7 @@ export const ACTIVITY_PATH_COPY_PART2: Record<string, FamilyCopy> = {
     healthcare: c('موردو المستلزمات', 'ملفات موردي المستلزمات الطبية.'),
     education: c('موردو المستلزمات', 'ملفات موردي المستلزمات التعليمية.'),
     professional_services: c('موردو المكتب', 'ملفات موردي مستلزمات المكتب.'),
+    food_service: c('الموردون', 'ملفات موردي المواد الغذائية والمستلزمات.'),
   },
   '/customers/imported-products': {
     retail: c('منتجات العملاء', 'متابعة منتجات العملاء المستوردة وأرقام الشحنة.'),
@@ -96,6 +97,7 @@ export const ACTIVITY_PATH_COPY_PART2: Record<string, FamilyCopy> = {
     healthcare: c('مشتريات المستلزمات', 'فواتير شراء المستلزمات الطبية.'),
     education: c('مشتريات المؤسسة', 'فواتير شراء المستلزمات التعليمية.'),
     professional_services: c('مشتريات المكتب', 'فواتير شراء مستلزمات المكتب.'),
+    food_service: c('مشتريات المطعم', 'فواتير شراء المكونات والأصناف من الموردين.'),
   },
   '/purchases/requests': {
     retail: c('طلبات الشراء', 'طلبات شراء بضاعة جديدة من الموردين.'),
@@ -107,6 +109,7 @@ export const ACTIVITY_PATH_COPY_PART2: Record<string, FamilyCopy> = {
     healthcare: c('طلبات شراء المستلزمات', 'طلبات شراء مستلزمات طبية ومكتبية.'),
     education: c('طلبات شراء المستلزمات', 'طلبات شراء مستلزمات تعليمية.'),
     professional_services: c('طلبات شراء المستلزمات', 'طلبات شراء مستلزمات المكتب.'),
+    food_service: c('طلبات الشراء', 'طلبات شراء مواد المطعم الجديدة.'),
   },
   '/purchases/quotations': {
     retail: c('عروض الموردين', 'عروض أسعار الموردين قبل أمر الشراء.'),
@@ -129,6 +132,7 @@ export const ACTIVITY_PATH_COPY_PART2: Record<string, FamilyCopy> = {
     healthcare: c('إيصالات المستلزمات', 'إيصالات استلام المستلزمات الطبية.'),
     education: c('إيصالات المستلزمات', 'إيصالات استلام المستلزمات التعليمية.'),
     professional_services: c('إيصالات المستلزمات', 'إيصالات استلام مستلزمات المكتب.'),
+    food_service: c('إيصالات الاستلام', 'إيصالات استلام مكونات وأصناف المطعم.'),
   },
   '/purchases/incoming': {
     retail: c('البضاعة الواردة', 'شحنات البضاعة في الطريق من الموردين.'),
@@ -140,6 +144,7 @@ export const ACTIVITY_PATH_COPY_PART2: Record<string, FamilyCopy> = {
     healthcare: c('مستلزمات قادمة', 'شحنات المستلزمات الطبية المتوقعة.'),
     education: c('مستلزمات قادمة', 'شحنات المستلزمات التعليمية المتوقعة.'),
     professional_services: c('مستلزمات قادمة', 'شحنات مستلزمات المكتب المتوقعة.'),
+    food_service: c('الواردات', 'شحنات المكونات والأصناف المتوقعة من الموردين.'),
   },
   '/purchases/returns': {
     retail: c('مرتجعات المشتريات', 'إرجاع بضاعة تالفة أو غير مطابقة للمورد.'),
@@ -151,6 +156,7 @@ export const ACTIVITY_PATH_COPY_PART2: Record<string, FamilyCopy> = {
     healthcare: c('مرتجعات المستلزمات', 'إرجاع مستلزمات طبية تالفة أو غير مطابقة.'),
     education: c('مرتجعات المستلزمات', 'إرجاع مستلزمات تالفة أو غير مطابقة.'),
     professional_services: c('مرتجعات المستلزمات', 'إرجاع مستلزمات تالفة أو غير مطابقة.'),
+    food_service: c('مرتجعات المشتريات', 'إرجاع مواد تالفة أو غير مطابقة للمورد.'),
   },
   '/purchases/claims': {
     retail: c('مطالبات الموردين', 'مطالبات الموردين بخصوص النواقص والتأخير.'),
@@ -173,6 +179,7 @@ export const ACTIVITY_PATH_COPY_PART2: Record<string, FamilyCopy> = {
     healthcare: c('كشف حساب مورد', 'كشف حسابات موردي المستلزمات والذمم.'),
     education: c('كشف حساب مورد', 'كشف حسابات موردي المستلزمات والذمم.'),
     professional_services: c('كشف حساب مورد', 'كشف حسابات موردي المستلزمات والذمم.'),
+    food_service: c('كشف حساب مورد', 'كشف حسابات الموردين والذمم المستحقة.'),
   },
 
   // ---- Operations & fleet ----

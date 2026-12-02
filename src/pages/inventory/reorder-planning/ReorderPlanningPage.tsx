@@ -2,9 +2,10 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
-import { 
-  TrendingDown, AlertTriangle, Package, RefreshCw, 
-  Search, SlidersHorizontal, ShoppingCart, ShieldAlert, Clock, BarChart3, X
+import { Modal } from '../../../components/ui/Modal';
+import {
+  TrendingDown, AlertTriangle, Package, RefreshCw,
+  Search, SlidersHorizontal, ShoppingCart, ShieldAlert, Clock, BarChart3
 } from 'lucide-react';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { PurchaseRequestService } from '../../../services/domains/purchases/PurchaseRequestService';
@@ -16,7 +17,7 @@ export const ReorderPlanningPage: React.FC = () => {
   const inventoryService = useMemo(() => new InventoryService(), []);
   const toast = useToast();
   const can = usePermission();
-  const canManage = can('inventory.reorder.manage');
+  const canManage = can('inventory.reorder.manage') || can('ui.inventory.hub.adjust');
   const canCreatePurchaseRequest = can('purchases.create') || canManage;
 
   const [items, setItems] = useState<any[]>([]);
@@ -58,9 +59,14 @@ export const ReorderPlanningPage: React.FC = () => {
   }, [inventoryService, setLoading, setWarehouses, setItems, selectedWarehouseId, search, toast]);
 
   useEffect(() => {
-    setSelectedProductIds(new Set());
     loadData();
   }, [loadData]);
+
+  // التحديد يُمسح فقط عند تغيير المستودع (لأن طلب الشراء يتطلب مستودعاً واحداً)،
+  // وليس عند كل ضغطة بحث أو تحديث للبيانات.
+  useEffect(() => {
+    setSelectedProductIds(new Set());
+  }, [selectedWarehouseId]);
 
   const filteredItems = items.filter(item => {
     if (statusFilter === 'ALL') return true;
@@ -113,7 +119,10 @@ export const ReorderPlanningPage: React.FC = () => {
     e.preventDefault();
     if (!canManage || !editItem) return;
     try {
-      inventoryService.updateProductPlanningParameters(editItem.productId, editForm);
+      inventoryService.updateProductPlanningParameters(editItem.productId, {
+        ...editForm,
+        warehouseId: editItem.warehouseId || selectedWarehouseId || undefined,
+      });
       toast.success('تم تحديث محددات التخطيط وإعادة الطلب بنجاح.');
       setEditItem(null);
       loadData();
@@ -280,7 +289,7 @@ export const ReorderPlanningPage: React.FC = () => {
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && loadData()}
               placeholder="بحث بالاسم، الكود، الباركود..."
-              className="pr-9 pl-3 py-1.5 bg-surface border border-line rounded-xl text-xs font-bold w-56 focus:outline-none focus:ring-2 focus:ring-primary"
+              className="ui-input w-56 pr-9 text-xs font-bold"
             />
           </div>
 
@@ -339,7 +348,7 @@ export const ReorderPlanningPage: React.FC = () => {
                 header: canCreatePurchaseRequest ? (
                   <input
                     type="checkbox"
-                    checked={selectedProductIds.size > 0 && selectedProductIds.size === filteredItems.length}
+                    checked={filteredItems.length > 0 && filteredItems.every(i => selectedProductIds.has(i.productId))}
                     onChange={(e) => {
                       if (e.target.checked) setSelectedProductIds(new Set(filteredItems.map(i => i.productId)));
                       else setSelectedProductIds(new Set());
@@ -444,19 +453,15 @@ export const ReorderPlanningPage: React.FC = () => {
 
       {/* Edit Thresholds Modal */}
       {canManage && editItem && (
-        <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl p-6 w-full max-w-md shadow-2xl border border-line animate-in fade-in zoom-in duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-line">
-              <div>
-                <h3 className="font-black text-ink text-sm">تعديل محددات الطلب والأمان</h3>
-                <p className="text-[11px] text-muted">{editItem.productName} ({editItem.productSku})</p>
-              </div>
-              <button onClick={() => setEditItem(null)} className="p-1 rounded-lg text-muted hover:bg-surface-sunken">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveThresholds} className="mt-4 space-y-3">
+        <Modal
+          open
+          onClose={() => setEditItem(null)}
+          title="تعديل محددات الطلب والأمان"
+          description={`${editItem.productName} (${editItem.productSku})`}
+          icon={<SlidersHorizontal className="h-4 w-4" />}
+          size="md"
+        >
+            <form onSubmit={handleSaveThresholds} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-ink-secondary mb-1">نقطة إعادة الطلب ({getStockQuantityLabel(editItem)})</label>
                 <input
@@ -533,8 +538,7 @@ export const ReorderPlanningPage: React.FC = () => {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

@@ -35,6 +35,23 @@ export const ACTIVITY_NAV_PATHS = [
   '/construction-estimate',
   '/retail',
   '/crm/dashboard',
+  '/products',
+  '/categories',
+  '/sales',
+  '/purchases',
+  '/purchases/requests',
+  '/purchases/orders',
+  '/purchases/receipts',
+  '/purchases/incoming',
+  '/purchases/returns',
+  '/inventory/hub',
+  '/inventory/receiving',
+  '/inventory/lots',
+  '/inventory/reorder-planning',
+  '/inventory/stock-reservations',
+  '/inventory/damage-quarantine',
+  '/warehouses',
+  '/customers',
 ] as const;
 
 export type ActivityNavPath = (typeof ACTIVITY_NAV_PATHS)[number];
@@ -183,9 +200,42 @@ const FAMILY_NAV_LABELS: Record<string, NavLabelMap> = {
     '/daily/purchases': 'مشتريات المكتب اليوم',
     '/crm/dashboard': 'علاقات العملاء',
   },
+  food_service: {
+    '/suppliers': 'الموردون',
+    '/reports': 'تقارير المطعم',
+    '/documents': 'مستندات المطعم',
+    '/daily/sales': 'مبيعات اليوم',
+    '/daily/purchases': 'مشتريات المواد اليوم',
+  },
 };
 
 const ACTIVITY_NAV_LABELS: Record<string, NavLabelMap> = {
+  // Restaurants & cafés — kitchen/floor vocabulary.
+  restaurant: {
+    '/partners': 'حسابات الشركاء',
+    '/suppliers': 'موردو المواد الغذائية',
+    '/reports': 'تقارير المطعم',
+    '/documents': 'فواتير ومستندات المطعم',
+    '/daily/sales': 'مبيعات المطعم اليوم',
+    '/daily/purchases': 'مشتريات المواد اليوم',
+    '/products': 'الأصناف والمواد الخام',
+    '/categories': 'تصنيفات الأصناف',
+    '/sales': 'مركز مبيعات المطعم',
+    '/purchases': 'فواتير الموردين',
+    '/purchases/requests': 'طلبات المواد',
+    '/purchases/orders': 'أوامر التوريد',
+    '/purchases/receipts': 'استلام المواد',
+    '/purchases/incoming': 'المواد الواردة',
+    '/purchases/returns': 'مرتجعات الموردين',
+    '/inventory/hub': 'مخزون المطعم',
+    '/inventory/receiving': 'استلام المواد الغذائية',
+    '/inventory/lots': 'الدفعات وتواريخ الصلاحية',
+    '/inventory/reorder-planning': 'تجديد المواد',
+    '/inventory/stock-reservations': 'حجوزات المواد',
+    '/inventory/damage-quarantine': 'الهالك والتالف',
+    '/warehouses': 'مخازن المطعم',
+    '/customers': 'عملاء المطعم',
+  },
   // Retail showrooms — each gets its own nouns in the sidebar.
   ceramics: {
     '/pos': 'نقطة البيع',
@@ -517,7 +567,7 @@ export function getActivityNavLabel(
   if (isActivityPathHidden(pathname, businessType)) return undefined;
   const activity = ACTIVITY_NAV_LABELS[businessType]?.[pathname as ActivityNavPath];
   if (activity) return activity;
-  const familyId = getBusinessProfile(businessType).familyId;
+  const familyId = getBusinessProfile(businessType)?.familyId;
   if (familyId) {
     return FAMILY_NAV_LABELS[familyId]?.[pathname as ActivityNavPath];
   }

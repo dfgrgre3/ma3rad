@@ -5,10 +5,12 @@ import { writeAndPrintWindow } from '../../../utils/shared/printWindow';
 import { EscPosService } from '../EscPosService';
 import { SettingsService } from '../../domains/config/SettingsService';
 import { esc, printOverride } from './invoiceHtmlHelpers';
+import { receiptSummaryRows, type ThermalReceiptOptions } from './receiptOptions';
 
 async function printThermalReceiptDirect(
   invoice: SalesInvoice & { items: any[] },
   settings: SystemSettings,
+  options?: ThermalReceiptOptions,
 ): Promise<boolean> {
   // Direct ESC/POS route: raw bytes to the OS spooler (winspool/CUPS) or
   // straight over TCP 9100 for network printers — silent, no dialog.
@@ -16,7 +18,7 @@ async function printThermalReceiptDirect(
 
   try {
     const width = EscPosService.lineWidthFor(settings);
-    const bytes = EscPosService.buildReceiptBytes(invoice, settings, width);
+    const bytes = EscPosService.buildReceiptBytes(invoice, settings, width, options);
     const isNetwork = settings.thermalTransport === 'network';
     const res = await window.ceramisys.printing.raw(bytes, settings.thermalPrinterName, isNetwork
       ? { transport: 'network', host: settings.thermalHost, port: 9100 }
@@ -34,12 +36,17 @@ async function printThermalReceiptDirect(
  * 80mm thermal receipt for point-of-sale checkout. Kept intentionally compact
  * (no table borders, monospace-ish) so it renders correctly on narrow roll paper.
  */
-export async function printThermalReceipt(invoice: SalesInvoice & { items: any[] }): Promise<void> {
+export async function printThermalReceipt(
+  invoice: SalesInvoice & { items: any[] },
+  options?: ThermalReceiptOptions,
+): Promise<void> {
   const settings = SettingsService.getSettings();
-  const receiptTitle = printOverride('sales.invoice.receipt', 'إيصال بيع');
-  const receiptFooter = printOverride('sales.invoice.receipt.footer', settings.receiptFooter || '');
+  const receiptTitle = options?.title ?? printOverride('sales.invoice.receipt', 'إيصال بيع');
+  const receiptFooter = options?.footerText?.trim()
+    ? options.footerText
+    : printOverride('sales.invoice.receipt.footer', settings.receiptFooter || '');
 
-  if (await printThermalReceiptDirect(invoice, settings)) return;
+  if (await printThermalReceiptDirect(invoice, settings, options)) return;
 
   const printWindow = window.open('about:blank', '_blank', 'width=380,height=640');
   if (!printWindow) {
@@ -58,6 +65,10 @@ export async function printThermalReceipt(invoice: SalesInvoice & { items: any[]
         ${item.discountAmount > 0 ? `<div class="item-row discount"><span>خصم الصنف</span><span>-${CeramicMath.formatCurrency(item.discountAmount)}</span></div>` : ''}
       </div>
     `).join('');
+
+  const summaryHtml = receiptSummaryRows(invoice, options)
+    .map((r) => `<div class="totals-row"><span>${esc(r.label)}</span><span>${esc(r.text)}</span></div>`)
+    .join('\n          ');
 
   const html = `
       <!DOCTYPE html>
@@ -88,6 +99,7 @@ export async function printThermalReceipt(invoice: SalesInvoice & { items: any[]
           <div class="center shop-name">${esc(settings.showroomName)}</div>
           <div class="center muted">${esc(settings.tagline || '')}</div>
           <div class="center muted">${esc(settings.address || '')}${settings.phone ? ' | ت: ' + esc(settings.phone) : ''}</div>
+          ${options?.headerLine?.trim() ? `<div class="center muted">${esc(options.headerLine)}</div>` : ''}
           <div class="divider"></div>
           <div class="meta-row"><span>${esc(receiptTitle)}</span><span>${esc(invoice.invoiceNumber)}</span></div>
           <div class="meta-row"><span>التاريخ</span><span>${esc(invoice.date)}</span></div>
@@ -96,11 +108,7 @@ export async function printThermalReceipt(invoice: SalesInvoice & { items: any[]
           <div class="divider"></div>
           ${itemsHtml}
           <div class="divider"></div>
-          <div class="totals-row"><span>المجموع الفرعي</span><span>${CeramicMath.formatCurrency(invoice.subtotal)}</span></div>
-          ${invoice.discountAmount > 0 ? `<div class="totals-row"><span>خصم الفاتورة</span><span>-${CeramicMath.formatCurrency(invoice.discountAmount)}</span></div>` : ''}
-          ${invoice.taxAmount > 0 ? `<div class="totals-row"><span>ضريبة</span><span>+${CeramicMath.formatCurrency(invoice.taxAmount)}</span></div>` : ''}
-          ${invoice.shippingCost > 0 ? `<div class="totals-row"><span>مشال ونقل</span><span>+${CeramicMath.formatCurrency(invoice.shippingCost)}</span></div>` : ''}
-          ${Number(invoice.extraFees || 0) > 0 ? `<div class="totals-row"><span>مصاريف إضافية</span><span>+${CeramicMath.formatCurrency(Number(invoice.extraFees))}</span></div>` : ''}
+          ${summaryHtml}
           <div class="totals-row grand"><span>الإجمالي</span><span>${CeramicMath.formatCurrency(invoice.totalAmount)}</span></div>
           <div class="totals-row"><span>المدفوع</span><span>${CeramicMath.formatCurrency(invoice.paidAmount)}</span></div>
           <div class="totals-row"><span>طريقة الدفع</span><span>${invoice.paymentType === 'CASH' ? 'نقدي' : invoice.paymentType === 'CARD' ? 'بطاقة' : invoice.paymentType === 'BANK_TRANSFER' ? 'تحويل بنكي' : invoice.paymentType === 'CHEQUE' ? 'شيك' : invoice.paymentType === 'MIXED' ? 'دفع مختلط' : invoice.paymentType === 'WALLET' ? 'محفظة إلكترونية' : invoice.paymentType === 'ONLINE' ? 'دفع أونلاين' : 'آجل'}</span></div>

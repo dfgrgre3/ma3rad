@@ -6,6 +6,7 @@ import { S } from './RouteGuard';
 import { getPersistedLocation } from './navigationPersistence';
 import { resolveUserLandingPath } from './userLanding';
 import { appRoutes } from './routesList';
+import { RestaurantKitchenPage as KitchenDisplayPage } from './lazyPages';
 
 // Platform admin pages are only needed by platform staff; loading them lazily
 // keeps ~30 heavy pages out of the main entry chunk for regular ERP users.
@@ -26,6 +27,19 @@ export const AppRouter: React.FC<AppRouterProps> = ({ currentUser, onLogout, onS
           <Suspense fallback={null}>
             <PlatformRoutes currentUser={currentUser} onLogout={onLogout} onSwitchUser={onSwitchUser} />
           </Suspense>
+        }
+      />
+      {/* Standalone kitchen display (KDS): no sidebar/header, same auth + permission guard. */}
+      <Route
+        path="/restaurant/kds"
+        element={
+          <S currentUser={currentUser}>
+            <Suspense fallback={null}>
+              <div className="min-h-screen bg-surface" dir="rtl">
+                <KitchenDisplayPage />
+              </div>
+            </Suspense>
+          </S>
         }
       />
       <Route

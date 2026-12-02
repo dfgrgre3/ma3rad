@@ -2,6 +2,8 @@ import React from 'react';
 
 export const TransferStatusBadge: React.FC<{ status: string }> = ({ status }) => {
   switch (status) {
+    case 'DRAFT':
+      return <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black bg-surface-sunken text-ink-secondary border border-line">مسودة</span>;
     case 'REQUESTED':
       return <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black bg-warning-soft text-warning border border-warning">طلب جديد (بانتظار الاعتماد)</span>;
     case 'APPROVED':

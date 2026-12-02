@@ -37,14 +37,14 @@ export const InventoryValuationPage: React.FC = () => {
   const potentialProfit = totalRetail - totalCost;
   const canExport = PermissionService.can(AuthService.getCurrentUser(), 'ui.inventory.valuation.export');
   const exportReport = () => exportToExcel({
-    title: 'Inventory valuation by warehouse',
+    title: 'تقييم المخزون حسب المستودع',
     columns: [
-      { key: 'warehouse', label: 'Warehouse' },
-      { key: 'items', label: 'Items' },
-      { key: 'quantities', label: 'Quantities by unit' },
-      { key: 'costValue', label: 'Current stock value at cost' },
-      { key: 'retailValue', label: 'Current stock value at retail' },
-      { key: 'potentialMargin', label: 'Potential margin' },
+      { key: 'warehouse', label: 'المستودع' },
+      { key: 'items', label: 'الأصناف' },
+      { key: 'quantities', label: 'الكميات حسب الوحدة' },
+      { key: 'costValue', label: 'قيمة المخزون بالتكلفة' },
+      { key: 'retailValue', label: 'قيمة المخزون بسعر البيع' },
+      { key: 'potentialMargin', label: 'الربح المتوقع' },
     ],
     rows: data.map((warehouse) => ({
       warehouse: warehouse.name,
@@ -128,9 +128,49 @@ export const InventoryValuationPage: React.FC = () => {
               { key: 'cost', header: 'القيمة بسعر الشراء', render: (w: any) => <span className="text-ink-secondary">{fmt(w.costValue)}</span> },
               { key: 'retail', header: 'القيمة بسعر البيع', render: (w: any) => <span className="font-bold text-success">{fmt(w.retailValue)}</span> },
               { key: 'profit', header: 'الربح المتوقع', render: (w: any) => <span className="font-bold text-primary">{fmt(w.retailValue - w.costValue)}</span> },
+              {
+                key: 'marginPct',
+                header: 'هامش الربح %',
+                render: (w: any) => {
+                  const pct = w.retailValue > 0 ? ((w.retailValue - w.costValue) / w.retailValue) * 100 : 0;
+                  return <span className="font-semibold text-ink">{pct.toFixed(1)}%</span>;
+                },
+              },
             ]}
           />
         </div>
+
+        {data.length > 0 && (
+          <div className="mt-6 bg-surface border border-line rounded-xl p-5">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-xs font-bold text-ink uppercase tracking-wider">تصنيف القيمة (ABC Analysis) حسب المستودع</h3>
+              <span className="text-xs text-muted">توزيع رأس المال المستثمر في المخزون</span>
+            </div>
+            <div className="space-y-3">
+              {[...data]
+                .sort((a, b) => b.costValue - a.costValue)
+                .map((w) => {
+                  const share = totalCost > 0 ? (w.costValue / totalCost) * 100 : 0;
+                  const tier = share >= 50 ? 'A (أساسي)' : share >= 15 ? 'B (متوسط)' : 'C (منخفض)';
+                  const tierTone = share >= 50 ? 'text-primary bg-primary/10' : share >= 15 ? 'text-warning bg-warning-soft' : 'text-muted bg-surface-muted';
+                  return (
+                    <div key={w.id} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-ink">{w.name}</span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${tierTone}`}>{tier}</span>
+                        </div>
+                        <span className="font-semibold text-ink-secondary">{share.toFixed(1)}% ({fmt(w.costValue)})</span>
+                      </div>
+                      <div className="w-full bg-surface-muted rounded-full h-1.5">
+                        <div className="bg-primary h-1.5 rounded-full" style={{ width: `${Math.min(100, share)}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

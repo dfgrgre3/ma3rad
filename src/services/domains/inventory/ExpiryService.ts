@@ -18,6 +18,33 @@ export interface ExpiryProductFlag {
   productId: string; productName: string; trackExpiry: number; expiryAlertDays: number;
 }
 
+/**
+ * Decrements expiry-lot remaining quantities FEFO-style (oldest expiry first,
+ * non-expired lots only). Shared by `ExpiryService.consumeFefo` and
+ * transactional callers via `ExpiryService.consumeFefoOn`.
+ */
+function consumeFefoLots(db: DatabaseManager, productId: string, quantity: number, warehouseId?: string): void {
+  if (!Number.isFinite(quantity) || quantity <= 0) return;
+  const lots = db.query<{ id: string; remaining: number }>(
+    `SELECT id, quantity_remaining AS remaining
+     FROM product_expiry_lots
+     WHERE product_id = ? AND quantity_remaining > 0 AND expiry_date >= ?
+       ${warehouseId ? 'AND (warehouse_id = ? OR warehouse_id IS NULL)' : ''}
+     ORDER BY expiry_date ASC, received_date ASC`,
+    warehouseId ? [productId, localDateString(), warehouseId] : [productId, localDateString()]
+  );
+  let left = round2(quantity);
+  for (const lot of lots) {
+    if (left <= 0) break;
+    const take = round2(Math.min(left, Number(lot.remaining)));
+    db.run(
+      `UPDATE product_expiry_lots SET quantity_remaining = quantity_remaining - ? WHERE id = ?`,
+      [take, lot.id]
+    );
+    left = round2(left - take);
+  }
+}
+
 export class ExpiryService {
   private db = DatabaseManager.getInstance();
 
@@ -112,9 +139,16 @@ export class ExpiryService {
 
   public consumeLot(lotId: string, quantity: number): void {
     this.requireManage();
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error('يجب أن تكون الكمية المستهلكة أكبر من صفر.');
+    }
     const lot = this.db.query<any>(`SELECT quantity_remaining AS q FROM product_expiry_lots WHERE id=?`, [lotId])[0];
     if (!lot) throw new Error('التشغيلة غير موجودة.');
-    const remaining = Math.max(0, round2(Number(lot.q) - quantity));
+    const current = round2(Number(lot.q));
+    if (quantity > current) {
+      throw new Error(`الكمية المطلوبة (${quantity}) تتجاوز المتبقي في التشغيلة (${current}).`);
+    }
+    const remaining = round2(current - quantity);
     this.db.run(`UPDATE product_expiry_lots SET quantity_remaining=? WHERE id=?`, [remaining, lotId]);
   }
 
@@ -195,6 +229,22 @@ export class ExpiryService {
     return this.getLots({ productId, warehouseId })
       .filter((l) => !l.isExpired)
       .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
+  }
+
+  /**
+   * FEFO consumption hook for outbound flows (POS sale, material issue).
+   * Decrements `quantity_remaining` across non-expired lots, oldest expiry
+   * first. No-op when the product has no expiry lots registered.
+   * Intentionally ungated: callers are already-authorized stock-out flows
+   * (same trust level as `assertNotExpired`).
+   */
+  public consumeFefo(productId: string, quantity: number, warehouseId?: string): void {
+    consumeFefoLots(this.db, productId, quantity, warehouseId);
+  }
+
+  /** Transactional variant for callers inside `executeFinancialTransaction`. */
+  public static consumeFefoOn(db: DatabaseManager, productId: string, quantity: number, warehouseId?: string): void {
+    consumeFefoLots(db, productId, quantity, warehouseId);
   }
 
   // ── Dashboard / alerts ──────────────────────────────────────────────────

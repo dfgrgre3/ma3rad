@@ -416,6 +416,20 @@ export const ShiftScheduleTab: React.FC = () => {
               نشر الجدول
             </button>
           )}
+          {activeSchedule && activeSchedule.status !== 'cancelled' && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!window.confirm(`إلغاء الجدول «${activeSchedule.name}»؟ لن يمكن اعتماده أو نشره بعد الإلغاء.`)) return;
+                updateScheduleStatus(db, branchAccess, activeSchedule.id, 'cancelled');
+                loadSchedules();
+                showNotice('تم إلغاء الجدول.');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-danger-border text-xs font-medium text-danger hover:bg-danger-soft"
+            >
+              إلغاء الجدول
+            </button>
+          )}
           <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line text-xs text-ink-secondary hover:bg-surface-muted">
             <Printer className="w-3.5 h-3.5" />
             طباعة

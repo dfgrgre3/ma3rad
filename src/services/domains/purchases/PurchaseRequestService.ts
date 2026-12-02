@@ -8,6 +8,7 @@ import { round2 } from '../finance/financials';
 import { unscaleMoneyRow } from '../../../utils/money';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ProjectService } from '../projects/ProjectService';
+import { PurchaseOrderService, type PurchaseOrderRow } from './PurchaseOrderService';
 
 export type PurchaseRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ORDERED' | 'CANCELLED';
 export type RequestPriority = 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
@@ -237,5 +238,90 @@ export class PurchaseRequestService {
       [status, actor.id, id]
     );
     if (status === 'APPROVED') sod.recordDuty('PURCHASE_REQUEST', id, 'APPROVE', actor);
+  }
+
+  /**
+   * Edit a PENDING request (header + full item list). Only the requester, or a user
+   * allowed to approve requests, may edit; approved/closed requests are immutable.
+   */
+  public updateRequest(id: string, input: {
+    warehouseId?: string;
+    neededBy?: string;
+    priority?: RequestPriority;
+    notes?: string;
+    items: PurchaseRequestItemInput[];
+  }): PurchaseRequest {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.purchases.requests.create');
+    const items = input.items.filter((i) => i.productId && i.quantityM2 > 0);
+    if (items.length === 0) throw new Error('أضف صنفاً واحداً على الأقل بكمية أكبر من صفر.');
+    const scope = this.branchAccess.sqlScope('branch_id', undefined, actor);
+    const req = this.db.query<{ status: string; requestedBy: string }>(
+      `SELECT status, requested_by AS requestedBy FROM purchase_requests WHERE id = ? AND ${scope.clause}`,
+      [id, ...scope.params]
+    )[0];
+    if (!req) throw new Error('الطلب غير موجود.');
+    if (req.status !== 'PENDING') throw new Error('لا يمكن تعديل الطلب إلا وهو بانتظار الاعتماد.');
+    if (req.requestedBy !== actor.id && !PermissionService.can(actor, 'ui.purchases.requests.approve')) {
+      throw new Error('يمكن لمقدّم الطلب أو المعتمِد فقط تعديل الطلب.');
+    }
+    let branchId: string | null = null;
+    if (input.warehouseId) branchId = this.branchAccess.requireWarehouseAccess(input.warehouseId, actor);
+
+    return this.db.executeFinancialTransaction((db) => {
+      db.run(
+        `UPDATE purchase_requests SET warehouse_id = ?, branch_id = COALESCE(?, branch_id), needed_by = ?, priority = ?, notes = ?
+         WHERE id = ? AND status = 'PENDING'`,
+        [input.warehouseId || null, branchId, input.neededBy || null, input.priority || 'NORMAL', input.notes || null, id]
+      );
+      db.run(`DELETE FROM purchase_request_items WHERE request_id = ?`, [id]);
+      for (const item of items) {
+        const p = db.query<any>(`SELECT name FROM products WHERE id = ?`, [item.productId])[0];
+        if (!p?.name) throw new Error('صنف غير موجود.');
+        db.run(
+          `INSERT INTO purchase_request_items (id, request_id, product_id, product_name, quantity_m2, estimated_unit_cost, notes)
+           VALUES (?, ?, ?, ?, ?, ROUND(?*100), ?)`,
+          [`pri_${uuidv4().substring(0, 8)}`, id, item.productId, p.name, item.quantityM2,
+            round2(item.estimatedUnitCost || 0), item.notes || null]
+        );
+      }
+      return this.getRequest(id)!;
+    });
+  }
+
+  /**
+   * Converts an APPROVED request into a real DRAFT purchase order (items, quantities and
+   * estimated costs copied, linked through request_id) and marks the request ORDERED.
+   */
+  public convertToOrder(id: string, input: { supplierId: string; warehouseId?: string }): PurchaseOrderRow {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.purchases.requests.approve');
+    PermissionService.require(actor, 'ui.purchases.orders.create');
+    if (!input.supplierId) throw new Error('اختر المورد لإنشاء أمر الشراء.');
+    const request = this.getRequest(id);
+    if (!request) throw new Error('الطلب غير موجود.');
+    if (request.status !== 'APPROVED') throw new Error('لا يمكن التحويل إلى أمر شراء إلا بعد اعتماد الطلب.');
+    const warehouseId = request.warehouseId || input.warehouseId;
+    if (!warehouseId) throw new Error('حدد المخزن المستلم لأمر الشراء.');
+    const items = this.getItems(id);
+    if (items.length === 0) throw new Error('الطلب لا يحتوي على أصناف.');
+
+    const order = new PurchaseOrderService().createOrder({
+      supplierId: input.supplierId,
+      warehouseId,
+      requestId: id,
+      expectedDate: request.neededBy || undefined,
+      notes: `من طلب شراء ${request.requestNumber}${request.notes ? ` — ${request.notes}` : ''}`,
+      items: items.map((i) => ({
+        productId: i.product_id,
+        quantityM2: Number(i.quantity_m2),
+        unitCost: Number(i.estimated_unit_cost) || 0,
+      })),
+    });
+    this.db.run(
+      `UPDATE purchase_requests SET status = 'ORDERED' WHERE id = ? AND status = 'APPROVED'`,
+      [id]
+    );
+    return order;
   }
 }

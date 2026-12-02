@@ -1,0 +1,389 @@
+import { DatabaseManager } from '../../../database/repositories/databaseManager';
+import { AuthService } from '../auth/AuthService';
+import { ModuleRegistryService } from '../config/ModuleRegistryService';
+import { RestaurantService } from './RestaurantService';
+import type { RestaurantOrderItemInput } from './types';
+
+/**
+ * QrMenuService — backend for the customer-facing QR self-ordering channel.
+ *
+ * Requests arrive through the local HTTP server in the Electron main process
+ * and are bridged here (see QrMenuBridge). The service runs inside the
+ * authenticated renderer session, so order creation reuses the regular
+ * permissioned RestaurantService paths; the channel is tagged 'QR' and the
+ * guest's self-declared name/phone are stored on the order.
+ */
+
+export interface QrMenuModifier {
+  id: string;
+  name: string;
+  price: number;
+}
+
+export interface QrMenuModifierGroup {
+  id: string;
+  name: string;
+  isRequired: boolean;
+  minSelect: number;
+  maxSelect: number;
+  modifiers: QrMenuModifier[];
+}
+
+export interface QrMenuItem {
+  id: string;
+  name: string;
+  description: string | null;
+  price: number;
+  spiceLevel: number | null;
+  modifierGroups: QrMenuModifierGroup[];
+}
+
+export interface QrMenuCategory {
+  id: string;
+  name: string;
+  items: QrMenuItem[];
+}
+
+export interface QrPublicMenu {
+  restaurantName: string;
+  tableLabel: string;
+  tableNumber: number;
+  categories: QrMenuCategory[];
+}
+
+export interface QrOrderItemInput {
+  menuItemId: string;
+  quantity: number;
+  modifierIds?: string[];
+  notes?: string;
+}
+
+export interface QrOrderResult {
+  orderNumber: string;
+  appended: boolean;
+  itemCount: number;
+}
+
+export interface QrOrderStatus {
+  orderNumber: string;
+  status: string;
+  items: Array<{ name: string; quantity: number; kitchenStatus: string }>;
+}
+
+interface QrTableRow {
+  id: string;
+  branchId: string;
+  tableNumber: number;
+  label: string | null;
+  sectionName: string | null;
+  isActive: number;
+}
+
+const major = (minor: number | null | undefined) => Number(minor || 0) / 100;
+
+function withinWindow(from: string | null, until: string | null, now = new Date()): boolean {
+  if (!from && !until) return true;
+  const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const fromOk = !from || hhmm >= from;
+  const untilOk = !until || hhmm <= until;
+  if (from && until && from > until) {
+    // Overnight window (e.g. 22:00 → 02:00).
+    return hhmm >= from || hhmm <= until;
+  }
+  return fromOk && untilOk;
+}
+
+export class QrMenuService {
+  private db = DatabaseManager.getInstance();
+  private restaurant = new RestaurantService();
+
+  private guard(): void {
+    ModuleRegistryService.assertModuleEnabled('restaurant');
+    AuthService.requireAuth();
+  }
+
+  private resolveTable(token: string): QrTableRow {
+    if (!token || !/^[a-f0-9]{16,64}$/i.test(token)) {
+      throw new Error('رمز الطاولة غير صالح.');
+    }
+    const table = this.db.query<QrTableRow>(
+      `SELECT t.id, t.branch_id AS branchId, t.table_number AS tableNumber,
+              t.label, t.is_active AS isActive, s.name AS sectionName
+       FROM restaurant_tables t
+       LEFT JOIN restaurant_sections s ON s.id = t.section_id
+       WHERE t.qr_token = ?`,
+      [token]
+    )[0];
+    if (!table || !table.isActive) throw new Error('رمز الطاولة غير صالح أو الطاولة موقوفة.');
+    return table;
+  }
+
+  private restaurantName(branchId: string): string {
+    const branch = this.db.query<{ name: string | null }>(
+      `SELECT name FROM branches WHERE id = ?`, [branchId]
+    )[0];
+    if (branch?.name) return branch.name;
+    const company = this.db.query<{ name: string | null }>(
+      `SELECT name FROM companies ORDER BY created_at LIMIT 1`
+    )[0];
+    return company?.name ?? 'المطعم';
+  }
+
+  public getPublicMenu(token: string): QrPublicMenu {
+    this.guard();
+    const table = this.resolveTable(token);
+
+    const categories = this.db.query<any>(
+      `SELECT id, name, available_from, available_until FROM restaurant_menu_categories
+       WHERE is_active = 1 AND (branch_id IS NULL OR branch_id = ?)
+       ORDER BY sort_order, name`,
+      [table.branchId]
+    ).filter((c) => withinWindow(c.available_from, c.available_until));
+
+    const items = this.db.query<any>(
+      `SELECT m.id, m.menu_category_id AS categoryId, m.description, m.spice_level AS spiceLevel,
+              m.unit_price_minor AS unitPriceMinor, m.sort_order AS sortOrder,
+              p.name AS productName, m.available_from AS availableFrom, m.available_until AS availableUntil
+       FROM restaurant_menu_items m
+       JOIN products p ON p.id = m.product_id
+       WHERE m.branch_id = ? AND m.is_available = 1 AND m.is_hidden = 0
+         AND p.is_active = 1
+       ORDER BY m.sort_order, p.name`,
+      [table.branchId]
+    ).filter((i) => withinWindow(i.availableFrom, i.availableUntil));
+
+    // Modifier groups mapped to each menu item.
+    const groupRows = this.db.query<any>(
+      `SELECT g.id, g.name, g.is_required AS isRequired, g.min_select AS minSelect,
+              g.max_select AS maxSelect, g.sort_order AS sortOrder, map.menu_item_id AS menuItemId
+       FROM restaurant_modifier_groups g
+       JOIN restaurant_item_modifier_map map ON map.group_id = g.id
+       WHERE g.branch_id = ? AND g.is_active = 1
+       ORDER BY g.sort_order, g.name`,
+      [table.branchId]
+    );
+    const modifierRows = this.db.query<any>(
+      `SELECT id, group_id AS groupId, name, price_minor AS priceMinor, sort_order AS sortOrder
+       FROM restaurant_modifiers WHERE is_active = 1 ORDER BY sort_order, name`
+    );
+    const modsByGroup = new Map<string, QrMenuModifier[]>();
+    for (const mod of modifierRows) {
+      const list = modsByGroup.get(mod.groupId) ?? [];
+      list.push({ id: mod.id, name: mod.name, price: major(mod.priceMinor) });
+      modsByGroup.set(mod.groupId, list);
+    }
+    const groupsByItem = new Map<string, QrMenuModifierGroup[]>();
+    for (const g of groupRows) {
+      const list = groupsByItem.get(g.menuItemId) ?? [];
+      list.push({
+        id: g.id, name: g.name, isRequired: g.isRequired === 1,
+        minSelect: g.minSelect, maxSelect: g.maxSelect,
+        modifiers: modsByGroup.get(g.id) ?? [],
+      });
+      groupsByItem.set(g.menuItemId, list);
+    }
+
+    const knownCategoryIds = new Set(categories.map((c: any) => c.id));
+    const result: QrMenuCategory[] = categories.map((c: any) => ({
+      id: c.id,
+      name: c.name,
+      items: [],
+    }));
+    const byId = new Map(result.map((c) => [c.id, c]));
+    const uncategorized: QrMenuCategory = { id: '__none__', name: 'أصناف أخرى', items: [] };
+
+    for (const item of items) {
+      const entry: QrMenuItem = {
+        id: item.id,
+        name: item.productName,
+        description: item.description ?? null,
+        price: major(item.unitPriceMinor ?? 0),
+        spiceLevel: item.spiceLevel ?? null,
+        modifierGroups: groupsByItem.get(item.id) ?? [],
+      };
+      const cat = item.categoryId && knownCategoryIds.has(item.categoryId)
+        ? byId.get(item.categoryId)
+        : uncategorized;
+      cat!.items.push(entry);
+    }
+    if (uncategorized.items.length) result.push(uncategorized);
+    return {
+      restaurantName: this.restaurantName(table.branchId),
+      tableLabel: table.label ?? `طاولة ${table.tableNumber}`,
+      tableNumber: table.tableNumber,
+      categories: result.filter((c) => c.items.length > 0),
+    };
+  }
+
+  private resolveModifier(
+    menuItemId: string,
+    modifierId: string,
+    branchId: string,
+  ): { modifierId: string; name: string; priceMinor: number } {
+    const row = this.db.query<any>(
+      `SELECT m.id, m.name, m.price_minor AS priceMinor
+       FROM restaurant_modifiers m
+       JOIN restaurant_modifier_groups g ON g.id = m.group_id
+       JOIN restaurant_item_modifier_map map ON map.group_id = g.id
+       WHERE m.id = ? AND m.is_active = 1 AND g.is_active = 1
+         AND g.branch_id = ? AND map.menu_item_id = ?`,
+      [modifierId, branchId, menuItemId]
+    )[0];
+    if (!row) throw new Error('أحد الإضافات المختارة غير صالح.');
+    return { modifierId: row.id, name: row.name, priceMinor: row.priceMinor };
+  }
+
+  private walkInCustomerId(): string {
+    const existing = this.db.query<{ id: string }>(
+      `SELECT id FROM customers WHERE code = 'QR-GUEST' OR name LIKE '%نقدي%' LIMIT 1`
+    )[0];
+    if (existing) return existing.id;
+    const id = `cus_qr_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    this.db.run(
+      `INSERT INTO customers (id, code, name, phone, customer_type) VALUES (?, 'QR-GUEST', 'عميل QR نقدي', '0000000000', 'RETAIL')`,
+      [id]
+    );
+    return id;
+  }
+
+  private defaultWarehouseId(): string {
+    const row = this.db.query<{ id: string }>(
+      `SELECT id FROM warehouses WHERE is_active = 1
+       ORDER BY is_default DESC, created_at LIMIT 1`
+    )[0] ?? this.db.query<{ id: string }>(`SELECT id FROM warehouses LIMIT 1`)[0];
+    if (!row) throw new Error('لا يوجد مخزن معرّف في النظام.');
+    return row.id;
+  }
+
+  public createQrOrder(
+    token: string,
+    input: { items?: QrOrderItemInput[]; guestName?: string; guestPhone?: string; guestCount?: number },
+  ): QrOrderResult {
+    this.guard();
+    const table = this.resolveTable(token);
+    const rawItems = Array.isArray(input?.items) ? input.items : [];
+    if (!rawItems.length) throw new Error('أضف صنفاً واحداً على الأقل.');
+    if (rawItems.length > 100) throw new Error('عدد الأصناف كبير جداً.');
+
+    const guestName = (input.guestName ?? '').trim().slice(0, 120) || null;
+    const guestPhone = (input.guestPhone ?? '').trim().slice(0, 40) || null;
+    const guestCount = Math.min(50, Math.max(1, Math.floor(Number(input.guestCount) || 1)));
+
+    const items: RestaurantOrderItemInput[] = rawItems.map((entry) => {
+      const menuItemId = String(entry?.menuItemId ?? '');
+      const quantity = Number(entry?.quantity);
+      if (!menuItemId || !Number.isFinite(quantity) || quantity <= 0 || quantity > 999) {
+        throw new Error('بيانات أحد الأصناف غير صالحة.');
+      }
+      const menuItem = this.db.query<any>(
+        `SELECT m.id, m.product_id AS productId, m.is_available AS isAvailable, m.is_hidden AS isHidden
+         FROM restaurant_menu_items m JOIN products p ON p.id = m.product_id
+         WHERE m.id = ? AND m.branch_id = ? AND m.is_available = 1 AND m.is_hidden = 0
+           AND p.is_active = 1`,
+        [menuItemId, table.branchId]
+      )[0];
+      if (!menuItem) throw new Error('أحد الأصناف غير متاح في المنيو.');
+      const modifierIds = Array.isArray(entry.modifierIds) ? entry.modifierIds.slice(0, 20) : [];
+      const modifiers = modifierIds.map((mid) => this.resolveModifier(menuItemId, String(mid), table.branchId));
+      return {
+        productId: menuItem.productId,
+        menuItemId,
+        quantity,
+        notes: (entry.notes ?? '').trim().slice(0, 300) || undefined,
+        modifiers,
+      };
+    });
+
+    const openOrder = this.db.query<{ id: string; orderNumber: string }>(
+      `SELECT id, order_number AS orderNumber FROM restaurant_orders
+       WHERE table_id = ? AND status = 'OPEN' ORDER BY created_at DESC LIMIT 1`,
+      [table.id]
+    )[0];
+
+    const notes = `طلب ذاتي QR${guestName ? ` — ${guestName}` : ''}`;
+    if (openOrder) {
+      this.restaurant.addItemsToOrder(openOrder.id, items);
+      this.db.run(
+        `UPDATE restaurant_orders SET guest_name = COALESCE(guest_name, ?),
+           guest_phone = COALESCE(guest_phone, ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [guestName, guestPhone, openOrder.id]
+      );
+      return { orderNumber: openOrder.orderNumber, appended: true, itemCount: rawItems.length };
+    }
+
+    const order = this.restaurant.createOrder({
+      serviceMode: 'DINE_IN',
+      channel: 'QR',
+      tableId: table.id,
+      customerId: this.walkInCustomerId(),
+      warehouseId: this.defaultWarehouseId(),
+      guestCount,
+      guestName: guestName ?? undefined,
+      guestPhone: guestPhone ?? undefined,
+      notes,
+      items,
+    });
+    return { orderNumber: order.orderNumber, appended: false, itemCount: rawItems.length };
+  }
+
+  public getOrderStatus(token: string, orderNumber: string): QrOrderStatus {
+    this.guard();
+    const table = this.resolveTable(token);
+    const order = this.db.query<any>(
+      `SELECT id, order_number AS orderNumber, status FROM restaurant_orders
+       WHERE table_id = ? AND order_number = ?
+       ORDER BY created_at DESC LIMIT 1`,
+      [table.id, String(orderNumber ?? '').trim()]
+    )[0];
+    if (!order) throw new Error('الطلب غير موجود.');
+    const items = this.db.query<any>(
+      `SELECT p.name AS productName, i.quantity, i.kitchen_status AS kitchenStatus
+       FROM restaurant_order_items i JOIN products p ON p.id = i.product_id
+       WHERE i.order_id = ? AND i.kitchen_status != 'VOID' ORDER BY i.created_at`,
+      [order.id]
+    );
+    return {
+      orderNumber: order.orderNumber,
+      status: order.status,
+      items: items.map((i: any) => ({
+        name: i.productName,
+        quantity: i.quantity,
+        kitchenStatus: i.kitchenStatus,
+      })),
+    };
+  }
+
+  public submitFeedback(
+    token: string,
+    input: { orderNumber?: string; rating?: number; comment?: string; guestName?: string },
+  ): { ok: true } {
+    this.guard();
+    const table = this.resolveTable(token);
+    const rating = Math.round(Number(input?.rating));
+    if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+      throw new Error('التقييم يجب أن يكون بين 1 و 5.');
+    }
+    const orderNumber = (input?.orderNumber ?? '').trim();
+    const order = orderNumber
+      ? this.db.query<{ id: string }>(
+          `SELECT id FROM restaurant_orders WHERE table_id = ? AND order_number = ? LIMIT 1`,
+          [table.id, orderNumber]
+        )[0]
+      : null;
+    this.db.run(
+      `INSERT INTO restaurant_feedback
+        (id, branch_id, order_id, customer_name, rating, comment, is_complaint, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [
+        `rfb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+        table.branchId,
+        order?.id ?? null,
+        (input?.guestName ?? '').trim().slice(0, 120) || 'عميل QR',
+        rating,
+        (input?.comment ?? '').trim().slice(0, 1000) || null,
+        rating <= 2 ? 1 : 0,
+      ]
+    );
+    return { ok: true };
+  }
+}

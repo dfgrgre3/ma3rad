@@ -14,15 +14,28 @@ const expectedSections = [
   'مركز العمل اليومي',
   'المبيعات',
   'المخزون والمستودعات',
+  'استلام وتجهيز المخزون',
+  'المنتجات والتسعير',
   'المشتريات والموردون',
   'العملاء وإدارة العلاقات CRM',
   'المالية والحسابات',
-  'إدارة المنشأة والعمليات',
-  'إدارة الموارد البشرية',
+  'الحسابات والقيود',
+  'إدارة المنشأة والأسطول',
+  'التصنيع — التشغيل',
+  'التصنيع — الهندسة والجودة',
+  'المطعم — التشغيل اليومي',
+  'المطعم — المنيو والحجوزات',
+  'المطعم — التوصيل والعملاء',
+  'الموظفون والحضور',
+  'الرواتب والعقود',
+  'التوظيف والأداء',
   'التقارير والتحليلات',
   'المستندات والموافقات',
   'إدارة النظام',
 ];
+
+const HR_GROUP_IDS = ['hr', 'hr-payroll', 'hr-development'];
+const OPERATIONS_GROUP_IDS = ['operations', 'manufacturing', 'manufacturing-engineering'];
 
 
 const expectedHrPermissions: Record<string, string> = {
@@ -66,9 +79,11 @@ const expectedOperationsPaths = [
   '/fleet/dashboard',
   '/branches',
   '/factories',
+  '/factories/dashboard',
   '/facility-management',
   '/warehouses',
   '/operations/shifts',
+  '/operations/calendar',
   '/operations/maintenance',
   '/operations/quality',
   '/logistics',
@@ -82,6 +97,8 @@ const expectedOperationsPaths = [
   '/manufacturing/floor',
   '/manufacturing/operator-screen',
   '/manufacturing/lines',
+  '/manufacturing/factory-monitor',
+  '/manufacturing/machines',
   '/manufacturing/sales',
   '/manufacturing/forecast',
   '/manufacturing/mrp',
@@ -102,31 +119,30 @@ const expectedOperationsPaths = [
   '/workshop',
 ];
 
-test('navigation has the required 13 sections and no duplicate destinations', () => {
+test('navigation has the expected sections and no duplicate destinations', () => {
   const paths = NAV_GROUPS.flatMap((group) => group.items.map((item) => item.to));
 
   assert.deepEqual(NAV_GROUPS.map((group) => group.label), expectedSections);
-  assert.equal(NAV_GROUPS.length, 12);
+  assert.equal(NAV_GROUPS.length, expectedSections.length);
   assert.equal(new Set(paths).size, paths.length);
 });
 
 test('HR routes have a dedicated group without reducing operations route coverage', () => {
-  const hr = NAV_GROUPS.find((group) => group.id === 'hr');
-  const operations = NAV_GROUPS.find((group) => group.id === 'operations');
+  const hrItems = NAV_GROUPS.filter((group) => HR_GROUP_IDS.includes(group.id)).flatMap((group) => group.items);
+  const operationsItems = NAV_GROUPS.filter((group) => OPERATIONS_GROUP_IDS.includes(group.id)).flatMap((group) => group.items);
   const dashboard = NAV_GROUPS.find((group) => group.id === 'dashboard');
 
-  assert.ok(hr);
-  assert.deepEqual(hr.items.map((item) => item.to).sort(), [...expectedHrPaths].sort());
+  assert.equal(NAV_GROUPS.filter((group) => HR_GROUP_IDS.includes(group.id)).length, HR_GROUP_IDS.length);
+  assert.deepEqual(hrItems.map((item) => item.to).sort(), [...expectedHrPaths].sort());
   assert.deepEqual(
     Object.fromEntries(
-      hr.items.map(({ to, perm, anyPerms }) => [to, perm ?? anyPerms?.join('|')])
+      hrItems.map(({ to, perm, anyPerms }) => [to, perm ?? anyPerms?.join('|')])
     ),
     expectedHrPermissions,
   );
-  assert.ok(operations);
   assert.ok(dashboard);
-  assert.deepEqual(operations.items.map((item) => item.to).sort(), [...expectedOperationsPaths].sort());
-  assert.ok(!operations.items.some((item) => expectedHrPaths.includes(item.to)));
+  assert.deepEqual(operationsItems.map((item) => item.to).sort(), [...expectedOperationsPaths].sort());
+  assert.ok(!operationsItems.some((item) => expectedHrPaths.includes(item.to)));
   assert.ok(!dashboard.items.some((item) => expectedHrPaths.includes(item.to)));
 });
 
@@ -142,7 +158,7 @@ test('default navigation order and customized HR item order survive migration', 
     key,
     db.query<{ value: string }>('SELECT value FROM system_settings WHERE key = ?', [key])[0]?.value,
   ]));
-  const customHrOrder = ['/employees/recruitment', '/employees/payroll', '/employees'];
+  const customHrOrder = ['/hr/organization', '/employees/attendance', '/employees'];
 
   try {
     db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
@@ -151,7 +167,7 @@ test('default navigation order and customized HR item order survive migration', 
     ]);
     db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
       NAV_STORAGE_KEYS.itemsOrder,
-      JSON.stringify({ operations: [...customHrOrder, '/fleet/dashboard'] }),
+      JSON.stringify({ hr: [...customHrOrder, '/hr/dashboard'] }),
     ]);
     db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
       NAV_STORAGE_KEYS.groupAssignments,
@@ -176,7 +192,7 @@ test('every static non-alias page route has one primary navigation destination',
   const paths = new Set(NAV_GROUPS.flatMap((group) => group.items.map((item) => item.to)));
   const samePageAliases = new Set(['/products/catalog', '/inventory', '/crm/hub']);
   // Hub tabs and standalone flows reached from another page, not primary nav.
-  const nonPrimaryRoutes = new Set(['/sales/e-invoicing', '/settings/approvals', '/central-activation']);
+  const nonPrimaryRoutes = new Set(['/sales/e-invoicing', '/sales/targets', '/sales/credit-control', '/settings/approvals', '/central-activation']);
   const missing = appRoutes
     .filter((route) => !route.path.includes(':') && !route.path.includes('*'))
     .filter((route) => !(React.isValidElement(route.element) && route.element.type === Navigate))

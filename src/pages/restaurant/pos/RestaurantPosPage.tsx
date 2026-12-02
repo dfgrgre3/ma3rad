@@ -1,0 +1,250 @@
+import React from 'react';
+import { LoadingState } from '../../../components/ui/StateViews';
+import { useRestaurantPos } from './useRestaurantPos';
+import { PosHeaderBar } from './components/PosHeaderBar';
+import { PosMenuPanel } from './components/PosMenuPanel';
+import { PosOrderPanel } from './components/PosOrderPanel';
+import { PosCheckoutPanel } from './components/PosCheckoutPanel';
+import { PosItemModal } from './components/PosItemModal';
+import { PosPaymentModal } from './components/PosPaymentModal';
+import { PosPendingModal } from './components/PosPendingModal';
+import { PosTablePicker } from './components/PosTablePicker';
+import { PosReceiptModal } from './components/PosReceiptModal';
+
+export const RestaurantPosPage: React.FC = () => {
+  const vm = useRestaurantPos();
+  if (vm.loading) return <LoadingState />;
+
+  const {
+    actor, branchName, activeShift, online, can,
+    order, orderItems, pendingServeCount, draft, patchDraft, deliveryZones,
+    search, setSearch, categoryId, setCategoryId, featuredOnly, setFeaturedOnly,
+    availableOnly, setAvailableOnly, visibleItems, menuItems,
+    cartSubtotal, activeBillPreview, discountPct, setDiscountPct,
+    servicePct, setServicePct, taxPct, setTaxPct, policy, tip, setTip, receiptMeta,
+    openOrders, heldOrders, pendingOpen, setPendingOpen,
+    itemModal, setItemModal, modalQty, setModalQty, modalNotes, setModalNotes,
+    modalSeat, setModalSeat, modalDiscount, setModalDiscount, modalPrice, setModalPrice,
+    modalMods, modalGroups, modalPreview, toggleModalMod, openItemModal,
+    openOrderItemEdit, openCartLineEdit, confirmItemModal,
+    updateCartLine, removeCartLine, clearCart,
+    sendPendingToKitchen, holdOrder, resumeHeld, deleteHeld, resumeOpenOrder,
+    changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow,
+    saveOrderNotes, saveOrderDetails, changeMode, assignTable, cancelOrderNow,
+    tablePickerOpen, setTablePickerOpen,
+    payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
+    cashReceived, setCashReceived, splitAmounts, setSplitAmounts, setSplitBillMode,
+    splitBillMode, billItemIds, setBillItemIds, toggleBillItem,
+    confirmPayment, processing,
+    receipt, setReceipt, printReceipt, sendElectronicInvoice, openCashDrawer, closeReceipt,
+    newOrder, categories, tables, customers, enabledModes, searchRef,
+  } = vm;
+
+  const setSplitAmount = (method: string, value: number) => {
+    setSplitAmounts((prev) => ({ ...prev, [method]: value }));
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-2 p-2" dir="rtl">
+      <PosHeaderBar
+        orderNumber={order?.orderNumber ?? null}
+        orderStatus={order?.status ?? null}
+        cashierName={actor?.fullName ?? ''}
+        branchName={branchName}
+        shift={activeShift}
+        mode={order?.serviceMode ?? draft.mode}
+        enabledModes={enabledModes}
+        onModeChange={changeMode}
+        online={online}
+        customers={customers}
+        customerId={draft.customerId}
+        onCustomerChange={(id) => patchDraft({ customerId: id })}
+        heldCount={heldOrders.length}
+        openOrdersCount={openOrders.length}
+        onNewOrder={newOrder}
+        onOpenPending={() => setPendingOpen(true)}
+        onOpenDrawer={openCashDrawer}
+      />
+
+      <div className="flex min-h-0 flex-1 gap-2 max-[900px]:flex-col">
+        {/* Catalog */}
+        <PosMenuPanel
+          search={search}
+          onSearch={setSearch}
+          searchRef={searchRef}
+          featuredOnly={featuredOnly}
+          onToggleFeatured={() => setFeaturedOnly((v) => !v)}
+          availableOnly={availableOnly}
+          onToggleAvailable={() => setAvailableOnly((v) => !v)}
+          categories={categories}
+          categoryId={categoryId}
+          onCategory={setCategoryId}
+          items={visibleItems}
+          totalCount={menuItems.length}
+          onOpenItem={openItemModal}
+        />
+
+        {/* Order + checkout */}
+        <div className="flex w-[380px] shrink-0 flex-col gap-2 max-[900px]:w-full max-[900px]:min-h-[50vh]">
+          <PosOrderPanel
+            order={order}
+            orderItems={orderItems}
+            cartLines={draft.lines}
+            cartSubtotal={cartSubtotal}
+            customers={customers}
+            customerId={draft.customerId}
+            onCustomerChange={(id) => patchDraft({ customerId: id })}
+            mode={order?.serviceMode ?? draft.mode}
+            enabledModes={enabledModes}
+            onModeChange={changeMode}
+            tables={tables}
+            tableId={order?.tableId ?? draft.tableId}
+            onPickTable={() => setTablePickerOpen(true)}
+            guestCount={draft.guestCount}
+            onGuestCount={(n) => patchDraft({ guestCount: n })}
+            guestName={draft.guestName}
+            onGuestName={(v) => patchDraft({ guestName: v })}
+            guestPhone={draft.guestPhone}
+            onGuestPhone={(v) => patchDraft({ guestPhone: v })}
+            orderNotes={draft.orderNotes}
+            onOrderNotes={(v) => patchDraft({ orderNotes: v })}
+            onSaveNotes={saveOrderNotes}
+            deliveryZone={draft.deliveryZone}
+            deliveryZones={deliveryZones}
+            deliveryLocation={draft.deliveryLocation}
+            onDeliveryLocation={(v) => patchDraft({ deliveryLocation: v })}
+            onDeliveryZone={(v) => {
+              const z = deliveryZones.find((x) => x.name === v);
+              patchDraft(z ? { deliveryZone: v, deliveryFee: z.fee } : { deliveryZone: v });
+            }}
+            deliveryAddress={draft.deliveryAddress}
+            onDeliveryAddress={(v) => patchDraft({ deliveryAddress: v })}
+            deliveryPhone={draft.deliveryPhone}
+            onDeliveryPhone={(v) => patchDraft({ deliveryPhone: v })}
+            deliveryFee={draft.deliveryFee}
+            onDeliveryFee={(v) => patchDraft({ deliveryFee: v })}
+            onSaveDetails={saveOrderDetails}
+            onUpdateCartLine={updateCartLine}
+            onRemoveCartLine={removeCartLine}
+            onEditCartLine={openCartLineEdit}
+            onClearCart={clearCart}
+            onItemQty={(item, qty) => setItemQty(item, qty)}
+            onItemStep={(item, delta) => changeItemQty(item, delta)}
+            onEditOrderItem={openOrderItemEdit}
+            onRemoveOrderItem={removeOrderItemNow}
+            onVoidOrderItem={voidOrderItemNow}
+            canVoidKitchen={can('restaurant.kitchen.manage')}
+            onSendToKitchen={sendPendingToKitchen}
+            onHold={holdOrder}
+            onCancelOrder={cancelOrderNow}
+            pendingServeCount={pendingServeCount}
+            processing={processing}
+          />
+          <PosCheckoutPanel
+            cartSubtotal={cartSubtotal}
+            cartCount={draft.lines.length}
+            orderCount={orderItems.length}
+            preview={activeBillPreview}
+            discountPct={discountPct}
+            onDiscountPct={setDiscountPct}
+            servicePct={servicePct}
+            onServicePct={setServicePct}
+            taxPct={taxPct}
+            onTaxPct={setTaxPct}
+            canDiscount={can('sales.discount')}
+            pendingServeCount={pendingServeCount}
+            onPay={openPayment}
+            processing={processing}
+          />
+        </div>
+      </div>
+
+      {/* Modals */}
+      <PosItemModal
+        open={!!itemModal}
+        item={itemModal?.item ?? null}
+        groups={modalGroups}
+        selectedMods={modalMods}
+        onToggleMod={toggleModalMod}
+        selectedSizeId={vm.modalSizeId}
+        onSize={vm.selectModalSize}
+        quantity={modalQty}
+        onQuantity={setModalQty}
+        seatNo={modalSeat}
+        onSeatNo={setModalSeat}
+        notes={modalNotes}
+        onNotes={setModalNotes}
+        discount={modalDiscount}
+        onDiscount={setModalDiscount}
+        price={modalPrice}
+        onPrice={setModalPrice}
+        canEditPrice={can('restaurant.orders.update')}
+        previewUnitPrice={modalPreview.unitPrice}
+        previewTotal={modalPreview.total}
+        isEdit={!!(itemModal?.editItem || itemModal?.editCartKey)}
+        onClose={() => setItemModal(null)}
+        onConfirm={(send) => void confirmItemModal(send)}
+        processing={processing}
+      />
+
+      <PosPaymentModal
+        open={payOpen}
+        orderNumber={order?.orderNumber ?? ''}
+        orderItems={orderItems}
+        preview={activeBillPreview}
+        paymentType={paymentType}
+        onPaymentType={setPaymentType}
+        paymentLabels={PAYMENT_LABELS}
+        cashReceived={cashReceived}
+        onCashReceived={setCashReceived}
+        splitAmounts={splitAmounts}
+        onSplitAmount={setSplitAmount}
+        splitBillMode={splitBillMode}
+        onToggleSplitBillMode={() => {
+          setSplitBillMode((v) => !v);
+          if (!splitBillMode && order) {
+            // default: all served items selected
+            setBillItemIds(new Set(orderItems.filter((i) => i.kitchenStatus === 'SERVED').map((i) => i.id)));
+          }
+        }}
+        billItemIds={billItemIds}
+        onToggleBillItem={toggleBillItem}
+        processing={processing}
+        tipsEnabled={policy.tipsEnabled}
+        tipPresets={policy.tipPresets}
+        tip={tip}
+        onTip={setTip}
+        onClose={() => setPayOpen(false)}
+        onConfirm={() => void confirmPayment()}
+      />
+
+      <PosPendingModal
+        open={pendingOpen}
+        openOrders={openOrders}
+        heldOrders={heldOrders}
+        onResumeOrder={resumeOpenOrder}
+        onResumeHeld={resumeHeld}
+        onDeleteHeld={deleteHeld}
+        onClose={() => setPendingOpen(false)}
+      />
+
+      <PosTablePicker
+        open={tablePickerOpen}
+        tables={tables}
+        currentTableId={order?.tableId ?? draft.tableId}
+        onSelect={assignTable}
+        onClose={() => setTablePickerOpen(false)}
+      />
+
+      <PosReceiptModal
+        invoice={receipt}
+        meta={receiptMeta}
+        processing={processing}
+        onPrint={() => void printReceipt()}
+        onSendElectronic={() => void sendElectronicInvoice()}
+        onNewOrder={() => { closeReceipt(); }}
+        onClose={() => setReceipt(null)}
+      />
+    </div>
+  );
+};

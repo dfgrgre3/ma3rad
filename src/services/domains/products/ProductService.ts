@@ -41,7 +41,10 @@ function hydrateItemsMasterFields<T extends Record<string, any>>(row: T): T {
   pick('trackLot', 'track_lot');
   pick('expiryDate', 'expiry_date');
   pick('storageDurationDays', 'storage_duration_days');
+  pick('trackExpiry', 'track_expiry');
+  pick('defaultWarehouseId', 'default_warehouse_id');
   target.trackLot = Boolean(target.trackLot);
+  target.trackExpiry = Boolean(target.trackExpiry);
   target.approvedSupplierIds = parseJsonArray(target.approvedSupplierIds ?? target.approved_supplier_ids);
   target.storageLocationIds = parseJsonArray(target.storageLocationIds ?? target.storage_location_ids);
   target.altUnits = parseJsonArray(target.altUnits ?? target.alt_units);
@@ -722,8 +725,9 @@ export class ProductService {
           selling_price_m2, selling_price_box, wholesale_price_m2, min_selling_price_m2,
           min_stock_level, max_stock_level, image_path, notes, track_serials, is_active, company_id,
           name_en, item_class, qr_code, reorder_point, lead_time_days, valuation_method, track_lot,
-          expiry_date, storage_duration_days, approved_supplier_ids, storage_location_ids, alt_units
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          expiry_date, storage_duration_days, approved_supplier_ids, storage_location_ids, alt_units,
+          track_expiry, default_warehouse_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ROUND(?*100), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         id, product.productType || defaultProductType, product.customUnit || '', product.sku, product.barcode, product.name, product.categoryId, product.brandId,
           product.grade || 'GRADE_1', product.size || '', product.thickness || 0, product.color || '', product.tone || '', product.finish || '',
@@ -739,7 +743,8 @@ export class ProductService {
         product.valuationMethod || 'WEIGHTED_AVG', product.trackLot ? 1 : 0,
         product.expiryDate || null, product.storageDurationDays ?? null,
         JSON.stringify(product.approvedSupplierIds || []), JSON.stringify(product.storageLocationIds || []),
-        JSON.stringify(product.altUnits || [])
+        JSON.stringify(product.altUnits || []),
+        product.trackExpiry ? 1 : 0, product.defaultWarehouseId || null
       ]);
       this.sync.capture(sqliteDb, 'product', id, 'CREATE');
 
@@ -951,6 +956,8 @@ export class ProductService {
         approved_supplier_ids = COALESCE(?, approved_supplier_ids),
         storage_location_ids = COALESCE(?, storage_location_ids),
         alt_units = COALESCE(?, alt_units),
+        track_expiry = COALESCE(?, track_expiry),
+        default_warehouse_id = CASE WHEN ? = 1 THEN ? ELSE default_warehouse_id END,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `;
@@ -973,6 +980,9 @@ export class ProductService {
         updates.approvedSupplierIds == null ? null : JSON.stringify(updates.approvedSupplierIds),
         updates.storageLocationIds == null ? null : JSON.stringify(updates.storageLocationIds),
         updates.altUnits == null ? null : JSON.stringify(updates.altUnits),
+        updates.trackExpiry == null ? null : (updates.trackExpiry ? 1 : 0),
+        // `undefined` = leave unchanged; `null`/'' = clear the default warehouse.
+        updates.defaultWarehouseId === undefined ? 0 : 1, updates.defaultWarehouseId || null,
         id
       ]);
       this.sync.capture(sqliteDb, 'product', id, 'UPDATE');

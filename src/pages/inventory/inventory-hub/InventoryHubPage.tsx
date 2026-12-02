@@ -1,7 +1,7 @@
 import React, { lazy } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
-  Activity, ArrowLeftRight, Barcode, BookmarkPlus, CalendarClock, ClipboardList, Layers,
+  Activity, ArrowLeftRight, BarChart3, Barcode, BookmarkPlus, CalendarClock, ClipboardList, Layers,
   Package, PackageSearch, Scale, ShieldAlert, Wrench, FileText,
 } from 'lucide-react';
 import { useRouteAccess } from '../../../hooks/domains/auth/useRouteAccess';
@@ -26,10 +26,16 @@ const InventoryDashboardPage = lazy(() => import('../dashboard/InventoryDashboar
 const PackagingPage = lazy(() => import('../packaging/PackagingPage').then((module) => ({ default: module.PackagingPage })));
 const PickingPage = lazy(() => import('../picking/PickingPage').then((module) => ({ default: module.PickingPage })));
 const WarehouseReceivingPage = lazy(() => import('../receiving/WarehouseReceivingPage').then((module) => ({ default: module.WarehouseReceivingPage })));
+const StockTransfersPage = lazy(() => import('../stock-transfers/StockTransfersPage').then((module) => ({ default: module.StockTransfersPage })));
+const ProductSerialsPage = lazy(() => import('../product-serials/ProductSerialsPage').then((module) => ({ default: module.ProductSerialsPage })));
+const InventoryAnalyticsPage = lazy(() => import('../inventory-analytics/InventoryAnalyticsPage').then((module) => ({ default: module.InventoryAnalyticsPage })));
+const BinPutawayPage = lazy(() => import('../bin-putaway/BinPutawayPage').then((module) => ({ default: module.BinPutawayPage })));
+const CycleCountingPage = lazy(() => import('../cycle-counting/CycleCountingPage').then((module) => ({ default: module.CycleCountingPage })));
 
 const TABS: WorkspaceHubTab[] = [
   { id: 'overview', label: 'لوحة المخزون', path: '/inventory', icon: Layers },
   { id: 'receiving', label: 'الاستلام المخزني', path: '/inventory/receiving', icon: Package },
+  { id: 'transfers', label: 'التحويلات المخزنية', path: '/inventory/transfers', icon: ArrowLeftRight },
   { id: 'ledger', label: 'سجل الحركة', path: '/inventory/ledger', icon: Activity },
   { id: 'counts', label: 'الجرد', path: '/inventory/counts', icon: ClipboardList },
   { id: 'valuation', label: 'التقييم', path: '/inventory/valuation', icon: Scale },
@@ -44,11 +50,16 @@ const TABS: WorkspaceHubTab[] = [
   { id: 'packaging', label: 'التعبئة والملصقات', path: '/inventory/packaging', icon: Package },
   { id: 'material-issues', label: 'أذون الصرف', path: '/inventory/material-issues', icon: FileText },
   { id: 'lots', label: 'التشغيلات والصلاحية', path: '/inventory/lots', icon: CalendarClock },
+  { id: 'serials', label: 'الأرقام التسلسلية', path: '/inventory/serials', icon: Barcode },
+  { id: 'analytics', label: 'تحليل ABC والراكد', path: '/inventory/analytics', icon: BarChart3 },
+  { id: 'bin-putaway', label: 'التحويل الداخلي والتسكين', path: '/inventory/bin-putaway', icon: ArrowLeftRight },
+  { id: 'cycle-counting', label: 'الجرد الدوري', path: '/inventory/cycle-counting', icon: CalendarClock },
 ];
 
 const PAGE_BY_TAB = {
   overview: InventoryDashboardPage,
   receiving: WarehouseReceivingPage,
+  transfers: StockTransfersPage,
   ledger: StockLedgerPage,
   counts: InventoryCountPage,
   valuation: InventoryValuationPage,
@@ -63,6 +74,10 @@ const PAGE_BY_TAB = {
   packaging: PackagingPage,
   'material-issues': MaterialIssuePage,
   'lots': LotsPage,
+  serials: ProductSerialsPage,
+  analytics: InventoryAnalyticsPage,
+  'bin-putaway': BinPutawayPage,
+  'cycle-counting': CycleCountingPage,
 } as const;
 
 export const InventoryHubPage: React.FC = () => {

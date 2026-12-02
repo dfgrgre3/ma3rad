@@ -17,6 +17,7 @@ export const ACTIVITY_PATH_COPY_PART3: Record<string, FamilyCopy> = {
     healthcare: c('صناديق المنشأة', 'صناديق المنشأة الطبية وأرصدتها.'),
     education: c('صناديق المؤسسة', 'صناديق المؤسسة التعليمية وأرصدتها.'),
     professional_services: c('صناديق المكتب', 'صناديق المكتب وأرصدتها.'),
+    food_service: c('الخزائن والورديات', 'صناديق المطعم وأرصدتها وورديات الكاشير.'),
   },
   '/finance/calendar': {
     retail: c('التقويم المالي', 'مواعيد التحصيلات والمدفوعات والاستحقاقات.'),
@@ -39,6 +40,7 @@ export const ACTIVITY_PATH_COPY_PART3: Record<string, FamilyCopy> = {
     healthcare: c('مصروفات المنشأة', 'مصروفات المنشأة الطبية.'),
     education: c('مصروفات المؤسسة', 'مصروفات المؤسسة التعليمية.'),
     professional_services: c('مصروفات المكتب', 'مصروفات المكتب.'),
+    food_service: c('المصروفات', 'المصروفات التشغيلية والنثرية للمطعم.'),
   },
   '/finance/accounts': {
     retail: c('دليل الحسابات', 'شجرة الحسابات المحاسبية للمحل.'),
@@ -50,6 +52,7 @@ export const ACTIVITY_PATH_COPY_PART3: Record<string, FamilyCopy> = {
     healthcare: c('دليل الحسابات', 'شجرة الحسابات المحاسبية للمنشأة.'),
     education: c('دليل الحسابات', 'شجرة الحسابات المحاسبية للمؤسسة.'),
     professional_services: c('دليل الحسابات', 'شجرة الحسابات المحاسبية للمكتب.'),
+    food_service: c('دليل الحسابات', 'شجرة الحسابات المحاسبية للمطعم.'),
   },
   '/finance/journal': {
     retail: c('القيود اليومية', 'القيود المحاسبية اليومية للمحل.'),
@@ -61,6 +64,7 @@ export const ACTIVITY_PATH_COPY_PART3: Record<string, FamilyCopy> = {
     healthcare: c('القيود اليومية', 'القيود المحاسبية اليومية للمنشأة.'),
     education: c('القيود اليومية', 'القيود المحاسبية اليومية للمؤسسة.'),
     professional_services: c('القيود اليومية', 'القيود المحاسبية اليومية للمكتب.'),
+    food_service: c('القيود اليومية', 'القيود المحاسبية اليومية للمطعم.'),
   },
   '/finance/cheques': {
     retail: c('الشيكات', 'متابعة الشيكات الصادرة والواردة للمحل.'),

@@ -4,6 +4,7 @@ import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, StatCard } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { Modal } from '../../../components/ui/Modal';
+import { DataTable } from '../../../components/ui/DataTable';
 import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
@@ -12,7 +13,7 @@ import { InventoryService } from '../../../services/domains/inventory/InventoryS
 import { ProductPicker } from '../../../components/products/ProductPicker';
 import type { Product, ProductSerial, Warehouse } from '../../../types';
 
-const inputCls = 'w-full rounded-lg border border-[var(--cerami-border)] bg-[var(--cerami-surface)] px-3 py-2 text-sm';
+const inputCls = 'ui-input w-full';
 const selectCls = inputCls;
 
 const STATUS_LABEL: Record<ProductSerial['status'], string> = {
@@ -130,7 +131,7 @@ export const ProductSerialsPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="erp-page">
       <PageHeader
         title="الأرقام التسلسلية والـ IMEI"
         description="تتبع كل وحدة منتج برقم تسلسلي/IMEI: الاستلام، البيع على الفاتورة، المرتجع، والتالف. فعّل «تتبع بالأرقام التسلسلية» من تعديل المنتج."
@@ -176,57 +177,31 @@ export const ProductSerialsPage: React.FC = () => {
           </div>
         </div>
 
-        {loading ? (
-          <p className="py-10 text-center text-sm text-muted">جارٍ التحميل…</p>
-        ) : filtered.length === 0 ? (
-          <p className="py-10 text-center text-sm text-muted">
-            لا توجد أرقام تسلسلية مسجلة{canManage ? ' — ابدأ بـ«تسجيل أرقام»' : ''}.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-line text-right text-[11px] font-black text-muted">
-                  <th className="px-2 py-2">الرقم التسلسلي</th>
-                  <th className="px-2 py-2">المنتج</th>
-                  <th className="px-2 py-2">المخزن</th>
-                  <th className="px-2 py-2">الحالة</th>
-                  <th className="px-2 py-2">فاتورة البيع</th>
-                  <th className="px-2 py-2">التواريخ</th>
-                  {canManage && <th className="px-2 py-2">إجراءات</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((s) => (
-                  <tr key={s.id} className="border-b border-line/60 last:border-0">
-                    <td className="px-2 py-2 font-mono font-black text-ink" dir="ltr">{s.serialNumber}</td>
-                    <td className="px-2 py-2 font-bold text-ink">{s.productName}</td>
-                    <td className="px-2 py-2 text-muted">{s.warehouseName || '—'}</td>
-                    <td className="px-2 py-2">
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-black ${STATUS_TONE[s.status]}`}>
-                        {STATUS_LABEL[s.status] ?? s.status}
-                      </span>
-                    </td>
-                    <td className="px-2 py-2 font-mono text-[11px] text-muted">{s.saleInvoiceNumber || '—'}</td>
-                    <td className="px-2 py-2 text-[10px] text-muted">
-                      {s.soldAt ? `بيع ${String(s.soldAt).slice(0, 10)}` : s.receivedAt ? `استلام ${String(s.receivedAt).slice(0, 10)}` : '—'}
-                    </td>
-                    {canManage && (
-                      <td className="px-2 py-2">
-                        {s.status === 'IN_STOCK' && (
-                          <Button variant="secondary" size="sm" onClick={() => changeStatus(s, 'DAMAGED')}>تالف</Button>
-                        )}
-                        {s.status === 'DAMAGED' && (
-                          <Button variant="secondary" size="sm" onClick={() => changeStatus(s, 'IN_STOCK')}>إعادة للإتاحة</Button>
-                        )}
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <DataTable
+          ariaLabel="الأرقام التسلسلية"
+          loading={loading}
+          dense
+          tableClassName="text-sm"
+          rows={filtered}
+          rowKey={(s) => s.id}
+          columns={[
+            { key: 'serial', header: 'الرقم التسلسلي', render: (s) => <span className="font-mono font-black text-ink" dir="ltr">{s.serialNumber}</span> },
+            { key: 'product', header: 'المنتج', render: (s) => <span className="font-bold text-ink">{s.productName}</span> },
+            { key: 'warehouse', header: 'المخزن', render: (s) => <span className="text-muted">{s.warehouseName || '—'}</span> },
+            { key: 'status', header: 'الحالة', render: (s) => <span className={`rounded-full px-2 py-0.5 text-[10px] font-black ${STATUS_TONE[s.status]}`}>{STATUS_LABEL[s.status] ?? s.status}</span> },
+            { key: 'invoice', header: 'فاتورة البيع', render: (s) => <span className="font-mono text-[11px] text-muted">{s.saleInvoiceNumber || '—'}</span> },
+            { key: 'dates', header: 'التواريخ', render: (s) => <span className="text-[10px] text-muted">{s.soldAt ? `بيع ${String(s.soldAt).slice(0, 10)}` : s.receivedAt ? `استلام ${String(s.receivedAt).slice(0, 10)}` : '—'}</span> },
+            ...(canManage ? [{
+              key: 'actions', header: 'إجراءات',
+              render: (s: ProductSerial) => s.status === 'IN_STOCK' ? (
+                <Button variant="secondary" size="sm" onClick={() => changeStatus(s, 'DAMAGED')}>تالف</Button>
+              ) : s.status === 'DAMAGED' ? (
+                <Button variant="secondary" size="sm" onClick={() => changeStatus(s, 'IN_STOCK')}>إعادة للإتاحة</Button>
+              ) : null,
+            }] : []),
+          ]}
+          emptyTitle={canManage ? 'لا توجد أرقام تسلسلية مسجلة — ابدأ بـ«تسجيل أرقام»' : 'لا توجد أرقام تسلسلية مسجلة'}
+        />
       </Card>
 
       <Modal

@@ -13,6 +13,7 @@ import { getCompactInvoiceHtml } from './PrintService/templates/compact';
 import { getDetailedInvoiceHtml } from './PrintService/templates/detailed';
 import { getThermalInvoiceHtml } from './PrintService/templates/thermal';
 import { printThermalReceipt as printThermalReceiptDocument } from './PrintService/thermalReceipt';
+import type { ThermalReceiptOptions } from './PrintService/receiptOptions';
 import {
   printAreaTakeoffDocument,
   printOrderDocument,
@@ -171,8 +172,8 @@ export class PrintService {
    * 80mm thermal receipt for point-of-sale checkout. Kept intentionally compact
    * (no table borders, monospace-ish) so it renders correctly on narrow roll paper.
    */
-  public async printThermalReceipt(invoice: SalesInvoice & { items: any[] }): Promise<void> {
-    return printThermalReceiptDocument(invoice);
+  public async printThermalReceipt(invoice: SalesInvoice & { items: any[] }, options?: ThermalReceiptOptions): Promise<void> {
+    return printThermalReceiptDocument(invoice, options);
   }
 
   // ─── Quotations / Orders / Returns ──────────────────────────────────────────

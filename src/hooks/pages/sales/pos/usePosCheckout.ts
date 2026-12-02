@@ -474,6 +474,16 @@ export const usePosCheckout = ({
           notify(`تم إصدار الفاتورة لكن تعذر إنشاء أمر التوصيل: ${deliveryError?.message || 'خطأ غير معروف'}`, 'warning');
         }
       }
+      // Deplete expiry lots FEFO for tracked products. Best-effort: the sale
+      // is already committed, so a bookkeeping failure only warns.
+      try {
+        const fefoService = new ExpiryService();
+        for (const item of cart) {
+          fefoService.consumeFefo(item.product.id, item.quantityM2, selectedWarehouseId || undefined);
+        }
+      } catch (fefoError: any) {
+        console.warn('FEFO lot consumption failed:', fefoError);
+      }
       resetDelivery?.();
 
       setSuccessInvoice(invoice);

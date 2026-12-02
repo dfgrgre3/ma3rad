@@ -1,0 +1,243 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Settings, Plus, Pencil, Trash2, ChefHat, Clock3, Receipt, Coins, CalendarDays, Gift } from 'lucide-react';
+import { ConfirmModal } from '../shared/ConfirmModal';
+import { PageHeader } from '../../../components/ui/PageHeader';
+import { Card } from '../../../components/ui/Card';
+import { Button } from '../../../components/ui/Button';
+import { DataTable, type DataTableColumn } from '../../../components/ui/DataTable';
+import { Modal } from '../../../components/ui/Modal';
+import { FormField } from '../../../components/ui/FormField';
+import { useToast } from '../../../components/ui/Toast';
+import { LoadingState } from '../../../components/ui/StateViews';
+import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
+import {
+  restaurantSettingsService,
+  RESTAURANT_SETTINGS_DEFAULTS,
+  parseClosedDays,
+  type RestaurantRoundingMode,
+  type RestaurantSettingsValues,
+} from '../../../services/domains/restaurant/RestaurantSettingsService';
+import type { RestaurantStation } from '../../../services/domains/restaurant/types';
+
+interface StationForm { id?: string; name: string; printerTarget: string; sortOrder: number; isActive: boolean }
+const emptyStation: StationForm = { name: '', printerTarget: '', sortOrder: 0, isActive: true };
+
+export const RestaurantSettingsPage: React.FC = () => {
+  const toast = useToast();
+  const service = useMemo(() => new RestaurantMenuService(), []);
+  const [loading, setLoading] = useState(true);
+  const [stations, setStations] = useState<RestaurantStation[]>([]);
+  const [stationForm, setStationForm] = useState<StationForm | null>(null);
+  const [settings, setSettings] = useState<RestaurantSettingsValues>(RESTAURANT_SETTINGS_DEFAULTS);
+  const [busy, setBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<RestaurantStation | null>(null);
+
+  const load = () => {
+    setLoading(true);
+    try {
+      setStations(service.getStations());
+      setSettings(restaurantSettingsService.getSettings());
+    } catch (e: any) {
+      toast.error('تعذر تحميل الإعدادات', e?.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
+
+  const saveStation = () => {
+    if (!stationForm) return;
+    setBusy(true);
+    try {
+      service.saveStation(stationForm);
+      toast.success('تم حفظ المحطة');
+      setStationForm(null); load();
+    } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
+    finally { setBusy(false); }
+  };
+
+  const saveSettings = () => {
+    setBusy(true);
+    try {
+      restaurantSettingsService.saveSettings(settings);
+      toast.success('تم حفظ الإعدادات');
+      void import('../../../services/domains/restaurant/QrMenuBridge')
+        .then((m) => m.pushQrMenuConfig())
+        .catch(() => { /* QR bridge unavailable */ });
+    } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
+    finally { setBusy(false); }
+  };
+
+  const stationColumns: DataTableColumn<RestaurantStation>[] = [
+    { key: 'name', header: 'المحطة', render: (s) => <span className="font-medium flex items-center gap-2"><ChefHat size={14} />{s.name}</span> },
+    { key: 'printer', header: 'وجهة الطباعة', render: (s) => s.printerTarget ?? 'افتراضي' },
+    { key: 'order', header: 'الترتيب', render: (s) => s.sortOrder },
+    { key: 'status', header: 'الحالة', render: (s) => <span className={`rounded-full px-2 py-0.5 text-xs ${s.isActive ? 'bg-success-soft text-success' : 'bg-surface-muted'}`}>{s.isActive ? 'نشطة' : 'موقوفة'}</span> },
+    {
+      key: 'actions', header: '', render: (s) => (
+        <div className="flex gap-1">
+          <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<Pencil size={14} />}
+            onClick={() => setStationForm({ id: s.id, name: s.name, printerTarget: s.printerTarget ?? '', sortOrder: s.sortOrder, isActive: s.isActive })} />
+          <Button size="sm" variant="ghost" iconOnly title="حذف" leadingIcon={<Trash2 size={14} className="text-danger" />}
+            onClick={() => setDeleteTarget(s)} />
+        </div>
+      ),
+    },
+  ];
+
+  const confirmDelete = () => {
+    if (!deleteTarget) return;
+    try { service.deleteStation(deleteTarget.id); toast.success('تم حذف المحطة'); load(); }
+    catch (e: any) { toast.error('تعذر الحذف', e?.message); }
+    finally { setDeleteTarget(null); }
+  };
+
+  const set = <K extends keyof RestaurantSettingsValues>(key: K, value: RestaurantSettingsValues[K]) =>
+    setSettings((prev) => ({ ...prev, [key]: value }));
+  const inputCls = 'w-full rounded-lg border px-2 py-1.5';
+  const closedDays = parseClosedDays(settings.closedDays);
+  const toggleDay = (d: number) => {
+    const next = closedDays.includes(d) ? closedDays.filter((x) => x !== d) : [...closedDays, d].sort();
+    set('closedDays', next.join(','));
+  };
+  const WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+  if (loading) return <LoadingState />;
+
+  return (
+    <div className="space-y-4 p-6" dir="rtl">
+      <PageHeader title="إعدادات المطعم" description="محطات التحضير وأنماط الخدمة والقيم الافتراضية"
+        actions={<Button variant="primary" loading={busy} onClick={saveSettings}>حفظ الإعدادات</Button>} />
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card className="p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="font-semibold flex items-center gap-2"><Settings size={16} /> الإعدادات العامة</h3>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <FormField label="نسبة الخدمة %"><input type="number" min={0} max={100} step="0.1" className="w-full rounded-lg border px-2 py-1.5" value={settings.serviceChargePct} onChange={(e) => setSettings({ ...settings, serviceChargePct: Number(e.target.value) })} /></FormField>
+            <FormField label="نسبة الضريبة %"><input type="number" min={0} max={100} step="0.1" className="w-full rounded-lg border px-2 py-1.5" value={settings.taxPct} onChange={(e) => setSettings({ ...settings, taxPct: Number(e.target.value) })} /></FormField>
+            <FormField label="وقت التحضير الافتراضي (دقيقة)"><input type="number" min={0} className="w-full rounded-lg border px-2 py-1.5" value={settings.defaultPrepMinutes} onChange={(e) => setSettings({ ...settings, defaultPrepMinutes: Number(e.target.value) })} /></FormField>
+            <FormField label="رسوم التوصيل الافتراضية"><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={settings.defaultDeliveryFee} onChange={(e) => setSettings({ ...settings, defaultDeliveryFee: Number(e.target.value) })} /></FormField>
+          </div>
+          <div className="mt-4">
+            <h4 className="mb-2 text-sm font-semibold">الطلب الذاتي عبر QR</h4>
+            <div className="space-y-3">
+              <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm">
+                <input type="checkbox" checked={settings.qrEnabled} onChange={(e) => setSettings({ ...settings, qrEnabled: e.target.checked })} />
+                تفعيل قائمة QR للطلب من موبايل الضيف (نفس شبكة الواي فاي)
+              </label>
+              <FormField label="منفذ السيرفر المحلي" hint="يُستخدم في رابط QR — الافتراضي 47823">
+                <input type="number" min={1024} max={65535} className="w-full rounded-lg border px-2 py-1.5" value={settings.qrPort} onChange={(e) => setSettings({ ...settings, qrPort: Math.min(65535, Math.max(1024, Number(e.target.value) || 47823)) })} />
+              </FormField>
+              <p className="text-xs text-[var(--cerami-muted)]">بعد التفعيل، اطبع رمز QR لكل طاولة من صفحة «الطاولات والأقسام» — يظهر للضيف زر «طلب» في كل صنف ويصل الطلب للمطبخ مباشرة.</p>
+            </div>
+          </div>
+          <div className="mt-4">
+            <h4 className="mb-2 text-sm font-semibold">أنماط الخدمة المفعّلة</h4>
+            <div className="grid grid-cols-2 gap-2">
+              {([['enableDineIn', 'صالة'], ['enableTakeaway', 'سفري'], ['enableDelivery', 'توصيل'], ['enableCounter', 'كاونتر']] as const).map(([k, label]) => (
+                <label key={k} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm">
+                  <input type="checkbox" checked={settings[k]} onChange={(e) => setSettings({ ...settings, [k]: e.target.checked })} />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="font-semibold flex items-center gap-2"><ChefHat size={16} /> محطات التحضير</h3>
+            <Button size="sm" variant="primary" leadingIcon={<Plus size={13} />} onClick={() => setStationForm({ ...emptyStation, sortOrder: stations.length })}>محطة</Button>
+          </div>
+          <DataTable ariaLabel="محطات التحضير" columns={stationColumns} rows={stations} rowKey={(s) => s.id}
+            emptyTitle="لا توجد محطات" emptyDescription="أضف محطات مثل: مطبخ ساخن، بار، حلويات" />
+        </Card>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card className="p-4">
+          <h3 className="mb-3 flex items-center gap-2 font-semibold"><Clock3 size={16} /> ساعات العمل</h3>
+          <div className="grid grid-cols-2 gap-3">
+            <FormField label="وقت الفتح"><input type="time" className={inputCls} value={settings.openTime} onChange={(e) => set('openTime', e.target.value)} /></FormField>
+            <FormField label="وقت الإغلاق" hint="إن كان أقل من وقت الفتح فيُعتبر بعد منتصف الليل"><input type="time" className={inputCls} value={settings.closeTime} onChange={(e) => set('closeTime', e.target.value)} /></FormField>
+          </div>
+          <div className="mt-3">
+            <div className="mb-1 text-sm font-semibold">أيام الإجازة الأسبوعية</div>
+            <div className="flex flex-wrap gap-2">
+              {WEEKDAYS.map((label, d) => (
+                <label key={d} className="flex items-center gap-1 rounded-lg border px-2 py-1 text-xs">
+                  <input type="checkbox" checked={closedDays.includes(d)} onChange={() => toggleDay(d)} />{label}
+                </label>
+              ))}
+            </div>
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <h3 className="mb-3 flex items-center gap-2 font-semibold"><Receipt size={16} /> الإيصال</h3>
+          <div className="space-y-3">
+            <FormField label="رأس الإيصال" hint="سطر يظهر أعلى الإيصال (اختياري)"><input className={inputCls} value={settings.receiptHeader} onChange={(e) => set('receiptHeader', e.target.value)} /></FormField>
+            <FormField label="تذييل الإيصال"><input className={inputCls} value={settings.receiptFooter} onChange={(e) => set('receiptFooter', e.target.value)} /></FormField>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><input type="checkbox" checked={settings.receiptShowTax} onChange={(e) => set('receiptShowTax', e.target.checked)} />إظهار الضريبة</label>
+              <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><input type="checkbox" checked={settings.receiptShowServiceCharge} onChange={(e) => set('receiptShowServiceCharge', e.target.checked)} />إظهار رسوم الخدمة</label>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <h3 className="mb-3 flex items-center gap-2 font-semibold"><Coins size={16} /> الإكرامية والتقريب</h3>
+          <div className="space-y-3">
+            <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><input type="checkbox" checked={settings.tipsEnabled} onChange={(e) => set('tipsEnabled', e.target.checked)} />تفعيل الإكرامية عند الدفع</label>
+            <FormField label="نسب الإكرامية المقترحة %" hint="أرقام مفصولة بفاصلة، مثل: 5,10,15">
+              <input className={inputCls} disabled={!settings.tipsEnabled} value={settings.tipPresets} onChange={(e) => set('tipPresets', e.target.value)} />
+            </FormField>
+            <FormField label="تقريب إجمالي الفاتورة">
+              <select className={inputCls} value={settings.roundingMode} onChange={(e) => set('roundingMode', e.target.value as RestaurantRoundingMode)}>
+                <option value="NONE">بدون تقريب</option>
+                <option value="HALF">لأقرب 0.5</option>
+                <option value="ONE">لأقرب 1</option>
+              </select>
+            </FormField>
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <h3 className="mb-3 flex items-center gap-2 font-semibold"><CalendarDays size={16} /> سياسة الحجوزات</h3>
+          <div className="grid grid-cols-2 gap-3">
+            <FormField label="مدة الاحتفاظ بالطاولة (دقيقة)" hint="بعدها يُعتبر الضيف لم يحضر"><input type="number" min={0} max={240} className={inputCls} value={settings.reservationHoldMinutes} onChange={(e) => set('reservationHoldMinutes', Number(e.target.value))} /></FormField>
+            <FormField label="أقصى عدد أفراد للحجز"><input type="number" min={1} className={inputCls} value={settings.reservationMaxPartySize} onChange={(e) => set('reservationMaxPartySize', Number(e.target.value))} /></FormField>
+            <FormField label="أقصى مدة حجز مسبق (يوم)"><input type="number" min={0} max={365} className={inputCls} value={settings.reservationAdvanceDays} onChange={(e) => set('reservationAdvanceDays', Number(e.target.value))} /></FormField>
+          </div>
+        </Card>
+
+        <Card className="p-4 lg:col-span-2">
+          <h3 className="mb-3 flex items-center gap-2 font-semibold"><Gift size={16} /> قواعد الولاء</h3>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+            <FormField label="نقاط لكل وحدة عملة"><input type="number" min={0} step="0.1" className={inputCls} value={settings.loyaltyPointsPerCurrency} onChange={(e) => set('loyaltyPointsPerCurrency', Number(e.target.value))} /></FormField>
+            <FormField label="قيمة النقطة عند الاستبدال"><input type="number" min={0} step="0.01" className={inputCls} value={settings.loyaltyRedeemValue} onChange={(e) => set('loyaltyRedeemValue', Number(e.target.value))} /></FormField>
+            <FormField label="صلاحية النقاط (يوم)" hint="0 = بلا انتهاء، تُحتسب من آخر نشاط"><input type="number" min={0} className={inputCls} value={settings.loyaltyExpiryDays} onChange={(e) => set('loyaltyExpiryDays', Number(e.target.value))} /></FormField>
+            <FormField label="حد المستوى الفضي (نقطة)"><input type="number" min={0} className={inputCls} value={settings.loyaltySilverAt} onChange={(e) => set('loyaltySilverAt', Number(e.target.value))} /></FormField>
+            <FormField label="حد المستوى الذهبي (نقطة)"><input type="number" min={0} className={inputCls} value={settings.loyaltyGoldAt} onChange={(e) => set('loyaltyGoldAt', Number(e.target.value))} /></FormField>
+          </div>
+        </Card>
+      </div>
+
+      <ConfirmModal open={!!deleteTarget} title="حذف المحطة" message={`حذف المحطة «${deleteTarget?.name ?? ''}»؟ (الأصناف ستعود للافتراضي)`}
+        confirmLabel="حذف" onConfirm={confirmDelete} onClose={() => setDeleteTarget(null)} />
+
+      <Modal open={!!stationForm} onClose={() => setStationForm(null)} title={stationForm?.id ? 'تعديل محطة' : 'محطة جديدة'} size="sm"
+        footer={<><Button variant="secondary" onClick={() => setStationForm(null)}>إلغاء</Button><Button variant="primary" loading={busy} onClick={saveStation}>حفظ</Button></>}>
+        {stationForm && (
+          <div className="space-y-3">
+            <FormField label="اسم المحطة" required><input className="w-full rounded-lg border px-2 py-1.5" value={stationForm.name} onChange={(e) => setStationForm({ ...stationForm, name: e.target.value })} placeholder="مطبخ ساخن، بار، حلويات…" /></FormField>
+            <FormField label="وجهة الطباعة" hint="اسم الطابعة أو الوجهة الخاصة بهذه المحطة"><input className="w-full rounded-lg border px-2 py-1.5" value={stationForm.printerTarget} onChange={(e) => setStationForm({ ...stationForm, printerTarget: e.target.value })} /></FormField>
+            <FormField label="الترتيب"><input type="number" className="w-full rounded-lg border px-2 py-1.5" value={stationForm.sortOrder} onChange={(e) => setStationForm({ ...stationForm, sortOrder: Number(e.target.value) })} /></FormField>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+};

@@ -42,6 +42,7 @@ export interface Warehouse {
   code: string;
   warehouseType: WarehouseType;
   branchId?: string;
+  companyId?: string | null;
   siteId?: string | null;
   siteName?: string | null;
   location?: string;

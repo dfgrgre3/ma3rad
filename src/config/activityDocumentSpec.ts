@@ -111,7 +111,7 @@ export function isFieldRequiredByActivity(
   businessType: string = getEffectiveBusinessType(),
 ): boolean {
   const key = `${entityType}:${code.toUpperCase()}`;
-  const familyId = getBusinessProfile(businessType).familyId;
+  const familyId = getBusinessProfile(businessType)?.familyId;
   return Boolean(
     ACTIVITY_REQUIRED_FIELDS[businessType]?.includes(key)
     || (familyId && ACTIVITY_REQUIRED_FIELDS[familyId]?.includes(key)),
@@ -139,7 +139,7 @@ export function getWorkflowGate(
 ): string[] | null {
   const gates = DOC_WORKFLOW_GATES[docPath];
   if (!gates) return null;
-  const familyId = getBusinessProfile(businessType).familyId;
+  const familyId = getBusinessProfile(businessType)?.familyId;
   return gates[businessType]?.[elementId] ?? (familyId ? gates[familyId]?.[elementId] : undefined) ?? null;
 }
 
@@ -161,7 +161,7 @@ export interface DocElementState {
 }
 
 function ruleHides(rule: DocElementRule, businessType: string): boolean {
-  const familyId = getBusinessProfile(businessType).familyId;
+  const familyId = getBusinessProfile(businessType)?.familyId;
   const matches = (id: string) => id === businessType || (familyId ? id === familyId : false);
   if (rule.onlyFor?.length && !rule.onlyFor.some(matches)) return true;
   if (rule.hiddenFor?.length && rule.hiddenFor.some(matches)) return true;
@@ -172,7 +172,7 @@ function ruleHides(rule: DocElementRule, businessType: string): boolean {
 
 function ruleLabel(rule: DocElementRule, businessType: string): string | undefined {
   if (!rule.labels) return undefined;
-  const familyId = getBusinessProfile(businessType).familyId;
+  const familyId = getBusinessProfile(businessType)?.familyId;
   return rule.labels[businessType] ?? (familyId ? rule.labels[familyId] : undefined);
 }
 

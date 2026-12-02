@@ -26,6 +26,10 @@ type GoodsReceiptInputItem = {
   unitCost?: number;
   inspectionNotes?: string;
   qualityVerdict?: 'PASS' | 'DEFECT' | 'REJECT';
+  /** Shelf-life date of the received lot (YYYY-MM-DD). */
+  expiryDate?: string;
+  /** Required when damaged/short quantities are refused. */
+  rejectionReason?: string;
 };
 
 type GoodsReceiptInput = {
@@ -35,6 +39,9 @@ type GoodsReceiptInput = {
   deliveryNoteNumber?: string;
   vehicleNumber?: string;
   driverName?: string;
+  supplierInvoiceNumber?: string;
+  /** Scanned supplier invoice as a data URL. */
+  supplierInvoiceAttachment?: string;
   notes?: string;
   items: GoodsReceiptInputItem[];
 };
@@ -60,6 +67,11 @@ export abstract class ProcurementServicePart03 extends ProcurementServicePart02 
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.invoices.create');
     if (!dto.items || dto.items.length === 0) throw new Error('أدخل صنفاً واحداً على الأقل للاستلام.');
+    for (const item of dto.items) {
+      const refused = Number(item.damagedQuantityM2 || 0) + Number(item.shortageQuantityM2 || 0);
+      if (refused > 0 && !item.rejectionReason?.trim()) throw new Error('سجّل سبب الرفض للكميات التالفة أو الناقصة.');
+      if (item.expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(item.expiryDate)) throw new Error('تاريخ الصلاحية غير صالح.');
+    }
 
     const grnId = `grn_${uuidv4().substring(0, 8)}`;
     const today = localDateString();
@@ -122,13 +134,14 @@ export abstract class ProcurementServicePart03 extends ProcurementServicePart02 
         id, grn_number, date, purchase_order_id, supplier_id, warehouse_id,
         delivery_note_number, vehicle_number, driver_name, status,
         total_received_m2, total_accepted_m2, total_damaged_m2, total_shortage_m2,
-        notes, inspected_by, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        notes, inspected_by, created_by, supplier_invoice_number, supplier_invoice_attachment
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       grnId, grnNumber, today, dto.purchaseOrderId || null, dto.supplierId, dto.warehouseId,
       dto.deliveryNoteNumber || null, dto.vehicleNumber || null, dto.driverName || null, status,
       totals.totalReceived, totals.totalAccepted, totals.totalDamaged, totals.totalShortage,
       dto.notes || null, actorId, actorId,
+      dto.supplierInvoiceNumber?.trim() || null, dto.supplierInvoiceAttachment || null,
     ]);
   }
 
@@ -155,6 +168,7 @@ export abstract class ProcurementServicePart03 extends ProcurementServicePart02 
       && !isServiceProduct({ productType: product.productType, baseUnit: product.baseUnit });
     if (Number(item.acceptedQuantityM2) > 0 && receivesStock) {
       this.receiveGoodsReceiptInventory(db, dto, item, product, actor, grnId, grnNumber, today, batchNumber, unitCost);
+      if (item.expiryDate) this.insertExpiryLot(db, dto, item, actor.id, today, batchNumber, unitCost);
     }
     if (item.purchaseOrderItemId) {
       db.run(`UPDATE purchase_order_items SET received_m2 = received_m2 + ? WHERE id = ?`, [item.receivedQuantityM2, item.purchaseOrderItemId]);
@@ -174,14 +188,16 @@ export abstract class ProcurementServicePart03 extends ProcurementServicePart02 
       INSERT INTO goods_receipt_note_items (
         id, grn_id, purchase_order_item_id, product_id, product_name,
         ordered_quantity_m2, received_quantity_m2, accepted_quantity_m2, damaged_quantity_m2, shortage_quantity_m2,
-        batch_number, tone_shade, caliber, grade, unit_cost, inspection_notes, quality_verdict
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ?, ?)
+        batch_number, tone_shade, caliber, grade, unit_cost, inspection_notes, quality_verdict,
+        expiry_date, rejection_reason
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ?, ?, ?, ?)
     `, [
       `grni_${uuidv4().substring(0, 8)}`, grnId, item.purchaseOrderItemId || null, item.productId, productName,
       Number(item.orderedQuantityM2 || 0), Number(item.receivedQuantityM2), Number(item.acceptedQuantityM2),
       Number(item.damagedQuantityM2 || 0), Number(item.shortageQuantityM2 || 0),
       batchNumber, item.toneShade || 'STD', item.caliber || '0', item.grade || 'GRADE_1',
       unitCost, item.inspectionNotes || null, verdict,
+      item.expiryDate || null, item.rejectionReason?.trim() || null,
     ]);
   }
 
@@ -223,6 +239,27 @@ export abstract class ProcurementServicePart03 extends ProcurementServicePart02 
       batchId,
       supplierId: dto.supplierId,
     });
+  }
+
+  /** Registers the received lot's shelf life so expiry alerts and POS blocking see it. */
+  private insertExpiryLot(
+    db: DatabaseManager,
+    dto: GoodsReceiptInput,
+    item: GoodsReceiptInputItem,
+    actorId: string,
+    today: string,
+    batchNumber: string,
+    unitCost: number,
+  ): void {
+    const quantity = round2(Number(item.acceptedQuantityM2));
+    db.run(
+      `INSERT INTO product_expiry_lots (id, product_id, warehouse_id, lot_number, expiry_date,
+         quantity, quantity_remaining, received_date, supplier_id, cost_price, notes, created_by)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [uuidv4(), item.productId, dto.warehouseId, batchNumber, item.expiryDate, quantity, quantity,
+        today, dto.supplierId, Math.round(unitCost * 100), 'استلام مشتريات', actorId],
+    );
+    db.run(`UPDATE products SET track_expiry = 1 WHERE id = ? AND track_expiry = 0`, [item.productId]);
   }
 
   private insertProductBatch(

@@ -42,7 +42,7 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
   // ── Daily workspace ────────────────────────────────────────────────
   '/daily/sales': {
     'quick-sale': { hiddenPath: '/pos', labels: { hospitality: 'حجز سريع', education: 'تسجيل قسط', workshop: 'أمر شغل سريع', healthcare: 'موعد كشف', construction: 'مستخلص سريع' } },
-    'new-sale': { labels: { hospitality: 'حجز إقامة', education: 'تسجيل قسط', workshop: 'أمر شغل جديد', healthcare: 'موعد كشف', construction: 'مستخلص جديد' } },
+    'new-sale': { labels: { hospitality: 'حجز إقامة', education: 'تسجيل قسط', workshop: 'أمر شغل جديد', healthcare: 'موعد كشف', construction: 'مستخلص جديد', restaurant: 'فاتورة مطعم' } },
     'payment': {},
     'void': {},
   },
@@ -64,18 +64,18 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
   // ── Sales hub ──────────────────────────────────────────────────────
   '/sales': {
     'pos-checkout': { hiddenPath: '/pos' },
-    'new-invoice': { labels: { hospitality: 'فاتورة إقامة', education: 'قسط جديد', workshop: 'فاتورة صيانة', healthcare: 'فاتورة كشف', construction: 'مستخلص جديد', import_export: 'فاتورة تصدير', logistics: 'بوليصة شحن', manufacturing: 'أمر تسليم' } },
+    'new-invoice': { labels: { hospitality: 'فاتورة إقامة', education: 'قسط جديد', workshop: 'فاتورة صيانة', healthcare: 'فاتورة كشف', construction: 'مستخلص جديد', import_export: 'فاتورة تصدير', logistics: 'بوليصة شحن', manufacturing: 'أمر تسليم', restaurant: 'فاتورة مطعم' } },
     'new-order': { hiddenPath: '/orders', labels: { workshop: 'أمر شغل', healthcare: 'موعد كشف', education: 'تسجيل طالب', hospitality: 'حجز غرفة', construction: 'أمر تنفيذ' } },
     'new-quotation': { hiddenPath: '/quotations', labels: { workshop: 'تقدير صيانة', healthcare: 'عرض باقة', education: 'عرض دورة', hospitality: 'عرض إقامة', construction: 'مقايسة' } },
     'new-return': { hiddenPath: '/returns' },
     'after-sales': { hiddenPath: '/sales/after-sales', labels: { workshop: 'ضمانات الصيانة', home_appliances: 'الضمانات', electronics: 'الضمانات', automotive: 'الضمانات' } },
     'promotions': { hiddenPath: '/promotions' },
     'installments': { hiddenPath: '/finance/installments' },
-    'statement': { hiddenPath: '/sales/statement', labels: { hospitality: 'كشف حساب النزيل', healthcare: 'كشف حساب المريض', education: 'كشف حساب ولي الأمر' } },
+    'statement': { hiddenPath: '/sales/statement', labels: { hospitality: 'كشف حساب النزيل', healthcare: 'كشف حساب المريض', education: 'كشف حساب ولي الأمر', restaurant: 'كشف حساب ضيف' } },
     'electronic-invoicing': { hiddenPath: '/sales/e-invoicing' },
     'export': {},
     'print': {},
-    'collect-payment': {},
+    'collect-payment': { labels: { restaurant: 'تحصيل من ضيف' } },
     'sales-return': { hiddenPath: '/returns' },
     'warranty': { hiddenPath: '/sales/after-sales' },
   },
@@ -198,7 +198,7 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
 
   // ── Products ───────────────────────────────────────────────────────
   '/products': {
-    'new-product': { labels: { ceramics: 'بلاطة / تصميم جديد', sanitary: 'أداة صحية جديدة', furniture: 'قطعة أثاث', home_appliances: 'جهاز كهربائي', electronics: 'جهاز / إكسسوار', clothing: 'قطعة ملابس', food: 'صنف غذائي', cosmetics: 'منتج تجميل', automotive: 'قطعة غيار', building_materials: 'مادة بناء', lighting: 'منتج إضاءة', ecommerce: 'منتج متجر', hospitality: 'غرفة / خدمة', healthcare: 'خدمة طبية', education: 'دورة / خدمة', workshop: 'قطعة غيار', manufacturing: 'منتج مصنّع', construction: 'بند تنفيذ', import_export: 'بضاعة', logistics: 'خدمة شحن', professional_services: 'ملف خدمة', services: 'خدمة', custom: 'منتج / خدمة' } },
+    'new-product': { labels: { ceramics: 'بلاطة / تصميم جديد', sanitary: 'أداة صحية جديدة', furniture: 'قطعة أثاث', home_appliances: 'جهاز كهربائي', electronics: 'جهاز / إكسسوار', clothing: 'قطعة ملابس', food: 'صنف غذائي', cosmetics: 'منتج تجميل', automotive: 'قطعة غيار', building_materials: 'مادة بناء', lighting: 'منتج إضاءة', ecommerce: 'منتج متجر', hospitality: 'غرفة / خدمة', healthcare: 'خدمة طبية', education: 'دورة / خدمة', workshop: 'قطعة غيار', manufacturing: 'منتج مصنّع', construction: 'بند تنفيذ', import_export: 'بضاعة', logistics: 'خدمة شحن', professional_services: 'ملف خدمة', services: 'خدمة', restaurant: 'صنف منيو جديد', custom: 'منتج / خدمة' } },
     'import': {},
     'export': {},
     'print-barcodes': { hiddenPath: '/products/barcodes', hiddenFor: ['professional_services', 'healthcare', 'education', 'construction', 'logistics'] },
@@ -234,7 +234,7 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
 
   // ── Purchasing hub ────────────────────────────────────────────────
   '/purchases': {
-    'new-invoice': { labels: { manufacturing: 'فاتورة خامات', construction: 'فاتورة مورد', import_export: 'فاتورة استيراد', logistics: 'فاتورة تشغيل', hospitality: 'توريد مستلزمات', healthcare: 'فاتورة مستلزمات', education: 'فاتورة مشتريات', workshop: 'فاتورة قطع غيار', professional_services: 'فاتورة مكتب' } },
+    'new-invoice': { labels: { manufacturing: 'فاتورة خامات', construction: 'فاتورة مورد', import_export: 'فاتورة استيراد', logistics: 'فاتورة تشغيل', hospitality: 'توريد مستلزمات', healthcare: 'فاتورة مستلزمات', education: 'فاتورة مشتريات', workshop: 'فاتورة قطع غيار', professional_services: 'فاتورة مكتب', restaurant: 'فاتورة مشتريات مطعم' } },
     'new-request': { hiddenPath: '/purchases/requests' },
     'new-quotation': { hiddenPath: '/purchases/quotations' },
     'new-order': { hiddenPath: '/purchases/orders' },
@@ -289,7 +289,7 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
     'export': {},
   },
   '/suppliers': {
-    'new-supplier': { labels: { construction: 'مقاول مواد', import_export: 'مورد / مصدر', logistics: 'شركة شحن', manufacturing: 'مورد خامات', hospitality: 'مورد مستلزمات', healthcare: 'مورد مستلزمات', education: 'مورد مؤسسة', workshop: 'مورد قطع غيار', professional_services: 'مكتب / شريك' } },
+    'new-supplier': { labels: { construction: 'مقاول مواد', import_export: 'مورد / مصدر', logistics: 'شركة شحن', manufacturing: 'مورد خامات', hospitality: 'مورد مستلزمات', healthcare: 'مورد مستلزمات', education: 'مورد مؤسسة', workshop: 'مورد قطع غيار', professional_services: 'مكتب / شريك', restaurant: 'مورد مواد غذائية' } },
     'statement': { hiddenPath: '/purchases/statement' },
     'import': {},
     'export': {},
@@ -320,7 +320,7 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
     'send': {},
   },
   '/customers': {
-    'new-customer': { labels: { hospitality: 'نزيل', healthcare: 'مريض', education: 'طالب / ولي أمر', workshop: 'عميل / سيارة', construction: 'صاحب مشروع', import_export: 'عميل / موزع', logistics: 'عميل شحن' } },
+    'new-customer': { labels: { hospitality: 'نزيل', healthcare: 'مريض', education: 'طالب / ولي أمر', workshop: 'عميل / سيارة', construction: 'صاحب مشروع', import_export: 'عميل / موزع', logistics: 'عميل شحن', restaurant: 'ضيف جديد' } },
     'imported-products': { hiddenPath: '/customers/imported-products' },
     'ready-deliveries': { hiddenPath: '/customers/ready-deliveries' },
     'statement': { hiddenPath: '/sales/statement' },
@@ -330,7 +330,7 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
     'import': {},
     'export': {},
     'print': {},
-    'collect-payment': { labels: { hospitality: 'تحصيل نزيل', healthcare: 'تحصيل مريض', education: 'تحصيل ولي أمر' } },
+    'collect-payment': { labels: { hospitality: 'تحصيل نزيل', healthcare: 'تحصيل مريض', education: 'تحصيل ولي أمر', restaurant: 'تحصيل من ضيف' } },
   },
   '/customers/imported-products': {
     'new-imported-product': {},
@@ -496,7 +496,7 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
     'count': {},
   },
   '/finance/expenses': {
-    'new-expense': { labels: { construction: 'مصروف موقع', hospitality: 'مصروف فندقي', healthcare: 'مصروف عيادة', education: 'مصروف مؤسسة', workshop: 'مصروف ورشة', manufacturing: 'مصروف إنتاج' } },
+    'new-expense': { labels: { construction: 'مصروف موقع', hospitality: 'مصروف فندقي', healthcare: 'مصروف عيادة', education: 'مصروف مؤسسة', workshop: 'مصروف ورشة', manufacturing: 'مصروف إنتاج', restaurant: 'مصروف مطعم' } },
     'approve': {},
     'print': {},
     'export': {},
@@ -506,7 +506,7 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
     'tree': {},
   },
   '/finance/journal': {
-    'new-entry': { labels: { construction: 'قيد مشروع', hospitality: 'قيد فندقي', healthcare: 'قيد عيادة', education: 'قيد مؤسسي', workshop: 'قيد ورشة', manufacturing: 'قيد إنتاج' } },
+    'new-entry': { labels: { construction: 'قيد مشروع', hospitality: 'قيد فندقي', healthcare: 'قيد عيادة', education: 'قيد مؤسسي', workshop: 'قيد ورشة', manufacturing: 'قيد إنتاج', restaurant: 'قيد مطعم' } },
     'post': {},
     'reverse': {},
     'print': {},
@@ -566,7 +566,7 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
   // ── HR ─────────────────────────────────────────────────────────────
   '/hr/dashboard': {},
   '/employees': {
-    'new-employee': { labels: { construction: 'عامل / مهندس موقع', hospitality: 'موظف فندقي', healthcare: 'موظف عيادة', education: 'موظف مدرسة', workshop: 'فني / موظف', manufacturing: 'عامل إنتاج', logistics: 'موظف تشغيل', import_export: 'موظف', professional_services: 'محاسب / مستشار' } },
+    'new-employee': { labels: { construction: 'عامل / مهندس موقع', hospitality: 'موظف فندقي', healthcare: 'موظف عيادة', education: 'موظف مدرسة', workshop: 'فني / موظف', manufacturing: 'عامل إنتاج', logistics: 'موظف تشغيل', import_export: 'موظف', professional_services: 'محاسب / مستشار', restaurant: 'موظف مطعم' } },
     'contracts': { hiddenPath: '/employees/contracts' },
     'documents': { hiddenPath: '/employees/documents' },
     'attendance': { hiddenPath: '/employees/attendance' },
@@ -615,7 +615,7 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
     'new-position': {},
     // Asset-custody tracking only matters for businesses holding physical
     // stock/equipment — offices, clinics and schools don't need it.
-    'tab-custody': { onlyFor: ['retail', 'distribution', 'manufacturing', 'construction', 'transport', 'hospitality'] },
+    'tab-custody': { onlyFor: ['retail', 'distribution', 'manufacturing', 'construction', 'transport', 'hospitality', 'food_service'] },
   },
   '/hr/performance': {
     'new-review': {},
@@ -729,7 +729,7 @@ function resolveElementRules(
 }
 
 function ruleHidesFor(rule: ActivityElementRule, businessType: string): boolean {
-  const familyId = getBusinessProfile(businessType).familyId;
+  const familyId = getBusinessProfile(businessType)?.familyId;
   const matches = (id: string) => id === businessType || (familyId ? id === familyId : false);
   if (rule.onlyFor?.length) {
     if (!rule.onlyFor.some(matches)) return true;
@@ -744,7 +744,7 @@ function ruleHidesFor(rule: ActivityElementRule, businessType: string): boolean 
 
 function ruleLabelFor(rule: ActivityElementRule, businessType: string): string | undefined {
   if (!rule.labels) return undefined;
-  const familyId = getBusinessProfile(businessType).familyId;
+  const familyId = getBusinessProfile(businessType)?.familyId;
   return rule.labels[businessType] ?? (familyId ? rule.labels[familyId] : undefined);
 }
 

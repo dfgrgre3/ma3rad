@@ -11,6 +11,7 @@ import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { exportToExcel } from '../../../utils/export/export';
 import { STOCK_LEDGER_BALANCE_AMOUNT } from './stockLedgerBalance';
 import { StockLedgerMovementPolicy } from '../../../services/domains/inventory/StockLedgerMovementPolicy';
+import { LoadingState, EmptyState } from '../../../components/ui/StateViews';
 
 interface LedgerEntry {
   id: string;
@@ -283,7 +284,7 @@ export const StockLedgerPage: React.FC = () => {
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="بحث بالمنتج أو رقم المرجع..."
-            className="w-full pr-9 pl-4 py-2 bg-surface-sunken text-sm text-ink placeholder-muted rounded-lg border border-line-strong focus:border-primary focus:outline-none"
+            className="ui-input w-full pr-9"
           />
         </div>
 
@@ -332,14 +333,9 @@ export const StockLedgerPage: React.FC = () => {
       {/* Table */}
       <div className="flex-1 overflow-auto">
         {loading ? (
-          <div className="flex items-center justify-center h-32">
-            <div className="w-6 h-6 bg-primary rounded-lg animate-bounce" />
-          </div>
+<LoadingState compact />
         ) : paginated.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-48 gap-3 text-muted">
-            <BookOpen className="w-10 h-10 opacity-30" />
-            <p className="text-sm">لا توجد حركات مطابقة</p>
-          </div>
+<EmptyState icon={BookOpen} title="لا توجد حركات مطابقة" />
         ) : (
           <DataTable
             ariaLabel="دفتر حركة المخزون"

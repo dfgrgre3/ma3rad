@@ -1,0 +1,290 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { ChefHat, Play, CheckCircle2, BellRing, Ban, Volume2, VolumeX, Printer, HandHelping, PauseCircle, Maximize2 } from 'lucide-react';
+import { PageHeader } from '../../../components/ui/PageHeader';
+import { Card } from '../../../components/ui/Card';
+import { Button } from '../../../components/ui/Button';
+import { useToast } from '../../../components/ui/Toast';
+import { LoadingState } from '../../../components/ui/StateViews';
+import { PromptModal } from '../shared/PromptModal';
+import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
+import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
+import type { RestaurantKitchenStatus, RestaurantOrder, RestaurantOrderItem, RestaurantStation } from '../../../services/domains/restaurant/types';
+
+const MODE_LABEL: Record<string, string> = { DINE_IN: 'صالة', TAKEAWAY: 'سفري', DELIVERY: 'توصيل', COUNTER: 'كاونتر' };
+const NEXT_ACTION: Record<RestaurantKitchenStatus, { label: string; to: RestaurantKitchenStatus; icon: React.ReactNode } | null> = {
+  NEW: { label: 'بدء التحضير', to: 'PREPARING', icon: <Play size={14} /> },
+  PREPARING: { label: 'جاهز', to: 'READY', icon: <CheckCircle2 size={14} /> },
+  READY: { label: 'تم التسليم', to: 'SERVED', icon: <BellRing size={14} /> },
+  SERVED: null,
+  VOID: null,
+};
+const LATE_MINUTES = 20;
+
+type ColumnKey = 'NEW' | 'PREPARING' | 'READY' | 'LATE' | 'DONE';
+const COLUMNS: Array<{ key: ColumnKey; label: string; tone: string }> = [
+  { key: 'NEW', label: 'طلبات جديدة', tone: 'border-accent' },
+  { key: 'PREPARING', label: 'قيد التحضير', tone: 'border-warning-border' },
+  { key: 'READY', label: 'جاهزة', tone: 'border-success-border' },
+  { key: 'LATE', label: 'متأخرة', tone: 'border-danger' },
+  { key: 'DONE', label: 'مكتملة', tone: 'border-line' },
+];
+
+/** SQLite timestamps are UTC without a zone marker. */
+const toMs = (iso: string) => {
+  const t = Date.parse(iso.includes('T') ? iso : `${iso.replace(' ', 'T')}Z`);
+  return Number.isFinite(t) ? t : Date.now();
+};
+const minutesSince = (iso: string) => Math.max(0, Math.floor((Date.now() - toMs(iso)) / 60000));
+const timeOf = (iso: string) => new Date(toMs(iso)).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+
+interface Group { order: RestaurantOrder; items: RestaurantOrderItem[] }
+
+export const RestaurantKitchenPage: React.FC = () => {
+  const toast = useToast();
+  const [params] = useSearchParams();
+  const standalone = useLocation().pathname.endsWith('/kds');
+  const restaurant = useMemo(() => new RestaurantService(), []);
+  const menuService = useMemo(() => new RestaurantMenuService(), []);
+  const [loading, setLoading] = useState(true);
+  const [orders, setOrders] = useState<RestaurantOrder[]>([]);
+  const [stations, setStations] = useState<RestaurantStation[]>([]);
+  // ?station=<id> pins this screen to one station (barista screen, grill screen…)
+  const [stationFilter, setStationFilter] = useState<string>(params.get('station') ?? 'ALL');
+  const [soundOn, setSoundOn] = useState(true);
+  const [voidItemId, setVoidItemId] = useState<string | null>(null);
+  const [modeFilter, setModeFilter] = useState('ALL');
+  const [postponed, setPostponed] = useState<Set<string>>(new Set());
+  const lastCount = useRef(0);
+
+  const load = (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const open = restaurant.getOpenOrders();
+      setOrders(open);
+      setStations(menuService.getStations().filter((s) => s.isActive));
+      const actionable = open.reduce((s, o) => s + o.items.filter((i) => i.kitchenStatus === 'NEW').length, 0);
+      if (soundOn && actionable > lastCount.current && lastCount.current > 0) {
+        try { const ctx = new AudioContext(); const o = ctx.createOscillator(); const g = ctx.createGain(); o.connect(g); g.connect(ctx.destination); o.frequency.value = 880; g.gain.value = 0.15; o.start(); o.stop(ctx.currentTime + 0.25); } catch { /* audio optional */ }
+      }
+      lastCount.current = actionable;
+    } catch (e: any) {
+      if (!silent) toast.error('تعذر تحميل شاشة المطبخ', e?.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+    const id = setInterval(() => load(true), 15000);
+    return () => clearInterval(id);
+  }, []);
+
+  /** Column of one item. Late = not yet ready and waiting longer than LATE_MINUTES. */
+  const columnOf = (order: RestaurantOrder, item: RestaurantOrderItem): ColumnKey | null => {
+    if (item.kitchenStatus === 'VOID') return null;
+    if (item.kitchenStatus === 'SERVED') return 'DONE';
+    if (item.kitchenStatus === 'READY') return 'READY';
+    if (minutesSince(order.createdAt) >= LATE_MINUTES) return 'LATE';
+    return item.kitchenStatus;
+  };
+
+  /** Per column: items grouped by order number so staff see which items belong to the same customer. */
+  const board = useMemo(() => {
+    const result: Record<ColumnKey, Group[]> = { NEW: [], PREPARING: [], READY: [], LATE: [], DONE: [] };
+    for (const order of orders) {
+      if (modeFilter !== 'ALL' && order.serviceMode !== modeFilter) continue;
+      const byCol = new Map<ColumnKey, RestaurantOrderItem[]>();
+      for (const item of order.items) {
+        if (stationFilter !== 'ALL' && item.stationId !== stationFilter) continue;
+        const col = columnOf(order, item);
+        if (!col) continue;
+        if (!byCol.has(col)) byCol.set(col, []);
+        byCol.get(col)!.push(item);
+      }
+      byCol.forEach((items, col) => result[col].push({ order, items }));
+    }
+    (Object.keys(result) as ColumnKey[]).forEach((k) => result[k].sort((a, b) =>
+      Number(postponed.has(a.order.id)) - Number(postponed.has(b.order.id)) || toMs(a.order.createdAt) - toMs(b.order.createdAt)));
+    return result;
+  }, [orders, stationFilter, modeFilter, postponed]);
+
+  const act = (itemId: string, to: RestaurantKitchenStatus, success: string) => {
+    try { restaurant.updateKitchenStatus(itemId, to); toast.success(success); load(true); }
+    catch (e: any) { toast.error('تعذر تحديث الحالة', e?.message); }
+  };
+
+  /** Advance every item of the group one step (start whole order / complete whole order). */
+  const advanceGroup = (g: Group, label: string) => {
+    try {
+      g.items.forEach((i) => {
+        const next = NEXT_ACTION[i.kitchenStatus];
+        if (next) restaurant.updateKitchenStatus(i.id, next.to);
+      });
+      toast.success(`${label} — ${g.order.orderNumber}`);
+    } catch (e: any) { toast.error('تعذر تنفيذ العملية', e?.message); }
+    load(true);
+  };
+
+  const logEvent = (order: RestaurantOrder, event: 'HELP' | 'POSTPONE' | 'PRINT') => {
+    try { restaurant.logKitchenEvent(order.id, event, stations.find((s) => s.id === stationFilter)?.name); } catch { /* best effort */ }
+  };
+
+  const postpone = (g: Group) => {
+    setPostponed((prev) => { const n = new Set(prev); n.has(g.order.id) ? n.delete(g.order.id) : n.add(g.order.id); return n; });
+    logEvent(g.order, 'POSTPONE');
+  };
+
+  const help = (g: Group) => { logEvent(g.order, 'HELP'); toast.success(`تم إرسال طلب مساعدة للطلب ${g.order.orderNumber}`); };
+
+  const printTicket = (g: Group) => {
+    logEvent(g.order, 'PRINT');
+    const w = window.open('', '_blank', 'width=320,height=600');
+    if (!w) { toast.error('تعذر فتح نافذة الطباعة'); return; }
+    const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+    w.document.write(`<html dir="rtl"><body style="font-family:sans-serif;font-size:14px"><h3>${esc(g.order.orderNumber)} — ${MODE_LABEL[g.order.serviceMode]}${g.order.tableNumber ? ` — ط${g.order.tableNumber}` : ''}</h3><div>${timeOf(g.order.createdAt)}</div><hr/>${
+      g.items.map((i) => `<div><b>${esc(i.productName)} ×${i.quantity}</b>${i.stationName ? ` <small>[${esc(i.stationName)}]</small>` : ''}${i.modifiers.length ? `<br/>+ ${esc(i.modifiers.map((m) => m.name).join('، '))}` : ''}${i.notes ? `<br/>ملاحظة: ${esc(i.notes)}` : ''}</div><br/>`).join('')
+    }</body></html>`);
+    w.document.close(); w.focus(); w.print(); w.close();
+  };
+
+  const submitVoid = (reason: string) => {
+    const id = voidItemId;
+    setVoidItemId(null);
+    if (!id) return;
+    try { restaurant.voidOrderItem(id, reason || undefined); toast.success('تم إلغاء البند'); load(true); }
+    catch (e: any) { toast.error('تعذر الإلغاء', e?.message); }
+  };
+
+  if (loading) return <LoadingState />;
+
+  const totalActive = COLUMNS.filter((c) => c.key !== 'DONE').reduce((s, c) => s + board[c.key].length, 0);
+
+  return (
+    <div className="space-y-4 p-4" dir="rtl">
+      <PageHeader
+        title="شاشة المطبخ"
+        description="الطلبات مجمّعة برقم الطلب وموزعة حسب المحطة — بدون أسعار. يتحدث تلقائياً كل 15 ثانية"
+        actions={
+          <div className="flex items-center gap-2">
+            {!standalone && (
+              <Button variant="ghost" size="sm" title="فتح كشاشة مستقلة" leadingIcon={<Maximize2 size={16} />}
+                onClick={() => window.open(`#/restaurant/kds${stationFilter !== 'ALL' ? `?station=${stationFilter}` : ''}`, '_blank')}>
+                شاشة مستقلة
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" iconOnly title="ملء الشاشة" leadingIcon={<Maximize2 size={16} />}
+              onClick={() => { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()); }} />
+            <Button variant="ghost" size="sm" iconOnly leadingIcon={soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />} onClick={() => setSoundOn((s) => !s)} />
+            <Button variant="secondary" size="sm" onClick={() => load()}>تحديث</Button>
+          </div>
+        }
+      />
+
+      <div className="flex flex-wrap gap-2">
+        <button onClick={() => setStationFilter('ALL')} className={`rounded-full px-3 py-1 text-xs border ${stationFilter === 'ALL' ? 'bg-[var(--cerami-primary)] text-white' : 'bg-white'}`}>كل المحطات</button>
+        {stations.map((s) => (
+          <button key={s.id} onClick={() => setStationFilter(s.id)} className={`rounded-full px-3 py-1 text-xs border ${stationFilter === s.id ? 'bg-[var(--cerami-primary)] text-white' : 'bg-white'}`}>{s.name}</button>
+        ))}
+        <span className="mx-2 border-s" />
+        {['ALL', 'DINE_IN', 'TAKEAWAY', 'DELIVERY', 'COUNTER'].map((m) => (
+          <button key={m} onClick={() => setModeFilter(m)} className={`rounded-full px-3 py-1 text-xs border ${modeFilter === m ? 'bg-ink text-white' : 'bg-white'}`}>
+            {m === 'ALL' ? 'كل الأنماط' : MODE_LABEL[m]}
+          </button>
+        ))}
+      </div>
+
+      {totalActive === 0 && board.DONE.length === 0 ? (
+        <Card className="p-12 text-center text-[var(--cerami-muted)]">
+          <ChefHat className="mx-auto mb-3 opacity-40" size={48} />
+          لا توجد طلبات قيد التحضير — المطبخ واضح
+        </Card>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+          {COLUMNS.map((col) => (
+            <div key={col.key} className={`rounded-xl border-t-4 bg-[var(--cerami-surface-2)] p-2 ${col.tone}`}>
+              <h3 className="mb-2 flex items-center justify-between text-sm font-bold">
+                {col.label}
+                <span className="rounded-full bg-white px-2 py-0.5 text-xs">{board[col.key].length}</span>
+              </h3>
+              <div className="space-y-2">
+                {board[col.key].map((g) => {
+                  const mins = minutesSince(g.order.createdAt);
+                  const isPostponed = postponed.has(g.order.id);
+                  const advanceable = g.items.filter((i) => NEXT_ACTION[i.kitchenStatus]);
+                  return (
+                    <Card key={`${col.key}-${g.order.id}`} className={`p-2 ${isPostponed ? 'opacity-60' : ''}`}>
+                      <div className="flex items-start justify-between gap-1">
+                        <div>
+                          <div className="font-bold">{g.order.orderNumber}
+                            {g.order.channel === 'QR' && <span className="ms-1 rounded bg-accent-soft px-1 text-[10px] font-bold text-accent-text">QR</span>}
+                            {isPostponed && <span className="ms-1 rounded bg-warning-soft px-1 text-[10px] font-bold text-warning">مؤجل</span>}
+                          </div>
+                          <div className="text-[11px] text-[var(--cerami-muted)]">
+                            {MODE_LABEL[g.order.serviceMode]}{g.order.tableNumber ? ` — ط${g.order.tableNumber}` : ''} · وصل {timeOf(g.order.createdAt)}
+                          </div>
+                          <div className={`text-[11px] ${mins >= LATE_MINUTES ? 'font-bold text-danger' : mins >= 10 ? 'text-warning' : 'text-success'}`}>
+                            انتظار {mins} د
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-2 space-y-1.5">
+                        {g.items.map((item) => {
+                          const next = NEXT_ACTION[item.kitchenStatus];
+                          return (
+                            <div key={item.id} className="rounded-lg bg-[var(--cerami-surface-2)] p-1.5 text-sm">
+                              <div className="flex items-start justify-between gap-1">
+                                <div className="font-semibold">{item.productName} ×{item.quantity}</div>
+                                {item.stationName && <span className="rounded bg-white px-1 text-[10px]">{item.stationName}</span>}
+                              </div>
+                              {item.modifiers.length > 0 && <div className="text-xs text-[var(--cerami-muted)]">+ {item.modifiers.map((m) => m.name).join('، ')}</div>}
+                              {item.notes && <div className="text-xs font-medium text-warning">ملاحظة: {item.notes}</div>}
+                              {item.seatNo != null && <div className="text-[11px] text-[var(--cerami-muted)]">مقعد {item.seatNo}</div>}
+                              {col.key !== 'DONE' && (
+                                <div className="mt-1 flex flex-wrap gap-1">
+                                  {next && (
+                                    <Button size="sm" variant={item.kitchenStatus === 'NEW' ? 'primary' : 'success'} leadingIcon={next.icon}
+                                      onClick={() => act(item.id, next.to, `تم: ${next.label}`)}>
+                                      {item.kitchenStatus === 'PREPARING' ? 'عنصر جاهز' : next.label}
+                                    </Button>
+                                  )}
+                                  {item.kitchenStatus === 'READY' && (
+                                    <Button size="sm" variant="ghost" iconOnly title="إعادة للتحضير" leadingIcon={<BellRing size={13} />}
+                                      onClick={() => act(item.id, 'PREPARING', 'أُعيد الصنف للتحضير')} />
+                                  )}
+                                  <Button size="sm" variant="ghost" iconOnly title="إلغاء العنصر" className="text-danger" leadingIcon={<Ban size={13} />}
+                                    onClick={() => setVoidItemId(item.id)} />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {col.key !== 'DONE' && (
+                        <div className="mt-2 flex flex-wrap gap-1 border-t pt-2">
+                          {advanceable.length > 1 && (
+                            <Button size="sm" variant="secondary" onClick={() => advanceGroup(g, col.key === 'NEW' ? 'بدء تحضير الطلب' : 'تقدّم الطلب')}>
+                              {col.key === 'NEW' ? 'بدء الكل' : col.key === 'READY' ? 'تسليم الكل' : 'إكمال الطلب'}
+                            </Button>
+                          )}
+                          <Button size="sm" variant="ghost" iconOnly title={isPostponed ? 'إلغاء التأجيل' : 'تأجيل الطلب'} leadingIcon={<PauseCircle size={14} />} onClick={() => postpone(g)} />
+                          <Button size="sm" variant="ghost" iconOnly title="طلب مساعدة" leadingIcon={<HandHelping size={14} />} onClick={() => help(g)} />
+                          <Button size="sm" variant="ghost" iconOnly title="طباعة تذكرة المطبخ" leadingIcon={<Printer size={14} />} onClick={() => printTicket(g)} />
+                        </div>
+                      )}
+                    </Card>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <PromptModal open={!!voidItemId} onClose={() => setVoidItemId(null)} onSubmit={submitVoid}
+        title="إلغاء بند من الطلب" label="سبب الإلغاء" confirmLabel="إلغاء البند" danger />
+    </div>
+  );
+};

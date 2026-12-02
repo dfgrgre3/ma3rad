@@ -175,6 +175,40 @@ const FAMILY_HIDDEN_PATHS: Record<string, string[]> = {
     '/customers/imported-products', '/customers/*/imported-products',
     '/retail',
   ],
+  // Food service (restaurants & cafés): own POS/orders/kitchen/delivery —
+  // no hotel, workshop, school, factory, fleet, showroom, retail POS,
+  // quotations/orders/returns cycle, projects or customer-credit pages.
+  food_service: [
+    '/hospitality',
+    '/workshop',
+    '/education',
+    '/time-billing',
+    '/manufacturing',
+    '/construction-estimate',
+    '/fleet/dashboard',
+    '/vehicles',
+    '/drivers',
+    '/retail',
+    '/ceramics',
+    '/pos',
+    '/inventory/showroom-stock',
+    '/customers/imported-products', '/customers/*/imported-products',
+    '/promotions',
+    '/quotations',
+    '/orders',
+    '/returns',
+    '/projects',
+    '/deliveries',
+    '/sales/targets',
+    '/sales/credit-control',
+    '/daily/debts',
+    '/finance/receivables',
+    '/finance/debts',
+    '/finance/other-receivables',
+    '/finance/installments',
+    '/finance/epayment-settlements',
+    '/employees/commissions',
+  ],
 };
 
 /** Extra pages hidden for a specific activity on top of its family rules. */
@@ -187,10 +221,191 @@ const ACTIVITY_HIDDEN_PATHS: Record<string, string[]> = {
   ecommerce: ['/inventory/showroom-stock'],
   // Import/export traders run no delivery fleet of their own.
   import_export: ['/fleet/dashboard', '/vehicles', '/drivers'],
+  // Restaurants: HR complaints & labor-relations page is not used.
+  restaurant: [
+    '/hr/complaints',
+    '/hr/overtime',
+    '/hr/permissions-missions',
+    '/hr/hse',
+    '/hr/movements',
+    '/hr/onboarding',
+    '/hr/shifts',
+    // Sales-hub tabs a restaurant does not use.
+    '/sales/after-sales',
+    '/sales/availability',
+    '/sales/cycle',
+    '/sales/orders-deposits',
+    '/sales/reservations',
+    // Inventory-hub tabs a restaurant does not use: transfers & the internal
+    // warehouse lifecycle, ledger, counts, valuation, adjustments, ABC
+    // analytics, shelf locations/bins, GL reconciliation, serials/IMEI and
+    // intercompany supply.
+    // Transfers, ledger (stock movements), counts, valuation, adjustments and
+    // material issues are visible: restaurants need them for stock control.
+    '/inventory/picking',
+    '/inventory/packaging',
+    '/inventory/bin-putaway',
+    '/inventory/analytics',
+    '/inventory/locations',
+    '/inventory/reconciliation',
+    '/inventory/serials',
+    '/inventory/intercompany',
+    '/inventory/cycle-counting',
+    // Product tooling a restaurant does not use.
+    '/products/barcodes',
+    '/products/units',
+    // CRM hub dashboard, activities & campaigns (leads/pipeline stay).
+    '/crm/hub',
+    '/crm/dashboard',
+    '/crm/activities',
+    '/crm/campaigns',
+    // Finance pages a restaurant does not use.
+    '/finance/calendar',
+    '/finance/fiscal-closing',
+    '/finance/cheques',
+    '/finance/bank-reconciliation',
+    '/finance/treasury',
+    '/finance/consistency-audit',
+    '/finance/cash-forecast',
+    '/finance/intercompany',
+    '/finance/product-costing',
+    // Factories / plant sites are not part of a restaurant.
+    '/factories',
+    // Facilities & operating assets management.
+    '/facility-management',
+    // CMMS equipment-maintenance system.
+    '/operations/maintenance',
+    // Operations calendar & events.
+    '/operations/calendar',
+    // Operational quality-management system.
+    '/operations/quality',
+    // Generic shared pages that do not belong to a restaurant workflow.
+    '/customers/ready-deliveries',
+    '/crm/leads',
+    '/crm/pipeline',
+    '/partners',
+    '/brands',
+    '/pricing',
+    '/products/attributes',
+    '/purchases/quotations',
+    '/purchases/claims',
+    '/finance/assets',
+    '/finance/consolidation',
+    '/finance/budgets-cost-centers',
+    '/hr/workforce-planning',
+    '/hr/social-insurance',
+    '/operations/shifts',
+    '/contracts',
+    '/reports/category/credit',
+  ],
   // Pure logistics/warehousing: no import-document tracking page.
   logistics: ['/customers/imported-products', '/customers/*/imported-products'],
   // Import/export keeps the import-tracking page — it is core to their workflow.
 };
+
+/**
+ * Paths hidden only on an exact match — unlike ACTIVITY_HIDDEN_PATHS these do
+ * not cover child routes. Used for hub landing tabs (e.g. `/inventory`) whose
+ * sibling tabs live under the same prefix and must stay visible.
+ */
+const ACTIVITY_EXACT_HIDDEN_PATHS: Record<string, string[]> = {
+  // Restaurants keep the inventory hub dashboard (home page KPIs).
+};
+
+/**
+ * Dedicated surface for activities that fully specialize the app: only the
+ * listed prefixes stay visible and every other path is hidden. Explicit
+ * hidden-path rules above still win inside the allowlist, so family/activity
+ * entries keep subtracting pages from the allowed surface.
+ */
+const ACTIVITY_VISIBLE_PREFIXES: Record<string, string[]> = {
+  // مطاعم ومقاهي: every /restaurant/* screen plus the shared sales, catalog,
+  // stock, customers, finance, operations and reports pages the restaurant
+  // profile enables. The generic dashboard, retail POS, manufacturing,
+  // fleet, projects, education and hospitality pages stay hidden.
+  restaurant: [
+    '/restaurant',
+    '/sales',
+    '/daily',
+    '/cashboxes',
+    '/products',
+    '/categories',
+    '/inventory',
+    '/customers',
+    '/crm',
+    '/suppliers',
+    '/purchases',
+    '/finance',
+    '/branches',
+    '/warehouses',
+    '/operations',
+    '/employees',
+    '/hr',
+    '/reports',
+    '/approvals',
+    '/documents',
+    '/settings',
+    '/users',
+    '/admin',
+    '/notifications',
+    '/audit',
+    '/security',
+    '/backup',
+    '/system-health',
+    '/data-import',
+    '/central-activation',
+    '/custom',
+  ],
+};
+
+/** Landing screen used when the activity hides the generic dashboard. */
+const ACTIVITY_HOME_PATHS: Record<string, string> = {
+  restaurant: '/restaurant',
+};
+
+/**
+ * Default sidebar group order per activity (used until an admin saves a custom
+ * order). Listed groups come first; the rest keep their declared order.
+ */
+const ACTIVITY_GROUP_ORDER: Record<string, string[]> = {
+  restaurant: [
+    'restaurant', 'restaurant-menu', 'restaurant-customers', 'daily', 'sales', 'products-pricing', 'inventory', 'purchasing',
+    'crm', 'finance', 'hr', 'reports', 'operations', 'documents', 'system',
+  ],
+};
+
+/** Sidebar groups folded into another group for an activity (fewer sections). */
+const ACTIVITY_GROUP_MERGE: Record<string, Record<string, string>> = {
+  restaurant: {
+    'warehouse-ops': 'inventory',
+    'finance-accounting': 'finance',
+    'hr-payroll': 'hr',
+    'hr-development': 'hr',
+    daily: 'sales',
+    crm: 'sales',
+    'products-pricing': 'inventory',
+    documents: 'reports',
+    operations: 'system',
+  },
+};
+
+export function getActivityGroupMerge(
+  businessType: string = getEffectiveBusinessType(),
+): Record<string, string> {
+  return ACTIVITY_GROUP_MERGE[businessType] ?? {};
+}
+
+export function getActivityGroupOrder(
+  businessType: string = getEffectiveBusinessType(),
+): string[] {
+  return ACTIVITY_GROUP_ORDER[businessType] ?? [];
+}
+
+export function getActivityHomePath(
+  businessType: string = getEffectiveBusinessType(),
+): string {
+  return ACTIVITY_HOME_PATHS[businessType] ?? '/dashboard';
+}
 
 /**
  * Pages that belong to a single activity only — hidden for every other
@@ -199,10 +414,11 @@ const ACTIVITY_HIDDEN_PATHS: Record<string, string[]> = {
  */
 const ACTIVITY_EXCLUSIVE_PATHS: Record<string, string[]> = {
   '/ceramics': ['ceramics'],
+  '/restaurant': ['restaurant'],
 };
 
 function resolveHiddenPaths(businessType: string): string[] {
-  const familyId = getBusinessProfile(businessType).familyId;
+  const familyId = getBusinessProfile(businessType)?.familyId;
   const exclusive = Object.entries(ACTIVITY_EXCLUSIVE_PATHS)
     .filter(([, allowed]) => !allowed.includes(businessType))
     .map(([path]) => path);
@@ -240,7 +456,17 @@ export function isActivityPathHidden(
   pathname: string,
   businessType: string = getEffectiveBusinessType(),
 ): boolean {
-  return resolveHiddenPaths(businessType).some((hidden) => matchesHiddenPath(hidden, pathname));
+  if (resolveHiddenPaths(businessType).some((hidden) => matchesHiddenPath(hidden, pathname))) {
+    return true;
+  }
+  if ((ACTIVITY_EXACT_HIDDEN_PATHS[businessType] ?? []).includes(pathname)) {
+    return true;
+  }
+  const visiblePrefixes = ACTIVITY_VISIBLE_PREFIXES[businessType];
+  if (!visiblePrefixes) return false;
+  return !visiblePrefixes.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
 }
 
 export default getActivityHiddenPaths;

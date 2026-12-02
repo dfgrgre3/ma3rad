@@ -1,6 +1,5 @@
 import React from 'react';
 import { StockTransfersHeader } from './components/StockTransfersHeader';
-import { StockTransfersTabs } from './components/StockTransfersTabs';
 import { WorkflowTransfersTable } from './components/WorkflowTransfersTable';
 import { TransferHistoryTable } from './components/TransferHistoryTable';
 import { WarehouseSummaryGrid } from './components/WarehouseSummaryGrid';
@@ -11,7 +10,6 @@ import { useStockTransfers } from '../../../hooks/pages/inventory/stock-transfer
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { usePageAccess } from '../../../hooks/domains/licensing/usePageAccess';
-import type { StockTransferTab } from '../../../types/inventory/stockTransfers';
 
 export const StockTransfersPage: React.FC = () => {
   const actor = AuthService.getCurrentUser();
@@ -34,6 +32,12 @@ export const StockTransfersPage: React.FC = () => {
     warehouses,
     allProducts,
     warehouseSummary,
+    selectedWarehouse,
+    setSelectedWarehouse,
+    dateFrom,
+    setDateFrom,
+    dateTo,
+    setDateTo,
     statusFilter,
     setStatusFilter,
     interSiteOnly,
@@ -48,6 +52,10 @@ export const StockTransfersPage: React.FC = () => {
     setToWhId,
     requestNotes,
     setRequestNotes,
+    transferDate,
+    setTransferDate,
+    handleSaveDraft,
+    handleSubmitDraft,
     requestItems,
     setRequestItems,
     receivingTransfer,
@@ -58,6 +66,8 @@ export const StockTransfersPage: React.FC = () => {
     detailTransfer,
     setDetailTransfer,
     detailItems,
+    detailReceipts,
+    detailBatches,
     openCreateModal,
     addRequestRow,
     handleRemoveItemRow,
@@ -71,13 +81,6 @@ export const StockTransfersPage: React.FC = () => {
     handleViewDetails,
   } = useStockTransfers();
 
-  const viewTab: StockTransferTab =
-    (activeTab === 'summary' && !canViewSummary)
-      ? (canViewTransferList ? 'history' : 'summary')
-      : (!canViewTransferList && (activeTab === 'workflow' || activeTab === 'history'))
-        ? (canViewSummary ? 'summary' : 'history')
-        : activeTab;
-
   return (
     <div className="h-full flex flex-col bg-surface-muted text-ink overflow-hidden">
       <StockTransfersHeader
@@ -87,47 +90,98 @@ export const StockTransfersPage: React.FC = () => {
         onRefresh={loadData}
       />
 
-      <StockTransfersTabs
-        activeTab={viewTab}
-        onTabChange={setActiveTab}
-        workflowCount={workflowTransfers.length}
-        historyCount={transfers.length}
-        statusFilter={statusFilter}
-        onStatusFilterChange={setStatusFilter}
-        canViewSummary={canViewSummary}
-        canViewList={canViewTransferList}
-      />
+      <div className="flex-1 overflow-auto p-6 space-y-6">
+        {canViewSummary && (
+          <section className="space-y-3">
+            <h2 className="text-sm font-bold text-ink">ملخص أرصدة المخازن</h2>
+            <WarehouseSummaryGrid warehouseSummary={warehouseSummary} />
+          </section>
+        )}
 
-      <div className="flex-1 overflow-auto p-6">
-        {(viewTab === 'workflow' || viewTab === 'history') && (
-          <label className="mb-3 inline-flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-bold text-ink-secondary">
-            <input
-              type="checkbox"
-              checked={interSiteOnly}
-              onChange={(e) => setInterSiteOnly(e.target.checked)}
-              className="h-3.5 w-3.5 accent-primary"
+        {canViewTransferList && (
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-sm font-bold text-ink">
+                طلبات التحويل قيد التنفيذ ({workflowTransfers.length})
+              </h2>
+              <div className="flex flex-wrap items-center gap-3">
+                <select
+                  value={selectedWarehouse}
+                  onChange={(e) => setSelectedWarehouse(e.target.value)}
+                  className="ui-input h-8 text-xs"
+                  aria-label="تصفية حسب المخزن"
+                >
+                  <option value="">كل المخازن</option>
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>{w.name}</option>
+                  ))}
+                </select>
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className="ui-input h-8 text-xs"
+                  aria-label="من تاريخ"
+                  title="من تاريخ"
+                />
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="ui-input h-8 text-xs"
+                  aria-label="إلى تاريخ"
+                  title="إلى تاريخ"
+                />
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="ui-input h-8 text-xs"
+                  aria-label="تصفية حسب الحالة"
+                >
+                  <option value="">كل الحالات الجارية</option>
+                  <option value="DRAFT">مسودة</option>
+                  <option value="REQUESTED">طلب جديد (بانتظار الاعتماد)</option>
+                  <option value="APPROVED">معتمد</option>
+                  <option value="PREPARING">قيد التجهيز</option>
+                  <option value="IN_TRANSIT">في الطريق</option>
+                  <option value="RECEIVED_PARTIAL">استلام جزئي</option>
+                </select>
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-bold text-ink-secondary">
+                  <input
+                    type="checkbox"
+                    checked={interSiteOnly}
+                    onChange={(e) => setInterSiteOnly(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-primary"
+                  />
+                  تحويلات بين المصانع فقط
+                </label>
+              </div>
+            </div>
+            <WorkflowTransfersTable
+              transfers={workflowTransfers}
+              canApprove={canApprove}
+              canExecute={canExecute}
+              canReceive={canReceive}
+              canCreate={canCreateTransfer}
+              onSubmitDraft={handleSubmitDraft}
+              onViewDetails={handleViewDetails}
+              onApprove={handleApprove}
+              onReject={handleReject}
+              onPrepare={handlePrepare}
+              onDispatch={handleDispatch}
+              onOpenReceive={handleOpenReceive}
             />
-            تحويلات بين المصانع فقط
-          </label>
-        )}
-        {viewTab === 'workflow' && (
-          <WorkflowTransfersTable
-            transfers={workflowTransfers}
-            canApprove={canApprove}
-            canExecute={canExecute}
-            canReceive={canReceive}
-            onViewDetails={handleViewDetails}
-            onApprove={handleApprove}
-            onReject={handleReject}
-            onPrepare={handlePrepare}
-            onDispatch={handleDispatch}
-            onOpenReceive={handleOpenReceive}
-          />
+          </section>
         )}
 
-        {viewTab === 'history' && <TransferHistoryTable transfers={transfers} />}
-
-        {viewTab === 'summary' && <WarehouseSummaryGrid warehouseSummary={warehouseSummary} />}
+        {canViewTransferList && (
+          <section className="space-y-3">
+            <h2 className="text-sm font-bold text-ink">
+              سجل التحويلات المكتملة ({transfers.length})
+            </h2>
+            <TransferHistoryTable transfers={transfers} />
+          </section>
+        )}
       </div>
 
       {showCreateModal && canCreateTransfer && (
@@ -138,6 +192,9 @@ export const StockTransfersPage: React.FC = () => {
           toWhId={toWhId}
           onFromWhChange={setFromWhId}
           onToWhChange={setToWhId}
+          transferDate={transferDate}
+          onTransferDateChange={setTransferDate}
+          onSaveDraft={handleSaveDraft}
           requestNotes={requestNotes}
           onRequestNotesChange={setRequestNotes}
           requestItems={requestItems}
@@ -161,7 +218,7 @@ export const StockTransfersPage: React.FC = () => {
       )}
 
       {detailTransfer && (
-        <TransferDetailsModal transfer={detailTransfer} items={detailItems} onClose={() => setDetailTransfer(null)} />
+        <TransferDetailsModal transfer={detailTransfer} items={detailItems} receipts={detailReceipts} batchAllocations={detailBatches} onClose={() => setDetailTransfer(null)} />
       )}
     </div>
   );

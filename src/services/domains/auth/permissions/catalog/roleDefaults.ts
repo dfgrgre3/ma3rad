@@ -100,6 +100,7 @@ export const ROLE_DEFAULTS: Record<string, string[]> = {
     'quotations.view', 'quotations.export', 'orders.view', 'orders.export', 'returns.view', 'returns.export', 'returns.create',
     'customers.view', 'customers.create', 'customers.payment',
     'cashier.view', 'cashier.expense', 'cashier.shift', 'cashier.shift.open', 'cashier.shift.close',
+    'restaurant.view', 'restaurant.orders.create', 'restaurant.orders.update', 'restaurant.menu.view',
     'approvals.create', 'crm.view', 'notifications.view',
     'documents.view', 'hr.leave.view', 'loyalty.view',
     'hr.selfservice.view', 'hr.selfservice.request',

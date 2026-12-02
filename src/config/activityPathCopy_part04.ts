@@ -17,6 +17,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('حضور الكوادر', 'سجل حضور وانصراف الكوادر الطبية.'),
     education: c('حضور المعلمين', 'سجل حضور وانصراف المعلمين والموظفين.'),
     professional_services: c('حضور الموظفين', 'سجل حضور وانصراف موظفي المكتب.'),
+    food_service: c('حضور الموظفين', 'سجل حضور وانصراف موظفي المطعم.'),
   },
   '/employees/payroll': {
     retail: c('الرواتب', 'كشوف رواتب موظفي المعرض.'),
@@ -28,6 +29,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('الرواتب', 'كشوف رواتب الكوادر الطبية والموظفين.'),
     education: c('الرواتب', 'كشوف رواتب المعلمين والموظفين.'),
     professional_services: c('الرواتب', 'كشوف رواتب موظفي المكتب.'),
+    food_service: c('الرواتب', 'كشوف رواتب موظفي المطعم.'),
   },
   '/employees/payroll/payslips': {
     retail: c('قسائم الرواتب', 'قسائم رواتب موظفي المعرض.'),
@@ -39,6 +41,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('قسائم الرواتب', 'قسائم رواتب الكوادر الطبية.'),
     education: c('قسائم الرواتب', 'قسائم رواتب المعلمين والموظفين.'),
     professional_services: c('قسائم الرواتب', 'قسائم رواتب موظفي المكتب.'),
+    food_service: c('قسائم الرواتب', 'قسائم رواتب موظفي المطعم.'),
   },
   '/employees/payroll/calendar': {
     retail: c('تقويم الرواتب', 'مواعيد دورات الرواتب للمعرض.'),
@@ -50,6 +53,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('تقويم الرواتب', 'مواعيد دورات الرواتب للمنشأة.'),
     education: c('تقويم الرواتب', 'مواعيد دورات الرواتب للمؤسسة.'),
     professional_services: c('تقويم الرواتب', 'مواعيد دورات الرواتب للمكتب.'),
+    food_service: c('تقويم الرواتب', 'مواعيد دورات الرواتب للمطعم.'),
   },
   '/employees/commissions': {
     retail: c('العمولات', 'عمولات البائعين على مبيعات المعرض.'),
@@ -72,6 +76,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('إجازات الكوادر', 'طلبات وإجازات الكوادر الطبية.'),
     education: c('الإجازات', 'طلبات وإجازات المعلمين والموظفين.'),
     professional_services: c('الإجازات', 'طلبات وإجازات موظفي المكتب.'),
+    food_service: c('الإجازات', 'طلبات وإجازات موظفي المطعم.'),
   },
   '/employees/contracts': {
     retail: c('عقود الموظفين', 'عقود عمل موظفي المعرض ومواعيدها.'),
@@ -83,6 +88,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('عقود الكوادر', 'عقود عمل الكوادر الطبية.'),
     education: c('عقود المعلمين', 'عقود عمل المعلمين والموظفين.'),
     professional_services: c('عقود الموظفين', 'عقود عمل موظفي المكتب.'),
+    food_service: c('عقود الموظفين', 'عقود عمل موظفي المطعم ومواعيدها.'),
   },
   '/employees/documents': {
     retail: c('مستندات الموظفين', 'مستندات وشهادات موظفي المعرض.'),
@@ -94,6 +100,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('مستندات الكوادر', 'مستندات وشهادات الكوادر الطبية.'),
     education: c('مستندات المعلمين', 'مستندات وشهادات المعلمين والموظفين.'),
     professional_services: c('مستندات الموظفين', 'مستندات وشهادات موظفي المكتب.'),
+    food_service: c('مستندات الموظفين', 'مستندات وشهادات موظفي المطعم.'),
   },
   '/employees/recruitment': {
     retail: c('التوظيف', 'وظائف شاغرة ومرشحون لموظفي المعرض.'),
@@ -105,6 +112,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('توظيف الكوادر', 'وظائف شاغرة ومرشحون للكوادر الطبية.'),
     education: c('توظيف المعلمين', 'وظائف شاغرة ومرشحون للمعلمين.'),
     professional_services: c('التوظيف', 'وظائف شاغرة ومرشحون لموظفي المكتب.'),
+    food_service: c('التوظيف', 'وظائف شاغرة ومرشحون لموظفي المطعم.'),
   },
 
   // ---- HR hub ----
@@ -118,6 +126,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('الهيكل التنظيمي', 'الأقسام والمناصب في المنشأة.'),
     education: c('الهيكل التنظيمي', 'الأقسام والمناصب في المؤسسة.'),
     professional_services: c('الهيكل التنظيمي', 'الأقسام والمناصب في المكتب.'),
+    food_service: c('الهيكل التنظيمي', 'الأقسام والمناصب في المطعم.'),
   },
   '/hr/performance': {
     retail: c('تقييم الأداء', 'تقييمات أداء موظفي المعرض.'),
@@ -129,6 +138,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('تقييم أداء الكوادر', 'تقييمات أداء الكوادر الطبية.'),
     education: c('تقييم أداء المعلمين', 'تقييمات أداء المعلمين.'),
     professional_services: c('تقييم الأداء', 'تقييمات أداء موظفي المكتب.'),
+    food_service: c('تقييم الأداء', 'تقييمات أداء موظفي المطعم.'),
   },
   '/hr/training': {
     retail: c('التدريب', 'خطط وتسجيلات تدريب موظفي المعرض.'),
@@ -140,6 +150,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('تدريب الكوادر', 'خطط وتسجيلات تدريب الكوادر الطبية.'),
     education: c('تدريب المعلمين', 'خطط وتسجيلات تدريب المعلمين.'),
     professional_services: c('التدريب', 'خطط وتسجيلات تدريب موظفي المكتب.'),
+    food_service: c('التدريب', 'خطط وتسجيلات تدريب موظفي المطعم.'),
   },
   '/hr/discipline': {
     retail: c('الانضباط', 'مخالفات وتنبيهات انضباط موظفي المعرض.'),
@@ -151,6 +162,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('انضباط الكوادر', 'مخالفات وتنبيهات انضباط الكوادر الطبية.'),
     education: c('انضباط المعلمين', 'مخالفات وتنبيهات انضباط المعلمين.'),
     professional_services: c('الانضباط', 'مخالفات وتنبيهات انضباط موظفي المكتب.'),
+    food_service: c('الانضباط', 'مخالفات وتنبيهات انضباط موظفي المطعم.'),
   },
   '/hr/benefits': {
     retail: c('المزايا', 'مزايا وبدلات موظفي المعرض.'),
@@ -162,6 +174,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('مزايا الكوادر', 'مزايا وبدلات الكوادر الطبية.'),
     education: c('مزايا المعلمين', 'مزايا وبدلات المعلمين.'),
     professional_services: c('المزايا', 'مزايا وبدلات موظفي المكتب.'),
+    food_service: c('المزايا', 'مزايا وبدلات موظفي المطعم.'),
   },
   '/hr/self-service': {
     retail: c('الخدمة الذاتية', 'بوابة الموظفين لعرض بياناتهم وطلباتهم.'),
@@ -173,6 +186,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('الخدمة الذاتية', 'بوابة الكوادر لعرض بياناتهم وطلباتهم.'),
     education: c('الخدمة الذاتية', 'بوابة المعلمين لعرض بياناتهم وطلباتهم.'),
     professional_services: c('الخدمة الذاتية', 'بوابة الموظفين لعرض بياناتهم وطلباتهم.'),
+    food_service: c('الخدمة الذاتية', 'بوابة الموظفين لعرض بياناتهم وطلباتهم.'),
   },
   '/hr/workforce-planning': {
     retail: c('تخطيط القوى العاملة', 'تخطيط احتياجات الموظفين للمعرض.'),
@@ -195,6 +209,7 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('التسويات الختامية', 'تسويات نهاية خدمة الكوادر الطبية.'),
     education: c('التسويات الختامية', 'تسويات نهاية خدمة المعلمين.'),
     professional_services: c('التسويات الختامية', 'تسويات نهاية خدمة موظفي المكتب.'),
+    food_service: c('التسويات الختامية', 'تسويات نهاية خدمة موظفي المطعم.'),
   },
   '/hr/social-insurance': {
     retail: c('التأمينات', 'اشتراكات وتأمينات موظفي المعرض.'),
@@ -217,5 +232,6 @@ export const ACTIVITY_PATH_COPY_PART4: Record<string, FamilyCopy> = {
     healthcare: c('أجهزة الحضور', 'ربط أجهزة البصمة والحضور بالمنشأة.'),
     education: c('أجهزة الحضور', 'ربط أجهزة البصمة والحضور بالمؤسسة.'),
     professional_services: c('أجهزة الحضور', 'ربط أجهزة البصمة والحضور بالمكتب.'),
+    food_service: c('أجهزة الحضور', 'ربط أجهزة البصمة والحضور بالمطعم.'),
   },
 };

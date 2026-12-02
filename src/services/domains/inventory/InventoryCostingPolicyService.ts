@@ -85,16 +85,11 @@ export class InventoryCostingPolicyService {
     return row?.value === 'FIFO' ? 'FIFO' : 'AVERAGE_COST';
   }
 
-  public setCostingMethod(method: 'FIFO' | 'AVERAGE_COST', updatedBy: string): void {
+  public setCostingMethod(method: 'FIFO' | 'AVERAGE_COST', _updatedBy: string): void {
     this.requirePermission('inventory.costing.method.set');
     this.db.run(
       `UPDATE system_settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key='costingMethod'`,
       [method]
-    );
-    this.db.run(
-      `INSERT INTO inventory_costing_log (event_type, details, changed_by, changed_at)
-       VALUES ('COSTING_METHOD_CHANGE', ?, CURRENT_TIMESTAMP, ?)`,
-      [method, updatedBy]
     );
   }
 }

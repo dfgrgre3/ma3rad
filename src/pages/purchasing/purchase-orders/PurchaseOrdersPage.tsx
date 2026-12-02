@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ClipboardCheck, Plus, Search, X, Loader2, Trash2, Eye, RefreshCw, Truck, Send, Ban, CheckCircle2 } from 'lucide-react';
+import { ClipboardCheck, Plus, Search, X, Loader2, Trash2, Eye, RefreshCw, Truck, Send, Ban, CheckCircle2, Printer, Pencil } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useActivityPageCopy, useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
 import { PurchaseOrderService, PurchaseOrderRow, PurchaseOrderStatus } from '../../../services/domains/purchases/PurchaseOrderService';
@@ -18,6 +18,7 @@ import { OperationalFieldService, type OperationalFieldDefinition } from '../../
 import { OperationalFieldsForm } from '../../../components/products/OperationalFieldsForm';
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
 import { ProductPicker } from '../../../components/products/ProductPicker';
+import { printPurchaseOrder } from '../../../utils/purchases/printPurchaseOrder';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج.م';
 
@@ -61,6 +62,11 @@ export const PurchaseOrdersPage: React.FC = () => {
   const [warehouseId, setWarehouseId] = useState('');
   const [expectedDate, setExpectedDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [paymentTerms, setPaymentTerms] = useState('');
+  const [discount, setDiscount] = useState(0);
+  const [tax, setTax] = useState(0);
+  const [shipping, setShipping] = useState(0);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [lines, setLines] = useState<Line[]>([{ productId: '', quantityM2: 0, unitCost: 0, boxesCount: 0 }]);
   const [saving, setSaving] = useState(false);
   const [fields, setFields] = useState<OperationalFieldDefinition[]>([]);
@@ -89,13 +95,21 @@ export const PurchaseOrdersPage: React.FC = () => {
     navigate(`/purchases/orders/${row.id}`);
   };
 
-  const openModal = () => {
+  const openModal = (editRow?: PurchaseOrderRow) => {
     try {
       setSuppliers(new SupplierService().getAllSuppliers());
       setWarehouses(new OperationsService().getWarehouses().map((w) => ({ id: w.id, name: w.name })));
       setProducts(new ProductService().getAllProducts());
-      setSupplierId(''); setWarehouseId(''); setExpectedDate(''); setNotes('');
-      setLines([{ productId: '', quantityM2: 0, unitCost: 0, boxesCount: 0 }]);
+      const full = editRow ? service.getOrderById(editRow.id) : null;
+      if (editRow && !full) throw new Error('أمر الشراء غير موجود.');
+      setEditingId(full ? full.id : null);
+      setSupplierId(full?.supplierId || ''); setWarehouseId(full?.warehouseId || '');
+      setExpectedDate(full?.expectedDate || ''); setNotes(full?.notes || '');
+      setPaymentTerms(full?.paymentTerms || '');
+      setDiscount(full?.discountAmount || 0); setTax(full?.taxAmount || 0); setShipping(full?.shippingCost || 0);
+      setLines(full
+        ? full.items.map((i) => ({ productId: i.productId, quantityM2: i.quantityM2, unitCost: i.unitCost, boxesCount: i.boxesCount }))
+        : [{ productId: '', quantityM2: 0, unitCost: 0, boxesCount: 0 }]);
       setValues({});
       setModalOpen(true);
     } catch (e: any) { toast.error(e?.message); }
@@ -109,6 +123,15 @@ export const PurchaseOrdersPage: React.FC = () => {
   };
 
   const subtotal = lines.reduce((sum, line) => sum + (Number(line.quantityM2) || 0) * (Number(line.unitCost) || 0), 0);
+  const grandTotal = subtotal - (Number(discount) || 0) + (Number(tax) || 0) + (Number(shipping) || 0);
+
+  const printRow = (row: PurchaseOrderRow) => {
+    try {
+      const full = service.getOrderById(row.id);
+      if (!full) throw new Error('أمر الشراء غير موجود.');
+      printPurchaseOrder(full);
+    } catch (e: any) { toast.error(e?.message || 'تعذرت الطباعة.'); }
+  };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -118,19 +141,22 @@ export const PurchaseOrdersPage: React.FC = () => {
     if (items.length === 0) return toast.error('أضف صنفًا واحدًا على الأقل.');
     setSaving(true);
     try {
-      fieldService.validateRecordValues('purchase_orders', values, 'create');
-      const created = service.createOrder({
+      fieldService.validateRecordValues('purchase_orders', values, editingId ? 'update' : 'create');
+      const payload = {
         supplierId, warehouseId, expectedDate: expectedDate || undefined, notes: notes || undefined,
+        paymentTerms: paymentTerms || undefined,
+        discountAmount: Number(discount) || 0, taxAmount: Number(tax) || 0, shippingCost: Number(shipping) || 0,
         items: items.map((line) => ({
           productId: line.productId,
           quantityM2: Number(line.quantityM2),
           boxesCount: line.boxesCount || undefined,
           unitCost: Number(line.unitCost),
         })),
-      });
-      fieldService.setRecordValues('purchase_orders', created.id, values, 'create');
+      };
+      const created = editingId ? service.updateOrder(editingId, payload) : service.createOrder(payload);
+      fieldService.setRecordValues('purchase_orders', created.id, values, editingId ? 'update' : 'create');
       setValues({});
-      toast.success('تم إنشاء أمر الشراء كمسودة.');
+      toast.success(editingId ? 'تم تعديل أمر الشراء.' : 'تم إنشاء أمر الشراء كمسودة.');
       setModalOpen(false);
       load();
     } catch (err: any) {
@@ -166,7 +192,7 @@ export const PurchaseOrdersPage: React.FC = () => {
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
             {canCreate && canManageItems && (
-              <button onClick={openModal} className="flex items-center gap-2 px-4 py-2 bg-warning hover:bg-warning text-white rounded-xl text-sm font-bold">
+              <button onClick={() => openModal()} className="flex items-center gap-2 px-4 py-2 bg-warning hover:bg-warning text-white rounded-xl text-sm font-bold">
                 <Plus className="w-4 h-4" /> {newPurchaseOrderLabel}
               </button>
             )}
@@ -213,8 +239,10 @@ export const PurchaseOrdersPage: React.FC = () => {
                               render: (row) => (
                                 <div className="flex flex-wrap items-center gap-1">
                                   <button onClick={() => openDetails(row)} className="p-1.5 rounded-lg bg-surface-muted border border-line text-ink-secondary" title="تفاصيل"><Eye className="w-3.5 h-3.5" /></button>
+                                  <button onClick={() => printRow(row)} className="p-1.5 rounded-lg bg-surface-muted border border-line text-ink-secondary" title="طباعة أمر الشراء"><Printer className="w-3.5 h-3.5" /></button>
+                                  {canUpdate && row.status === 'DRAFT' && <button onClick={() => openModal(row)} className="p-1.5 rounded-lg bg-surface-muted border border-line text-ink-secondary" title="تعديل أمر الشراء"><Pencil className="w-3.5 h-3.5" /></button>}
                                   {canUpdate && row.status === 'DRAFT' && <button onClick={() => changeStatus(row, 'SENT')} className="p-1.5 rounded-lg bg-accent-soft border border-accent-border text-primary" title="إرسال للمورد"><Send className="w-3.5 h-3.5" /></button>}
-                                  {canUpdate && row.status === 'SENT' && <button onClick={() => changeStatus(row, 'CONFIRMED')} className="p-1.5 rounded-lg bg-accent-soft border border-accent-border text-primary" title="تأكيد"><CheckCircle2 className="w-3.5 h-3.5" /></button>}
+                                  {canUpdate && row.status === 'SENT' && <button onClick={() => changeStatus(row, 'CONFIRMED')} className="p-1.5 rounded-lg bg-accent-soft border border-accent-border text-primary" title="اعتماد الأمر"><CheckCircle2 className="w-3.5 h-3.5" /></button>}
                                   {canCreate && canViewReceipts && !['RECEIVED', 'CANCELLED'].includes(row.status) && <button onClick={() => receive(row)} className="p-1.5 rounded-lg bg-success-soft border border-success-border text-success" title="استلام وترحيل فاتورة"><Truck className="w-3.5 h-3.5" /></button>}
                                   {canUpdate && !['RECEIVED', 'CANCELLED'].includes(row.status) && <button onClick={() => { if (confirm('إلغاء أمر الشراء؟')) changeStatus(row, 'CANCELLED'); }} className="p-1.5 rounded-lg bg-danger-soft border border-danger-border text-danger" title="إلغاء"><Ban className="w-3.5 h-3.5" /></button>}
                                 </div>
@@ -234,7 +262,7 @@ export const PurchaseOrdersPage: React.FC = () => {
         <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-surface rounded-2xl border border-line shadow-2xl max-w-3xl w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-extrabold">أمر شراء جديد</h3>
+              <h3 className="text-base font-extrabold">{editingId ? 'تعديل أمر شراء' : 'أمر شراء جديد'}</h3>
               <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken"><X className="w-4 h-4" /></button>
             </div>
             <form onSubmit={submit} className="space-y-3 text-xs">
@@ -256,6 +284,10 @@ export const PurchaseOrdersPage: React.FC = () => {
                 <div>
                   <label className="font-bold text-ink block mb-1">تاريخ التوريد المتوقع</label>
                   <input type="date" value={expectedDate} onChange={(e) => setExpectedDate(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line" />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="font-bold text-ink block mb-1">شروط الدفع</label>
+                  <input type="text" value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} placeholder="مثال: آجل 30 يوماً من الاستلام" className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line" />
                 </div>
               </div>
 
@@ -293,9 +325,15 @@ export const PurchaseOrdersPage: React.FC = () => {
               <div><label className="font-bold text-ink block mb-1">ملاحظات</label><textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line" /></div>
               <OperationalFieldsForm fields={fields} values={values} onChange={setValues} title="بيانات إضافية لأمر الشراء" />
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div><label className="font-bold text-ink block mb-1">الخصم</label><input type="number" min={0} step="0.01" value={discount || ''} onChange={(e) => setDiscount(Number(e.target.value) || 0)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" /></div>
+                <div><label className="font-bold text-ink block mb-1">الضريبة</label><input type="number" min={0} step="0.01" value={tax || ''} onChange={(e) => setTax(Number(e.target.value) || 0)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" /></div>
+                <div><label className="font-bold text-ink block mb-1">الشحن</label><input type="number" min={0} step="0.01" value={shipping || ''} onChange={(e) => setShipping(Number(e.target.value) || 0)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" /></div>
+              </div>
+
               <div className="flex items-center justify-between bg-warning-soft border border-warning-border rounded-xl px-4 py-3">
-                <span className="text-xs font-bold text-warning">إجمالي أمر الشراء</span>
-                <span className="text-lg font-black text-warning">{fmt(subtotal)}</span>
+                <span className="text-xs font-bold text-warning">الإجمالي النهائي (إجمالي الأصناف {fmt(subtotal)})</span>
+                <span className="text-lg font-black text-warning">{fmt(grandTotal)}</span>
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-line">

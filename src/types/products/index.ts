@@ -92,6 +92,10 @@ export interface Product {
   /** Product-level expiry date and storage duration. */
   expiryDate?: string | null;
   storageDurationDays?: number | null;
+  /** Whether the item has a shelf life (expiry lots tracked, expired stock blocked at POS). */
+  trackExpiry?: boolean;
+  /** Warehouse proposed by default on receipts/issues for this item. */
+  defaultWarehouseId?: string | null;
   /** JSON-encoded id lists of approved suppliers / suitable storage locations. */
   approvedSupplierIds?: string[];
   storageLocationIds?: string[];

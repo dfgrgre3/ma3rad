@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  ArrowRight, Phone, Mail, DollarSign, Pencil, Printer,
+  ArrowRight, Phone, Mail, DollarSign, Pencil, Printer, FilePlus, RotateCcw, Send,
 } from 'lucide-react';
 import { Supplier } from '../../../types';
 import { CeramicMath } from '../../../utils/products/ceramicMath';
@@ -26,6 +26,10 @@ export interface SupplierHeaderProps {
   onOpenEditModal: () => void;
   onToggleStatus: () => void;
   onPrintStatement: () => void;
+  canCreatePurchase?: boolean;
+  onNewInvoice?: () => void;
+  onNewReturn?: () => void;
+  onSendStatement?: () => void;
 }
 
 export const SupplierHeader: React.FC<SupplierHeaderProps> = ({
@@ -47,6 +51,10 @@ export const SupplierHeader: React.FC<SupplierHeaderProps> = ({
   onOpenEditModal,
   onToggleStatus,
   onPrintStatement,
+  canCreatePurchase,
+  onNewInvoice,
+  onNewReturn,
+  onSendStatement,
 }) => {
   const suppliersLabel = useBusinessTerm('entities.suppliers.plural');
   const { label: businessProfileLabel } = useBusinessProfileMeta();
@@ -127,6 +135,26 @@ export const SupplierHeader: React.FC<SupplierHeaderProps> = ({
             </button>
           )}
 
+          {canCreatePurchase && onNewInvoice && (
+            <button
+              onClick={onNewInvoice}
+              className="px-3 py-2 bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition"
+            >
+              <FilePlus className="w-3.5 h-3.5" />
+              <span>فاتورة جديدة</span>
+            </button>
+          )}
+
+          {canCreatePurchase && onNewReturn && (
+            <button
+              onClick={onNewReturn}
+              className="px-3 py-2 bg-surface border border-line hover:bg-surface-muted text-ink font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>مرتجع للمورد</span>
+            </button>
+          )}
+
           {canUpdate && (
             <button
               onClick={onOpenEditModal}
@@ -156,6 +184,14 @@ export const SupplierHeader: React.FC<SupplierHeaderProps> = ({
           >
             <Printer className="w-3.5 h-3.5" />
             <span>طباعة كشف الحساب</span>
+          </button>}
+
+          {canExportStatement && onSendStatement && <button
+            onClick={onSendStatement}
+            className="px-3 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink font-bold rounded-xl text-xs flex items-center gap-1.5 transition"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>إرسال كشف الحساب</span>
           </button>}
         </div>
       </div>

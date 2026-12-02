@@ -1,0 +1,294 @@
+'use strict';
+
+/**
+ * qrMenuServer — local HTTP server that exposes the customer-facing QR menu.
+ *
+ * Guests scan a per-table QR code and open http://<lan-ip>:<port>/m/<token>
+ * on their phones (same Wi-Fi). The server only serves a static menu page and
+ * a small JSON API; every API call is bridged to the renderer process over
+ * IPC (`qr-menu:request` / `qr-menu:response`) where the live SQLite database
+ * and the restaurant domain services run. The server is disabled by default
+ * and is configured by the renderer via `qrMenu:configure`.
+ */
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+const DEFAULT_PORT = 47823;
+const MAX_BODY_BYTES = 64 * 1024;
+const REQUEST_TIMEOUT_MS = 10000;
+const RATE_LIMIT_PER_MINUTE = 60;
+const ORDER_RATE_LIMIT_PER_MINUTE = 12;
+
+const MENU_PAGE_PATH = path.join(__dirname, 'qrMenuPage.html');
+
+let server = null;
+let serverError = null;
+let config = { enabled: false, port: DEFAULT_PORT };
+let getWebContents = () => null;
+let requestSeq = 0;
+const pending = new Map();
+const rateBuckets = new Map();
+let menuPageCache = null;
+
+function loadMenuPage() {
+  if (menuPageCache != null) return menuPageCache;
+  try {
+    menuPageCache = fs.readFileSync(MENU_PAGE_PATH, 'utf8');
+  } catch {
+    menuPageCache = '<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;padding:2rem">صفحة المنيو غير متوفرة في هذا الإصدار.</body>';
+  }
+  return menuPageCache;
+}
+
+function lanAddresses() {
+  const out = [];
+  const interfaces = os.networkInterfaces();
+  for (const name of Object.keys(interfaces)) {
+    for (const iface of interfaces[name] || []) {
+      if (iface.family === 'IPv4' && !iface.internal) out.push(iface.address);
+    }
+  }
+  return out;
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new Error('payload-too-large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new Error('invalid-json'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function rateLimited(ip, limit) {
+  const now = Date.now();
+  let bucket = rateBuckets.get(ip);
+  if (!bucket || now - bucket.reset > 60000) {
+    bucket = { count: 0, reset: now };
+    rateBuckets.set(ip, bucket);
+  }
+  bucket.count += 1;
+  return bucket.count > limit;
+}
+
+/** Forwards one API operation to the renderer and waits for its response. */
+function callRenderer(op, payload) {
+  const wc = typeof getWebContents === 'function' ? getWebContents() : null;
+  if (!wc || wc.isDestroyed()) {
+    return Promise.reject(new Error('التطبيق غير متصل — افتح النظام وسجّل الدخول أولاً.'));
+  }
+  const id = ++requestSeq;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error('انتهت مهلة الاتصال بالنظام.'));
+    }, REQUEST_TIMEOUT_MS);
+    pending.set(id, { resolve, reject, timer });
+    try {
+      wc.send('qr-menu:request', { id, op, payload });
+    } catch (error) {
+      clearTimeout(timer);
+      pending.delete(id);
+      reject(error);
+    }
+  });
+}
+
+function handleRendererResponse(_event, payload) {
+  if (!payload || typeof payload.id !== 'number') return;
+  const entry = pending.get(payload.id);
+  if (!entry) return;
+  pending.delete(payload.id);
+  clearTimeout(entry.timer);
+  if (payload.ok) entry.resolve(payload.data);
+  else entry.reject(new Error(payload.error || 'تعذر تنفيذ العملية.'));
+}
+
+function matchTokenPath(urlPath) {
+  const match = /^\/api\/m\/([A-Za-z0-9]+)(?:\/(menu|orders|orders\/([A-Za-z0-9-]+)|feedback))?$/.exec(urlPath);
+  return match;
+}
+
+async function handleApi(req, res, urlPath, ip) {
+  const match = matchTokenPath(urlPath);
+  if (!match) return sendJson(res, 404, { error: 'not-found' });
+  const token = match[1];
+  const action = match[2] || 'menu';
+
+  if (action === 'orders' && req.method === 'POST') {
+    if (rateLimited(`${ip}:order`, ORDER_RATE_LIMIT_PER_MINUTE)) {
+      return sendJson(res, 429, { error: 'طلبات كثيرة — حاول بعد قليل.' });
+    }
+    let body;
+    try {
+      body = await readBody(req);
+    } catch {
+      return sendJson(res, 400, { error: 'طلب غير صالح.' });
+    }
+    try {
+      const data = await callRenderer('createOrder', { token, ...body });
+      return sendJson(res, 200, data);
+    } catch (error) {
+      return sendJson(res, 503, { error: error.message || 'تعذر إرسال الطلب.' });
+    }
+  }
+
+  if (action === 'feedback' && req.method === 'POST') {
+    let body;
+    try {
+      body = await readBody(req);
+    } catch {
+      return sendJson(res, 400, { error: 'طلب غير صالح.' });
+    }
+    try {
+      const data = await callRenderer('feedback', { token, ...body });
+      return sendJson(res, 200, data);
+    } catch (error) {
+      return sendJson(res, 503, { error: error.message || 'تعذر حفظ التقييم.' });
+    }
+  }
+
+  if (action === 'menu' && req.method === 'GET') {
+    try {
+      const data = await callRenderer('menu', { token });
+      return sendJson(res, 200, data);
+    } catch (error) {
+      const message = error.message || '';
+      const status = /غير صالح|موقوفة/.test(message) ? 404 : 503;
+      return sendJson(res, status, { error: message || 'المنيو غير متاح حالياً.' });
+    }
+  }
+
+  const orderMatch = /^\/api\/m\/([A-Za-z0-9]+)\/orders\/([A-Za-z0-9-]+)$/.exec(urlPath);
+  if (orderMatch && req.method === 'GET') {
+    try {
+      const data = await callRenderer('orderStatus', { token: orderMatch[1], orderNumber: orderMatch[2] });
+      return sendJson(res, 200, data);
+    } catch (error) {
+      return sendJson(res, 404, { error: error.message || 'الطلب غير موجود.' });
+    }
+  }
+
+  return sendJson(res, 404, { error: 'not-found' });
+}
+
+async function handleRequest(req, res) {
+  const ip = req.socket.remoteAddress || 'unknown';
+  const urlPath = (req.url || '/').split('?')[0];
+
+  if (req.method === 'GET' && urlPath === '/health') {
+    return sendJson(res, 200, { ok: true, running: Boolean(server), port: config.port });
+  }
+
+  if (req.method === 'GET' && /^\/m\/[A-Za-z0-9]+$/.test(urlPath)) {
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.end(loadMenuPage());
+  }
+
+  if (rateLimited(ip, RATE_LIMIT_PER_MINUTE)) {
+    return sendJson(res, 429, { error: 'محاولات كثيرة — حاول بعد قليل.' });
+  }
+
+  if (urlPath.startsWith('/api/')) {
+    return handleApi(req, res, urlPath, ip);
+  }
+
+  return sendJson(res, 404, { error: 'not-found' });
+}
+
+function start() {
+  if (server) return;
+  serverError = null;
+  server = http.createServer((req, res) => {
+    handleRequest(req, res).catch((error) => {
+      try {
+        sendJson(res, 500, { error: error?.message || 'server-error' });
+      } catch { /* socket already closed */ }
+    });
+  });
+  server.on('error', (error) => {
+    serverError = error?.message || String(error);
+    console.error('[qr-menu] HTTP server error:', serverError);
+    try { server.close(); } catch { /* ignore */ }
+    server = null;
+  });
+  server.listen(config.port, '0.0.0.0', () => {
+    console.info(`[qr-menu] QR menu server listening on port ${config.port}`);
+  });
+}
+
+function stop() {
+  if (!server) return;
+  try { server.close(); } catch { /* ignore */ }
+  server = null;
+}
+
+function getStatus() {
+  return {
+    enabled: config.enabled,
+    running: Boolean(server),
+    port: config.port,
+    addresses: lanAddresses(),
+    error: serverError,
+  };
+}
+
+/**
+ * Initializes IPC handlers. Must be called once from the main process after
+ * app ready; `getWebContentsFn` should return the renderer webContents that
+ * owns the live database.
+ */
+function register({ ipcMain, getWebContents: getWebContentsFn }) {
+  if (typeof getWebContentsFn === 'function') getWebContents = getWebContentsFn;
+  if (ipcMain && !ipcMain.__qrMenuRegistered) {
+    ipcMain.__qrMenuRegistered = true;
+    ipcMain.handle('qrMenu:configure', (_event, payload) => {
+      const enabled = payload?.enabled === true;
+      const port = Number(payload?.port);
+      config = {
+        enabled,
+        port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : DEFAULT_PORT,
+      };
+      stop();
+      if (enabled) start();
+      return getStatus();
+    });
+    ipcMain.handle('qrMenu:info', () => getStatus());
+    ipcMain.on('qr-menu:response', handleRendererResponse);
+  }
+}
+
+module.exports = { register, getStatus, DEFAULT_PORT };
