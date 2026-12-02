@@ -10,11 +10,23 @@ interface DowntimeForm {
   productionOrderId: string;
   minutes: string;
   reason: string;
+  downtimeType: string;
   startedAt: string;
   endedAt: string;
 }
 
-const EMPTY_FORM: DowntimeForm = { workCenterId: '', productionOrderId: '', minutes: '', reason: '', startedAt: '', endedAt: '' };
+const EMPTY_FORM: DowntimeForm = { workCenterId: '', productionOrderId: '', minutes: '', reason: '', downtimeType: 'OTHER', startedAt: '', endedAt: '' };
+
+const DOWNTIME_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'BREAKDOWN', label: 'عطل' },
+  { value: 'PLANNED_MAINTENANCE', label: 'صيانة مجدولة' },
+  { value: 'CHANGEOVER', label: 'تغيير/تجهيز' },
+  { value: 'QUALITY', label: 'وقف جودة' },
+  { value: 'OPERATOR', label: 'عامل/انتظار' },
+  { value: 'OTHER', label: 'أخرى' },
+];
+
+const DOWNTIME_TYPE_LABEL: Record<string, string> = Object.fromEntries(DOWNTIME_TYPE_OPTIONS.map((o) => [o.value, o.label]));
 
 const fmtMinutes = (minutes: number) => {
   const m = Math.round(minutes);
@@ -78,6 +90,7 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
         productionOrderId: form.productionOrderId || undefined,
         minutes,
         reason: form.reason || undefined,
+        downtimeType: (form.downtimeType || 'OTHER') as any,
         startedAt: form.startedAt ? new Date(form.startedAt).toISOString() : undefined,
         endedAt: form.endedAt ? new Date(form.endedAt).toISOString() : undefined,
       });
@@ -181,6 +194,16 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
             { key: 'window', header: 'الفترة', render: (row: any) => row.startedAt ? `${String(row.startedAt).slice(11, 16)} ← ${row.endedAt ? String(row.endedAt).slice(11, 16) : '—'}` : '—' },
             { key: 'reason', header: 'السبب', render: (row: any) => <span className="text-xs">{row.reason || '—'}</span> },
             {
+              key: 'type', header: 'النوع',
+              render: (row: any) => {
+                const label = DOWNTIME_TYPE_LABEL[row.downtimeType] || 'أخرى';
+                const tone = row.downtimeType === 'BREAKDOWN' ? 'bg-danger-soft text-danger'
+                  : row.downtimeType === 'PLANNED_MAINTENANCE' ? 'bg-accent-soft text-primary'
+                  : 'bg-surface-sunken text-ink-secondary';
+                return <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${tone}`}>{label}</span>;
+              },
+            },
+            {
               key: 'action', header: 'إجراء',
               render: (row: any) => canRecord && row.workCenterId ? (
                 <button className="flex items-center gap-1 rounded bg-accent-soft px-2 py-0.5 text-[11px] font-bold text-primary" onClick={() => requestMaintenance(row)}>
@@ -226,10 +249,18 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
                 <input type="datetime-local" value={form.endedAt} onChange={(e) => setForm({ ...form, endedAt: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5 text-sm" />
               </label>
             </div>
-            <label className="block">
-              <span className="mb-1 block text-xs font-bold text-ink-secondary">السبب</span>
-              <input value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="عطل ماكينة، صيانة، تغيير صنف…" className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
-            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                <span className="mb-1 block text-xs font-bold text-ink-secondary">نوع التوقف</span>
+                <select value={form.downtimeType} onChange={(e) => setForm({ ...form, downtimeType: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5 text-sm">
+                  {DOWNTIME_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-bold text-ink-secondary">السبب</span>
+                <input value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="عطل ماكينة، صيانة، تغيير صنف…" className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
+              </label>
+            </div>
             <div className="flex justify-end gap-2 pt-1">
               <button className="rounded-lg border border-line px-4 py-2 text-xs font-bold text-ink-secondary" onClick={() => setForm(null)}>إلغاء</button>
               <button className="rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white disabled:opacity-50" disabled={busy} onClick={submit}>

@@ -1,8 +1,10 @@
 import type { ManufacturingContext } from './context';
 import type { ProductionOrdersModule } from './productionOrders';
+import type { EnergyModule } from './energy';
 import type {
+  ApsAlternativeCenter,
+  ApsCapacityRow,
   MaterialShortage,
-  OeeWorkCenterRow,
   OperatorLaborDailyRow,
   OperatorLaborRow,
   ProductionCostReport,
@@ -18,6 +20,9 @@ import { localDateString } from '../../../../utils/shared/date';
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
+/** Effective work minutes per weekday + holidays for one branch's shift calendar. */
+interface DayCalendar { weekdayMinutes: number[]; holidays: Set<string>; }
+
 /**
  * Production costing & capacity planning queries.
  *
@@ -30,7 +35,10 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
 export class CostingModule {
   private readonly ctx: ManufacturingContext;
   private readonly orders: ProductionOrdersModule;
-  constructor(ctx: ManufacturingContext, orders: ProductionOrdersModule) { this.ctx = ctx; this.orders = orders; }
+  private readonly energy?: EnergyModule;
+  constructor(ctx: ManufacturingContext, orders: ProductionOrdersModule, energy?: EnergyModule) {
+    this.ctx = ctx; this.orders = orders; this.energy = energy;
+  }
 
   public getProductionOrderCost(orderId: string): ProductionOrderCost {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
@@ -39,9 +47,12 @@ export class CostingModule {
     return this.computeOrderCost(order);
   }
 
-  public getProductionCostReport(): ProductionCostReport {
+  public getProductionCostReport(siteId?: string): ProductionCostReport {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
     const scope = this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'o');
+    const siteClause = site ? ` AND ${site.clause}` : '';
+    const siteParams = site?.params ?? [];
     const rows = this.ctx.db.query<ProductionOrder>(
       `SELECT o.*, p.name AS product_name, b.name AS bom_name, br.name AS branch_name,
               w.name AS warehouseName, o.warehouse_id AS warehouseId,
@@ -53,23 +64,25 @@ export class CostingModule {
        LEFT JOIN warehouses w ON w.id = o.warehouse_id
        LEFT JOIN orders so ON so.id = o.sales_order_id
        LEFT JOIN customers c ON c.id = o.customer_id
-       WHERE o.status != 'CANCELLED' AND ${scope.clause}
+       WHERE o.status != 'CANCELLED' AND ${scope.clause}${siteClause}
        ORDER BY o.created_at DESC`,
-      scope.params
+      [...scope.params, ...siteParams]
     );
     const orders = rows.map((order) => this.computeOrderCost(order));
     // Completed maintenance spend is facility-level (not allocatable to a
     // single order), reported alongside order costs for the full picture.
     const maintenanceScope = this.ctx.branchAccess.sqlScope('m.branch_id', undefined, actor);
+    const mSite = this.ctx.siteScope(siteId, 'm');
+    const mSiteClause = mSite ? ` AND ${mSite.clause}` : '';
     const maintenanceRows = this.ctx.db.query<{ workCenterId: string | null; workCenterName: string | null; cost: number }>(
       `SELECT m.work_center_id AS workCenterId, wc.name AS workCenterName,
               COALESCE(SUM(m.cost), 0) / 100.0 AS cost
        FROM manufacturing_maintenance m
        LEFT JOIN work_centers wc ON wc.id = m.work_center_id
-       WHERE m.status = 'COMPLETED' AND ${maintenanceScope.clause}
+       WHERE m.status = 'COMPLETED' AND ${maintenanceScope.clause}${mSiteClause}
        GROUP BY m.work_center_id
        ORDER BY cost DESC`,
-      maintenanceScope.params
+      [...maintenanceScope.params, ...(mSite?.params ?? [])]
     );
     const maintenanceByWorkCenter = maintenanceRows.map((row) => ({
       workCenterId: row.workCenterId ?? null,
@@ -93,9 +106,12 @@ export class CostingModule {
    * on-hand plus its own reserved share (reserved_qty). Stock reserved by
    * other orders is excluded, so simultaneous orders no longer compete.
    */
-  public getMaterialShortages(): MaterialShortage[] {
+  public getMaterialShortages(siteId?: string): MaterialShortage[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
     const scope = this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'o');
+    const siteClause = site ? ` AND ${site.clause}` : '';
+    const siteParams = site?.params ?? [];
     const rows = this.ctx.db.query<any>(
       `SELECT o.id AS orderId, o.order_number AS orderNumber, o.status AS orderStatus,
               o.warehouse_id AS warehouseId,
@@ -111,8 +127,8 @@ export class CostingModule {
          ON ws.warehouse_id = o.warehouse_id AND ws.product_id = m.product_id
        WHERE o.status IN ('PLANNED', 'RELEASED', 'IN_PROGRESS')
          AND (m.planned_qty - m.consumed_qty) > 0
-         AND ${scope.clause}`,
-      scope.params
+         AND ${scope.clause}${siteClause}`,
+      [...scope.params, ...siteParams]
     );
     return rows
       .map((row) => {
@@ -141,8 +157,8 @@ export class CostingModule {
    * warehouse across all active production orders. Stock is counted once per
    * product+warehouse (not per order), so simultaneous orders don't inflate it.
    */
-  public getPurchaseSuggestions(): PurchaseSuggestion[] {
-    const shortages = this.getMaterialShortages();
+  public getPurchaseSuggestions(siteId?: string): PurchaseSuggestion[] {
+    const shortages = this.getMaterialShortages(siteId);
     const groups = new Map<string, {
       componentProductId: string; componentName: string; warehouseId: string;
       totalRequiredQty: number; availableQty: number; orderIds: Set<string>; orderNumbers: Set<string>;
@@ -237,16 +253,18 @@ export class CostingModule {
   }
 
   /** Per-work-center load for active production orders (capacity planning). */
-  public getCapacityPlan(): WorkCenterLoad[] {
+  public getCapacityPlan(siteId?: string): WorkCenterLoad[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
     const scope = this.ctx.branchAccess.sqlScope('wc.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'wc');
+    const siteClause = site ? ` AND ${site.clause}` : '';
     const centers = this.ctx.db.query<any>(
       `SELECT wc.id, wc.code, wc.name, wc.branch_id AS branchId, wc.capacity_per_day AS capacityPerDay,
               wc.cost_per_hour AS costPerHour
        FROM work_centers wc
-       WHERE wc.is_active = 1 AND ${scope.clause}
+       WHERE wc.is_active = 1 AND ${scope.clause}${siteClause}
        ORDER BY wc.code`,
-      scope.params
+      [...scope.params, ...(site?.params ?? [])]
     );
     return centers.map((center) => {
       const load = this.ctx.db.query<any>(
@@ -281,17 +299,156 @@ export class CostingModule {
     });
   }
 
+  // ── Schedule calendar & maintenance capacity helpers ─────────────────────
+
+  private branchCalendars = new Map<string, DayCalendar | null>();
+
+  /** Shift calendar per branch: effective work minutes per weekday derived
+   *  from active operations shift definitions (attendance_shifts) minus
+   *  breaks, with attendance_holidays removing whole days. Branches without
+   *  shift definitions return null → caller falls back to capacity_per_day. */
+  private calendarForBranch(branchId: string | null): DayCalendar | null {
+    const key = branchId || '';
+    if (this.branchCalendars.has(key)) return this.branchCalendars.get(key)!;
+    let result: DayCalendar | null = null;
+    const shifts = this.ctx.db.query<any>(
+      `SELECT start_time AS startTime, end_time AS endTime, break_minutes AS breakMinutes,
+              workdays_json AS workdaysJson
+       FROM attendance_shifts
+       WHERE is_active = 1 AND is_operations = 1 AND branch_id IS ?`,
+      [branchId || null]
+    );
+    if (shifts.length > 0) {
+      const weekdayMinutes = [0, 0, 0, 0, 0, 0, 0];
+      for (const shift of shifts) {
+        const toMin = (t: unknown) => {
+          const [h, m] = String(t || '0:0').split(':').map(Number);
+          return (h || 0) * 60 + (m || 0);
+        };
+        let end = toMin(shift.endTime);
+        const start = toMin(shift.startTime);
+        if (end <= start) end += 1440; // overnight shift
+        const minutes = Math.max(0, end - start - (Number(shift.breakMinutes) || 0));
+        let workdays: number[] = [];
+        try { workdays = JSON.parse(shift.workdaysJson || '[]') as number[]; } catch { workdays = []; }
+        for (const day of workdays) if (day >= 0 && day <= 6) weekdayMinutes[day] += minutes;
+      }
+      const holidays = new Set(
+        this.ctx.db.query<{ date: string }>(
+          `SELECT date FROM attendance_holidays WHERE branch_id IS ?`,
+          [branchId || null]
+        ).map((row) => row.date)
+      );
+      result = { weekdayMinutes, holidays };
+    }
+    this.branchCalendars.set(key, result);
+    return result;
+  }
+
+  private static nextScheduleDate(date: string): string {
+    const d = new Date(`${date}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  }
+
+  /**
+   * Scheduled maintenance windows that consume work-center capacity.
+   * Key: `${workCenterId}|${YYYY-MM-DD}` → blocked minutes; `-1` = the whole
+   * day is blocked (manufacturing_maintenance records carry no duration).
+   * Sources: active CMMS PM plans (next_due_date + estimated_duration_min,
+   * resolved through the asset's work center when the plan has none) and
+   * SCHEDULED/IN_PROGRESS manufacturing_maintenance rows.
+   */
+  private loadMaintenanceBlocks(): Map<string, number> {
+    const blocks = new Map<string, number>();
+    const plans = this.ctx.db.query<any>(
+      `SELECT COALESCE(p.work_center_id, a.work_center_id) AS workCenterId,
+              p.next_due_date AS dueDate,
+              COALESCE(p.estimated_duration_min, 120) AS minutes
+       FROM cmms_pm_plans p
+       LEFT JOIN cmms_assets a ON a.id = p.asset_id
+       WHERE p.status = 'ACTIVE' AND p.next_due_date IS NOT NULL`
+    );
+    for (const row of plans) {
+      if (!row.workCenterId || !row.dueDate) continue;
+      const key = `${row.workCenterId}|${row.dueDate}`;
+      const minutes = Math.min(Math.max(Number(row.minutes) || 120, 0), 1440);
+      blocks.set(key, Math.max(blocks.get(key) || 0, minutes));
+    }
+    const records = this.ctx.db.query<any>(
+      `SELECT work_center_id AS workCenterId, scheduled_date AS dueDate
+       FROM manufacturing_maintenance
+       WHERE status IN ('SCHEDULED', 'IN_PROGRESS')
+         AND scheduled_date IS NOT NULL AND work_center_id IS NOT NULL`
+    );
+    for (const row of records) {
+      if (row.workCenterId && row.dueDate) blocks.set(`${row.workCenterId}|${row.dueDate}`, -1);
+    }
+    return blocks;
+  }
+
+  /** Net work-minutes available on one date for a work center. */
+  private capacityMinutesForDate(
+    date: string,
+    branchId: string | null,
+    fallbackDaily: number,
+    workCenterId: string | null,
+    blocks: Map<string, number> | null
+  ): number {
+    const calendar = this.calendarForBranch(branchId);
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+    let base = calendar
+      ? (calendar.holidays.has(date) ? 0 : calendar.weekdayMinutes[weekday])
+      : fallbackDaily;
+    if (blocks && workCenterId) {
+      const blocked = blocks.get(`${workCenterId}|${date}`);
+      if (blocked === -1) return 0;
+      if (blocked && blocked > 0) base = Math.max(0, base - blocked);
+    }
+    return base;
+  }
+
+  /** Walk the calendar consuming each day's capacity until the work-minute
+   *  offset is reached — respects shift windows, workdays, holidays and
+   *  (in APS mode) scheduled maintenance blocks. */
+  private offsetToScheduleDate(
+    offsetMinutes: number,
+    branchId: string | null,
+    fallbackDaily: number,
+    workCenterId: string | null,
+    blocks: Map<string, number> | null
+  ): string {
+    let remaining = Math.max(0, offsetMinutes);
+    let date = localDateString();
+    for (let guard = 0; guard < 3700; guard += 1) {
+      const capacity = this.capacityMinutesForDate(date, branchId, fallbackDaily, workCenterId, blocks);
+      if (capacity > 0) {
+        if (remaining < capacity) return date;
+        remaining -= capacity;
+      }
+      date = CostingModule.nextScheduleDate(date);
+    }
+    return date;
+  }
+
   /**
    * Production schedule: a sequence-aware finite-ish schedule. Operations are
    * ordered globally by due date → priority → order creation → operation
    * sequence. Each operation starts at the later of (a) the work center's
-   * accumulated load and (b) the finish of the previous operation of the same
-   * order — so routing sequence is respected across centers. Offsets are in
+   * accumulated load, (b) the finish of the previous operation of the same
+   * order, and (c) the assigned operator's accumulated load — so routing
+   * sequence is respected across centers and an operator never runs two
+   * operations at once. Offsets are in
    * work-minutes from now; dates assume continuous daily capacity.
+   * With `options.aps`, scheduled maintenance windows reduce each center's
+   * daily capacity and rows gain alternative-center suggestions.
    */
   public getProductionSchedule(options?: ProductionScheduleOptions): ProductionScheduleRow[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
     const scope = this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const scheduleSite = this.ctx.siteScope(options?.siteId, 'o');
+    const scheduleSiteClause = scheduleSite ? ` AND ${scheduleSite.clause}` : '';
+    const scheduleSiteParams = scheduleSite?.params ?? [];
     const exclude = new Set(options?.excludeOrderIds || []);
     const scale = Number.isFinite(options?.minutesScale) && (options?.minutesScale ?? 0) > 0
       ? Number(options!.minutesScale)
@@ -303,89 +460,24 @@ export class CostingModule {
               o.due_date AS dueDate, so.order_number AS salesOrderNumber,
               op.work_center_id AS workCenterId, wc.code AS workCenterCode, wc.name AS workCenterName,
               wc.capacity_per_day AS capacityPerDay,
+              op.operator_id AS operatorId, emp.full_name AS operatorName,
               op.sequence, op.planned_minutes AS plannedMinutes, op.actual_minutes AS actualMinutes,
               op.status AS operationStatus, o.created_at AS orderCreatedAt
        FROM production_order_operations op
        JOIN production_orders o ON o.id = op.order_id
        JOIN products p ON p.id = o.product_id
        JOIN work_centers wc ON wc.id = op.work_center_id
+       LEFT JOIN employees emp ON emp.id = op.operator_id
        LEFT JOIN orders so ON so.id = o.sales_order_id
        WHERE o.status IN ('PLANNED', 'RELEASED', 'IN_PROGRESS')
          AND op.status NOT IN ('COMPLETED', 'SKIPPED')
-         AND ${scope.clause}`,
-      scope.params
+         AND ${scope.clause}${scheduleSiteClause}`,
+      [...scope.params, ...scheduleSiteParams]
     );
     const priorityRank: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 
-    // Shift calendar per branch: effective work minutes per weekday derived
-    // from active operations shift definitions (attendance_shifts) minus
-    // breaks, with attendance_holidays removing whole days. Branches without
-    // shift definitions fall back to capacity_per_day × 60 every day.
-    interface DayCalendar { weekdayMinutes: number[]; holidays: Set<string>; }
-    const calendars = new Map<string, DayCalendar | null>();
-    const calendarFor = (branchId: string | null): DayCalendar | null => {
-      const key = branchId || '';
-      if (calendars.has(key)) return calendars.get(key)!;
-      let result: DayCalendar | null = null;
-      const shifts = this.ctx.db.query<any>(
-        `SELECT start_time AS startTime, end_time AS endTime, break_minutes AS breakMinutes,
-                workdays_json AS workdaysJson
-         FROM attendance_shifts
-         WHERE is_active = 1 AND is_operations = 1 AND branch_id IS ?`,
-        [branchId || null]
-      );
-      if (shifts.length > 0) {
-        const weekdayMinutes = [0, 0, 0, 0, 0, 0, 0];
-        for (const shift of shifts) {
-          const toMin = (t: unknown) => {
-            const [h, m] = String(t || '0:0').split(':').map(Number);
-            return (h || 0) * 60 + (m || 0);
-          };
-          let end = toMin(shift.endTime);
-          const start = toMin(shift.startTime);
-          if (end <= start) end += 1440; // overnight shift
-          const minutes = Math.max(0, end - start - (Number(shift.breakMinutes) || 0));
-          let workdays: number[] = [];
-          try { workdays = JSON.parse(shift.workdaysJson || '[]') as number[]; } catch { workdays = []; }
-          for (const day of workdays) if (day >= 0 && day <= 6) weekdayMinutes[day] += minutes;
-        }
-        const holidays = new Set(
-          this.ctx.db.query<{ date: string }>(
-            `SELECT date FROM attendance_holidays WHERE branch_id IS ?`,
-            [branchId || null]
-          ).map((row) => row.date)
-        );
-        result = { weekdayMinutes, holidays };
-      }
-      calendars.set(key, result);
-      return result;
-    };
-
-    const todayStr = localDateString();
-    const nextDay = (date: string) => {
-      const d = new Date(`${date}T00:00:00Z`);
-      d.setUTCDate(d.getUTCDate() + 1);
-      return d.toISOString().slice(0, 10);
-    };
-    // Walk the calendar consuming each day's capacity until the work-minute
-    // offset is reached — respects shift windows, workdays and holidays.
-    const offsetToDate = (offsetMinutes: number, branchId: string | null, fallbackDaily: number): string => {
-      const calendar = calendarFor(branchId);
-      let remaining = Math.max(0, offsetMinutes);
-      let date = todayStr;
-      for (let guard = 0; guard < 3700; guard += 1) {
-        const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-        const capacity = calendar
-          ? (calendar.holidays.has(date) ? 0 : calendar.weekdayMinutes[weekday])
-          : fallbackDaily;
-        if (capacity > 0) {
-          if (remaining < capacity) return date;
-          remaining -= capacity;
-        }
-        date = nextDay(date);
-      }
-      return date;
-    };
+    const aps = options?.aps === true;
+    const maintenanceBlocks = aps ? this.loadMaintenanceBlocks() : null;
 
     // What-if: drop excluded orders and scale planned minutes before the
     // capacity simulation. Nothing is persisted — this is a dry run.
@@ -408,16 +500,22 @@ export class CostingModule {
     const centerLoad = new Map<string, number>();
     const orderPrevEnd = new Map<string, number>();
     const centerQueueCount = new Map<string, number>();
+    // Operator resource constraint: one operator cannot run two operations
+    // at once, so an assigned operator's availability gates the start time
+    // exactly like the work center's accumulated load does.
+    const operatorLoad = new Map<string, number>();
     const rows: ProductionScheduleRow[] = [];
 
     for (const op of sorted) {
       const planned = Number(op.plannedMinutes || 0);
       const centerAvail = centerLoad.get(op.workCenterId) || 0;
       const prevEnd = orderPrevEnd.get(op.orderId) || 0;
-      const start = Math.max(centerAvail, prevEnd);
+      const operatorAvail = op.operatorId ? (operatorLoad.get(op.operatorId) || 0) : 0;
+      const start = Math.max(centerAvail, prevEnd, operatorAvail);
       const finish = start + planned;
       centerLoad.set(op.workCenterId, finish);
       orderPrevEnd.set(op.orderId, finish);
+      if (op.operatorId) operatorLoad.set(op.operatorId, finish);
       const queueIndex = (centerQueueCount.get(op.workCenterId) || 0) + 1;
       centerQueueCount.set(op.workCenterId, queueIndex);
       const dailyMinutes = Math.max(1, Number(op.capacityPerDay || 0) * 60) || 480;
@@ -438,13 +536,80 @@ export class CostingModule {
         plannedMinutes: planned,
         actualMinutes: Number(op.actualMinutes || 0),
         operationStatus: op.operationStatus,
+        operatorId: op.operatorId ?? null,
+        operatorName: op.operatorName ?? null,
         queuePosition: queueIndex,
         cumulativeMinutesBefore: start,
         startOffsetMinutes: Math.round(start * 100) / 100,
         finishOffsetMinutes: Math.round(finish * 100) / 100,
-        estimatedStartDate: offsetToDate(start, op.branchId ?? null, dailyMinutes),
-        estimatedFinishDate: offsetToDate(Math.max(0, finish - 0.001), op.branchId ?? null, dailyMinutes),
+        estimatedStartDate: this.offsetToScheduleDate(start, op.branchId ?? null, dailyMinutes, op.workCenterId, maintenanceBlocks),
+        estimatedFinishDate: this.offsetToScheduleDate(Math.max(0, finish - 0.001), op.branchId ?? null, dailyMinutes, op.workCenterId, maintenanceBlocks),
       });
+    }
+
+    if (aps && maintenanceBlocks) {
+      // Alternative centers ranked by lowest queued load (same branch preferred).
+      const queuedByCenter = new Map<string, number>();
+      for (const row of rows) {
+        queuedByCenter.set(row.workCenterId, (queuedByCenter.get(row.workCenterId) || 0) + row.plannedMinutes);
+      }
+      const branchByOp = new Map(simulated.map((op) => [op.operationId, op.branchId ?? null] as const));
+      const wcScope = this.ctx.branchAccess.sqlScope('wc.branch_id', undefined, actor);
+      const wcSite = this.ctx.siteScope(options?.siteId, 'wc');
+      const wcSiteClause = wcSite ? ` AND ${wcSite.clause}` : '';
+      const centers = this.ctx.db.query<any>(
+        `SELECT wc.id, wc.code, wc.name, wc.branch_id AS branchId,
+                wc.capacity_per_day AS capacityPerDay
+         FROM work_centers wc
+         WHERE wc.is_active = 1 AND ${wcScope.clause}${wcSiteClause}`,
+        [...wcScope.params, ...(wcSite?.params ?? [])]
+      );
+      const capacityByCenter = new Map(centers.map((c) => [c.id, Number(c.capacityPerDay || 0) * 60 || 480]));
+      // Same-product queue per center: reusing a center already running the
+      // product avoids a changeover, so those minutes are discounted when
+      // ranking alternatives (changeover minimization).
+      const productQueuedByCenter = new Map<string, Map<string, number>>();
+      for (const row of rows) {
+        const productName = row.productName || '';
+        let byProduct = productQueuedByCenter.get(row.workCenterId);
+        if (!byProduct) { byProduct = new Map(); productQueuedByCenter.set(row.workCenterId, byProduct); }
+        byProduct.set(productName, (byProduct.get(productName) || 0) + row.plannedMinutes);
+      }
+      const alternativesFor = (branchId: string | null, ownId: string, productName: string): ApsAlternativeCenter[] =>
+        centers
+          .filter((c) => c.id !== ownId && (!branchId || !c.branchId || c.branchId === branchId))
+          .map((c) => {
+            const queuedMinutes = queuedByCenter.get(c.id) || 0;
+            const sameProductQueuedMinutes = productQueuedByCenter.get(c.id)?.get(productName) || 0;
+            return {
+              workCenterId: c.id,
+              code: c.code,
+              name: c.name,
+              queuedMinutes,
+              sameProductQueuedMinutes,
+              capacityPerDay: Number(c.capacityPerDay || 0),
+              // Same-product minutes are discounted: they share the setup, so
+              // the incremental load of adding this product is lower.
+              netLoadMinutes: queuedMinutes - sameProductQueuedMinutes,
+            };
+          })
+          .sort((a, b) => a.netLoadMinutes - b.netLoadMinutes || b.capacityPerDay - a.capacityPerDay)
+          .slice(0, 3)
+          .map(({ netLoadMinutes: _netLoad, ...alt }) => alt);
+      for (const row of rows) {
+        row.apsAlternatives = alternativesFor(branchByOp.get(row.operationId) ?? null, row.workCenterId, row.productName || '');
+        // Maintenance minutes blocked on this center across the op's dates.
+        let blocked = 0;
+        let date = row.estimatedStartDate;
+        const fallback = capacityByCenter.get(row.workCenterId) || 480;
+        for (let guard = 0; guard < 3700 && date <= row.estimatedFinishDate; guard += 1) {
+          const value = maintenanceBlocks.get(`${row.workCenterId}|${date}`);
+          if (value === -1) blocked += fallback;
+          else if (value && value > 0) blocked += value;
+          date = CostingModule.nextScheduleDate(date);
+        }
+        row.apsMaintenanceBlockedMinutes = blocked;
+      }
     }
     return rows.sort((a, b) =>
       (a.workCenterName || a.workCenterCode || '').localeCompare(b.workCenterName || b.workCenterCode || '')
@@ -453,12 +618,103 @@ export class CostingModule {
   }
 
   /**
+   * APS capacity report: per work center, pending scheduled minutes vs net
+   * available capacity over the next `horizonDays` days. Capacity already
+   * nets out shift calendars, holidays and scheduled maintenance windows
+   * (CMMS PM plans + manufacturing_maintenance). Centers above 100%
+   * utilization are flagged as bottlenecks.
+   */
+  public getApsCapacityReport(horizonDays = 30, siteId?: string): ApsCapacityRow[] {
+    const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
+    const wcScope = this.ctx.branchAccess.sqlScope('wc.branch_id', undefined, actor);
+    const wcSite = this.ctx.siteScope(siteId, 'wc');
+    const wcSiteClause = wcSite ? ` AND ${wcSite.clause}` : '';
+    const centers = this.ctx.db.query<any>(
+      `SELECT wc.id, wc.code, wc.name, wc.branch_id AS branchId,
+              wc.capacity_per_day AS capacityPerDay
+       FROM work_centers wc
+       WHERE wc.is_active = 1 AND ${wcScope.clause}${wcSiteClause}
+       ORDER BY wc.code`,
+      [...wcScope.params, ...(wcSite?.params ?? [])]
+    );
+    const orderScope = this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const orderSite = this.ctx.siteScope(siteId, 'o');
+    const orderSiteClause = orderSite ? ` AND ${orderSite.clause}` : '';
+    const scheduledRows = this.ctx.db.query<any>(
+      `SELECT op.work_center_id AS workCenterId,
+              COALESCE(SUM(op.planned_minutes), 0) AS scheduledMinutes
+       FROM production_order_operations op
+       JOIN production_orders o ON o.id = op.order_id
+       WHERE op.work_center_id IS NOT NULL
+         AND o.status IN ('PLANNED', 'RELEASED', 'IN_PROGRESS')
+         AND op.status NOT IN ('COMPLETED', 'SKIPPED')
+         AND ${orderScope.clause}${orderSiteClause}
+       GROUP BY op.work_center_id`,
+      [...orderScope.params, ...(orderSite?.params ?? [])]
+    );
+    const scheduledByCenter = new Map(scheduledRows.map((r) => [r.workCenterId, Number(r.scheduledMinutes || 0)]));
+    const blocks = this.loadMaintenanceBlocks();
+
+    const today = localDateString();
+    const horizon = Math.min(Math.max(Math.floor(horizonDays) || 30, 1), 365);
+    const dates: string[] = [];
+    for (let i = 0; i < horizon; i += 1) {
+      dates.push(i === 0 ? today : CostingModule.nextScheduleDate(dates[i - 1]));
+    }
+
+    return centers.map((center) => {
+      const fallbackDaily = Math.max(1, Number(center.capacityPerDay || 0) * 60) || 480;
+      let capacityMinutes = 0;
+      let maintenanceMinutesBlocked = 0;
+      let maintenanceBlocksCount = 0;
+      let nextMaintenanceDate: string | null = null;
+      for (const date of dates) {
+        const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+        const calendar = this.calendarForBranch(center.branchId ?? null);
+        const base = calendar
+          ? (calendar.holidays.has(date) ? 0 : calendar.weekdayMinutes[weekday])
+          : fallbackDaily;
+        const blocked = blocks.get(`${center.id}|${date}`);
+        if (blocked === -1) {
+          maintenanceBlocksCount += 1;
+          maintenanceMinutesBlocked += base;
+          nextMaintenanceDate = nextMaintenanceDate || date;
+        } else if (blocked && blocked > 0) {
+          maintenanceBlocksCount += 1;
+          maintenanceMinutesBlocked += Math.min(blocked, base);
+          capacityMinutes += Math.max(0, base - blocked);
+          nextMaintenanceDate = nextMaintenanceDate || date;
+        } else {
+          capacityMinutes += base;
+        }
+      }
+      const scheduledMinutes = scheduledByCenter.get(center.id) || 0;
+      const utilizationPercent = capacityMinutes > 0
+        ? round2((scheduledMinutes / capacityMinutes) * 100)
+        : (scheduledMinutes > 0 ? null : 0);
+      return {
+        workCenterId: center.id,
+        code: center.code,
+        name: center.name,
+        branchId: center.branchId ?? null,
+        scheduledMinutes,
+        capacityMinutes,
+        utilizationPercent,
+        isBottleneck: utilizationPercent !== null && utilizationPercent > 100,
+        maintenanceBlocks: maintenanceBlocksCount,
+        maintenanceMinutesBlocked,
+        nextMaintenanceDate,
+      };
+    }).sort((a, b) => (b.utilizationPercent ?? -1) - (a.utilizationPercent ?? -1) || a.code.localeCompare(b.code));
+  }
+
+  /**
    * Advanced manufacturing analytics:
    *  - workCenterEfficiency: planned vs actual minutes per work center.
    *  - orderVariance: planned vs actual labor minutes per completed order.
    *  - monthlyOutput: completed quantity/cost grouped by completion month.
    */
-  public getManufacturingAnalytics(): {
+  public getManufacturingAnalytics(siteId?: string): {
     workCenterEfficiency: Array<{
       workCenterId: string; code: string; name: string;
       plannedMinutes: number; actualMinutes: number; downtimeMinutes: number;
@@ -476,12 +732,18 @@ export class CostingModule {
   } {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
     const scope = this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'o');
+    const siteClause = site ? ` AND ${site.clause}` : '';
+    const siteParams = site?.params ?? [];
 
+    const wcScope = this.ctx.branchAccess.sqlScope('wc.branch_id', undefined, actor);
+    const wcSite = this.ctx.siteScope(siteId, 'wc');
+    const wcSiteClause = wcSite ? ` AND ${wcSite.clause}` : '';
     const centers = this.ctx.db.query<any>(
       `SELECT wc.id, wc.code, wc.name FROM work_centers wc
-       WHERE wc.is_active = 1 AND ${this.ctx.branchAccess.sqlScope('wc.branch_id', undefined, actor).clause}
+       WHERE wc.is_active = 1 AND ${wcScope.clause}${wcSiteClause}
        ORDER BY wc.code`,
-      this.ctx.branchAccess.sqlScope('wc.branch_id', undefined, actor).params
+      [...wcScope.params, ...(wcSite?.params ?? [])]
     );
     const workCenterEfficiency = centers.map((center) => {
       const row = this.ctx.db.query<any>(
@@ -519,10 +781,10 @@ export class CostingModule {
        FROM production_orders o
        JOIN products p ON p.id = o.product_id
        LEFT JOIN production_order_operations op ON op.order_id = o.id
-       WHERE o.status = 'COMPLETED' AND ${scope.clause}
+       WHERE o.status = 'COMPLETED' AND ${scope.clause}${siteClause}
        GROUP BY o.id
        ORDER BY o.completed_at DESC`,
-      scope.params
+      [...scope.params, ...siteParams]
     );
     const orderVariance = varianceRows.map((row) => {
       const planned = Number(row.plannedMinutes || 0);
@@ -542,9 +804,9 @@ export class CostingModule {
        FROM production_orders o
        JOIN products p ON p.id = o.product_id
        JOIN bills_of_materials b ON b.id = o.bom_id
-       WHERE o.status = 'COMPLETED' AND o.completed_at IS NOT NULL AND ${scope.clause}
+       WHERE o.status = 'COMPLETED' AND o.completed_at IS NOT NULL AND ${scope.clause}${siteClause}
        ORDER BY o.completed_at DESC`,
-      scope.params
+      [...scope.params, ...siteParams]
     );
     const monthlyMap = new Map<string, { month: string; orders: number; quantity: number; totalCost: number }>();
     for (const order of completedOrders) {
@@ -567,8 +829,8 @@ export class CostingModule {
               COALESCE(SUM(quantity_rejected), 0) AS rejectedQty
        FROM manufacturing_quality_checks q
        JOIN production_orders o ON o.id = q.production_order_id
-       WHERE ${this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor).clause}`,
-      this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor).params
+       WHERE ${this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor).clause}${siteClause}`,
+      [...this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor).params, ...siteParams]
     )[0];
     const inspectedQty = Number(qualityRow?.inspectedQty || 0);
     const quality = {
@@ -583,92 +845,16 @@ export class CostingModule {
   }
 
   /**
-   * OEE per work center over all recorded production:
-   *  availability  = (planned − downtime) / planned
-   *  performance   = planned / actual (capped at 100 for the OEE product)
-   *  quality       = accepted / inspected on orders run at the center
-   *  oee           = availability × performance × quality
-   */
-  public getOeeAnalytics(): { centers: OeeWorkCenterRow[]; periodNote: string } {
-    const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
-    const wcScope = this.ctx.branchAccess.sqlScope('wc.branch_id', undefined, actor);
-    const centers = this.ctx.db.query<any>(
-      `SELECT wc.id, wc.code, wc.name, wc.branch_id AS branchId FROM work_centers wc
-       WHERE wc.is_active = 1 AND ${wcScope.clause} ORDER BY wc.code`,
-      wcScope.params
-    );
-    const rows: OeeWorkCenterRow[] = centers.map((center) => {
-      const load = this.ctx.db.query<any>(
-        `SELECT COALESCE(SUM(op.planned_minutes),0) AS plannedMinutes,
-                COALESCE(SUM(CASE WHEN op.status = 'COMPLETED' THEN op.actual_minutes ELSE 0 END),0) AS actualMinutes
-         FROM production_order_operations op
-         JOIN production_orders o ON o.id = op.order_id
-         WHERE op.work_center_id = ? AND o.status != 'CANCELLED'`,
-        [center.id]
-      )[0];
-      const downRow = this.ctx.db.query<{ minutes: number }>(
-        `SELECT COALESCE(SUM(minutes),0) AS minutes FROM manufacturing_downtime WHERE work_center_id = ?`,
-        [center.id]
-      )[0];
-      const reasonRows = this.ctx.db.query<{ reason: string | null; minutes: number; events: number }>(
-        `SELECT COALESCE(NULLIF(TRIM(reason), ''), 'غير مصنّف') AS reason,
-                COALESCE(SUM(minutes),0) AS minutes, COUNT(*) AS events
-         FROM manufacturing_downtime WHERE work_center_id = ?
-         GROUP BY reason ORDER BY minutes DESC LIMIT 5`,
-        [center.id]
-      );
-      const quality = this.ctx.db.query<any>(
-        `SELECT COALESCE(SUM(q.quantity_inspected),0) AS inspected,
-                COALESCE(SUM(q.quantity_accepted),0) AS accepted
-         FROM manufacturing_quality_checks q
-         JOIN production_orders o ON o.id = q.production_order_id
-         WHERE o.status != 'CANCELLED'
-           AND EXISTS (SELECT 1 FROM production_order_operations op
-                       WHERE op.order_id = o.id AND op.work_center_id = ?)`,
-        [center.id]
-      )[0];
-      const planned = Number(load?.plannedMinutes || 0);
-      const actual = Number(load?.actualMinutes || 0);
-      const down = Number(downRow?.minutes || 0);
-      const inspected = Number(quality?.inspected || 0);
-      const accepted = Number(quality?.accepted || 0);
-      const availability = planned > 0 ? round2(Math.max(0, (planned - down) / planned) * 100) : null;
-      const performanceRaw = actual > 0 ? round2((planned / actual) * 100) : null;
-      const performance = performanceRaw === null ? null : Math.min(performanceRaw, 100);
-      const qualityPct = inspected > 0 ? round2((accepted / inspected) * 100) : null;
-      const oee = availability !== null && performance !== null && qualityPct !== null
-        ? round2((availability / 100) * (performance / 100) * (qualityPct / 100) * 100)
-        : null;
-      return {
-        workCenterId: center.id,
-        code: center.code,
-        name: center.name,
-        branchId: center.branchId,
-        plannedMinutes: planned,
-        actualMinutes: actual,
-        downtimeMinutes: down,
-        availabilityPercent: availability,
-        performancePercent: performance,
-        qualityPercent: qualityPct,
-        oeePercent: oee,
-        downtimeReasons: reasonRows.map((row) => ({
-          reason: row.reason || 'غير مصنّف',
-          minutes: round2(Number(row.minutes) || 0),
-          events: Number(row.events) || 0,
-        })),
-      };
-    });
-    return { centers: rows, periodNote: 'عبر كامل سجلات الإنتاج غير الملغاة' };
-  }
-
-  /**
    * HR attendance reconciliation: for each operator assigned to completed
    * operations, compare logged production minutes against the worked_minutes
    * recorded in HR attendance on the days the operations completed.
    */
-  public getOperatorLaborSummary(): OperatorLaborRow[] {
+  public getOperatorLaborSummary(siteId?: string): OperatorLaborRow[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
     const scope = this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'o');
+    const siteClause = site ? ` AND ${site.clause}` : '';
+    const siteParams = site?.params ?? [];
     const ops = this.ctx.db.query<any>(
       `SELECT op.operator_id AS operatorId, emp.full_name AS operatorName,
               op.planned_minutes AS plannedMinutes, op.actual_minutes AS actualMinutes,
@@ -677,8 +863,8 @@ export class CostingModule {
        JOIN production_orders o ON o.id = op.order_id
        JOIN employees emp ON emp.id = op.operator_id
        WHERE op.operator_id IS NOT NULL AND op.status = 'COMPLETED'
-         AND op.actual_minutes > 0 AND ${scope.clause}`,
-      scope.params
+         AND op.actual_minutes > 0 AND ${scope.clause}${siteClause}`,
+      [...scope.params, ...siteParams]
     );
     const byOperator = new Map<string, {
       name: string; ops: number; planned: number; actual: number; dates: Set<string>;
@@ -739,9 +925,12 @@ export class CostingModule {
    * employee + work_date. Days with production but no attendance punch show
    * attendanceMinutes = 0 so discrepancies are visible.
    */
-  public getOperatorLaborDaily(): OperatorLaborDailyRow[] {
+  public getOperatorLaborDaily(siteId?: string): OperatorLaborDailyRow[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
     const scope = this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'o');
+    const siteClause = site ? ` AND ${site.clause}` : '';
+    const siteParams = site?.params ?? [];
     const rows = this.ctx.db.query<any>(
       `SELECT l.employee_id AS operatorId, emp.full_name AS operatorName,
               l.work_date AS workDate,
@@ -753,10 +942,10 @@ export class CostingModule {
        JOIN production_orders o ON o.id = op.order_id
        JOIN employees emp ON emp.id = l.employee_id
        LEFT JOIN attendance a ON a.employee_id = l.employee_id AND a.date = l.work_date
-       WHERE l.employee_id IS NOT NULL AND ${scope.clause}
+       WHERE l.employee_id IS NOT NULL AND ${scope.clause}${siteClause}
        GROUP BY l.employee_id, l.work_date
        ORDER BY l.work_date DESC, emp.full_name`,
-      scope.params
+      [...scope.params, ...siteParams]
     );
     return rows.map((row) => ({
       operatorId: row.operatorId,
@@ -820,7 +1009,10 @@ export class CostingModule {
       0
     ));
     const laborCost = round2(directLaborCost + overheadCost);
-    const totalCost = round2(materialCost + laborCost);
+    // Metered utility energy allocated by run minutes over the order's own
+    // activity window (0 when no meter is linked to its work centers).
+    const energyCost = round2(this.energy?.getOrderEnergyCost(order.id).energyCost ?? 0);
+    const totalCost = round2(materialCost + laborCost + energyCost);
 
     // Standard cost = what the order was planned to cost: planned material
     // quantities at current cost price + planned minutes at work-center
@@ -855,6 +1047,7 @@ export class CostingModule {
       laborCost,
       directLaborCost,
       overheadCost,
+      energyCost,
       totalCost,
       costPerUnit: quantity > 0 ? round2(totalCost / quantity) : 0,
       standardCost,

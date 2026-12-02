@@ -13,6 +13,7 @@ export const appRoutes: RouteDef[] = [
   { path: 'dashboard', element: <P.DashboardView /> },
   { path: 'dashboard/group-holding', element: <P.GroupHoldingDashboardPage /> },
   { path: 'dashboard/executive', element: <Navigate to="/dashboard?sec=executive" replace /> },
+  { path: 'dashboard/tasks', element: <P.MyTasksPage /> },
   { path: 'tools', element: <Navigate to="/dashboard" replace /> },
 
   // Sales & POS
@@ -24,6 +25,11 @@ export const appRoutes: RouteDef[] = [
   { path: 'sales/orders-deposits', element: <P.SalesOrdersDepositsPage /> },
   { path: 'sales/reservations', element: <Navigate to="/sales/orders-deposits" replace /> },
   { path: 'sales/after-sales', element: <P.AfterSalesPage /> },
+  { path: 'hospitality', element: <Navigate to="/sales" replace /> },
+  { path: 'workshop', element: <P.WorkshopPage /> },
+  { path: 'education', element: <Navigate to="/sales" replace /> },
+  { path: 'time-billing', element: <Navigate to="/projects" replace /> },
+  { path: 'professional/time-billing', element: <Navigate to="/projects" replace /> },
   { path: 'ceramics', element: <P.CeramicsPage /> },
   { path: 'retail', element: <P.RetailWorkspacePage /> },
   { path: 'pos', element: <P.PosView /> },
@@ -34,6 +40,7 @@ export const appRoutes: RouteDef[] = [
   { path: 'daily/expenses', element: <P.TodayExpensesPage /> },
   { path: 'daily/debts', element: <P.TodayDebtsPage /> },
   { path: 'quotations', element: <P.QuotationsPage /> },
+  { path: 'construction-estimate', element: <Navigate to="/quotations" replace /> },
   { path: 'quotations/:id', element: <P.QuotationDetailPage /> },
   { path: 'orders', element: <P.OrdersPage /> },
   { path: 'orders/:id', element: <P.OrderDetailPage /> },
@@ -77,6 +84,7 @@ export const appRoutes: RouteDef[] = [
   // Branches & Warehouses
   { path: 'branches', element: <P.BranchesPage /> },
   { path: 'factories', element: <P.FactoriesPage /> },
+  { path: 'factories/dashboard', element: <P.FactoryDashboardPage /> },
   { path: 'warehouses', element: <P.WarehousesPage /> },
 
   // CRM
@@ -137,6 +145,9 @@ export const appRoutes: RouteDef[] = [
 
   // Projects & Operations
   { path: 'projects', element: <P.ProjectsPage /> },
+  { path: 'projects/execution', element: <Navigate to="/projects" replace /> },
+  { path: 'projects/sites', element: <Navigate to="/projects" replace /> },
+  { path: 'projects/boq', element: <Navigate to="/projects" replace /> },
   { path: 'projects/:id', element: <P.ProjectDetailPage /> },
   { path: 'fleet/dashboard', element: <P.FleetDashboardPage /> },
   { path: 'facility-management', element: <P.FacilityManagementPage /> },
@@ -164,6 +175,7 @@ export const appRoutes: RouteDef[] = [
   { path: 'manufacturing/floor', element: <P.ManufacturingFloorPage /> },
   { path: 'manufacturing/operator-screen', element: <P.ManufacturingShopFloorPage /> },
   { path: 'manufacturing/lines', element: <P.ManufacturingLinesMonitorPage /> },
+  { path: 'manufacturing/factory-monitor', element: <P.FactoryMonitorPage /> },
   { path: 'manufacturing/sales', element: <P.ManufacturingSalesCandidatesPage /> },
   { path: 'manufacturing/forecast', element: <P.ManufacturingDemandForecastPage /> },
   { path: 'manufacturing/mrp', element: <P.ManufacturingMrpPage /> },
@@ -174,6 +186,7 @@ export const appRoutes: RouteDef[] = [
   { path: 'manufacturing/instructions', element: <P.ManufacturingWorkInstructionsPage /> },
   { path: 'manufacturing/downtime', element: <P.ManufacturingDowntimePage /> },
   { path: 'manufacturing/work-centers', element: <P.ManufacturingWorkCentersPage /> },
+  { path: 'manufacturing/machines', element: <P.ManufacturingMachinesPage /> },
   { path: 'manufacturing/boms', element: <P.ManufacturingBomsPage /> },
   { path: 'manufacturing/traceability', element: <P.ManufacturingTraceabilityPage /> },
   { path: 'manufacturing/quality', element: <P.ManufacturingQualityPage /> },
@@ -185,6 +198,7 @@ export const appRoutes: RouteDef[] = [
   { path: 'operations/quality', element: <P.QualityHubPage /> },
   { path: 'logistics', element: <P.LogisticsHubPage /> },
   { path: 'operations/shifts', element: <P.OperationsShiftsPage /> },
+  { path: 'operations/calendar', element: <P.OperationsCalendarPage /> },
   { path: 'hr/dashboard', element: <P.HrDashboardPage /> },
   { path: 'hr/organization', element: <P.HrOrganizationPage /> },
   { path: 'hr/performance', element: <P.PerformancePage /> },

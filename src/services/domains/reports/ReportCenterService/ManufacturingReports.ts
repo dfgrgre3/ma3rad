@@ -182,11 +182,13 @@ export function ManufacturingReports<TBase extends Constructor<ReportCenterConte
       });
     }
 
-    /** OEE per work center: availability × performance × quality. */
-    public async manufacturingOee(_: ReportParams): Promise<ReportResult> {
+    /** OEE per work center over the report period: availability × performance × quality. */
+    public async manufacturingOee({ from, to }: ReportParams): Promise<ReportResult> {
       const actor = this.actor();
       const wcScope = this.branchAccess.sqlScope('wc.branch_id', undefined, actor);
-      const key = `mfg-oee:${this.cachePartition(actor)}`;
+      const fromTs = `${from}T00:00:00`;
+      const toTs = `${to}T23:59:59.999`;
+      const key = `mfg-oee:${this.cachePartition(actor)}:${from}:${to}`;
       return this.withCache(key, async () => {
         const centers = await this.db.queryAsync<any>(`
           SELECT wc.id, wc.code, wc.name, wc.branch_id AS branchId
@@ -202,12 +204,16 @@ export function ManufacturingReports<TBase extends Constructor<ReportCenterConte
                    COALESCE(SUM(CASE WHEN op.status = 'COMPLETED' THEN op.actual_minutes ELSE 0 END),0) AS actualMinutes
             FROM production_order_operations op
             JOIN production_orders o ON o.id = op.order_id
-            WHERE op.work_center_id = ? AND o.status != 'CANCELLED'`,
-            [center.id]
+            WHERE op.work_center_id = ? AND o.status != 'CANCELLED'
+              AND COALESCE(op.completed_at, op.started_at, op.created_at, o.created_at) BETWEEN ? AND ?`,
+            [center.id, fromTs, toTs]
           ))[0];
           const down = (await this.db.queryAsync<any>(`
-            SELECT COALESCE(SUM(minutes),0) AS minutes FROM manufacturing_downtime WHERE work_center_id = ?`,
-            [center.id]
+            SELECT COALESCE(SUM(minutes),0) AS minutes FROM manufacturing_downtime
+            WHERE work_center_id = ?
+              AND COALESCE(started_at, created_at) <= ?
+              AND COALESCE(ended_at, created_at) >= ?`,
+            [center.id, toTs, fromTs]
           ))[0];
           const qual = (await this.db.queryAsync<any>(`
             SELECT COALESCE(SUM(q.quantity_inspected),0) AS inspected,
@@ -215,9 +221,10 @@ export function ManufacturingReports<TBase extends Constructor<ReportCenterConte
             FROM manufacturing_quality_checks q
             JOIN production_orders o ON o.id = q.production_order_id
             WHERE o.status != 'CANCELLED'
+              AND q.created_at BETWEEN ? AND ?
               AND EXISTS (SELECT 1 FROM production_order_operations op
                           WHERE op.order_id = o.id AND op.work_center_id = ?)`,
-            [center.id]
+            [fromTs, toTs, center.id]
           ))[0];
           const planned = num(load?.plannedMinutes);
           const actual = num(load?.actualMinutes);
@@ -264,7 +271,7 @@ export function ManufacturingReports<TBase extends Constructor<ReportCenterConte
             { key: 'oeePercent', label: 'OEE %', align: 'end' as const },
           ],
           rows: reportRows,
-          notes: ['OEE = التوافر × الأداء × الجودة عبر كامل سجلات الإنتاج غير الملغاة.'],
+          notes: [`فترة ${from} ← ${to}: OEE = التوافر × الأداء × الجودة عبر عمليات وأوامر الفترة غير الملغاة.`],
         };
       });
     }

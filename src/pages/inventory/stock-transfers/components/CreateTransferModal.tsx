@@ -42,7 +42,7 @@ export const CreateTransferModal: React.FC<CreateTransferModalProps> = ({
               required
             >
               {warehouses.map(w => (
-                <option key={w.id} value={w.id}>{w.name}</option>
+                <option key={w.id} value={w.id}>{w.name}{w.siteName ? ` — ${w.siteName}` : ''}</option>
               ))}
             </select>
           </div>
@@ -57,7 +57,7 @@ export const CreateTransferModal: React.FC<CreateTransferModalProps> = ({
               required
             >
               {warehouses.map(w => (
-                <option key={w.id} value={w.id}>{w.name}</option>
+                <option key={w.id} value={w.id}>{w.name}{w.siteName ? ` — ${w.siteName}` : ''}</option>
               ))}
             </select>
           </div>

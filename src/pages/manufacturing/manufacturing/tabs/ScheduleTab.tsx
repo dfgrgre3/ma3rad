@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, FlaskConical, AlertTriangle } from 'lucide-react';
+import { CalendarClock, FlaskConical, AlertTriangle, Gauge } from 'lucide-react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { Modal } from '../../../../components/ui/Modal';
 import { statusBadge } from './OverviewTab';
@@ -16,10 +16,13 @@ interface ScheduleEditState {
   dueDate: string;
 }
 
-export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast, siteId }) => {
   const [simOrderId, setSimOrderId] = useState('');
   const [simScale, setSimScale] = useState('1');
   const [simRows, setSimRows] = useState<any[] | null>(null);
+  const [apsRows, setApsRows] = useState<any[] | null>(null);
+  const [apsReport, setApsReport] = useState<any[] | null>(null);
+  const [apsHorizon, setApsHorizon] = useState('30');
   const [edit, setEdit] = useState<ScheduleEditState | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -58,7 +61,22 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
     setSimRows(service.getProductionSchedule({
       excludeOrderIds: simOrderId ? [simOrderId] : [],
       minutesScale: Number.isFinite(scale) && scale > 0 ? scale : 1,
+      siteId: siteId || undefined,
     }));
+  };
+
+  const runApsSchedule = () => {
+    const scale = Number(simScale);
+    setApsRows(service.getProductionSchedule({
+      aps: true,
+      excludeOrderIds: simOrderId ? [simOrderId] : [],
+      minutesScale: Number.isFinite(scale) && scale > 0 ? scale : 1,
+      siteId: siteId || undefined,
+    }));
+  };
+
+  const runApsReport = () => {
+    setApsReport(service.getApsCapacityReport(Number(apsHorizon) || 30, siteId || undefined));
   };
 
   const openEdit = (row: any) => {
@@ -194,6 +212,90 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
       </div>
 
       <div className="rounded-xl border border-line bg-surface p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <Gauge className="h-4 w-4 text-primary" />
+          <h3 className="text-sm font-black text-ink">الجدولة المتقدمة APS</h3>
+          <span className="text-[11px] text-muted">تحجز نوافذ الصيانة المجدولة من سعة كل مركز وتكشف الاختناقات وتقتراح مراكز بديلة</span>
+        </div>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1 text-xs text-ink-secondary">
+            الأفق (يوم)
+            <select value={apsHorizon} onChange={(e) => setApsHorizon(e.target.value)} className="rounded-lg border border-line px-2 py-1.5 text-xs">
+              {['14', '30', '60', '90'].map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+          </label>
+          <button type="button" onClick={runApsReport} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white">تحليل السعة</button>
+          <button type="button" onClick={runApsSchedule} className="rounded-lg bg-accent-soft px-3 py-1.5 text-xs font-bold text-primary">تشغيل الجدولة APS</button>
+          {(apsReport || apsRows) && (
+            <button type="button" onClick={() => { setApsReport(null); setApsRows(null); }} className="rounded-lg bg-surface-sunken px-3 py-1.5 text-xs">مسح</button>
+          )}
+        </div>
+        {apsReport && (
+          <DataTable
+            ariaLabel="تقرير سعة APS"
+            rows={apsReport}
+            rowKey={(row) => row.workCenterId}
+            dense
+            columns={[
+              {
+                key: 'wc', header: 'مركز العمل',
+                render: (row) => (
+                  <span className="flex items-center gap-1">
+                    {row.name || row.code}
+                    {row.isBottleneck && <AlertTriangle className="h-3 w-3 text-danger" />}
+                  </span>
+                ),
+              },
+              { key: 'sched', header: 'مجدول (د)', render: (row) => Math.round(row.scheduledMinutes) },
+              { key: 'cap', header: 'متاح (د)', render: (row) => Math.round(row.capacityMinutes) },
+              {
+                key: 'util', header: 'الاستغلال %',
+                render: (row) => row.utilizationPercent === null
+                  ? '—'
+                  : <span className={row.isBottleneck ? 'font-bold text-danger' : row.utilizationPercent > 85 ? 'font-bold text-warning' : ''}>{row.utilizationPercent}%</span>,
+              },
+              {
+                key: 'maint', header: 'صيانة',
+                render: (row) => row.maintenanceBlocks > 0
+                  ? <span className="text-[11px]">{row.maintenanceBlocks} نافذة · {Math.round(row.maintenanceMinutesBlocked)} د{row.nextMaintenanceDate ? ` · القادم ${row.nextMaintenanceDate}` : ''}</span>
+                  : '—',
+              },
+            ]}
+            emptyTitle="لا توجد مراكز عمل نشطة."
+          />
+        )}
+        {apsRows && (
+          <div className="mt-2">
+            <p className="mb-1 text-[11px] font-bold text-ink-secondary">نتائج الجدولة APS — مع اقتراح المراكز البديلة:</p>
+            <DataTable
+              ariaLabel="نتائج جدولة APS"
+              rows={apsRows}
+              rowKey={(row) => row.operationId}
+              dense
+              columns={[
+                { key: 'wc', header: 'مركز العمل', render: (row) => row.workCenterName || row.workCenterCode },
+                { key: 'number', header: 'أمر الإنتاج', render: (row) => <span className="font-mono text-xs">{row.orderNumber}</span> },
+                { key: 'minutes', header: 'دقائق', render: (row) => row.plannedMinutes },
+                { key: 'start', header: 'البدء', render: (row) => `${row.estimatedStartDate} (+${Math.round(row.startOffsetMinutes || 0)})` },
+                { key: 'finish', header: 'الانتهاء', render: (row) => `${row.estimatedFinishDate} (+${Math.round(row.finishOffsetMinutes || 0)})` },
+                {
+                  key: 'alt', header: 'بدائل مقترحة',
+                  render: (row) => (row.apsAlternatives || []).length > 0
+                    ? <span className="text-[11px]" title={row.apsAlternatives.map((a: any) => `${a.name || a.code}: ${a.queuedMinutes}د مجدولة${a.sameProductQueuedMinutes ? ` (نفس المنتج ${a.sameProductQueuedMinutes}د)` : ''}`).join('\n')}>{row.apsAlternatives.map((a: any) => a.name || a.code).join('، ')}</span>
+                    : '—',
+                },
+                {
+                  key: 'blocked', header: 'حجز صيانة',
+                  render: (row) => (row.apsMaintenanceBlockedMinutes || 0) > 0 ? `${row.apsMaintenanceBlockedMinutes} د` : '—',
+                },
+              ]}
+              emptyTitle="لا توجد عمليات في السيناريو."
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-line bg-surface p-3">
         <h3 className="mb-2 text-sm font-black text-ink">كل العمليات المجدولة</h3>
         <DataTable
           ariaLabel="جدولة الإنتاج التفصيلية"
@@ -206,6 +308,7 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
             { key: 'number', header: 'أمر الإنتاج', render: (row) => <span className="font-mono text-xs">{row.orderNumber}</span> },
             { key: 'product', header: 'المنتج', render: (row) => row.productName },
             { key: 'seq', header: 'التسلسل', render: (row) => `#${row.sequence}` },
+            { key: 'operator', header: 'المشغل', render: (row) => row.operatorName || '—' },
             { key: 'minutes', header: 'دقائق', render: (row) => row.plannedMinutes },
             { key: 'priority', header: 'الأولوية', render: (row) => PRIORITY_LABEL[row.priority] || row.priority },
             { key: 'status', header: 'الحالة', render: (row) => row.operationStatus === 'IN_PROGRESS' ? 'جارٍ' : row.operationStatus === 'PENDING' ? 'منتظر' : row.operationStatus },

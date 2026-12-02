@@ -258,7 +258,9 @@ public getTransfersWithDetails(status?: string, warehouseId?: string): any[] {
       SELECT 
         st.id, st.transfer_number as transferNumber, st.date,
         st.from_warehouse_id as fromWarehouseId, w_from.name as fromWarehouseName,
+        w_from.site_id as fromSiteId, site_from.name as fromSiteName,
         st.to_warehouse_id as toWarehouseId, w_to.name as toWarehouseName,
+        w_to.site_id as toSiteId, site_to.name as toSiteName,
         st.status, st.total_quantity_m2 as totalQuantityM2, st.total_cost / 100.0 as totalCost,
         st.total_shipped_m2 as totalShippedM2, st.total_received_m2 as totalReceivedM2,
         st.total_lost_m2 as totalLostM2, st.rejection_reason as rejectionReason,
@@ -271,6 +273,8 @@ public getTransfersWithDetails(status?: string, warehouseId?: string): any[] {
       FROM stock_transfers st
       JOIN warehouses w_from ON st.from_warehouse_id = w_from.id
       JOIN warehouses w_to ON st.to_warehouse_id = w_to.id
+      LEFT JOIN sites site_from ON site_from.id = w_from.site_id
+      LEFT JOIN sites site_to ON site_to.id = w_to.site_id
       LEFT JOIN users u_cre ON st.created_by = u_cre.id
       LEFT JOIN users u_app ON st.approved_by = u_app.id
       LEFT JOIN users u_disp ON st.dispatched_by = u_disp.id

@@ -28,6 +28,7 @@ export const DATA_IMPORT_ACCESS_PERMISSIONS = [
 export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   // الرئيسية
   { path: '/dashboard', all: ['dashboard.view'] },
+  { path: '/dashboard/tasks' },
   { path: '/dashboard/executive', any: ['dashboard.executive.view', 'dashboard.view'] },
   { path: '/tools', all: ['dashboard.view'] },
 
@@ -88,6 +89,7 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   // الفروع والمخازن
   { path: '/branches', all: ['branches.view'] },
   { path: '/factories', any: ['branches.view', 'ui.branches.factories.view'] },
+  { path: '/factories/dashboard', any: ['branches.view', 'ui.branches.factories.view', 'manufacturing.view', 'operations.view'] },
   { path: '/warehouses', all: ['warehouses.view'] },
 
   // علاقات العملاء
@@ -164,6 +166,10 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   {
     path: '/operations/shifts',
     any: ['operations.view', 'cashier.view', 'employees.attendance.view', 'manufacturing.view'],
+  },
+  {
+    path: '/operations/calendar',
+    any: ['operations.view', 'cashier.view', 'employees.attendance.view', 'manufacturing.view', 'deliveries.view'],
   },
   { path: '/operations/maintenance', any: ['operations.view', 'manufacturing.maintenance.view'] },
   { path: '/operations/quality', any: ['operations.view', 'manufacturing.quality.view'] },

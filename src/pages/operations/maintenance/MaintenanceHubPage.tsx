@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Wrench } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { CmmsService } from '../../../services/domains/operations/CmmsService';
@@ -30,7 +31,11 @@ const TABS: Array<{ id: CmmsTabId; label: string }> = [
 
 export const MaintenanceHubPage: React.FC = () => {
   const service = useMemo(() => new CmmsService(), []);
-  const [tab, setTab] = useState<CmmsTabId>('dashboard');
+  const [searchParams] = useSearchParams();
+  const initialTab = TABS.some((t) => t.id === searchParams.get('tab'))
+    ? (searchParams.get('tab') as CmmsTabId)
+    : 'dashboard';
+  const [tab, setTab] = useState<CmmsTabId>(initialTab);
   const [refreshKey, setRefreshKey] = useState(0);
   const reload = () => setRefreshKey((k) => k + 1);
 

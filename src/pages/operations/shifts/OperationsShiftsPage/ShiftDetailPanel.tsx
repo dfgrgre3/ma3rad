@@ -57,6 +57,19 @@ export const ShiftDetailPanel: FC<ShiftDetailPanelProps> = ({ state }) => {
                 className="px-3 py-2 rounded-lg bg-primary text-white text-xs font-bold flex items-center gap-1">
                 <PauseCircle className="w-4 h-4" /> إغلاق مباشر
               </button>
+              <button type="button" disabled={busy === 'close-exceptional'}
+                onClick={() => {
+                  const reason = window.prompt('إغلاق استثنائي: أدخل سبب تجاوز شروط الإغلاق (سيُسجل في الملاحظات).');
+                  if (reason === null) return;
+                  run('close-exceptional', () => service.closeShift(detail.shift.id, reason || 'إغلاق استثنائي', {
+                    allowOpenOrders: true,
+                    allowOpenIncidents: true,
+                    confirmNoActivity: true,
+                  }), 'تم إغلاق وردية التشغيل استثنائياً.');
+                }}
+                className="px-3 py-2 rounded-lg border border-warning text-warning text-xs font-bold">
+                إغلاق استثنائي
+              </button>
             </ActivityGate>
           )}
           <button type="button" onClick={() => setDetail(null)}

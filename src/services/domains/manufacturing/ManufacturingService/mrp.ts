@@ -86,9 +86,9 @@ export class MrpModule {
     this.orders = orders;
   }
 
-  public getMrpPlan(): MrpPlan {
+  public getMrpPlan(siteId?: string): MrpPlan {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.bom.view']);
-    const candidates = this.orders.getSalesOrderProductionCandidates();
+    const candidates = this.orders.getSalesOrderProductionCandidates(siteId);
     const scope = this.ctx.branchAccess.sqlScope('so.branch_id', undefined, actor);
 
     // Warehouse + need date per sales order.
@@ -437,6 +437,10 @@ export class MrpModule {
   public createProductionOrdersFromMrp(input?: {
     priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
     notes?: string;
+    /** المصنع المستهدف لكل الأوامر المنشأة (تخطيط مركزي عبر المواقع). */
+    siteId?: string;
+    /** تجاوز لكل عنصر بيع على حدة: orderItemId → siteId. */
+    siteIdByOrderItem?: Record<string, string>;
   }): ProductionOrderLike[] {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
@@ -448,6 +452,7 @@ export class MrpModule {
         const order = this.orders.createProductionOrderFromSalesItem(candidate.orderItemId, {
           priority: input?.priority,
           notes: input?.notes,
+          siteId: input?.siteIdByOrderItem?.[candidate.orderItemId] ?? input?.siteId,
         });
         created.push({
           id: order.id,
@@ -473,12 +478,14 @@ export class MrpModule {
   // the time-phased MRP alongside uncovered sales-order demand.
   // ------------------------------------------------------------------
 
-  public getMpsEntries(status?: 'OPEN' | 'CANCELLED'): MpsEntry[] {
+  public getMpsEntries(status?: 'OPEN' | 'CANCELLED', siteId?: string): MpsEntry[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.bom.view']);
     const scope = this.ctx.branchAccess.sqlScope('e.branch_id', undefined, actor);
     const conditions = [scope.clause];
     const params: Array<string> = [...scope.params];
     if (status) { conditions.push('e.status = ?'); params.push(status); }
+    const site = this.ctx.siteScope(siteId, 'e');
+    if (site) { conditions.push(site.clause); params.push(...site.params); }
     return this.ctx.db.query<MpsEntry>(
       `SELECT e.*, p.name AS productName, b.name AS bomName, w.name AS warehouseName
        FROM manufacturing_mps_entries e
@@ -538,11 +545,12 @@ export class MrpModule {
 
     const id = `mps_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
+    const siteId = input.siteId?.trim() || this.ctx.siteIdForBranch(branchId);
     this.ctx.db.run(
       `INSERT INTO manufacturing_mps_entries
-        (id, product_id, bom_id, quantity, warehouse_id, branch_id, need_date, source, status, notes, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'MANUAL', 'OPEN', ?, ?, ?)`,
-      [id, input.productId, bomId, Number(input.quantity), warehouseId, branchId, input.needDate,
+        (id, product_id, bom_id, quantity, warehouse_id, branch_id, site_id, need_date, source, status, notes, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL', 'OPEN', ?, ?, ?)`,
+      [id, input.productId, bomId, Number(input.quantity), warehouseId, branchId, siteId, input.needDate,
        input.notes?.trim() || null, actor.id, now]
     );
     this.ctx.audit('إنشاء طلب إنتاج رئيسي (MPS)', id, { productId: input.productId, quantity: input.quantity, needDate: input.needDate });
@@ -573,7 +581,7 @@ export class MrpModule {
    * earliest buckets first and shortages surface as per-week purchase needs
    * with lead-time-aware order-by dates.
    */
-  public getTimePhasedMrp(weeks = 8): TimePhasedMrp {
+  public getTimePhasedMrp(weeks = 8, siteId?: string): TimePhasedMrp {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.bom.view']);
     const horizon = Math.min(52, Math.max(1, Math.floor(weeks)));
 
@@ -615,16 +623,18 @@ export class MrpModule {
     }
     const demands: Demand[] = [];
 
-    const candidates = this.orders.getSalesOrderProductionCandidates();
+    const candidates = this.orders.getSalesOrderProductionCandidates(siteId);
     const orderIds = [...new Set(candidates.map((c) => c.salesOrderId))];
     const orderMeta = new Map<string, { warehouseId: string | null; neededBy: string | null }>();
     if (orderIds.length > 0) {
       const scope = this.ctx.branchAccess.sqlScope('so.branch_id', undefined, actor);
+      const soSite = this.ctx.siteScope(siteId, 'so', false);
+      const soSiteClause = soSite ? ` AND ${soSite.clause}` : '';
       const placeholders = orderIds.map(() => '?').join(',');
       for (const row of this.ctx.db.query<any>(
         `SELECT so.id, so.warehouse_id AS warehouseId, so.date AS neededBy FROM orders so
-         WHERE so.id IN (${placeholders}) AND ${scope.clause}`,
-        [...orderIds, ...scope.params]
+         WHERE so.id IN (${placeholders}) AND ${scope.clause}${soSiteClause}`,
+        [...orderIds, ...scope.params, ...(soSite?.params ?? [])]
       )) orderMeta.set(row.id, { warehouseId: row.warehouseId || null, neededBy: row.neededBy || null });
     }
 
@@ -679,7 +689,7 @@ export class MrpModule {
       buckets[weekIndexOf(neededBy)].plannedProduction.push(planned);
     }
 
-    const mpsEntries = this.getMpsEntries('OPEN');
+    const mpsEntries = this.getMpsEntries('OPEN', siteId);
     for (const entry of mpsEntries) {
       const quantity = Number(entry.quantity) || 0;
       const bomId = entry.bomId;

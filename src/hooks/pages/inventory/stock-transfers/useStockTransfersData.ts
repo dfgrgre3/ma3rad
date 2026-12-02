@@ -21,6 +21,7 @@ export function useStockTransfersData() {
   const [warehouseSummary, setWarehouseSummary] = useState<any[]>([]);
   const [selectedWarehouse, setSelectedWarehouse] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [interSiteOnly, setInterSiteOnly] = useState(false);
   const [dateFrom, _setDateFrom] = useState('');
   const [dateTo, _setDateTo] = useState('');
   const [loading, setLoading] = useState(true);
@@ -37,12 +38,17 @@ export function useStockTransfersData() {
         statusFilter === 'ALL' ? undefined : statusFilter,
         selectedWarehouse || undefined
       );
+      const withSite = (t: any) => ({
+        ...t,
+        isInterSite: !!(t.fromSiteId && t.toSiteId && t.fromSiteId !== t.toSiteId),
+      });
       setWorkflowTransfers(
-        wfList.map((t) => ({ ...t, ...buildTransferSummaryFields(inventoryService.getTransferItems(t.id)) }))
+        wfList.map((t) => ({ ...withSite(t), ...buildTransferSummaryFields(inventoryService.getTransferItems(t.id)) }))
       );
 
       setTransfers(
         inventoryService.getTransfersList(dateFrom || undefined, dateTo || undefined, selectedWarehouse || undefined)
+          .map(withSite)
       );
       setWarehouseSummary(groupSummaryByWarehouse(inventoryService.getTransferSummaryByWarehouse()));
     } catch (e: any) {
@@ -56,11 +62,14 @@ export function useStockTransfersData() {
     loadData();
   }, [loadData]);
 
+  const visibleTransfers = interSiteOnly ? transfers.filter((t) => t.isInterSite) : transfers;
+  const visibleWorkflow = interSiteOnly ? workflowTransfers.filter((t) => t.isInterSite) : workflowTransfers;
+
   return {
     activeTab,
     setActiveTab,
-    transfers,
-    workflowTransfers,
+    transfers: visibleTransfers,
+    workflowTransfers: visibleWorkflow,
     warehouses,
     allProducts,
     warehouseSummary,
@@ -68,6 +77,8 @@ export function useStockTransfersData() {
     setSelectedWarehouse,
     statusFilter,
     setStatusFilter,
+    interSiteOnly,
+    setInterSiteOnly,
     loading,
     loadData,
   };

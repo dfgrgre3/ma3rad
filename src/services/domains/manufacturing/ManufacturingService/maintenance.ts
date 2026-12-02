@@ -46,11 +46,12 @@ export class MaintenanceModule {
     const id = `mnt_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
     const notes = input.notes === undefined ? null : (input.notes?.trim() || null);
+    const siteId = this.ctx.siteIdForWorkCenter(input.workCenterId) || this.ctx.siteIdForBranch(branchId);
     this.ctx.db.run(
       `INSERT INTO manufacturing_maintenance
-        (id, work_center_id, equipment_name, maintenance_type, status, scheduled_date, cost, notes, performed_by, branch_id, recurrence_interval_days, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'SCHEDULED', ?, 0, ?, ?, ?, ?, ?, ?)`,
-      [id, input.workCenterId || null, input.equipmentName.trim(), maintenanceType, input.scheduledDate || null, notes, actor.id, branchId, recurrence, now, now]
+        (id, work_center_id, equipment_name, maintenance_type, status, scheduled_date, cost, notes, performed_by, branch_id, site_id, recurrence_interval_days, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'SCHEDULED', ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.workCenterId || null, input.equipmentName.trim(), maintenanceType, input.scheduledDate || null, notes, actor.id, branchId, siteId, recurrence, now, now]
     );
     this.ctx.audit('جدولة صيانة', id, { equipmentName: input.equipmentName.trim(), maintenanceType });
     return this.getMaintenance(id);
@@ -64,7 +65,7 @@ export class MaintenanceModule {
     return this.mapMaintenance(row);
   }
 
-  public getMaintenanceRecords(filters?: { status?: string; workCenterId?: string }): MaintenanceRecord[] {
+  public getMaintenanceRecords(filters?: { status?: string; workCenterId?: string; siteId?: string }): MaintenanceRecord[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.maintenance.view']);
     const conditions: string[] = [];
     const params: Array<string> = [];
@@ -79,6 +80,11 @@ export class MaintenanceModule {
     const scope = this.ctx.branchAccess.sqlScope('m.branch_id', undefined, actor);
     conditions.push(scope.clause);
     params.push(...scope.params);
+    const site = this.ctx.siteScope(filters?.siteId, 'm');
+    if (site) {
+      conditions.push(site.clause);
+      params.push(...site.params);
+    }
     const rows = this.ctx.db.query<any>(
       `SELECT m.* FROM manufacturing_maintenance m
        ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
@@ -153,8 +159,8 @@ export class MaintenanceModule {
           const nextDate = base.toISOString().slice(0, 10);
           db.run(
             `INSERT INTO manufacturing_maintenance
-              (id, work_center_id, equipment_name, maintenance_type, status, scheduled_date, cost, notes, performed_by, branch_id, recurrence_interval_days, created_at, updated_at)
-             VALUES (?, ?, ?, 'PREVENTIVE', 'SCHEDULED', ?, 0, ?, NULL, ?, ?, ?, ?)`,
+              (id, work_center_id, equipment_name, maintenance_type, status, scheduled_date, cost, notes, performed_by, branch_id, site_id, recurrence_interval_days, created_at, updated_at)
+             VALUES (?, ?, ?, 'PREVENTIVE', 'SCHEDULED', ?, 0, ?, NULL, ?, ?, ?, ?, ?)`,
             [
               `mnt_${uuidv4().replace(/-/g, '').slice(0, 12)}`,
               existing.workCenterId || existing.work_center_id || null,
@@ -162,6 +168,7 @@ export class MaintenanceModule {
               nextDate,
               existing.notes ? `تكرار تلقائي — ${existing.notes}` : 'تكرار تلقائي',
               existing.branchId || existing.branch_id || null,
+              existing.siteId || existing.site_id || this.ctx.siteIdForBranch(existing.branchId || existing.branch_id),
               effectiveRecurrence,
               new Date().toISOString(), new Date().toISOString(),
             ]
@@ -193,9 +200,9 @@ export class MaintenanceModule {
   }
 
   /** Preventive-maintenance alerts: overdue and due-within-N-days schedules. */
-  public getMaintenanceAlerts(withinDays = 7): { overdue: MaintenanceRecord[]; dueSoon: MaintenanceRecord[] } {
+  public getMaintenanceAlerts(withinDays = 7, siteId?: string): { overdue: MaintenanceRecord[]; dueSoon: MaintenanceRecord[] } {
     this.ctx.requireAny(['manufacturing.view', 'manufacturing.maintenance.view']);
-    const records = this.getMaintenanceRecords({ status: 'SCHEDULED' })
+    const records = this.getMaintenanceRecords({ status: 'SCHEDULED', siteId })
       .filter((record) => record.maintenanceType === 'PREVENTIVE' && record.scheduledDate);
     const today = localDateString();
     const horizon = new Date(`${today}T00:00:00`);

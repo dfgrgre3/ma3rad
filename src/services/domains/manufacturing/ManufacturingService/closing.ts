@@ -110,16 +110,18 @@ export class ProductionCloseService {
   }
 
   /** COMPLETED production orders with their closed/open review state. */
-  public getCloseCandidates(): CloseCandidateRow[] {
+  public getCloseCandidates(siteId?: string): CloseCandidateRow[] {
     const actor = this.viewActor();
     const scope = this.ctx.branchAccess.sqlScope('po.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'po');
+    const siteClause = site ? ` AND ${site.clause}` : '';
     const rows = this.ctx.db.query<any>(
       `SELECT po.id, po.order_number, po.quantity, po.produced_qty, po.completed_at, p.name AS productName,
               (SELECT c.status FROM production_order_closures c WHERE c.order_id = po.id
                ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1) AS closureStatus
        FROM production_orders po JOIN products p ON p.id = po.product_id
-       WHERE po.status = 'COMPLETED' AND ${scope.clause}
-       ORDER BY po.completed_at DESC, po.created_at DESC LIMIT 300`, scope.params);
+       WHERE po.status = 'COMPLETED' AND ${scope.clause}${siteClause}
+       ORDER BY po.completed_at DESC, po.created_at DESC LIMIT 300`, [...scope.params, ...(site?.params ?? [])]);
     return rows.map((r) => ({
       orderId: r.id, orderNumber: r.order_number, productName: r.productName,
       quantity: Number(r.quantity) || 0, producedQty: Number(r.produced_qty) || 0,

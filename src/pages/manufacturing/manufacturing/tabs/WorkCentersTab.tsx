@@ -4,7 +4,7 @@ import { Modal } from '../../../../components/ui/Modal';
 import { Pencil, Plus } from 'lucide-react';
 import type { TabProps } from './OverviewTab';
 
-const EMPTY_FORM = { code: '', name: '', description: '', costPerHour: '', overheadPerHour: '', capacityPerDay: '', branchId: '', productionLineId: '' };
+const EMPTY_FORM = { code: '', name: '', description: '', costPerHour: '', overheadPerHour: '', capacityPerDay: '', branchId: '', productionLineId: '', controllerRef: '' };
 const EMPTY_LINE = { code: '', name: '', branchId: '' };
 
 export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
@@ -28,6 +28,7 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
         capacityPerDay: Number(form.capacityPerDay) || 0,
         branchId: form.branchId || undefined,
         productionLineId: form.productionLineId || undefined,
+        controllerRef: form.controllerRef || undefined,
       });
       setForm(EMPTY_FORM);
       toast.success('تم إضافة مركز العمل.');
@@ -48,6 +49,7 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
       capacityPerDay: String(wc.capacityPerDay ?? ''),
       branchId: wc.branchId || '',
       productionLineId: wc.productionLineId || '',
+      controllerRef: wc.controllerRef || '',
     });
   };
 
@@ -63,6 +65,7 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
         overheadPerHour: Number(editForm.overheadPerHour) || 0,
         capacityPerDay: Number(editForm.capacityPerDay) || 0,
         productionLineId: editForm.productionLineId || null,
+        controllerRef: editForm.controllerRef || null,
       });
       toast.success('تم تحديث مركز العمل.');
       setEditing(null);
@@ -106,6 +109,7 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
           { key: 'code', header: 'الرمز', render: (row) => <span className="font-mono text-xs">{row.code}</span> },
           { key: 'name', header: 'الاسم', render: (row) => row.name },
           { key: 'line', header: 'خط الإنتاج', render: (row) => row.productionLineName || '—' },
+          { key: 'controller', header: 'مرجع الكنترولر', render: (row) => row.controllerRef ? <span className="font-mono text-[10px]">{row.controllerRef}</span> : '—' },
           { key: 'status', header: 'الحالة', render: (row) => row.isActive === false || row.isActive === 0
             ? <span className="rounded-full bg-surface-sunken px-2 py-0.5 text-[10px] font-bold text-muted">موقوف</span>
             : <span className="rounded-full bg-success-soft px-2 py-0.5 text-[10px] font-bold text-success">نشط</span> },
@@ -159,6 +163,7 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
             <option value="">الفرع الافتراضي</option>
             {data.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
           </select>
+          <input placeholder="مرجع الكنترولر / وسم IoT (للربط ببيانات الماكينة)" value={form.controllerRef} onChange={(e) => setForm({ ...form, controllerRef: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5" />
           <select value={form.productionLineId} onChange={(e) => setForm({ ...form, productionLineId: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5">
             <option value="">بدون خط إنتاج</option>
             {linesForBranch(form.branchId).map((line: any) => <option key={line.id} value={line.id}>{line.name} ({line.code})</option>)}
@@ -236,6 +241,15 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
               <option value="">بدون خط إنتاج</option>
               {linesForBranch(editForm.branchId).map((line: any) => <option key={line.id} value={line.id}>{line.name}</option>)}
             </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block font-bold text-ink-secondary">مرجع الكنترولر / وسم IoT</span>
+            <input
+              value={editForm.controllerRef}
+              onChange={(e) => setEditForm({ ...editForm, controllerRef: e.target.value })}
+              placeholder="مثال: PRESS-01"
+              className="w-full rounded-lg border border-line px-2 py-1.5"
+            />
           </label>
         </div>
       </Modal>

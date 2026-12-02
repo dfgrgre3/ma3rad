@@ -456,15 +456,48 @@ function assignNextShiftStaff(ctx: ShiftServiceContext, db: DatabaseManager, shi
   db.run('UPDATE operation_shifts SET updated_at = ? WHERE id = ?', [now, next.id]);
 }
 
-export function closeShift(ctx: ShiftServiceContext, operationShiftId: string, notes = ''): OperationShiftDetail {
+export function closeShift(ctx: ShiftServiceContext, operationShiftId: string, notes = '', options: {
+  allowOpenOrders?: boolean;
+  allowOpenIncidents?: boolean;
+  confirmNoActivity?: boolean;
+} = {}): OperationShiftDetail {
   const actor = ctx.requireManage();
   const shift = ctx.getInstance(operationShiftId);
   if (shift.status === 'CLOSED') throw new Error('الوردية مغلقة بالفعل.');
   const cash = ctx.getCashSummary(operationShiftId);
   if (cash.openShifts > 0) throw new Error('أغلق ورديات الكاشير المرتبطة قبل إغلاق وردية التشغيل.');
-  const handover = ctx.getShiftDetail(operationShiftId).handover;
+  const detail = ctx.getShiftDetail(operationShiftId);
+  const handover = detail.handover;
   if (handover && handover.status !== 'RECEIVED') {
     throw new Error('يجب استلام التسليم الإلكتروني قبل إغلاق الوردية.');
+  }
+  // ── إغلاق مشروط: إنتاج + توقفات + ملاحظات + تسليم أوامر مفتوحة ──
+  const openOrders = ctx.db.query<{ orderNumber: string }>(
+    `SELECT order_number AS orderNumber FROM production_orders
+     WHERE operation_shift_id = ? AND status IN ('RELEASED', 'IN_PROGRESS')`,
+    [operationShiftId]
+  );
+  if (openOrders.length > 0 && !options.allowOpenOrders) {
+    throw new Error(
+      `لا يمكن إغلاق الوردية: ${openOrders.length} أمر إنتاج مفتوح مرتبط بها ` +
+      `(${openOrders.slice(0, 3).map((o) => o.orderNumber).join('، ')}). ` +
+      'سجّل إنتاجها أو أنهِها أو أدرجها في التسليم قبل الإغلاق.'
+    );
+  }
+  const unresolvedIncidents = detail.incidents.filter((incident) => !incident.resolvedAt);
+  if (unresolvedIncidents.length > 0 && !options.allowOpenIncidents) {
+    throw new Error(
+      `لا يمكن إغلاق الوردية: ${unresolvedIncidents.length} ملاحظة/عطل غير معالجة. ` +
+      'عالجها أو حددها كمحلولة قبل الإغلاق.'
+    );
+  }
+  const hasProduction = detail.production.length > 0;
+  const hasDowntime = detail.production.some((row) => Number(row.downtimeMinutes) > 0);
+  if (!hasProduction && !hasDowntime && !options.confirmNoActivity) {
+    throw new Error(
+      'لا يمكن إغلاق الوردية قبل تسجيل الإنتاج أو التوقفات. ' +
+      'إذا لم يكن هناك إنتاج فعلي، استخدم الإغلاق الاستثنائي مع توثيق السبب في الملاحظات.'
+    );
   }
   const now = localNow();
   ctx.db.executeTransaction((db) => {

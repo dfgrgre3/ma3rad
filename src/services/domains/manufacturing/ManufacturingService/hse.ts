@@ -69,13 +69,15 @@ export class HseModule {
 
   // ── Incidents ────────────────────────────────────────────────────────────
 
-  public getHseIncidents(filter?: { status?: string; branchId?: string }): HseIncident[] {
+  public getHseIncidents(filter?: { status?: string; branchId?: string; siteId?: string }): HseIncident[] {
     const actor = this.requireView();
     const scope = this.ctx.branchAccess.sqlScope('i.branch_id', undefined, actor);
     const conditions = [scope.clause];
     const params: Array<string> = [...scope.params];
     if (filter?.status) { conditions.push('i.status = ?'); params.push(filter.status); }
     if (filter?.branchId) { conditions.push('i.branch_id = ?'); params.push(filter.branchId); }
+    const site = this.ctx.siteScope(filter?.siteId, 'i');
+    if (site) { conditions.push(site.clause); params.push(...site.params); }
     return this.ctx.db.query<HseIncident>(
       `SELECT i.*, wc.name AS workCenterName, emp.full_name AS injuredEmployeeName
        FROM hse_incidents i
@@ -104,14 +106,15 @@ export class HseModule {
     const branchId = this.branchOrDefault(actor, input.branchId);
     const id = `hsi_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
+    const siteId = this.ctx.siteIdForWorkCenter(input.workCenterId) || this.ctx.siteIdForBranch(branchId);
     this.ctx.db.run(
       `INSERT INTO hse_incidents
-        (id, branch_id, incident_date, incident_type, severity, description, location,
+        (id, branch_id, site_id, incident_date, incident_type, severity, description, location,
          work_center_id, production_order_id, injured_employee_id, lost_time_hours,
          corrective_action, status, reported_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)`,
       [
-        id, branchId, input.incidentDate, incidentType, severity, input.description.trim(),
+        id, branchId, siteId, input.incidentDate, incidentType, severity, input.description.trim(),
         input.location?.trim() || null, input.workCenterId || null, input.productionOrderId || null,
         input.injuredEmployeeId || null, Number(input.lostTimeHours) || 0,
         input.correctiveAction?.trim() || null, actor.id, now, now,
@@ -138,12 +141,14 @@ export class HseModule {
 
   // ── Permits ──────────────────────────────────────────────────────────────
 
-  public getHsePermits(filter?: { status?: string }): HsePermit[] {
+  public getHsePermits(filter?: { status?: string; siteId?: string }): HsePermit[] {
     const actor = this.requireView();
     const scope = this.ctx.branchAccess.sqlScope('p.branch_id', undefined, actor);
     const conditions = [scope.clause];
     const params: Array<string> = [...scope.params];
     if (filter?.status) { conditions.push('p.status = ?'); params.push(filter.status); }
+    const site = this.ctx.siteScope(filter?.siteId, 'p');
+    if (site) { conditions.push(site.clause); params.push(...site.params); }
     return this.ctx.db.query<HsePermit>(
       `SELECT p.* FROM hse_permits p WHERE ${conditions.join(' AND ')}
        ORDER BY p.valid_to, p.created_at DESC`,
@@ -165,17 +170,18 @@ export class HseModule {
     if (!PERMIT_TYPES.includes(permitType)) throw new Error('نوع التصريح غير صالح.');
     const branchId = this.branchOrDefault(actor, input.branchId);
     const id = `hsp_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    const siteId = this.ctx.siteIdForWorkCenter(input.workCenterId) || this.ctx.siteIdForBranch(branchId);
     const permitNumber = `HSE-${new Date().getFullYear()}-${String(this.ctx.db.query<{ c: number }>(
       `SELECT COUNT(*) AS c FROM hse_permits WHERE branch_id = ?`, [branchId]
     )[0]?.c || 0 + 1).padStart(4, '0')}`;
     const now = new Date().toISOString();
     this.ctx.db.run(
       `INSERT INTO hse_permits
-        (id, branch_id, permit_number, permit_type, title, location, work_center_id,
+        (id, branch_id, site_id, permit_number, permit_type, title, location, work_center_id,
          valid_from, valid_to, status, requested_by, conditions, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?, ?, ?, ?)`,
       [
-        id, branchId, permitNumber, permitType, input.title.trim(),
+        id, branchId, siteId, permitNumber, permitType, input.title.trim(),
         input.location?.trim() || null, input.workCenterId || null,
         input.validFrom, input.validTo, actor.id,
         input.conditions?.trim() || null, now, now,
@@ -218,19 +224,21 @@ export class HseModule {
   }
 
   /** Permits expiring within N days plus already-expired ACTIVE ones. */
-  public getHsePermitAlerts(withinDays = 7): { expiring: HsePermit[]; expired: HsePermit[] } {
+  public getHsePermitAlerts(withinDays = 7, siteId?: string): { expiring: HsePermit[]; expired: HsePermit[] } {
     const actor = this.requireView();
     const today = localDateString();
     const horizon = new Date(`${today}T00:00:00Z`);
     horizon.setUTCDate(horizon.getUTCDate() + withinDays);
     const horizonStr = horizon.toISOString().slice(0, 10);
     const scope = this.ctx.branchAccess.sqlScope('p.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'p');
+    const siteClause = site ? ` AND ${site.clause}` : '';
     const rows = this.ctx.db.query<HsePermit>(
       `SELECT p.* FROM hse_permits p
        WHERE ${scope.clause} AND p.status IN ('REQUESTED','ACTIVE','APPROVED')
-         AND p.valid_to <= ?
+         AND p.valid_to <= ?${siteClause}
        ORDER BY p.valid_to`,
-      [...scope.params, horizonStr]
+      [...scope.params, horizonStr, ...(site?.params ?? [])]
     );
     return {
       expired: rows.filter((row) => row.validTo < today),
@@ -240,12 +248,14 @@ export class HseModule {
 
   // ── Inspections ──────────────────────────────────────────────────────────
 
-  public getHseInspections(filter?: { result?: string }): HseInspection[] {
+  public getHseInspections(filter?: { result?: string; siteId?: string }): HseInspection[] {
     const actor = this.requireView();
     const scope = this.ctx.branchAccess.sqlScope('i.branch_id', undefined, actor);
     const conditions = [scope.clause];
     const params: Array<string> = [...scope.params];
     if (filter?.result) { conditions.push('i.result = ?'); params.push(filter.result); }
+    const site = this.ctx.siteScope(filter?.siteId, 'i');
+    if (site) { conditions.push(site.clause); params.push(...site.params); }
     return this.ctx.db.query<HseInspection>(
       `SELECT i.*, emp.full_name AS inspectorName, wc.name AS workCenterName
        FROM hse_inspections i
@@ -272,13 +282,14 @@ export class HseModule {
     if (!['PASS', 'FAIL', 'CONDITIONAL'].includes(result)) throw new Error('نتيجة الفحص غير صالحة.');
     const branchId = this.branchOrDefault(actor, input.branchId);
     const id = `hse_i_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    const siteId = this.ctx.siteIdForWorkCenter(input.workCenterId) || this.ctx.siteIdForBranch(branchId);
     this.ctx.db.run(
       `INSERT INTO hse_inspections
-        (id, branch_id, inspection_date, area, inspection_type, result, findings,
+        (id, branch_id, site_id, inspection_date, area, inspection_type, result, findings,
          corrective_action, inspector_id, work_center_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        id, branchId, input.inspectionDate, input.area.trim(), inspectionType, result,
+        id, branchId, siteId, input.inspectionDate, input.area.trim(), inspectionType, result,
         input.findings?.trim() || null, input.correctiveAction?.trim() || null,
         input.inspectorId || null, input.workCenterId || null, new Date().toISOString(),
       ]
@@ -289,12 +300,14 @@ export class HseModule {
 
   // ── Trainings ────────────────────────────────────────────────────────────
 
-  public getHseTrainings(filter?: { employeeId?: string; expiringWithinDays?: number }): HseTraining[] {
+  public getHseTrainings(filter?: { employeeId?: string; expiringWithinDays?: number; siteId?: string }): HseTraining[] {
     const actor = this.requireView();
     const scope = this.ctx.branchAccess.sqlScope('t.branch_id', undefined, actor);
     const conditions = [scope.clause];
     const params: Array<string> = [...scope.params];
     if (filter?.employeeId) { conditions.push('t.employee_id = ?'); params.push(filter.employeeId); }
+    const site = this.ctx.siteScope(filter?.siteId, 't');
+    if (site) { conditions.push(site.clause); params.push(...site.params); }
     if (filter?.expiringWithinDays) {
       const horizon = new Date(`${localDateString()}T00:00:00Z`);
       horizon.setUTCDate(horizon.getUTCDate() + filter.expiringWithinDays);
@@ -326,13 +339,14 @@ export class HseModule {
     if (!TRAINING_STATUSES.includes(status)) throw new Error('حالة التدريب غير صالحة.');
     const branchId = this.branchOrDefault(actor, input.branchId);
     const id = `hst_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    const siteId = this.ctx.siteIdForBranch(branchId);
     this.ctx.db.run(
       `INSERT INTO hse_trainings
-        (id, branch_id, employee_id, training_name, provider, training_date,
+        (id, branch_id, site_id, employee_id, training_name, provider, training_date,
          expiry_date, certificate_ref, status, notes, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        id, branchId, input.employeeId, input.trainingName.trim(),
+        id, branchId, siteId, input.employeeId, input.trainingName.trim(),
         input.provider?.trim() || null, input.trainingDate,
         input.expiryDate || null, input.certificateRef?.trim() || null,
         status, input.notes?.trim() || null, new Date().toISOString(),

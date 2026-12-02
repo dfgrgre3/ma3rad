@@ -8,6 +8,9 @@ export interface UtilityMeter {
   id: string;
   locationId: string;
   locationName: string;
+  /** Optional manufacturing work center this meter feeds (energy allocation). */
+  workCenterId: string | null;
+  workCenterName: string | null;
   branchId: string;
   branchName: string;
   meterCode: string;
@@ -31,6 +34,8 @@ export interface UtilityMeterInput {
   locationId: string;
   meterName: string;
   utilityType: UtilityType;
+  /** Optional work center this meter supplies (null = facility-wide). */
+  workCenterId?: string | null;
   unitOfMeasure?: UnitOfMeasure;
   tariffPerUnit?: number;
   fixedMonthlyFee?: number;

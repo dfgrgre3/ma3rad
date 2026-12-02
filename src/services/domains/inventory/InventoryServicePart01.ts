@@ -62,7 +62,9 @@ public getAllWarehouses(companyId?: string): Warehouse[] {
       );
       const company = this.companyClause('w.company_id', companyId);
       return {
-        sql: `SELECT w.* FROM warehouses w WHERE w.is_active = 1 AND ${scope.clause} AND ${company.clause}
+        sql: `SELECT w.*, site.name AS siteName FROM warehouses w
+         LEFT JOIN sites site ON site.id = w.site_id
+         WHERE w.is_active = 1 AND ${scope.clause} AND ${company.clause}
          ORDER BY w.is_default DESC, w.name ASC`,
         params: [...scope.params, ...company.params],
       };

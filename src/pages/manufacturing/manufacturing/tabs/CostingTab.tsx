@@ -1,8 +1,8 @@
 import React from 'react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { exportToExcel } from '../../../../utils/export/export';
-import { Coins, Download, FlaskConical, Wrench } from 'lucide-react';
-import { ManufacturingService } from '../../../../services/domains/manufacturing/ManufacturingService';
+import { Coins, Download, FlaskConical, Wrench, Zap } from 'lucide-react';
+import { ManufacturingService, type EnergyConsumptionReport, type ProductEnergyReport } from '../../../../services/domains/manufacturing/ManufacturingService';
 import type { TabProps } from './OverviewTab';
 import { statusBadge } from './OverviewTab';
 
@@ -10,12 +10,25 @@ const STATUS_LABEL: Record<string, string> = {
   PLANNED: 'مخطط', RELEASED: 'صادر', IN_PROGRESS: 'قيد التنفيذ', COMPLETED: 'مكتمل', CANCELLED: 'ملغى',
 };
 
-export const CostingTab: React.FC<TabProps> = ({ data }) => {
+export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
   const report = data.costReport;
   const service = React.useMemo(() => new ManufacturingService(), []);
   const [simOrderId, setSimOrderId] = React.useState('');
   const [simScale, setSimScale] = React.useState('1');
   const [simRows, setSimRows] = React.useState<any[] | null>(null);
+  const [energyFrom, setEnergyFrom] = React.useState('');
+  const [energyTo, setEnergyTo] = React.useState('');
+  const [energyReport, setEnergyReport] = React.useState<EnergyConsumptionReport | null>(null);
+  const [energyProducts, setEnergyProducts] = React.useState<ProductEnergyReport | null>(null);
+
+  const runEnergy = () => {
+    const opts = {
+      from: energyFrom || undefined,
+      to: energyTo || undefined,
+    };
+    setEnergyReport(service.getEnergyConsumptionReport(opts));
+    setEnergyProducts(service.getProductEnergyCost(opts));
+  };
 
   const scheduledOrders = React.useMemo(() => {
     const seen = new Map<string, string>();
@@ -28,6 +41,7 @@ export const CostingTab: React.FC<TabProps> = ({ data }) => {
     setSimRows(service.getProductionSchedule({
       excludeOrderIds: simOrderId ? [simOrderId] : [],
       minutesScale: Number.isFinite(scale) && scale > 0 ? scale : 1,
+      siteId: siteId || undefined,
     }));
   };
 
@@ -41,6 +55,7 @@ export const CostingTab: React.FC<TabProps> = ({ data }) => {
         { key: 'status', label: 'الحالة' },
         { key: 'materialCost', label: 'تكلفة المواد' },
         { key: 'laborCost', label: 'تكلفة العمالة' },
+        { key: 'energyCost', label: 'تكلفة الطاقة' },
         { key: 'totalCost', label: 'الإجمالي' },
         { key: 'costPerUnit', label: 'تكلفة الوحدة' },
       ],
@@ -51,6 +66,7 @@ export const CostingTab: React.FC<TabProps> = ({ data }) => {
         status: STATUS_LABEL[row.status] || row.status,
         materialCost: row.materialCost,
         laborCost: row.laborCost,
+        energyCost: row.energyCost ?? 0,
         totalCost: row.totalCost,
         costPerUnit: row.costPerUnit,
       })),
@@ -105,6 +121,7 @@ export const CostingTab: React.FC<TabProps> = ({ data }) => {
             { key: 'status', header: 'الحالة', render: (row) => statusBadge(row.status) },
                 { key: 'material', header: 'المواد', render: (row) => row.materialCost.toLocaleString() },
             { key: 'labor', header: 'العمالة', render: (row) => row.laborCost.toLocaleString() },
+            { key: 'energy', header: 'الطاقة', render: (row) => (row.energyCost ?? 0).toLocaleString() },
             { key: 'total', header: 'الإجمالي', render: (row) => <b>{row.totalCost.toLocaleString()}</b> },
             { key: 'unit', header: 'تكلفة الوحدة', render: (row) => row.costPerUnit.toLocaleString() },
             {
@@ -376,6 +393,81 @@ export const CostingTab: React.FC<TabProps> = ({ data }) => {
           ]}
           emptyTitle="لا توجد عمليات مجدولة."
         />
+      </div>
+
+      <div className="rounded-xl border border-line bg-surface p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <Zap className="h-4 w-4 text-warning" />
+          <h3 className="text-sm font-black text-ink">تكلفة الطاقة — استهلاك المرافق لكل مركز عمل</h3>
+          <span className="text-[11px] text-muted">يُوزَّع على الأوامر حسب دقائق التشغيل الفعلية — اربط العداد بمركز العمل من صفحة المرافق</span>
+        </div>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1 text-xs text-ink-secondary">
+            من
+            <input type="date" value={energyFrom} onChange={(e) => setEnergyFrom(e.target.value)} className="rounded-lg border border-line px-2 py-1.5 text-xs" />
+          </label>
+          <label className="flex items-center gap-1 text-xs text-ink-secondary">
+            إلى
+            <input type="date" value={energyTo} onChange={(e) => setEnergyTo(e.target.value)} className="rounded-lg border border-line px-2 py-1.5 text-xs" />
+          </label>
+          <button type="button" onClick={runEnergy} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white">تحليل الطاقة</button>
+          {(energyReport || energyProducts) && (
+            <button type="button" onClick={() => { setEnergyReport(null); setEnergyProducts(null); }} className="rounded-lg bg-surface-sunken px-3 py-1.5 text-xs">مسح</button>
+          )}
+        </div>
+        {energyReport && (
+          <>
+            <DataTable
+              ariaLabel="استهلاك الطاقة حسب مركز العمل"
+              rows={energyReport.workCenters}
+              rowKey={(row) => row.workCenterId}
+              dense
+              columns={[
+                { key: 'wc', header: 'مركز العمل', render: (row) => row.name || row.code },
+                {
+                  key: 'types', header: 'الأنواع',
+                  render: (row) => row.byType.map((t: any) => `${t.utilityType}: ${Number(t.consumption).toLocaleString()} ${t.unitOfMeasure}`).join(' · ') || '—',
+                },
+                { key: 'meters', header: 'عدادات', render: (row) => row.meterCount },
+                { key: 'cost', header: 'التكلفة', render: (row) => <b>{row.totalCost.toLocaleString()}</b> },
+                { key: 'run', header: 'دقائق تشغيل', render: (row) => row.runMinutes },
+                { key: 'rate', header: 'تكلفة/دقيقة', render: (row) => row.costPerRunMinute == null ? '—' : row.costPerRunMinute.toFixed(4) },
+              ]}
+              emptyTitle="لا توجد عدادات مربوطة بمراكز عمل في هذه الفترة."
+            />
+            {energyReport.unallocated.totalCost > 0 && (
+              <p className="mt-1 text-[11px] text-muted">
+                عدادات غير موزعة (مرفق عام): {energyReport.unallocated.totalCost.toLocaleString()} — {energyReport.unallocated.meterCount} عداد
+              </p>
+            )}
+          </>
+        )}
+        {energyProducts && (
+          <div className="mt-3">
+            <p className="mb-1 text-[11px] font-bold text-ink-secondary">تكلفة الطاقة لكل منتج (من الأوامر المكتملة):</p>
+            <DataTable
+              ariaLabel="تكلفة الطاقة لكل منتج"
+              rows={energyProducts.products}
+              rowKey={(row) => row.productId}
+              dense
+              columns={[
+                { key: 'product', header: 'المنتج', render: (row) => row.productName },
+                { key: 'orders', header: 'أوامر', render: (row) => row.orders },
+                { key: 'qty', header: 'الكمية', render: (row) => row.quantity },
+                { key: 'energy', header: 'تكلفة الطاقة', render: (row) => <b>{row.energyCost.toLocaleString()}</b> },
+                { key: 'unit', header: 'تكلفة/وحدة', render: (row) => row.costPerUnit == null ? '—' : row.costPerUnit.toFixed(4) },
+                {
+                  key: 'wc', header: 'حسب المركز',
+                  render: (row) => row.byWorkCenter.map((w: any) => `${w.workCenterId.slice(0, 8)}… ${w.energyCost.toLocaleString()}`).join(' · ') || '—',
+                },
+              ]}
+              emptyTitle="لا توجد أوامر مكتملة في الفترة."
+            />
+            <p className="mt-1 text-[11px] text-muted">
+              مُخصص: {energyProducts.totals.allocatedCost.toLocaleString()} · غير مُخصص: {energyProducts.totals.unallocatedCost.toLocaleString()} · إجمالي العداد: {energyProducts.totals.meterCost.toLocaleString()}
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );

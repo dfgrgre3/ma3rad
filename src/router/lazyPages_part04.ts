@@ -69,3 +69,8 @@ export const MaintenanceHubPage = lazy(() => import('../pages/operations/mainten
 export const QualityHubPage = lazy(() => import('../pages/operations/quality/QualityHubPage').then(m => ({ default: m.QualityHubPage })));
 export const LogisticsHubPage = lazy(() => import('../pages/operations/logistics/LogisticsHubPage').then(m => ({ default: m.LogisticsHubPage })));
 export const FinancialConsolidationPage = lazy(() => import('../pages/finance/consolidation/FinancialConsolidationPage').then(m => ({ default: m.FinancialConsolidationPage })));
+
+// لوحة التحكم والإدارة المركزية
+export const FactoryDashboardPage = lazy(() => import('../pages/operations/factories/FactoryDashboardPage').then(m => ({ default: m.FactoryDashboardPage })));
+export const MyTasksPage = lazy(() => import('../pages/dashboard/my-tasks/MyTasksPage').then(m => ({ default: m.MyTasksPage })));
+export const OperationsCalendarPage = lazy(() => import('../pages/operations/calendar/OperationsCalendarPage').then(m => ({ default: m.OperationsCalendarPage })));

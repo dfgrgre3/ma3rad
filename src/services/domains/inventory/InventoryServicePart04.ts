@@ -34,7 +34,9 @@ public getTransfersList(dateFrom?: string, dateTo?: string, warehouseId?: string
         p.sku as productSku,
         p.product_type as productType, p.base_unit as baseUnit, p.custom_unit as customUnit,
         w_out.name as fromWarehouse,
+        w_out.site_id as fromSiteId, site_from.name as fromSiteName,
         w_in.name as toWarehouse,
+        w_in.site_id as toSiteId, site_to.name as toSiteName,
         ABS(out_tx.quantity_m2) as quantityM2,
         ABS(out_tx.boxes_count) as boxesCount,
         out_tx.unit_cost / 100.0 as unitCost,
@@ -65,6 +67,8 @@ public getTransfersList(dateFrom?: string, dateTo?: string, warehouseId?: string
       JOIN products p ON out_tx.product_id = p.id
       JOIN warehouses w_out ON out_tx.warehouse_id = w_out.id
       JOIN warehouses w_in ON in_tx.warehouse_id = w_in.id
+      LEFT JOIN sites site_from ON site_from.id = w_out.site_id
+      LEFT JOIN sites site_to ON site_to.id = w_in.site_id
       LEFT JOIN users u ON out_tx.performed_by = u.id
       WHERE out_tx.type = 'TRANSFER_OUT'
         AND ${fromScope.clause} AND ${toScope.clause}

@@ -7,7 +7,7 @@ export class WorkCentersModule {
   private readonly ctx: ManufacturingContext;
   constructor(ctx: ManufacturingContext) { this.ctx = ctx; }
 
-  public getWorkCenters(branchId?: string): WorkCenter[] {
+  public getWorkCenters(branchId?: string, siteId?: string): WorkCenter[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.bom.view', 'manufacturing.orders.view', 'manufacturing.orders.execute']);
     if (branchId) this.ctx.branchAccess.requireBranchAccess(branchId, actor);
     const scope = this.ctx.branchAccess.sqlScope('wc.branch_id', undefined, actor);
@@ -16,6 +16,11 @@ export class WorkCentersModule {
     if (branchId) {
       conditions.push('wc.branch_id = ?');
       params.push(branchId);
+    }
+    const site = this.ctx.siteScope(siteId, 'wc');
+    if (site) {
+      conditions.push(site.clause);
+      params.push(...site.params);
     }
     return this.ctx.db.query<WorkCenter>(
       `SELECT wc.*, pl.name AS production_line_name, pl.code AS production_line_code
@@ -27,6 +32,7 @@ export class WorkCentersModule {
       ...row,
       productionLineId: row.production_line_id ?? row.productionLineId ?? null,
       productionLineName: row.production_line_name ?? row.productionLineName ?? null,
+      controllerRef: row.controller_ref ?? row.controllerRef ?? null,
       cost_per_hour: Number(row.cost_per_hour ?? 0) / 100,
       costPerHour: Number(row.cost_per_hour ?? row.costPerHour ?? 0) / 100,
       overhead_per_hour: Number(row.overhead_per_hour ?? 0) / 100,
@@ -45,13 +51,14 @@ export class WorkCentersModule {
 
     const id = `wc_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
+    const wcSiteId = (input as { siteId?: string }).siteId?.trim() || this.ctx.siteIdForBranch(branchId);
     this.ctx.db.run(
-      `INSERT INTO work_centers (id, code, name, description, cost_per_hour, overhead_per_hour, capacity_per_day, branch_id, production_line_id, is_active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ?, ?, ?, 1, ?, ?)`,
+      `INSERT INTO work_centers (id, code, name, description, cost_per_hour, overhead_per_hour, capacity_per_day, branch_id, site_id, production_line_id, controller_ref, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ?, ?, ?, ?, ?, 1, ?, ?)`,
       [
         id, input.code.trim().toUpperCase(), input.name.trim(), input.description?.trim() || null,
         input.costPerHour ?? 0, input.overheadPerHour ?? 0, input.capacityPerDay ?? 0, branchId,
-        input.productionLineId || null, now, now,
+        wcSiteId, input.productionLineId || null, input.controllerRef?.trim() || null, now, now,
       ]
     );
     this.ctx.audit('إضافة مركز عمل', id, { code: input.code.trim(), name: input.name.trim(), branchId });
@@ -106,6 +113,18 @@ export class WorkCentersModule {
       const lineId = this.assertLineBelongsToBranch(input.productionLineId, existing.branch_id ?? existing.branchId);
       updates.push('production_line_id = ?'); params.push(lineId);
     }
+    if (input.controllerRef !== undefined) {
+      const ref = input.controllerRef?.trim() || null;
+      if (ref) {
+        const clash = this.ctx.db.query<{ id: string }>(
+          `SELECT id FROM work_centers WHERE controller_ref IS NOT NULL
+             AND UPPER(TRIM(controller_ref)) = UPPER(?) AND id != ? LIMIT 1`,
+          [ref, id]
+        )[0];
+        if (clash) throw new Error('مرجع الكنترولر مستخدم لمركز عمل آخر.');
+      }
+      updates.push('controller_ref = ?'); params.push(ref);
+    }
     if (input.isActive !== undefined) {
       updates.push('is_active = ?'); params.push(input.isActive ? 1 : 0);
     }
@@ -131,12 +150,14 @@ export class WorkCentersModule {
 
   // ── Production lines ──────────────────────────────────────────────────────
 
-  public getProductionLines(branchId?: string): ProductionLine[] {
+  public getProductionLines(branchId?: string, siteId?: string): ProductionLine[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.bom.view', 'manufacturing.orders.view', 'manufacturing.orders.execute']);
     const scope = this.ctx.branchAccess.sqlScope('pl.branch_id', undefined, actor);
     const conditions = [scope.clause];
     const params: Array<string> = [...scope.params];
     if (branchId) { this.ctx.branchAccess.requireBranchAccess(branchId, actor); conditions.push('pl.branch_id = ?'); params.push(branchId); }
+    const site = this.ctx.siteScope(siteId, 'pl');
+    if (site) { conditions.push(site.clause); params.push(...site.params); }
     return this.ctx.db.query<any>(
       `SELECT pl.*, b.name AS branch_name,
               (SELECT COUNT(*) FROM work_centers wc WHERE wc.production_line_id = pl.id) AS work_centers_count
@@ -165,7 +186,7 @@ export class WorkCentersModule {
       this.ctx.db.run(
         `INSERT INTO production_lines (id, branch_id, code, name, description, site_id, is_active, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-        [id, branchId, input.code.trim().toUpperCase(), input.name.trim(), input.description?.trim() || null, input.siteId?.trim() || null, now, now]
+        [id, branchId, input.code.trim().toUpperCase(), input.name.trim(), input.description?.trim() || null, input.siteId?.trim() || this.ctx.siteIdForBranch(branchId), now, now]
       );
     } catch (error: any) {
       if (String(error?.message || '').includes('UNIQUE')) throw new Error('رمز خط الإنتاج مستخدم في هذا الفرع.');

@@ -244,8 +244,12 @@ export class OperationsShiftService {
     return lifecycle.confirmHandover(this.ctx, operationShiftId, notes);
   }
 
-  public closeShift(operationShiftId: string, notes = ''): OperationShiftDetail {
-    return lifecycle.closeShift(this.ctx, operationShiftId, notes);
+  public closeShift(operationShiftId: string, notes = '', options: {
+    allowOpenOrders?: boolean;
+    allowOpenIncidents?: boolean;
+    confirmNoActivity?: boolean;
+  } = {}): OperationShiftDetail {
+    return lifecycle.closeShift(this.ctx, operationShiftId, notes, options);
   }
 
   public addIncident(operationShiftId: string, input: {

@@ -483,7 +483,7 @@ export const REPORT_DEFINITIONS: ReportDefinition[] = [
     dateMode: 'range',
     controls: [DIMENSION_SALES],
     chart: 'line',
-    drilldown: { label: 'فتح تفاصيل المبيعات', route: '/sales/invoices', note: 'عرض الفواتير المكوّنة للمبلغ.' },
+    drilldown: { label: 'فتح تفاصيل المبيعات', route: '/sales', note: 'عرض الفواتير المكوّنة للمبلغ.' },
   },
   {
     id: 'product-sales',
@@ -640,7 +640,7 @@ export const REPORT_DEFINITIONS: ReportDefinition[] = [
     dateMode: 'range',
     controls: [{ key: 'registerId', label: 'الخزينة', kind: 'register' }],
     chart: 'area',
-    drilldown: { label: 'فتح سندات الخزينة', route: '/finance/cash-registers', note: 'عرض الحركات والسندات المرتبطة بالخزينة.' },
+    drilldown: { label: 'فتح سندات الخزينة', route: '/cashboxes', note: 'عرض الحركات والسندات المرتبطة بالخزينة.' },
   },
   {
     id: 'shift-closing',
@@ -658,7 +658,7 @@ export const REPORT_DEFINITIONS: ReportDefinition[] = [
     icon: LineChart,
     dateMode: 'asOf',
     chart: 'area',
-    drilldown: { label: 'فتح تفاصيل التدفق النقدي', route: '/finance/cash-flow', note: 'عرض كل التحصيلات والمدفوعات المتوقعة.' },
+    drilldown: { label: 'فتح تفاصيل التدفق النقدي', route: '/finance/cash-forecast', note: 'عرض كل التحصيلات والمدفوعات المتوقعة.' },
   },
   {
     id: 'break-even',
@@ -745,7 +745,7 @@ export const REPORT_DEFINITIONS: ReportDefinition[] = [
         { value: 'finish', label: 'التشطيب' },
       ],
     }],
-    drilldown: { label: 'فتح المبيعات', route: '/sales/invoices', note: 'عرض الفواتير المكوّنة للمبيعات.' },
+    drilldown: { label: 'فتح المبيعات', route: '/sales', note: 'عرض الفواتير المكوّنة للمبيعات.' },
   },
   {
     id: 'ceramic-takeoffs',
@@ -882,7 +882,7 @@ export const REPORT_DEFINITIONS: ReportDefinition[] = [
     icon: Clock,
     dateMode: 'range',
     activityOnly: 'professional_services',
-    drilldown: { label: 'فتح الفوترة الزمنية', route: '/professional/time-billing', note: 'إدارة قيود الوقت والفوترة من صفحتها.' },
+    drilldown: { label: 'فتح الفوترة الزمنية', route: '/projects', note: 'إدارة قيود الوقت والفوترة من صفحة المشاريع.' },
   },
 
   // BI gap-fill: production shifts, inventory flags, supplier scorecard, cancellations, expenses

@@ -233,11 +233,13 @@ export class DemandForecastService {
     return this.ctx.branchAccess.sqlScope('f.branch_id', undefined, actor);
   }
 
-  public getForecasts(status?: ForecastStatus): Forecast[] {
+  public getForecasts(status?: ForecastStatus, siteId?: string): Forecast[] {
     const scope = this.scopeForecasts();
+    const site = this.ctx.siteScope(siteId, 'f', false);
+    const siteClause = site ? ` AND ${site.clause}` : '';
     return this.ctx.db.query<any>(
-      `SELECT f.* FROM demand_forecasts f WHERE ${scope.clause} ${status ? 'AND f.status = ?' : ''}
-       ORDER BY f.created_at DESC, f.rowid DESC LIMIT 100`, [...scope.params, ...(status ? [status] : [])])
+      `SELECT f.* FROM demand_forecasts f WHERE ${scope.clause} ${status ? 'AND f.status = ?' : ''}${siteClause}
+       ORDER BY f.created_at DESC, f.rowid DESC LIMIT 100`, [...scope.params, ...(status ? [status] : []), ...(site?.params ?? [])])
       .map((r) => this.mapForecast(r, false));
   }
 

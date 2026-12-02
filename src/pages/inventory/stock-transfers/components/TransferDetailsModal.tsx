@@ -20,7 +20,11 @@ export const TransferDetailsModal: React.FC<TransferDetailsModalProps> = ({ tran
       <div className="mt-3 space-y-3">
         <div className="bg-surface-muted p-3 rounded-xl text-xs space-y-1">
           <div>الحالة: <TransferStatusBadge status={transfer.status} /></div>
-          <div>المصدر: {transfer.fromWarehouseName} ← الوجهة: {transfer.toWarehouseName}</div>
+          <div>
+            المصدر: {transfer.fromWarehouseName}{transfer.fromSiteName ? ` (${transfer.fromSiteName})` : ''}
+            {' ← '}الوجهة: {transfer.toWarehouseName}{transfer.toSiteName ? ` (${transfer.toSiteName})` : ''}
+            {transfer.isInterSite && <span className="mr-1 rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-primary">بين المصانع</span>}
+          </div>
           <div>المنشئ: {transfer.createdByName || 'النظام'} ({transfer.date})</div>
           {transfer.approvedByName && <div>المعتمد: {transfer.approvedByName} ({transfer.approvedAt})</div>}
           {transfer.dispatchedByName && <div>المسؤول عن الإرسال: {transfer.dispatchedByName} ({transfer.dispatchedAt})</div>}

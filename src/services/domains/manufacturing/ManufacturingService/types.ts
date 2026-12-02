@@ -212,6 +212,8 @@ export interface ProductionOrderCost {
   directLaborCost?: number;
   /** Indirect industrial overhead share (work-center overhead_per_hour). */
   overheadCost?: number;
+  /** Metered utility energy cost allocated by operation run minutes. */
+  energyCost?: number;
   totalCost: number;
   costPerUnit: number;
   /** Planned standard cost: planned material qty × cost price + planned minutes × rates. */
@@ -250,12 +252,119 @@ export interface ProductionScheduleRow {
   plannedMinutes: number;
   actualMinutes: number;
   operationStatus: string;
+  /** Assigned operator (production_order_operations.operator_id), if any. */
+  operatorId?: string | null;
+  operatorName?: string | null;
   queuePosition: number;
   cumulativeMinutesBefore: number;
   startOffsetMinutes: number;
   finishOffsetMinutes: number;
   estimatedStartDate: string;
   estimatedFinishDate: string;
+  /** APS mode only: alternative work centers ranked by lowest queued load. */
+  apsAlternatives?: ApsAlternativeCenter[];
+  /** APS mode only: maintenance minutes subtracted from this center's capacity
+   *  on the operation's scheduled dates (informational). */
+  apsMaintenanceBlockedMinutes?: number;
+}
+
+/** One utility type's metered consumption on a work center (or facility-wide). */
+export interface EnergyTypeConsumption {
+  utilityType: string;
+  unitOfMeasure: string;
+  meterCount: number;
+  consumption: number;
+  cost: number;
+}
+
+/** Energy consumption & cost attributed to one work center in a period. */
+export interface EnergyWorkCenterRow {
+  workCenterId: string;
+  code: string;
+  name: string;
+  branchId: string | null;
+  byType: EnergyTypeConsumption[];
+  meterCount: number;
+  totalConsumption: number;
+  totalCost: number;
+  /** Completed operation minutes on this center in the period. */
+  runMinutes: number;
+  /** totalCost ÷ runMinutes — the rate used for order/product allocation. */
+  costPerRunMinute: number | null;
+}
+
+export interface EnergyConsumptionReport {
+  period: { from: string; to: string };
+  workCenters: EnergyWorkCenterRow[];
+  /** Facility-wide meters with no work-center link. */
+  unallocated: {
+    meterCount: number;
+    byType: EnergyTypeConsumption[];
+    totalConsumption: number;
+    totalCost: number;
+  };
+  totals: {
+    allocatedCost: number;
+    unallocatedCost: number;
+    totalCost: number;
+  };
+}
+
+/** Energy cost allocated to one product via completed operation run minutes. */
+export interface ProductEnergyRow {
+  productId: string;
+  productName: string;
+  orders: number;
+  quantity: number;
+  energyCost: number;
+  costPerUnit: number | null;
+  byWorkCenter: Array<{ workCenterId: string; energyCost: number }>;
+}
+
+export interface ProductEnergyReport {
+  period: { from: string; to: string };
+  products: ProductEnergyRow[];
+  totals: {
+    /** Total metered cost on work-center-linked meters in the period. */
+    meterCost: number;
+    /** Portion actually allocated to completed operations. */
+    allocatedCost: number;
+    /** Metered cost with no matching run minutes (idle time, unmeasured ops). */
+    unallocatedCost: number;
+  };
+}
+
+/** A candidate work center that could absorb an operation in APS mode. */
+export interface ApsAlternativeCenter {
+  workCenterId: string;
+  code: string;
+  name: string;
+  /** Sum of pending planned minutes already queued on that center. */
+  queuedMinutes: number;
+  /** Queued minutes on that center for the same product as the operation —
+   *  running the same product avoids a changeover, so these minutes count
+   *  less toward the center's effective load when ranking alternatives. */
+  sameProductQueuedMinutes?: number;
+  capacityPerDay: number;
+}
+
+/** Per-center capacity vs scheduled load over the APS horizon. */
+export interface ApsCapacityRow {
+  workCenterId: string;
+  code: string;
+  name: string;
+  branchId: string | null;
+  /** Pending planned minutes across active orders. */
+  scheduledMinutes: number;
+  /** Net available work-minutes across the horizon (shifts − holidays −
+   *  scheduled maintenance windows). */
+  capacityMinutes: number;
+  utilizationPercent: number | null;
+  /** utilization > 100% — the center is the schedule's bottleneck. */
+  isBottleneck: boolean;
+  maintenanceBlocks: number;
+  maintenanceMinutesBlocked: number;
+  nextMaintenanceDate: string | null;
 }
 
 export interface WorkCenterLoad {
@@ -337,6 +446,7 @@ export interface MpsEntry {
   warehouseId: string | null;
   warehouseName?: string | null;
   branchId: string | null;
+  siteId?: string | null;
   needDate: string;
   source: string;
   status: 'OPEN' | 'CANCELLED';
@@ -399,6 +509,7 @@ export interface CreateMpsEntryDTO {
   needDate: string;
   warehouseId?: string;
   branchId?: string;
+  siteId?: string;
   notes?: string;
 }
 
@@ -490,6 +601,19 @@ export interface UpdateQualityCheckDTO {
   notes?: string | null;
   defects?: QualityCheckDefectInput[];
 }
+/** Classification of a shop-floor downtime event (OEE loss bucket). */
+export type DowntimeType =
+  | 'BREAKDOWN'            // unplanned equipment failure
+  | 'PLANNED_MAINTENANCE'  // scheduled maintenance window
+  | 'CHANGEOVER'           // product/tooling changeover
+  | 'QUALITY'              // quality hold / rework stop
+  | 'OPERATOR'             // staffing, breaks, waiting for material
+  | 'OTHER';
+
+export const DOWNTIME_TYPES: DowntimeType[] = [
+  'BREAKDOWN', 'PLANNED_MAINTENANCE', 'CHANGEOVER', 'QUALITY', 'OPERATOR', 'OTHER',
+];
+
 export interface DowntimeRecord {
   id: string;
   workCenterId: string | null;
@@ -499,6 +623,8 @@ export interface DowntimeRecord {
   orderNumber?: string;
   minutes: number;
   reason: string | null;
+  downtimeType: DowntimeType;
+  cmmsBreakdownId: string | null;
   startedAt: string | null;
   endedAt: string | null;
   branchId: string | null;
@@ -512,6 +638,9 @@ export interface CreateDowntimeDTO {
   productionOrderId?: string;
   minutes: number;
   reason?: string;
+  downtimeType?: DowntimeType;
+  /** Optional link to a CMMS breakdown report (cmms_breakdowns.id). */
+  cmmsBreakdownId?: string;
   startedAt?: string;
   endedAt?: string;
   branchId?: string;
@@ -604,7 +733,10 @@ export interface CreateWorkCenterDTO {
   overheadPerHour?: number;
   capacityPerDay?: number;
   branchId?: string;
+  siteId?: string;
   productionLineId?: string;
+  /** PLC/SCADA/IoT tag identifying this machine to the telemetry gateway. */
+  controllerRef?: string;
 }
 
 export interface UpdateWorkCenterDTO {
@@ -615,6 +747,8 @@ export interface UpdateWorkCenterDTO {
   overheadPerHour?: number;
   capacityPerDay?: number;
   productionLineId?: string | null;
+  /** PLC/SCADA/IoT tag identifying this machine to the telemetry gateway. */
+  controllerRef?: string | null;
   isActive?: boolean;
 }
 
@@ -701,26 +835,94 @@ export interface CreateProductionOrderFromSalesItemDTO {
   requiresApproval?: boolean;
 }
 
+/** Windowed OEE query options. Dates are inclusive YYYY-MM-DD. */
+export interface OeeAnalyticsOptions {
+  /** Window start. Defaults to 30 days before `to`. */
+  from?: string;
+  /** Window end. Defaults to today. */
+  to?: string;
+  workCenterId?: string;
+  siteId?: string;
+}
+
 /** OEE (Overall Equipment Effectiveness) per work center. */
 export interface OeeWorkCenterRow {
   workCenterId: string;
   code: string;
   name: string;
   branchId: string;
-  /** Scheduled capacity minutes in the period (planned load denominator). */
+  /** Planned production time in the window: scheduled shift minutes when
+   *  operation shifts exist, otherwise summed planned operation minutes. */
   plannedMinutes: number;
+  /** Where `plannedMinutes` came from. */
+  plannedSource?: 'SHIFT_SCHEDULE' | 'PLANNED_LOAD' | 'NONE';
+  /** Run time = planned production time − downtime (OEE run-time basis). */
+  runMinutes?: number;
+  /** Total units produced in the window. */
+  totalCount?: number;
+  goodCount?: number;
+  scrapCount?: number;
+  /** Where the unit counts came from. */
+  countSource?: 'TELEMETRY' | 'SHIFT_PRODUCTION' | 'ORDERS' | 'NONE';
+  /** Ideal cycle time in minutes per unit (planned minutes ÷ order qty). */
+  idealCycleMinutes?: number | null;
   actualMinutes: number;
   downtimeMinutes: number;
-  /** Availability = (planned − downtime) / planned. */
+  /** Availability = run time / planned production time. */
   availabilityPercent: number | null;
-  /** Performance = planned / actual (faster than plan → >100). */
+  /** Performance = (ideal cycle × total count) / run time; may exceed 100
+   *  (faster than ideal). Falls back to planned/actual load ratio when no
+   *  unit counts exist. OEE always uses the ≤100 normalized value. */
   performancePercent: number | null;
-  /** Quality = accepted / inspected from quality checks on the center's orders. */
+  /** Quality = good units / total units (shift log) or accepted / inspected
+   *  quality checks (orders fallback). */
   qualityPercent: number | null;
-  /** OEE = availability × performance(normalized ≤100) × quality. */
+  /** OEE = availability × min(performance, 100) × quality. */
   oeePercent: number | null;
   /** Downtime minutes grouped by recorded reason (top contributors first). */
   downtimeReasons?: Array<{ reason: string; minutes: number; events: number }>;
+  /** Downtime minutes grouped by loss type (breakdown / planned maintenance / …). */
+  downtimeByType?: Array<{ type: DowntimeType | 'UNSPECIFIED'; minutes: number; events: number }>;
+  /** CMMS corrective/preventive work-order cost on this center in the window. */
+  maintenanceCost?: number;
+  /** CMMS work orders (non-cancelled) touching this center in the window. */
+  maintenanceWorkOrders?: number;
+  /** CMMS breakdown reports filed against this center in the window. */
+  breakdownCount?: number;
+}
+
+/** Machine/asset card row: CMMS asset anchored to a work center (or the work
+ *  center itself when no asset register row exists yet). */
+export interface MachineAssetRow {
+  /** cmms_assets.id, or `wc-<workCenterId>` for work-center-only entries. */
+  assetId: string;
+  workCenterId: string | null;
+  workCenterCode: string | null;
+  workCenterName: string | null;
+  code: string;
+  name: string;
+  category: string | null;
+  location: string | null;
+  status: string;
+  model: string | null;
+  serialNumber: string | null;
+  manufacturer: string | null;
+  capacityNote: string | null;
+  powerKw: number | null;
+  purchaseDate: string | null;
+  warrantyUntil: string | null;
+  commissionDate: string | null;
+  runtimeHours: number;
+  openBreakdowns: number;
+  openWorkOrders: number;
+  /** True when the row is a bare work center without a CMMS asset record. */
+  isWorkCenterOnly: boolean;
+}
+
+export interface OeeAnalyticsResult {
+  centers: OeeWorkCenterRow[];
+  period: { from: string; to: string };
+  periodNote: string;
 }
 
 /** HR attendance reconciliation for operators assigned to operations. */
@@ -757,6 +959,12 @@ export interface ProductionScheduleOptions {
   excludeOrderIds?: string[];
   /** Scale factor applied to planned minutes (e.g. 1.2 = 20% slower). */
   minutesScale?: number;
+  /** Advanced mode: subtract scheduled maintenance windows (CMMS PM plans +
+   *  manufacturing_maintenance) from per-center daily capacity and attach
+   *  alternative-center suggestions to each row. */
+  aps?: boolean;
+  /** Restrict the simulated schedule to one factory (site). */
+  siteId?: string;
 }
 
 /** One row of the scrap & rework registry (quality disposition log). */

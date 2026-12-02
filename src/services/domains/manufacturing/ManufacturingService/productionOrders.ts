@@ -81,7 +81,7 @@ export class ProductionOrdersModule {
     return order;
   }
 
-  public getProductionOrders(branchId?: string): ProductionOrder[] {
+  public getProductionOrders(branchId?: string, siteId?: string): ProductionOrder[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view']);
     if (branchId) this.ctx.branchAccess.requireBranchAccess(branchId, actor);
     const scope = this.ctx.branchAccess.sqlScope('po.branch_id', undefined, actor);
@@ -90,6 +90,11 @@ export class ProductionOrdersModule {
     if (branchId) {
       conditions.push('po.branch_id = ?');
       params.push(branchId);
+    }
+    const site = this.ctx.siteScope(siteId, 'po');
+    if (site) {
+      conditions.push(site.clause);
+      params.push(...site.params);
     }
     const orders = this.ctx.db.query<ProductionOrder>(
       `SELECT po.*, p.name AS product_name, b.name AS bom_name, br.name AS branch_name, w.name AS warehouseName, po.warehouse_id AS warehouseId,
@@ -113,9 +118,16 @@ export class ProductionOrdersModule {
   }
 
   /** Live production-floor snapshot for released/in-progress orders. */
-  public getProductionFloor(): ProductionFloorRow[] {
+  public getProductionFloor(siteId?: string): ProductionFloorRow[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.orders.execute']);
     const scope = this.ctx.branchAccess.sqlScope('po.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'po');
+    const conditions = [`po.status IN ('RELEASED', 'IN_PROGRESS')`, scope.clause];
+    const params: string[] = [...scope.params];
+    if (site) {
+      conditions.push(site.clause);
+      params.push(...site.params);
+    }
     const orders = this.ctx.db.query<ProductionOrder>(
       `SELECT po.*, po.operation_shift_id AS operationShiftId, p.name AS product_name, b.name AS bom_name,
               br.name AS branch_name, w.name AS warehouseName, po.warehouse_id AS warehouseId,
@@ -127,10 +139,10 @@ export class ProductionOrdersModule {
        LEFT JOIN warehouses w ON w.id = po.warehouse_id
        LEFT JOIN orders so ON so.id = po.sales_order_id
        LEFT JOIN customers c ON c.id = po.customer_id
-       WHERE po.status IN ('RELEASED', 'IN_PROGRESS') AND ${scope.clause}
+       WHERE ${conditions.join(' AND ')}
        ORDER BY CASE po.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END,
                 po.due_date IS NULL, po.due_date, po.created_at`,
-      scope.params
+      params
     );
     const heldByOrder = new Map<string, number>();
     for (const row of this.ctx.db.query<{ orderId: string; qty: number }>(
@@ -194,7 +206,7 @@ export class ProductionOrdersModule {
    * output for a given date, running orders, downtime and scrap totals,
    * plus per-product and per-shift breakdowns.
    */
-  public getDailyProductionSnapshot(date?: string): DailyProductionSnapshot {
+  public getDailyProductionSnapshot(date?: string, siteId?: string): DailyProductionSnapshot {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view']);
     const day = date || localDateString();
     const nextDay = (() => {
@@ -203,6 +215,9 @@ export class ProductionOrdersModule {
       return d.toISOString().slice(0, 10);
     })();
     const scope = this.ctx.branchAccess.sqlScope('po.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'po');
+    const siteClause = site ? ` AND ${site.clause}` : '';
+    const siteParams = site?.params ?? [];
 
     // Planned target: remaining quantity of orders due today that are not
     // finished or cancelled.
@@ -210,8 +225,8 @@ export class ProductionOrdersModule {
       `SELECT COUNT(*) AS cnt,
               COALESCE(SUM(po.quantity - COALESCE(po.produced_qty, 0)), 0) AS qty
        FROM production_orders po
-       WHERE po.due_date = ? AND po.status NOT IN ('COMPLETED', 'CANCELLED') AND ${scope.clause}`,
-      [day, ...scope.params]
+       WHERE po.due_date = ? AND po.status NOT IN ('COMPLETED', 'CANCELLED') AND ${scope.clause}${siteClause}`,
+      [day, ...scope.params, ...siteParams]
     )[0];
 
     // Actual output: finished-goods batches received today, grouped by product.
@@ -220,39 +235,45 @@ export class ProductionOrdersModule {
        FROM product_batches pb
        JOIN products p ON p.id = pb.product_id
        JOIN production_orders po ON po.id = pb.production_order_id
-       WHERE pb.production_date = ? AND ${scope.clause}
+       WHERE pb.production_date = ? AND ${scope.clause}${siteClause}
        GROUP BY pb.product_id ORDER BY qty DESC`,
-      [day, ...scope.params]
+      [day, ...scope.params, ...siteParams]
     );
     const producedQty = byProductRows.reduce((sum, row) => sum + (Number(row.qty) || 0), 0);
 
     const running = this.ctx.db.query<{ cnt: number }>(
       `SELECT COUNT(*) AS cnt FROM production_orders po
-       WHERE po.status = 'IN_PROGRESS' AND ${scope.clause}`,
-      scope.params
+       WHERE po.status = 'IN_PROGRESS' AND ${scope.clause}${siteClause}`,
+      [...scope.params, ...siteParams]
     )[0];
 
     // Downtime recorded today (created_at is an ISO timestamp).
     const dtScope = this.ctx.branchAccess.sqlScope('d.branch_id', undefined, actor);
+    const dtSite = this.ctx.siteScope(siteId, 'd');
+    const dtSiteClause = dtSite ? ` AND ${dtSite.clause}` : '';
     const downtime = this.ctx.db.query<{ events: number; minutes: number }>(
       `SELECT COUNT(*) AS events, COALESCE(SUM(d.minutes), 0) AS minutes
        FROM manufacturing_downtime d
-       WHERE d.created_at >= ? AND d.created_at < ? AND ${dtScope.clause}`,
-      [`${day}T00:00:00`, `${nextDay}T00:00:00`, ...dtScope.params]
+       WHERE d.created_at >= ? AND d.created_at < ? AND ${dtScope.clause}${dtSiteClause}`,
+      [`${day}T00:00:00`, `${nextDay}T00:00:00`, ...dtScope.params, ...(dtSite?.params ?? [])]
     )[0];
 
     // Scrap disposed today.
     const scrapScope = this.ctx.branchAccess.sqlScope('q.branch_id', 'po.branch_id', actor);
+    const scrapSite = this.ctx.siteScope(siteId, 'q');
+    const scrapSiteClause = scrapSite ? ` AND ${scrapSite.clause}` : '';
     const scrap = this.ctx.db.query<{ qty: number }>(
       `SELECT COALESCE(SUM(q.disposition_qty), 0) AS qty
        FROM manufacturing_quality_checks q
        JOIN production_orders po ON po.id = q.production_order_id
-       WHERE q.disposition = 'SCRAP' AND q.disposition_at >= ? AND q.disposition_at < ? AND ${scrapScope.clause}`,
-      [`${day}T00:00:00`, `${nextDay}T00:00:00`, ...scrapScope.params]
+       WHERE q.disposition = 'SCRAP' AND q.disposition_at >= ? AND q.disposition_at < ? AND ${scrapScope.clause}${scrapSiteClause}`,
+      [`${day}T00:00:00`, `${nextDay}T00:00:00`, ...scrapScope.params, ...(scrapSite?.params ?? [])]
     )[0];
 
     // Per-shift production recorded for shifts whose business date is today.
     const shiftScope = this.ctx.branchAccess.sqlScope('os.branch_id', undefined, actor);
+    const shiftSite = this.ctx.siteScope(siteId, 'os', false);
+    const shiftSiteClause = shiftSite ? ` AND ${shiftSite.clause}` : '';
     const byShift = this.ctx.db.query<{
       shiftName: string; producedQty: number; goodQty: number; scrapQty: number; downtimeMinutes: number;
     }>(
@@ -264,9 +285,9 @@ export class ProductionOrdersModule {
        FROM operation_shift_production p
        JOIN operation_shifts os ON os.id = p.operation_shift_id
        JOIN attendance_shifts d ON d.id = os.definition_id
-       WHERE os.business_date = ? AND ${shiftScope.clause}
+       WHERE os.business_date = ? AND ${shiftScope.clause}${shiftSiteClause}
        GROUP BY os.id ORDER BY d.name`,
-      [day, ...shiftScope.params]
+      [day, ...shiftScope.params, ...(shiftSite?.params ?? [])]
     ).map((row) => ({
       shiftName: row.shiftName,
       producedQty: Number(row.producedQty) || 0,
@@ -292,9 +313,11 @@ export class ProductionOrdersModule {
   }
 
   /** Finished-goods receipt registry: every production batch with its QC status. */
-  public getProductionReceipts(limit = 200): ProductionReceiptRow[] {
+  public getProductionReceipts(limit = 200, siteId?: string): ProductionReceiptRow[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.quality.view']);
     const scope = this.ctx.branchAccess.sqlScope('po.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'po');
+    const siteClause = site ? ` AND ${site.clause}` : '';
     const safeLimit = Math.max(1, Math.min(1000, Math.floor(limit) || 200));
     const rows = this.ctx.db.query<any>(
       `SELECT pb.id AS batchId, pb.batch_number AS batchNumber,
@@ -310,10 +333,10 @@ export class ProductionOrdersModule {
        JOIN production_orders po ON po.id = pb.production_order_id
        JOIN products p ON p.id = pb.product_id
        LEFT JOIN warehouses w ON w.id = pb.warehouse_id
-       WHERE ${scope.clause}
+       WHERE ${scope.clause}${siteClause}
        ORDER BY pb.created_at DESC
        LIMIT ?`,
-      [...scope.params, safeLimit]
+      [...scope.params, ...(site?.params ?? []), safeLimit]
     );
     return rows.map((row) => ({
       batchId: row.batchId,
@@ -1703,17 +1726,19 @@ export class ProductionOrdersModule {
     });
   }
 
-  public getWipValuation(): { orders: WipOrder[]; totalMaterialCost: number; totalQuantity: number } {
+  public getWipValuation(siteId?: string): { orders: WipOrder[]; totalMaterialCost: number; totalQuantity: number } {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.wip.view']);
     const scope = this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'o');
+    const siteClause = site ? ` AND ${site.clause}` : '';
     const rows = this.ctx.db.query<any>(
       `SELECT o.id, o.order_number AS orderNumber, o.product_id AS productId, p.name AS productName,
               o.quantity, o.status, o.branch_id AS branchId, p.cost_price / 100.0 AS finishedProductCostPrice
        FROM production_orders o
        JOIN products p ON p.id = o.product_id
-       WHERE o.status IN ('RELEASED', 'IN_PROGRESS') AND ${scope.clause}
+       WHERE o.status IN ('RELEASED', 'IN_PROGRESS') AND ${scope.clause}${siteClause}
        ORDER BY o.created_at DESC`,
-      scope.params
+      [...scope.params, ...(site?.params ?? [])]
     );
     const orders: WipOrder[] = rows.map((row) => {
       const materials = this.ctx.db.query<any>(
@@ -1870,9 +1895,12 @@ export class ProductionOrdersModule {
    * Sales order items whose product has an ACTIVE BOM and are not yet covered
    * by a non-cancelled production order (make-to-order candidates).
    */
-  public getSalesOrderProductionCandidates(): SalesOrderProductionCandidate[] {
+  public getSalesOrderProductionCandidates(siteId?: string): SalesOrderProductionCandidate[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.orders.create']);
     const scope = this.ctx.branchAccess.sqlScope('so.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'so', false);
+    const siteClause = site ? ` AND ${site.clause}` : '';
+    const siteParams = site?.params ?? [];
     return this.ctx.db.query<SalesOrderProductionCandidate>(
       `SELECT oi.id AS orderItemId, oi.order_id AS salesOrderId, so.order_number AS salesOrderNumber,
               so.customer_id AS customerId, c.name AS customerName,
@@ -1897,9 +1925,9 @@ export class ProductionOrdersModule {
        LEFT JOIN production_orders po ON po.order_item_id = oi.id AND po.status != 'CANCELLED'
        WHERE po.id IS NULL
          AND so.status NOT IN ('CANCELLED', 'COMPLETED')
-         AND ${scope.clause}
+         AND ${scope.clause}${siteClause}
        ORDER BY so.date DESC, oi.id`,
-      scope.params
+      [...scope.params, ...siteParams]
     );
   }
 

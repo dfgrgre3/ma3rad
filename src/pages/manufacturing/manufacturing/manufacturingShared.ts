@@ -1,4 +1,4 @@
-import type { ScrapReworkReport, DailyProductionSnapshot, ProductionReceiptRow } from '../../../services/domains/manufacturing/ManufacturingService';
+import type { ScrapReworkReport, DailyProductionSnapshot, ProductionReceiptRow, OeeAnalyticsResult } from '../../../services/domains/manufacturing/ManufacturingService';
 
 export interface ManufacturingData {
   workCenters: any[];
@@ -26,7 +26,7 @@ export interface ManufacturingData {
   downtime: any[];
   employees: any[];
   defectCodes: any[];
-  oee: { centers: any[]; periodNote: string };
+  oee: OeeAnalyticsResult;
   operatorLabor: any[];
   operatorLaborDaily: any[];
   suppliers: any[];
@@ -62,7 +62,7 @@ export const EMPTY_DATA: ManufacturingData = {
   downtime: [],
   employees: [],
   defectCodes: [],
-  oee: { centers: [], periodNote: '' },
+  oee: { centers: [], period: { from: '', to: '' }, periodNote: '' },
   operatorLabor: [],
   operatorLaborDaily: [],
   suppliers: [],
@@ -94,6 +94,7 @@ export const TABS = [
   { key: 'closeReview', label: 'إغلاق ومراجعة الأوامر' },
   { key: 'downtime', label: 'التوقفات' },
   { key: 'workCenters', label: 'مراكز العمل' },
+  { key: 'machines', label: 'الماكينات والخطوط' },
   { key: 'boms', label: 'قوائم المواد' },
   { key: 'instructions', label: 'تعليمات التشغيل' },
   { key: 'traceability', label: 'سلسلة التتبع' },

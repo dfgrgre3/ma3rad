@@ -119,7 +119,7 @@ export const MODULE_REGISTRY: ModuleDefinition[] = [
     description: 'الفروع والمخازن والموظفون والحضور والرواتب والتوصيل.',
     dependencies: [],
     permissions: ['branches.view'],
-    paths: ['/fleet/dashboard', '/facility-management', '/branches', '/warehouses', '/deliveries', '/drivers', '/vehicles', '/operations/shifts', '/workshop'],
+    paths: ['/fleet/dashboard', '/facility-management', '/branches', '/warehouses', '/deliveries', '/drivers', '/vehicles', '/operations/shifts', '/operations/calendar', '/factories/dashboard', '/workshop'],
     businessEvents: ['payroll.posted', 'attendance.recorded', 'delivery.completed'],
     settings: [
       { key: 'payrollCurrency', label: 'عملة الرواتب', type: 'string', defaultValue: '' },

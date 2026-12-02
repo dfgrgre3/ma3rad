@@ -31,6 +31,7 @@ export function getUtilityMeters(utilityType?: UtilityType): UtilityMeter[] {
 
   const rows = db.query<any>(
     `SELECT um.id, um.location_id AS locationId, fl.name AS locationName,
+            um.work_center_id AS workCenterId, wc.name AS workCenterName,
             um.branch_id AS branchId, b.name AS branchName,
             um.meter_code AS meterCode, um.meter_name AS meterName,
             um.utility_type AS utilityType, um.unit_of_measure AS unitOfMeasure,
@@ -41,6 +42,7 @@ export function getUtilityMeters(utilityType?: UtilityType): UtilityMeter[] {
             um.created_at AS createdAt, um.updated_at AS updatedAt
      FROM facility_utility_meters um
      JOIN facility_locations fl ON fl.id = um.location_id
+     LEFT JOIN work_centers wc ON wc.id = um.work_center_id
      JOIN branches b ON b.id = um.branch_id
      LEFT JOIN users u ON u.id = um.created_by
      WHERE um.company_id = ? AND ${conditions.slice(1).join(' AND ')}
@@ -76,11 +78,11 @@ export function createUtilityMeter(input: UtilityMeterInput): UtilityMeter {
   const id = `um_${uuidv4().replace(/-/g, '').slice(0, 16)}`;
   db.run(
     `INSERT INTO facility_utility_meters
-       (id, location_id, branch_id, meter_code, meter_name, utility_type,
+       (id, location_id, work_center_id, branch_id, meter_code, meter_name, utility_type,
         unit_of_measure, tariff_per_unit, fixed_monthly_fee, installation_date,
         is_active, notes, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ?, ?, ?, ?, ?, ?)`,
-    [id, input.locationId, location.branch_id, meterCode, input.meterName.trim(),
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ROUND(?*100), ROUND(?*100), ?, ?, ?, ?, ?, ?)`,
+    [id, input.locationId, input.workCenterId || null, location.branch_id, meterCode, input.meterName.trim(),
       input.utilityType, input.unitOfMeasure ?? 'kWh',
       input.tariffPerUnit ?? 0, input.fixedMonthlyFee ?? 0,
       input.installationDate || null, 1, input.notes || null, actor.id,
@@ -115,6 +117,7 @@ export function updateUtilityMeter(id: string, input: Partial<UtilityMeterInput>
   setField('unit_of_measure', input.unitOfMeasure || null);
   if (input.tariffPerUnit !== undefined) { updates.push('tariff_per_unit = ROUND(?*100)'); params.push(input.tariffPerUnit); }
   if (input.fixedMonthlyFee !== undefined) { updates.push('fixed_monthly_fee = ROUND(?*100)'); params.push(input.fixedMonthlyFee); }
+  setField('work_center_id', input.workCenterId);
   setField('installation_date', input.installationDate || null);
   setField('notes', input.notes || null);
   if (!updates.length) throw new Error('لا توجد بيانات للتعديل.');

@@ -1,5 +1,9 @@
+import { localDateString } from '../../../utils/shared/date';
 import type {
+  ApsCapacityRow,
   BillOfMaterials,
+  EnergyConsumptionReport,
+  ProductEnergyReport,
   BomOperation,
   BomOperationInput,
   CreateBomDTO,
@@ -14,6 +18,7 @@ import type {
   DailyProductionSnapshot,
   DowntimeRecord,
   MaintenanceRecord,
+  MachineAssetRow,
   MpsEntry,
   ProductionCostReport,
   ProductionLine,
@@ -26,7 +31,8 @@ import type {
   ProductionOrderRelatedDocument,
   QualityCheck,
   QualityDefectCode,
-  OeeWorkCenterRow,
+  OeeAnalyticsOptions,
+  OeeAnalyticsResult,
   OperatorLaborDailyRow,
   OperatorLaborRow,
   ProductionScheduleOptions,
@@ -51,11 +57,33 @@ import { QualityModule } from './ManufacturingService/quality';
 import { MaintenanceModule } from './ManufacturingService/maintenance';
 import { CostingModule } from './ManufacturingService/costing';
 import { DowntimeModule } from './ManufacturingService/downtime';
+import { OeeModule } from './ManufacturingService/oee';
+import { EnergyModule } from './ManufacturingService/energy';
+import { MachinesModule } from './ManufacturingService/machines';
 import { MrpModule, type MrpPlan, type TimePhasedMrp } from './ManufacturingService/mrp';
 import { TraceabilityModule } from './ManufacturingService/traceability';
 import { HseModule, type HseIncident, type HseInspection, type HsePermit, type HseTraining } from './ManufacturingService/hse';
+import { MachineMonitorModule } from './ManufacturingService/monitor';
+import type {
+  FactoryMonitorSnapshot,
+  MachineGatewayConfig,
+  MachineMonitorCard,
+  MachineTelemetryEventInput,
+  MachineTelemetryEventRow,
+  OeeBreakdownRow,
+} from './ManufacturingService/monitor';
 
 export * from './ManufacturingService/types';
+export type {
+  FactoryMonitorSnapshot,
+  MachineGatewayConfig,
+  MachineLiveStatus,
+  MachineMonitorCard,
+  MachineMonitorOrder,
+  MachineTelemetryEventInput,
+  MachineTelemetryEventRow,
+  OeeBreakdownRow,
+} from './ManufacturingService/monitor';
 export type { HseIncident, HseInspection, HsePermit, HseTraining } from './ManufacturingService/hse';
 
 /**
@@ -76,16 +104,20 @@ export class ManufacturingService {
   private orders = new ProductionOrdersModule(this.ctx, this.boms);
   private quality = new QualityModule(this.ctx, this.orders);
   private maintenance = new MaintenanceModule(this.ctx);
-  private costing = new CostingModule(this.ctx, this.orders);
+  private energy = new EnergyModule(this.ctx);
+  private costing = new CostingModule(this.ctx, this.orders, this.energy);
   private downtime = new DowntimeModule(this.ctx);
+  private oee = new OeeModule(this.ctx);
+  private machines = new MachinesModule(this.ctx);
   private mrp = new MrpModule(this.ctx, this.boms, this.orders);
   private traceability = new TraceabilityModule(this.ctx, this.orders);
   private hse = new HseModule(this.ctx);
+  private monitor = new MachineMonitorModule(this.ctx);
 
   // ── Work centers ──────────────────────────────────────────────────────────
 
-  public getWorkCenters(branchId?: string): WorkCenter[] {
-    return this.workCenters.getWorkCenters(branchId);
+  public getWorkCenters(branchId?: string, siteId?: string): WorkCenter[] {
+    return this.workCenters.getWorkCenters(branchId, siteId);
   }
 
   public createWorkCenter(input: CreateWorkCenterDTO): WorkCenter {
@@ -98,8 +130,8 @@ export class ManufacturingService {
 
   // ── Production lines ──────────────────────────────────────────────────────
 
-  public getProductionLines(branchId?: string): ProductionLine[] {
-    return this.workCenters.getProductionLines(branchId);
+  public getProductionLines(branchId?: string, siteId?: string): ProductionLine[] {
+    return this.workCenters.getProductionLines(branchId, siteId);
   }
   public createProductionLine(input: CreateProductionLineDTO): ProductionLine {
     return this.workCenters.createProductionLine(input);
@@ -182,8 +214,8 @@ export class ManufacturingService {
 
   // ── Production orders ─────────────────────────────────────────────────────
 
-  public getProductionOrders(branchId?: string): ProductionOrder[] {
-    return this.orders.getProductionOrders(branchId);
+  public getProductionOrders(branchId?: string, siteId?: string): ProductionOrder[] {
+    return this.orders.getProductionOrders(branchId, siteId);
   }
 
   public getProductionOrder(id: string): ProductionOrder {
@@ -276,22 +308,22 @@ export class ManufacturingService {
   }
 
   /** Live production-floor snapshot for released/in-progress orders. */
-  public getProductionFloor() {
-    return this.orders.getProductionFloor();
+  public getProductionFloor(siteId?: string) {
+    return this.orders.getProductionFloor(siteId);
   }
 
   /** Daily planned-vs-actual production snapshot for the overview dashboard. */
-  public getDailyProductionSnapshot(date?: string): DailyProductionSnapshot {
-    return this.orders.getDailyProductionSnapshot(date);
+  public getDailyProductionSnapshot(date?: string, siteId?: string): DailyProductionSnapshot {
+    return this.orders.getDailyProductionSnapshot(date, siteId);
   }
 
   /** Finished-goods receipt registry (product batches) with QC hold status. */
-  public getProductionReceipts(limit?: number): ProductionReceiptRow[] {
-    return this.orders.getProductionReceipts(limit);
+  public getProductionReceipts(limit?: number, siteId?: string): ProductionReceiptRow[] {
+    return this.orders.getProductionReceipts(limit, siteId);
   }
 
-  public getWipValuation(): { orders: WipOrder[]; totalMaterialCost: number; totalQuantity: number } {
-    return this.orders.getWipValuation();
+  public getWipValuation(siteId?: string): { orders: WipOrder[]; totalMaterialCost: number; totalQuantity: number } {
+    return this.orders.getWipValuation(siteId);
   }
 
   public cancelOrder(id: string, reason?: string): ProductionOrder {
@@ -311,8 +343,8 @@ export class ManufacturingService {
   // ── Sales-order linkage (make-to-order) ───────────────────────────────────
 
   /** Sales order items ready to be turned into production orders. */
-  public getSalesOrderProductionCandidates(): SalesOrderProductionCandidate[] {
-    return this.orders.getSalesOrderProductionCandidates();
+  public getSalesOrderProductionCandidates(siteId?: string): SalesOrderProductionCandidate[] {
+    return this.orders.getSalesOrderProductionCandidates(siteId);
   }
 
   /** Create a production order from a sales order item. */
@@ -336,28 +368,28 @@ export class ManufacturingService {
   }
 
   /** Cost report across all non-cancelled production orders. */
-  public getProductionCostReport(): ProductionCostReport {
-    return this.costing.getProductionCostReport();
+  public getProductionCostReport(siteId?: string): ProductionCostReport {
+    return this.costing.getProductionCostReport(siteId);
   }
 
   /** Per-work-center planned/actual load for active orders. */
-  public getCapacityPlan(): WorkCenterLoad[] {
-    return this.costing.getCapacityPlan();
+  public getCapacityPlan(siteId?: string): WorkCenterLoad[] {
+    return this.costing.getCapacityPlan(siteId);
   }
 
   /** Efficiency, labor variance and monthly output analytics. */
-  public getManufacturingAnalytics() {
-    return this.costing.getManufacturingAnalytics();
+  public getManufacturingAnalytics(siteId?: string) {
+    return this.costing.getManufacturingAnalytics(siteId);
   }
 
   /** Component shortages across active production orders. */
-  public getMaterialShortages() {
-    return this.costing.getMaterialShortages();
+  public getMaterialShortages(siteId?: string) {
+    return this.costing.getMaterialShortages(siteId);
   }
 
   /** Aggregated purchase suggestions from production shortages. */
-  public getPurchaseSuggestions() {
-    return this.costing.getPurchaseSuggestions();
+  public getPurchaseSuggestions(siteId?: string) {
+    return this.costing.getPurchaseSuggestions(siteId);
   }
 
   /** Create purchase requests covering production shortages (one per warehouse). */
@@ -370,24 +402,54 @@ export class ManufacturingService {
   }
 
   /** Queued operations per work center with estimated start/finish dates.
-   *  Pass options (excludeOrderIds / minutesScale) for a what-if dry run. */
+   *  Pass options (excludeOrderIds / minutesScale) for a what-if dry run;
+   *  `aps: true` additionally nets out scheduled maintenance windows and
+   *  attaches alternative-center suggestions per operation. */
   public getProductionSchedule(options?: ProductionScheduleOptions) {
     return this.costing.getProductionSchedule(options);
   }
 
-  /** OEE (availability × performance × quality) per work center. */
-  public getOeeAnalytics(): { centers: OeeWorkCenterRow[]; periodNote: string } {
-    return this.costing.getOeeAnalytics();
+  /** APS capacity report: scheduled vs net available minutes per work center
+   *  over the horizon, with bottleneck flags and maintenance windows. */
+  public getApsCapacityReport(horizonDays = 30, siteId?: string): ApsCapacityRow[] {
+    return this.costing.getApsCapacityReport(horizonDays, siteId);
+  }
+
+  /** Metered utility consumption & cost per work center for a period.
+   *  Defaults to the last 30 days; pass { from, to, siteId } to narrow. */
+  public getEnergyConsumptionReport(options?: { from?: string; to?: string; siteId?: string }): EnergyConsumptionReport {
+    return this.energy.getEnergyConsumptionReport(options);
+  }
+
+  /** Energy cost allocated to products via completed operation run minutes. */
+  public getProductEnergyCost(options?: { from?: string; to?: string; siteId?: string }): ProductEnergyReport {
+    return this.energy.getProductEnergyCost(options);
+  }
+
+  /** Metered energy cost of a single order over its activity window. */
+  public getOrderEnergyCost(orderId: string) {
+    return this.energy.getOrderEnergyCost(orderId);
+  }
+
+  /** Windowed OEE (availability × performance × quality) per work center.
+   *  Pass { from, to } for a period analysis; defaults to the last 30 days. */
+  public getOeeAnalytics(options?: OeeAnalyticsOptions): OeeAnalyticsResult {
+    return this.oee.getOeeAnalytics(options);
+  }
+
+  /** CMMS asset register anchored on work centers (+ centers without assets). */
+  public getMachineAssets(siteId?: string): MachineAssetRow[] {
+    return this.machines.getMachineAssets(siteId);
   }
 
   /** Operator production minutes reconciled against HR attendance. */
-  public getOperatorLaborSummary(): OperatorLaborRow[] {
-    return this.costing.getOperatorLaborSummary();
+  public getOperatorLaborSummary(siteId?: string): OperatorLaborRow[] {
+    return this.costing.getOperatorLaborSummary(siteId);
   }
 
   /** Per-day operation labor vs attendance punches reconciliation. */
-  public getOperatorLaborDaily(): OperatorLaborDailyRow[] {
-    return this.costing.getOperatorLaborDaily();
+  public getOperatorLaborDaily(siteId?: string): OperatorLaborDailyRow[] {
+    return this.costing.getOperatorLaborDaily(siteId);
   }
 
   // ── Downtime ──────────────────────────────────────────────────────────────
@@ -399,6 +461,7 @@ export class ManufacturingService {
   public getDowntimeRecords(filter?: {
     workCenterId?: string;
     productionOrderId?: string;
+    siteId?: string;
     from?: string;
     to?: string;
   }): DowntimeRecord[] {
@@ -408,14 +471,16 @@ export class ManufacturingService {
   // ── MRP (materials requirements planning) ─────────────────────────────────
 
   /** Planned production + netted material needs from uncovered sales demand. */
-  public getMrpPlan(): MrpPlan {
-    return this.mrp.getMrpPlan();
+  public getMrpPlan(siteId?: string): MrpPlan {
+    return this.mrp.getMrpPlan(siteId);
   }
 
   /** Convert uncovered sales-order candidates into planned production orders. */
   public createProductionOrdersFromMrp(input?: {
     priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
     notes?: string;
+    siteId?: string;
+    siteIdByOrderItem?: Record<string, string>;
   }) {
     return this.mrp.createProductionOrdersFromMrp(input);
   }
@@ -439,8 +504,8 @@ export class ManufacturingService {
   // ── Master Production Schedule (MPS) & time-phased MRP ────────────────────
 
   /** Independent production demand entries feeding the time-phased MRP. */
-  public getMpsEntries(status?: 'OPEN' | 'CANCELLED'): MpsEntry[] {
-    return this.mrp.getMpsEntries(status);
+  public getMpsEntries(status?: 'OPEN' | 'CANCELLED', siteId?: string): MpsEntry[] {
+    return this.mrp.getMpsEntries(status, siteId);
   }
 
   public createMpsEntry(input: CreateMpsEntryDTO): MpsEntry {
@@ -453,8 +518,8 @@ export class ManufacturingService {
 
   /** Weekly-bucketed MRP: sales + MPS demand exploded through BOMs, netted
    *  against ATP bucket-by-bucket into planned production and purchase needs. */
-  public getTimePhasedMrp(weeks = 8): TimePhasedMrp {
-    return this.mrp.getTimePhasedMrp(weeks);
+  public getTimePhasedMrp(weeks = 8, siteId?: string): TimePhasedMrp {
+    return this.mrp.getTimePhasedMrp(weeks, siteId);
   }
 
   // ── Traceability (lot genealogy) ──────────────────────────────────────────
@@ -476,7 +541,7 @@ export class ManufacturingService {
 
   // ── HSE (health, safety & environment) ────────────────────────────────────
 
-  public getHseIncidents(filter?: { status?: string; branchId?: string }): HseIncident[] {
+  public getHseIncidents(filter?: { status?: string; branchId?: string; siteId?: string }): HseIncident[] {
     return this.hse.getHseIncidents(filter);
   }
   public createHseIncident(input: Parameters<HseModule['createHseIncident']>[0]): HseIncident {
@@ -485,7 +550,7 @@ export class ManufacturingService {
   public updateHseIncidentStatus(id: string, status: 'OPEN' | 'INVESTIGATING' | 'CLOSED', correctiveAction?: string): HseIncident {
     return this.hse.updateHseIncidentStatus(id, status, correctiveAction);
   }
-  public getHsePermits(filter?: { status?: string }): HsePermit[] {
+  public getHsePermits(filter?: { status?: string; siteId?: string }): HsePermit[] {
     return this.hse.getHsePermits(filter);
   }
   public createHsePermit(input: Parameters<HseModule['createHsePermit']>[0]): HsePermit {
@@ -497,16 +562,16 @@ export class ManufacturingService {
   public cancelHsePermit(id: string): HsePermit {
     return this.hse.cancelHsePermit(id);
   }
-  public getHsePermitAlerts(withinDays = 7) {
-    return this.hse.getHsePermitAlerts(withinDays);
+  public getHsePermitAlerts(withinDays = 7, siteId?: string) {
+    return this.hse.getHsePermitAlerts(withinDays, siteId);
   }
-  public getHseInspections(filter?: { result?: string }): HseInspection[] {
+  public getHseInspections(filter?: { result?: string; siteId?: string }): HseInspection[] {
     return this.hse.getHseInspections(filter);
   }
   public createHseInspection(input: Parameters<HseModule['createHseInspection']>[0]): HseInspection {
     return this.hse.createHseInspection(input);
   }
-  public getHseTrainings(filter?: { employeeId?: string; expiringWithinDays?: number }): HseTraining[] {
+  public getHseTrainings(filter?: { employeeId?: string; expiringWithinDays?: number; siteId?: string }): HseTraining[] {
     return this.hse.getHseTrainings(filter);
   }
   public createHseTraining(input: Parameters<HseModule['createHseTraining']>[0]): HseTraining {
@@ -523,8 +588,8 @@ export class ManufacturingService {
     return this.quality.getQualityCheck(id);
   }
 
-  public getQualityChecks(productionOrderId?: string): QualityCheck[] {
-    return this.quality.getQualityChecks(productionOrderId);
+  public getQualityChecks(productionOrderId?: string, siteId?: string): QualityCheck[] {
+    return this.quality.getQualityChecks(productionOrderId, siteId);
   }
 
   public updateQualityCheck(id: string, input: UpdateQualityCheckDTO): QualityCheck {
@@ -549,8 +614,8 @@ export class ManufacturingService {
   }
 
   /** Scrap & rework registry with costs, linked rework orders and root causes. */
-  public getScrapReworkReport() {
-    return this.quality.getScrapReworkReport();
+  public getScrapReworkReport(siteId?: string) {
+    return this.quality.getScrapReworkReport(siteId);
   }
 
   // ── Maintenance ───────────────────────────────────────────────────────────
@@ -563,7 +628,7 @@ export class ManufacturingService {
     return this.maintenance.getMaintenance(id);
   }
 
-  public getMaintenanceRecords(filters?: { status?: string; workCenterId?: string }): MaintenanceRecord[] {
+  public getMaintenanceRecords(filters?: { status?: string; workCenterId?: string; siteId?: string }): MaintenanceRecord[] {
     return this.maintenance.getMaintenanceRecords(filters);
   }
 
@@ -572,7 +637,113 @@ export class ManufacturingService {
   }
 
   /** Overdue and upcoming preventive-maintenance schedules. */
-  public getMaintenanceAlerts(withinDays = 7): { overdue: MaintenanceRecord[]; dueSoon: MaintenanceRecord[] } {
-    return this.maintenance.getMaintenanceAlerts(withinDays);
+  public getMaintenanceAlerts(withinDays = 7, siteId?: string): { overdue: MaintenanceRecord[]; dueSoon: MaintenanceRecord[] } {
+    return this.maintenance.getMaintenanceAlerts(withinDays, siteId);
+  }
+
+  // ── Live machine monitoring (PLC/SCADA/IoT telemetry) ────────────────────
+
+  /** Ingest telemetry events from gateways or operator screens. */
+  public ingestMachineTelemetry(events: MachineTelemetryEventInput[]) {
+    return this.monitor.ingestTelemetry(events);
+  }
+
+  /** Manual status report for a work center (runs through the telemetry pipeline). */
+  public reportMachineStatus(workCenterId: string, input: {
+    status: string;
+    orderRef?: string;
+    downtimeMinutes?: number;
+    downtimeReason?: string;
+    notes?: string;
+  }): void {
+    return this.monitor.reportMachineStatus(workCenterId, input);
+  }
+
+  /** Bind a PLC/IoT controller tag (controller_ref) to a work center. */
+  public setWorkCenterControllerRef(workCenterId: string, controllerRef: string | null): void {
+    return this.monitor.setWorkCenterControllerRef(workCenterId, controllerRef);
+  }
+
+  /** Gateway connection settings for the local machine telemetry gateway. */
+  public getMachineGatewayConfig(): MachineGatewayConfig {
+    return this.monitor.getGatewayConfig();
+  }
+
+  public saveMachineGatewayConfig(input: {
+    enabled?: boolean;
+    url?: string;
+    token?: string;
+    pollSeconds?: number;
+  }): MachineGatewayConfig {
+    return this.monitor.saveGatewayConfig(input);
+  }
+
+  /** Pull pending events from the configured gateway and ingest them. */
+  public async pollMachineGateway(): Promise<{ polled: boolean; ingested: number; error: string | null }> {
+    return this.monitor.pollMachineGateway();
+  }
+
+  /** Factory-wide live snapshot grouped by production line. */
+  public getFactoryMonitorSnapshot(branchId?: string): FactoryMonitorSnapshot {
+    const snapshot = this.monitor.getFactorySnapshot(branchId);
+    // Enrich cards with today's per-center OEE.
+    try {
+      const oee = this.oee.getOeeAnalytics({ from: snapshot.today, to: snapshot.today });
+      const byCenter = new Map(oee.centers.map((row) => [row.workCenterId, row]));
+      const apply = (card: MachineMonitorCard) => {
+        const row = byCenter.get(card.workCenterId);
+        if (row) {
+          card.oeeToday = {
+            availabilityPercent: row.availabilityPercent,
+            performancePercent: row.performancePercent,
+            qualityPercent: row.qualityPercent,
+            oeePercent: row.oeePercent,
+          };
+        }
+      };
+      snapshot.lines.forEach((line) => line.machines.forEach(apply));
+      snapshot.unassignedMachines.forEach(apply);
+    } catch {
+      // OEE enrichment is best-effort; the snapshot still renders without it.
+    }
+    return snapshot;
+  }
+
+  /** Drill-down detail for a single machine. */
+  public getMachineMonitorCard(workCenterId: string) {
+    const detail = this.monitor.getMachineCard(workCenterId);
+    try {
+      const oee = this.oee.getOeeAnalytics({ from: localDateString(), to: localDateString() });
+      const row = oee.centers.find((r) => r.workCenterId === workCenterId);
+      if (row) {
+        detail.card.oeeToday = {
+          availabilityPercent: row.availabilityPercent,
+          performancePercent: row.performancePercent,
+          qualityPercent: row.qualityPercent,
+          oeePercent: row.oeePercent,
+        };
+      }
+    } catch { /* best-effort */ }
+    return detail;
+  }
+
+  public getMachineTelemetryEvents(filter?: {
+    workCenterId?: string;
+    controllerRef?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+  }): MachineTelemetryEventRow[] {
+    return this.monitor.getTelemetryEvents(filter);
+  }
+
+  /** OEE breakdown grouped by shift, production line, or product. */
+  public getOeeBreakdown(options: {
+    from?: string;
+    to?: string;
+    groupBy: 'shift' | 'line' | 'product';
+    branchId?: string;
+  }): { groupBy: string; period: { from: string; to: string }; rows: OeeBreakdownRow[]; note: string } {
+    return this.monitor.getOeeBreakdown(options);
   }
 }

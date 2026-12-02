@@ -64,15 +64,16 @@ export class QualityModule {
       if (!Number.isFinite(v) || v < 0) throw new Error('قيمة خطة المعاينة غير صالحة.');
       return v;
     };
+    const checkSiteId = order.siteId || this.ctx.siteIdForBranch(order.branchId);
     this.ctx.db.executeFinancialTransaction((db) => {
       db.run(
         `INSERT INTO manufacturing_quality_checks
           (id, production_order_id, inspection_type, result, quantity_inspected, quantity_accepted, quantity_rejected,
-           sample_size, accept_number, reject_number, notes, inspector_id, branch_id, operation_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           sample_size, accept_number, reject_number, notes, inspector_id, branch_id, site_id, operation_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, input.productionOrderId, inspectionType, result, inspected, accepted, rejected,
           optionalQty(input.sampleSize), optionalQty(input.acceptNumber), optionalQty(input.rejectNumber),
-          notes, actor.id, order.branchId, operationId, now, now]
+          notes, actor.id, order.branchId, checkSiteId, operationId, now, now]
       );
       this.insertCheckDefects(db, id, input.defects);
     });
@@ -192,7 +193,7 @@ export class QualityModule {
     return check;
   }
 
-  public getQualityChecks(productionOrderId?: string): QualityCheck[] {
+  public getQualityChecks(productionOrderId?: string, siteId?: string): QualityCheck[] {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.quality.view']);
     const conditions: string[] = [];
     const params: Array<string> = [];
@@ -206,6 +207,11 @@ export class QualityModule {
     const scope = this.ctx.branchAccess.sqlScope('q.branch_id', undefined, actor);
     conditions.push(scope.clause);
     params.push(...scope.params);
+    const site = this.ctx.siteScope(siteId, 'q');
+    if (site) {
+      conditions.push(site.clause);
+      params.push(...site.params);
+    }
     const rows = this.ctx.db.query<any>(
       `SELECT q.*, op.operation_name AS operationName
        FROM manufacturing_quality_checks q
@@ -552,9 +558,12 @@ export class QualityModule {
    * value (scrap loss / WIP return), linked rework orders, defect reasons
    * and a root-cause aggregation. Read-only.
    */
-  public getScrapReworkReport(): ScrapReworkReport {
+  public getScrapReworkReport(siteId?: string): ScrapReworkReport {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.quality.view', 'manufacturing.orders.view']);
     const scope = this.ctx.branchAccess.sqlScope('q.branch_id', 'po.branch_id', actor);
+    const site = this.ctx.siteScope(siteId, 'q');
+    const siteClause = site ? ` AND ${site.clause}` : '';
+    const siteParams = site?.params ?? [];
     const rows = this.ctx.db.query<any>(
       `SELECT q.id AS checkId, q.production_order_id AS productionOrderId,
               q.inspection_type AS inspectionType, q.result,
@@ -569,10 +578,10 @@ export class QualityModule {
        JOIN production_orders po ON po.id = q.production_order_id
        JOIN products p ON p.id = po.product_id
        LEFT JOIN branches br ON br.id = COALESCE(q.branch_id, po.branch_id)
-       WHERE ${scope.clause}
+       WHERE ${scope.clause}${siteClause}
          AND (q.disposition != 'NONE' OR COALESCE(q.quantity_rejected, 0) > 0)
        ORDER BY COALESCE(q.disposition_at, q.created_at) DESC`,
-      scope.params
+      [...scope.params, ...siteParams]
     );
     if (rows.length === 0) {
       return { entries: [], pending: [], causeAnalysis: [], totals: { scrapQty: 0, scrapCost: 0, reworkQty: 0, reworkValue: 0, returnQty: 0, pendingQty: 0, pendingChecks: 0 } };
@@ -658,10 +667,10 @@ export class QualityModule {
        JOIN manufacturing_quality_checks q ON q.id = d.quality_check_id
        JOIN production_orders po ON po.id = q.production_order_id
        JOIN manufacturing_defect_codes dc ON dc.id = d.defect_code_id
-       WHERE ${scope.clause} AND q.disposition IN ('SCRAP', 'REWORK')
+       WHERE ${scope.clause}${siteClause} AND q.disposition IN ('SCRAP', 'REWORK')
        GROUP BY d.defect_code_id
        ORDER BY totalQty DESC`,
-      scope.params
+      [...scope.params, ...siteParams]
     );
 
     const round2 = (value: number) => Math.round(value * 100) / 100;

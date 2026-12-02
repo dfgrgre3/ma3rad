@@ -29,18 +29,27 @@ export const TransferHistoryTable: React.FC<TransferHistoryTableProps> = ({ tran
           {
             key: 'from', header: 'من مخزن',
             render: (t: any) => (
-              <span className="flex w-fit items-center gap-1 rounded-lg bg-danger-soft px-2 py-1 text-[10px] font-bold text-danger">
-                <ArrowUpRight className="h-3 w-3" />
-                {t.fromWarehouse}
+              <span className="block">
+                <span className="flex w-fit items-center gap-1 rounded-lg bg-danger-soft px-2 py-1 text-[10px] font-bold text-danger">
+                  <ArrowUpRight className="h-3 w-3" />
+                  {t.fromWarehouse}
+                </span>
+                {t.fromSiteName && <span className="mt-0.5 block text-[10px] text-muted">{t.fromSiteName}</span>}
               </span>
             ),
           },
           {
             key: 'to', header: 'إلى مخزن',
             render: (t: any) => (
-              <span className="flex w-fit items-center gap-1 rounded-lg bg-success-soft px-2 py-1 text-[10px] font-bold text-success">
-                <ArrowDownRight className="h-3 w-3" />
-                {t.toWarehouse}
+              <span className="block">
+                <span className="flex w-fit items-center gap-1 rounded-lg bg-success-soft px-2 py-1 text-[10px] font-bold text-success">
+                  <ArrowDownRight className="h-3 w-3" />
+                  {t.toWarehouse}
+                </span>
+                {t.toSiteName && <span className="mt-0.5 block text-[10px] text-muted">{t.toSiteName}</span>}
+                {t.isInterSite && (
+                  <span className="mt-0.5 inline-block rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-primary">بين المصانع</span>
+                )}
               </span>
             ),
           },

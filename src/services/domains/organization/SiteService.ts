@@ -6,6 +6,8 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { AuditService } from '../security/AuditService';
 import type { OrgSite, OrgSiteInput, SiteType, User } from '../../../types';
 
+export type { OrgSite, OrgSiteInput, SiteType } from '../../../types';
+
 const SITE_TYPES: readonly SiteType[] = [
   'SITE', 'HEADQUARTERS', 'BRANCH', 'PLANT', 'WAREHOUSE', 'PROJECT_SITE', 'OFFICE', 'OTHER',
 ];

@@ -32,8 +32,27 @@ export const WorkflowTransfersTable: React.FC<WorkflowTransfersTableProps> = ({
             </span>
           ),
         },
-        { key: 'from', header: 'من مخزن', render: (t: any) => <span className="font-bold text-ink">{t.fromWarehouseName}</span> },
-        { key: 'to', header: 'إلى مخزن', render: (t: any) => <span className="font-bold text-primary">{t.toWarehouseName}</span> },
+        {
+          key: 'from', header: 'من مخزن',
+          render: (t: any) => (
+            <span className="block">
+              <span className="block font-bold text-ink">{t.fromWarehouseName}</span>
+              {t.fromSiteName && <span className="block text-[10px] text-muted">{t.fromSiteName}</span>}
+            </span>
+          ),
+        },
+        {
+          key: 'to', header: 'إلى مخزن',
+          render: (t: any) => (
+            <span className="block">
+              <span className="block font-bold text-primary">{t.toWarehouseName}</span>
+              {t.toSiteName && <span className="block text-[10px] text-muted">{t.toSiteName}</span>}
+              {t.isInterSite && (
+                <span className="mt-0.5 inline-block rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-primary">بين المصانع</span>
+              )}
+            </span>
+          ),
+        },
         { key: 'items', header: 'عدد الأصناف', align: 'center', render: (t: any) => <span className="font-bold text-ink-secondary">{t.itemsCount} صنف</span> },
         { key: 'qty', header: 'الكمية المطلوبة', align: 'center', render: (t: any) => <span className="font-mono font-black text-ink">{t.quantitySummary}</span> },
         {

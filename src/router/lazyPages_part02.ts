@@ -58,6 +58,7 @@ export const ManufacturingOrdersPage = moduleLazy('manufacturing', () => import(
 export const ManufacturingFloorPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingFloorPage').then(m => ({ default: m.ManufacturingFloorPage })));
 export const ManufacturingShopFloorPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingShopFloorPage').then(m => ({ default: m.ManufacturingShopFloorPage })));
 export const ManufacturingLinesMonitorPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingLinesMonitorPage').then(m => ({ default: m.ManufacturingLinesMonitorPage })));
+export const FactoryMonitorPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/FactoryMonitorPage').then(m => ({ default: m.FactoryMonitorPage })));
 export const ManufacturingSalesCandidatesPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingSalesCandidatesPage').then(m => ({ default: m.ManufacturingSalesCandidatesPage })));
 export const ManufacturingDemandForecastPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingDemandForecastPage').then(m => ({ default: m.ManufacturingDemandForecastPage })));
 export const ManufacturingMrpPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingMrpPage').then(m => ({ default: m.ManufacturingMrpPage })));
@@ -68,6 +69,7 @@ export const ManufacturingCloseReviewPage = moduleLazy('manufacturing', () => im
 export const ManufacturingWorkInstructionsPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingWorkInstructionsPage').then(m => ({ default: m.ManufacturingWorkInstructionsPage })));
 export const ManufacturingDowntimePage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingDowntimePage').then(m => ({ default: m.ManufacturingDowntimePage })));
 export const ManufacturingWorkCentersPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingWorkCentersPage').then(m => ({ default: m.ManufacturingWorkCentersPage })));
+export const ManufacturingMachinesPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingMachinesPage').then(m => ({ default: m.ManufacturingMachinesPage })));
 export const ManufacturingBomsPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingBomsPage').then(m => ({ default: m.ManufacturingBomsPage })));
 export const ManufacturingTraceabilityPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingTraceabilityPage').then(m => ({ default: m.ManufacturingTraceabilityPage })));
 export const ManufacturingQualityPage = moduleLazy('manufacturing', () => import('../pages/manufacturing/manufacturing/pages/ManufacturingQualityPage').then(m => ({ default: m.ManufacturingQualityPage })));

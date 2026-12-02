@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Factory, Loader2, MonitorSmartphone, RefreshCw } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
 import { ProductService } from '../../../services/domains/products/ProductService';
 import { BranchService } from '../../../services/domains/organization/BranchService';
+import { SiteService, type OrgSite } from '../../../services/domains/organization/SiteService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { SupplierService } from '../../../services/domains/suppliers/SupplierService';
@@ -22,6 +23,8 @@ export interface ManufacturingShared {
   reload: () => void;
   canManage: boolean;
   toast: ReturnType<typeof useToast>;
+  siteId: string;
+  sites: OrgSite[];
 }
 
 export const ManufacturingTabShell: React.FC<{ tab: ManufacturingTab; children: (shared: ManufacturingShared) => React.ReactNode }> = ({ tab, children }) => {
@@ -30,64 +33,78 @@ export const ManufacturingTabShell: React.FC<{ tab: ManufacturingTab; children: 
   const navigate = useNavigate();
   const can = usePermission();
   const canManage = can('manufacturing.manage');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const siteId = searchParams.get('site') || '';
+  const [sites, setSites] = useState<OrgSite[]>([]);
   const [data, setData] = useState<ManufacturingData>(EMPTY_DATA);
   const [loading, setLoading] = useState(true);
 
+  useEffect(() => {
+    try { setSites(new SiteService().getSites({ siteType: 'PLANT', includeInactive: false })); } catch { /* ignore */ }
+  }, []);
+
   const load = useCallback(() => {
+    const site = siteId || undefined;
     setLoading(true);
     try {
       setData({
-        workCenters: service.getWorkCenters(),
+        workCenters: service.getWorkCenters(undefined, site),
         boms: service.getBoms(),
-        orders: service.getProductionOrders(),
+        orders: service.getProductionOrders(undefined, site),
         products: new ProductService().getAllProducts(),
         branches: new BranchService().getAllBranches(),
         warehouses: new InventoryService().getAllWarehouses(),
-        qualityChecks: service.getQualityChecks(),
-        maintenance: service.getMaintenanceRecords(),
-        wip: service.getWipValuation(),
-        costReport: service.getProductionCostReport(),
-        capacityPlan: service.getCapacityPlan(),
-        salesCandidates: service.getSalesOrderProductionCandidates(),
-        analytics: service.getManufacturingAnalytics(),
-        maintenanceAlerts: service.getMaintenanceAlerts(),
-        materialShortages: service.getMaterialShortages(),
-        purchaseSuggestions: service.getPurchaseSuggestions(),
-        productionFloor: service.getProductionFloor(),
+        qualityChecks: service.getQualityChecks(undefined, site),
+        maintenance: service.getMaintenanceRecords({ siteId: site }),
+        wip: service.getWipValuation(site),
+        costReport: service.getProductionCostReport(site),
+        capacityPlan: service.getCapacityPlan(site),
+        salesCandidates: service.getSalesOrderProductionCandidates(site),
+        analytics: service.getManufacturingAnalytics(site),
+        maintenanceAlerts: service.getMaintenanceAlerts(7, site),
+        materialShortages: service.getMaterialShortages(site),
+        purchaseSuggestions: service.getPurchaseSuggestions(site),
+        productionFloor: service.getProductionFloor(site),
         bomStockAlerts: service.getBomStockAlerts(),
-        productionSchedule: service.getProductionSchedule(),
-        mrp: service.getMrpPlan(),
-        mpsEntries: service.getMpsEntries(),
-        timePhasedMrp: service.getTimePhasedMrp(8),
-        downtime: service.getDowntimeRecords(),
+        productionSchedule: service.getProductionSchedule({ siteId: site }),
+        mrp: service.getMrpPlan(site),
+        mpsEntries: service.getMpsEntries(undefined, site),
+        timePhasedMrp: service.getTimePhasedMrp(8, site),
+        downtime: service.getDowntimeRecords({ siteId: site }),
         employees: (() => { try { return EmployeeService.getAll(); } catch { return []; } })(),
         defectCodes: service.getDefectCodes(true),
-        oee: service.getOeeAnalytics(),
-        operatorLabor: service.getOperatorLaborSummary(),
-        operatorLaborDaily: service.getOperatorLaborDaily(),
+        oee: service.getOeeAnalytics({ siteId: site }),
+        operatorLabor: service.getOperatorLaborSummary(site),
+        operatorLaborDaily: service.getOperatorLaborDaily(site),
         suppliers: (() => { try { return new SupplierService().getAllSuppliers(); } catch { return []; } })(),
         goodsReceipts: (() => { try { return new ProcurementService().getAllGoodsReceipts(); } catch { return []; } })(),
         purchases: (() => { try { return new PurchaseService().getAllPurchases(); } catch { return []; } })(),
-        hseIncidents: service.getHseIncidents(),
-        hsePermits: service.getHsePermits(),
-        hseInspections: service.getHseInspections(),
-        hseTrainings: service.getHseTrainings(),
-        hsePermitAlerts: service.getHsePermitAlerts(7),
-        productionLines: service.getProductionLines(),
-        scrapRework: service.getScrapReworkReport(),
-        dailySnapshot: service.getDailyProductionSnapshot(),
-        receipts: service.getProductionReceipts(),
+        hseIncidents: service.getHseIncidents({ siteId: site }),
+        hsePermits: service.getHsePermits({ siteId: site }),
+        hseInspections: service.getHseInspections({ siteId: site }),
+        hseTrainings: service.getHseTrainings({ siteId: site }),
+        hsePermitAlerts: service.getHsePermitAlerts(7, site),
+        productionLines: service.getProductionLines(undefined, site),
+        scrapRework: service.getScrapReworkReport(site),
+        dailySnapshot: service.getDailyProductionSnapshot(undefined, site),
+        receipts: service.getProductionReceipts(undefined, site),
       });
     } catch (error: any) {
       toast.error(error?.message || 'تعذر تحميل بيانات التصنيع.');
     } finally {
       setLoading(false);
     }
-  }, [service, toast]);
+  }, [service, toast, siteId]);
 
   useEffect(() => { load(); }, [load]);
 
-  const shared = { service, data, reload: load, canManage, toast };
+  const setSite = (value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set('site', value); else next.delete('site');
+    setSearchParams(next, { replace: true });
+  };
+
+  const shared = { service, data, reload: load, canManage, toast, siteId, sites };
 
   return (
     <div className="space-y-4">
@@ -97,6 +114,19 @@ export const ManufacturingTabShell: React.FC<{ tab: ManufacturingTab; children: 
         description="إدارة متكاملة: أوامر إنتاج، قوائم مواد، جودة، صيانة، تكاليف وقدرة إنتاجية."
         actions={
           <div className="flex items-center gap-2">
+            {sites.length > 0 && (
+              <select
+                className="rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-ink-secondary"
+                value={siteId}
+                onChange={(e) => setSite(e.target.value)}
+                title="تصفية حسب المصنع"
+              >
+                <option value="">كل المصانع</option>
+                {sites.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            )}
             <button
               className="rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-ink-secondary flex items-center gap-1.5 hover:bg-surface-muted transition"
               onClick={() => navigate('/manufacturing/shop-floor')}

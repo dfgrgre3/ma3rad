@@ -7,7 +7,7 @@ import {
 } from '../../../../services/domains/manufacturing/ManufacturingService/closing';
 import type { TabProps } from './OverviewTab';
 
-export const CloseReviewTab: React.FC<TabProps> = ({ reload, toast }) => {
+export const CloseReviewTab: React.FC<TabProps> = ({ reload, toast, siteId }) => {
   const service = useMemo(() => new ProductionCloseService(), []);
   const can = usePermission();
   const canClose = can('manufacturing.manage') || can('manufacturing.orders.execute');
@@ -19,8 +19,8 @@ export const CloseReviewTab: React.FC<TabProps> = ({ reload, toast }) => {
   const [reason, setReason] = useState('');
 
   const refresh = useCallback(() => {
-    try { setRows(service.getCloseCandidates()); } catch (e: any) { toast.error(e?.message || 'تعذر تحميل الأوامر'); }
-  }, [service, toast]);
+    try { setRows(service.getCloseCandidates(siteId || undefined)); } catch (e: any) { toast.error(e?.message || 'تعذر تحميل الأوامر'); }
+  }, [service, toast, siteId]);
   useEffect(() => { refresh(); }, [refresh]);
 
   const open = (orderId: string) => {

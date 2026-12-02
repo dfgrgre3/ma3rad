@@ -4,6 +4,7 @@ import { Activity, AlertTriangle, RefreshCw } from 'lucide-react';
 import { AuthService } from '../../services/domains/auth/AuthService';
 import { PermissionService } from '../../services/domains/auth/PermissionService';
 import { AttentionRequiredSection } from './AttentionRequiredSection';
+import { GettingStartedCard } from './GettingStartedCard';
 import { CategoryDistributionCard } from './CategoryDistributionCard';
 import { OverviewKpiGrid } from './OverviewKpiGrid';
 import { PaymentMethodsCard } from './PaymentMethodsCard';
@@ -138,6 +139,7 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({ onDataLoaded }
           تحديث البيانات
         </button>
       </div>
+      <GettingStartedCard />
       {show('attention') && <AttentionRequiredSection metrics={metrics} />}
       {show('quickActions') && <QuickActions />}
       {show('profileKpis') && <ProfileKpiPanel />}

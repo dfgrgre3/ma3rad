@@ -203,6 +203,10 @@ import { MIGRATION_312_FORECAST_PROMISE_REPORT_DESIGNER } from './part312';
 import { MIGRATION_313_PACKAGING_LABELS } from './part313';
 import { MIGRATION_314_ETAG_AND_DEAD_LETTER } from './part314';
 import { MIGRATION_315_SEGREGATION_OF_DUTIES } from './part315';
+import { MIGRATION_316_DOWNTIME_CLASSIFICATION } from './part316';
+import { MIGRATION_318_MANUFACTURING_SITE_SCOPE } from './part318';
+import { MIGRATION_319_METER_WORK_CENTER } from './part319';
+import { MIGRATION_317_MACHINE_TELEMETRY } from './part317';
 import { MIGRATION_PART_186 } from './part186';
 import { MIGRATION_PART_114 } from './part114';
 import { MIGRATION_ENTERPRISE } from './enterprise';
@@ -530,6 +534,10 @@ export const MIGRATIONS: Migration[] = [
   MIGRATION_313_PACKAGING_LABELS,
   MIGRATION_314_ETAG_AND_DEAD_LETTER,
   MIGRATION_315_SEGREGATION_OF_DUTIES,
+  MIGRATION_316_DOWNTIME_CLASSIFICATION,
+  MIGRATION_317_MACHINE_TELEMETRY,
+  MIGRATION_318_MANUFACTURING_SITE_SCOPE,
+  MIGRATION_319_METER_WORK_CENTER,
 ].flat().sort((left, right) => {
   const leftNumber = Number(/^([0-9]+)/.exec(left.id || '')?.[1] ?? Number.MAX_SAFE_INTEGER);
   const rightNumber = Number(/^([0-9]+)/.exec(right.id || '')?.[1] ?? Number.MAX_SAFE_INTEGER);

@@ -2,6 +2,7 @@ import React from 'react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import type { ManufacturingService } from '../../../../services/domains/manufacturing/ManufacturingService';
 import type { ManufacturingData } from '../manufacturingShared';
+import { OeePanel } from '../OeePanel';
 
 interface ToastApi { success: (message: string) => void; error: (message: string) => void }
 export interface TabProps {
@@ -10,6 +11,8 @@ export interface TabProps {
   reload: () => void;
   canManage: boolean;
   toast: ToastApi;
+  siteId?: string;
+  sites?: { id: string; name: string }[];
 }
 
 const ORDER_STATUS: Record<string, { label: string; className: string }> = {
@@ -27,7 +30,7 @@ export const statusBadge = (status: string) => {
 
 const PRIORITY_LABEL: Record<string, string> = { LOW: 'منخفضة', MEDIUM: 'متوسطة', HIGH: 'عالية', URGENT: 'عاجلة' };
 
-export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast, siteId }) => {
   const orders = data.orders;
   const active = orders.filter((o) => ['RELEASED', 'IN_PROGRESS'].includes(o.status));
   const planned = orders.filter((o) => o.status === 'PLANNED');
@@ -127,6 +130,8 @@ export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canMana
           />
         </div>
       </div>
+
+      <OeePanel service={service} toast={toast} siteId={siteId} />
 
       <div className="grid gap-3 lg:grid-cols-2">
         <div className="rounded-xl border border-line bg-surface p-3">

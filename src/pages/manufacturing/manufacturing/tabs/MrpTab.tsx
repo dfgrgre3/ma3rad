@@ -8,10 +8,11 @@ import type { TabProps } from './OverviewTab';
  * netted against available-to-promise stock → planned production + material
  * purchase needs, plus the weekly time-phased MRP buckets.
  */
-export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast, siteId, sites }) => {
   const can = usePermission();
   const canCreatePo = can('ui.purchases.orders.create');
   const [mpsForm, setMpsForm] = React.useState({ productId: '', quantity: '', needDate: '', warehouseId: '', notes: '' });
+  const [targetSiteId, setTargetSiteId] = React.useState('');
   const run = (action: () => void, success: string) => {
     try { action(); toast.success(success); reload(); }
     catch (error: any) { toast.error(error?.message || 'تعذر تنفيذ الإجراء.'); }
@@ -32,6 +33,7 @@ export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
       quantity: Number(mpsForm.quantity),
       needDate: mpsForm.needDate,
       warehouseId: mpsForm.warehouseId || undefined,
+      siteId: targetSiteId || undefined,
       notes: mpsForm.notes || undefined,
     }), 'تمت إضافة طلب MPS.');
     setMpsForm({ productId: '', quantity: '', needDate: '', warehouseId: '', notes: '' });
@@ -44,12 +46,25 @@ export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
           <b>{planned.length}</b> عنصر بيع غير مغطى بإنتاج — <b>{needs.length}</b> حاجة مواد متوقعة للشراء.
         </div>
         {canManage && planned.length > 0 && (
-          <button
-            className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white"
-            onClick={() => run(() => service.createProductionOrdersFromMrp({ priority: 'HIGH' }), 'تم إنشاء أوامر الإنتاج المخططة.')}
-          >
-            تحويل إلى أوامر إنتاج مخططة
-          </button>
+          <>
+            {!siteId && (sites?.length ?? 0) > 1 && (
+              <select
+                value={targetSiteId}
+                onChange={(e) => setTargetSiteId(e.target.value)}
+                className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs font-bold"
+                title="المصنع الذي ستُنشأ فيه أوامر الإنتاج — اتركه فارغًا للاشتقاق من فرع أمر البيع"
+              >
+                <option value="">مصنع الإنتاج: تلقائي (فرع أمر البيع)</option>
+                {(sites || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            )}
+            <button
+              className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white"
+              onClick={() => run(() => service.createProductionOrdersFromMrp({ priority: 'HIGH', siteId: targetSiteId || undefined }), 'تم إنشاء أوامر الإنتاج المخططة.')}
+            >
+              تحويل إلى أوامر إنتاج مخططة
+            </button>
+          </>
         )}
         {canManage && needs.length > 0 && (
           <button
@@ -152,6 +167,12 @@ export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
               <option value="">المستودع</option>
               {(data.warehouses || []).map((w: any) => <option key={w.id} value={w.id}>{w.name}</option>)}
             </select>
+            {(sites?.length ?? 0) > 0 && (
+              <select value={targetSiteId} onChange={(e) => setTargetSiteId(e.target.value)} className="rounded-lg border border-line px-2 py-1.5" title="المصنع">
+                <option value="">كل المواقع</option>
+                {(sites || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            )}
             <input placeholder="ملاحظات" value={mpsForm.notes} onChange={(e) => setMpsForm({ ...mpsForm, notes: e.target.value })} className="rounded-lg border border-line px-2 py-1.5" />
             <button type="submit" className="rounded-lg bg-primary px-3 py-1.5 font-bold text-white">إضافة</button>
           </form>

@@ -36,6 +36,8 @@ export const StockTransfersPage: React.FC = () => {
     warehouseSummary,
     statusFilter,
     setStatusFilter,
+    interSiteOnly,
+    setInterSiteOnly,
     loading,
     loadData,
     showCreateModal,
@@ -97,6 +99,17 @@ export const StockTransfersPage: React.FC = () => {
       />
 
       <div className="flex-1 overflow-auto p-6">
+        {(viewTab === 'workflow' || viewTab === 'history') && (
+          <label className="mb-3 inline-flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-bold text-ink-secondary">
+            <input
+              type="checkbox"
+              checked={interSiteOnly}
+              onChange={(e) => setInterSiteOnly(e.target.checked)}
+              className="h-3.5 w-3.5 accent-primary"
+            />
+            تحويلات بين المصانع فقط
+          </label>
+        )}
         {viewTab === 'workflow' && (
           <WorkflowTransfersTable
             transfers={workflowTransfers}

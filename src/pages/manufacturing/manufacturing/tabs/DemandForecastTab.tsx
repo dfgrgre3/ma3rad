@@ -15,7 +15,7 @@ const STATUS_LABEL: Record<Forecast['status'], { label: string; cls: string }> =
   SUPERSEDED: { label: 'مستبدل', cls: 'bg-surface-muted text-muted' },
 };
 
-export const DemandForecastTab: React.FC<TabProps> = ({ reload, toast }) => {
+export const DemandForecastTab: React.FC<TabProps> = ({ reload, toast, siteId }) => {
   const service = useMemo(() => new DemandForecastService(), []);
   const can = usePermission();
   const canManage = can('manufacturing.manage');
@@ -29,8 +29,8 @@ export const DemandForecastTab: React.FC<TabProps> = ({ reload, toast }) => {
   const [csv, setCsv] = useState('');
 
   const refresh = useCallback(() => {
-    try { setItems(service.getForecasts()); } catch (e: any) { toast.error(e?.message || 'تعذر تحميل التنبؤات'); }
-  }, [service, toast]);
+    try { setItems(service.getForecasts(undefined, siteId || undefined)); } catch (e: any) { toast.error(e?.message || 'تعذر تحميل التنبؤات'); }
+  }, [service, toast, siteId]);
   useEffect(() => { refresh(); }, [refresh]);
 
   const load = (id: string) => {
