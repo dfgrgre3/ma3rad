@@ -514,3 +514,19 @@ test('restaurant routes, sidebar navigation and profile navigation stay in sync'
     assert.ok(sidebarPaths.has(path), `route ${path} is missing from the sidebar navigation`);
   }
 });
+
+test('restaurant enhancements: price lists, integrations persistence, and QR online payment APIs are exposed', async () => {
+  const { RestaurantMenuService } = await import('../src/services/domains/restaurant/RestaurantMenuService');
+  const { RestaurantSettingsService } = await import('../src/services/domains/restaurant/RestaurantSettingsService');
+  const { QrMenuService } = await import('../src/services/domains/restaurant/QrMenuService');
+
+  assert.equal(typeof RestaurantMenuService.prototype.listPriceLists, 'function');
+  assert.equal(typeof RestaurantMenuService.prototype.createPriceList, 'function');
+  assert.equal(typeof RestaurantMenuService.prototype.upsertPriceListItem, 'function');
+  assert.equal(typeof RestaurantMenuService.prototype.resolveEffectivePriceMap, 'function');
+
+  assert.equal(typeof RestaurantSettingsService.prototype.getIntegrations, 'function');
+  assert.equal(typeof RestaurantSettingsService.prototype.saveIntegrations, 'function');
+
+  assert.equal(typeof QrMenuService.prototype.requestOnlinePayment, 'function');
+});

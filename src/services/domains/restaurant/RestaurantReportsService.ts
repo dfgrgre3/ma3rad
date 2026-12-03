@@ -191,10 +191,11 @@ export class RestaurantReportsService {
   }
 
   /** Average invoice totals per waiter. */
-  public salesByWaiter(dateFrom?: string, dateTo?: string) {
+  public salesByWaiter(dateFrom?: string, dateTo?: string, dineInOnly = false) {
     const actor = this.requirePermission('restaurant.reports.view');
     const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
     const clauses = [`o.status = 'BILLED'`, scope.clause];
+    if (dineInOnly) clauses.push(`o.service_mode = 'DINE_IN'`);
     const params: unknown[] = [...scope.params];
     if (dateFrom) { clauses.push('date(o.created_at) >= date(?)'); params.push(dateFrom); }
     if (dateTo) { clauses.push('date(o.created_at) <= date(?)'); params.push(dateTo); }

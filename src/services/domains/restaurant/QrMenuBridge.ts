@@ -51,6 +51,13 @@ export function initQrMenuBridge(): void {
             guestName: payload.guestName as string | undefined,
           });
           break;
+        case 'requestPayment':
+          data = service.requestOnlinePayment(
+            String(payload.token ?? ''),
+            String(payload.orderNumber ?? ''),
+            (payload.provider as 'PAYMOB' | 'STC_PAY' | 'CARD') || 'CARD',
+          );
+          break;
         default:
           throw new Error('عملية غير معروفة.');
       }

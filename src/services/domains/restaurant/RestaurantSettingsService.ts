@@ -23,6 +23,7 @@ export interface RestaurantSettingsValues {
   enableCounter: boolean;
   qrEnabled: boolean;
   qrPort: number;
+  qrPublicUrl: string;
   // Working hours
   openTime: string;
   closeTime: string;
@@ -95,6 +96,7 @@ export const RESTAURANT_SETTINGS_DEFAULTS: RestaurantSettingsValues = {
   enableCounter: true,
   qrEnabled: false,
   qrPort: 47823,
+  qrPublicUrl: '',
   openTime: '09:00',
   closeTime: '23:00',
   closedDays: '',
@@ -126,6 +128,7 @@ const SETTINGS_KEYS: Record<keyof RestaurantSettingsValues, string> = {
   enableCounter: 'restaurant.enable_counter',
   qrEnabled: 'restaurant.qr_enabled',
   qrPort: 'restaurant.qr_port',
+  qrPublicUrl: 'restaurant.qr_public_url',
   openTime: 'restaurant.open_time',
   closeTime: 'restaurant.close_time',
   closedDays: 'restaurant.closed_days',

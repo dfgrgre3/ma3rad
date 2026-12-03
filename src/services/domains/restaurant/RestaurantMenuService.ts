@@ -927,6 +927,117 @@ export class RestaurantMenuService {
     this.db.run(`DELETE FROM restaurant_modifiers WHERE id = ?`, [id]);
   }
 
+  public listPriceLists(branchId?: string): Array<{
+    id: string;
+    branchId: string;
+    name: string;
+    channel: 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'ALL';
+    startsAt: string | null;
+    endsAt: string | null;
+    isActive: boolean;
+  }> {
+    const actor = this.requirePermission('restaurant.menu.view');
+    const bid = branchId || this.branchAccess.getCurrentBranchId();
+    this.branchAccess.requireBranchAccess(bid, actor);
+    const rows = this.db.query<any>(
+      `SELECT id, branch_id AS branchId, name, channel, starts_at AS startsAt, ends_at AS endsAt, is_active AS isActive
+       FROM restaurant_price_lists WHERE branch_id = ? ORDER BY created_at DESC`,
+      [bid]
+    );
+    return rows.map((r) => ({ ...r, isActive: Boolean(r.isActive) }));
+  }
+
+  public createPriceList(input: {
+    branchId?: string;
+    name: string;
+    channel?: 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'ALL';
+    startsAt?: string | null;
+    endsAt?: string | null;
+    isActive?: boolean;
+  }): { id: string } {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const bid = input.branchId || this.branchAccess.getCurrentBranchId();
+    this.branchAccess.requireBranchAccess(bid, actor);
+    const name = String(input.name || '').trim();
+    if (!name) throw new Error('اسم قائمة الأسعار مطلوب.');
+    const id = `rpl_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    const channel = input.channel || 'ALL';
+    this.db.run(
+      `INSERT INTO restaurant_price_lists (id, branch_id, name, channel, starts_at, ends_at, is_active, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, bid, name, channel, input.startsAt || null, input.endsAt || null, input.isActive === false ? 0 : 1, actor.id]
+    );
+    this.audit(actor.id, actor.fullName, 'إنشاء قائمة أسعار', id, { name, channel, branchId: bid });
+    return { id };
+  }
+
+  public deletePriceList(id: string): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const row = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_price_lists WHERE id = ?`, [id]
+    )[0];
+    if (!row) throw new Error('قائمة الأسعار غير موجودة.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    this.db.run(`DELETE FROM restaurant_price_lists WHERE id = ?`, [id]);
+  }
+
+  public listPriceListItems(listId: string): Array<{ listId: string; productId: string; price: number }> {
+    this.requirePermission('restaurant.menu.view');
+    return this.db.query<any>(
+      `SELECT list_id AS listId, product_id AS productId, price FROM restaurant_price_list_items WHERE list_id = ?`,
+      [listId]
+    );
+  }
+
+  public upsertPriceListItem(listId: string, productId: string, price: number): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    if (!Number.isFinite(price) || price < 0) throw new Error('السعر غير صالح.');
+    const row = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_price_lists WHERE id = ?`, [listId]
+    )[0];
+    if (!row) throw new Error('قائمة الأسعار غير موجودة.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    this.db.run(
+      `INSERT OR REPLACE INTO restaurant_price_list_items (list_id, product_id, price) VALUES (?, ?, ?)`,
+      [listId, productId, price]
+    );
+  }
+
+  /**
+   * Resolve effective product_id -> price overrides for the given branch, channel, and current time.
+   * Channel-specific lists take precedence over 'ALL' lists.
+   */
+  public resolveEffectivePriceMap(
+    branchId: string,
+    channel: 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'COUNTER',
+    nowIso: string = new Date().toISOString()
+  ): Record<string, number> {
+    this.requirePermission('restaurant.menu.view');
+    const mappedChannel = channel === 'COUNTER' ? 'TAKEAWAY' : channel;
+    const lists = this.db.query<{ id: string; channel: string; startsAt: string | null; endsAt: string | null }>(
+      `SELECT id, channel, starts_at AS startsAt, ends_at AS endsAt
+       FROM restaurant_price_lists
+       WHERE branch_id = ? AND is_active = 1 AND channel IN ('ALL', ?)
+       ORDER BY CASE WHEN channel = ? THEN 1 ELSE 0 END ASC, created_at ASC`,
+      [branchId, mappedChannel, mappedChannel]
+    );
+    const activeIds = lists
+      .filter((l) => (!l.startsAt || nowIso >= l.startsAt) && (!l.endsAt || nowIso <= l.endsAt))
+      .map((l) => l.id);
+    if (activeIds.length === 0) return {};
+    const result: Record<string, number> = {};
+    for (const lid of activeIds) {
+      const items = this.db.query<{ productId: string; price: number }>(
+        `SELECT product_id AS productId, price FROM restaurant_price_list_items WHERE list_id = ?`,
+        [lid]
+      );
+      for (const it of items) {
+        result[it.productId] = Number(it.price);
+      }
+    }
+    return result;
+  }
+
   private audit(userId: string, userName: string, action: string, recordId: string, values: object): void {
     this.db.run(
       `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)

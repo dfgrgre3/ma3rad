@@ -50,7 +50,10 @@ export const RestaurantSettingsPage: React.FC = () => {
   const savePrintTax = (patch: Partial<typeof printTaxCfg>) => {
     const next = { ...printTaxCfg, ...patch };
     setPrintTaxCfg(next);
-    try { localStorage.setItem('restaurant_pos_print_zatca_v1', JSON.stringify(next)); } catch { /* ignore */ }
+    try {
+      localStorage.setItem('restaurant_pos_print_zatca_v1', JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent('restaurant:print-tax-updated', { detail: next }));
+    } catch { /* ignore */ }
   };
   const [settings, setSettings] = useState<RestaurantSettingsValues>(RESTAURANT_SETTINGS_DEFAULTS);
   const [busy, setBusy] = useState(false);

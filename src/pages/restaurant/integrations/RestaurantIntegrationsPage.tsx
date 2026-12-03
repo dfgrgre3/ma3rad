@@ -66,6 +66,10 @@ export const RestaurantIntegrationsPage: React.FC = () => {
 
   const saveEdit = () => {
     if (!editing) return;
+    if (editing.enabled && !editing.apiKey?.trim() && !editing.merchantId?.trim()) {
+      toast.error('أدخل مفتاح API أو معرف التاجر قبل تفعيل التكامل');
+      return;
+    }
     const next = configs.map((c) => (c.id === editing.id ? editing : c));
     persist(next);
     setEditing(null);

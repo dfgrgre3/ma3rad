@@ -188,6 +188,24 @@ async function handleApi(req, res, urlPath, ip) {
     }
   }
 
+  const orderPayMatch = /^\/api\/m\/([A-Za-z0-9]+)\/orders\/([A-Za-z0-9-]+)\/pay$/.exec(urlPath);
+  if (orderPayMatch && req.method === 'POST') {
+    if (!rateCheck(ip, 'order', RATE_LIMIT_ORDER_MAX)) {
+      return sendJson(res, 429, { error: 'محاولات كثيرة، يرجى الانتظار قليلاً.' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const data = await callRenderer('requestPayment', {
+        token: orderPayMatch[1],
+        orderNumber: orderPayMatch[2],
+        provider: body.provider || 'CARD',
+      });
+      return sendJson(res, 200, data);
+    } catch (e) {
+      return sendJson(res, 400, { error: e && e.message ? e.message : 'تعذر إرسال طلب الدفع' });
+    }
+  }
+
   const orderMatch = /^\/api\/m\/([A-Za-z0-9]+)\/orders\/([A-Za-z0-9-]+)$/.exec(urlPath);
   if (orderMatch && req.method === 'GET') {
     try {

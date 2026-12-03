@@ -13,6 +13,7 @@ import { ProductService } from '../../../services/domains/products/ProductServic
 import type { RestaurantMenuCategory, RestaurantMenuItem, RestaurantModifierGroup, RestaurantStation } from '../../../services/domains/restaurant/types';
 import type { Product } from '../../../types/products';
 import { MenuImportModal } from './MenuImportModal';
+import { PriceListsModal } from './PriceListsModal';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
@@ -66,6 +67,7 @@ export const RestaurantMenuPage: React.FC = () => {
   const [branches, setBranches] = useState<Array<{ id: string; name: string; isCurrent: boolean }>>([]);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [priceListsOpen, setPriceListsOpen] = useState(false);
   const [pricingRulesOpen, setPricingRulesOpen] = useState(false);
   const [happyHour, setHappyHour] = useState<{ enabled: boolean; discountPct: number; from: string; until: string }>(() => {
     try {
@@ -230,49 +232,6 @@ export const RestaurantMenuPage: React.FC = () => {
         {i.isHidden && <span className="rounded bg-surface-muted px-1.5 text-xs">مخفي</span>}
         {i.isFeatured && <span className="rounded bg-warning-soft px-1.5 text-xs text-warning">مميز</span>}
         {i.isAvailable && !i.isHidden && <span className="rounded bg-success-soft px-1.5 text-xs text-success">متاح</span>}
-        <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
     )},
     {
@@ -298,49 +257,6 @@ export const RestaurantMenuPage: React.FC = () => {
             onClick={() => { try { service.setMenuItemHidden(i.id, !i.isHidden); load(); } catch (e: any) { toast.error(e?.message); } }} />
           <Button size="sm" variant="ghost" iconOnly title="حذف" leadingIcon={<Trash2 size={14} className="text-danger" />}
             onClick={() => setPendingConfirm({ title: 'حذف صنف', message: `حذف «${i.productName}» من المنيو؟`, run: () => { try { service.deleteMenuItem(i.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
-          <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
       ),
     },
@@ -365,49 +281,6 @@ export const RestaurantMenuPage: React.FC = () => {
             onClick={() => { try { service.saveCategory(catInput(c, { isActive: !c.isActive })); load(true); } catch (e: any) { toast.error(e?.message); } }} />
           <Button size="sm" variant="ghost" iconOnly title="حذف" leadingIcon={<Trash2 size={14} className="text-danger" />}
             onClick={() => setPendingConfirm({ title: 'حذف فئة', message: `حذف الفئة «${c.name}»؟`, run: () => { try { service.deleteCategory(c.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
-          <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
       ),
     },
@@ -431,12 +304,15 @@ export const RestaurantMenuPage: React.FC = () => {
             {tab === 'items'
               ? <>
                 <Button variant="secondary" leadingIcon={<Upload size={16} />} onClick={() => setImportOpen(true)}>استيراد Excel</Button>
+                <Button variant="secondary" onClick={() => setPriceListsOpen(true)}>قوائم الأسعار</Button>
                 <Button variant="secondary" leadingIcon={<Percent size={16} />} onClick={() => setBulkOpen(true)}>تعديل الأسعار الجماعي</Button>
                 <Button variant="secondary" onClick={() => setPricingRulesOpen(true)}>القوائم والتسعير الزمني</Button>
                 <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setItemForm({ ...emptyItem, ownerBranchId: currentBranchId, branchIds: [currentBranchId] })}>صنف جديد</Button>
               </>
               : <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setCatForm({ ...emptyCategory, ownerBranchId: currentBranchId, branchIds: [currentBranchId] })}>فئة جديدة</Button>}
-            <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
+    </div>
+        } />
+      <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
         footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
           <Button onClick={() => {
             try {
@@ -479,8 +355,6 @@ export const RestaurantMenuPage: React.FC = () => {
           </div>
         </div>
       </Modal>
-    </div>
-        } />
       <ConfirmModal open={!!pendingConfirm} title={pendingConfirm?.title ?? ''} message={pendingConfirm?.message ?? ''} confirmLabel="حذف"
         onConfirm={() => { const c = pendingConfirm; setPendingConfirm(null); c?.run(); }} onClose={() => setPendingConfirm(null)} />
 
@@ -502,94 +376,8 @@ export const RestaurantMenuPage: React.FC = () => {
               <option value="HIDDEN">مخفي</option>
             </select>
             <input className="rounded-lg border px-3 py-1.5 text-sm" placeholder="بحث…" value={search} onChange={(e) => setSearch(e.target.value)} />
-            <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
         )}
-        <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
 
       <Card className="p-4">
@@ -638,49 +426,6 @@ export const RestaurantMenuPage: React.FC = () => {
                 <div className="mb-1 flex items-center justify-between">
                   <div className="text-sm font-bold">الفروع التي يظهر فيها</div>
                   <Button size="sm" variant="ghost" onClick={() => setItemForm({ ...itemForm, branchIds: branches.map((b) => b.id) })}>كل الفروع</Button>
-                  <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
                 <div className="flex flex-wrap gap-2 text-sm">
                   {branches.map((b) => {
@@ -693,93 +438,7 @@ export const RestaurantMenuPage: React.FC = () => {
                       </label>
                     );
                   })}
-                  <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
-                <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
             )}
             {branches.length > 1 && (() => {
@@ -809,49 +468,6 @@ export const RestaurantMenuPage: React.FC = () => {
                       ))}
                     </tbody>
                   </table>
-                  <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
               );
             })()}
@@ -860,49 +476,6 @@ export const RestaurantMenuPage: React.FC = () => {
                 <div className="text-sm font-bold">الأحجام <span className="text-xs font-normal text-muted">(سعر مستقل لكل حجم — اتركها فارغة لصنف بسعر واحد)</span></div>
                 <Button size="sm" variant="secondary" leadingIcon={<Plus size={13} />}
                   onClick={() => setItemForm({ ...itemForm, sizes: [...itemForm.sizes, { name: '', price: itemForm.unitPrice, sku: '', volumeMl: '', isAvailable: true, isDefault: itemForm.sizes.length === 0 }] })}>إضافة حجم</Button>
-                <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
               {itemForm.sizes.length > 0 && (
                 <table className="w-full text-xs">
@@ -925,49 +498,6 @@ export const RestaurantMenuPage: React.FC = () => {
                   </tbody>
                 </table>
               )}
-              <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
             <div className="col-span-2">
               <div className="mb-1 text-sm font-bold">مجموعات الإضافات المرتبطة</div>
@@ -980,192 +510,21 @@ export const RestaurantMenuPage: React.FC = () => {
                     {g.name}
                   </label>
                 ))}
-                <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
-              <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
             <FormField label="الحالة">
               <div className="flex gap-4 text-sm">
                 <label className="flex items-center gap-1"><input type="checkbox" checked={itemForm.isAvailable} onChange={(e) => setItemForm({ ...itemForm, isAvailable: e.target.checked })} /> متاح</label>
                 <label className="flex items-center gap-1"><input type="checkbox" checked={itemForm.isFeatured} onChange={(e) => setItemForm({ ...itemForm, isFeatured: e.target.checked })} /> مميز</label>
                 <label className="flex items-center gap-1"><input type="checkbox" checked={itemForm.isHidden} onChange={(e) => setItemForm({ ...itemForm, isHidden: e.target.checked })} /> مخفي</label>
-                <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
             </FormField>
-            <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
         )}
       </Modal>
 
       <MenuImportModal open={importOpen} onClose={() => setImportOpen(false)} service={service} onDone={() => load()} />
+      <PriceListsModal open={priceListsOpen} onClose={() => setPriceListsOpen(false)} service={service} items={items} />
 
       <Modal open={bulkOpen} onClose={() => setBulkOpen(false)} title="تعديل الأسعار الجماعي" size="sm"
         footer={<><Button variant="secondary" onClick={() => setBulkOpen(false)}>إلغاء</Button><Button variant="primary" onClick={applyBulk}>تطبيق على {filtered.length} صنف</Button></>}>
@@ -1177,49 +536,6 @@ export const RestaurantMenuPage: React.FC = () => {
             </select>
           </FormField>
           <FormField label="القيمة"><input type="number" step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={bulkValue} onChange={(e) => setBulkValue(e.target.value)} placeholder="10" /></FormField>
-          <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
       </Modal>
 
@@ -1243,141 +559,12 @@ export const RestaurantMenuPage: React.FC = () => {
                       </label>
                     );
                   })}
-                  <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
               </FormField>
             )}
             <FormField label="الترتيب"><input type="number" className="w-full rounded-lg border px-2 py-1.5" value={catForm.sortOrder} onChange={(e) => setCatForm({ ...catForm, sortOrder: Number(e.target.value) })} /></FormField>
-            <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
         )}
-      </Modal>
-      <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
-        footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
-            try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
-              toast.success('تم حفظ قواعد التسعير والقوائم');
-              setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
-          }}>حفظ</Button></>}>
-        <div className="space-y-4">
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line p-3 space-y-2">
-            <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>
-            {multiMenus.map((m, idx) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={m.active} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, active: e.target.checked }; setMultiMenus(next);
-                  }} />
-                  {m.name}
-                </label>
-                <div className="flex items-center gap-1">
-                  <span className="text-muted">تعديل السعر %:</span>
-                  <input type="number" className="w-16 rounded border px-1.5 py-0.5 text-center" value={m.priceAdjPct} onChange={(e) => {
-                    const next = [...multiMenus]; next[idx] = { ...m, priceAdjPct: Number(e.target.value) }; setMultiMenus(next);
-                  }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
       </Modal>
     </div>
   );

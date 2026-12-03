@@ -9,6 +9,7 @@ import { LoadingState } from '../../../components/ui/StateViews';
 import { PromptModal } from '../shared/PromptModal';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
+import { subscribeRestaurantKdsUpdates } from '../../../services/domains/restaurant/restaurantEvents';
 import type { RestaurantKitchenStatus, RestaurantOrder, RestaurantOrderItem, RestaurantStation } from '../../../services/domains/restaurant/types';
 
 const MODE_LABEL: Record<string, string> = { DINE_IN: 'صالة', TAKEAWAY: 'سفري', DELIVERY: 'توصيل', COUNTER: 'كاونتر' };
@@ -53,10 +54,19 @@ export const RestaurantKitchenPage: React.FC = () => {
   // ?station=<id> pins this screen to one station (barista screen, grill screen…)
   const [stationFilter, setStationFilter] = useState<string>(params.get('station') ?? 'ALL');
   const [soundOn, setSoundOn] = useState(true);
+  const soundOnRef = useRef(soundOn);
+  useEffect(() => { soundOnRef.current = soundOn; }, [soundOn]);
   const [voidItemId, setVoidItemId] = useState<string | null>(null);
   const [modeFilter, setModeFilter] = useState('ALL');
   const [expoMode, setExpoMode] = useState(false);
-  const [postponed, setPostponed] = useState<Set<string>>(new Set());
+  const [postponed, setPostponed] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem('restaurant_kds_postponed_v1');
+      return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
   const lastCount = useRef(0);
 
   const load = (silent = false) => {
@@ -66,7 +76,7 @@ export const RestaurantKitchenPage: React.FC = () => {
       setOrders(open);
       setStations(menuService.getStations().filter((s) => s.isActive));
       const actionable = open.reduce((s, o) => s + o.items.filter((i) => i.kitchenStatus === 'NEW').length, 0);
-      if (soundOn && actionable > lastCount.current && lastCount.current > 0) {
+      if (soundOnRef.current && actionable > lastCount.current && lastCount.current > 0) {
         try { const ctx = new AudioContext(); const o = ctx.createOscillator(); const g = ctx.createGain(); o.connect(g); g.connect(ctx.destination); o.frequency.value = 880; g.gain.value = 0.15; o.start(); o.stop(ctx.currentTime + 0.25); } catch { /* audio optional */ }
       }
       lastCount.current = actionable;
@@ -80,7 +90,11 @@ export const RestaurantKitchenPage: React.FC = () => {
   useEffect(() => {
     load();
     const id = setInterval(() => load(true), 15000);
-    return () => clearInterval(id);
+    const unsub = subscribeRestaurantKdsUpdates(() => load(true));
+    return () => {
+      clearInterval(id);
+      unsub();
+    };
   }, []);
 
   /** Column of one item. Late = not yet ready and waiting longer than LATE_MINUTES. */
@@ -137,12 +151,26 @@ export const RestaurantKitchenPage: React.FC = () => {
     setPostponed((prev) => {
       const n = new Set(prev);
       if (n.has(g.order.id)) n.delete(g.order.id); else n.add(g.order.id);
+      try { localStorage.setItem('restaurant_kds_postponed_v1', JSON.stringify([...n])); } catch { /* storage optional */ }
       return n;
     });
     logEvent(g.order, 'POSTPONE');
   };
 
-  const help = (g: Group) => { logEvent(g.order, 'HELP'); toast.success(`تم إرسال طلب مساعدة للطلب ${g.order.orderNumber}`); };
+  const help = (g: Group) => {
+    logEvent(g.order, 'HELP');
+    try {
+      const stationName = stations.find((s) => s.id === stationFilter)?.name ?? 'المطبخ';
+      const payload = { orderId: g.order.id, orderNumber: g.order.orderNumber, station: stationName, at: new Date().toISOString() };
+      localStorage.setItem('restaurant_kds_help_alert_v1', JSON.stringify(payload));
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('restaurant_kds_alerts');
+        ch.postMessage({ type: 'HELP', ...payload });
+        ch.close();
+      }
+    } catch { /* best effort */ }
+    toast.success(`تم إرسال طلب مساعدة للطلب ${g.order.orderNumber}`);
+  };
 
   const printTicket = (g: Group) => {
     logEvent(g.order, 'PRINT');

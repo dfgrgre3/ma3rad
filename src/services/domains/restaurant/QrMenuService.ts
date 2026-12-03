@@ -386,4 +386,34 @@ export class QrMenuService {
     );
     return { ok: true };
   }
+
+  public requestOnlinePayment(
+    token: string,
+    orderNumber: string,
+    provider: 'PAYMOB' | 'STC_PAY' | 'CARD' = 'CARD',
+  ): { ok: true; orderNumber: string; provider: string; status: 'PAYMENT_REQUESTED'; message: string } {
+    this.guard();
+    const table = this.resolveTable(token);
+    const num = String(orderNumber || '').trim();
+    if (!num) throw new Error('رقم الطلب مطلوب.');
+    const order = this.db.query<{ id: string; status: string }>(
+      `SELECT id, status FROM restaurant_orders WHERE table_id = ? AND order_number = ? LIMIT 1`,
+      [table.id, num],
+    )[0];
+    if (!order) throw new Error('الطلب غير موجود.');
+    if (order.status !== 'OPEN') {
+      throw new Error('لا يمكن طلب الدفع لطلب مغلق أو ملغى.');
+    }
+    this.db.run(
+      `UPDATE restaurant_orders SET bill_requested = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [order.id],
+    );
+    return {
+      ok: true,
+      orderNumber: num,
+      provider: String(provider || 'CARD').toUpperCase(),
+      status: 'PAYMENT_REQUESTED',
+      message: 'تم إرسال طلب الدفع الإلكتروني بنجاح، سيقوم الكاشير بتأكيد الفاتورة.',
+    };
+  }
 }

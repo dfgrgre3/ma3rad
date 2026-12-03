@@ -316,4 +316,25 @@ router.post('/restaurant/delivery-webhook/:platform', async (req, res, next) => 
   } catch (e) { next(e); }
 });
 
+router.get('/restaurant/delivery-webhook/events', authenticatePlatformUser, requirePlatformPermission(['platform.integrations.view']), async (req, res, next) => {
+  try {
+    const db = getDb();
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+    const rows = await db.all(
+      `SELECT id, resource_id, after_data, created_at
+       FROM audit_events
+       WHERE action = 'RESTAURANT_DELIVERY_WEBHOOK_RECEIVED'
+       ORDER BY created_at DESC
+       LIMIT ?`,
+      [limit]
+    );
+    const events = rows.map((r) => {
+      let payload = null;
+      try { payload = r.after_data ? JSON.parse(r.after_data) : null; } catch { payload = null; }
+      return { id: r.id, externalOrderId: r.resource_id, createdAt: r.created_at, payload };
+    });
+    res.json({ data: events, meta: { total: events.length } });
+  } catch (e) { next(e); }
+});
+
 module.exports = router;

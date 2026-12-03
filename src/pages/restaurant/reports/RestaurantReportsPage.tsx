@@ -8,6 +8,7 @@ import { LoadingState } from '../../../components/ui/StateViews';
 import { RestaurantReportsService, type RestaurantBranchSales, type RestaurantSalesByHour, type RestaurantSlowItem, type RestaurantTopItem } from '../../../services/domains/restaurant/RestaurantReportsService';
 import { RestaurantEngagementService } from '../../../services/domains/restaurant/RestaurantEngagementService';
 import { RestaurantDeliveryService } from '../../../services/domains/restaurant/RestaurantDeliveryService';
+import { RestaurantRecipeService } from '../../../services/domains/restaurant/RestaurantRecipeService';
 import type { RestaurantLoyaltyAccount, RestaurantDriverSettlement } from '../../../services/domains/restaurant/types';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
@@ -33,6 +34,7 @@ export const RestaurantReportsPage: React.FC = () => {
   const reports = useMemo(() => new RestaurantReportsService(), []);
   const engagement = useMemo(() => new RestaurantEngagementService(), []);
   const delivery = useMemo(() => new RestaurantDeliveryService(), []);
+  const recipeService = useMemo(() => new RestaurantRecipeService(), []);
   const [tab, setTab] = useState<TabKey>('sales');
   const [loading, setLoading] = useState(true);
   const [dateFrom, setDateFrom] = useState('');
@@ -42,9 +44,11 @@ export const RestaurantReportsPage: React.FC = () => {
   const [prepTimes, setPrepTimes] = useState<RestaurantSlowItem[]>([]);
   const [branches, setBranches] = useState<RestaurantBranchSales[]>([]);
   const [waiters, setWaiters] = useState<Array<{ waiterName: string; orders: number; total: number }>>([]);
+  const [dineInWaiters, setDineInWaiters] = useState<Array<{ waiterName: string; orders: number; total: number }>>([]);
   const [waste, setWaste] = useState<{ totalOrders: number; billedOrders: number; cancelledOrders: number; voidItems: number; cancellationRate: number } | null>(null);
   const [loyaltyAccounts, setLoyaltyAccounts] = useState<RestaurantLoyaltyAccount[]>([]);
   const [settlements, setSettlements] = useState<RestaurantDriverSettlement[]>([]);
+  const [recipeCostByProduct, setRecipeCostByProduct] = useState<Map<string, number>>(new Map());
 
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
@@ -56,9 +60,15 @@ export const RestaurantReportsPage: React.FC = () => {
       setPrepTimes(reports.kitchenPrepTimes(from, to));
       setBranches(reports.salesByBranch(from, to));
       setWaiters(reports.salesByWaiter(from, to));
+      setDineInWaiters(reports.salesByWaiter(from, to, true));
       setWaste(reports.voidAndCancellation(from, to));
       setLoyaltyAccounts(engagement.getLoyaltyAccounts());
       setSettlements(delivery.getDriverSettlements());
+      const costMap = new Map<string, number>();
+      for (const r of recipeService.getRecipes({ onlyActive: true })) {
+        costMap.set(r.productName, r.totalCost);
+      }
+      setRecipeCostByProduct(costMap);
     } catch (e: any) {
       toast.error('تعذر تحميل التقارير', e?.message);
     } finally {
@@ -69,6 +79,9 @@ export const RestaurantReportsPage: React.FC = () => {
   const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
 
   const maxHour = Math.max(1, ...byHour.map((h) => h.total));
+
+  const itemCostOf = (i: RestaurantTopItem) => (recipeCostByProduct.get(i.productName) ?? 0) * i.quantity;
+  const itemMarginOf = (i: RestaurantTopItem) => i.revenue - itemCostOf(i);
 
   const itemColumns: DataTableColumn<RestaurantTopItem>[] = [
     { key: 'rank', header: '#', render: (_r, i) => i + 1 },
@@ -107,6 +120,40 @@ export const RestaurantReportsPage: React.FC = () => {
       case 'waiters':
         return { title: 'تقرير المبيعات حسب النادل', columns: [{ key: 'name', label: 'النادل' }, { key: 'orders', label: 'الطلبات', type: 'number' }, { key: 'total', label: 'الإجمالي', type: 'number' }],
           rows: waiters.map((r) => ({ name: r.waiterName, orders: r.orders, total: r.total })) };
+      case 'engineering': {
+        const avgQty = topItems.length ? topItems.reduce((s, i) => s + i.quantity, 0) / topItems.length : 0;
+        const avgMargin = topItems.length ? topItems.reduce((s, i) => s + itemMarginOf(i), 0) / topItems.length : 0;
+        return { title: 'تقرير هندسة المنيو', columns: [{ key: 'name', label: 'الصنف' }, { key: 'qty', label: 'الكمية', type: 'number' }, { key: 'revenue', label: 'الإيراد', type: 'number' }, { key: 'margin', label: 'هامش المساهمة', type: 'number' }, { key: 'classification', label: 'التصنيف' }],
+          rows: topItems.map((i) => {
+            const margin = itemMarginOf(i);
+            const highPop = i.quantity >= avgQty;
+            const highProfit = margin >= avgMargin;
+            const classification = highPop && highProfit ? 'نجم (Star)' : highPop ? 'حصان عمل (Plowhorse)' : highProfit ? 'لغز (Puzzle)' : 'ضعيف (Dog)';
+            return { name: i.productName, qty: i.quantity, revenue: i.revenue, margin: Number(margin.toFixed(2)), classification };
+          }) };
+      }
+      case 'foodCost': {
+        const totalRev = topItems.reduce((s, i) => s + i.revenue, 0);
+        const actualCost = topItems.reduce((s, i) => s + itemCostOf(i), 0);
+        const actualMarginPct = totalRev > 0 ? Number((((totalRev - actualCost) / totalRev) * 100).toFixed(1)) : 0;
+        return { title: 'تقرير تكلفة الطعام الفعلية مقابل النظرية', columns: [{ key: 'metric', label: 'البند' }, { key: 'value', label: 'القيمة', type: 'number' }],
+          rows: [
+            { metric: 'إجمالي المبيعات', value: totalRev },
+            { metric: 'التكلفة الفعلية من الوصفات', value: Number(actualCost.toFixed(2)) },
+            { metric: 'التكلفة النظرية المستهدفة (30%)', value: Number((totalRev * 0.3).toFixed(2)) },
+            { metric: 'هامش المساهمة الفعلي %', value: actualMarginPct },
+          ] };
+      }
+      case 'turnover': {
+        const cnt = dineInWaiters.reduce((s, w) => s + w.orders, 0);
+        const sum = dineInWaiters.reduce((s, w) => s + w.total, 0);
+        return { title: 'تقرير معدل دوران الطاولات (الصالة)', columns: [{ key: 'metric', label: 'البند' }, { key: 'value', label: 'القيمة', type: 'number' }],
+          rows: [
+            { metric: 'إجمالي طلبات الصالة', value: cnt },
+            { metric: 'إجمالي مبيعات الصالة', value: sum },
+            { metric: 'متوسط قيمة الطلب', value: cnt > 0 ? Number((sum / cnt).toFixed(2)) : 0 },
+          ] };
+      }
       case 'waste':
         return { title: 'تقرير الهالك والإلغاء', columns: [{ key: 'metric', label: 'البند' }, { key: 'value', label: 'القيمة', type: 'number' }],
           rows: waste ? [
@@ -183,17 +230,18 @@ export const RestaurantReportsPage: React.FC = () => {
 
           {tab === 'engineering' && (() => {
             const avgQty = topItems.length ? topItems.reduce((s, i) => s + i.quantity, 0) / topItems.length : 0;
-            const avgRev = topItems.length ? topItems.reduce((s, i) => s + i.revenue, 0) / topItems.length : 0;
+            const avgMargin = topItems.length ? topItems.reduce((s, i) => s + itemMarginOf(i), 0) / topItems.length : 0;
             return (
               <Card className="p-4">
                 <h3 className="mb-3 font-semibold">هندسة المنيو (Menu Engineering)</h3>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
-                    <thead><tr className="border-b text-xs text-[var(--cerami-muted)]"><th className="py-2 text-start">الصنف</th><th className="py-2 text-end">الكمية</th><th className="py-2 text-end">الإيراد</th><th className="py-2 text-center">التصنيف</th></tr></thead>
+                    <thead><tr className="border-b text-xs text-[var(--cerami-muted)]"><th className="py-2 text-start">الصنف</th><th className="py-2 text-end">الكمية</th><th className="py-2 text-end">الإيراد</th><th className="py-2 text-end">هامش المساهمة</th><th className="py-2 text-center">التصنيف</th></tr></thead>
                     <tbody>
                       {topItems.map((i) => {
+                        const margin = itemMarginOf(i);
                         const highPop = i.quantity >= avgQty;
-                        const highProfit = i.revenue >= avgRev;
+                        const highProfit = margin >= avgMargin;
                         const cls = highPop && highProfit ? { label: 'نجم (Star)', tone: 'bg-success/15 text-success' }
                           : highPop ? { label: 'حصان عمل (Plowhorse)', tone: 'bg-primary/15 text-primary' }
                           : highProfit ? { label: 'لغز (Puzzle)', tone: 'bg-warning/15 text-warning' }
@@ -203,6 +251,7 @@ export const RestaurantReportsPage: React.FC = () => {
                             <td className="py-2 font-medium">{i.productName}</td>
                             <td className="py-2 text-end">{i.quantity}</td>
                             <td className="py-2 text-end">{currency.format(i.revenue)}</td>
+                            <td className="py-2 text-end">{currency.format(margin)}</td>
                             <td className="py-2 text-center"><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${cls.tone}`}>{cls.label}</span></td>
                           </tr>
                         );
@@ -214,17 +263,23 @@ export const RestaurantReportsPage: React.FC = () => {
             );
           })()}
 
-          {tab === 'foodCost' && (
-            <Card className="p-4">
-              <h3 className="mb-3 font-semibold">التكلفة الفعلية مقابل النظرية (Actual vs. Theoretical Food Cost)</h3>
-              <div className="grid gap-3 md:grid-cols-3 mb-4">
-                <StatCard label="إجمالي المبيعات" value={currency.format(topItems.reduce((s, i) => s + i.revenue, 0))} />
-                <StatCard label="التكلفة النظرية التقديرية (30%)" value={currency.format(topItems.reduce((s, i) => s + i.revenue * 0.3, 0))} tone="success" />
-                <StatCard label="هامش المساهمة المستهدف" value="70%" />
-              </div>
-              <p className="text-xs text-[var(--cerami-muted)]">يتم احتساب التكلفة الفعلية لكل صنف من صفحة الوصفات والمكونات ومقارنتها بسعر البيع الفعلي.</p>
-            </Card>
-          )}
+          {tab === 'foodCost' && (() => {
+            const totalRev = topItems.reduce((s, i) => s + i.revenue, 0);
+            const actualCost = topItems.reduce((s, i) => s + itemCostOf(i), 0);
+            const actualMarginPct = totalRev > 0 ? (((totalRev - actualCost) / totalRev) * 100).toFixed(1) : '0';
+            return (
+              <Card className="p-4">
+                <h3 className="mb-3 font-semibold">التكلفة الفعلية مقابل النظرية (Actual vs. Theoretical Food Cost)</h3>
+                <div className="grid gap-3 md:grid-cols-4 mb-4">
+                  <StatCard label="إجمالي المبيعات" value={currency.format(totalRev)} />
+                  <StatCard label="التكلفة الفعلية (الوصفات)" value={currency.format(actualCost)} tone="warning" />
+                  <StatCard label="التكلفة النظرية المستهدفة (30%)" value={currency.format(totalRev * 0.3)} tone="success" />
+                  <StatCard label="هامش المساهمة الفعلي" value={`${actualMarginPct}%`} />
+                </div>
+                <p className="text-xs text-[var(--cerami-muted)]">يتم احتساب التكلفة الفعلية لكل صنف من صفحة الوصفات والمكونات ومقارنتها بسعر البيع الفعلي (الأصناف بدون وصفة تُحسب بتكلفة 0).</p>
+              </Card>
+            );
+          })()}
 
           {tab === 'branches' && (
             <Card className="p-4">
@@ -249,18 +304,18 @@ export const RestaurantReportsPage: React.FC = () => {
               <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
                 <div className="rounded-xl bg-[var(--cerami-surface-2)] p-3">
                   <div className="text-xs text-[var(--cerami-muted)]">إجمالي طلبات الصالة</div>
-                  <div className="text-lg font-black">{waiters.reduce((s, w) => s + w.orders, 0)}</div>
+                  <div className="text-lg font-black">{dineInWaiters.reduce((s, w) => s + w.orders, 0)}</div>
                 </div>
                 <div className="rounded-xl bg-[var(--cerami-surface-2)] p-3">
                   <div className="text-xs text-[var(--cerami-muted)]">إجمالي مبيعات الصالة</div>
-                  <div className="text-lg font-black text-primary">{currency.format(waiters.reduce((s, w) => s + w.total, 0))}</div>
+                  <div className="text-lg font-black text-primary">{currency.format(dineInWaiters.reduce((s, w) => s + w.total, 0))}</div>
                 </div>
                 <div className="rounded-xl bg-[var(--cerami-surface-2)] p-3">
                   <div className="text-xs text-[var(--cerami-muted)]">متوسط قيمة الطلب</div>
                   <div className="text-lg font-black">
                     {(() => {
-                      const cnt = waiters.reduce((s, w) => s + w.orders, 0);
-                      const sum = waiters.reduce((s, w) => s + w.total, 0);
+                      const cnt = dineInWaiters.reduce((s, w) => s + w.orders, 0);
+                      const sum = dineInWaiters.reduce((s, w) => s + w.total, 0);
                       return cnt > 0 ? currency.format(sum / cnt) : '0';
                     })()}
                   </div>

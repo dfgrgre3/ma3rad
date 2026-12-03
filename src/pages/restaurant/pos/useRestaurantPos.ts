@@ -12,6 +12,8 @@ import { CashierService } from '../../../services/domains/finance/CashierService
 import { SalesService } from '../../../services/domains/sales/SalesService';
 import { ElectronicInvoiceService } from '../../../services/domains/sales/ElectronicInvoiceService';
 import { PrintService } from '../../../services/shared/PrintService';
+import { printKitchenTicketsByStation } from '../../../services/domains/restaurant/kitchenTicketPrinter';
+import { notifyRestaurantKdsUpdate } from '../../../services/domains/restaurant/restaurantEvents';
 import { SettingsService } from '../../../services/domains/config/SettingsService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { restaurantSettingsService, RESTAURANT_SETTINGS_DEFAULTS, type RestaurantOperationalSettings } from '../../../services/domains/restaurant/RestaurantSettingsService';
@@ -224,18 +226,54 @@ export function useRestaurantPos() {
 
   // ── Catalog ──────────────────────────────────────────────────────────────
 
+  const effectivePriceMap = useMemo(() => {
+    try {
+      const branchId = order?.branchId || tables[0]?.branchId || '';
+      if (!branchId) return {};
+      return menuService.resolveEffectivePriceMap(branchId, draft.mode);
+    } catch {
+      return {};
+    }
+  }, [menuService, order?.branchId, tables, draft.mode]);
+
   const visibleItems = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return menuItems.filter((item) => {
-      if (categoryId !== 'ALL' && item.menuCategoryId !== categoryId) return false;
-      if (featuredOnly && !item.isFeatured) return false;
-      if (availableOnly && (!item.isAvailable || item.isHidden)) return false;
-      if (!q) return true;
-      return item.productName.toLowerCase().includes(q)
-        || (item.productSku ?? '').toLowerCase().includes(q)
-        || (item.productBarcode ?? '').toLowerCase().includes(q);
-    });
-  }, [menuItems, search, categoryId, featuredOnly, availableOnly]);
+    return menuItems
+      .filter((item) => {
+        if (categoryId !== 'ALL' && item.menuCategoryId !== categoryId) return false;
+        if (featuredOnly && !item.isFeatured) return false;
+        if (availableOnly && (!item.isAvailable || item.isHidden)) return false;
+        if (!q) return true;
+        return item.productName.toLowerCase().includes(q)
+          || (item.productSku ?? '').toLowerCase().includes(q)
+          || (item.productBarcode ?? '').toLowerCase().includes(q);
+      })
+      .map((item) => {
+        const base = effectivePriceMap[item.productId] ?? item.unitPrice;
+        let adjusted = base;
+        try {
+          const hhRaw = localStorage.getItem('restaurant_happy_hour_v1');
+          if (hhRaw) {
+            const hh = JSON.parse(hhRaw) as { enabled?: boolean; discountPct?: number; from?: string; until?: string };
+            if (hh.enabled && (hh.discountPct ?? 0) > 0 && hh.from && hh.until) {
+              const now = new Date();
+              const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+              const inWindow = hh.from <= hh.until
+                ? (hhmm >= hh.from && hhmm <= hh.until)
+                : (hhmm >= hh.from || hhmm <= hh.until);
+              if (inWindow) adjusted = round2(adjusted * (1 - (hh.discountPct ?? 0) / 100));
+            }
+          }
+          const mmRaw = localStorage.getItem('restaurant_multi_menus_v1');
+          if (mmRaw) {
+            const menus = JSON.parse(mmRaw) as Array<{ active?: boolean; priceAdjPct?: number }>;
+            const activeMenu = menus.find((m) => m.active && (m.priceAdjPct ?? 0) !== 0);
+            if (activeMenu) adjusted = round2(adjusted * (1 + (activeMenu.priceAdjPct ?? 0) / 100));
+          }
+        } catch { /* ignore malformed storage */ }
+        return adjusted !== item.unitPrice ? { ...item, unitPrice: adjusted } : item;
+      });
+  }, [menuItems, effectivePriceMap, search, categoryId, featuredOnly, availableOnly]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === draft.customerId) ?? null,
@@ -423,6 +461,22 @@ export function useRestaurantPos() {
       setDraft((d) => ({ ...d, lines: d.lines.filter((l) => !submittedKeys.has(l.key)) }));
       setOpenOrders(restaurant.getOpenOrders());
       toast.success(`تم إرسال الطلب ${updated.orderNumber} إلى المطبخ`);
+      notifyRestaurantKdsUpdate('ITEMS_ADDED', updated.id);
+      void printKitchenTicketsByStation({
+        orderNumber: updated.orderNumber,
+        serviceMode: updated.serviceMode,
+        tableName: tables.find((t) => t.id === updated.tableId)?.tableNumber != null
+          ? String(tables.find((t) => t.id === updated.tableId)?.tableNumber)
+          : null,
+        items: lines.map((l) => ({
+          productName: l.menuItem.productName,
+          quantity: l.quantity,
+          kitchenStationId: l.menuItem.stationId ?? null,
+          seatNumber: null,
+          notes: l.notes ?? null,
+        })),
+        stations: menuService.getStations(),
+      });
     } catch (e: any) {
       toast.error('تعذر إرسال الطلب', e?.message);
     } finally {

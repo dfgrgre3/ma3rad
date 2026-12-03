@@ -286,10 +286,20 @@
           return '<div class="kstat"><b>' + esc(i.name) + '</b> ×' + i.quantity + ' — <b>' + (KSTAT[i.kitchenStatus] || i.kitchenStatus) + '</b></div>';
         }).join('');
         el.innerHTML = '<div style="text-align:start"><span class="status-chip">' + (st.status === 'BILLED' ? 'تم التحصيل' : st.status === 'CANCELLED' ? 'ملغى' : 'قيد التنفيذ') + '</span><div style="margin-top:.6rem">' + rows + '</div></div>' +
+          (st.status === 'OPEN' ? '<div style="margin-top:.8rem"><button class="btn primary" id="payonline" style="width:100%">طلب الدفع الإلكتروني</button></div>' : '') +
           '<div class="grp" style="margin-top:1rem"><div class="gt">قيّم تجربتك</div><div class="stars" id="stars">' +
           [1,2,3,4,5].map(function(n){ return '<span data-r="'+n+'">★</span>'; }).join('') + '</div>' +
           '<textarea id="fcomment" rows="2" placeholder="رأيك (اختياري)" style="margin-top:.5rem"></textarea>' +
           '<button class="btn primary" id="fsend" style="margin-top:.6rem">إرسال التقييم</button></div>';
+        var payBtn = document.getElementById('payonline');
+        if (payBtn) {
+          payBtn.onclick = function () {
+            payBtn.disabled = true;
+            api('/orders/' + encodeURIComponent(res.orderNumber) + '/pay', { method: 'POST', body: JSON.stringify({ provider: 'CARD' }) })
+              .then(function (r) { payBtn.textContent = r.message || 'تم إرسال طلب الدفع'; })
+              .catch(function () { payBtn.disabled = false; toast('تعذر إرسال طلب الدفع'); });
+          };
+        }
         var rating = 0;
         el.querySelectorAll('#stars span').forEach(function (s) {
           s.onclick = function () { rating = Number(s.getAttribute('data-r')); el.querySelectorAll('#stars span').forEach(function(x){ x.classList.toggle('on', Number(x.getAttribute('data-r')) <= rating); }); };
