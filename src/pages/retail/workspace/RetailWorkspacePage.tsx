@@ -17,7 +17,7 @@ import {
   type RetailWorkspaceStats,
   type RetailLowStockRow,
 } from '../../../services/domains/retail/RetailWorkspaceService';
-import { getRetailWorkspaceConfig } from './retailWorkspaceConfig';
+import { getRetailWorkspaceConfig, type RetailWorkspacePanel } from './retailWorkspaceConfig';
 import type { WarrantyClaimsStats } from '../../../services/domains/sales/WarrantyClaimService';
 import type { ExpiryLot } from '../../../services/domains/inventory/ExpiryService';
 
@@ -60,7 +60,6 @@ export const RetailWorkspacePage: React.FC = () => {
 
   const businessType = getEffectiveBusinessType();
   const config = useMemo(() => getRetailWorkspaceConfig(businessType), [businessType]);
-  const PanelIcon = PANEL_ICONS[config.panel];
 
   const load = useCallback(async () => {
     if (!canView) { setLoading(false); return; }
@@ -82,12 +81,12 @@ export const RetailWorkspacePage: React.FC = () => {
 
   useEffect(() => { void load(); }, [load]);
 
-  const renderPanel = () => {
+  const renderPanel = (panel: RetailWorkspacePanel) => {
     if (loading) {
       return <p className="py-10 text-center text-sm text-muted">جارٍ تحميل البيانات…</p>;
     }
 
-    if (config.panel === 'expiry') {
+    if (panel === 'expiry') {
       const upcoming: ExpiryLot[] = expiry?.upcoming || [];
       return (
         <div className="space-y-4">
@@ -130,7 +129,7 @@ export const RetailWorkspacePage: React.FC = () => {
       );
     }
 
-    if (config.panel === 'warranty') {
+    if (panel === 'warranty') {
       return (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard label="مطالبات نشطة" value={warranty?.active ?? 0} icon={<ShieldCheck size={16} />} />
@@ -141,7 +140,7 @@ export const RetailWorkspacePage: React.FC = () => {
       );
     }
 
-    if (config.panel === 'orders') {
+    if (panel === 'orders') {
       return (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -250,18 +249,23 @@ export const RetailWorkspacePage: React.FC = () => {
         <StatCard label="طلبات مفتوحة" value={stats?.openOrders ?? 0} icon={<Truck size={16} />} />
       </div>
 
-      <Card>
-        <CardHeader
-          title={PANEL_TITLES[config.panel]}
-          icon={<PanelIcon size={16} />}
-          actions={
-            <Link to="/pos" className="inline-flex items-center gap-1 text-xs font-bold text-[var(--color-primary,#0f766e)] hover:underline">
-              نقطة البيع <ArrowLeft size={12} />
-            </Link>
-          }
-        />
-        <div className="mt-3">{renderPanel()}</div>
-      </Card>
+      {[config.panel, ...(config.secondaryPanels || [])].map((panel, index) => {
+        const Icon = PANEL_ICONS[panel];
+        return (
+          <Card key={panel}>
+            <CardHeader
+              title={PANEL_TITLES[panel]}
+              icon={<Icon size={16} />}
+              actions={index === 0 ? (
+                <Link to="/pos" className="inline-flex items-center gap-1 text-xs font-bold text-[var(--color-primary,#0f766e)] hover:underline">
+                  نقطة البيع <ArrowLeft size={12} />
+                </Link>
+              ) : undefined}
+            />
+            <div className="mt-3">{renderPanel(panel)}</div>
+          </Card>
+        );
+      })}
 
       <Card>
         <CardHeader title="اختصارات سريعة" icon={<LayoutGrid size={16} />} />

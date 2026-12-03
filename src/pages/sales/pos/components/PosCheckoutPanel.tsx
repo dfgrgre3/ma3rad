@@ -293,7 +293,7 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
             onChange={(e) => onDeliveryEnabledChange(e.target.checked)}
             className="h-4 w-4 accent-primary"
           />
-          <Truck className="h-3.5 w-3.5 text-primary" /> طلب توصيل لهذه الفاتورة
+          <Truck className="h-3.5 w-3.5 text-primary" /> {copy.deliveryToggleLabel}
         </label>
         {deliveryEnabled && (
           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -312,7 +312,7 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
               className={numberInputCls}
             />
             <div>
-              <label className="text-[10px] font-bold text-muted">موعد التوصيل</label>
+              <label className="text-[10px] font-bold text-muted">{copy.deliveryDateLabel}</label>
               <input
                 type="datetime-local"
                 value={deliveryScheduledAt}
@@ -479,7 +479,7 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
     {/* Totals — مرتبة حسب الأهمية: من الإجمالي الفرعي إلى الإجمالي النهائي */}
     <section aria-label="ملخص الفاتورة" className="space-y-1.5 rounded-lg border-r-2 border-line-strong bg-surface-muted p-2 text-xs dark:bg-primary/70">
       <div className="flex justify-between text-muted">
-        <span>إجمالي المنتجات ({cartLength} صنف{cartQuantitySummary ? ` / ${cartQuantitySummary}` : ''})</span>
+        <span>{copy.itemsTotalLabel} ({cartLength} صنف{cartQuantitySummary ? ` / ${cartQuantitySummary}` : ''})</span>
         <span>{CeramicMath.formatCurrency(lineSubtotal)}</span>
       </div>
       {lineDiscountTotal > 0 && (
@@ -530,13 +530,13 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
       )}
       {remainingAmount > 0 && (
         <div className="flex justify-between font-bold text-warning">
-          <span>المتبقي (على الحساب)</span>
+          <span>{copy.remainingLabel}</span>
           <span>{CeramicMath.formatCurrency(remainingAmount)}</span>
         </div>
       )}
       {changeDue > 0 && (
         <div className="flex justify-between font-bold text-success">
-          <span>الباقي للعميل</span>
+          <span>{copy.changeDueLabel}</span>
           <span>{CeramicMath.formatCurrency(changeDue)}</span>
         </div>
       )}
@@ -546,7 +546,7 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
     {salesReps && salesReps.length > 0 && onSalesRepChange && (
       <ActivityGate element="sales-rep">
       <label className="block">
-        <span className="mb-1 block text-[11px] font-bold text-muted">المندوب</span>
+        <span className="mb-1 block text-[11px] font-bold text-muted">{copy.repLabel}</span>
         <select
           value={salesRepId || ''}
           onChange={(e) => onSalesRepChange(e.target.value)}
@@ -607,11 +607,11 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
 
     <div className="sticky bottom-0 z-10 shrink-0 space-y-1 border-t border-line bg-surface px-2 pb-2 pt-1.5 shadow-[0_-8px_18px_rgba(15,23,42,0.10)] ">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-black text-ink ">الإجمالي النهائي</span>
+        <span className="text-sm font-black text-ink ">{copy.finalTotalLabel}</span>
         <span className="text-left text-xl font-black tabular-nums text-primary ">{CeramicMath.formatCurrency(totalAmount)}</span>
       </div>
-      {remainingAmount > 0 && <div className="text-xs font-bold text-warning ">المتبقي (على الحساب): {CeramicMath.formatCurrency(remainingAmount)}</div>}
-      {changeDue > 0 && <div className="text-xs font-bold text-success ">الباقي للعميل: {CeramicMath.formatCurrency(changeDue)}</div>}
+      {remainingAmount > 0 && <div className="text-xs font-bold text-warning ">{copy.remainingLabel}: {CeramicMath.formatCurrency(remainingAmount)}</div>}
+      {changeDue > 0 && <div className="text-xs font-bold text-success ">{copy.changeDueLabel}: {CeramicMath.formatCurrency(changeDue)}</div>}
       <CentralLimitGuard
       metric="maxInvoices"
       fallback={

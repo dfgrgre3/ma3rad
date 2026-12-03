@@ -4,8 +4,9 @@ import {
   Wallet, Wrench,
 } from 'lucide-react';
 import type { SectionId, QuickActionItem } from '../types/dashboard/components';
-import { getActivityDashboardKind, type ActivityDashboardKind } from './activityDashboard';
+import { getActivityDashboardKind, getActivityDisplayName, type ActivityDashboardKind } from './activityDashboard';
 import { getProfileDashboard } from './businessProfiles';
+import { isActivityPathHidden } from './activityPageVisibility';
 import { getEffectiveBusinessType } from '../services/domains/config/BusinessTypeService';
 
 /**
@@ -153,7 +154,7 @@ const QUICK_ACTIONS: Record<ActivityDashboardKind, QuickActionItem[]> = {
     action('/manufacturing', 'الإنتاج', 'أوامر التصنيع', Factory),
     action('/inventory', 'المخزون', 'خامات وأصناف', Package),
     action('/purchases', 'المشتريات', 'توريد الخامات', ShoppingBag),
-    action('/finance/receivables', 'الذمم', 'مستحقات العملاء', Wallet),
+    action('/finance/payables', 'مستحقات الموردين', 'الخامات والتوريدات', Wallet),
   ],
   construction: [
     action('/projects', 'المشاريع', 'العقود والمستخلصات', HardHat),
@@ -166,6 +167,12 @@ const QUICK_ACTIONS: Record<ActivityDashboardKind, QuickActionItem[]> = {
     action('/customers', 'العملاء', 'ملفات العملاء', Users),
     action('/finance/receivables', 'الفواتير', 'مستحقات العملاء', Wallet),
     action('/employees', 'الفريق', 'الموظفون', Briefcase),
+  ],
+  restaurant: [
+    action('/restaurant/pos', 'طلب جديد', 'فاتورة صالة أو سفري', ShoppingCart),
+    action('/restaurant/floor', 'الصالة والطاولات', 'خريطة الطاولات', LayoutGrid),
+    action('/restaurant/kitchen', 'المطبخ', 'تحضير الطلبات', Clock),
+    action('/restaurant/orders', 'كل الطلبات', 'سجل الطلبات اليومية', FileText),
   ],
   retail: [
     action('/pos', 'فاتورة بيع', 'بيع مباشر', ShoppingCart),
@@ -254,6 +261,13 @@ const KIND_LAYOUT: Record<ActivityDashboardKind, ActivityDashboardLayout> = {
     pulseWidgets: OPS_PULSE,
     quickActions: QUICK_ACTIONS.professional,
   },
+  restaurant: {
+    defaultSection: 'activity',
+    sectionOrder: DEDICATED_ORDER,
+    hiddenSections: ['fleet'],
+    pulseWidgets: OPS_PULSE,
+    quickActions: QUICK_ACTIONS.restaurant,
+  },
   retail: {
     defaultSection: 'activity',
     sectionOrder: ['pulse', 'activity', 'executive', 'sales', 'purchases', 'debts', 'crm', 'hr', 'all'],
@@ -298,7 +312,28 @@ const KIND_LAYOUT: Record<ActivityDashboardKind, ActivityDashboardLayout> = {
 export function getActivityDashboardLayout(
   businessType?: string,
 ): ActivityDashboardLayout {
-  return KIND_LAYOUT[getActivityDashboardKind(businessType)];
+  const type = businessType ?? getEffectiveBusinessType();
+  const layout = KIND_LAYOUT[getActivityDashboardKind(type)];
+  // Never offer a shortcut to a page the selected activity hides.
+  const quickActions = layout.quickActions.filter((item) => !isActivityPathHidden(item.to, type));
+  if (type !== 'custom') return { ...layout, quickActions };
+
+  // Custom activities keep the generic layout but speak with the user's own
+  // business name instead of the neutral «نشاطك» wording.
+  const name = getActivityDisplayName(type);
+  const customActions = quickActions.map((item) => {
+    if (item.to === '/products') {
+      return { ...item, label: 'منتجاتي وخدماتي', detail: `أصناف ${name} وأسعارها` };
+    }
+    if (item.to === '/purchases') {
+      return { ...item, label: 'المشتريات والتوريد', detail: `فواتير موردين ${name}` };
+    }
+    if (item.to === '/finance/receivables') {
+      return { ...item, label: 'الذمم والتحصيل', detail: `مستحقات ${name} والعملاء` };
+    }
+    return item;
+  });
+  return { ...layout, quickActions: customActions };
 }
 
 export function getActivityDashboardQuickActions(

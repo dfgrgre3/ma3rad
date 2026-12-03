@@ -8,6 +8,8 @@ import {
   RefreshCw,
   Users,
 } from 'lucide-react';
+import { isActivityPathHidden } from '../../../../config/activityPageVisibility';
+import { getEffectiveBusinessType } from '../../../../services/domains/config/BusinessTypeService';
 import type {
   FinancialCalendarEvent,
   FinancialEventType,
@@ -40,6 +42,16 @@ export const reportOptions = [
   { value: 'customers', label: 'المستحقات على العملاء' },
   { value: 'suppliers', label: 'المستحقات للموردين' },
 ];
+
+/** Event types the selected activity can actually use (installments only where they exist). */
+export const getActivityTypeOptions = () =>
+  typeOptions.filter((t) => !(t.value === 'INSTALLMENT' && isActivityPathHidden('/finance/installments', getEffectiveBusinessType())));
+
+/** Report presets relevant to the activity (no customer receivables where customers are hidden). */
+export const getActivityReportOptions = () => {
+  const type = getEffectiveBusinessType();
+  return reportOptions.filter((r) => !(r.value === 'customers' && isActivityPathHidden('/customers', type)));
+};
 
 export const dateString = (date: Date) => {
   const year = date.getFullYear();

@@ -27,7 +27,7 @@ const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
 
 const STATUS_LABEL: Record<WasteStatus, string> = { DRAFT: 'مسودة', PENDING: 'بانتظار الاعتماد', APPROVED: 'معتمد', REJECTED: 'مرفوض' };
 const STATUS_CLASS: Record<WasteStatus, string> = {
-  DRAFT: 'bg-gray-100 text-gray-700', PENDING: 'bg-warning-soft text-warning',
+  DRAFT: 'bg-surface-muted text-muted', PENDING: 'bg-warning-soft text-warning',
   APPROVED: 'bg-success-soft text-success', REJECTED: 'bg-danger-soft text-danger',
 };
 
@@ -242,7 +242,7 @@ export const RestaurantWastePage: React.FC = () => {
               return (
                 <div key={s.reasonName} className="flex items-center gap-2 text-xs">
                   <span className="w-40 shrink-0">{s.reasonName}</span>
-                  <div className="h-2 flex-1 rounded bg-gray-100"><div className="h-2 rounded bg-danger" style={{ width: `${pct}%` }} /></div>
+                  <div className="h-2 flex-1 rounded bg-surface-muted"><div className="h-2 rounded bg-danger" style={{ width: `${pct}%` }} /></div>
                   <span className="w-28 shrink-0 text-start">{currency.format(s.value)} ({s.count})</span>
                 </div>
               );

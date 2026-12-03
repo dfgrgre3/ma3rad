@@ -1,3 +1,5 @@
+import { isActivityPathHidden } from '../../../config/activityPageVisibility';
+import { getEffectiveBusinessType } from '../config/BusinessTypeService';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { v4 as uuidv4 } from 'uuid';
 import { AuthService } from '../auth/AuthService';
@@ -66,6 +68,16 @@ function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+export interface OperationalMilestone {
+  id: string;
+  date: string;
+  kind: 'PRODUCTION' | 'MAINTENANCE' | 'SUPPLY' | 'QUOTATION';
+  title: string;
+  subtitle: string;
+  link: string;
+  overdue: boolean;
+}
+
 export class FinancialCalendarEventsService {
   private db = DatabaseManager.getInstance();
   private branchAccess = new BranchAccessService();
@@ -120,6 +132,66 @@ export class FinancialCalendarEventsService {
     }));
     return [...savedEvents, ...this.getInvoiceEvents(branchId, startDate, endDate)]
       .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.title.localeCompare(b.title, 'ar'));
+  }
+
+  /**
+   * Non-financial dates that drive cash for the selected activity: factories see
+   * production deadlines and maintenance windows, showrooms see quotations about
+   * to expire, and anyone buying goods sees expected supplier deliveries.
+   * Read-only; every source is skipped when its module is hidden for the activity.
+   */
+  public getOperationalMilestones(startDate: string, endDate: string): OperationalMilestone[] {
+    const { branchId } = this.context();
+    if (!isValidDate(startDate) || !isValidDate(endDate) || startDate > endDate) return [];
+    const type = getEffectiveBusinessType();
+    const visible = (path: string) => !isActivityPathHidden(path, type);
+    const today = new Date().toISOString().slice(0, 10);
+    const out: OperationalMilestone[] = [];
+    const safe = (fn: () => void) => { try { fn(); } catch { /* optional module */ } };
+
+    if (visible('/manufacturing')) {
+      safe(() => {
+        for (const r of this.db.query<any>(
+          `SELECT o.id, o.order_number AS orderNumber, o.due_date AS dueDate, o.quantity, p.name AS productName
+           FROM production_orders o LEFT JOIN products p ON p.id = o.product_id
+           WHERE o.branch_id = ? AND o.status IN ('PLANNED','RELEASED','IN_PROGRESS')
+             AND o.due_date BETWEEN ? AND ?`, [branchId, startDate, endDate])) {
+          out.push({ id: `po:${r.id}`, date: r.dueDate, kind: 'PRODUCTION', title: `تسليم أمر إنتاج ${r.orderNumber}`,
+            subtitle: `${r.productName ?? 'منتج'} · كمية ${r.quantity}`, link: `/manufacturing/orders/${r.id}`, overdue: r.dueDate < today });
+        }
+      });
+      safe(() => {
+        for (const r of this.db.query<any>(
+          `SELECT id, wo_number AS woNumber, title, scheduled_date AS scheduledDate
+           FROM cmms_work_orders WHERE status IN ('OPEN','IN_PROGRESS','ON_HOLD')
+             AND scheduled_date BETWEEN ? AND ?`, [startDate, endDate])) {
+          out.push({ id: `wo:${r.id}`, date: r.scheduledDate, kind: 'MAINTENANCE', title: `صيانة ${r.woNumber}`,
+            subtitle: r.title, link: '/operations/maintenance', overdue: r.scheduledDate < today });
+        }
+      });
+    }
+    if (visible('/purchases')) {
+      safe(() => {
+        for (const r of this.db.query<any>(
+          `SELECT po.id, po.order_number AS orderNumber, po.expected_date AS expectedDate, s.name AS supplierName
+           FROM purchase_orders po LEFT JOIN suppliers s ON s.id = po.supplier_id
+           WHERE po.status IN ('SENT','CONFIRMED','PARTIAL') AND po.expected_date BETWEEN ? AND ?`, [startDate, endDate])) {
+          out.push({ id: `sp:${r.id}`, date: r.expectedDate, kind: 'SUPPLY', title: `توريد متوقع ${r.orderNumber}`,
+            subtitle: r.supplierName ?? 'مورد', link: '/purchases/incoming', overdue: r.expectedDate < today });
+        }
+      });
+    }
+    if (visible('/quotations')) {
+      safe(() => {
+        for (const r of this.db.query<any>(
+          `SELECT id, quotation_number AS quotationNumber, valid_until AS validUntil, customer_name AS customerName
+           FROM quotations WHERE status = 'PENDING' AND valid_until BETWEEN ? AND ?`, [startDate, endDate])) {
+          out.push({ id: `qt:${r.id}`, date: r.validUntil, kind: 'QUOTATION', title: `انتهاء عرض سعر ${r.quotationNumber}`,
+            subtitle: r.customerName ?? 'عميل', link: `/quotations/${r.id}`, overdue: r.validUntil < today });
+        }
+      });
+    }
+    return out.sort((a, b) => a.date.localeCompare(b.date));
   }
 
   public getEventDetails(eventId: string) {

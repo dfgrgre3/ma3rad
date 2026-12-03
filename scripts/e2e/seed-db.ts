@@ -49,3 +49,6 @@ fs.mkdirSync(dbDir, { recursive: true });
 const target = path.join(dbDir, 'ceramisys.sqlite');
 fs.writeFileSync(target, manager.exportDatabaseBinary());
 console.log(`seeded ${target}`);
+// The sql.js-backed DatabaseManager keeps the Node event loop alive; this
+// script is one-shot, so exit explicitly once the database file is written.
+process.exit(0);

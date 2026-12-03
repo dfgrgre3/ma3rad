@@ -23,6 +23,7 @@ export const APP_ROUTE_PATHS = [
 "professional/time-billing",
 "ceramics",
 "retail",
+"retail/display-units",
 "pos",
 "sales",
 "sales/invoices/:id",

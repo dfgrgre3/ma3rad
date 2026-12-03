@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, Banknote, FileText, Scale, Search, Truck } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
+import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
 import { PayablesService, type PayableInvoice, type PayablePayment, type SupplierBalance, type PayablesSummary } from '../../../services/domains/finance/PayablesService';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(n || 0) + ' ج';
@@ -17,6 +18,8 @@ const BUCKET_CLS: Record<string, string> = {
 export const PayablesPage: React.FC = () => {
   const service = useMemo(() => new PayablesService(), []);
   const navigate = useNavigate();
+  const el = useActivityElements('/finance/payables');
+  const [commitments, setCommitments] = useState({ orderCount: 0, totalAmount: 0, overdueDeliveries: 0 });
   const [tab, setTab] = useState<'invoices' | 'suppliers' | 'payments' | 'aging'>('invoices');
   const [summary, setSummary] = useState<PayablesSummary | null>(null);
   const [invoices, setInvoices] = useState<PayableInvoice[]>([]);
@@ -34,6 +37,7 @@ export const PayablesPage: React.FC = () => {
     try { setBalances(service.getSupplierBalances()); } catch { setBalances([]); }
     try { setPayments(service.listSupplierPayments({ supplierId: supplierFilter || undefined })); } catch { setPayments([]); }
     try { setSuppliers(service.listSuppliers()); } catch { setSuppliers([]); }
+    try { setCommitments(service.getOpenCommitments()); } catch { /* optional */ }
   }, [service, supplierFilter]);
 
   useEffect(() => { reload(); }, [reload]);
@@ -47,10 +51,32 @@ export const PayablesPage: React.FC = () => {
       i.supplierName.toLowerCase().includes(q));
   }, [invoices, search]);
 
-  const openStatement = () => {
-    if (!statementSupplier) return;
-    try { setStatement(service.getSupplierStatement(statementSupplier)); } catch { setStatement(null); }
+  const openStatement = (supplierId: string) => {
+    if (!supplierId) return;
+    setStatementSupplier(supplierId);
+    try { setStatement(service.getSupplierStatement(supplierId)); } catch { setStatement(null); }
   };
+
+  // Cash needed to settle open supplier invoices, by when it falls due.
+  const paymentPlan = useMemo(() => {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const plan = { overdue: 0, week: 0, month: 0, later: 0 };
+    for (const inv of invoices) {
+      if (inv.remainingAmount <= 0) continue;
+      if (!inv.dueDate) { plan.later += inv.remainingAmount; continue; }
+      const days = Math.floor((new Date(`${inv.dueDate.slice(0, 10)}T00:00:00`).getTime() - today.getTime()) / 86400000);
+      if (days < 0) plan.overdue += inv.remainingAmount;
+      else if (days <= 7) plan.week += inv.remainingAmount;
+      else if (days <= 30) plan.month += inv.remainingAmount;
+      else plan.later += inv.remainingAmount;
+    }
+    return plan;
+  }, [invoices]);
+  const topSuppliers = useMemo(() => {
+    const total = balances.reduce((s, b) => s + Math.max(0, b.balance), 0);
+    const top = [...balances].sort((a, b) => b.balance - a.balance).slice(0, 3);
+    return { total, top, share: total > 0 ? top.reduce((s, b) => s + b.balance, 0) / total : 0 };
+  }, [balances]);
 
   const kpis = summary ? [
     { label: 'إجمالي المستحقات', value: fmt(summary.totalPayables), icon: Scale, cls: 'text-danger' },
@@ -65,7 +91,7 @@ export const PayablesPage: React.FC = () => {
       <PageHeader
         icon={<Scale className="h-5 w-5" />}
         eyebrow="الحسابات المدينة — الموردون"
-        title="حسابات الموردين"
+        title={el.title?.label ?? 'حسابات الموردين'}
         description="فواتير الموردين وأرصدتها ومدفوعاتها وأعمار الديون وكشوف الحسابات. الدفع والتسجيل يتم من دورة المشتريات."
       />
 
@@ -80,9 +106,40 @@ export const PayablesPage: React.FC = () => {
         ))}
       </section>
 
+      {summary && summary.totalPayables > 0 && (
+        <section className="grid gap-3 lg:grid-cols-3">
+          <div className="rounded-[2px] border border-line bg-surface p-3 lg:col-span-2">
+            <h2 className="mb-2 text-xs font-extrabold text-ink">خطة السداد: السيولة المطلوبة حسب الاستحقاق</h2>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {([['متأخر الآن', paymentPlan.overdue, 'text-danger'], ['خلال 7 أيام', paymentPlan.week, 'text-warning'], ['8–30 يوم', paymentPlan.month, 'text-ink'], ['بعد 30 يوماً / بلا استحقاق', paymentPlan.later, 'text-muted']] as const).map(([label, value, cls]) => (
+                <div key={label} className="rounded-xl bg-surface-muted p-2.5">
+                  <div className="text-[10px] text-muted">{label}</div>
+                  <div className={`text-sm font-black ${cls}`}>{fmt(value)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="rounded-[2px] border border-line bg-surface p-3">
+            <h2 className="mb-1 text-xs font-extrabold text-ink">{el.concentration?.label ?? 'تركّز المستحقات في أكبر 3 موردين'}</h2>
+            <div className={`text-lg font-black ${topSuppliers.share > 0.7 ? 'text-warning' : 'text-ink'}`}>{Math.round(topSuppliers.share * 100)}%</div>
+            <div className="mt-1 space-y-0.5 text-[11px] text-muted">
+              {topSuppliers.top.map((b) => <div key={b.supplierId} className="flex justify-between"><span className="truncate">{b.supplierName}</span><span className="font-mono">{fmt(b.balance)}</span></div>)}
+            </div>
+          </div>
+          {commitments.orderCount > 0 && (
+            <button type="button" onClick={() => navigate('/purchases/orders')} className="rounded-[2px] border border-line bg-surface p-3 text-right hover:border-primary/50 lg:col-span-3">
+              <span className="text-xs text-muted">{el.commitments?.label ?? 'أوامر شراء قيد التنفيذ'}: </span>
+              <b className="text-sm">{commitments.orderCount} أمر · {fmt(commitments.totalAmount)}</b>
+              {commitments.overdueDeliveries > 0 && <span className="mr-3 text-xs font-bold text-danger">{commitments.overdueDeliveries} متأخر عن موعد التسليم</span>}
+              <span className="mr-3 text-[11px] text-muted">التزامات ستتحول إلى مستحقات عند الاستلام والفوترة</span>
+            </button>
+          )}
+        </section>
+      )}
+
       <section className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-line bg-surface p-3">
         <div className="flex flex-wrap gap-1.5">
-          {([['invoices', 'فواتير الموردين'], ['suppliers', 'أرصدة الموردين'], ['payments', 'المدفوعات'], ['aging', 'أعمار الديون']] as const).map(([id, label]) => (
+          {([['invoices', el['tab-invoices']?.label ?? 'فواتير الموردين'], ['suppliers', el['tab-suppliers']?.label ?? 'أرصدة الموردين'], ['payments', 'المدفوعات'], ['aging', 'أعمار الديون']] as const).map(([id, label]) => (
             <button key={id} type="button" onClick={() => setTab(id)}
               className={`rounded-[2px] px-3 py-1.5 text-xs font-bold ${tab === id ? 'bg-primary text-white' : 'bg-surface-muted text-ink-secondary'}`}>
               {label}
@@ -181,7 +238,7 @@ export const PayablesPage: React.FC = () => {
                   </td>
                   <td className="px-3 py-2.5 font-mono text-muted">{b.oldestDueDate || '—'}</td>
                   <td className="px-3 py-2.5">
-                    <button type="button" onClick={() => { setStatementSupplier(b.supplierId); openStatement(); }}
+                    <button type="button" onClick={() => openStatement(b.supplierId)}
                       className="rounded border border-line px-2 py-1 text-[10px] font-bold text-primary hover:bg-surface-muted">كشف حساب</button>
                   </td>
                 </tr>
@@ -267,7 +324,7 @@ export const PayablesPage: React.FC = () => {
               </tbody>
             </table>
             <div className="mt-3 flex justify-end gap-2">
-              <button type="button" onClick={() => navigate('/purchasing')} className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-bold text-white">
+              <button type="button" onClick={() => navigate('/purchases')} className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-bold text-white">
                 <ArrowLeft className="h-3.5 w-3.5" /> إدارة المشتريات والمدفوعات
               </button>
             </div>

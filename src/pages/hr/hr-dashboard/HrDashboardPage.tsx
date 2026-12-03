@@ -396,7 +396,7 @@ export const HrDashboardPage: React.FC = () => {
               {data.monthlyAttendance.every(m => m.present + m.absent === 0) ? (
                 <p className="text-xs text-muted text-center py-6">لا توجد بيانات حضور للشهور الأخيرة</p>
               ) : (
-                <ResponsiveContainer width="100%" height={220}>
+                <ResponsiveContainer width="100%" height={220} minWidth={0} initialDimension={{ width: 600, height: 220 }}>
                   <BarChart data={data.monthlyAttendance} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--cerami-chart-grid)" />
                     <XAxis dataKey="label" tick={{ fontSize: 11 }} />
@@ -418,7 +418,7 @@ export const HrDashboardPage: React.FC = () => {
               {data.turnover.every(t => t.hires + t.terms === 0) ? (
                 <p className="text-xs text-muted text-center py-6">لا توجد حركات تعيين أو إنهاء مؤخراً</p>
               ) : (
-                <ResponsiveContainer width="100%" height={220}>
+                <ResponsiveContainer width="100%" height={220} minWidth={0} initialDimension={{ width: 600, height: 220 }}>
                   <BarChart data={data.turnover} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--cerami-chart-grid)" />
                     <XAxis dataKey="month" tick={{ fontSize: 11 }} />
@@ -433,7 +433,7 @@ export const HrDashboardPage: React.FC = () => {
             </ChartCard>
             {data.payrollByDepartment.length > 0 && (
               <ChartCard title="تكلفة الرواتب حسب الإدارة" icon={Wallet}>
-                <ResponsiveContainer width="100%" height={220}>
+                <ResponsiveContainer width="100%" height={220} minWidth={0} initialDimension={{ width: 600, height: 220 }}>
                   <BarChart data={data.payrollByDepartment} layout="vertical" margin={{ top: 5, right: 20, left: 10, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--cerami-chart-grid)" />
                     <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={(v) => fmt(v)} />
@@ -468,7 +468,7 @@ export const HrDashboardPage: React.FC = () => {
               {data.headcountComparison.length === 0 ? (
                 <p className="text-xs text-muted text-center py-6">لا توجد خطط قوى عاملة معتمدة لهذا الشهر</p>
               ) : (
-                <ResponsiveContainer width="100%" height={220}>
+                <ResponsiveContainer width="100%" height={220} minWidth={0} initialDimension={{ width: 600, height: 220 }}>
                   <BarChart data={data.headcountComparison} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--cerami-chart-grid)" />
                     <XAxis dataKey="name" tick={{ fontSize: 10 }} interval={0} angle={-20} textAnchor="end" height={50} />

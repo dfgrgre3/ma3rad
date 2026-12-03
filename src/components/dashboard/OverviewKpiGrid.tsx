@@ -7,6 +7,7 @@ import {
 import { CeramicMath } from '../../utils/products/ceramicMath';
 import type { DashboardMetrics, MonthlyComparison } from '../../services/domains/finance/AccountingService';
 import type { TodayOperationsSummary } from '../../services/domains/dashboard/DashboardMetricsService';
+import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
 
 export interface OverviewKpiGridProps {
   metrics: DashboardMetrics;
@@ -60,6 +61,9 @@ export const KpiTile: React.FC<KpiTileProps> = ({ label, value, hint, icon: Icon
 };
 
 export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, monthlyComparison, profitMarginPercent, averageTicket, todayOps }) => {
+  const ui = useActivityElements('/dashboard');
+  const t = (id: string, fallback: string) => ui[id]?.label ?? fallback;
+  const shown = (id: string) => ui[id]?.visible !== false;
   const salesGrowth = (metrics.previousMonthSales ?? 0) > 0 && typeof metrics.salesGrowthRate === 'number' && Number.isFinite(metrics.salesGrowthRate)
     ? metrics.salesGrowthRate
     : null;
@@ -81,12 +85,12 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
     <div className="space-y-4">
       <section aria-labelledby="dashboard-financial-heading">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <h3 id="dashboard-financial-heading" className="text-[12px] font-extrabold text-[#1b1b1b] dark:text-[#f0f0f0]">المؤشرات المالية</h3>
-          <span className="text-[10px] font-semibold text-[#767676] dark:text-[#a6a6a6]">اليوم والشهر حتى تاريخه</span>
+          <h3 id="dashboard-financial-heading" className="text-[12px] font-extrabold text-[#1b1b1b] dark:text-[#f0f0f0]">{t('kpi-financial-title','المؤشرات المالية')}</h3>
+          <span className="text-[10px] font-semibold text-[#767676] dark:text-[#a6a6a6]">{t('kpi-financial-subtitle','اليوم والشهر حتى تاريخه')}</span>
         </div>
         <div className="grid min-w-0 grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:grid-cols-3 sm:gap-3">
           <KpiTile
-            label="مبيعات اليوم"
+            label={t('kpi-today-sales','مبيعات اليوم')}
             icon={ShoppingCart}
             value={formatMoney(metrics.todaySales)}
             hint={hasSales ? `${formatCount(metrics.salesCount)} فاتورة اليوم` : 'لا توجد مبيعات مسجلة اليوم'}
@@ -94,7 +98,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
           />
 
           <KpiTile
-            label="مبيعات الشهر"
+            label={t('kpi-month-sales','مبيعات الشهر')}
             icon={TrendingUp}
             value={formatMoney(metrics.monthSales)}
             hint={salesGrowth !== null
@@ -104,7 +108,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
           />
 
           <KpiTile
-            label="الأرباح الصافية"
+            label={t('kpi-net-profit','الأرباح الصافية')}
             icon={DollarSign}
             tone={(metrics.netProfit ?? 0) < 0 ? 'negative' : 'positive'}
             value={formatMoney(metrics.netProfit)}
@@ -113,24 +117,26 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
           />
 
           <KpiTile
-            label="متوسط الفاتورة"
+            label={t('kpi-avg-ticket','متوسط الفاتورة')}
             icon={CreditCard}
             value={formatMoney(averageTicket)}
             hint={hasSales ? 'متوسط قيمة فواتير اليوم' : 'لا توجد فواتير حتى الآن'}
             to="/sales"
           />
 
-          <KpiTile
-            label="ديون العملاء"
+          {shown('kpi-receivables') && (
+<KpiTile
+            label={t('kpi-receivables','ديون العملاء')}
             icon={Wallet}
             tone={(metrics.totalReceivables ?? 0) > 0 ? 'warning' : 'default'}
             value={formatMoney(metrics.totalReceivables)}
             hint={(metrics.totalReceivables ?? 0) > 0 ? 'إجمالي المستحقات القائمة' : metrics.totalReceivables == null ? 'يتطلب صلاحية عرض الذمم' : 'لا توجد ديون مستحقة'}
             to="/finance/debts"
           />
+)}
 
           <KpiTile
-            label="فواتير الشهر"
+            label={t('kpi-month-invoices','فواتير الشهر')}
             icon={Activity}
             value={monthlyComparison ? formatCount(monthlyComparison.currentMonthInvoices) : '—'}
             hint={monthlyComparison
@@ -146,12 +152,12 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
       {todayOps && (
         <section aria-labelledby="dashboard-today-ops-heading">
           <div className="mb-2 flex items-center justify-between gap-2">
-            <h3 id="dashboard-today-ops-heading" className="text-[12px] font-extrabold text-[#1b1b1b] dark:text-[#f0f0f0]">عمليات اليوم المالية</h3>
-            <span className="text-[10px] font-semibold text-[#767676] dark:text-[#a6a6a6]">مشتريات ومصروفات وتحصيلات وديون</span>
+            <h3 id="dashboard-today-ops-heading" className="text-[12px] font-extrabold text-[#1b1b1b] dark:text-[#f0f0f0]">{t('kpi-ops-title','عمليات اليوم المالية')}</h3>
+            <span className="text-[10px] font-semibold text-[#767676] dark:text-[#a6a6a6]">{t('kpi-ops-subtitle','مشتريات ومصروفات وتحصيلات وديون')}</span>
           </div>
           <div className="grid min-w-0 grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 sm:gap-3">
             <KpiTile
-              label="مشتريات اليوم"
+              label={t('kpi-purchases','مشتريات اليوم')}
               icon={ShoppingBag}
               tone="warning"
               value={formatMoney(todayOps.purchasesTotal)}
@@ -159,7 +165,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
               to="/purchases"
             />
             <KpiTile
-              label="إجمالي المصروفات اليوم"
+              label={t('kpi-expenses','إجمالي المصروفات اليوم')}
               icon={ReceiptText}
               tone="warning"
               value={formatMoney(todayOps.expensesTotal)}
@@ -167,7 +173,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
               to="/finance/expenses"
             />
             <KpiTile
-              label="إجمالي التحصيلات اليوم"
+              label={t('kpi-collections','إجمالي التحصيلات اليوم')}
               icon={Banknote}
               tone="positive"
               value={formatMoney(todayOps.collectionsTotal)}
@@ -175,38 +181,44 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
               to="/finance/debts"
             />
             <KpiTile
-              label="صافي الحركة النقدية"
+              label={t('kpi-net-cash','صافي الحركة النقدية')}
               icon={ArrowLeftRight}
               tone={todayOps.netCashFlow < 0 ? 'negative' : 'positive'}
               value={formatMoney(todayOps.netCashFlow)}
               hint={`داخل ${formatMoney(todayOps.cashInflow)} · خارج ${formatMoney(todayOps.cashOutflow)}`}
             />
-            <KpiTile
-              label="إجمالي الديون الجديدة"
+            {shown('kpi-new-debt') && (
+<KpiTile
+              label={t('kpi-new-debt','إجمالي الديون الجديدة')}
               icon={HandCoins}
               tone={todayOps.newDebtTotal != null && todayOps.newDebtTotal > 0 ? 'warning' : 'default'}
               value={todayOps.newDebtTotal == null ? '—' : formatMoney(todayOps.newDebtTotal)}
               hint={todayOps.newDebtTotal == null ? 'يتطلب صلاحية متابعة الديون' : `${formatCount(todayOps.newDebtCount)} فاتورة آجلة اليوم`}
               to="/finance/debts"
             />
-            <KpiTile
-              label="الأقساط المستحقة"
+)}
+            {shown('kpi-due-installments') && (
+<KpiTile
+              label={t('kpi-due-installments','الأقساط المستحقة')}
               icon={CalendarClock}
               tone={todayOps.dueInstallmentsTotal != null && todayOps.dueInstallmentsTotal > 0 ? 'warning' : 'default'}
               value={todayOps.dueInstallmentsTotal == null ? '—' : formatMoney(todayOps.dueInstallmentsTotal)}
               hint={todayOps.dueInstallmentsTotal == null ? 'يتطلب صلاحية متابعة الديون' : `${formatCount(todayOps.dueInstallmentsCount)} قسط مستحق`}
               to="/finance/installments"
             />
-            <KpiTile
-              label="المستحق للموردين"
+)}
+            {shown('kpi-supplier-outstanding') && (
+<KpiTile
+              label={t('kpi-supplier-outstanding','المستحق للموردين')}
               icon={Truck}
               tone={todayOps.supplierOutstandingTotal != null && todayOps.supplierOutstandingTotal > 0 ? 'warning' : 'default'}
               value={todayOps.supplierOutstandingTotal == null ? '—' : formatMoney(todayOps.supplierOutstandingTotal)}
               hint="إجمالي المتبقي على فواتير التوريد"
               to="/purchases"
             />
+)}
             <KpiTile
-              label="عدد العمليات اليوم"
+              label={t('kpi-operations-count','عدد العمليات اليوم')}
               icon={ListChecks}
               value={formatCount(todayOps.operationsCount)}
               hint="فواتير بيع وتوريد + مصروفات + تحصيلات"
@@ -217,12 +229,12 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
 
       <section aria-labelledby="dashboard-operations-heading">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <h3 id="dashboard-operations-heading" className="text-[12px] font-extrabold text-[#1b1b1b] dark:text-[#f0f0f0]">المخزون والتشغيل</h3>
-          <span className="text-[10px] font-semibold text-[#767676] dark:text-[#a6a6a6]">المخزون الحالي</span>
+          <h3 id="dashboard-operations-heading" className="text-[12px] font-extrabold text-[#1b1b1b] dark:text-[#f0f0f0]">{t('kpi-inventory-title','المخزون والتشغيل')}</h3>
+          <span className="text-[10px] font-semibold text-[#767676] dark:text-[#a6a6a6]">{t('kpi-inventory-subtitle','المخزون الحالي')}</span>
         </div>
         <div className="grid min-w-0 grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:gap-3">
           <KpiTile
-            label="قيمة المخزون بالتكلفة"
+            label={t('kpi-inventory-value','قيمة المخزون بالتكلفة')}
             icon={Package}
             value={metrics.inventoryValuationUnavailable ? 'غير متاح' : metrics.inventoryValuationCost == null ? '—' : formatMoney(metrics.inventoryValuationCost)}
             hint={metrics.inventoryValuationUnavailable 
@@ -236,7 +248,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
           />
 
           <KpiTile
-            label="نواقص المخزون"
+            label={t('kpi-low-stock','نواقص المخزون')}
             icon={AlertTriangle}
             tone={(metrics.lowStockCount ?? 0) > 0 ? 'negative' : 'positive'}
             value={metrics.lowStockCount == null ? '—' : `${formatCount(metrics.lowStockCount)} صنف`}

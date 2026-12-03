@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, BarChart3, Coins, Factory, Scale, TrendingDown, TrendingUp } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
+import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
+import { TradeProfitabilityView } from './TradeProfitabilityView';
 import type { ProductionOrderCost } from '../../../services/domains/manufacturing/ManufacturingService/types';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(n || 0) + ' ج';
@@ -26,7 +28,7 @@ const STATUS_LABEL: Record<string, string> = {
   PLANNED: 'مخطط', RELEASED: 'صادر', IN_PROGRESS: 'قيد التنفيذ', COMPLETED: 'مكتمل', CANCELLED: 'ملغى',
 };
 
-export const ProductCostingPage: React.FC = () => {
+const ProductionCostingView: React.FC = () => {
   const service = useMemo(() => new ManufacturingService(), []);
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
@@ -227,6 +229,23 @@ export const ProductCostingPage: React.FC = () => {
         </section>
       )}
     </div>
+  );
+};
+
+/**
+ * Factories see production cost vs standard; every other activity sees realised
+ * product margin from its sales (there is no production line to cost).
+ */
+export const ProductCostingPage: React.FC = () => {
+  const el = useActivityElements('/finance/product-costing');
+  if (el['production-costing']?.visible !== false) return <ProductionCostingView />;
+  return (
+    <TradeProfitabilityView
+      title={el['trade-title']?.label ?? 'ربحية الأصناف'}
+      description={el['trade-description']?.label ?? 'الربح الفعلي لكل صنف من المبيعات المرحّلة: الإيراد مقابل تكلفة البضاعة المباعة، مع تنبيهات الأصناف المباعة بخسارة أو بهامش ضعيف.'}
+      itemLabel={el['item-label']?.label ?? 'الصنف'}
+      unitLabel={el['unit-label']?.label ?? 'وحدة'}
+    />
   );
 };
 

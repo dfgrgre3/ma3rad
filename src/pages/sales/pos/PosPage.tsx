@@ -12,6 +12,7 @@ import { PosPageOverlays } from './components/PosPageOverlays';
 import { PosCameraScanner } from './components/PosCameraScanner';
 import { PosCustomerProfileDialog } from './components/PosCustomerProfileDialog';
 import { PosSerialPickerDialog } from './components/PosSerialPickerDialog';
+import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { usePosActivityCopy } from '../../../hooks/pages/sales/pos/usePosActivityCopy';
 
 export const PosView: React.FC = () => {
@@ -164,17 +165,19 @@ export const PosView: React.FC = () => {
         />
 
         {(hasCeramicCatalog || discountedStocks.length > 0) && (
+        <ActivityGate element="discounted-stock" atPath="/pos">
         <div className="flex items-center justify-between border-b border-line bg-accent-soft/70 px-4 py-2">
-          <div className="text-xs font-bold text-primary">مخزون الفرز الثاني والبواقي له سعر وتكلفة منفصلان</div>
+          <div className="text-xs font-bold text-primary">{posCopy.discountedStockHint}</div>
           <button
             type="button"
             onClick={() => setIsDiscountedStocksOpen(true)}
             disabled={!selectedWarehouseId || discountedStocks.length === 0}
             className="rounded-lg border border-accent-border bg-surface px-3 py-1.5 text-xs font-black text-primary hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-50"
           >
-            البيع المخفض ({discountedStocks.length})
+            {posCopy.discountedStockLabel} ({discountedStocks.length})
           </button>
         </div>
+        </ActivityGate>
         )}
 
         <PosProductGrid
@@ -221,7 +224,7 @@ export const PosView: React.FC = () => {
       >
         <div className="flex shrink-0 items-center justify-between border-b border-line px-3 py-2 min-[901px]:hidden">
           <div className="min-w-0">
-            <p className="text-sm font-black text-ink ">{posCopy.cartTitle} وإتمام البيع</p>
+            <p className="text-sm font-black text-ink ">{posCopy.cartTitle} {posCopy.cartCompleteLabel}</p>
             <p className="text-xs text-ink-secondary ">{cart.length} أصناف · {CeramicMath.formatCurrency(totalAmount)}</p>
           </div>
           <button
@@ -397,7 +400,7 @@ export const PosView: React.FC = () => {
         >
           <span className="flex min-w-0 items-center gap-2 text-right">
             <ShoppingCart className="h-5 w-5 shrink-0" />
-            <span className="truncate text-sm font-bold">{cart.length === 0 ? 'ابدأ البيع' : `السلة · ${cart.length} أصناف`}</span>
+            <span className="truncate text-sm font-bold">{cart.length === 0 ? posCopy.startSaleLabel : `السلة · ${cart.length} أصناف`}</span>
           </span>
           <span className="shrink-0 text-left text-sm font-black tabular-nums">{CeramicMath.formatCurrency(totalAmount)}</span>
         </button>

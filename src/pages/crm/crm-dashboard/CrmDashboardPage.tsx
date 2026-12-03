@@ -14,6 +14,8 @@ import { PermissionService } from '../../../services/domains/auth/PermissionServ
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { useActivityPageCopy } from '../../../hooks/domains/config/useBusinessTerm';
+import { getActivityElementLabel, isActivityElementHidden } from '../../../config/activityElementSpec';
+import { isActivityPathHidden } from '../../../config/activityPageVisibility';
 import { StatCard as UiStatCard } from '../../../components/ui/Card';
 
 
@@ -52,6 +54,10 @@ interface CrmStats {
   leadsPerAssignee: { name: string; count: number; won: number; value: number }[];
   recentLeads: Lead[];
 }
+
+/** Activity-aware wording for the CRM dashboard (non-hook: children re-render with the page). */
+const ct = (id: string, fallback: string): string => getActivityElementLabel('/crm/dashboard', id) ?? fallback;
+const cshown = (id: string): boolean => !isActivityElementHidden('/crm/dashboard', id);
 
 const STAGE_CONFIG: Record<LeadStage, { label: string; color: string; bg: string; border: string; dark: string }> = {
   NEW:         { label: 'جديد',       color: 'text-ink-secondary',   bg: 'bg-surface-muted',   border: 'border-line',  dark: 'bg-line-strong' },
@@ -148,7 +154,7 @@ function PipelineFunnel({ stages }: { stages: { stage: LeadStage; count: number;
     <div className="bg-surface rounded-2xl border border-line p-5">
       <div className="flex items-center gap-2 mb-4">
         <Target className="w-4 h-4 text-primary" />
-        <h3 className="text-sm font-black text-ink">مسار المبيعات</h3>
+        <h3 className="text-sm font-black text-ink">{ct('funnel-title', 'مسار المبيعات')}</h3>
       </div>
       <div className="space-y-2">
         {PIPELINE_STAGES.map(stageId => {
@@ -157,7 +163,7 @@ function PipelineFunnel({ stages }: { stages: { stage: LeadStage; count: number;
           const pct = Math.round((data.count / max) * 100);
           return (
             <div key={stageId} className="flex items-center gap-3">
-              <span className="text-xs font-bold text-muted w-16 text-left shrink-0">{cfg.label}</span>
+              <span className="text-xs font-bold text-muted w-16 text-left shrink-0">{ct('stage-' + stageId, cfg.label)}</span>
               <div className="flex-1 bg-surface-sunken rounded-full h-5 overflow-hidden">
                 <div
                   className={`h-full rounded-full ${cfg.dark} transition-all duration-700 flex items-center justify-end pr-2`}
@@ -180,7 +186,7 @@ function PipelineFunnel({ stages }: { stages: { stage: LeadStage; count: number;
         const cfg = STAGE_CONFIG['LOST'];
         return (
           <div className="mt-3 pt-3 border-t border-line flex items-center justify-between">
-            <span className={`text-xs font-bold ${cfg.color}`}>خسائر: {lost.count} فرصة</span>
+            <span className={`text-xs font-bold ${cfg.color}`}>{ct('lost-label', 'خسائر')}: {lost.count} {ct('unit-lead', 'فرصة')}</span>
             <span className="text-xs text-danger">{fmtK(lost.value)} ج</span>
           </div>
         );
@@ -198,14 +204,14 @@ function SourcesChart({ sources }: { sources: { source: string; count: number; v
     <div className="bg-surface rounded-2xl border border-line p-5">
       <div className="flex items-center gap-2 mb-4">
         <BarChart3 className="w-4 h-4 text-primary" />
-        <h3 className="text-sm font-black text-ink">مصادر العملاء المحتملين</h3>
+        <h3 className="text-sm font-black text-ink">{ct('sources-title', 'مصادر العملاء المحتملين')}</h3>
       </div>
       <div className="space-y-2.5">
         {sources.slice(0, 7).map((s, i) => {
           const pct = Math.round((s.count / max) * 100);
           return (
             <div key={s.source} className="flex items-center gap-3">
-              <span className="text-xs text-ink-secondary w-20 shrink-0 font-medium">{SOURCE_LABELS[s.source] || s.source}</span>
+              <span className="text-xs text-ink-secondary w-20 shrink-0 font-medium">{ct('source-' + s.source, SOURCE_LABELS[s.source] || s.source)}</span>
               <div className="flex-1 bg-surface-sunken rounded-full h-4 overflow-hidden">
                 <div
                   className={`h-full rounded-full ${colors[i % colors.length]} transition-all duration-700`}
@@ -227,7 +233,7 @@ function TopPerformers({ performers }: { performers: { name: string; count: numb
     <div className="bg-surface rounded-2xl border border-line p-5">
       <div className="flex items-center gap-2 mb-4">
         <Award className="w-4 h-4 text-warning" />
-        <h3 className="text-sm font-black text-ink">أفضل المندوبين</h3>
+        <h3 className="text-sm font-black text-ink">{ct('performers-title', 'أفضل المندوبين')}</h3>
       </div>
       {performers.length === 0 ? (
         <p className="text-xs text-muted text-center py-6">لا توجد بيانات بعد</p>
@@ -245,7 +251,7 @@ function TopPerformers({ performers }: { performers: { name: string; count: numb
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-bold text-ink truncate">{p.name}</p>
                   <div className="flex items-center gap-2 mt-0.5">
-                    <span className="text-xs text-muted">{p.count} فرصة</span>
+                    <span className="text-xs text-muted">{p.count} {ct('unit-lead', 'فرصة')}</span>
                     <span className="text-xs text-success font-bold">{rate}% تحويل</span>
                   </div>
                 </div>
@@ -270,7 +276,7 @@ function RecentLeadsList({ leads }: { leads: Lead[] }) {
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
           <Clock className="w-4 h-4 text-muted" />
-          <h3 className="text-sm font-black text-ink">أحدث العملاء المحتملين</h3>
+          <h3 className="text-sm font-black text-ink">{ct('recent-title', 'أحدث العملاء المحتملين')}</h3>
         </div>
         <button
           onClick={() => navigate('/crm/leads')}
@@ -300,7 +306,7 @@ function RecentLeadsList({ leads }: { leads: Lead[] }) {
                   <p className="text-xs font-bold text-ink truncate">{lead.name}</p>
                   <div className="flex items-center gap-1.5 mt-0.5">
                     <span className={`text-xs px-1.5 py-0.5 rounded-full border font-medium ${cfg.bg} ${cfg.color} ${cfg.border}`}>
-                      {cfg.label}
+                      {ct('stage-' + lead.stage, cfg.label)}
                     </span>
                     {isOverdue && (
                       <span className="text-xs text-danger font-bold flex items-center gap-0.5">
@@ -360,10 +366,10 @@ export const CrmDashboardPage: React.FC = () => {
       {embedded ? (
         <div className="flex flex-wrap items-center justify-end gap-2 px-4 pt-3 flex-shrink-0">
           <ActivityGate element="lead"><button onClick={() => navigate('/crm/leads')} className="text-xs font-bold text-white bg-primary hover:bg-primary transition px-3 py-1.5 rounded-lg flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5" /> العملاء المحتملون
+            <Users className="w-3.5 h-3.5" /> {ct('btn-leads', 'العملاء المحتملون')}
           </button></ActivityGate>
           <ActivityGate element="pipeline"><button onClick={() => navigate('/crm/pipeline')} className="text-xs font-bold text-primary bg-accent-soft hover:bg-accent-soft transition px-3 py-1.5 rounded-lg flex items-center gap-1.5 border border-accent-border">
-            <Target className="w-3.5 h-3.5" /> Pipeline
+            <Target className="w-3.5 h-3.5" /> {ct('btn-pipeline', 'Pipeline')}
           </button></ActivityGate>
           <button onClick={load} className="p-1.5 hover:bg-surface-sunken rounded-lg transition" title="تحديث">
             <RefreshCw className={`w-4 h-4 text-muted ${loading ? 'animate-spin' : ''}`} />
@@ -373,14 +379,14 @@ export const CrmDashboardPage: React.FC = () => {
       <div className="bg-surface border-b border-line px-6 pt-4 flex-shrink-0">
         <PageHeader
           icon={<Target className="w-5 h-5" />}
-          title={pageCopy?.title || 'لوحة تحكم CRM'}
-          description={pageCopy?.description || 'مسار المبيعات وإدارة علاقات العملاء'}
+          title={pageCopy?.title || ct('title', 'لوحة تحكم CRM')}
+          description={pageCopy?.description || ct('description', 'مسار المبيعات وإدارة علاقات العملاء')}
           actions={<>
             <ActivityGate element="lead"><button onClick={() => navigate('/crm/leads')} className="text-xs font-bold text-white bg-primary hover:bg-primary transition px-3 py-2 rounded-lg flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5" /> العملاء المحتملون
+              <Users className="w-3.5 h-3.5" /> {ct('btn-leads', 'العملاء المحتملون')}
             </button></ActivityGate>
             <ActivityGate element="pipeline"><button onClick={() => navigate('/crm/pipeline')} className="text-xs font-bold text-primary bg-accent-soft hover:bg-accent-soft transition px-3 py-2 rounded-lg flex items-center gap-1.5 border border-accent-border">
-              <Target className="w-3.5 h-3.5" /> Pipeline
+              <Target className="w-3.5 h-3.5" /> {ct('btn-pipeline', 'Pipeline')}
             </button></ActivityGate>
             <button onClick={load} className="p-2 hover:bg-surface-sunken rounded-lg transition" title="تحديث">
               <RefreshCw className={`w-4 h-4 text-muted ${loading ? 'animate-spin' : ''}`} />
@@ -408,27 +414,27 @@ export const CrmDashboardPage: React.FC = () => {
           {/* KPI Row */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard
-              label="إجمالي العملاء المحتملين"
+              label={ct('kpi-leads', 'إجمالي العملاء المحتملين')}
               value={fmt(stats.totalLeads)}
-              sub={`${stats.newLeads} جديد هذه الفترة`}
+              sub={`${stats.newLeads} ${ct('kpi-new', 'جديد هذه الفترة')}`}
               icon={Users} color="text-primary" bg="bg-accent-soft"
             />
             <StatCard
-              label="قيمة Pipeline الكلية"
+              label={ct('kpi-pipeline', 'قيمة Pipeline الكلية')}
               value={fmtK(stats.totalPipelineValue) + ' ج'}
-              sub={`مكتسب: ${fmtK(stats.wonValue)} ج`}
+              sub={`${ct('stage-WON', 'مكتسب')}: ${fmtK(stats.wonValue)} ج`}
               icon={Wallet} color="text-success" bg="bg-success-soft"
             />
             <StatCard
-              label="معدل التحويل"
+              label={ct('kpi-conversion', 'معدل التحويل')}
               value={stats.conversionRate + '%'}
-              sub={`${stats.wonLeads} فرصة مكتسبة`}
+              sub={`${stats.wonLeads} ${ct('unit-won', 'فرصة مكتسبة')}`}
               icon={TrendingUp} color="text-primary" bg="bg-accent-soft"
             />
             <StatCard
-              label="متوسط قيمة الصفقة"
+              label={ct('kpi-avg-deal', 'متوسط قيمة الصفقة')}
               value={fmtK(stats.avgDealSize) + ' ج'}
-              sub={`${stats.lostLeads} فرصة ضائعة`}
+              sub={`${stats.lostLeads} ${ct('unit-lost', 'فرصة ضائعة')}`}
               icon={Star} color="text-warning" bg="bg-warning-soft"
             />
           </div>
@@ -436,11 +442,11 @@ export const CrmDashboardPage: React.FC = () => {
           {/* Quick Actions */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[
-              { label: 'متابعات متأخرة', value: stats.overdueFollowUps, color: 'text-danger bg-danger-soft border-danger-border', icon: AlertCircle, to: '/crm/leads' },
-              { label: 'أنشطة هذا الأسبوع', value: stats.activitiesThisWeek, color: 'text-primary bg-accent-soft border-accent-border', icon: Activity, to: '/crm/activities' },
-              { label: 'في مرحلة التفاوض', value: stats.leadsPerStage.find(s => s.stage === 'NEGOTIATION')?.count || 0, color: 'text-warning bg-warning-soft border-warning-border', icon: MessageSquare, to: '/crm/pipeline' },
-              { label: 'عروض أسعار مرسلة', value: stats.leadsPerStage.find(s => s.stage === 'QUOTATION')?.count || 0, color: 'text-warning bg-warning-soft border-warning-border', icon: Calendar, to: '/crm/pipeline' },
-            ].map(item => (
+              { id: 'qa-overdue', label: ct('qa-overdue', 'متابعات متأخرة'), value: stats.overdueFollowUps, color: 'text-danger bg-danger-soft border-danger-border', icon: AlertCircle, to: '/crm/leads' },
+              { id: 'qa-activities', label: ct('qa-activities', 'أنشطة هذا الأسبوع'), value: stats.activitiesThisWeek, color: 'text-primary bg-accent-soft border-accent-border', icon: Activity, to: '/crm/activities' },
+              { id: 'qa-negotiation', label: ct('qa-negotiation', 'في مرحلة التفاوض'), value: stats.leadsPerStage.find(s => s.stage === 'NEGOTIATION')?.count || 0, color: 'text-warning bg-warning-soft border-warning-border', icon: MessageSquare, to: '/crm/pipeline' },
+              { id: 'qa-quotation', label: ct('qa-quotation', 'عروض أسعار مرسلة'), value: stats.leadsPerStage.find(s => s.stage === 'QUOTATION')?.count || 0, color: 'text-warning bg-warning-soft border-warning-border', icon: Calendar, to: '/crm/pipeline' },
+            ].filter((item) => !isActivityPathHidden(item.to) && cshown(item.id)).map(item => (
               <button
                 key={item.label}
                 onClick={() => navigate(item.to)}
@@ -470,11 +476,11 @@ export const CrmDashboardPage: React.FC = () => {
           {/* Navigation Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[
-              { label: 'إدارة العملاء المحتملين', desc: 'إضافة وتتبع وتحديث الفرص', icon: UserCheck, to: '/crm/leads', color: 'from-primary to-danger' },
-              { label: 'Pipeline المبيعات', desc: 'عرض كانبان لمراحل البيع', icon: Target, to: '/crm/pipeline', color: 'from-primary to-primary' },
-              { label: 'الأنشطة والمتابعة', desc: 'المكالمات والزيارات والمواعيد', icon: Activity, to: '/crm/activities', color: 'from-primary to-primary' },
-              { label: 'الحملات التسويقية', desc: 'إدارة الحملات والنتائج', icon: Star, to: '/crm/campaigns', color: 'from-warning to-warning' },
-            ].map(card => (
+              { label: ct('nav-leads', 'إدارة العملاء المحتملين'), desc: ct('nav-leads-desc', 'إضافة وتتبع وتحديث الفرص'), icon: UserCheck, to: '/crm/leads', color: 'from-primary to-danger' },
+              { label: ct('nav-pipeline', 'Pipeline المبيعات'), desc: ct('nav-pipeline-desc', 'عرض كانبان لمراحل البيع'), icon: Target, to: '/crm/pipeline', color: 'from-primary to-primary' },
+              { label: ct('nav-activities', 'الأنشطة والمتابعة'), desc: ct('nav-activities-desc', 'المكالمات والزيارات والمواعيد'), icon: Activity, to: '/crm/activities', color: 'from-primary to-primary' },
+              { label: ct('nav-campaigns', 'الحملات التسويقية'), desc: ct('nav-campaigns-desc', 'إدارة الحملات والنتائج'), icon: Star, to: '/crm/campaigns', color: 'from-warning to-warning' },
+            ].filter((card) => !isActivityPathHidden(card.to)).map(card => (
               <button
                 key={card.to}
                 onClick={() => navigate(card.to)}

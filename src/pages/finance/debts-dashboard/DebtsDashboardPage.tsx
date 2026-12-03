@@ -20,10 +20,12 @@ import { BranchAccessService } from "../../../services/domains/auth/BranchAccess
 import { useToast } from '../../../components/ui/Toast';
 import { DebtSummaryCards } from "./DebtsDashboardPage/DebtSummaryCards";
 import { MetricCards } from "./DebtsDashboardPage/MetricCards";
+import { DebtInsights } from "./DebtsDashboardPage/DebtInsights";
+import { useActivityElements } from "../../../hooks/domains/config/useActivityUi";
 import { SearchToolbar } from "./DebtsDashboardPage/SearchToolbar";
 import { DebtCard } from "./DebtsDashboardPage/DebtCard";
 import { PromiseModal } from "./DebtsDashboardPage/PromiseModal";
-import { PaymentModal } from "./DebtsDashboardPage/PaymentModal";
+import { DebtPaymentModal } from "./DebtsDashboardPage/DebtPaymentModal";
 import {
   buildStatementRows,
   fetchCustomerDetails,
@@ -80,7 +82,17 @@ export const DebtsDashboardPage: React.FC = () => {
     pendingGoodsValue: 0,
     overdueOrders: 0,
     otherReceivables: 0,
+    aging: [0, 0, 0, 0, 0],
+    overdueInstallmentCount: 0,
+    overdueInstallmentAmount: 0,
+    brokenPromises: 0,
+    dueFollowups: 0,
   });
+  const el = useActivityElements("/finance/debts");
+  const showInstallments = el["installments-insight"]?.visible !== false;
+  const showGoods = el["goods-metrics"]?.visible !== false;
+  const showOtherReceivables = el["other-receivables"]?.visible !== false;
+  const showPromises = el["promises-insight"]?.visible !== false;
   const canReversePayments = PermissionService.can(
     AuthService.getCurrentUser(),
     "customers.payment.reverse",
@@ -256,6 +268,53 @@ export const DebtsDashboardPage: React.FC = () => {
           companyScope.params,
         ),
       ]);
+      // Aging of open invoice balances by days past due.
+      const agingRow = (
+        await db.queryAsync<Record<string, number>>(
+          `SELECT
+             COALESCE(SUM(CASE WHEN si.due_date IS NULL OR si.due_date >= date('now','localtime') THEN si.remaining_amount END),0) / 100.0 AS b0,
+             COALESCE(SUM(CASE WHEN si.due_date < date('now','localtime') AND julianday('now','localtime') - julianday(si.due_date) <= 30 THEN si.remaining_amount END),0) / 100.0 AS b1,
+             COALESCE(SUM(CASE WHEN julianday('now','localtime') - julianday(si.due_date) > 30 AND julianday('now','localtime') - julianday(si.due_date) <= 60 THEN si.remaining_amount END),0) / 100.0 AS b2,
+             COALESCE(SUM(CASE WHEN julianday('now','localtime') - julianday(si.due_date) > 60 AND julianday('now','localtime') - julianday(si.due_date) <= 90 THEN si.remaining_amount END),0) / 100.0 AS b3,
+             COALESCE(SUM(CASE WHEN julianday('now','localtime') - julianday(si.due_date) > 90 THEN si.remaining_amount END),0) / 100.0 AS b4
+           FROM sales_invoices si JOIN warehouses w ON w.id=si.warehouse_id WHERE ${scopedInvoiceWhere}`,
+          invoiceScope.params,
+        )
+      )[0];
+      const aging: SummaryState["aging"] = [
+        Number(agingRow?.b0 || 0), Number(agingRow?.b1 || 0), Number(agingRow?.b2 || 0),
+        Number(agingRow?.b3 || 0), Number(agingRow?.b4 || 0),
+      ];
+      let overdueInstallmentCount = 0;
+      let overdueInstallmentAmount = 0;
+      if (showInstallments) {
+        try {
+          const row = (
+            await db.queryAsync<{ c: number; a: number }>(
+              `SELECT COUNT(*) AS c, COALESCE(SUM(remaining_amount),0) / 100.0 AS a FROM installments
+               WHERE status IN ('DUE','PARTIAL','OVERDUE','UPCOMING') AND remaining_amount > 1 AND due_date < date('now','localtime')`,
+            )
+          )[0];
+          overdueInstallmentCount = Number(row?.c || 0);
+          overdueInstallmentAmount = Number(row?.a || 0);
+        } catch { /* installments module not available */ }
+      }
+      let brokenPromises = 0;
+      let dueFollowups = 0;
+      if (showPromises) {
+        try {
+          const row = (
+            await db.queryAsync<{ broken: number; due: number }>(
+              `SELECT
+                 COALESCE(SUM(CASE WHEN status = 'BROKEN' THEN 1 ELSE 0 END),0) AS broken,
+                 COALESCE(SUM(CASE WHEN status = 'OPEN' AND followup_date IS NOT NULL AND followup_date <= date('now','localtime') THEN 1 ELSE 0 END),0) AS due
+               FROM customer_payment_promises`,
+            )
+          )[0];
+          brokenPromises = Number(row?.broken || 0);
+          dueFollowups = Number(row?.due || 0);
+        } catch { /* promises table not available */ }
+      }
       setDebts(debts);
       setTotals(totals);
       setSummary({
@@ -266,6 +325,11 @@ export const DebtsDashboardPage: React.FC = () => {
         pendingGoodsValue,
         overdueOrders,
         otherReceivables,
+        aging,
+        overdueInstallmentCount,
+        overdueInstallmentAmount,
+        brokenPromises,
+        dueFollowups,
       });
       setError(null);
     } catch (e: any) {
@@ -273,7 +337,7 @@ export const DebtsDashboardPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [debtService, search, setLoading, setDebts, setTotals, setSummary, setError, branchAccess]);
+  }, [debtService, search, setLoading, setDebts, setTotals, setSummary, setError, branchAccess, showInstallments, showPromises]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -396,8 +460,8 @@ export const DebtsDashboardPage: React.FC = () => {
         <div className="bg-surface px-6 pt-4">
           <PageHeader
             icon={<Banknote className="h-5 w-5" />}
-            title="الديون والذمم المالية"
-            description="متابعة مديونيات العملاء ومستحقات الموردين"
+            title={el.title?.label ?? "الديون والذمم المالية"}
+            description={el.description?.label ?? "متابعة مديونيات العملاء ومستحقات الموردين"}
           />
         </div>
       )}
@@ -407,6 +471,15 @@ export const DebtsDashboardPage: React.FC = () => {
       <MetricCards
         summary={summary}
         onResetSearch={() => setSearch("")}
+        onNavigate={(path) => navigate(path)}
+        show={{ goods: showGoods, otherReceivables: showOtherReceivables }}
+        labels={{ customers: el["customers-label"]?.label, goods: el["goods-label"]?.label }}
+      />
+
+      <DebtInsights
+        summary={summary}
+        showInstallments={showInstallments}
+        showPromises={showPromises}
         onNavigate={(path) => navigate(path)}
       />
 
@@ -454,7 +527,7 @@ export const DebtsDashboardPage: React.FC = () => {
             ))}
             {filtered.length === 0 && (
               <div className="col-span-full py-16 text-center text-muted border-2 border-dashed border-line rounded-2xl bg-surface">
-                لا توجد مديونيات مستحقة
+                {el.empty?.label ?? "لا توجد مديونيات مستحقة"}
               </div>
             )}
           </div>
@@ -470,7 +543,7 @@ export const DebtsDashboardPage: React.FC = () => {
         />
       )}
       {target && (
-        <PaymentModal
+        <DebtPaymentModal
           target={target}
           form={{
             amount,

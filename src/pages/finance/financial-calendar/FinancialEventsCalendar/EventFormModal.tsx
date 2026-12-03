@@ -1,7 +1,7 @@
 import React from 'react';
 import type { FinancialEventType, FinancialPartyType } from '../../../../services/domains/finance/FinancialCalendarEventsService';
 import { Modal } from './Modal';
-import { typeOptions } from './constants';
+import { getActivityTypeOptions } from './constants';
 import type { EventFormState, EventOptions } from './types';
 
 type Props = {
@@ -43,7 +43,7 @@ export const EventFormModal: React.FC<Props> = ({
                   : eventType === 'PAYROLL' ? 'EMPLOYEE' : form.partyType;
               onChange({ ...form, eventType, partyType, partyId: '', partyName: '' });
             }} className="mt-1 w-full rounded-lg border border-line-strong px-3 py-2.5">
-              {typeOptions.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
+              {getActivityTypeOptions().map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
             </select>
           </label>
           <label className="text-sm font-semibold text-ink">المبلغ المالي

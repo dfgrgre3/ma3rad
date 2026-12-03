@@ -1,3 +1,5 @@
+import { isActivityPathHidden } from '../../../../config/activityPageVisibility';
+import { getEffectiveBusinessType } from '../../config/BusinessTypeService';
 export type CloseCheckStatus = 'PASS' | 'WARNING' | 'FAIL' | 'NOT_APPLICABLE';
 export type PeriodWorkflowState = 'OPEN' | 'IN_REVIEW' | 'PENDING_APPROVAL' | 'CLOSED' | 'LOCKED';
 
@@ -25,7 +27,10 @@ export interface FiscalCloseCheck {
     | 'EXPENSES'
     | 'TAXES'
     | 'JOURNALS'
-    | 'CONTROLS';
+    | 'CONTROLS'
+    | 'PRODUCTION'
+    | 'INSTALLMENTS'
+    | 'QUOTATIONS';
   label: string;
   status: CloseCheckStatus;
   /** Backwards-compatible flag: only FAIL blocks closing; warnings are review notes. */
@@ -188,3 +193,44 @@ export const DEFAULT_CLOSE_TASKS: Array<{ title: string; department: string; cat
   { title: 'مراجعة الضرائب والتسويات', department: 'المحاسبة', category: 'TAXES', priority: 'MEDIUM' },
   { title: 'اعتماد إقفال الفترة', department: 'الإدارة المالية', category: 'APPROVAL', priority: 'CRITICAL' },
 ];
+
+type CloseTaskTemplate = (typeof DEFAULT_CLOSE_TASKS)[number];
+
+/**
+ * Closing checklist for the selected activity: tasks that cannot apply (customer
+ * review where customers are hidden, inventory count without stock pages...) are
+ * dropped, and each activity adds the closing work only it has — work-in-progress
+ * for factories, installment and showroom reconciliation for retail, and so on.
+ */
+export function getDefaultCloseTasks(businessType: string = getEffectiveBusinessType()): CloseTaskTemplate[] {
+  const visible = (path: string) => !isActivityPathHidden(path, businessType);
+  const base = DEFAULT_CLOSE_TASKS.filter((task) => {
+    if (task.category === 'CUSTOMERS') return visible('/customers');
+    if (task.category === 'INVENTORY') return visible('/inventory');
+    if (task.category === 'PAYROLL') return visible('/hr') || visible('/employees');
+    return true;
+  });
+  const extra: CloseTaskTemplate[] = [];
+  if (visible('/manufacturing')) {
+    extra.push(
+      { title: 'مراجعة أوامر الإنتاج المفتوحة وتقييم الإنتاج تحت التشغيل', department: 'الإنتاج والتكاليف', category: 'PRODUCTION', priority: 'HIGH' },
+      { title: 'إقفال أوامر الإنتاج المكتملة وتسوية انحرافات التكلفة', department: 'الإنتاج والتكاليف', category: 'PRODUCTION', priority: 'HIGH' },
+      { title: 'مراجعة مصروفات الصيانة وأوامر الصيانة المفتوحة', department: 'الصيانة', category: 'MAINTENANCE', priority: 'MEDIUM' },
+    );
+  }
+  if (visible('/finance/installments')) {
+    extra.push({ title: 'مطابقة الأقساط المحصلة والمتأخرة مع حسابات العملاء', department: 'التحصيل', category: 'INSTALLMENTS', priority: 'HIGH' });
+  }
+  if (visible('/pos')) {
+    extra.push({ title: 'مطابقة مبيعات الكاشير مع إقفال الورديات', department: 'المبيعات', category: 'POS', priority: 'HIGH' });
+  }
+  if (visible('/quotations')) {
+    extra.push({ title: 'إغلاق عروض الأسعار المنتهية قبل نهاية الفترة', department: 'المبيعات', category: 'QUOTATIONS', priority: 'LOW' });
+  }
+  if (visible('/projects')) {
+    extra.push({ title: 'مراجعة تكاليف وإيرادات المشروعات المفتوحة', department: 'المشروعات', category: 'PROJECTS', priority: 'MEDIUM' });
+  }
+  // Keep the final approval as the last task.
+  const approval = base.filter((task) => task.category === 'APPROVAL');
+  return [...base.filter((task) => task.category !== 'APPROVAL'), ...extra, ...approval];
+}

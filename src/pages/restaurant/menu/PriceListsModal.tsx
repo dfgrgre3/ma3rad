@@ -153,14 +153,14 @@ export const PriceListsModal: React.FC<Props> = ({ open, onClose, service, items
             <div
               key={l.id}
               className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm cursor-pointer ${
-                selectedId === l.id ? 'border-emerald-500 bg-emerald-50 font-semibold' : ''
+                selectedId === l.id ? 'border-primary bg-primary/10 font-semibold' : ''
               }`}
               onClick={() => setSelectedId(l.id)}
             >
               <span>{l.name} ({l.channel})</span>
               <button
                 type="button"
-                className="text-red-500 hover:text-red-700"
+                className="text-danger hover:text-danger/70"
                 onClick={(e) => { e.stopPropagation(); handleDelete(l.id); }}
                 title="حذف"
               >
@@ -169,14 +169,14 @@ export const PriceListsModal: React.FC<Props> = ({ open, onClose, service, items
             </div>
           ))}
           {lists.length === 0 && (
-            <span className="text-xs text-slate-500">لا توجد قوائم أسعار بعد.</span>
+            <span className="text-xs text-muted">لا توجد قوائم أسعار بعد.</span>
           )}
         </div>
 
         {selectedId && (
           <div className="max-h-72 overflow-y-auto rounded-lg border">
             <table className="w-full text-right text-sm">
-              <thead className="bg-slate-50 text-xs text-slate-600">
+              <thead className="bg-surface-muted text-xs text-muted">
                 <tr>
                   <th className="p-2">الصنف</th>
                   <th className="p-2">السعر الأساسي</th>
@@ -187,7 +187,7 @@ export const PriceListsModal: React.FC<Props> = ({ open, onClose, service, items
                 {items.map((it) => (
                   <tr key={it.id} className="border-t">
                     <td className="p-2">{it.productName}</td>
-                    <td className="p-2 text-slate-500">{it.unitPrice}</td>
+                    <td className="p-2 text-muted">{it.unitPrice}</td>
                     <td className="p-2">
                       <input
                         type="number"

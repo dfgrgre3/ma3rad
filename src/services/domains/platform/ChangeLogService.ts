@@ -110,6 +110,25 @@ export const ChangeLogService = {
     return readChangelog().slice(0, limit);
   },
 
+  /**
+   * Merges server-side entries (source of truth when reachable) with the
+   * local mirror, deduplicated by id and sorted newest-first.
+   */
+  async getMergedRecentEntries(limit = 50): Promise<ChangeLogEntry[]> {
+    const local = readChangelog();
+    const server = await this.fetchFromServer(undefined, undefined, limit);
+    if (!server.length) return local.slice(0, limit);
+    const seen = new Set<string>();
+    const merged: ChangeLogEntry[] = [];
+    for (const entry of [...server, ...local]) {
+      if (!entry?.id || seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      merged.push(entry);
+    }
+    merged.sort((a, b) => String(b.changedAt).localeCompare(String(a.changedAt)));
+    return merged.slice(0, limit);
+  },
+
   clearChangelog(): void {
     localStorage.removeItem(CHANGELOG_KEY);
   },

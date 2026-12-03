@@ -6,6 +6,8 @@ import { PermissionChecker } from '../auth/permissions/permissionChecker';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { StockLedgerMovementPolicy } from '../inventory/StockLedgerMovementPolicy';
 import { InventoryService } from '../inventory/InventoryService';
+import { getEffectiveBusinessType } from '../config/BusinessTypeService';
+import { isActivityPathHidden } from '../../../config/activityPageVisibility';
 
 export type AuditRunType =
   | 'STOCK_VS_TRANSACTIONS'
@@ -13,7 +15,35 @@ export type AuditRunType =
   | 'GL_VS_JOURNAL'
   | 'JOURNAL_BALANCE_INTEGRITY'
   | 'INVENTORY_VS_GL'
+  | 'SALES_INVOICE_BALANCE'
+  | 'PURCHASE_INVOICE_BALANCE'
+  | 'INSTALLMENT_PLAN_INTEGRITY'
+  | 'PRODUCTION_ORDER_INTEGRITY'
   | 'FULL';
+
+const LEGACY_RUN_TYPES: AuditRunType[] = [
+  'STOCK_VS_TRANSACTIONS', 'STOCK_VS_BATCHES', 'GL_VS_JOURNAL', 'JOURNAL_BALANCE_INTEGRITY', 'INVENTORY_VS_GL', 'FULL',
+];
+
+/** Checks that exist for every activity. */
+const CORE_CHECKS: AuditRunType[] = [
+  'JOURNAL_BALANCE_INTEGRITY', 'GL_VS_JOURNAL', 'STOCK_VS_TRANSACTIONS', 'STOCK_VS_BATCHES', 'INVENTORY_VS_GL',
+];
+
+/**
+ * Checks that apply to the selected activity: each one is tied to a module the
+ * activity actually uses (receivables, installments, factory floor...), so a
+ * showroom audits installment plans while a factory audits production orders.
+ */
+export function getApplicableAuditChecks(businessType: string = getEffectiveBusinessType()): AuditRunType[] {
+  const visible = (path: string) => !isActivityPathHidden(path, businessType);
+  const checks = [...CORE_CHECKS];
+  if (visible('/sales')) checks.push('SALES_INVOICE_BALANCE');
+  if (visible('/purchases')) checks.push('PURCHASE_INVOICE_BALANCE');
+  if (visible('/finance/installments')) checks.push('INSTALLMENT_PLAN_INTEGRITY');
+  if (visible('/manufacturing')) checks.push('PRODUCTION_ORDER_INTEGRITY');
+  return checks;
+}
 
 export interface AuditDiscrepancy {
   check: string;
@@ -76,10 +106,14 @@ export class ConsistencyAuditService {
     const startedAt = new Date().toISOString();
     const runId = `rr_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
 
+    // The table's CHECK constraint only knows the original run types; activity
+    // checks are stored as FULL with the real check recorded in `scope`.
+    const storedRunType: AuditRunType = LEGACY_RUN_TYPES.includes(runType) ? runType : 'FULL';
+    const storedScope = `${branchId ? `branch:${branchId}` : 'ALL'}${storedRunType !== runType ? `|check:${runType}` : ''}`;
     this.db.run(
       `INSERT INTO reconciliation_runs (id, run_type, scope, branch_id, warehouse_id, started_at, status, triggered_by)
        VALUES (?, ?, ?, ?, ?, ?, 'RUNNING', ?)`,
-      [runId, runType, branchId ? `branch:${branchId}` : 'ALL', branchId, warehouseId, startedAt, actor.id],
+      [runId, storedRunType, storedScope, branchId, warehouseId, startedAt, actor.id],
     );
 
     const results: Record<string, CheckResult> = {};
@@ -99,6 +133,13 @@ export class ConsistencyAuditService {
     if (runType === 'FULL' || runType === 'INVENTORY_VS_GL') {
       checks.push(() => this.checkInventoryVsGl(warehouseId));
     }
+
+    const applicable = getApplicableAuditChecks();
+    const wants = (type: AuditRunType) => applicable.includes(type) && (runType === 'FULL' || runType === type);
+    if (wants('SALES_INVOICE_BALANCE')) checks.push(() => this.checkSalesInvoiceBalance(branchId));
+    if (wants('PURCHASE_INVOICE_BALANCE')) checks.push(() => this.checkPurchaseInvoiceBalance(branchId));
+    if (wants('INSTALLMENT_PLAN_INTEGRITY')) checks.push(() => this.checkInstallmentPlans());
+    if (wants('PRODUCTION_ORDER_INTEGRITY')) checks.push(() => this.checkProductionOrders(branchId));
 
     const discrepancies: AuditDiscrepancy[] = [];
     for (const run of checks) {
@@ -201,6 +242,104 @@ export class ConsistencyAuditService {
   // ------------------------------------------------------------------
   // Individual checks
   // ------------------------------------------------------------------
+
+  /** Open balance on a sales invoice must equal total - paid. */
+  private checkSalesInvoiceBalance(branchId: string | null): CheckResult {
+    const rows = this.db.query<Record<string, unknown>>(
+      `SELECT id, invoice_number AS invoiceNumber, total_amount / 100.0 AS total,
+              paid_amount / 100.0 AS paid, remaining_amount / 100.0 AS remaining
+       FROM sales_invoices
+       WHERE invoice_status != 'VOID' ${branchId ? 'AND branch_id = ?' : ''}`,
+      branchId ? [branchId] : [],
+    );
+    const discrepancies: AuditDiscrepancy[] = [];
+    for (const r of rows) {
+      const expected = Math.max(0, Number(r.total) - Number(r.paid));
+      const actual = Number(r.remaining);
+      if (Math.abs(expected - actual) > MONEY_TOLERANCE) {
+        discrepancies.push({
+          check: 'SALES_INVOICE_BALANCE', key: String(r.invoiceNumber), expected, actual,
+          variance: Math.abs(expected - actual), severity: 'ERROR', details: { invoiceId: r.id },
+        });
+        if (discrepancies.length >= MAX_DISCREPANCIES_PER_CHECK) break;
+      }
+    }
+    return { check: 'SALES_INVOICE_BALANCE', status: discrepancies.length ? 'DISCREPANCY' : 'PASS', scanned: rows.length, discrepancies };
+  }
+
+  /** Open balance on a supplier invoice must equal total - paid. */
+  private checkPurchaseInvoiceBalance(branchId: string | null): CheckResult {
+    void branchId;
+    const rows = this.db.query<Record<string, unknown>>(
+      `SELECT id, invoice_number AS invoiceNumber, total_amount / 100.0 AS total,
+              paid_amount / 100.0 AS paid, remaining_amount / 100.0 AS remaining
+       FROM purchase_invoices`,
+    );
+    const discrepancies: AuditDiscrepancy[] = [];
+    for (const r of rows) {
+      const expected = Math.max(0, Number(r.total) - Number(r.paid));
+      const actual = Number(r.remaining);
+      if (Math.abs(expected - actual) > MONEY_TOLERANCE) {
+        discrepancies.push({
+          check: 'PURCHASE_INVOICE_BALANCE', key: String(r.invoiceNumber), expected, actual,
+          variance: Math.abs(expected - actual), severity: 'ERROR', details: { invoiceId: r.id },
+        });
+        if (discrepancies.length >= MAX_DISCREPANCIES_PER_CHECK) break;
+      }
+    }
+    return { check: 'PURCHASE_INVOICE_BALANCE', status: discrepancies.length ? 'DISCREPANCY' : 'PASS', scanned: rows.length, discrepancies };
+  }
+
+  /** Plan paid amount must equal the sum of its installments' paid amounts. */
+  private checkInstallmentPlans(): CheckResult {
+    const rows = this.db.query<Record<string, unknown>>(
+      `SELECT p.id, p.plan_number AS planNumber, p.paid_amount / 100.0 AS planPaid,
+              COALESCE((SELECT SUM(i.paid_amount) FROM installments i WHERE i.plan_id = p.id), 0) / 100.0 AS installmentsPaid
+       FROM installment_plans p
+       WHERE p.status != 'CANCELLED'`,
+    );
+    const discrepancies: AuditDiscrepancy[] = [];
+    for (const r of rows) {
+      const expected = Number(r.installmentsPaid);
+      const actual = Number(r.planPaid);
+      if (Math.abs(expected - actual) > MONEY_TOLERANCE) {
+        discrepancies.push({
+          check: 'INSTALLMENT_PLAN_INTEGRITY', key: String(r.planNumber), expected, actual,
+          variance: Math.abs(expected - actual), severity: 'ERROR', details: { planId: r.id },
+        });
+        if (discrepancies.length >= MAX_DISCREPANCIES_PER_CHECK) break;
+      }
+    }
+    return { check: 'INSTALLMENT_PLAN_INTEGRITY', status: discrepancies.length ? 'DISCREPANCY' : 'PASS', scanned: rows.length, discrepancies };
+  }
+
+  /** Production orders: completed ones need a completion date; open ones far
+   *  past their due date are flagged as stalled. */
+  private checkProductionOrders(branchId: string | null): CheckResult {
+    const rows = this.db.query<Record<string, unknown>>(
+      `SELECT id, order_number AS orderNumber, status, due_date AS dueDate, completed_at AS completedAt,
+              CAST(julianday('now') - julianday(due_date) AS INTEGER) AS daysLate
+       FROM production_orders
+       WHERE status != 'CANCELLED' ${branchId ? 'AND branch_id = ?' : ''}`,
+      branchId ? [branchId] : [],
+    );
+    const discrepancies: AuditDiscrepancy[] = [];
+    for (const r of rows) {
+      if (r.status === 'COMPLETED' && !r.completedAt) {
+        discrepancies.push({
+          check: 'PRODUCTION_ORDER_INTEGRITY', key: String(r.orderNumber), expected: 'تاريخ إكمال', actual: '—',
+          severity: 'ERROR', details: { orderId: r.id, problem: 'أمر مكتمل بدون تاريخ إكمال' },
+        });
+      } else if ((r.status === 'IN_PROGRESS' || r.status === 'RELEASED') && r.dueDate && Number(r.daysLate) > 30) {
+        discrepancies.push({
+          check: 'PRODUCTION_ORDER_INTEGRITY', key: String(r.orderNumber), expected: `≤ ${r.dueDate}`, actual: `متأخر ${r.daysLate} يوم`,
+          variance: Number(r.daysLate), severity: 'WARNING', details: { orderId: r.id, problem: 'أمر إنتاج متوقف' },
+        });
+      }
+      if (discrepancies.length >= MAX_DISCREPANCIES_PER_CHECK) break;
+    }
+    return { check: 'PRODUCTION_ORDER_INTEGRITY', status: discrepancies.length ? 'DISCREPANCY' : 'PASS', scanned: rows.length, discrepancies };
+  }
 
   /** Every posted journal entry must balance: header totals equal each other
    *  and equal the sum of their lines. */

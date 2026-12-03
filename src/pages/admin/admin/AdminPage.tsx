@@ -28,6 +28,7 @@ import { AdminRolesTab } from "./AdminRolesTab";
 import { AdminNavigationTab } from "./AdminNavigationTab";
 import { AdminDataTab } from "./AdminDataTab";
 import { PageHeader } from "../../../components/ui/PageHeader";
+import { useActivityElements } from "../../../hooks/domains/config/useActivityUi";
 
 type TabId = "overview" | "users" | "roles" | "navigation" | "data" | "audit";
 
@@ -214,7 +215,12 @@ const Overview: React.FC<{ onNavigate: (tab: TabId) => void }> = ({
   onNavigate,
 }) => {
   const can = usePermission();
+  const elements = useActivityElements("/admin");
   const canViewAudit = can("audit.view");
+  const visibleCounts = COUNT_QUERIES.filter(
+    (item) => elements[`count-${item.key}`]?.visible !== false,
+  );
+  const addUserLabel = elements["shortcut-add-user"]?.label ?? "إضافة مستخدم";
   const db = useMemo(() => DatabaseManager.getInstance(), []);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [recent, setRecent] = useState<AuditLogEntry[]>([]);
@@ -271,8 +277,9 @@ const Overview: React.FC<{ onNavigate: (tab: TabId) => void }> = ({
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 xl:grid-cols-6">
-        {COUNT_QUERIES.map((item) => {
+        {visibleCounts.map((item) => {
           const Icon = item.icon;
+          const label = elements[`count-${item.key}`]?.label ?? item.label;
           return (
             <div
               key={item.key}
@@ -281,7 +288,7 @@ const Overview: React.FC<{ onNavigate: (tab: TabId) => void }> = ({
               <div className={`flex items-center gap-2 ${item.color}`}>
                 <Icon className="h-4 w-4" />
                 <span className="text-[11px] font-bold text-muted ">
-                  {item.label}
+                  {label}
                 </span>
               </div>
               <div className="mt-1 font-mono text-xl font-black text-ink ">
@@ -342,7 +349,7 @@ const Overview: React.FC<{ onNavigate: (tab: TabId) => void }> = ({
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <Quick
-                label="إضافة مستخدم"
+                label={addUserLabel}
                 to="users"
                 icon={Users}
                 onClick={onNavigate}

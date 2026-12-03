@@ -1,4 +1,5 @@
 import type { SystemSettings } from '../../../../types';
+import { DatabaseManager } from '../../../../database/repositories/databaseManager';
 import { DEFAULTS, DEFAULT_CUSTOM_THEME, THEME_COLOR_KEYS, CUSTOM_THEME_STORAGE_KEY } from './appearanceConstants';
 import type {
   AppearanceOnChange,
@@ -42,11 +43,11 @@ const isCustomThemeRecord = (value: unknown): value is CustomThemeRecord => {
     && isThemePalette(record.colors);
 };
 
-export const readSavedCustomThemes = (): { themes: CustomThemeRecord[]; invalidCount: number } => {
-  if (typeof window === 'undefined') return { themes: [], invalidCount: 0 };
+const CUSTOM_THEMES_SETTING_KEY = 'appearance.customThemes';
+
+const parseThemeList = (value: string | null | undefined): { themes: CustomThemeRecord[]; invalidCount: number } => {
+  if (!value) return { themes: [], invalidCount: 0 };
   try {
-    const value = window.localStorage.getItem(CUSTOM_THEME_STORAGE_KEY);
-    if (!value) return { themes: [], invalidCount: 0 };
     const parsed: unknown = JSON.parse(value);
     if (!Array.isArray(parsed)) return { themes: [], invalidCount: 1 };
     const themes: CustomThemeRecord[] = [];
@@ -65,10 +66,47 @@ export const readSavedCustomThemes = (): { themes: CustomThemeRecord[]; invalidC
       }
     }
     return { themes, invalidCount };
+  } catch {
+    return { themes: [], invalidCount: 1 };
+  }
+};
+
+const readLegacyLocalThemes = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  try { return window.localStorage.getItem(CUSTOM_THEME_STORAGE_KEY); } catch { return null; }
+};
+
+export const readSavedCustomThemes = (): { themes: CustomThemeRecord[]; invalidCount: number } => {
+  try {
+    const row = DatabaseManager.getInstance()
+      .query<{ value: string }>('SELECT value FROM system_settings WHERE key = ?', [CUSTOM_THEMES_SETTING_KEY])[0];
+    if (row?.value) return parseThemeList(row.value);
+    // One-time migration from the old localStorage-only store.
+    const legacy = readLegacyLocalThemes();
+    if (legacy) {
+      const migrated = parseThemeList(legacy);
+      if (migrated.themes.length) writeSavedCustomThemes(migrated.themes);
+      return migrated;
+    }
+    return { themes: [], invalidCount: 0 };
   } catch (error) {
     console.warn('Appearance customization theme storage could not be read:', error);
     return { themes: [], invalidCount: 1 };
   }
+};
+
+export const writeSavedCustomThemes = (themes: CustomThemeRecord[]): void => {
+  const db = DatabaseManager.getInstance();
+  db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
+    CUSTOM_THEMES_SETTING_KEY,
+    JSON.stringify(themes),
+  ]);
+  // Keep the legacy key mirrored so older builds keep working during rollout.
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(CUSTOM_THEME_STORAGE_KEY, JSON.stringify(themes));
+    }
+  } catch { /* localStorage mirror is best-effort */ }
 };
 
 export const createThemeId = () => {

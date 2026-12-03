@@ -258,7 +258,6 @@ export const PayslipsPage: React.FC = () => {
                 <div className="flex flex-wrap gap-2">
                   {periods.map((p) => {
                     const isSelected = p === selectedPeriod;
-                    const _runForPeriod = periods.map(() => null); // placeholder
                     return (
                       <button
                         key={p}

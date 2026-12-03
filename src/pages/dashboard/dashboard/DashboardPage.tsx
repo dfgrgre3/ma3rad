@@ -23,6 +23,8 @@ import { useDashboardPrefs } from '../../../hooks/domains/dashboard/useDashboard
 import { DashboardCustomizeDialog } from '../../../components/dashboard/DashboardCustomizeDialog';
 import { getActivityPageCopy, type ActivityPageKey } from '../../../config/activityPageCopy';
 import { isActivityPathHidden } from '../../../config/activityPageVisibility';
+import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
+import { useBusinessProfileMeta } from '../../../hooks/domains/config/useBusinessTerm';
 import { moduleLazy } from '../../../modules/moduleLazy';
 
 // Lazy loaded integrated dashboards
@@ -104,6 +106,16 @@ export const DashboardPage: React.FC = () => {
   const activitySpec = getActivityDashboardSpec(businessType);
   const activityCopy = getActivityDashboardCopy(businessType);
   const sectionCopy = (key: ActivityPageKey) => getActivityPageCopy(key, businessType);
+  const dashboardElements = useActivityElements('/dashboard');
+  const profileMeta = useBusinessProfileMeta();
+  const isCustomActivity = profileMeta.businessType === 'custom';
+  const activityName = profileMeta.label;
+  const pulseTitle = isCustomActivity
+    ? `نبض ${activityName} اليوم`
+    : dashboardElements['pulse-title']?.label ?? 'نبض حركة اليوم';
+  const executiveTitle = isCustomActivity
+    ? `مركز قيادة ${activityName}`
+    : dashboardElements['executive-title']?.label ?? 'مركز القيادة التنفيذي';
   // تخطيط لوحة المعلومات لكل نشاط + تفضيلات المستخدم: ترتيب الأقسام، المخفي منها، والتبويب الافتراضي.
   const baseLayout = getActivityDashboardLayout(businessType);
   const layout = resolveDashboardLayout(businessType, prefs);
@@ -147,7 +159,9 @@ export const DashboardPage: React.FC = () => {
     if (section.id === 'all') return hasDomainSection;
     return canViewSection(section.id);
   }).map((section) =>
-    section.id === 'activity' ? { ...section, label: activitySpec.navLabel } : section
+    section.id === 'activity'
+      ? { ...section, label: activitySpec.navLabel }
+      : { ...section, label: dashboardElements[`tab-${section.id}`]?.label ?? section.label }
   ).sort((a, b) => sectionRank(a.id) - sectionRank(b.id));
   // قد يشير الرابط إلى قسم غير مسموح؛ نعود إلى أول قسم متاح حسب ترتيب النشاط.
   const fallbackSection = visibleSections.find((section) => section.id !== 'all' && canViewSection(section.id))?.id ?? 'pulse';
@@ -212,8 +226,8 @@ export const DashboardPage: React.FC = () => {
     pulse: canViewSection('pulse') ? (
       <SectionCard
         id="sec-pulse"
-        title="نبض حركة اليوم"
-        subtitle={`ملخص المبيعات والمشتريات والأداء • ${lastUpdated ? `آخر تحديث ${new Intl.DateTimeFormat('ar-EG', { hour: '2-digit', minute: '2-digit' }).format(lastUpdated)}` : 'لم يتم التحديث بعد'}`}
+        title={pulseTitle}
+        subtitle={`${dashboardElements['pulse-subtitle']?.label ?? 'ملخص المبيعات والمشتريات والأداء'} • ${lastUpdated ? `آخر تحديث ${new Intl.DateTimeFormat('ar-EG', { hour: '2-digit', minute: '2-digit' }).format(lastUpdated)}` : 'لم يتم التحديث بعد'}`}
         icon={LayoutDashboard}
         iconBg="bg-success-soft "
         iconColor="text-success "
@@ -221,7 +235,7 @@ export const DashboardPage: React.FC = () => {
         <OverviewSection onDataLoaded={handleOverviewDataLoaded} />
       </SectionCard>
     ) : (
-      <SectionCard id="sec-pulse" title="ملخص لوحة المعلومات" subtitle="تتطلب المؤشرات صلاحيات المجالات التي تعرض بياناتها." icon={LayoutDashboard}>
+      <SectionCard id="sec-pulse" title={dashboardElements['denied-title']?.label ?? 'ملخص لوحة المعلومات'} subtitle="تتطلب المؤشرات صلاحيات المجالات التي تعرض بياناتها." icon={LayoutDashboard}>
         <p className="p-4 text-sm text-ink-secondary">لا توجد صلاحية كافية لعرض مؤشرات المبيعات والمشتريات والمالية والعملاء والمخزون.</p>
       </SectionCard>
     ),
@@ -238,7 +252,7 @@ export const DashboardPage: React.FC = () => {
       </SectionCard>
     ),
     executive: (
-      <SectionCard id="sec-executive" title="مركز القيادة التنفيذي" subtitle="مؤشرات الأداء والأرباح والسيولة — كل رقم قابل للضغط لعرض تفاصيله" icon={TrendingUp} iconBg="bg-accent-soft " iconColor="text-primary ">
+      <SectionCard id="sec-executive" title={executiveTitle} subtitle={dashboardElements['executive-subtitle']?.label ?? 'مؤشرات الأداء والأرباح والسيولة — كل رقم قابل للضغط لعرض تفاصيله'} icon={TrendingUp} iconBg="bg-accent-soft " iconColor="text-primary ">
         <Suspense fallback={<DashboardLoader />}><ExecutiveCommandCenter /></Suspense>
       </SectionCard>
     ),
@@ -296,7 +310,9 @@ export const DashboardPage: React.FC = () => {
             className="mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#d9d9d9] bg-surface px-2.5 py-1.5 text-[11px] font-bold text-[#4d4d4d] shadow-sm transition hover:border-[#0078d4] hover:text-[#0078d4] dark:border-[#3d3d3d] dark:bg-[#2b2b2b] dark:text-[#c8c8c8]"
           >
             <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
-            تخصيص
+            {isCustomActivity
+              ? `تخصيص لوحة ${activityName}`
+              : dashboardElements['customize-button']?.label ?? 'تخصيص'}
           </button>
         </div>
 
@@ -322,7 +338,9 @@ export const DashboardPage: React.FC = () => {
           selectedKpis={prefs.kpis ?? kpiCatalogIds}
           selectedQuickActions={layout.quickActions.map((action) => action.to)}
         />
-        <footer className="pb-1 text-center text-[10px] text-[#767676] dark:text-[#a6a6a6]">سيراميسيس</footer>
+        <footer className="pb-1 text-center text-[10px] text-[#767676] dark:text-[#a6a6a6]">
+          {isCustomActivity ? `سيراميسيس — إدارة ${activityName}` : dashboardElements['footer-note']?.label ?? 'سيراميسيس'}
+        </footer>
       </div>
     </div>
     </DashboardRefreshContext.Provider>

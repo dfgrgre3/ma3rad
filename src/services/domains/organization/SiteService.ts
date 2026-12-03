@@ -391,7 +391,8 @@ export class SiteService {
     const params = site.branchId ? [siteId, site.branchId] : [siteId];
 
     const safeQuery = <T>(sql: string, p: any[]): T[] => {
-      try { return this.db.query<T>(sql, p); } catch { return []; }
+      try { return this.db.query<T>(sql, p); }
+      catch (e) { console.warn('[SiteService] org-tree query failed:', e); return []; }
     };
 
     return {

@@ -8,7 +8,10 @@ import type {
 import { FinanceEnterprisePart07 } from './FinanceEnterprisePart07';
 
 export abstract class FinanceEnterprisePart08 extends FinanceEnterprisePart07 {
-public getCashFlowForecast(daysAhead = 60): {
+public getCashFlowForecast(
+    daysAhead = 60,
+    sources: { installments?: boolean; quotationPipeline?: boolean; pipelineProbability?: number } = {},
+  ): {
     currentCashBalance: number;
     projectedEndBalance: number;
     totalExpectedInflow: number;
@@ -66,6 +69,32 @@ public getCashFlowForecast(daysAhead = 60): {
         AND due_date >= ?
     `, [today]);
 
+    // e) Customer installments still to collect (retail / showroom activities)
+    const installmentInflows = sources.installments
+      ? this.db.query<any>(`
+      SELECT i.id, i.due_date as date, i.remaining_amount / 100.0 as amount,
+             'INSTALLMENT' as sourceType, 'قسط عميل مستحق' as category,
+             ('قسط ' || i.sequence_number || ' - خطة ' || COALESCE(p.plan_number, '')) as description
+      FROM installments i
+      LEFT JOIN installment_plans p ON p.id = i.plan_id
+      WHERE i.status IN ('UPCOMING', 'DUE', 'PARTIAL', 'OVERDUE') AND i.remaining_amount > 1
+        AND i.due_date >= ?
+    `, [today])
+      : [];
+
+    // f) Open quotations weighted by an assumed conversion probability
+    const pipelineProbability = sources.pipelineProbability ?? 0.3;
+    const pipelineInflows = sources.quotationPipeline
+      ? this.db.query<any>(`
+      SELECT id, valid_until as date, (total_amount / 100.0) * ${pipelineProbability} as amount,
+             'QUOTATION' as sourceType,
+             ('إيراد محتمل (' || ${Math.round(pipelineProbability * 100)} || '%) من عرض سعر') as category,
+             ('عرض سعر ' || quotation_number || ' - ' || COALESCE(customer_name, '')) as description
+      FROM quotations
+      WHERE status = 'PENDING' AND valid_until >= ?
+    `, [today])
+      : [];
+
     // Combine into dates map
     const dateMap = new Map<string, { inflows: CashForecastItem[]; outflows: CashForecastItem[] }>();
 
@@ -86,7 +115,7 @@ public getCashFlowForecast(daysAhead = 60): {
         category: row.category,
         description: row.description,
         amount: round2(row.amount),
-        probability: 0.95,
+        probability: row.sourceType === 'QUOTATION' ? pipelineProbability : 0.95,
         status: 'PROJECTED',
         createdAt: today,
       };
@@ -96,6 +125,8 @@ public getCashFlowForecast(daysAhead = 60): {
 
     invoiceInflows.forEach(r => addItem('INFLOW', r));
     chequeInflows.forEach(r => addItem('INFLOW', r));
+    installmentInflows.forEach(r => addItem('INFLOW', r));
+    pipelineInflows.forEach(r => addItem('INFLOW', r));
     purchaseOutflows.forEach(r => addItem('OUTFLOW', r));
     chequeOutflows.forEach(r => addItem('OUTFLOW', r));
 

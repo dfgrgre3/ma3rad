@@ -34,6 +34,7 @@ export const appRoutes: RouteDef[] = [
   { path: 'professional/time-billing', element: <Navigate to="/projects" replace /> },
   { path: 'ceramics', element: <P.CeramicsPage /> },
   { path: 'retail', element: <P.RetailWorkspacePage /> },
+  { path: 'retail/display-units', element: <P.ShowroomDisplayUnitsPage /> },
   { path: 'pos', element: <P.PosView /> },
   { path: 'sales', element: <P.SalesHubPage /> },
   { path: 'sales/invoices/:id', element: <P.InvoiceDetailPage /> },

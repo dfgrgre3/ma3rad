@@ -174,6 +174,7 @@ export { PlatformUserPlatformPermissionsPage } from './lazyPages_part04';
 export const CeramicsPage = moduleLazy('sales', () => import('../pages/ceramics/showroom/CeramicsPage').then(m => ({ default: m.CeramicsPage })));
 export const WorkshopPage = moduleLazy('operations', () => import('../pages/operations/workshop/WorkshopPage').then(m => ({ default: m.WorkshopPage })));
 export const RetailWorkspacePage = moduleLazy('sales', () => import('../pages/retail/workspace/RetailWorkspacePage').then(m => ({ default: m.RetailWorkspacePage })));
+export const ShowroomDisplayUnitsPage = moduleLazy('sales', () => import('../pages/retail/display-units/ShowroomDisplayUnitsPage').then(m => ({ default: m.ShowroomDisplayUnitsPage })));
 export const ExpiryPage = moduleLazy('inventory', () => import('../pages/inventory/expiry/ExpiryPage').then(m => ({ default: m.ExpiryPage })));
 export const ProductSerialsPage = moduleLazy('inventory', () => import('../pages/inventory/product-serials/ProductSerialsPage').then(m => ({ default: m.ProductSerialsPage })));
 export { MaterialIssuePage, LotsPage, InventoryDashboardPage, WarehouseReceivingPage, PickingPage, PackagingPage, InventoryAnalyticsPage, BinPutawayPage, CycleCountingPage } from './lazyPages_part01';

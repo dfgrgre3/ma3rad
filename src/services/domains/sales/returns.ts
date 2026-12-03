@@ -636,7 +636,7 @@ function processReturnItem(
         productType: product.productType, baseUnit: product.baseUnit,
         metersPerBox: product.metersPerBox, piecesPerBox: product.piecesPerBox,
       }).quantity || 1;
-    } catch { perUnit = 1; }
+    } catch (e) { console.warn('[returns] unit conversion failed, assuming 1:1:', e); perUnit = 1; }
     const expected = Math.round(item.quantityM2 / perUnit);
     if (serialNumbers.length !== expected) {
       throw new Error(`عدد الأرقام التسلسلية المحددة (${serialNumbers.length}) لا يطابق كمية الإرجاع (${expected} وحدة).`);

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -218,7 +218,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
         );
       setTwoFactorRequired(false);
       setTwoFactorCode('');
-      onSuccess(user);
+      // Mount the (heavy) authenticated app as a non-urgent transition so the
+      // click handler returns immediately and the UI stays responsive.
+      startTransition(() => onSuccess(user));
 
       const credentialStore = window.ceramisys?.credentials;
 

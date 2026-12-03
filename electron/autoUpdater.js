@@ -176,6 +176,7 @@ function configureAutoUpdater({
           ? 'alpha'
           : 'latest';
       try { client.channel = channel; } catch { /* not all updaters expose channel */ }
+      try { client.allowDowngrade = isDowngradeAllowed(); } catch { /* not all updaters expose allowDowngrade */ }
     }
     if (state.version && exceedsPinnedTarget(state.version)) {
       // A previously downloaded release is no longer allowed for this tenant.

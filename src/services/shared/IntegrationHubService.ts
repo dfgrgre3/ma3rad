@@ -39,6 +39,8 @@ export interface ScanResolution {
 
 const DEVICES_KEY = 'ceramisys.integration.devices';
 const SCANNER_KEY = 'ceramisys.integration.scanner';
+const DEVICES_SETTING_KEY = 'integration.devices';
+const SCANNER_SETTING_KEY = 'integration.scanner';
 
 const DEVICE_TYPES: IntegrationDeviceType[] = [
   'BARCODE_SCANNER', 'RECEIPT_PRINTER', 'LABEL_PRINTER', 'SCALE',
@@ -58,13 +60,51 @@ const DEFAULT_SCANNER: ScannerConfig = { minLength: 4, maxIntervalMs: 150 };
 export class IntegrationHubService {
   private db = DatabaseManager.getInstance();
 
-  // ── Device registry (localStorage — per-installation hardware) ────────────
+  // ── Device registry (system_settings — survives reinstall, per-device) ────
+
+  private readSetting(key: string): string | null {
+    try {
+      return this.db.query<{ value: string }>(
+        'SELECT value FROM system_settings WHERE key = ?', [key]
+      )[0]?.value ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private writeSetting(key: string, value: string): void {
+    this.db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [key, value]);
+  }
+
+  private readJsonSetting<T>(settingKey: string, legacyKey: string): T | null {
+    const stored = this.readSetting(settingKey);
+    if (stored != null) {
+      try { return JSON.parse(stored) as T; } catch { return null; }
+    }
+    // One-time migration from the legacy localStorage store.
+    try {
+      const legacy = typeof window !== 'undefined' ? window.localStorage.getItem(legacyKey) : null;
+      if (legacy == null) return null;
+      const parsed = JSON.parse(legacy) as T;
+      this.writeSetting(settingKey, legacy);
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  private writeJsonSetting(settingKey: string, legacyKey: string, value: unknown): void {
+    const serialized = JSON.stringify(value);
+    this.writeSetting(settingKey, serialized);
+    try {
+      if (typeof window !== 'undefined') window.localStorage.setItem(legacyKey, serialized);
+    } catch { /* legacy mirror is best-effort */ }
+  }
 
   public getDevices(): IntegrationDevice[] {
     AuthService.requireAuth();
     try {
-      const raw = localStorage.getItem(DEVICES_KEY);
-      const list = raw ? JSON.parse(raw) : [];
+      const list = this.readJsonSetting<IntegrationDevice[]>(DEVICES_SETTING_KEY, DEVICES_KEY);
       return Array.isArray(list) ? list : [];
     } catch {
       return [];
@@ -95,19 +135,18 @@ export class IntegrationHubService {
     };
     const idx = devices.findIndex((d) => d.id === device.id);
     if (idx >= 0) devices[idx] = device; else devices.push(device);
-    localStorage.setItem(DEVICES_KEY, JSON.stringify(devices));
+    this.writeJsonSetting(DEVICES_SETTING_KEY, DEVICES_KEY, devices);
     return device;
   }
 
   public deleteDevice(id: string): void {
     AuthService.requireAuth();
-    localStorage.setItem(DEVICES_KEY, JSON.stringify(this.getDevices().filter((d) => d.id !== id)));
+    this.writeJsonSetting(DEVICES_SETTING_KEY, DEVICES_KEY, this.getDevices().filter((d) => d.id !== id));
   }
 
   public getScannerConfig(): ScannerConfig {
     try {
-      const raw = localStorage.getItem(SCANNER_KEY);
-      const parsed = raw ? JSON.parse(raw) : {};
+      const parsed = this.readJsonSetting<Partial<ScannerConfig>>(SCANNER_SETTING_KEY, SCANNER_KEY) || {};
       return {
         minLength: Math.max(1, Number(parsed.minLength) || DEFAULT_SCANNER.minLength),
         maxIntervalMs: Math.max(20, Number(parsed.maxIntervalMs) || DEFAULT_SCANNER.maxIntervalMs),
@@ -122,7 +161,7 @@ export class IntegrationHubService {
     const next = { ...this.getScannerConfig(), ...config };
     next.minLength = Math.max(1, Math.min(64, Math.round(next.minLength)));
     next.maxIntervalMs = Math.max(20, Math.min(2000, Math.round(next.maxIntervalMs)));
-    localStorage.setItem(SCANNER_KEY, JSON.stringify(next));
+    this.writeJsonSetting(SCANNER_SETTING_KEY, SCANNER_KEY, next);
     return next;
   }
 

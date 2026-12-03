@@ -17,6 +17,8 @@ export interface RetailWorkspaceConfig {
   title: string;
   description: string;
   panel: RetailWorkspacePanel;
+  /** Extra panels rendered below the primary one (comprehensive activities). */
+  secondaryPanels?: RetailWorkspacePanel[];
   links: RetailWorkspaceLink[];
 }
 
@@ -30,6 +32,20 @@ const baseLinks = (extra: RetailWorkspaceLink[] = []): RetailWorkspaceLink[] => 
 ];
 
 export const RETAIL_WORKSPACE_CONFIG: Record<string, RetailWorkspaceConfig> = {
+  showroom: {
+    title: 'مساحة المعرض',
+    description: 'مبيعات الصالة، أرصدة المعرض والمخزن، الطلبات المفتوحة، الضمانات، وعروض الأسعار والتقسيط والعمولات في مكان واحد.',
+    panel: 'stock',
+    secondaryPanels: ['orders', 'warranty'],
+    links: baseLinks([
+      { label: 'وحدات العرض ومناطق الصالة', to: '/retail/display-units' },
+      { label: 'خدمة ما بعد البيع والضمان', to: '/sales/after-sales' },
+      { label: 'المرتجعات', to: '/returns' },
+      { label: 'التقسيط والمستحقات', to: '/finance/installments' },
+      { label: 'عمولات المندوبين', to: '/employees/commissions' },
+      { label: 'المشاريع', to: '/projects' },
+    ]),
+  },
   sanitary: {
     title: 'مساحة الأدوات الصحية',
     description: 'أرصدة المعرض، الأصناف والمقاسات، وعروض الأسعار لأدوات السباكة والصحية.',

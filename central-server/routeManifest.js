@@ -337,6 +337,11 @@ const ROUTE_MANIFEST = [
   route('/api/v1/admin/integrations/adapters/:type/ingest', ['POST'], {
     POST: ['platform.integrations.manage', 'platform.integrations.create'],
   }),
+  // Public inbound delivery webhook (shared-secret optional, see route code).
+  route('/api/v1/admin/integrations/restaurant/delivery-webhook/:platform', ['POST'], null),
+  route('/api/v1/admin/integrations/restaurant/delivery-webhook/events', ['GET'], {
+    GET: ['platform.integrations.view'],
+  }),
 
   // ── Notifications ──────────────────────────────────────────────────────────
   route('/api/v1/admin/notifications/templates', ['GET'], {
@@ -791,12 +796,13 @@ const ROUTE_MANIFEST = [
   route('/api/v1/licensing/activate', ['POST'], null),
   route('/api/v1/licensing/validate', ['POST'], null),
   route('/api/v1/licensing/heartbeat', ['POST'], null),
-  route('/api/v1/configuration/establishment', [], null, ['GET']),
+  route('/api/v1/configuration/establishment', ['GET'], null),
   // Device-authenticated signed tenant configuration (X-Device-Id +
   // X-Device-Credential); served by this server, no platform user required.
   route('/api/v1/configuration/current', ['GET'], null),
   route('/api/v1/telemetry/errors', ['POST'], null),
   route('/api/v1/telemetry/metrics', ['POST'], null),
+  route('/api/v1/telemetry/installation-events', ['POST'], null),
   route('/api/v1/releases', ['GET'], null),
   // Device-authenticated signed feature-module packages (entitlement-checked).
   route('/api/v1/modules/catalog', ['GET'], null),

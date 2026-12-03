@@ -16,6 +16,7 @@ import { localDateString } from '../../../utils/shared/date';
 import { useNavigate } from 'react-router-dom';
 import { getProductUnitLabel } from '../../../utils/products/productUnits';
 import { StatCard as UiStatCard } from '../../../components/ui/Card';
+import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
 
 
 const statTone = (cls: string): 'default' | 'success' | 'danger' | 'warning' =>
@@ -78,6 +79,9 @@ export const PurchaseInventoryReportPage: React.FC = () => {
   const embedded = useDashboardEmbed();
   const initialRef = useRef(true);
   const navigate = useNavigate();
+  const ui = useActivityElements('/reports/purchase-inventory');
+  const t = (id: string, fallback: string) => ui[id]?.label ?? fallback;
+  const shown = (id: string) => ui[id]?.visible !== false;
   const user = AuthService.getCurrentUser();
   // الصفحة تعرض تبويبين مستقلين: مشتريات/موردون/مرتجعات تتطلب صلاحية مشتريات،
   // وقيمة المخزون تتطلب صلاحية تقييم المخزون. الدخول مشروط بوجود تبويب واحد
@@ -132,10 +136,10 @@ export const PurchaseInventoryReportPage: React.FC = () => {
   }, [refreshToken, canViewAnyTab, canViewInventory, canViewPurchases, load, tab]);
 
   const TABS: { id: Tab; label: string; icon: React.ElementType; visible: boolean }[] = [
-    { id: 'purchases', label: 'المشتريات', icon: ShoppingBag, visible: canViewPurchases },
-    { id: 'suppliers', label: 'الموردون', icon: Handshake, visible: canViewPurchases },
-    { id: 'inventory', label: 'قيمة المخزون', icon: Package, visible: canViewInventory },
-    { id: 'returns', label: 'المرتجعات', icon: TrendingDown, visible: canViewPurchases },
+    { id: 'purchases', label: t('tab-purchases', 'المشتريات'), icon: ShoppingBag, visible: canViewPurchases },
+    { id: 'suppliers', label: t('tab-suppliers', 'الموردون'), icon: Handshake, visible: canViewPurchases },
+    { id: 'inventory', label: t('tab-inventory', 'قيمة المخزون'), icon: Package, visible: canViewInventory },
+    { id: 'returns', label: t('tab-returns', 'المرتجعات'), icon: TrendingDown, visible: canViewPurchases && shown('tab-returns') },
   ];
 
   return (
@@ -144,7 +148,7 @@ export const PurchaseInventoryReportPage: React.FC = () => {
       {embedded ? (
         <div className="flex flex-wrap items-center justify-end gap-2 px-4 pt-3 flex-shrink-0">
           <button onClick={() => navigate('/purchases')} className="text-xs font-bold text-white bg-warning hover:bg-warning transition px-3 py-1.5 rounded-lg flex items-center gap-1.5">
-            <ShoppingBag className="w-3.5 h-3.5" /> المشتريات
+            <ShoppingBag className="w-3.5 h-3.5" /> {t('open-purchases', 'المشتريات')}
           </button>
           <button onClick={load} className="p-1.5 hover:bg-surface-sunken rounded-lg transition">
             <RefreshCw className={`w-4 h-4 text-muted ${loading ? 'animate-spin' : ''}`} />
@@ -154,11 +158,11 @@ export const PurchaseInventoryReportPage: React.FC = () => {
       <div className="bg-surface border-b border-line px-6 pt-4 flex-shrink-0">
         <PageHeader
           icon={<ShoppingBag className="w-5 h-5" />}
-          title="تقارير المشتريات والمخزون"
-          description="تحليل المشتريات والموردين وقيمة المخزون"
+          title={t('title', 'تقارير المشتريات والمخزون')}
+          description={t('description', 'تحليل المشتريات والموردين وقيمة المخزون')}
           actions={<>
             <button onClick={() => navigate('/purchases')} className="text-xs font-bold text-white bg-warning hover:bg-warning transition px-3 py-2 rounded-lg flex items-center gap-1.5">
-              <ShoppingBag className="w-3.5 h-3.5" /> المشتريات
+              <ShoppingBag className="w-3.5 h-3.5" /> {t('open-purchases', 'المشتريات')}
             </button>
             <button onClick={load} className="p-2 hover:bg-surface-sunken rounded-lg transition">
               <RefreshCw className={`w-4 h-4 text-muted ${loading ? 'animate-spin' : ''}`} />
@@ -225,19 +229,19 @@ export const PurchaseInventoryReportPage: React.FC = () => {
         ) : tab === 'inventory' && inventoryKpi ? (
           <div className="space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <StatCard label="إجمالي قيمة المخزون" value={fmtM(inventoryKpi.totalValue) + ' ج'} sub="بالتكلفة المتوسطة" icon={Scale} color="text-primary" bg="bg-accent-soft" />
-              <StatCard label="إجمالي الأصناف" value={fmt(inventoryKpi.totalSkus)} sub="صنف مخزون" icon={Package} color="text-primary" bg="bg-accent-soft" />
-              <StatCard label="أصناف منخفضة" value={fmt(inventoryKpi.lowStockCount)} sub="تحتاج إعادة طلب" icon={AlertCircle} color="text-warning" bg="bg-warning-soft" />
-              <StatCard label="أصناف نفدت" value={fmt(inventoryKpi.zeroStockCount)} sub="صفر مخزون" icon={TrendingDown} color="text-danger" bg="bg-danger-soft" />
+              <StatCard label={t('inv-total', 'إجمالي قيمة المخزون')} value={fmtM(inventoryKpi.totalValue) + ' ج'} sub={t('inv-total-sub', 'بالتكلفة المتوسطة')} icon={Scale} color="text-primary" bg="bg-accent-soft" />
+              <StatCard label={t('inv-skus', 'إجمالي الأصناف')} value={fmt(inventoryKpi.totalSkus)} sub={t('inv-skus-sub', 'صنف مخزون')} icon={Package} color="text-primary" bg="bg-accent-soft" />
+              <StatCard label={t('inv-low', 'أصناف منخفضة')} value={fmt(inventoryKpi.lowStockCount)} sub={t('inv-low-sub', 'تحتاج إعادة طلب')} icon={AlertCircle} color="text-warning" bg="bg-warning-soft" />
+              <StatCard label={t('inv-zero', 'أصناف نفدت')} value={fmt(inventoryKpi.zeroStockCount)} sub={t('inv-zero-sub', 'صفر مخزون')} icon={TrendingDown} color="text-danger" bg="bg-danger-soft" />
             </div>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="bg-surface rounded-2xl border border-line p-5">
-                <h3 className="text-sm font-black text-ink mb-4 flex items-center gap-2"><Star className="w-4 h-4 text-primary" /> أعلى أصناف بالقيمة</h3>
+                <h3 className="text-sm font-black text-ink mb-4 flex items-center gap-2"><Star className="w-4 h-4 text-primary" /> {t('inv-top', 'أعلى أصناف بالقيمة')}</h3>
                 <HBar rows={inventoryKpi.topValueItems.map(r => ({ label: r.name, value: r.value, sub: `${fmt(r.qty)} ${getProductUnitLabel(r)}` }))} color="violet" />
               </div>
               <div className="bg-surface rounded-2xl border border-line p-5">
-                <h3 className="text-sm font-black text-ink mb-4 flex items-center gap-2"><BarChart3 className="w-4 h-4 text-primary" /> قيمة المخزون حسب الفئة</h3>
-                <HBar rows={inventoryKpi.categoryBreakdown.map(r => ({ label: r.category, value: r.value, sub: `${r.items} صنف` }))} color="sky" />
+                <h3 className="text-sm font-black text-ink mb-4 flex items-center gap-2"><BarChart3 className="w-4 h-4 text-primary" /> {t('inv-by-category', 'قيمة المخزون حسب الفئة')}</h3>
+                <HBar rows={inventoryKpi.categoryBreakdown.map(r => ({ label: r.category, value: r.value, sub: `${r.items} ${t('unit-item', 'صنف')}` }))} color="sky" />
               </div>
             </div>
           </div>
@@ -249,28 +253,28 @@ export const PurchaseInventoryReportPage: React.FC = () => {
                   صافي المشتريات محسوب من إجمالي الفواتير مطروحًا منه المرتجعات حسب تاريخ حركة المرتجع. هذه قيمة مالية ولا تعني كمية البضاعة المستلمة فعليًا أو المرحلة إلى المخزن.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <StatCard label="صافي المشتريات بعد المرتجعات" value={fmtM(purchaseKpi.totalPurchases) + ' ج'} sub={`فواتير: ${fmtM(purchaseKpi.grossPurchases)} ج · ${fmt(purchaseKpi.totalInvoices)} فاتورة`} icon={ShoppingBag} color="text-warning" bg="bg-warning-soft" />
-                  <StatCard label="المدفوع بعد المبالغ المستردة" value={fmtM(purchaseKpi.totalPaid) + ' ج'} sub="دفعات الموردين مطروحًا منها المبالغ المستردة" icon={PackageCheck} color="text-success" bg="bg-success-soft" />
-                  <StatCard label="المستحق للموردين" value={fmtM(purchaseKpi.totalDue) + ' ج'} sub="بعد أرصدة المرتجعات" icon={DollarSign} color="text-danger" bg="bg-danger-soft" />
-                  <StatCard label="مرتجعات الشراء" value={fmtM(purchaseKpi.returnsTotal) + ' ج'} sub={`${fmt(purchaseKpi.returnsCount)} مرتجع`} icon={TrendingDown} color="text-warning" bg="bg-warning-soft" />
+                  <StatCard label={t('pur-net', 'صافي المشتريات بعد المرتجعات')} value={fmtM(purchaseKpi.totalPurchases) + ' ج'} sub={`فواتير: ${fmtM(purchaseKpi.grossPurchases)} ج · ${fmt(purchaseKpi.totalInvoices)} ${t('unit-invoice', 'فاتورة')}`} icon={ShoppingBag} color="text-warning" bg="bg-warning-soft" />
+                  <StatCard label={t('pur-paid', 'المدفوع بعد المبالغ المستردة')} value={fmtM(purchaseKpi.totalPaid) + ' ج'} sub="دفعات الموردين مطروحًا منها المبالغ المستردة" icon={PackageCheck} color="text-success" bg="bg-success-soft" />
+                  <StatCard label={t('pur-due', 'المستحق للموردين')} value={fmtM(purchaseKpi.totalDue) + ' ج'} sub="بعد أرصدة المرتجعات" icon={DollarSign} color="text-danger" bg="bg-danger-soft" />
+                  <StatCard label={t('pur-returns', 'مرتجعات الشراء')} value={fmtM(purchaseKpi.returnsTotal) + ' ج'} sub={`${fmt(purchaseKpi.returnsCount)} مرتجع`} icon={TrendingDown} color="text-warning" bg="bg-warning-soft" />
                 </div>
               </>
             )}
             {tab === 'purchases' && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="bg-surface rounded-2xl border border-line p-5">
-                  <h3 className="text-sm font-black text-ink mb-4 flex items-center gap-2"><Handshake className="w-4 h-4 text-warning" /> أكبر الموردين مشترياتاً</h3>
-                  <HBar rows={purchaseKpi.topSuppliers.map(r => ({ label: r.name, value: r.total, sub: `${r.count} فاتورة` }))} color="orange" />
+                  <h3 className="text-sm font-black text-ink mb-4 flex items-center gap-2"><Handshake className="w-4 h-4 text-warning" /> {t('top-suppliers', 'أكبر الموردين مشترياتاً')}</h3>
+                  <HBar rows={purchaseKpi.topSuppliers.map(r => ({ label: r.name, value: r.total, sub: `${r.count} ${t('unit-invoice', 'فاتورة')}` }))} color="orange" />
                 </div>
                 <div className="bg-surface rounded-2xl border border-line p-5">
-                  <h3 className="text-sm font-black text-ink mb-4 flex items-center gap-2"><Package className="w-4 h-4 text-warning" /> المشتريات حسب الفئة</h3>
+                  <h3 className="text-sm font-black text-ink mb-4 flex items-center gap-2"><Package className="w-4 h-4 text-warning" /> {t('pur-by-category', 'المشتريات حسب الفئة')}</h3>
                   <HBar rows={purchaseKpi.topCategories.map(r => ({ label: r.category, value: r.total, sub: `${fmtM(r.qty)} ${getProductUnitLabel(r)}` }))} color="amber" />
                 </div>
               </div>
             )}
             {tab === 'suppliers' && (
               <div className="bg-surface rounded-2xl border border-line p-5">
-                <h3 className="text-sm font-black text-ink mb-4 flex items-center gap-2"><Handshake className="w-4 h-4 text-warning" /> تصنيف الموردين حسب حجم التعامل</h3>
+                <h3 className="text-sm font-black text-ink mb-4 flex items-center gap-2"><Handshake className="w-4 h-4 text-warning" /> {t('suppliers-rank', 'تصنيف الموردين حسب حجم التعامل')}</h3>
                 <div className="overflow-x-auto">
                   <DataTable
                     ariaLabel="أعلى الموردين بالمشتريات"
@@ -281,9 +285,9 @@ export const PurchaseInventoryReportPage: React.FC = () => {
                     rowClassName={() => 'transition hover:bg-surface-muted'}
                     columns={[
                       { key: 'rank', header: '#', render: (s: any) => <span className="font-bold text-muted">{s.__i + 1}</span> },
-                      { key: 'name', header: 'المورد', render: (s: any) => <span className="font-bold text-ink">{s.name}</span> },
+                      { key: 'name', header: t('col-supplier', 'المورد'), render: (s: any) => <span className="font-bold text-ink">{s.name}</span> },
                       { key: 'total', header: 'إجمالي المشتريات', render: (s: any) => <span className="font-black text-warning">{fmtM(s.total)} ج</span> },
-                      { key: 'count', header: 'عدد الفواتير', render: (s: any) => <span className="text-muted">{s.count}</span> },
+                      { key: 'count', header: t('col-count', 'عدد الفواتير'), render: (s: any) => <span className="text-muted">{s.count}</span> },
                     ]}
                   />
                 </div>
@@ -292,7 +296,7 @@ export const PurchaseInventoryReportPage: React.FC = () => {
           </div>
         ) : (
           <div className="flex items-center justify-center py-16">
-            <p className="text-muted text-sm">لا توجد بيانات في هذه الفترة</p>
+            <p className="text-muted text-sm">{t('empty', 'لا توجد بيانات في هذه الفترة')}</p>
           </div>
         )}
       </div>

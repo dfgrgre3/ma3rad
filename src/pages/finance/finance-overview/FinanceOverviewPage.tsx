@@ -171,7 +171,7 @@ export const FinanceOverviewPage: React.FC = () => {
           <span className="text-xs text-muted">تحديث فوري من فواتير المبيعات والمصروفات</span>
         </div>
 
-        <ResponsiveContainer width="100%" height={260}>
+        <ResponsiveContainer width="100%" height={260} minWidth={0} initialDimension={{ width: 800, height: 260 }}>
           <BarChart data={monthlyData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
             <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748b' }} />

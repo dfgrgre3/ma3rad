@@ -31,13 +31,13 @@ export const PosToolbarActions: React.FC<PosToolbarActionsProps> = (props) => {
   return (
   <div className="flex shrink-0 flex-wrap items-center gap-1.5 max-[1100px]:justify-start">
     {props.activeShift && props.canCloseShift && (
-      <button type="button" onClick={props.onCloseShift} title="إغلاق الوردية" aria-label="إغلاق الوردية" className={`${btnBase} bg-danger-soft text-danger border-danger-border hover:bg-danger-soft`}>
-        <Lock className="w-4 h-4" aria-hidden="true" /> <span>إغلاق الوردية</span>
+      <button type="button" onClick={props.onCloseShift} title={copy.closeShiftLabel} aria-label={copy.closeShiftLabel} className={`${btnBase} bg-danger-soft text-danger border-danger-border hover:bg-danger-soft`}>
+        <Lock className="w-4 h-4" aria-hidden="true" /> <span>{copy.closeShiftLabel}</span>
       </button>
     )}
     {!props.activeShift && props.canOpenShift && (
-      <button type="button" onClick={props.onOpenShift} title="فتح وردية جديدة" aria-label="فتح وردية جديدة" className={`${btnBase} bg-success text-white border-success hover:bg-success`}>
-        <Unlock className="w-4 h-4" aria-hidden="true" /> <span>فتح وردية</span>
+      <button type="button" onClick={props.onOpenShift} title={copy.openShiftLabel} aria-label={copy.openShiftLabel} className={`${btnBase} bg-success text-white border-success hover:bg-success`}>
+        <Unlock className="w-4 h-4" aria-hidden="true" /> <span>{copy.openShiftLabel}</span>
       </button>
     )}
     <button type="button" onClick={props.onOpenHeldOrders} title={`عرض ${copy.heldLabel} (F10)`} aria-label={`${copy.heldLabel}، العدد ${props.heldCount} (F10)`} className={`relative ${btnAccent}`}>
@@ -49,7 +49,7 @@ export const PosToolbarActions: React.FC<PosToolbarActionsProps> = (props) => {
       )}
     </button>
     <button type="button" onClick={props.onOpenShortcuts} title="عرض اختصارات لوحة المفاتيح (F1)" aria-label="اختصارات لوحة المفاتيح (F1)" className={btnAccent}>
-      <Keyboard className="w-4 h-4" aria-hidden="true" /><span>الاختصارات</span>
+      <Keyboard className="w-4 h-4" aria-hidden="true" /><span>{copy.shortcutsLabel}</span>
     </button>
     <PosToolbarMoreMenu
       activeShift={props.activeShift}

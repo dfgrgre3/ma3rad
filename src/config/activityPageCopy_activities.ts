@@ -9,7 +9,7 @@ import type { ActivityPageCopy, ActivityPageKey } from './activityPageCopyTypes'
 export const ACTIVITY_PAGE_COPY: Record<string, Partial<Record<ActivityPageKey, ActivityPageCopy>>> = {
   // ─── Retail: showrooms & shops ────────────────────────────────────────────
   showroom: {
-    dashboard: { title: 'لوحة المعرض والمبيعات', description: 'مبيعات اليوم، الأصناف الأكثر طلباً، وأرصدة المعرض والمخزن.' },
+    dashboard: { title: 'لوحة المعرض والمبيعات', description: 'مبيعات اليوم، الأصناف الأكثر طلباً، وأرصدة المعرض والمخزن — مخصصة لمعرضك.' },
     customers: { title: 'عملاء المعرض', description: 'ملفات العملاء وأرصدتهم وسجل مشترياتهم.' },
     products: { title: 'أصناف المعرض', description: 'المنتجات، الماركات، الموديلات، الأسعار، والباركود.' },
     sales: { title: 'مبيعات المعرض', description: 'فواتير البيع المباشر والآجل وأوامر العملاء.' },
@@ -31,7 +31,7 @@ export const ACTIVITY_PAGE_COPY: Record<string, Partial<Record<ActivityPageKey, 
     documents: { title: 'فواتير ومستندات المعرض', description: 'الفواتير والعقود والمستندات الخاصة بالمعرض.' },
   },
   ceramics: {
-    dashboard: { title: 'لوحة معرض السيراميك', description: 'مبيعات اليوم، البلاط الأكثر طلبًا، وأرصدة المخزن.' },
+    dashboard: { title: 'لوحة معرض السيراميك', description: 'مبيعات البلاط بالسيراميك اليوم، التصاميم الأكثر طلبًا، وأرصدة المخزن — مخصصة لمعرك.' },
     customers: { title: 'العملاء والمهندسون', description: 'ملفات العملاء والمهندسين والاستشاريين ومشاريعهم.' },
     products: { title: 'البلاط والسيراميك', description: 'أصناف البلاط والسيراميك، المقاسات، الفرز، والتشطيبات.' },
     sales: { title: 'مبيعات البلاط', description: 'فواتير بيع البلاط والسيراميك وأوامر العملاء.' },

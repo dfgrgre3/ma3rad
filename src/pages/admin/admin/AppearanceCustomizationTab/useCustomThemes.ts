@@ -1,5 +1,4 @@
 import React from 'react';
-import { CUSTOM_THEME_STORAGE_KEY } from './appearanceConstants';
 import type {
   AppearanceOnChange,
   CustomThemeRecord,
@@ -10,6 +9,7 @@ import {
   createThemeId,
   isThemePalette,
   readSavedCustomThemes,
+  writeSavedCustomThemes,
 } from './themeStorage';
 import type { ThemeBuilderApi } from './useThemeBuilder';
 import { paletteContrastIssues } from './themeUtils';
@@ -48,9 +48,9 @@ export function useCustomThemes({ readOnly, onChange, builderApi }: UseCustomThe
   );
 
   React.useEffect(() => {
-    if (typeof window === 'undefined' || !customThemesDirty) return;
+    if (!customThemesDirty) return;
     try {
-      window.localStorage.setItem(CUSTOM_THEME_STORAGE_KEY, JSON.stringify(customThemes));
+      writeSavedCustomThemes(customThemes);
       setCustomThemesDirty(false);
       setStorageNotice((current) => current?.type === 'error' && current.text.includes('الحافظة') ? null : current);
     } catch (error) {

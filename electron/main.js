@@ -845,6 +845,7 @@ ipcMain.handle('central:request', async (event, request) => {
     '/api/v1/configuration/establishment',
     '/api/v1/configuration/current',
     '/api/v1/telemetry/errors',
+    '/api/v1/telemetry/installation-events',
   ]).has(targetPathname);
   const isProvisioningChannel = targetPathname === '/api/v1/device/provisioning/pending'
     || targetPathname.startsWith('/api/v1/device/provisioning/')
@@ -863,7 +864,7 @@ ipcMain.handle('central:request', async (event, request) => {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.hasOwn(parsed, 'deviceCredential')) {
       throw new Error('Central API request body contains unsupported credential data.');
     }
-    if (credential && ['/api/v1/licensing/validate', '/api/v1/licensing/heartbeat', '/api/v1/telemetry/errors'].includes(targetPathname)) {
+    if (credential && ['/api/v1/licensing/validate', '/api/v1/licensing/heartbeat', '/api/v1/telemetry/errors', '/api/v1/telemetry/installation-events'].includes(targetPathname)) {
       parsed.deviceCredential = credential;
       requestBody = JSON.stringify(parsed);
     }
@@ -1001,6 +1002,8 @@ app.whenReady().then(async () => {
     getCredential: loadCentralCredential,
     getDeviceId: async () => getHardwareId(),
     validateIpcSender,
+    origin: CENTRAL_API_URL?.origin,
+    allowLocalHttp: !app.isPackaged,
   });
   // Live command channel: push commands from the platform to this desktop
   // instantly. The renderer's HTTP poll remains a fallback for lost sockets.

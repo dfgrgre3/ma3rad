@@ -25,17 +25,17 @@ export const PosShiftStatus: React.FC<PosShiftStatusProps> = ({ activeShift }) =
           <>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-secondary">
               <span className="flex items-center gap-1 font-bold text-success">
-                <Unlock className="h-3 w-3" aria-hidden="true" /> حالة الوردية: مفتوحة
+                <Unlock className="h-3 w-3" aria-hidden="true" /> {copy.shiftOpenStatus}
               </span>
               <span className="font-mono text-muted">{activeShift.shiftNumber}</span>
             </div>
             <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] sm:grid-cols-4 lg:flex lg:flex-wrap lg:gap-x-5">
               <div className="min-w-0">
-                <dt className="text-muted">الموظف</dt>
+                <dt className="text-muted">{copy.staffLabel}</dt>
                 <dd className="truncate font-bold text-ink">{activeShift.userName || 'غير محدد'}</dd>
               </div>
               <div className="min-w-0">
-                <dt className="text-muted">الخزينة</dt>
+                <dt className="text-muted">{copy.registerLabel}</dt>
                 <dd className="truncate font-bold text-ink">{activeShift.registerName || 'غير محددة'}</dd>
               </div>
               <div>
@@ -43,14 +43,14 @@ export const PosShiftStatus: React.FC<PosShiftStatusProps> = ({ activeShift }) =
                 <dd className="font-black tabular-nums text-ink">{CeramicMath.formatCurrency(activeShift.openingBalance)}</dd>
               </div>
               <div>
-                <dt className="text-muted">المتحصل خلال الوردية</dt>
+                <dt className="text-muted">{copy.collectedLabel}</dt>
                 <dd className="font-black tabular-nums text-success">{CeramicMath.formatCurrency(collected)}</dd>
               </div>
             </dl>
           </>
         ) : (
           <div className="mt-1 flex items-center gap-1 text-[11px] font-bold text-warning">
-            <Lock className="h-3 w-3" aria-hidden="true" /> لا توجد وردية مفتوحة
+            <Lock className="h-3 w-3" aria-hidden="true" /> {copy.noShiftLabel}
           </div>
         )}
       </div>

@@ -1,5 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { round2 } from '../financials';
+import { isActivityPathHidden } from '../../../../config/activityPageVisibility';
+import { getEffectiveBusinessType } from '../../config/BusinessTypeService';
 import { PeriodCloseHelpersBase } from './helpers';
 import type {
   FiscalCloseCheck,
@@ -293,6 +295,68 @@ export abstract class PeriodCloseChecksBase extends PeriodCloseHelpersBase {
       suspense.map((row) => this.issue(row.reference, `رصيد معلق في الحساب ${row.reference} - ${row.name}: ${this.money(Number(row.amount || 0))}`, '/finance/accounts', undefined, Number(row.amount || 0))),
       '/finance/accounts'));
 
+    // 15. Activity-specific review items (warnings only — they never block closing)
+    checks.push(...this.buildActivityCloseChecks(period, query));
+
+    return checks;
+  }
+
+  /** Review items that exist only for the selected activity's modules. */
+  protected buildActivityCloseChecks(period: PeriodRow, query: QueryFn): FiscalCloseCheck[] {
+    const type = getEffectiveBusinessType();
+    const visible = (path: string) => !isActivityPathHidden(path, type);
+    const checks: FiscalCloseCheck[] = [];
+    const run = (fn: () => void) => { try { fn(); } catch { /* module tables unavailable */ } };
+
+    if (visible('/manufacturing')) {
+      run(() => {
+        const openOrders = query(`
+          SELECT o.id AS documentId, o.order_number AS reference, o.status AS status, o.due_date AS dueDate
+          FROM production_orders o
+          WHERE o.status IN ('PLANNED','RELEASED','IN_PROGRESS') AND o.due_date IS NOT NULL AND o.due_date <= ?
+          ORDER BY o.due_date LIMIT 25
+        `, [period.endDate]).map((row) => this.issue(
+          row.reference,
+          `أمر إنتاج ${row.reference} (${row.status}) تجاوز موعد ${row.dueDate} ولم يُقفل — راجع تقييم الإنتاج تحت التشغيل.`,
+          `/manufacturing/orders/${row.documentId}`, row.documentId,
+        ));
+        checks.push(this.makeCheck('activity_production', 'PRODUCTION', 'الإنتاج: أوامر مفتوحة تجاوزت نهاية الفترة',
+          openOrders.length ? 'WARNING' : 'PASS', openOrders, '/manufacturing/orders'));
+      });
+      run(() => {
+        const openWork = query(`
+          SELECT id AS documentId, wo_number AS reference, title FROM cmms_work_orders
+          WHERE status IN ('OPEN','IN_PROGRESS','ON_HOLD') AND scheduled_date IS NOT NULL AND scheduled_date <= ?
+          ORDER BY scheduled_date LIMIT 25
+        `, [period.endDate]).map((row) => this.issue(row.reference, `أمر صيانة ${row.reference} (${row.title}) لم يكتمل رغم استحقاقه.`, '/operations/maintenance', row.documentId));
+        checks.push(this.makeCheck('activity_maintenance', 'PRODUCTION', 'الصيانة: أوامر مستحقة لم تكتمل',
+          openWork.length ? 'WARNING' : 'PASS', openWork, '/operations/maintenance'));
+      });
+    }
+    if (visible('/finance/installments')) {
+      run(() => {
+        const overdue = query(`
+          SELECT i.id AS documentId, printf('%s/%s', p.plan_number, i.sequence_number) AS reference,
+                 i.remaining_amount / 100.0 AS amount
+          FROM installments i JOIN installment_plans p ON p.id = i.plan_id
+          WHERE p.status IN ('ACTIVE','DEFAULTED') AND i.status NOT IN ('PAID','WAIVED')
+            AND i.remaining_amount > 1 AND i.due_date <= ?
+          ORDER BY i.due_date LIMIT 25
+        `, [period.endDate]).map((row) => this.issue(row.reference, `قسط مستحق غير محصل: ${row.reference}`, '/finance/installments', row.documentId, Number(row.amount || 0)));
+        checks.push(this.makeCheck('activity_installments', 'INSTALLMENTS', 'الأقساط: مستحقات لم تُحصَّل حتى نهاية الفترة',
+          overdue.length ? 'WARNING' : 'PASS', overdue, '/finance/installments'));
+      });
+    }
+    if (visible('/quotations')) {
+      run(() => {
+        const expired = query(`
+          SELECT id AS documentId, quotation_number AS reference, customer_name AS customerName
+          FROM quotations WHERE status = 'PENDING' AND valid_until <= ? ORDER BY valid_until LIMIT 25
+        `, [period.endDate]).map((row) => this.issue(row.reference, `عرض سعر منتهٍ لم يُغلق: ${row.reference} - ${row.customerName ?? ''}`, `/quotations/${row.documentId}`, row.documentId));
+        checks.push(this.makeCheck('activity_quotations', 'QUOTATIONS', 'عروض الأسعار: منتهية بحاجة إلى إغلاق',
+          expired.length ? 'WARNING' : 'PASS', expired, '/quotations'));
+      });
+    }
     return checks;
   }
 

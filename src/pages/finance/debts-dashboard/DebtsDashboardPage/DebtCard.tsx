@@ -1,4 +1,5 @@
 import React from "react";
+import { dt } from "./constants";
 import {
   Calendar,
   ChevronDown,
@@ -78,7 +79,7 @@ export const DebtCard: React.FC<Props> = ({
             <ChevronDown
               className={`w-4 h-4 transition-transform ${expanded ? "rotate-180" : ""}`}
             />
-            تفاصيل الفواتير والأصناف
+            {dt('details-label', 'تفاصيل الفواتير والأصناف')}
           </button>
         )}
         {expanded && d.type === "CUSTOMER_RECEIVABLE" && (
@@ -186,7 +187,7 @@ export const DebtCard: React.FC<Props> = ({
         )}
         <div className="bg-surface-muted rounded-xl p-3 border border-line flex items-center justify-between">
           <span className="text-xs text-muted">
-            المبلغ المستحق
+            {dt('amount-due', 'المبلغ المستحق')}
           </span>
           <span
             className={`text-sm font-black ${d.type === "CUSTOMER_RECEIVABLE" ? "text-success" : "text-danger"}`}
@@ -201,8 +202,8 @@ export const DebtCard: React.FC<Props> = ({
           className={`px-3 py-1.5 text-white rounded-lg text-xs font-bold transition ${d.type === "CUSTOMER_RECEIVABLE" ? "bg-success hover:bg-success" : "bg-danger hover:bg-danger"}`}
         >
           {d.type === "CUSTOMER_RECEIVABLE"
-            ? "تسجيل تحصيل"
-            : "سداد دفعة"}
+            ? dt('collect-button', 'تسجيل تحصيل')
+            : dt('pay-button', 'سداد دفعة')}
         </button>
       </div>
     </div>

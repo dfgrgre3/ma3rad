@@ -134,7 +134,7 @@ export const CycleCountingPage: React.FC = () => {
       />
 
       {duePlans.length > 0 && (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs font-bold text-amber-700 dark:text-amber-400">
+        <div className="rounded-2xl border border-warning-border bg-warning-soft p-4 text-xs font-bold text-warning">
           {duePlans.length} خطة جرد مستحقة التنفيذ — راجع جدول الخطط أدناه.
         </div>
       )}
@@ -209,7 +209,7 @@ export const CycleCountingPage: React.FC = () => {
             key: 'nextRunDate',
             header: 'الموعد القادم',
             render: (r) => (
-              <span className={r.status === 'ACTIVE' && r.nextRunDate <= new Date().toISOString().slice(0, 10) ? 'font-bold text-amber-600' : ''}>
+              <span className={r.status === 'ACTIVE' && r.nextRunDate <= new Date().toISOString().slice(0, 10) ? 'font-bold text-warning' : ''}>
                 {r.nextRunDate}
               </span>
             ),
@@ -219,8 +219,8 @@ export const CycleCountingPage: React.FC = () => {
             key: 'status',
             header: 'الحالة',
             render: (r) => r.status === 'ACTIVE'
-              ? <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-600">نشطة</span>
-              : <span className="rounded-full bg-slate-500/15 px-2 py-0.5 text-[11px] font-bold text-slate-600">موقوفة</span>,
+              ? <span className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-bold text-success">نشطة</span>
+              : <span className="rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-bold text-muted">موقوفة</span>,
           },
           {
             key: 'actions',
@@ -229,21 +229,21 @@ export const CycleCountingPage: React.FC = () => {
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => void markExecuted(r.id)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/10 px-2 py-1 text-xs font-bold text-emerald-600 hover:bg-emerald-500/20"
+                  className="inline-flex items-center gap-1 rounded-lg bg-success-soft px-2 py-1 text-xs font-bold text-success hover:bg-success/10"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   تم التنفيذ
                 </button>
                 <button
                   onClick={() => void toggleStatus(r)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-sky-500/10 px-2 py-1 text-xs font-bold text-sky-600 hover:bg-sky-500/20"
+                  className="inline-flex items-center gap-1 rounded-lg bg-primary/10 px-2 py-1 text-xs font-bold text-primary hover:bg-primary/20"
                 >
                   {r.status === 'ACTIVE' ? <PauseCircle className="h-3.5 w-3.5" /> : <PlayCircle className="h-3.5 w-3.5" />}
                   {r.status === 'ACTIVE' ? 'إيقاف' : 'استئناف'}
                 </button>
                 <button
                   onClick={() => void deletePlan(r.id)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-rose-500/10 px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-500/20"
+                  className="inline-flex items-center gap-1 rounded-lg bg-danger-soft px-2 py-1 text-xs font-bold text-danger hover:bg-danger/10"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   حذف

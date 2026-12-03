@@ -7,6 +7,8 @@ import { DashboardPreferencesService } from '../../../services/domains/dashboard
 import { Modal } from '../../ui/Modal';
 import { Button } from '../../ui/Button';
 import { useTheme } from '../../../contexts/useTheme';
+import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
+import { useBusinessProfileMeta } from '../../../hooks/domains/config/useBusinessTerm';
 
 const TONE_VALUE_CLASS: Record<ActivityKpiTone, string> = {
   default: 'text-ink ',
@@ -49,6 +51,12 @@ const KpiCard: React.FC<{ card: ActivityKpiCard; onOpen?: () => void }> = ({ car
  */
 export const ActivityKpiGroups: React.FC<{ groups: ActivityKpiGroup[] }> = ({ groups }) => {
   const prefs = useDashboardPrefs();
+  const ui = useActivityElements('/dashboard/activity');
+  const profileMeta = useBusinessProfileMeta();
+  const isCustom = profileMeta.businessType === 'custom';
+  const activityName = profileMeta.label;
+  const t = (id: string, fallback: string, customText?: (name: string) => string) =>
+    isCustom && customText ? customText(activityName) : ui[id]?.label ?? fallback;
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const { isDark } = useTheme();
@@ -84,9 +92,9 @@ export const ActivityKpiGroups: React.FC<{ groups: ActivityKpiGroup[] }> = ({ gr
   if (visibleGroups.length === 0) {
     return (
       <div className={`rounded-xl border p-4 text-center text-xs font-semibold text-muted ${isDark ? 'border-line-strong bg-primary/60' : 'border-line bg-surface'}`}>
-        كل بطاقات المؤشرات مخفية — أعد إظهارها من زر «تخصيص البطاقات».
+        {t('activity-kpi-empty', 'كل بطاقات المؤشرات مخفية — أعد إظهارها من زر «تخصيص البطاقات».', (name) => `كل بطاقات مؤشرات ${name} مخفية — أعد إظهارها من زر «تخصيص البطاقات».`)}
         <button type="button" onClick={() => setCustomizeOpen(true)} className="mr-2 font-bold text-primary underline">
-          تخصيص البطاقات
+          {t('activity-kpi-customize', 'تخصيص البطاقات', (name) => `تخصيص بطاقات ${name}`)}
         </button>
       </div>
     );
@@ -95,14 +103,14 @@ export const ActivityKpiGroups: React.FC<{ groups: ActivityKpiGroup[] }> = ({ gr
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <div className="text-xs font-bold text-muted ">بطاقات مؤشرات الأداء</div>
+        <div className="text-xs font-bold text-muted ">{t('activity-kpi-board-title', 'بطاقات مؤشرات الأداء', (name) => `بطاقات مؤشرات ${name}`)}</div>
         <button
           type="button"
           onClick={() => setCustomizeOpen(true)}
           className="inline-flex items-center gap-1.5 rounded-lg border border-[#d9d9d9] bg-surface px-2.5 py-1 text-[11px] font-bold text-[#4d4d4d] transition hover:border-[#0078d4] hover:text-[#0078d4] dark:border-[#3d3d3d] dark:bg-[#2b2b2b] dark:text-[#c8c8c8]"
         >
           <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
-          تخصيص البطاقات
+          {t('activity-kpi-customize', 'تخصيص البطاقات', (name) => `تخصيص بطاقات ${name}`)}
         </button>
       </div>
 
@@ -141,8 +149,8 @@ export const ActivityKpiGroups: React.FC<{ groups: ActivityKpiGroup[] }> = ({ gr
       <Modal
         open={customizeOpen}
         onClose={() => setCustomizeOpen(false)}
-        title="تخصيص بطاقات المؤشرات"
-        description="اختر البطاقات الظاهرة في كل مجموعة. تُحفظ التفضيلات لحسابك فقط."
+        title={t('activity-kpi-customize-title', 'تخصيص بطاقات المؤشرات', (name) => `تخصيص بطاقات مؤشرات ${name}`)}
+        description={t('activity-kpi-customize-desc', 'اختر البطاقات الظاهرة في كل مجموعة. تُحفظ التفضيلات لحسابك فقط.', (name) => `اختر البطاقات الظاهرة في كل مجموعة لمؤشرات ${name}. تُحفظ التفضيلات لحسابك فقط.`)}
         size="lg"
         footer={
           <div className="flex items-center justify-between gap-2">
@@ -153,9 +161,9 @@ export const ActivityKpiGroups: React.FC<{ groups: ActivityKpiGroup[] }> = ({ gr
                 DashboardPreferencesService.savePreferences(rest);
               }}
             >
-              إظهار الكل
+              {t('activity-kpi-show-all', 'إظهار الكل')}
             </Button>
-            <Button variant="primary" onClick={() => setCustomizeOpen(false)}>تم</Button>
+            <Button variant="primary" onClick={() => setCustomizeOpen(false)}>{t('activity-kpi-done', 'تم')}</Button>
           </div>
         }
       >

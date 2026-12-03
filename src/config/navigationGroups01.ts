@@ -49,6 +49,7 @@ export const NAV_GROUPS_01: NavGroupDef[] = [
       { label: 'عروض الأسعار', to: '/quotations', icon: FileText, perm: 'quotations.view' },
       { label: 'صالة السيراميك والتصميمات', to: '/ceramics', icon: LayoutGrid, perm: 'sales.view' },
       { label: 'مساحة النشاط', to: '/retail', icon: Store, perm: 'sales.view' },
+      { label: 'وحدات العرض ومناطق الصالة', to: '/retail/display-units', icon: LayoutGrid, perm: 'sales.view' },
       { label: 'الطلبات', to: '/orders', icon: Package2, perm: 'orders.view' },
       { label: 'المرتجعات', to: '/returns', icon: RotateCcw, perm: 'returns.view' },
     ],

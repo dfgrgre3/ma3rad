@@ -4,7 +4,7 @@ import { useRestaurantPos } from './useRestaurantPos';
 import { PosHeaderBar } from './components/PosHeaderBar';
 import { PosMenuPanel } from './components/PosMenuPanel';
 import { PosOrderPanel } from './components/PosOrderPanel';
-import { PosCheckoutPanel } from './components/PosCheckoutPanel';
+import { RestaurantCheckoutPanel } from './components/RestaurantCheckoutPanel';
 import { PosItemModal } from './components/PosItemModal';
 import { PosPaymentModal } from './components/PosPaymentModal';
 import { PosPendingModal } from './components/PosPendingModal';
@@ -179,7 +179,7 @@ export const RestaurantPosPage: React.FC = () => {
             pendingServeCount={pendingServeCount}
             processing={processing}
           />
-          <PosCheckoutPanel
+          <RestaurantCheckoutPanel
             cartSubtotal={cartSubtotal}
             cartCount={draft.lines.length}
             orderCount={orderItems.length}

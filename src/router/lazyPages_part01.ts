@@ -76,7 +76,7 @@ export const StockLedgerPage = moduleLazy('inventory', () => import('../pages/in
 
 export const StockTransfersView = moduleLazy('inventory', () => import('../pages/inventory/stock-transfers/StockTransfersPage').then(m => ({ default: m.StockTransfersPage })));
 
-export const InventoryIntercompanyPage = moduleLazy('inventory', () => import('../pages/inventory/intercompany/IntercompanyPage').then(m => ({ default: m.IntercompanyPage })));
+export const InventoryIntercompanyPage = moduleLazy('inventory', () => import('../pages/intercompany/IntercompanyPage').then(m => ({ default: m.InventoryIntercompanyPage })));
 
 export const InventoryCountPage = moduleLazy('inventory', () => import('../pages/inventory/inventory-count/InventoryCountPage').then(m => ({ default: m.InventoryCountPage })));
 

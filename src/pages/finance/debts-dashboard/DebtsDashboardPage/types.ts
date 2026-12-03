@@ -64,6 +64,12 @@ export type SummaryState = {
   pendingGoodsValue: number;
   overdueOrders: number;
   otherReceivables: number;
+  /** Open invoice balances by age: not yet due, 1-30, 31-60, 61-90, 90+ days overdue. */
+  aging: [number, number, number, number, number];
+  overdueInstallmentCount: number;
+  overdueInstallmentAmount: number;
+  brokenPromises: number;
+  dueFollowups: number;
 };
 
 export type PromiseFormState = {

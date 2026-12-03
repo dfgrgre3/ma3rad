@@ -19,7 +19,7 @@ const ReorderPlanningPage = lazy(() => import('../reorder-planning/ReorderPlanni
 const WarehouseLocationsPage = lazy(() => import('../warehouse-locations/WarehouseLocationsPage').then((module) => ({ default: module.WarehouseLocationsPage })));
 const DamageQuarantinePage = lazy(() => import('../damage-quarantine/DamageQuarantinePage').then((module) => ({ default: module.DamageQuarantinePage })));
 const InventoryReconciliationPage = lazy(() => import('../inventory-reconciliation/InventoryReconciliationPage').then((module) => ({ default: module.InventoryReconciliationPage })));
-const IntercompanyPage = lazy(() => import('../intercompany/IntercompanyPage').then((module) => ({ default: module.IntercompanyPage })));
+const IntercompanyPage = lazy(() => import('../intercompany/IntercompanyPage').then((module) => ({ default: module.IntercompanySupplyPanel })));
 const MaterialIssuePage = lazy(() => import('../material-issues/MaterialIssuePage').then((module) => ({ default: module.MaterialIssuePage })));
 const LotsPage = lazy(() => import('../lots/LotsPage').then((module) => ({ default: module.LotsPage })));
 const InventoryDashboardPage = lazy(() => import('../dashboard/InventoryDashboardPage').then((module) => ({ default: module.InventoryDashboardPage })));

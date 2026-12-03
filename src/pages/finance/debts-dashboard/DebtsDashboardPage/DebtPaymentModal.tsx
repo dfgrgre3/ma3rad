@@ -28,7 +28,7 @@ type Props = {
   onSubmit: (e: React.FormEvent) => void;
 };
 
-export const PaymentModal: React.FC<Props> = ({
+export const DebtPaymentModal: React.FC<Props> = ({
   target,
   form,
   onAmountChange,

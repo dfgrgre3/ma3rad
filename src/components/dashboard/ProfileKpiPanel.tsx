@@ -9,6 +9,8 @@ import { DashboardMetricsService } from '../../services/domains/dashboard/Dashbo
 import { ProjectExecutionService } from '../../services/domains/projects/ProjectExecutionService';
 import { useTheme } from '../../contexts/useTheme';
 import { localDateString } from '../../utils/shared/date';
+import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
+import { useBusinessProfileMeta } from '../../hooks/domains/config/useBusinessTerm';
 
 interface KpiWithValue {
   id: string;
@@ -27,6 +29,8 @@ export const ProfileKpiPanel: React.FC = () => {
   const businessType = getEffectiveBusinessType();
   const profile = getBusinessProfile(businessType);
   const prefs = useDashboardPrefs();
+  const ui = useActivityElements('/dashboard');
+  const profileMeta = useBusinessProfileMeta();
   const kpiCatalog = useMemo(() => getProfileKpiCatalog(businessType), [businessType]);
 
   // User-selected KPIs (order matters); falls back to the full catalog.
@@ -186,7 +190,9 @@ export const ProfileKpiPanel: React.FC = () => {
   return (
     <div className={`min-w-0 rounded-xl border p-3 ${isDark ? 'bg-primary border-line-strong' : 'bg-surface border-line'}`}>
       <div className="mb-2 text-xs font-bold text-muted ">
-        مؤشرات النشاط: {profile.name.ar}
+        {profileMeta.businessType === 'custom'
+          ? `مؤشرات ${profileMeta.label}`
+          : ui['profile-kpis-title']?.label ?? `مؤشرات النشاط: ${profile.name.ar}`}
       </div>
       <div className="flex flex-wrap gap-2">
         {effectiveKpis.map((kpi) => {

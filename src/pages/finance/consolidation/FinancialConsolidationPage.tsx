@@ -14,8 +14,10 @@ import {
 import {
   ConsolidationService,
   type ConsolidatedAccountRow,
+  type ConsolidatedStatements,
 } from '../../../services/domains/finance/ConsolidationService';
 import { localDateString } from '../../../utils/shared/date';
+import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
 
 const fmt = (n: number) =>
   new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 0 }).format(Math.round(n)) + ' ج';
@@ -55,6 +57,16 @@ export const FinancialConsolidationPage: React.FC = () => {
   const [tbRows, setTbRows] = useState<ConsolidatedAccountRow[]>([]);
   const [data, setData] = useState<GroupHoldingOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [statements, setStatements] = useState<ConsolidatedStatements | null>(null);
+  const el = useActivityElements('/finance/consolidation');
+  const showIcBalances = el['intercompany-balances']?.visible !== false;
+  const showFactoryCols = el['factory-columns']?.visible !== false;
+  const showProjectCol = el['project-column']?.visible !== false;
+  const pageTitle = el.title?.label ?? 'التقارير الموحدة للمجموعة (Financial Consolidation)';
+  const revenueLabel = el['revenue-label']?.label ?? 'الإيرادات الموحدة';
+  const expenseLabel = el['expense-label']?.label ?? 'المصروفات الموحدة';
+  const structureTitle = el['expense-structure-title']?.label ?? 'هيكل المصروفات الموحد (% من الإيراد)';
+  const companyLabel = el['company-label']?.label ?? 'الشركة';
 
   const load = useCallback(() => {
     setLoading(true);
@@ -67,6 +79,13 @@ export const FinancialConsolidationPage: React.FC = () => {
         setTbRows([]);
       }
       try {
+        const { from, to } = rangeToDates(range);
+        setStatements(consolidation.getConsolidatedStatements(from, to));
+      } catch {
+        setStatements(null);
+      }
+      try {
+        if (!showIcBalances) throw new Error('intercompany not used by this activity');
         const rows = icService.getIntercompanyBalances();
         setBalances(rows);
         // صافي حساب الإيراد الداخلي دائن (سالب بالاصطلاح) → قيمة موجبة للاستبعاد.
@@ -85,7 +104,7 @@ export const FinancialConsolidationPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [range, service, icService, consolidation]);
+  }, [range, service, icService, consolidation, showIcBalances]);
 
   useEffect(() => {
     load();
@@ -99,12 +118,26 @@ export const FinancialConsolidationPage: React.FC = () => {
   const consolidatedExpenses = Math.max(0, grossExpenses - elimExp);
   const consolidatedNet = consolidatedRevenue - consolidatedExpenses;
 
+  // Biggest expense accounts relative to consolidated revenue: the cost structure
+  // of the group, whatever the activity's chart of accounts calls them.
+  const expenseStructure = useMemo(() => {
+    const base = Math.max(consolidatedRevenue, 0);
+    return tbRows
+      .filter((r) => r.type === 'EXPENSE')
+      .map((r) => ({ code: r.groupCode, name: r.accountName, amount: Math.max(0, r.adjustedDebit - r.adjustedCredit) }))
+      .filter((r) => r.amount > 0)
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 6)
+      .map((r) => ({ ...r, pct: base > 0 ? (r.amount / base) * 100 : null }));
+  }, [tbRows, consolidatedRevenue]);
+  const netMargin = consolidatedRevenue > 0 ? (consolidatedNet / consolidatedRevenue) * 100 : null;
+
   return (
     <div className="erp-page space-y-4">
       <PageHeader
         icon={<FileSpreadsheet className="h-5 w-5" />}
         eyebrow="الإدارة المالية للمجموعة"
-        title="التقارير الموحدة للمجموعة (Financial Consolidation)"
+        title={pageTitle}
         description="تجميع القوائم المالية لجميع شركات المجموعة مع استبعاد الأرصدة والمعاملات المتبادلة — تُحسب الاستبعادات تلقائياً من قيود التوريد الداخلي المرحّلة."
       />
 
@@ -121,7 +154,7 @@ export const FinancialConsolidationPage: React.FC = () => {
             <option value="year">السنة الحالية</option>
           </select>
 
-          <div className="flex items-center gap-2">
+          {showIcBalances && <div className="flex items-center gap-2">
             <label htmlFor="ic-elim-rev" className="text-xs font-bold text-ink-secondary">
               استبعاد إيرادات داخلية:
             </label>
@@ -134,8 +167,8 @@ export const FinancialConsolidationPage: React.FC = () => {
               onChange={(e) => setRevenueElimination(e.target.value)}
               className="w-32 rounded border border-line bg-surface-muted px-2.5 py-1 text-xs font-bold"
             />
-          </div>
-          <div className="flex items-center gap-2">
+          </div>}
+          {showIcBalances && <div className="flex items-center gap-2">
             <label htmlFor="ic-elim-exp" className="text-xs font-bold text-ink-secondary">
               استبعاد مصروفات داخلية:
             </label>
@@ -148,7 +181,7 @@ export const FinancialConsolidationPage: React.FC = () => {
               onChange={(e) => setExpenseElimination(e.target.value)}
               className="w-32 rounded border border-line bg-surface-muted px-2.5 py-1 text-xs font-bold"
             />
-          </div>
+          </div>}
         </div>
 
         <Button
@@ -163,7 +196,7 @@ export const FinancialConsolidationPage: React.FC = () => {
       </section>
 
       {/* Intercompany balances feeding the eliminations */}
-      {balances.length > 0 && (
+      {showIcBalances && balances.length > 0 && (
         <section className="rounded-[2px] border border-line bg-surface p-3">
           <h2 className="mb-2 flex items-center gap-1.5 text-xs font-extrabold text-ink">
             <ArrowLeftRight className="h-3.5 w-3.5 text-primary" />
@@ -187,12 +220,12 @@ export const FinancialConsolidationPage: React.FC = () => {
       {/* Consolidated Summary */}
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-[2px] border border-line bg-surface p-3">
-          <div className="text-xs text-muted">الإيرادات الموحدة (بعد الاستبعاد)</div>
+          <div className="text-xs text-muted">{revenueLabel} (بعد الاستبعاد)</div>
           <div className="mt-1 text-xl font-black text-success">{fmt(consolidatedRevenue)}</div>
           <div className="mt-0.5 text-[11px] text-muted">قبل الاستبعاد: {fmt(grossRevenue)}</div>
         </div>
         <div className="rounded-[2px] border border-line bg-surface p-3">
-          <div className="text-xs text-muted">المصروفات الموحدة (بعد الاستبعاد)</div>
+          <div className="text-xs text-muted">{expenseLabel} (بعد الاستبعاد)</div>
           <div className="mt-1 text-xl font-black text-ink">{fmt(consolidatedExpenses)}</div>
           <div className="mt-0.5 text-[11px] text-muted">قبل الاستبعاد: {fmt(grossExpenses)}</div>
         </div>
@@ -207,16 +240,61 @@ export const FinancialConsolidationPage: React.FC = () => {
         </div>
       </section>
 
+      {/* Financial position of the group */}
+      {statements && (
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            ['إجمالي الأصول', statements.totals.totalAssets, 'text-ink'],
+            ['إجمالي الخصوم', statements.totals.totalLiabilities, 'text-danger'],
+            ['حقوق الملكية', statements.totals.totalEquity, 'text-success'],
+          ].map(([label, value, cls]) => (
+            <div key={label as string} className="rounded-[2px] border border-line bg-surface p-3">
+              <div className="text-xs text-muted">{label as string}</div>
+              <div className={`mt-1 text-lg font-black ${cls as string}`}>{fmt(value as number)}</div>
+            </div>
+          ))}
+          <div className="rounded-[2px] border border-line bg-surface p-3">
+            <div className="text-xs text-muted">هامش الربح الصافي الموحد</div>
+            <div className={`mt-1 text-lg font-black ${netMargin !== null && netMargin < 0 ? 'text-danger' : 'text-success'}`}>
+              {netMargin === null ? '—' : `${netMargin.toFixed(1)}%`}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Cost structure */}
+      {expenseStructure.length > 0 && (
+        <section className="rounded-[2px] border border-line bg-surface p-3">
+          <h2 className="mb-2 text-xs font-extrabold text-ink">{structureTitle}</h2>
+          <div className="space-y-1.5">
+            {expenseStructure.map((row) => (
+              <div key={row.code} className="flex items-center gap-3 text-xs">
+                <span className="w-48 shrink-0 truncate text-ink-secondary">{row.name}</span>
+                <div className="h-2 flex-1 rounded bg-surface-muted">
+                  <div className="h-2 rounded bg-primary" style={{ width: `${Math.min(100, row.pct ?? 0)}%` }} />
+                </div>
+                <span className="w-24 shrink-0 text-left font-mono font-bold text-ink">{fmt(row.amount)}</span>
+                <span className="w-12 shrink-0 text-left font-mono text-muted">{row.pct === null ? '—' : `${row.pct.toFixed(0)}%`}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Per-company Table */}
       <section className="overflow-x-auto rounded-[2px] border border-line bg-surface">
         <table className="w-full text-right text-xs">
           <thead className="border-b border-line bg-surface-muted text-[11px] text-ink-secondary">
             <tr>
-              <th className="px-3 py-2 font-bold">الشركة</th>
+              <th className="px-3 py-2 font-bold">{companyLabel}</th>
               <th className="px-3 py-2 font-bold">العملة</th>
               <th className="px-3 py-2 font-bold">الإيرادات</th>
               <th className="px-3 py-2 font-bold">المصروفات</th>
               <th className="px-3 py-2 font-bold">صافي الربح</th>
+              <th className="px-3 py-2 font-bold">الهامش</th>
+              {showFactoryCols && <th className="px-3 py-2 font-bold">المصانع</th>}
+              {showFactoryCols && <th className="px-3 py-2 font-bold">أوامر إنتاج مفتوحة</th>}
+              {showProjectCol && <th className="px-3 py-2 font-bold">المشروعات</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -229,6 +307,12 @@ export const FinancialConsolidationPage: React.FC = () => {
                 <td className={`px-3 py-2.5 font-black ${c.netProfit >= 0 ? 'text-success' : 'text-danger'}`}>
                   {fmt(c.netProfit)}
                 </td>
+                <td className="px-3 py-2.5 font-mono text-muted">
+                  {c.revenue > 0 ? `${((c.netProfit / c.revenue) * 100).toFixed(1)}%` : '—'}
+                </td>
+                {showFactoryCols && <td className="px-3 py-2.5 font-mono">{c.factoryCount}</td>}
+                {showFactoryCols && <td className="px-3 py-2.5 font-mono">{c.openOrders}</td>}
+                {showProjectCol && <td className="px-3 py-2.5 font-mono">{c.activeProjects}</td>}
               </tr>
             ))}
           </tbody>

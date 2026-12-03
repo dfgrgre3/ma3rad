@@ -229,7 +229,24 @@ export class NavigationService {
     return NavigationService.getRequiredPermissionGroups(pathname)?.all ?? null;
   }
 
+  // permissionRoutes is static, so the longest-prefix match per pathname never
+  // changes. Caching it avoids an O(routes) scan for every nav item on each render.
+  private static readonly permissionMatchCache = new Map<string, (typeof NavigationService.permissionRoutes)[number] | null>();
+
   public static getRequiredPermissionGroups(pathname: string): { all: string[]; any: string[] } | null {
+    let match: (typeof NavigationService.permissionRoutes)[number] | undefined | null =
+      NavigationService.permissionMatchCache.get(pathname);
+    if (match === undefined) {
+      match = NavigationService.findPermissionRoute(pathname);
+      NavigationService.permissionMatchCache.set(pathname, match);
+    }
+
+    return match
+      ? { all: [...(match.all ?? [])], any: [...(match.any ?? [])] }
+      : null;
+  }
+
+  private static findPermissionRoute(pathname: string): (typeof NavigationService.permissionRoutes)[number] | null {
     let match: (typeof NavigationService.permissionRoutes)[number] | undefined;
     for (const route of NavigationService.permissionRoutes) {
       if (
@@ -240,9 +257,7 @@ export class NavigationService {
       }
     }
 
-    return match
-      ? { all: [...(match.all ?? [])], any: [...(match.any ?? [])] }
-      : null;
+    return match ?? null;
   }
 
   public static getOverrides(): NavOverrides {

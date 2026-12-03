@@ -17,6 +17,8 @@ import { PermissionService } from '../auth/PermissionService';
 import { getProductUnitLabel } from '../../../utils/products/productUnits';
 import { CeramicMath } from '../../../utils/products/ceramicMath';
 import { localDateString } from '../../../utils/shared/date';
+import { RestaurantService } from '../restaurant/RestaurantService';
+import { RestaurantReportsService } from '../restaurant/RestaurantReportsService';
 import { buildManufacturingKpiGroups } from './manufacturingKpiGroups';
 
 export interface ActivityTile {
@@ -1589,6 +1591,133 @@ function debtAgingRows(debts: DebtRow[]): ActivityListSection | null {
   return { id: 'debt_aging', title: 'أعمار ديون العملاء', emptyText: 'لا توجد ديون قائمة.', rows };
 }
 
+/* ─── Restaurant ────────────────────────────────────────────────────────── */
+
+async function buildRestaurant(m: Metrics | null, ctx: BuildContext): Promise<ActivityDashboardData> {
+  const user = AuthService.getCurrentUser();
+  const canRestaurant = PermissionService.can(user, 'restaurant.view');
+  const today = localDateString();
+
+  const restaurant = new RestaurantService();
+  const reports = new RestaurantReportsService();
+  const kpis = canRestaurant ? ctxSafe(ctx, 'مؤشرات الصالة', () => restaurant.getDashboardKpis(), null) : null;
+  const openOrders = canRestaurant ? ctxSafe(ctx, 'الطلبات المفتوحة', () => restaurant.getOpenOrders(), []) : [];
+  const reservations = canRestaurant
+    ? ctxSafe(ctx, 'حجوزات اليوم', () => restaurant.getReservations(today), [])
+    : [];
+  const waitlist = canRestaurant
+    ? ctxSafe(ctx, 'قائمة الانتظار', () => restaurant.getWaitlist(), [])
+    : [];
+  const overview = canRestaurant
+    ? ctxSafe(ctx, 'تقرير المطعم', () => reports.getDashboard(today, today), null)
+    : null;
+
+  const waitingGuests = waitlist.filter((w) => w.status === 'WAITING');
+  const pendingReservations = reservations.filter((r) => ['PENDING', 'CONFIRMED'].includes(r.status));
+  const billRequests = openOrders.filter((o) => o.billRequested);
+  const occupancy = kpis && kpis.totalTables > 0 ? (kpis.occupiedTables / kpis.totalTables) * 100 : null;
+  const noAccess = canRestaurant ? undefined : 'لا تملك صلاحية';
+
+  const kpiGroups: ActivityKpiGroup[] = [
+    {
+      id: 'floor',
+      title: 'الصالة والمطبخ الآن',
+      cards: [
+        { id: 'open_orders', label: 'طلبات مفتوحة', value: kpis ? int(kpis.openOrders) : DASH, hint: noAccess, to: '/restaurant' },
+        { id: 'occupied_tables', label: 'طاولات مشغولة', value: kpis ? `${int(kpis.occupiedTables)} / ${int(kpis.totalTables)}` : DASH, hint: noAccess, to: '/restaurant' },
+        { id: 'bill_requests', label: 'طلبات فاتورة', value: canRestaurant ? int(billRequests.length) : DASH, tone: billRequests.length > 0 ? 'warning' : 'default', hint: noAccess },
+        { id: 'late_kitchen', label: 'أصناف متأخرة بالمطبخ', value: kpis ? int(kpis.lateKitchenItems) : DASH, tone: kpis && kpis.lateKitchenItems > 0 ? 'negative' : 'default', hint: kpis && kpis.lateKitchenItems > 0 ? 'أكثر من 30 دقيقة' : noAccess },
+        { id: 'waiting_guests', label: 'ضيوف في الانتظار', value: canRestaurant ? int(waitingGuests.length) : DASH, hint: noAccess },
+        { id: 'reservations_today', label: 'حجوزات اليوم', value: canRestaurant ? int(pendingReservations.length) : DASH, hint: noAccess },
+      ],
+    },
+    {
+      id: 'revenue',
+      title: 'إيراد المطعم اليوم',
+      cards: [
+        { id: 'today_revenue', label: 'إيراد اليوم', value: kpis ? money(kpis.todaySales) : (m ? money(m.todaySales) : DASH), tone: 'positive', to: '/sales' },
+        { id: 'today_orders', label: 'طلبات مفوترة', value: kpis ? int(kpis.todayOrders) : DASH, hint: noAccess },
+        { id: 'avg_ticket', label: 'متوسط الفاتورة', value: kpis ? money(kpis.avgTicket) : DASH, hint: noAccess },
+        { id: 'net_profit_month', label: 'صافي ربح الشهر', value: m ? money(m.netProfit) : DASH },
+      ],
+    },
+    {
+      id: 'kitchen_stock',
+      title: 'مخزن المطبخ',
+      cards: [
+        { id: 'low_stock', label: 'مكونات تحت حد الطلب', value: overview ? int(overview.lowStock.length) : (m?.lowStockCount != null ? int(m.lowStockCount) : DASH), tone: (overview?.lowStock.length ?? m?.lowStockCount ?? 0) > 0 ? 'warning' : 'default', to: '/inventory/reorder-planning' },
+        { id: 'out_of_stock', label: 'مكونات نفدت', value: m?.outOfStockCount != null ? int(m.outOfStockCount) : DASH, tone: (m?.outOfStockCount ?? 0) > 0 ? 'negative' : 'default', to: '/inventory' },
+        { id: 'today_purchases', label: 'مشتريات الخامات اليوم', value: m ? money(m.todayPurchases) : DASH, to: '/purchases' },
+        { id: 'payables', label: 'مستحقات الموردين', value: m ? money(m.totalPayables) : DASH, to: '/purchases' },
+      ],
+    },
+  ];
+
+  const progress: ActivityProgress[] = [];
+  if (occupancy != null) {
+    progress.push({ label: 'إشغال الطاولات', percent: occupancy, caption: `${int(kpis!.occupiedTables)} من ${int(kpis!.totalTables)} طاولة` });
+  }
+  if (m && m.profitMargin != null && m.profitMargin > 0) {
+    progress.push({ label: 'هامش الربح', percent: m.profitMargin, caption: `صافي ربح ${money(m.netProfit)}` });
+  }
+
+  const hourly: ActivityHourlyPoint[] | undefined = overview?.byHour.length
+    ? overview.byHour.map((h) => ({ hour: h.hour, revenue: num(h.total) }))
+    : undefined;
+
+  const sections: Array<ActivityListSection | null> = [
+    openOrders.length
+      ? {
+          id: 'open_orders',
+          title: 'الطلبات المفتوحة الآن',
+          emptyText: 'لا توجد طلبات مفتوحة.',
+          rows: openOrders.slice(0, 8).map((o) => ({
+            label: `#${o.orderNumber ?? o.id}`,
+            value: money(o.total),
+            meta: o.billRequested ? 'طلب الفاتورة' : `${int(o.items?.length ?? 0)} صنف`,
+          })),
+        }
+      : null,
+    overview?.topItems.length
+      ? {
+          id: 'top_dishes',
+          title: 'الوجبات الأكثر طلبًا اليوم',
+          emptyText: 'لا توجد مبيعات وجبات اليوم.',
+          rows: overview.topItems.slice(0, 6).map((i) => ({ label: i.productName, value: `${int(i.quantity)} طبق`, meta: money(i.revenue) })),
+        }
+      : null,
+    pendingReservations.length
+      ? {
+          id: 'reservations',
+          title: 'حجوزات اليوم',
+          emptyText: 'لا توجد حجوزات اليوم.',
+          rows: pendingReservations.slice(0, 6).map((r) => ({
+            label: r.customerName,
+            value: r.reservationTime || '—',
+            meta: `${int(r.guestsCount)} أفراد${r.tableNumber ? ` · طاولة ${r.tableNumber}` : ''}`,
+          })),
+        }
+      : null,
+    overview?.lowStock.length
+      ? {
+          id: 'kitchen_low_stock',
+          title: 'مكونات تحتاج إعادة طلب',
+          emptyText: 'مخزن المطبخ بمستوى آمن.',
+          rows: overview.lowStock.slice(0, 6).map((r) => ({ label: r.name, value: `${int(r.available)} متاح`, meta: `الحد الأدنى ${int(r.minStock)}` })),
+        }
+      : null,
+  ];
+
+  return {
+    kind: 'generic',
+    tiles: [],
+    kpiGroups,
+    progress,
+    hourly,
+    sections: sections.filter((x): x is ActivityListSection => x !== null),
+  };
+}
+
 /* ─── Generic ───────────────────────────────────────────────────────────── */
 
 async function buildGeneric(m: Metrics | null, ctx: BuildContext, businessType: string): Promise<ActivityDashboardData> {
@@ -1817,7 +1946,10 @@ export class ActivityDashboardService {
           case 'import_export': return buildImportExport(metrics, ctx);
           case 'logistics': return buildLogistics(metrics, ctx);
           case 'retail': return buildRetail(metrics, ctx, businessType);
-          default: return buildGeneric(metrics, ctx, businessType);
+          default:
+            return businessType === 'restaurant'
+              ? buildRestaurant(metrics, ctx)
+              : buildGeneric(metrics, ctx, businessType);
         }
       })();
 

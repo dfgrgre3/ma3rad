@@ -186,4 +186,59 @@ router.post('/metrics', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+const INSTALLATION_EVENT_TYPES = new Set([
+  'SETUP_STARTED', 'SETUP_COMPLETED', 'SETUP_FAILED', 'LICENSE_ACTIVATED', 'DEVICE_REGISTERED',
+]);
+
+// Device-facing installation funnel events. Same implicit device auth as
+// POST /errors: tenant is resolved server-side from the registered device.
+router.post('/installation-events', async (req, res, next) => {
+  try {
+    const db = getDb();
+    const {
+      deviceId = '', deviceCredential = '',
+      eventType = '', metadata = null,
+      tenantId: claimedTenantId = null,
+    } = req.body || {};
+
+    const type = String(eventType || '').trim().toUpperCase();
+    if (!INSTALLATION_EVENT_TYPES.has(type)) {
+      return res.status(400).json({ error: 'Unsupported installation event type' });
+    }
+
+    let tenantId = null;
+    if (deviceId) {
+      const device = await db.get(
+        'SELECT * FROM platform_devices WHERE hardware_id = ? OR id = ? LIMIT 1',
+        [deviceId, deviceId]
+      );
+      if (device) {
+        if (device.status !== 'ACTIVE' || !credentialMatches(device, deviceCredential)) {
+          return res.status(401).json({ error: 'Invalid device credential' });
+        }
+        tenantId = device.tenant_id;
+      }
+    }
+    if (!tenantId && claimedTenantId) {
+      const tenant = await db.get('SELECT id FROM platform_tenants WHERE id = ?', [claimedTenantId]);
+      if (tenant) tenantId = tenant.id;
+    }
+
+    const id = `iae_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    await db.run(
+      `INSERT INTO platform_analytics_events (id, event_type, actor_id, tenant_id, metadata, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        type,
+        deviceId ? String(deviceId).slice(0, 120) : null,
+        tenantId,
+        metadata != null ? JSON.stringify(metadata).slice(0, 8000) : null,
+        nowIso(),
+      ]
+    );
+    res.status(201).json({ success: true, data: { id } });
+  } catch (err) { next(err); }
+});
+
 module.exports = router;

@@ -14,11 +14,31 @@ import { CashierService } from '../src/services/domains/finance/CashierService.t
 
 const serviceProductId = 'prod_service_business_test';
 
+// Retired presets whose stored configuration declared a services-only business.
+// Legacy installs keep that stored config even after the preset leaves the
+// catalog, so the test writes it explicitly instead of resolving it through
+// the current profile catalog.
+const SERVICES_BUSINESS_TYPES = new Set([
+  'services', 'logistics', 'professional_services', 'education', 'healthcare_admin',
+]);
+
 function applyServicesProfile(db: DatabaseManager, businessType = 'services'): void {
   db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['businessType', businessType]);
+  const config = SERVICES_BUSINESS_TYPES.has(businessType)
+    ? {
+        businessType,
+        businessModel: 'services',
+        trackInventory: false,
+        units: ['SERVICE'],
+        customUnits: [],
+        productAttributes: ['فئة الخدمة', 'وصف الخدمة'],
+        additionalActivityIds: [],
+        schemaVersion: 1,
+      }
+    : getDefaultBusinessConfiguration(businessType);
   db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
     'businessProfileConfig',
-    JSON.stringify(getDefaultBusinessConfiguration(businessType)),
+    JSON.stringify(config),
   ]);
 }
 

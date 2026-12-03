@@ -3,7 +3,7 @@ import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { Play, RefreshCw, Loader2, ShieldCheck, ChevronDown, ChevronUp } from 'lucide-react';
-import { ConsistencyAuditService } from '../../../services/domains/finance/ConsistencyAuditService';
+import { ConsistencyAuditService, getApplicableAuditChecks, type AuditRunType } from '../../../services/domains/finance/ConsistencyAuditService';
 import { useToast } from '../../../components/ui/Toast';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 
@@ -46,6 +46,10 @@ const CHECK_LABELS: Record<string, string> = {
   STOCK_VS_TRANSACTIONS: 'المخزون مقابل حركات المخزون',
   STOCK_VS_BATCHES: 'المخزون مقابل الدفعات',
   INVENTORY_VS_GL: 'المخزون مقابل حسابات الأستاذ',
+  SALES_INVOICE_BALANCE: 'أرصدة فواتير البيع (الإجمالي − المدفوع)',
+  PURCHASE_INVOICE_BALANCE: 'أرصدة فواتير الموردين (الإجمالي − المدفوع)',
+  INSTALLMENT_PLAN_INTEGRITY: 'خطط التقسيط مقابل الأقساط المسددة',
+  PRODUCTION_ORDER_INTEGRITY: 'سلامة أوامر الإنتاج (الإكمال والتأخير)',
 };
 
 function fmtDateTime(value: string | null | undefined): string {
@@ -63,6 +67,8 @@ export const ConsistencyAuditPage: React.FC = () => {
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  const applicableChecks = useMemo(() => getApplicableAuditChecks(), []);
+  const [runScope, setRunScope] = useState<AuditRunType>('FULL');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, RunDetail>>({});
 
@@ -85,7 +91,7 @@ export const ConsistencyAuditPage: React.FC = () => {
   const runNow = async () => {
     setRunning(true);
     try {
-      const result = await Promise.resolve().then(() => service.runAudit({ runType: 'FULL' }));
+      const result = await Promise.resolve().then(() => service.runAudit({ runType: runScope }));
       toast.success(
         result.status === 'PASSED'
           ? 'اكتمل التدقيق — لا توجد فروقات'
@@ -138,6 +144,17 @@ export const ConsistencyAuditPage: React.FC = () => {
             >
               <RefreshCw className="w-4 h-4" />
             </button>
+            <select
+              value={runScope}
+              onChange={(e) => setRunScope(e.target.value as AuditRunType)}
+              aria-label="نطاق التدقيق"
+              className="rounded-xl border border-line bg-surface px-2 py-2 text-xs font-semibold text-ink"
+            >
+              <option value="FULL">تدقيق شامل ({applicableChecks.length} فحوص)</option>
+              {applicableChecks.map((c) => (
+                <option key={c} value={c}>{CHECK_LABELS[c] || c}</option>
+              ))}
+            </select>
             <ActivityGate element="run"><button
               type="button"
               onClick={runNow}

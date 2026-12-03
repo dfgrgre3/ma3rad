@@ -1,4 +1,5 @@
 import { getEffectiveBusinessType } from '../services/domains/config/BusinessTypeService';
+import { SettingsService } from '../services/domains/config/SettingsService';
 import { getBusinessProfile } from './businessProfiles';
 import { getActivityPageCopy } from './activityPageCopy';
 
@@ -21,6 +22,7 @@ export type ActivityDashboardKind =
   | 'manufacturing'
   | 'construction'
   | 'professional'
+  | 'restaurant'
   | 'retail'
   | 'distribution'
   | 'import_export'
@@ -59,6 +61,7 @@ const ACTIVITY_KIND: Record<string, ActivityDashboardKind> = {
   construction: 'construction',
   professional_services: 'professional',
   services: 'professional',
+  restaurant: 'restaurant',
   custom: 'generic',
   healthcare_admin: 'generic',
   import_export: 'import_export',
@@ -85,6 +88,7 @@ const KIND_NAV_LABEL: Record<ActivityDashboardKind, string> = {
   manufacturing: 'الإنتاج',
   construction: 'المشاريع',
   professional: 'الأعمال',
+  restaurant: 'المطعم',
   retail: 'المعرض',
   distribution: 'التوزيع',
   import_export: 'الاستيراد والتصدير',
@@ -111,6 +115,7 @@ const ACTIVITY_NAV_LABEL: Record<string, string> = {
   healthcare_admin: 'المنشأة',
   services: 'الخدمات',
   custom: 'نشاطي',
+  restaurant: 'المطعم',
 };
 
 export function getActivityDashboardKind(
@@ -122,13 +127,27 @@ export function getActivityDashboardKind(
   return (familyId && FAMILY_KIND[familyId]) || 'generic';
 }
 
+/** Display name for the selected activity; custom activities use the user's own label. */
+export function getActivityDisplayName(
+  businessType: string = getEffectiveBusinessType(),
+): string {
+  const profile = getBusinessProfile(businessType);
+  if (businessType === 'custom') {
+    return SettingsService.getValue('businessTypeLabel')?.trim() || profile.name.ar;
+  }
+  return profile.name.ar;
+}
+
 export function getActivityDashboardSpec(
   businessType: string = getEffectiveBusinessType(),
 ): ActivityDashboardSpec {
   const kind = getActivityDashboardKind(businessType);
+  const customLabel = businessType === 'custom'
+    ? SettingsService.getValue('businessTypeLabel')?.trim()
+    : '';
   return {
     kind,
-    navLabel: ACTIVITY_NAV_LABEL[businessType] ?? KIND_NAV_LABEL[kind],
+    navLabel: customLabel || ACTIVITY_NAV_LABEL[businessType] || KIND_NAV_LABEL[kind],
   };
 }
 
@@ -138,6 +157,15 @@ export function getActivityDashboardCopy(
 ): { title: string; description: string } {
   const copy = getActivityPageCopy('dashboard', businessType);
   const profile = getBusinessProfile(businessType);
+  const customLabel = businessType === 'custom'
+    ? SettingsService.getValue('businessTypeLabel')?.trim()
+    : '';
+  if (customLabel) {
+    return {
+      title: `لوحة ${customLabel}`,
+      description: `نظرة سريعة على مبيعات ${customLabel} اليوم والأداء والمخزون.`,
+    };
+  }
   return {
     title: copy?.title ?? `لوحة ${profile.name.ar}`,
     description: copy?.description ?? profile.description.ar,

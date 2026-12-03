@@ -95,7 +95,7 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
               title="فتح ملف العميل: كشف حساب، ولاء، توصيلات، ومتابعة"
               className="flex min-h-10 items-center gap-1 rounded-lg border border-line bg-surface px-2 text-xs font-bold text-ink-secondary transition hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:hover:bg-primary"
             >
-              <FolderOpen className="w-3.5 h-3.5" /> ملف العميل
+              <FolderOpen className="w-3.5 h-3.5" /> {copy.customerFileLabel}
             </button>
           )}
           {selectedCustomer && !isWalkIn && onClearCustomer && (
@@ -123,7 +123,7 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
             value={selectedCustomer ? selectedCustomer.name : customerSearch}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={`ابحث بالاسم أو الهاتف أو الكود${canSearchTaxNumber ? ' أو الرقم الضريبي' : ''}… (F3)`}
-            aria-label="بحث العميل"
+            aria-label={copy.customerSearchLabel}
             className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2.5 text-sm font-bold text-ink transition focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 "
           />
           <button
@@ -152,7 +152,7 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
         {!selectedCustomer && customerSearch.trim() && (
           <div className="selection-list absolute z-20 mt-1 max-h-64 w-full overflow-y-auto">
             {filteredCustomers.length === 0 ? (
-              <div className="selection-list__meta p-3 text-xs">لا توجد نتائج مطابقة — يمكنك إنشاء عميل جديد</div>
+              <div className="selection-list__meta p-3 text-xs">{copy.customerNoResults}</div>
             ) : (
               filteredCustomers.map((c) => (
                 <button
@@ -210,13 +210,13 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
               </div>
               {/* الحد الائتماني */}
               <div className="min-w-0 px-1.5 py-1 text-center" title="الحد الائتماني والمتاح منه">
-                <div className="flex flex-wrap items-center justify-center gap-1 text-xs font-bold text-muted "><CreditCard className="h-3.5 w-3.5 shrink-0" />الائتمان</div>
+                <div className="flex flex-wrap items-center justify-center gap-1 text-xs font-bold text-muted "><CreditCard className="h-3.5 w-3.5 shrink-0" />{copy.creditLabel}</div>
                 <div className="mt-0.5 break-words text-xs font-black leading-tight tabular-nums text-ink ">{CeramicMath.formatCurrency(selectedCustomer.creditLimit)}</div>
                 <div className={`break-words text-xs leading-tight ${availableCredit <= 0 ? 'font-bold text-danger dark:text-danger' : 'text-muted dark:text-muted'}`}>المتاح: {CeramicMath.formatCurrency(availableCredit)}</div>
               </div>
               {/* نقاط الولاء */}
               <div className="min-w-0 px-1.5 py-1 text-center" title="نقاط الولاء المتاحة للاستبدال">
-                <div className="flex flex-wrap items-center justify-center gap-1 text-xs font-bold text-muted "><Star className="h-3.5 w-3.5 shrink-0" />الولاء</div>
+                <div className="flex flex-wrap items-center justify-center gap-1 text-xs font-bold text-muted "><Star className="h-3.5 w-3.5 shrink-0" />{copy.loyaltyLabel}</div>
                 <div className="mt-0.5 break-words text-xs font-black leading-tight tabular-nums text-warning ">
                   {customerSummary?.loyaltyPoints != null ? `${customerSummary.loyaltyPoints} نقطة` : '—'}
                 </div>
@@ -237,7 +237,7 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
           {/* آخر تعاملات العميل */}
           {!isWalkIn && canViewCustomerFinancials && customerSummary && customerSummary.recentInvoices.length > 0 && (
             <div className="min-w-0 px-2.5 py-1">
-              <div className="mb-1 flex items-center gap-1 text-xs font-bold text-ink-secondary "><Receipt className="h-3.5 w-3.5" />آخر التعاملات</div>
+              <div className="mb-1 flex items-center gap-1 text-xs font-bold text-ink-secondary "><Receipt className="h-3.5 w-3.5" />{copy.recentTransactionsLabel}</div>
               <ul className="space-y-0.5">
                 {customerSummary.recentInvoices.slice(0, 3).map((inv) => (
                   <li key={inv.id} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">

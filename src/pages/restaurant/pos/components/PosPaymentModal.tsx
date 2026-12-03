@@ -5,7 +5,7 @@ import { Modal } from '../../../../components/ui/Modal';
 import { Button } from '../../../../components/ui/Button';
 import { FormField } from '../../../../components/ui/FormField';
 import { KITCHEN_STATUS_LABELS, fmt } from '../posShared';
-import type { BillPreview } from './PosCheckoutPanel';
+import type { BillPreview } from './RestaurantCheckoutPanel';
 import type { PosPaymentType } from '../useRestaurantPos';
 import type { BillTip } from '../../../../services/domains/restaurant/billAdjustments';
 

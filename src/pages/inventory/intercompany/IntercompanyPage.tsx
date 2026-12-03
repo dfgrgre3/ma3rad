@@ -45,7 +45,7 @@ interface DraftItem {
   unitPrice: string;
 }
 
-export const IntercompanyPage: React.FC = () => {
+export const IntercompanySupplyPanel: React.FC = () => {
   const toast = useToast();
   const service = useMemo(() => new IntercompanySupplyService(), []);
   const user = AuthService.getCurrentUser();
@@ -360,4 +360,4 @@ export const IntercompanyPage: React.FC = () => {
   );
 };
 
-export default IntercompanyPage;
+export default IntercompanySupplyPanel;

@@ -219,6 +219,21 @@ export class PayablesService {
     };
   }
 
+  /** Purchase orders issued but not fully received yet: spending that will become payables. */
+  public getOpenCommitments(): { orderCount: number; totalAmount: number; overdueDeliveries: number } {
+    this.actor();
+    try {
+      const row = this.db.query<{ c: number; t: number; late: number }>(`
+        SELECT COUNT(*) AS c, COALESCE(SUM(total_amount), 0) / 100.0 AS t,
+               COALESCE(SUM(CASE WHEN expected_date IS NOT NULL AND expected_date < date('now','localtime') THEN 1 ELSE 0 END), 0) AS late
+        FROM purchase_orders WHERE status IN ('SENT','CONFIRMED','PARTIAL')
+      `)[0];
+      return { orderCount: Number(row?.c || 0), totalAmount: Number(row?.t || 0), overdueDeliveries: Number(row?.late || 0) };
+    } catch {
+      return { orderCount: 0, totalAmount: 0, overdueDeliveries: 0 };
+    }
+  }
+
   public listSuppliers(): { id: string; name: string }[] {
     this.actor();
     return this.db.query<any>(`SELECT id, name FROM suppliers ORDER BY name LIMIT 500`)

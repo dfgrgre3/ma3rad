@@ -8,8 +8,59 @@ import { getEffectiveBusinessType } from '../../services/domains/config/Business
 import { ProductService } from '../../services/domains/products/ProductService';
 import { CustomerService } from '../../services/domains/customers/CustomerService';
 import { SalesService } from '../../services/domains/sales/SalesService';
+import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
+import { useBusinessProfileMeta } from '../../hooks/domains/config/useBusinessTerm';
 
 const DISMISS_KEY = 'ceramisys.dashboard.gettingStarted.dismissed';
+
+interface StepMeta {
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  detail: string;
+  labelKey: string;
+  detailKey: string;
+  customLabel?: (name: string) => string;
+  customDetail?: (name: string) => string;
+}
+
+const STEP_META: Record<string, StepMeta> = {
+  '/products': {
+    icon: Package,
+    label: 'أضف أول منتج أو خدمة',
+    detail: 'الأصناف التي ستبيعها أو تقدمها',
+    labelKey: 'getting-step-products',
+    detailKey: 'getting-step-products-detail',
+    customLabel: (name) => `أضف أول صنف أو خدمة في ${name}`,
+    customDetail: (name) => `الأصناف والخدمات التي سيقدمها ${name}`,
+  },
+  '/customers': {
+    icon: Users,
+    label: 'أضف أول عميل',
+    detail: 'حتى تتمكن من إصدار الفواتير وإدارة الذمم',
+    labelKey: 'getting-step-customers',
+    detailKey: 'getting-step-customers-detail',
+    customLabel: (name) => `أضف أول عميل في ${name}`,
+    customDetail: (name) => `حتى تتمكن من إصدار فواتير ${name} ومتابعة التحصيل`,
+  },
+  '/pos': {
+    icon: ReceiptText,
+    label: 'سجّل أول فاتورة بيع',
+    detail: 'من نقطة البيع مباشرة وبضعة نقرات',
+    labelKey: 'getting-step-pos',
+    detailKey: 'getting-step-pos-detail',
+    customLabel: (name) => `سجّل أول عملية بيع في ${name}`,
+    customDetail: (name) => `من شاشة البيع أو الكاشير في ${name} مباشرة`,
+  },
+  '/sales': {
+    icon: ReceiptText,
+    label: 'سجّل أول فاتورة بيع',
+    detail: 'من شاشة فواتير المبيعات',
+    labelKey: 'getting-step-sales',
+    detailKey: 'getting-step-sales-detail',
+    customLabel: (name) => `سجّل أول فاتورة بيع في ${name}`,
+    customDetail: (name) => `من شاشة فواتير مبيعات ${name}`,
+  },
+};
 
 type StepStatus = 'done' | 'todo' | 'unavailable';
 
@@ -33,6 +84,12 @@ export const GettingStartedCard: React.FC = () => {
   const refreshToken = useDashboardRefresh()?.refreshToken;
   const canAccess = useRouteAccess();
   const businessType = getEffectiveBusinessType();
+  const ui = useActivityElements('/dashboard');
+  const profileMeta = useBusinessProfileMeta();
+  const isCustom = profileMeta.businessType === 'custom';
+  const activityName = profileMeta.label;
+  const t = (id: string, fallback: string, customText?: (name: string) => string) =>
+    isCustom && customText ? customText(activityName) : ui[id]?.label ?? fallback;
   const [dismissed, setDismissed] = useState(() => {
     try {
       return localStorage.getItem(DISMISS_KEY) === '1';
@@ -51,7 +108,7 @@ export const GettingStartedCard: React.FC = () => {
       if (!to) return null;
       try {
         const done = await probe();
-        return { id: to, label: '', detail: '', icon: Package, targets: [to], status: done ? 'done' : 'todo' };
+        return { id: to, label: '', detail: '', icon: STEP_META[to]?.icon ?? Package, targets: [to], status: done ? 'done' : 'todo' };
       } catch {
         return null;
       }
@@ -63,16 +120,9 @@ export const GettingStartedCard: React.FC = () => {
       check(['/pos', '/sales'], async () => (await new SalesService().getStatsAsync()).count > 0),
     ]);
 
-    const meta: Record<string, { label: string; detail: string; icon: GettingStartedStep['icon'] }> = {
-      '/products': { label: 'أضف أول منتج أو خدمة', detail: 'الأصناف التي ستبيعها أو تقدمها', icon: Package },
-      '/customers': { label: 'أضف أول عميل', detail: 'حتى تتمكن من إصدار الفواتير وإدارة الذمم', icon: Users },
-      '/pos': { label: 'سجّل أول فاتورة بيع', detail: 'من نقطة البيع مباشرة وبضعة نقرات', icon: ReceiptText },
-      '/sales': { label: 'سجّل أول فاتورة بيع', detail: 'من شاشة فواتير المبيعات', icon: ReceiptText },
-    };
-
     const resolved = [products, customers, sales]
       .filter((step): step is GettingStartedStep => step !== null)
-      .map((step) => ({ ...step, ...meta[step.targets[0]] }));
+      .map((step) => ({ ...step }));
 
     setSteps(resolved);
   }, [canAccess, businessType]);
@@ -98,22 +148,22 @@ export const GettingStartedCard: React.FC = () => {
 
   return (
     <section
-      aria-label="خطوات البدء السريع"
+      aria-label={t('getting-started-aria', 'خطوات البدء السريع', (name) => `خطوات بدء ${name}`)}
       className="relative overflow-hidden rounded-xl border border-[#c7e0f4] bg-[#f4faff] p-3.5 dark:border-[#2d4a63] dark:bg-[#1d2a36]"
     >
       <div className="absolute inset-y-0 right-0 w-1 bg-[#0078d4]" aria-hidden="true" />
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-extrabold text-[#1b1b1b] dark:text-[#f0f0f0]">
           <Rocket className="h-4 w-4 text-[#0078d4]" aria-hidden="true" />
-          خطوات البدء السريع
+          {t('getting-started-title', 'خطوات البدء السريع', (name) => `خطوات بدء ${name}`)}
           <span className="rounded-full bg-[#0078d4]/10 px-2 py-0.5 text-[10px] font-bold text-[#0078d4]">
-            أنجزت {doneCount} من {steps.length}
+            {t('getting-started-progress', 'أنجزت {done} من {total}').replace('{done}', String(doneCount)).replace('{total}', String(steps.length))}
           </span>
         </div>
         <button
           type="button"
           onClick={dismiss}
-          aria-label="إخفاء خطوات البدء"
+          aria-label={t('getting-started-dismiss', 'إخفاء خطوات البدء', (name) => `إخفاء خطوات بدء ${name}`)}
           className="rounded-md p-1 text-[#767676] transition hover:bg-black/5 hover:text-[#1b1b1b] dark:hover:bg-white/10 dark:hover:text-white"
         >
           <X className="h-4 w-4" aria-hidden="true" />
@@ -123,6 +173,13 @@ export const GettingStartedCard: React.FC = () => {
         {steps.map((step) => {
           const Icon = step.icon;
           const isDone = step.status === 'done';
+          const meta = STEP_META[step.targets[0]];
+          const stepLabel = meta
+            ? t(meta.labelKey, meta.label, meta.customLabel)
+            : step.label;
+          const stepDetail = meta
+            ? t(meta.detailKey, meta.detail, meta.customDetail)
+            : step.detail;
           const inner = (
             <>
               <span
@@ -134,9 +191,9 @@ export const GettingStartedCard: React.FC = () => {
               </span>
               <span className="min-w-0 flex-1">
                 <span className={`block truncate text-[12px] font-bold ${isDone ? 'text-[#767676] line-through dark:text-[#a6a6a6]' : 'text-[#1b1b1b] dark:text-[#f0f0f0]'}`}>
-                  {step.label}
+                  {stepLabel}
                 </span>
-                <span className="block truncate text-[10px] text-[#767676] dark:text-[#a6a6a6]">{step.detail}</span>
+                <span className="block truncate text-[10px] text-[#767676] dark:text-[#a6a6a6]">{stepDetail}</span>
               </span>
             </>
           );

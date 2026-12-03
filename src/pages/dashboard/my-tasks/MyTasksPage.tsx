@@ -18,6 +18,10 @@ import { PermissionService } from '../../../services/domains/auth/PermissionServ
 import { NotificationService, type Notification } from '../../../services/domains/notifications/NotificationService';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { localDateString } from '../../../utils/shared/date';
+import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
+import { isActivityPathHidden } from '../../../config/activityPageVisibility';
+import { getActivityTaskSections } from './activityTaskSources';
+import { getEffectiveBusinessType } from '../../../services/domains/config/BusinessTypeService';
 
 interface ProjectTaskRow {
   id: string;
@@ -29,7 +33,7 @@ interface ProjectTaskRow {
   dueDate: string | null;
 }
 
-type TaskKind = 'approval' | 'projectTask' | 'notification';
+type TaskKind = 'approval' | 'projectTask' | 'notification' | 'activity';
 
 interface TaskItem {
   key: string;
@@ -39,6 +43,7 @@ interface TaskItem {
   meta: string;
   link: string;
   tone: 'danger' | 'warning' | 'primary' | 'muted';
+  badge?: string;
 }
 
 const APPROVAL_TYPE_LABEL: Record<string, string> = {
@@ -84,9 +89,16 @@ export const MyTasksPage: React.FC = () => {
   const approvalService = useMemo(() => new ApprovalService(), []);
   const notificationService = useMemo(() => new NotificationService(), []);
   const user = AuthService.getCurrentUser();
+  const el = useActivityElements('/dashboard/my-tasks');
+  const showProjectTasks = el['project-tasks']?.visible !== false;
+  const businessType = getEffectiveBusinessType();
+  const approvalLabel = (type: string) => el[`approval-${type}`]?.label ?? APPROVAL_TYPE_LABEL[type] ?? 'طلب اعتماد';
+  const safeLink = (link: string) => (isActivityPathHidden(link, businessType) ? '/notifications' : link);
 
   const [items, setItems] = useState<TaskItem[]>([]);
   const [counts, setCounts] = useState({ approvals: 0, tasks: 0, notifications: 0 });
+  const [activityCounts, setActivityCounts] = useState<Record<string, number>>({});
+  const activitySections = useMemo(() => getActivityTaskSections(businessType), [businessType]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -117,7 +129,7 @@ export const MyTasksPage: React.FC = () => {
             key: `ap-${r.id}`,
             kind: 'approval',
             title: r.title,
-            subtitle: `${APPROVAL_TYPE_LABEL[r.requestType] || 'طلب اعتماد'} · ${r.requestNumber}${r.requestedBy === user?.id ? ' · طلبك' : ''}`,
+            subtitle: `${approvalLabel(r.requestType)} · ${r.requestNumber}${r.requestedBy === user?.id ? ' · طلبك' : ''}`,
             meta: r.createdAt ? r.createdAt.replace('T', ' ').slice(0, 16) : '',
             link: '/approvals',
             tone: r.priority === 'URGENT' || r.priority === 'HIGH' ? 'danger' : 'warning',
@@ -145,7 +157,7 @@ export const MyTasksPage: React.FC = () => {
         }
       }
       const nameList = [...names];
-      if (nameList.length > 0) {
+      if (showProjectTasks && nameList.length > 0) {
         const placeholders = nameList.map(() => '?').join(',');
         taskRows = db.query<ProjectTaskRow>(
           `SELECT t.id, t.project_id AS projectId, p.name AS projectName, t.title,
@@ -174,6 +186,15 @@ export const MyTasksPage: React.FC = () => {
       }
       setCounts((c) => ({ ...c, tasks: taskRows.length }));
 
+      // 2b) قوائم العمل الخاصة بالنشاط (إنتاج وصيانة / حجوزات وفواتير / عروض أسعار)
+      const nextActivityCounts: Record<string, number> = {};
+      for (const section of activitySections) {
+        const rows = section.load({ db, today, userNames: nameList });
+        nextActivityCounts[section.label] = rows.length;
+        for (const row of rows) next.push({ ...row, kind: 'activity', link: safeLink(row.link) });
+      }
+      setActivityCounts(nextActivityCounts);
+
       // 3) إشعارات غير مقروءة تتطلب متابعة
       const unread: Notification[] = user?.id
         ? notificationService.getNotifications(user.id, true).slice(0, 15)
@@ -185,7 +206,7 @@ export const MyTasksPage: React.FC = () => {
           title: n.title,
           subtitle: n.message,
           meta: n.createdAt ? n.createdAt.replace('T', ' ').slice(0, 16) : '',
-          link: notificationLink(n),
+          link: safeLink(notificationLink(n)),
           tone: n.type.startsWith('OPS_') ? 'warning' : 'muted',
         });
       }
@@ -197,7 +218,8 @@ export const MyTasksPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [approvalService, notificationService, db, canApprove, canViewInbox, user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [approvalService, notificationService, db, canApprove, canViewInbox, user, showProjectTasks, businessType, activitySections]);
 
   useEffect(() => {
     load();
@@ -213,6 +235,11 @@ export const MyTasksPage: React.FC = () => {
       label: 'مهمة مشروع',
       icon: <ClipboardList className="h-3.5 w-3.5" />,
       cls: 'bg-accent-soft text-primary border-accent-border',
+    },
+    activity: {
+      label: 'تشغيل',
+      icon: <ListTodo className="h-3.5 w-3.5" />,
+      cls: 'bg-success-soft text-success border-success-border',
     },
     notification: {
       label: 'تنبيه',
@@ -236,7 +263,9 @@ export const MyTasksPage: React.FC = () => {
         icon={<ListTodo className="h-5 w-5" />}
         eyebrow="مهامي"
         title="المهام المطلوبة مني"
-        description="كل ما ينتظر إجراءك في مكان واحد: موافقات، مهام مشاريع مسندة إليك، وتنبيهات غير مقروءة تتطلب متابعة."
+        description={el.description?.label ?? (showProjectTasks
+          ? 'كل ما ينتظر إجراءك في مكان واحد: موافقات، مهام مشاريع مسندة إليك، وتنبيهات غير مقروءة تتطلب متابعة.'
+          : 'كل ما ينتظر إجراءك في مكان واحد: موافقات وتنبيهات غير مقروءة تتطلب متابعة.')}
         actions={
           <Button
             variant="primary"
@@ -251,11 +280,12 @@ export const MyTasksPage: React.FC = () => {
       />
 
       {/* Summary chips */}
-      <section className="grid grid-cols-3 gap-3">
+      <section className={`grid gap-3 ${'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'}`}>
         {(
           [
             ['موافقات', counts.approvals, CheckSquare, '/approvals'],
-            ['مهام مشاريع', counts.tasks, ClipboardList, '/projects'],
+            ...activitySections.map((sec) => [sec.label, activityCounts[sec.label] ?? 0, ListTodo, sec.link] as const),
+            ...(showProjectTasks ? [['مهام مشاريع', counts.tasks, ClipboardList, '/projects'] as const] : []),
             ['تنبيهات غير مقروءة', counts.notifications, Bell, '/notifications'],
           ] as const
         ).map(([label, value, Icon, link]) => (
@@ -303,7 +333,7 @@ export const MyTasksPage: React.FC = () => {
                 >
                   <span className={`inline-flex shrink-0 items-center gap-1 rounded-[2px] border px-2 py-0.5 text-[10px] font-bold ${km.cls}`}>
                     {km.icon}
-                    {km.label}
+                    {item.badge ?? km.label}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className={`block truncate text-sm font-bold ${toneCls(item.tone)}`}>

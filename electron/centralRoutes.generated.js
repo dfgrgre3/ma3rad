@@ -3,7 +3,7 @@
  * Source: central-server/routeManifest.js
  * Regenerate with: node central-server/scripts/generate-routes.mjs
  *
- * 256 allowlisted endpoint pattern(s).
+ * 259 allowlisted endpoint pattern(s).
  */
 
 const ROUTE_DEFINITIONS = [
@@ -610,6 +610,18 @@ const ROUTE_DEFINITIONS = [
     "pattern": "/api/v1/admin/integrations/adapters/:type/ingest",
     "methods": [
       "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/integrations/restaurant/delivery-webhook/:platform",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/integrations/restaurant/delivery-webhook/events",
+    "methods": [
+      "GET"
     ]
   },
   {
@@ -1487,6 +1499,12 @@ const ROUTE_DEFINITIONS = [
   },
   {
     "pattern": "/api/v1/telemetry/metrics",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/telemetry/installation-events",
     "methods": [
       "POST"
     ]

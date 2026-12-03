@@ -44,6 +44,7 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/workshop', all: ['operations.view'] },
   { path: '/education', all: ['customers.view'] },
   { path: '/ceramics', all: ['sales.view'] },
+  { path: '/retail/display-units', all: ['sales.view'] },
   { path: '/retail', all: ['sales.view'] },
   { path: '/time-billing', all: ['projects.view'] },
   { path: '/sales', all: ['sales.view'] },

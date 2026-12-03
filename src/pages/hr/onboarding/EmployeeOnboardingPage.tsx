@@ -1,4 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  employeeOnboardingBoardService,
+  type OnboardingRecord,
+  type OnboardingStatus,
+  type OnboardingTaskKey as TaskKey,
+  type WarehouseIssueRecord,
+} from '../../../services/domains/hr/EmployeeOnboardingBoardService';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { StatCard as UiStatCard } from '../../../components/ui/Card';
 import {
@@ -14,142 +21,12 @@ import {
   PackageCheck,
   Plus,
   ShieldAlert,
-  ShieldCheck,
   Shirt,
   UserCheck,
   Warehouse,
 } from 'lucide-react';
 
-type OnboardingStatus = 'IN_PROGRESS' | 'PENDING_REQUIREMENTS' | 'READY_FOR_WORK' | 'READY_WITH_EXCEPTION';
-
-type TaskKey =
-  | 'fileReview'
-  | 'contractPrep'
-  | 'attendanceReg'
-  | 'cardIssue'
-  | 'uniformDelivery'
-  | 'ppeDelivery'
-  | 'factoryTraining'
-  | 'commencementApproval';
-
-interface WarehouseIssueRecord {
-  id: string;
-  issueNumber: string;
-  warehouseName: string;
-  itemName: string;
-  category: 'زي عمل' | 'خوذة' | 'قفازات' | 'أحذية سلامة' | 'أخرى';
-  quantity: number;
-  deliveryDate: string;
-  employeeAccount: string;
-}
-
-interface OnboardingRecord {
-  id: string;
-  employeeCode: string;
-  employeeName: string;
-  startDate: string;
-  department: string;
-  jobTitle: string;
-  supervisor: string;
-  trainingPlan: string;
-  missingDocuments: string[];
-  safetyInstructionsSigned: boolean;
-  internalRegulationsSigned: boolean;
-  custodyRequired: boolean;
-  custodyAcknowledged: boolean;
-  tasks: Record<TaskKey, boolean>;
-  warehouseIssues: WarehouseIssueRecord[];
-  approvedException: {
-    active: boolean;
-    reason: string;
-    approvedBy: string;
-    approvedAt: string;
-  } | null;
-  status: OnboardingStatus;
-}
-
 const todayStr = () => new Date().toISOString().slice(0, 10);
-
-const INITIAL_RECORDS: OnboardingRecord[] = [
-  {
-    id: 'onb-1',
-    employeeCode: 'EMP-2041',
-    employeeName: 'أحمد محمود عبد الرحمن',
-    startDate: todayStr(),
-    department: 'الإنتاج - خط الفرز',
-    jobTitle: 'فني تشغيل ماكينات',
-    supervisor: 'م. خالد السيد',
-    trainingPlan: 'خطة تعريف المصنع والسلامة المهنية (3 أيام)',
-    missingDocuments: ['فيش وتشبيه', 'شهادة الخدمة العسكرية'],
-    safetyInstructionsSigned: true,
-    internalRegulationsSigned: true,
-    custodyRequired: true,
-    custodyAcknowledged: false,
-    tasks: {
-      fileReview: false,
-      contractPrep: true,
-      attendanceReg: true,
-      cardIssue: false,
-      uniformDelivery: true,
-      ppeDelivery: false,
-      factoryTraining: false,
-      commencementApproval: false,
-    },
-    warehouseIssues: [
-      {
-        id: 'wh-101',
-        issueNumber: 'ISS-PPE-0041',
-        warehouseName: 'مخزن مهمات الوقاية',
-        itemName: 'زي عمل موحد (أفرول)',
-        category: 'زي عمل',
-        quantity: 2,
-        deliveryDate: todayStr(),
-        employeeAccount: 'EMP-2041 - أحمد محمود عبد الرحمن',
-      },
-    ],
-    approvedException: null,
-    status: 'PENDING_REQUIREMENTS',
-  },
-  {
-    id: 'onb-2',
-    employeeCode: 'EMP-2042',
-    employeeName: 'سارة علي حسن',
-    startDate: todayStr(),
-    department: 'مراقبة الجودة',
-    jobTitle: 'مفتش جودة أول',
-    supervisor: 'م. نهى إبراهيم',
-    trainingPlan: 'برنامج معايير الجودة والسلامة المخبرية',
-    missingDocuments: [],
-    safetyInstructionsSigned: true,
-    internalRegulationsSigned: true,
-    custodyRequired: false,
-    custodyAcknowledged: true,
-    tasks: {
-      fileReview: true,
-      contractPrep: true,
-      attendanceReg: true,
-      cardIssue: true,
-      uniformDelivery: true,
-      ppeDelivery: true,
-      factoryTraining: true,
-      commencementApproval: true,
-    },
-    warehouseIssues: [
-      {
-        id: 'wh-102',
-        issueNumber: 'ISS-PPE-0038',
-        warehouseName: 'مخزن مهمات الوقاية',
-        itemName: 'خوذة سلامة + قفازات + حذاء سيفتي',
-        category: 'أخرى',
-        quantity: 3,
-        deliveryDate: todayStr(),
-        employeeAccount: 'EMP-2042 - سارة علي حسن',
-      },
-    ],
-    approvedException: null,
-    status: 'READY_FOR_WORK',
-  },
-];
 
 const TASK_DEFINITIONS: Array<{
   key: TaskKey;
@@ -194,10 +71,20 @@ const isAllMandatoryCompleted = (rec: OnboardingRecord): boolean => {
 };
 
 export const EmployeeOnboardingPage: React.FC = () => {
-  const [records, setRecords] = useState<OnboardingRecord[]>(INITIAL_RECORDS);
-  const [selectedId, setSelectedId] = useState<string>(INITIAL_RECORDS[0].id);
+  const [records, setRecords] = useState<OnboardingRecord[]>([]);
+  const [selectedId, setSelectedId] = useState<string>('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const loaded = employeeOnboardingBoardService.list();
+      setRecords(loaded);
+      setSelectedId((prev) => prev || loaded[0]?.id || '');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذر تحميل سجلات التهيئة.');
+    }
+  }, []);
 
   // Warehouse issue modal state
   const [warehouseModalOpen, setWarehouseModalOpen] = useState(false);
@@ -240,7 +127,14 @@ export const EmployeeOnboardingPage: React.FC = () => {
   }, [records]);
 
   const updateRecord = (id: string, updater: (rec: OnboardingRecord) => OnboardingRecord) => {
-    setRecords((prev) => prev.map((r) => (r.id === id ? updater(r) : r)));
+    const current = records.find((r) => r.id === id);
+    if (!current) return;
+    try {
+      const saved = employeeOnboardingBoardService.save(updater(current));
+      setRecords((prev) => prev.map((r) => (r.id === id ? saved : r)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذر حفظ التعديل.');
+    }
   };
 
   const handleTaskAction = (rec: OnboardingRecord, key: TaskKey) => {
@@ -304,7 +198,7 @@ export const EmployeeOnboardingPage: React.FC = () => {
   const handleConfirmWarehouseIssue = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected) return;
-    const issueNumber = `ISS-PPE-${String(Math.floor(1000 + Math.random() * 9000))}`;
+    const issueNumber = employeeOnboardingBoardService.nextIssueNumber();
     const newIssue: WarehouseIssueRecord = {
       id: `wh-${Date.now()}`,
       issueNumber,
@@ -349,39 +243,24 @@ export const EmployeeOnboardingPage: React.FC = () => {
   const handleCreateOnboarding = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newForm.employeeName.trim() || !newForm.department.trim()) return;
-    const id = `onb-${Date.now()}`;
-    const created: OnboardingRecord = {
-      id,
-      employeeCode: newForm.employeeCode.trim() || `EMP-${Math.floor(2100 + Math.random() * 900)}`,
-      employeeName: newForm.employeeName.trim(),
-      startDate: newForm.startDate,
-      department: newForm.department.trim(),
-      jobTitle: newForm.jobTitle.trim() || 'موظف جديد',
-      supervisor: newForm.supervisor.trim() || 'غير محدد',
-      trainingPlan: newForm.trainingPlan.trim(),
-      missingDocuments: ['صورة البطاقة', 'مسوغات التعيين'],
-      safetyInstructionsSigned: false,
-      internalRegulationsSigned: false,
-      custodyRequired: newForm.custodyRequired,
-      custodyAcknowledged: !newForm.custodyRequired,
-      tasks: {
-        fileReview: false,
-        contractPrep: false,
-        attendanceReg: false,
-        cardIssue: false,
-        uniformDelivery: false,
-        ppeDelivery: false,
-        factoryTraining: false,
-        commencementApproval: false,
-      },
-      warehouseIssues: [],
-      approvedException: null,
-      status: 'IN_PROGRESS',
-    };
-    setRecords((prev) => [created, ...prev]);
-    setSelectedId(id);
-    setNewModalOpen(false);
-    setNotice(`تمت إضافة ${created.employeeName} إلى شاشة مباشرة العمل والتهيئة.`);
+    try {
+      const created = employeeOnboardingBoardService.create({
+        employeeCode: newForm.employeeCode,
+        employeeName: newForm.employeeName,
+        startDate: newForm.startDate,
+        department: newForm.department,
+        jobTitle: newForm.jobTitle,
+        supervisor: newForm.supervisor,
+        trainingPlan: newForm.trainingPlan,
+        custodyRequired: newForm.custodyRequired,
+      });
+      setRecords((prev) => [created, ...prev]);
+      setSelectedId(created.id);
+      setNewModalOpen(false);
+      setNotice(`تمت إضافة ${created.employeeName} إلى شاشة مباشرة العمل والتهيئة.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر إنشاء سجل التهيئة.');
+    }
   };
 
   return (

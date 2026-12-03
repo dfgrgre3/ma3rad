@@ -2,6 +2,7 @@ const path = require('path');
 const fs = require('fs/promises');
 const fsSync = require('fs');
 const { execFile } = require('child_process');
+const { randomUUID } = require('crypto');
 const net = require('net');
 
 const NETWORK_PRINTER_PORT = 9100;
@@ -90,6 +91,23 @@ function registerPrintingHandlers({ ipcMain, validateIpcSender, appDataDir, MAX_
     });
   }
 
+  // macOS / Linux: spool a RAW job through CUPS.
+  async function sendRawViaCups(bytes, printerName) {
+    const tempFile = path.join(appDataDir, `escpos-${Date.now()}-${randomUUID()}.bin`);
+    try {
+      await fs.writeFile(tempFile, Buffer.from(bytes));
+      await new Promise((resolve, reject) => {
+        // -o raw sends the bytes untouched (ESC/POS passthrough).
+        execFile(CUPS_LP, ['-d', printerName, '-o', 'raw', tempFile], { timeout: 15000 }, (err) => {
+          if (err) reject(err); else resolve();
+        });
+      });
+      return { ok: true };
+    } finally {
+      fsSync.rmSync(tempFile, { force: true });
+    }
+  }
+
   ipcMain.handle('print:raw', async (event, { bytes, printerName, transport, host, port }) => {
     validateIpcSender(event);
     let tempFile = null;
@@ -115,7 +133,7 @@ function registerPrintingHandlers({ ipcMain, validateIpcSender, appDataDir, MAX_
       }
 
       if (process.platform === 'win32') {
-        tempFile = path.join(appDataDir, `escpos-${Date.now()}.bin`);
+        tempFile = path.join(appDataDir, `escpos-${Date.now()}-${randomUUID()}.bin`);
         await fs.writeFile(tempFile, buf);
         const b64TempFile = Buffer.from(tempFile, 'utf8').toString('base64');
         const b64PrinterName = Buffer.from(String(printerName || ''), 'utf8').toString('base64');
@@ -172,6 +190,9 @@ function registerPrintingHandlers({ ipcMain, validateIpcSender, appDataDir, MAX_
         await runPowerShell(ps);
         return { ok: true };
       }
+
+      // macOS / Linux: fall back to the CUPS raw spooler.
+      return await sendRawViaCups(buf, printerName);
     } catch (error) {
       return { ok: false, error: String(error) };
     } finally {
@@ -179,26 +200,15 @@ function registerPrintingHandlers({ ipcMain, validateIpcSender, appDataDir, MAX_
     }
   });
 
-  // macOS / Linux: spool a RAW job through CUPS.
   ipcMain.handle('print:rawCups', async (event, { bytes, printerName }) => {
     validateIpcSender(event);
-    const tempFile = path.join(appDataDir, `escpos-${Date.now()}.bin`);
     try {
       if (!isValidPrintBytes(bytes, MAX_PRINT_DATA) || !printerName) {
         return { ok: false, error: 'معطيات الطباعة غير مكتملة' };
       }
-      await fs.writeFile(tempFile, Buffer.from(bytes));
-      await new Promise((resolve, reject) => {
-        // -o raw sends the bytes untouched (ESC/POS passthrough).
-        execFile(CUPS_LP, ['-d', printerName, '-o', 'raw', tempFile], { timeout: 15000 }, (err) => {
-          if (err) reject(err); else resolve();
-        });
-      });
-      return { ok: true };
+      return await sendRawViaCups(bytes, printerName);
     } catch (error) {
       return { ok: false, error: String(error) };
-    } finally {
-      fsSync.rmSync(tempFile, { force: true });
     }
   });
 }

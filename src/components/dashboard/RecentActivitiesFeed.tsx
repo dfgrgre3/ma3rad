@@ -1,6 +1,7 @@
 import React from 'react';
 import { Activity, CheckCircle, Package, PackagePlus } from 'lucide-react';
 import type { RecentActivityItem } from '../../types/dashboard/components';
+import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
 
 const getActivityIcon = (type: string) => {
   switch (type) {
@@ -30,15 +31,18 @@ interface RecentActivitiesFeedProps {
 }
 
 export const RecentActivitiesFeed: React.FC<RecentActivitiesFeedProps> = ({ recentActivities }) => {
+  const ui = useActivityElements('/dashboard');
+  const t = (id: string, fallback: string) => ui[id]?.label ?? fallback;
+  const shown = (id: string) => ui[id]?.visible !== false;
   return (
     <div className="bg-surface p-3.5 rounded-xl border border-line shadow-xs">
       <div className="flex items-center justify-between mb-2">
-        <h3 className="text-xs font-bold text-ink dark:text-white">الأنشطة الأخيرة بالنظام</h3>
-        <span className="text-[10px] text-muted">آخر العمليات المعتمدة</span>
+        <h3 className="text-xs font-bold text-ink dark:text-white">{t('recent-title','الأنشطة الأخيرة بالنظام')}</h3>
+        <span className="text-[10px] text-muted">{t('recent-subtitle','آخر العمليات المعتمدة')}</span>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
         {recentActivities.length === 0 ? (
-          <div className="col-span-2 text-center py-4 text-xs text-muted">لا توجد عمليات مسجلة حديثاً</div>
+          <div className="col-span-2 text-center py-4 text-xs text-muted">{t('recent-empty','لا توجد عمليات مسجلة حديثاً')}</div>
         ) : (
           // Activities are already sorted by date (newest first) from the service
           recentActivities.map((activity, idx) => (

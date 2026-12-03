@@ -314,12 +314,121 @@ const ACTIVITY_EXACT_HIDDEN_PATHS: Record<string, string[]> = {
 };
 
 /**
+ * Back-office and system prefixes every fully-specialized activity keeps:
+ * dashboards, reports, approvals, documents, HR, branches/warehouses and the
+ * settings/admin/maintenance surface. Module guards still apply on top, so a
+ * prefix listed here only stays reachable when its module is enabled.
+ */
+const SHARED_ACTIVITY_PREFIXES = [
+  '/dashboard',
+  '/reports',
+  '/approvals',
+  '/documents',
+  '/contracts',
+  '/employees',
+  '/hr',
+  '/branches',
+  '/warehouses',
+  '/settings',
+  '/users',
+  '/admin',
+  '/notifications',
+  '/audit',
+  '/security',
+  '/backup',
+  '/system-health',
+  '/data-import',
+  '/central-activation',
+  '/custom',
+];
+
+/** Showroom/retail surface shared by ceramics and showroom activities. */
+const RETAIL_ACTIVITY_PREFIXES = [
+  '/pos',
+  '/sales',
+  '/daily',
+  '/orders',
+  '/quotations',
+  '/returns',
+  '/retail',
+  '/products',
+  '/categories',
+  '/brands',
+  '/pricing',
+  '/promotions',
+  '/inventory',
+  '/customers',
+  '/crm',
+  '/suppliers',
+  '/purchases',
+  '/finance',
+  '/cashboxes',
+  '/partners',
+  '/projects',
+  '/deliveries',
+];
+
+/**
  * Dedicated surface for activities that fully specialize the app: only the
  * listed prefixes stay visible and every other path is hidden. Explicit
  * hidden-path rules above still win inside the allowlist, so family/activity
  * entries keep subtracting pages from the allowed surface.
  */
 const ACTIVITY_VISIBLE_PREFIXES: Record<string, string[]> = {
+  // سيراميك وبورسلين: showroom retail surface plus the dedicated /ceramics
+  // page. No factory floor, hotel, school, fleet, workshop or restaurant POS.
+  ceramics: [...SHARED_ACTIVITY_PREFIXES, '/ceramics', ...RETAIL_ACTIVITY_PREFIXES],
+  // المعارض ومحلات البيع: same retail surface without the ceramics page.
+  showroom: [...SHARED_ACTIVITY_PREFIXES, ...RETAIL_ACTIVITY_PREFIXES],
+  // التصنيع والإنتاج: factory-operations only — production, plants, warehouses,
+  // purchasing, finance, HR, reports and documents. No sales floor, customers,
+  // POS, projects or service-vertical pages.
+  manufacturing: [
+    ...SHARED_ACTIVITY_PREFIXES,
+    '/manufacturing',
+    '/inventory',
+    '/products',
+    '/categories',
+    '/brands',
+    '/pricing',
+    '/suppliers',
+    '/purchases',
+    '/daily',
+    '/finance',
+    '/operations',
+    '/factories',
+    '/facility-management',
+    '/logistics',
+  ],
+  // نشاط آخر مخصص: generic business surface — sales, catalog, stock,
+  // customers/CRM, purchasing, finance, projects, time-billing and operations.
+  // POS, manufacturing floor, hospitality, workshop, school, fleet and retail
+  // pages stay hidden (family + exclusive rules still subtract on top).
+  custom: [
+    ...SHARED_ACTIVITY_PREFIXES,
+    '/sales',
+    '/daily',
+    '/orders',
+    '/quotations',
+    '/returns',
+    '/products',
+    '/categories',
+    '/brands',
+    '/pricing',
+    '/inventory',
+    '/customers',
+    '/crm',
+    '/suppliers',
+    '/purchases',
+    '/finance',
+    '/cashboxes',
+    '/projects',
+    '/time-billing',
+    '/operations',
+    '/factories',
+    '/facility-management',
+    '/logistics',
+  ],
   // مطاعم ومقاهي: every /restaurant/* screen plus the shared sales, catalog,
   // stock, customers, finance, operations and reports pages the restaurant
   // profile enables. The generic dashboard, retail POS, manufacturing,

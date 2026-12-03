@@ -106,7 +106,7 @@ function normalizePunchLine(line, protocol) {
     const adms = parseAdmsLine(text);
     if (adms) return adms;
     return {
-      employeeCode: /^[\w\-]{1,32}$/.test(text) ? text : null,
+      employeeCode: /^[\w-]{1,32}$/.test(text) ? text : null,
       deviceTimestamp: null,
       deviceEventType: 'UNKNOWN',
       rawData: text.slice(0, MAX_LINE_LENGTH),
@@ -114,7 +114,7 @@ function normalizePunchLine(line, protocol) {
   }
   // Unknown protocol: forward the raw line so nothing is silently dropped.
   return {
-    employeeCode: /^[\w\-]{1,32}$/.test(text) ? text : null,
+    employeeCode: /^[\w-]{1,32}$/.test(text) ? text : null,
     deviceTimestamp: null,
     deviceEventType: 'UNKNOWN',
     rawData: text.slice(0, MAX_LINE_LENGTH),

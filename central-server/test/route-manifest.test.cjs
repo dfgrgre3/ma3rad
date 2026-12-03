@@ -81,6 +81,13 @@ test('permission-guarded routes declare at least one permission code', () => {
     // Live controls endpoints for desktop/client apps (device credential auth).
     '/api/v1/client/live-controls',
     '/api/v1/client/live-controls/commands/:commandId/result',
+    // Device-authenticated establishment profile pull.
+    '/api/v1/configuration/establishment',
+    // Device-authenticated installation funnel events.
+    '/api/v1/telemetry/installation-events',
+    // Public inbound delivery webhook — external platforms post here; the
+    // route enforces an optional shared secret, no staff session exists.
+    '/api/v1/admin/integrations/restaurant/delivery-webhook/:platform',
   ]);
 
   for (const entry of ROUTE_MANIFEST) {

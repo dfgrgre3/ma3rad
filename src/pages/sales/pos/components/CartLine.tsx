@@ -6,6 +6,7 @@ import { formatProductQuantity, getProductUnitLabel } from '../../../../utils/pr
 import { getSellableUnits, getUomLabel, pricePerUnit } from '../../../../utils/products/uom';
 import { round2, type CartItem, type PosUnit } from '../../../../types/pos';
 import { getEffectiveBusinessType } from '../../../../services/domains/config/BusinessTypeService';
+import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
 import { getPricingTierFactor } from '../../../../config/businessProfiles';
 import { getCartPriceUnitLabel, getCartQuantityStep } from './cartUtils';
 
@@ -60,6 +61,7 @@ export const CartLine: React.FC<CartLineProps> = ({
   onRequestSubstitute,
   onEditSerials,
 }) => {
+  const copy = usePosActivityCopy();
   const businessType = getEffectiveBusinessType();
   const [isPriceMenuOpen, setIsPriceMenuOpen] = useState(false);
   const lineTotal = round2(item.quantityM2 * item.unitPrice - item.discountAmount);
@@ -147,11 +149,11 @@ export const CartLine: React.FC<CartLineProps> = ({
           <div className="min-w-0">
             <div className="font-bold text-ink line-clamp-1">{item.product.name}</div>
           <div className="text-[10px] text-muted ">
-            {isGeneral ? `الوحدة الأساسية: ${getProductUnitLabel(item.product)}` : `${item.product.size} • ${gradeLabel(item.product.grade)}`} • متاح {formatProductQuantity(item.availableStockM2, item.product)}
+            {isGeneral ? `الوحدة الأساسية: ${getProductUnitLabel(item.product)}` : `${item.product.size} • ${gradeLabel(item.product.grade)}`} • {copy.availableLabel} {formatProductQuantity(item.availableStockM2, item.product)}
           </div>
           {item.specialStockId && (
             <div className="text-[10px] font-bold text-primary ">
-              بيع مخفض • مصدر {item.specialNumber}
+              {copy.discountedSaleLabel} • مصدر {item.specialNumber}
             </div>
           )}
         </div>
@@ -170,8 +172,8 @@ export const CartLine: React.FC<CartLineProps> = ({
           )}
           <button
             onClick={() => onRemove(index)}
-            aria-label={`حذف ${item.product.name} من السلة`}
-            title="حذف من السلة (Delete)"
+            aria-label={`${copy.removeLineLabel}: ${item.product.name}`}
+            title={`${copy.removeLineLabel} (Delete)`}
             className="w-8 h-8 flex items-center justify-center text-muted hover:text-danger hover:bg-danger-soft dark:hover:bg-danger/40 rounded-lg transition shrink-0"
           >
             <Trash2 className="w-4 h-4" />
@@ -238,7 +240,7 @@ export const CartLine: React.FC<CartLineProps> = ({
           ))}
           <span className="text-[10px] text-muted ms-auto">
             {round2(item.quantityM2)} {getProductUnitLabel(item.product)}
-            {item.product?.productType !== 'GENERAL' ? ` • ${item.boxesCount} كرتونة` : ''}
+            {item.product?.productType !== 'GENERAL' ? ` • ${item.boxesCount} ${copy.boxesNoun}` : ''}
           </span>
         </div>
       )}
@@ -328,7 +330,7 @@ export const CartLine: React.FC<CartLineProps> = ({
       </div>
 
       <div className="flex items-center gap-2">
-        <span className="text-[10px] text-muted">خصم الصنف</span>
+        <span className="text-[10px] text-muted">{copy.lineDiscountLabel}</span>
         <input
           type="number"
           value={item.discountAmount || ''}

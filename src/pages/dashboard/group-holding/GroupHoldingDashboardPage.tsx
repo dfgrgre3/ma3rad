@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Button } from '../../../components/ui/Button';
+import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
 import {
   GroupHoldingService,
   type GroupHoldingOverview,
@@ -89,6 +90,16 @@ export const GroupHoldingDashboardPage: React.FC = () => {
     load();
   }, [load]);
 
+  const el = useActivityElements('/dashboard/group-holding');
+  const show = (id: string) => el[id]?.visible !== false;
+  const showFactories = show('factories');
+  const showProjects = show('projects');
+  const showProduction = show('production');
+  const showIntercompany = show('intercompany');
+  const showConsolidation = show('consolidation');
+  const companyLabel = el['company-label']?.label ?? 'الشركة';
+  const inventoryLabel = el['inventory-label']?.label ?? 'قيمة المخزون';
+  const tableColumns = 5 +[showFactories, showProjects, showProduction].filter(Boolean).length;
   const totals = data?.totals;
   const companyQs = (companyId?: string) => (companyId ? `?company=${encodeURIComponent(companyId)}` : '');
   const mfgQs = (companyId?: string) =>
@@ -115,7 +126,7 @@ export const GroupHoldingDashboardPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <Building2 className="h-4 w-4 text-[#0078d4]" />
             <label htmlFor="group-company-filter" className="text-xs font-bold text-ink-secondary">
-              الشركة:
+              {companyLabel}:
             </label>
             <select
               id="group-company-filter"
@@ -151,13 +162,15 @@ export const GroupHoldingDashboardPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => navigate(`/finance/consolidation${companyQs(selectedCompanyId)}`)}
-          >
-            التقارير الموحدة
-          </Button>
+          {showConsolidation && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate(`/finance/consolidation${companyQs(selectedCompanyId)}`)}
+            >
+              التقارير الموحدة
+            </Button>
+          )}
           <Button
             variant="primary"
             size="sm"
@@ -178,7 +191,7 @@ export const GroupHoldingDashboardPage: React.FC = () => {
 
       {/* Top KPIs */}
       {totals && (
-        <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]">
           <KpiCard
             label="الشركات"
             value={totals.companies}
@@ -186,27 +199,27 @@ export const GroupHoldingDashboardPage: React.FC = () => {
             subtitle={`${totals.branches} فرع · ${totals.warehouses} مخزن`}
             onClick={() => navigate(`/admin${companyQs(selectedCompanyId)}`)}
           />
-          <KpiCard
+          {showFactories && <KpiCard
             label="المصانع"
             value={totals.factories}
             icon={<Factory className="h-4 w-4 text-primary" />}
             subtitle="مصانع مسجلة ضمن الهيكل التنظيمي"
             onClick={() => navigate(`/factories${companyQs(selectedCompanyId)}`)}
-          />
-          <KpiCard
+          />}
+          {showProjects && <KpiCard
             label="المشروعات النشطة"
             value={totals.activeProjects}
             icon={<FolderKanban className="h-4 w-4 text-primary" />}
             subtitle={`إنجاز ${totals.projectCompletionPct}%`}
             onClick={() => navigate(`/projects${companyQs(selectedCompanyId)}`)}
-          />
-          <KpiCard
+          />}
+          {showProduction && <KpiCard
             label="أوامر الإنتاج المفتوحة"
             value={totals.openManufacturingOrders}
             icon={<Factory className="h-4 w-4 text-warning" />}
             subtitle={`إنجاز المخطط ${totals.productionCompletionPct}%`}
             onClick={() => navigate(mfgQs(selectedCompanyId))}
-          />
+          />}
           <KpiCard
             label={`الإيرادات (${data?.periodLabel})`}
             value={`${fmtMoney(totals.revenueBase)} ${totals.baseCurrency}`}
@@ -239,17 +252,17 @@ export const GroupHoldingDashboardPage: React.FC = () => {
             onClick={() => navigate(`/inventory/reorder-planning${companyQs(selectedCompanyId)}`)}
             className="flex items-center justify-between rounded-[2px] border border-line bg-surface px-3 py-2.5 text-right transition hover:border-primary/50 hover:bg-surface-muted"
           >
-            <span className="text-[11px] font-bold text-muted">قيمة المخزون ({totals.baseCurrency})</span>
+            <span className="text-[11px] font-bold text-muted">{inventoryLabel} ({totals.baseCurrency})</span>
             <span className="text-sm font-black text-ink">{fmtMoney(totals.inventoryValueBase)}</span>
           </button>
-          <button
+          {showIntercompany && <button
             type="button"
             onClick={() => navigate(`/inventory/intercompany${companyQs(selectedCompanyId)}`)}
             className="flex items-center justify-between rounded-[2px] border border-line bg-surface px-3 py-2.5 text-right transition hover:border-primary/50 hover:bg-surface-muted"
           >
             <span className="text-[11px] font-bold text-muted">توريد بين الشركات ({totals.baseCurrency})</span>
             <span className="text-sm font-black text-ink">{fmtMoney(totals.intercompanyVolumeBase)}</span>
-          </button>
+          </button>}
           <button
             type="button"
             onClick={() => navigate(`/approvals${companyQs(selectedCompanyId)}`)}
@@ -260,14 +273,14 @@ export const GroupHoldingDashboardPage: React.FC = () => {
               {totals.pendingApprovals}
             </span>
           </button>
-          <div className="flex items-center justify-between rounded-[2px] border border-line bg-surface px-3 py-2.5">
+          {showProduction && <div className="flex items-center justify-between rounded-[2px] border border-line bg-surface px-3 py-2.5">
             <span className="text-[11px] font-bold text-muted">إنجاز الإنتاج المخطط</span>
             <span className="text-sm font-black text-ink">{totals.productionCompletionPct}%</span>
-          </div>
-          <div className="flex items-center justify-between rounded-[2px] border border-line bg-surface px-3 py-2.5">
+          </div>}
+          {showProjects && <div className="flex items-center justify-between rounded-[2px] border border-line bg-surface px-3 py-2.5">
             <span className="text-[11px] font-bold text-muted">إنجاز المشروعات</span>
             <span className="text-sm font-black text-ink">{totals.projectCompletionPct}%</span>
-          </div>
+          </div>}
         </section>
       )}
 
@@ -289,10 +302,10 @@ export const GroupHoldingDashboardPage: React.FC = () => {
             <table className="w-full text-right text-xs">
               <thead className="border-b border-line bg-surface-muted text-[11px] text-ink-secondary">
                 <tr>
-                  <th className="px-3 py-2 font-bold">الشركة</th>
-                  <th className="px-3 py-2 font-bold">الفروع / المخازن / المصانع</th>
-                  <th className="px-3 py-2 font-bold">المشروعات</th>
-                  <th className="px-3 py-2 font-bold">أوامر الإنتاج</th>
+                  <th className="px-3 py-2 font-bold">{companyLabel}</th>
+                  <th className="px-3 py-2 font-bold">{showFactories ? 'الفروع / المخازن / المصانع' : 'الفروع / المخازن'}</th>
+                  {showProjects && <th className="px-3 py-2 font-bold">المشروعات</th>}
+                  {showProduction && <th className="px-3 py-2 font-bold">أوامر الإنتاج</th>}
                   <th className="px-3 py-2 font-bold">الإيرادات</th>
                   <th className="px-3 py-2 font-bold">المصروفات</th>
                   <th className="px-3 py-2 font-bold">الصافي</th>
@@ -301,7 +314,7 @@ export const GroupHoldingDashboardPage: React.FC = () => {
               <tbody className="divide-y divide-line">
                 {(data?.companies || []).length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-3 py-8 text-center text-muted">
+                    <td colSpan={tableColumns} className="px-3 py-8 text-center text-muted">
                       لا توجد شركات مسجلة ضمن نطاق صلاحيتك.
                     </td>
                   </tr>
@@ -315,17 +328,22 @@ export const GroupHoldingDashboardPage: React.FC = () => {
                       <td className="px-3 py-2.5 text-ink-secondary">
                         <span className="inline-flex items-center gap-1">
                           <Warehouse className="h-3 w-3 text-muted" />
-                          {c.branchCount} / {c.warehouseCount} /
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/factories${companyQs(c.id)}`)}
-                            className="font-semibold text-primary hover:underline"
-                          >
-                            {c.factoryCount}
-                          </button>
+                          {c.branchCount} / {c.warehouseCount}
+                          {showFactories && (
+                            <>
+                              {' / '}
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/factories${companyQs(c.id)}`)}
+                                className="font-semibold text-primary hover:underline"
+                              >
+                                {c.factoryCount}
+                              </button>
+                            </>
+                          )}
                         </span>
                       </td>
-                      <td className="px-3 py-2.5 font-semibold">
+                      {showProjects && <td className="px-3 py-2.5 font-semibold">
                         <button
                           type="button"
                           onClick={() => navigate(`/projects${companyQs(c.id)}`)}
@@ -333,8 +351,8 @@ export const GroupHoldingDashboardPage: React.FC = () => {
                         >
                           {c.activeProjects}
                         </button>
-                      </td>
-                      <td className="px-3 py-2.5 font-semibold">
+                      </td>}
+                      {showProduction && <td className="px-3 py-2.5 font-semibold">
                         <button
                           type="button"
                           onClick={() => navigate(mfgQs(c.id))}
@@ -342,7 +360,7 @@ export const GroupHoldingDashboardPage: React.FC = () => {
                         >
                           {c.openOrders}
                         </button>
-                      </td>
+                      </td>}
                       <td className="px-3 py-2.5 font-bold text-success">
                         {fmtMoney(c.revenue)} <span className="text-[10px] font-semibold text-muted">{c.currency}</span>
                         {c.currency !== totals?.baseCurrency && (

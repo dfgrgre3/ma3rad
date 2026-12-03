@@ -279,7 +279,7 @@ export const BinPutawayPage: React.FC = () => {
       render: (r: PutawayRule) => canAdjust ? (
         <button
           onClick={() => void handleDeleteRule(r.id)}
-          className="inline-flex items-center gap-1 rounded-lg bg-rose-500/10 px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-500/20"
+          className="inline-flex items-center gap-1 rounded-lg bg-danger-soft px-2 py-1 text-xs font-bold text-danger hover:bg-danger/10"
         >
           <Trash2 className="h-3.5 w-3.5" />
           حذف

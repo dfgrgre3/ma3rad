@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MoreHorizontal, MonitorSmartphone, Tv, Undo2, Users, Wallet } from 'lucide-react';
 import type { PosToolbarProps } from './PosToolbar';
+import { ActivityGate } from '../../../../components/ui/ActivityGate';
 import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
 
 type PosToolbarMoreMenuProps = Pick<
@@ -54,7 +55,7 @@ export const PosToolbarMoreMenu: React.FC<PosToolbarMoreMenuProps> = (props) => 
         <div role="menu" className="absolute left-0 z-40 mt-2 w-64 rounded-2xl border border-line bg-surface shadow-2xl py-1.5 overflow-hidden">
           {props.activeShift && (
             <button type="button" role="menuitem" onClick={() => { setMoreOpen(false); props.onSwitchUser(); }} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs font-bold text-ink hover:bg-surface-muted transition">
-              <Users className="w-4 h-4 text-muted" /> {props.actingUserName ? `المستخدم: ${props.actingUserName}` : 'تبديل المستخدم (PIN)'}
+              <Users className="w-4 h-4 text-muted" /> {props.actingUserName ? `${copy.staffLabel}: ${props.actingUserName}` : copy.switchUserLabel}
             </button>
           )}
           {props.actingUserName && (
@@ -62,19 +63,23 @@ export const PosToolbarMoreMenu: React.FC<PosToolbarMoreMenuProps> = (props) => 
               <Undo2 className="w-4 h-4 text-warning" /> العودة للمستخدم الأصلي
             </button>
           )}
+          <ActivityGate element="customer-display" atPath="/pos">
           {props.activeShift && (
             <button type="button" role="menuitem" onClick={() => { setMoreOpen(false); props.onOpenCustomerDisplay(); }} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs font-bold text-ink hover:bg-surface-muted transition">
               <Tv className="w-4 h-4 text-muted" /> شاشة {copy.displayTitle}
             </button>
           )}
+          </ActivityGate>
+          <ActivityGate element="touch-mode" atPath="/pos">
           {props.activeShift && (
             <button type="button" role="menuitem" onClick={() => { setMoreOpen(false); props.onToggleTouchMode(); }} aria-pressed={props.touchMode} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs font-bold text-ink hover:bg-surface-muted transition">
-              <MonitorSmartphone className="w-4 h-4 text-muted" /> وضع شاشة اللمس
+              <MonitorSmartphone className="w-4 h-4 text-muted" /> {copy.touchModeLabel}
               <span className={`ms-auto text-[10px] px-2 py-0.5 rounded-full ${props.touchMode ? 'bg-success-soft text-success' : 'bg-surface-sunken text-muted'}`}>{props.touchMode ? 'مفعل' : 'متوقف'}</span>
             </button>
           )}
+          </ActivityGate>
           <button type="button" role="menuitem" onClick={() => { setMoreOpen(false); props.onOpenCashboxes(); }} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs font-bold text-ink hover:bg-surface-muted transition">
-            <Wallet className="w-4 h-4 text-muted" /> الخزينة وصناديق الكاش
+            <Wallet className="w-4 h-4 text-muted" /> {copy.cashboxesLabel}
           </button>
         </div>
       )}

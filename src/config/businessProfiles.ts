@@ -388,7 +388,7 @@ const LEGACY_BUSINESS_TYPES = BUSINESS_PROFILES.map((profile) => ({
 export const getBusinessProfile = (businessType: string): BusinessProfile =>
   ACTIVITY_PROFILE_BY_ID.get(businessType)
   || PROFILE_BY_ID.get(businessType)
-  || PROFILE_BY_ID.get('general')!;
+  || PROFILE_BY_ID.get('custom')!;
 
 export type BusinessCapabilityStatus = 'implemented' | 'partial' | 'not-implemented';
 
@@ -418,7 +418,7 @@ export function getBusinessProfileCapabilities(businessType: string): BusinessPr
 
 export const getBusinessProfileTemplateId = (businessType: string): string =>
   ACTIVITY_BY_ID.get(businessType)?.profileId
-  || (PROFILE_BY_ID.has(businessType) ? businessType : 'general');
+  || (PROFILE_BY_ID.has(businessType) ? businessType : 'custom');
 
 export const getProfileDashboard = (businessType: string): BusinessProfileDashboard | undefined =>
   getBusinessProfile(businessType).dashboard;

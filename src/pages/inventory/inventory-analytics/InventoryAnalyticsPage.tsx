@@ -26,15 +26,15 @@ interface ProductAnalyticsRow {
 }
 
 const ABC_LABELS: Record<AbcClass, { label: string; badge: string }> = {
-  A: { label: 'فئة A (عالية القيمة)', badge: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' },
-  B: { label: 'فئة B (متوسطة)', badge: 'bg-amber-500/15 text-amber-600 dark:text-amber-400' },
-  C: { label: 'فئة C (منخفضة)', badge: 'bg-slate-500/15 text-slate-600 dark:text-slate-400' },
+  A: { label: 'فئة A (عالية القيمة)', badge: 'bg-success-soft text-success' },
+  B: { label: 'فئة B (متوسطة)', badge: 'bg-warning-soft text-warning' },
+  C: { label: 'فئة C (منخفضة)', badge: 'bg-surface-muted text-muted' },
 };
 
 const VELOCITY_LABELS: Record<VelocityClass, { label: string; badge: string }> = {
-  FAST: { label: 'سريع الحركة', badge: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' },
-  SLOW: { label: 'بطيء الحركة', badge: 'bg-amber-500/15 text-amber-600 dark:text-amber-400' },
-  DEAD: { label: 'راكد', badge: 'bg-rose-500/15 text-rose-600 dark:text-rose-400' },
+  FAST: { label: 'سريع الحركة', badge: 'bg-success-soft text-success' },
+  SLOW: { label: 'بطيء الحركة', badge: 'bg-warning-soft text-warning' },
+  DEAD: { label: 'راكد', badge: 'bg-danger-soft text-danger' },
 };
 
 export const InventoryAnalyticsPage: React.FC = () => {
@@ -206,7 +206,7 @@ export const InventoryAnalyticsPage: React.FC = () => {
           <div className="rounded-2xl border border-border bg-card p-4">
             <div className="flex items-center justify-between text-xs text-muted">
               <span>أصناف الفئة A (80% من القيمة)</span>
-              <Layers className="h-4 w-4 text-emerald-500" />
+              <Layers className="h-4 w-4 text-success" />
             </div>
             <div className="mt-2 text-2xl font-black">{fmt(summary.classA)}</div>
           </div>
@@ -214,24 +214,24 @@ export const InventoryAnalyticsPage: React.FC = () => {
         <div className="rounded-2xl border border-border bg-card p-4">
           <div className="flex items-center justify-between text-xs text-muted">
             <span>أصناف سريعة الحركة</span>
-            <Flame className="h-4 w-4 text-amber-500" />
+            <Flame className="h-4 w-4 text-warning" />
           </div>
           <div className="mt-2 text-2xl font-black">{fmt(summary.fast)}</div>
         </div>
         <div className="rounded-2xl border border-border bg-card p-4">
           <div className="flex items-center justify-between text-xs text-muted">
             <span>أصناف راكدة ({deadDaysThreshold}+ يوم)</span>
-            <PackageX className="h-4 w-4 text-rose-500" />
+            <PackageX className="h-4 w-4 text-danger" />
           </div>
-          <div className="mt-2 text-2xl font-black text-rose-600">{fmt(summary.deadCount)}</div>
+          <div className="mt-2 text-2xl font-black text-danger">{fmt(summary.deadCount)}</div>
         </div>
         {canSeeCost && (
           <div className="rounded-2xl border border-border bg-card p-4">
             <div className="flex items-center justify-between text-xs text-muted">
               <span>قيمة المخزون الراكد</span>
-              <TrendingDown className="h-4 w-4 text-rose-500" />
+              <TrendingDown className="h-4 w-4 text-danger" />
             </div>
-            <div className="mt-2 text-2xl font-black text-rose-600">{fmt(summary.deadValue)} ج</div>
+            <div className="mt-2 text-2xl font-black text-danger">{fmt(summary.deadValue)} ج</div>
           </div>
         )}
       </div>

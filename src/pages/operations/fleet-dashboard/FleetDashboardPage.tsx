@@ -13,6 +13,8 @@ import { PermissionService } from '../../../services/domains/auth/PermissionServ
 import { StatCard as UiStatCard } from '../../../components/ui/Card';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
+import { getActivityElementLabel, isActivityElementHidden } from '../../../config/activityElementSpec';
+import { isActivityPathHidden } from '../../../config/activityPageVisibility';
 import { localDateString } from '../../../utils/shared/date';
 
 
@@ -63,6 +65,10 @@ interface FleetStats {
     vehicles: 'allowed' | 'denied' | 'empty';
   };
 }
+
+/** Activity-aware wording for the fleet dashboard (non-hook: children re-render with the page). */
+const ft = (id: string, fallback: string): string => getActivityElementLabel('/fleet/dashboard', id) ?? fallback;
+const fshown = (id: string): boolean => !isActivityElementHidden('/fleet/dashboard', id);
 
 const DELIVERY_STATUS: Record<string, { label: string; color: string; icon: React.ElementType }> = {
   PENDING: { label: 'في الانتظار', color: 'text-ink-secondary bg-surface-muted border-line', icon: Clock },
@@ -156,14 +162,14 @@ function RecentDeliveries({ deliveries }: { deliveries: Delivery[] }) {
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
           <Truck className="w-4 h-4 text-primary" />
-          <h3 className="text-sm font-black text-ink">أحدث التوصيلات</h3>
+          <h3 className="text-sm font-black text-ink">{ft('recent-title', 'أحدث التوصيلات')}</h3>
         </div>
         <button onClick={() => navigate('/deliveries')} className="text-xs font-bold text-primary hover:text-primary flex items-center gap-1">
           الكل <ArrowUpRight className="w-3 h-3" />
         </button>
       </div>
       {deliveries.length === 0 ? (
-        <p className="text-xs text-muted text-center py-6">لا توجد توصيلات بعد</p>
+        <p className="text-xs text-muted text-center py-6">{ft('recent-empty', 'لا توجد توصيلات بعد')}</p>
       ) : (
         <div className="space-y-2">
           {deliveries.map(d => {
@@ -173,11 +179,11 @@ function RecentDeliveries({ deliveries }: { deliveries: Delivery[] }) {
               <div key={d.id} className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-surface-muted transition">
                 <Icon className={`w-4 h-4 shrink-0 ${status.color.split(' ')[0]}`} />
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-bold text-ink truncate">{(d as any).customer_name || 'عميل'}</p>
+                  <p className="text-xs font-bold text-ink truncate">{(d as any).customer_name || ft('customer-fallback', 'عميل')}</p>
                   <p className="text-xs text-muted truncate">{d.address || d.city}</p>
                 </div>
                 <div className="text-left shrink-0">
-                  <span className={`text-xs px-2 py-0.5 rounded-full border font-bold ${status.color}`}>{status.label}</span>
+                  <span className={`text-xs px-2 py-0.5 rounded-full border font-bold ${status.color}`}>{ft('status-' + d.status, status.label)}</span>
                   <p className="text-xs text-muted mt-0.5 text-left">{d.deliveryFee ? fmtM(d.deliveryFee) + ' ج' : ''}</p>
                 </div>
               </div>
@@ -194,7 +200,7 @@ function DriverLeaderboard({ stats }: { stats: FleetStats['driverStats'] }) {
     <div className="bg-surface rounded-2xl border border-line p-5">
       <div className="flex items-center gap-2 mb-4">
         <UserRound className="w-4 h-4 text-success" />
-        <h3 className="text-sm font-black text-ink">أداء السائقين</h3>
+        <h3 className="text-sm font-black text-ink">{ft('drivers-title', 'أداء السائقين')}</h3>
       </div>
       {stats.length === 0 ? (
         <p className="text-xs text-muted text-center py-6">لا توجد بيانات</p>
@@ -217,7 +223,7 @@ function DriverLeaderboard({ stats }: { stats: FleetStats['driverStats'] }) {
                   </div>
                 </div>
                 <div className="text-left shrink-0">
-                  <p className="text-xs font-black text-ink">{d.trips} رحلة</p>
+                  <p className="text-xs font-black text-ink">{d.trips} {ft('unit-trip', 'رحلة')}</p>
                   <p className="text-xs text-muted">{d.delivered} ناجحة</p>
                 </div>
               </div>
@@ -276,10 +282,10 @@ export const FleetDashboardPage: React.FC = () => {
       {embedded ? (
         <div className="flex flex-wrap items-center justify-end gap-2 px-4 pt-3 flex-shrink-0">
           <ActivityGate element="delivery"><button onClick={() => navigate('/deliveries')} className="text-xs font-bold text-white bg-primary hover:bg-primary transition px-3 py-1.5 rounded-lg flex items-center gap-1.5">
-            <Truck className="w-3.5 h-3.5" /> التوصيلات
+            <Truck className="w-3.5 h-3.5" /> {ft('btn-deliveries', 'التوصيلات')}
           </button></ActivityGate>
           <ActivityGate element="driver"><button onClick={() => navigate('/drivers')} className="text-xs font-bold text-primary bg-accent-soft hover:bg-accent-soft transition px-3 py-1.5 rounded-lg flex items-center gap-1.5 border border-accent-border">
-            <UserRound className="w-3.5 h-3.5" /> السائقون
+            <UserRound className="w-3.5 h-3.5" /> {ft('btn-drivers', 'السائقون')}
           </button></ActivityGate>
           <button onClick={load} className="p-1.5 hover:bg-surface-sunken rounded-lg transition">
             <RefreshCw className={`w-4 h-4 text-muted ${loading ? 'animate-spin' : ''}`} />
@@ -289,14 +295,14 @@ export const FleetDashboardPage: React.FC = () => {
       <div className="bg-surface px-6 pt-4 flex-shrink-0">
         <PageHeader
           icon={<Truck className="h-5 w-5" />}
-          title="لوحة تحكم التوصيل والأسطول"
-          description="إدارة التوصيل والسائقين والمركبات"
+          title={ft('title', 'لوحة تحكم التوصيل والأسطول')}
+          description={ft('description', 'إدارة التوصيل والسائقين والمركبات')}
           actions={<>
             <ActivityGate element="delivery"><button onClick={() => navigate('/deliveries')} className="text-xs font-bold text-white bg-primary hover:bg-primary transition px-3 py-2 rounded-lg flex items-center gap-1.5">
-              <Truck className="w-3.5 h-3.5" /> التوصيلات
+              <Truck className="w-3.5 h-3.5" /> {ft('btn-deliveries', 'التوصيلات')}
             </button></ActivityGate>
             <ActivityGate element="driver"><button onClick={() => navigate('/drivers')} className="text-xs font-bold text-primary bg-accent-soft hover:bg-accent-soft transition px-3 py-2 rounded-lg flex items-center gap-1.5 border border-accent-border">
-              <UserRound className="w-3.5 h-3.5" /> السائقون
+              <UserRound className="w-3.5 h-3.5" /> {ft('btn-drivers', 'السائقون')}
             </button></ActivityGate>
             <button onClick={load} className="p-2 hover:bg-surface-sunken rounded-lg transition">
               <RefreshCw className={`w-4 h-4 text-muted ${loading ? 'animate-spin' : ''}`} />
@@ -325,31 +331,31 @@ export const FleetDashboardPage: React.FC = () => {
           {/* KPI Row */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard
-              label="إجمالي التوصيلات"
+              label={ft('kpi-total', 'إجمالي التوصيلات')}
               value={stats.permissions.deliveries === 'denied' ? '—' : fmt(stats.totalDeliveries)}
-              sub={stats.permissions.deliveries === 'denied' ? 'لا تملك صلاحية' : `${stats.deliveredToday} سُلّمت اليوم`}
+              sub={stats.permissions.deliveries === 'denied' ? 'لا تملك صلاحية' : `${stats.deliveredToday} ${ft('delivered-today', 'سُلّمت اليوم')}`}
               icon={Package}
               color={stats.permissions.deliveries === 'denied' ? 'text-muted' : 'text-primary'}
               bg={stats.permissions.deliveries === 'denied' ? 'bg-surface-muted' : 'bg-accent-soft'}
             />
             <StatCard
-              label="إيرادات التوصيل"
+              label={ft('kpi-fees', 'إيرادات التوصيل')}
               value={stats.permissions.deliveries === 'denied' ? '—' : fmtM(stats.totalFees) + ' ج'}
-              sub={stats.permissions.deliveries === 'denied' ? 'لا تملك صلاحية' : 'من التوصيلات المكتملة'}
+              sub={stats.permissions.deliveries === 'denied' ? 'لا تملك صلاحية' : ft('kpi-fees-sub', 'من التوصيلات المكتملة')}
               icon={DollarSign}
               color={stats.permissions.deliveries === 'denied' ? 'text-muted' : 'text-success'}
               bg={stats.permissions.deliveries === 'denied' ? 'bg-surface-muted' : 'bg-success-soft'}
             />
             <StatCard
-              label="سائقون نشطون"
+              label={ft('kpi-drivers', 'سائقون نشطون')}
               value={stats.permissions.drivers === 'denied' ? '—' : fmt(stats.activeDrivers)}
-              sub={stats.permissions.drivers === 'denied' ? 'لا تملك صلاحية' : `مركبات متاحة: ${stats.availableVehicles}`}
+              sub={stats.permissions.drivers === 'denied' ? 'لا تملك صلاحية' : `${ft('vehicles-available', 'مركبات متاحة')}: ${stats.availableVehicles}`}
               icon={Users}
               color={stats.permissions.drivers === 'denied' ? 'text-muted' : 'text-primary'}
               bg={stats.permissions.drivers === 'denied' ? 'bg-surface-muted' : 'bg-accent-soft'}
             />
             <StatCard
-              label="توصيلات فاشلة"
+              label={ft('kpi-failed', 'توصيلات فاشلة')}
               value={stats.permissions.deliveries === 'denied' ? '—' : fmt(stats.failedDeliveries)}
               sub={stats.permissions.deliveries === 'denied' ? 'لا تملك صلاحية' : 'تحتاج مراجعة'}
               icon={XCircle}
@@ -362,30 +368,30 @@ export const FleetDashboardPage: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[
               {
-                label: 'في الانتظار',
+                id: 'st-pending', label: ft('st-pending', 'في الانتظار'),
                 value: stats.permissions.deliveries === 'denied' ? '—' : stats.pendingDeliveries,
                 color: stats.permissions.deliveries === 'denied' ? 'text-muted bg-surface-muted border-line' : 'text-ink bg-surface-muted border-line',
                 icon: Clock,
               },
               {
-                label: 'في الطريق الآن',
+                id: 'st-transit', label: ft('st-transit', 'في الطريق الآن'),
                 value: stats.permissions.deliveries === 'denied' ? '—' : stats.inTransitDeliveries,
                 color: stats.permissions.deliveries === 'denied' ? 'text-muted bg-surface-muted border-line' : 'text-primary bg-accent-soft border-accent-border',
                 icon: Truck,
               },
               {
-                label: 'مركبات في صيانة',
+                id: 'st-maintenance', label: ft('st-maintenance', 'مركبات في صيانة'),
                 value: stats.permissions.vehicles === 'denied' ? '—' : stats.vehiclesMaintenance,
                 color: stats.permissions.vehicles === 'denied' ? 'text-muted bg-surface-muted border-line' : 'text-warning bg-warning-soft border-warning-border',
                 icon: Car,
               },
               {
-                label: 'سُلِّمت اليوم',
+                id: 'st-delivered', label: ft('delivered-today', 'سُلِّمت اليوم'),
                 value: stats.permissions.deliveries === 'denied' ? '—' : stats.deliveredToday,
                 color: stats.permissions.deliveries === 'denied' ? 'text-muted bg-surface-muted border-line' : 'text-success bg-success-soft border-success-border',
                 icon: CheckCircle2,
               },
-            ].map(item => (
+            ].filter((item) => fshown(item.id)).map(item => (
               <div key={item.label} className={`flex items-center gap-3 p-4 rounded-2xl border ${item.color}`}>
                 <item.icon className="w-5 h-5 shrink-0" />
                 <div>
@@ -405,10 +411,10 @@ export const FleetDashboardPage: React.FC = () => {
           {/* Navigation Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {[
-              { label: 'أوامر التوصيل', desc: 'إنشاء ومتابعة التوصيلات', icon: Truck, to: '/deliveries', color: 'from-primary to-primary' },
-              { label: 'السائقون', desc: 'إدارة بيانات السائقين', icon: UserRound, to: '/drivers', color: 'from-primary to-primary' },
-              { label: 'المركبات', desc: 'بيانات الأسطول والحالة', icon: Car, to: '/vehicles', color: 'from-muted to-ink' },
-            ].map(card => (
+              { label: ft('nav-deliveries', 'أوامر التوصيل'), desc: ft('nav-deliveries-desc', 'إنشاء ومتابعة التوصيلات'), icon: Truck, to: '/deliveries', color: 'from-primary to-primary' },
+              { label: ft('btn-drivers', 'السائقون'), desc: ft('nav-drivers-desc', 'إدارة بيانات السائقين'), icon: UserRound, to: '/drivers', color: 'from-primary to-primary' },
+              { label: ft('nav-vehicles', 'المركبات'), desc: ft('nav-vehicles-desc', 'بيانات الأسطول والحالة'), icon: Car, to: '/vehicles', color: 'from-muted to-ink' },
+            ].filter((card) => !isActivityPathHidden(card.to)).map(card => (
               <button key={card.to} onClick={() => navigate(card.to)}
                 className={`bg-gradient-to-br ${card.color} text-white rounded-2xl p-4 text-right hover:opacity-90 hover:shadow-lg transition-all`}
               >

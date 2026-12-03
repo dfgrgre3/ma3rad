@@ -179,10 +179,20 @@ async function completePasswordChangeIfNeeded(page: Page): Promise<void> {
   }
   if (!seen) return;
 
-  await dialog.locator('#current-password').fill(DEFAULT_E2E_ADMIN_PASSWORD);
-  await dialog.locator('#new-password').fill(STRONG_E2E_ADMIN_PASSWORD);
-  await dialog.locator('#confirm-password').fill(STRONG_E2E_ADMIN_PASSWORD);
-  await dialog.getByRole('button', { name: 'حفظ كلمة المرور وتأمين النظام' }).click();
+  // The dialog re-renders while validating, which can detach the inputs
+  // mid-fill. Retry the whole sequence until it sticks.
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      await dialog.locator('#current-password').fill(DEFAULT_E2E_ADMIN_PASSWORD, { timeout: 5_000 });
+      await dialog.locator('#new-password').fill(STRONG_E2E_ADMIN_PASSWORD, { timeout: 5_000 });
+      await dialog.locator('#confirm-password').fill(STRONG_E2E_ADMIN_PASSWORD, { timeout: 5_000 });
+      await dialog.getByRole('button', { name: 'حفظ كلمة المرور وتأمين النظام' }).click({ timeout: 5_000 });
+      break;
+    } catch (error) {
+      if (attempt === 7) throw error;
+      await page.waitForTimeout(400);
+    }
+  }
   await expect(dialog).toHaveCount(0, { timeout: 30_000 });
 }
 

@@ -134,7 +134,7 @@ function handleRendererResponse(_event, payload) {
 }
 
 function matchTokenPath(urlPath) {
-  const match = /^\/api\/m\/([A-Za-z0-9]+)(?:\/(menu|orders|orders\/([A-Za-z0-9-]+)|feedback))?$/.exec(urlPath);
+  const match = /^\/api\/m\/([A-Za-z0-9]+)(?:\/(menu|orders(?:\/([A-Za-z0-9-]+)(\/pay)?)?|feedback))?$/.exec(urlPath);
   return match;
 }
 
@@ -143,8 +143,33 @@ async function handleApi(req, res, urlPath, ip) {
   if (!match) return sendJson(res, 404, { error: 'not-found' });
   const token = match[1];
   const action = match[2] || 'menu';
+  const orderNumber = match[3];
+  const wantsPay = match[4] === '/pay';
 
-  if (action === 'orders' && req.method === 'POST') {
+  if (action === 'orders' && wantsPay) {
+    if (req.method !== 'POST') return sendJson(res, 404, { error: 'not-found' });
+    if (rateLimited(`${ip}:pay`, ORDER_RATE_LIMIT_PER_MINUTE)) {
+      return sendJson(res, 429, { error: 'محاولات كثيرة، يرجى الانتظار قليلاً.' });
+    }
+    let payBody;
+    try {
+      payBody = await readBody(req);
+    } catch {
+      return sendJson(res, 400, { error: 'طلب غير صالح.' });
+    }
+    try {
+      const data = await callRenderer('requestPayment', {
+        token,
+        orderNumber,
+        provider: payBody.provider || 'CARD',
+      });
+      return sendJson(res, 200, data);
+    } catch (e) {
+      return sendJson(res, 400, { error: (e && e.message) || 'تعذر إرسال طلب الدفع' });
+    }
+  }
+
+  if (action === 'orders' && req.method === 'POST' && !orderNumber) {
     if (rateLimited(`${ip}:order`, ORDER_RATE_LIMIT_PER_MINUTE)) {
       return sendJson(res, 429, { error: 'طلبات كثيرة — حاول بعد قليل.' });
     }
@@ -188,28 +213,9 @@ async function handleApi(req, res, urlPath, ip) {
     }
   }
 
-  const orderPayMatch = /^\/api\/m\/([A-Za-z0-9]+)\/orders\/([A-Za-z0-9-]+)\/pay$/.exec(urlPath);
-  if (orderPayMatch && req.method === 'POST') {
-    if (!rateCheck(ip, 'order', RATE_LIMIT_ORDER_MAX)) {
-      return sendJson(res, 429, { error: 'محاولات كثيرة، يرجى الانتظار قليلاً.' });
-    }
+  if (action === 'orders' && req.method === 'GET' && orderNumber) {
     try {
-      const body = await readJsonBody(req);
-      const data = await callRenderer('requestPayment', {
-        token: orderPayMatch[1],
-        orderNumber: orderPayMatch[2],
-        provider: body.provider || 'CARD',
-      });
-      return sendJson(res, 200, data);
-    } catch (e) {
-      return sendJson(res, 400, { error: e && e.message ? e.message : 'تعذر إرسال طلب الدفع' });
-    }
-  }
-
-  const orderMatch = /^\/api\/m\/([A-Za-z0-9]+)\/orders\/([A-Za-z0-9-]+)$/.exec(urlPath);
-  if (orderMatch && req.method === 'GET') {
-    try {
-      const data = await callRenderer('orderStatus', { token: orderMatch[1], orderNumber: orderMatch[2] });
+      const data = await callRenderer('orderStatus', { token, orderNumber });
       return sendJson(res, 200, data);
     } catch (error) {
       return sendJson(res, 404, { error: error.message || 'الطلب غير موجود.' });

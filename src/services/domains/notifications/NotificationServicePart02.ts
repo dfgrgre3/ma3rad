@@ -4,6 +4,7 @@ import { AuthService } from '../auth/AuthService';
 import { PermissionService } from '../auth/PermissionService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { HrAlertsService } from '../hr/HrAlertsService';
+import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { OpsAlertsService } from './OpsAlertsService';
 
 export abstract class NotificationServicePart02 extends NotificationServicePart01 {
@@ -139,7 +140,7 @@ public runScheduledChecks(): { created: number } {
       // ─── تنبيهات الموارد البشرية ───
       try {
         const currentUser = AuthService.getCurrentUser();
-        if (currentUser) {
+        if (currentUser && ModuleRegistryService.isModuleEnabled('hr')) {
           const hrAlerts = new HrAlertsService();
           const hrResult = hrAlerts.runHrAlerts();
           if (hrResult.created > 0) {

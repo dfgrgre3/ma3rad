@@ -5,6 +5,8 @@ import { AlertTriangle, ArrowUpLeft, Loader2 } from 'lucide-react';
 import { Modal } from '../../../components/ui/Modal';
 import { commandFormatters } from '../../../services/domains/dashboard/ExecutiveCommandService';
 import type { DrilldownKey, DrilldownResult } from '../../../types/dashboard/executiveCommand';
+import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
+import { useBusinessProfileMeta } from '../../../hooks/domains/config/useBusinessTerm';
 
 interface DrilldownModalProps {
   open: boolean;
@@ -56,28 +58,36 @@ export const DrilldownModal: React.FC<DrilldownModalProps> = ({
   onRetry,
 }) => {
   const route = result ? FULL_RECORD_ROUTE[result.key] : undefined;
+  const ui = useActivityElements('/dashboard/executive');
+  const profileMeta = useBusinessProfileMeta();
+  const isCustom = profileMeta.businessType === 'custom';
+  const activityName = profileMeta.label;
+  const t = (id: string, fallback: string, customText?: (name: string) => string) =>
+    isCustom && customText ? customText(activityName) : ui[id]?.label ?? fallback;
+  const tp = (id: string, fallback: string, vars: Record<string, string>) =>
+    Object.entries(vars).reduce((text, [key, value]) => text.replaceAll(`{${key}}`, value), t(id, fallback));
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={result?.title ?? 'تفاصيل المؤشر'}
+      title={result?.title ?? t('exec-drill-title','تفاصيل المؤشر',(name)=>`تفاصيل مؤشر ${name}`)}
       description={result?.subtitle}
       size="xl"
       footer={(
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-[#767676] dark:text-[#a6a6a6]">
-            {result ? `${commandFormatters.count(result.rows.length)} سجل` : 'جارٍ تحميل السجلات'}
+            {result ? tp('exec-drill-records','{count} سجل',{count:commandFormatters.count(result.rows.length)}) : t('exec-drill-loading-records','جارٍ تحميل السجلات')}
           </span>
           <span className="flex items-center gap-2">
             {route && result && result.rows.length > 0 && (
               <Link to={route} className="win-btn win-btn--ghost !min-h-8 !text-[11px]" onClick={onClose}>
                 <ArrowUpLeft className="h-3.5 w-3.5" />
-                فتح السجل الكامل
+                {t('exec-drill-open','فتح السجل الكامل')}
               </Link>
             )}
             <button type="button" className="win-btn win-btn--primary !min-h-8 !text-[11px]" onClick={onClose}>
-              إغلاق
+              {t('exec-drill-close','إغلاق')}
             </button>
           </span>
         </div>
@@ -86,7 +96,7 @@ export const DrilldownModal: React.FC<DrilldownModalProps> = ({
       {loading && (
         <div className="flex flex-col items-center justify-center gap-2 py-14 text-[#4d4d4d] dark:text-[#c8c8c8]" role="status">
           <Loader2 className="h-6 w-6 animate-spin text-[#0078d4]" />
-          <span className="text-xs font-semibold">جارٍ تجميع السجلات التي كوّنت الرقم…</span>
+          <span className="text-xs font-semibold">{t('exec-drill-gathering','جارٍ تجميع السجلات التي كوّنت الرقم…')}</span>
         </div>
       )}
 
@@ -97,7 +107,7 @@ export const DrilldownModal: React.FC<DrilldownModalProps> = ({
             {error}
           </div>
           <button type="button" onClick={onRetry} className="mt-3 rounded bg-danger px-3 py-1.5 text-xs font-bold text-white hover:bg-danger">
-            إعادة المحاولة
+            {t('exec-retry','إعادة المحاولة')}
           </button>
         </div>
       )}
@@ -125,12 +135,12 @@ export const DrilldownModal: React.FC<DrilldownModalProps> = ({
 
           {result.rows.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[#d9d9d9] p-10 text-center text-xs font-semibold text-[#767676] dark:border-[#4a4a4a] dark:text-[#a6a6a6]">
-              لا توجد سجلات مطابقة لهذا المؤشر في الفترة المحددة.
+              {t('exec-drill-empty','لا توجد سجلات مطابقة لهذا المؤشر في الفترة المحددة.')}
             </div>
           ) : (
             <div className="max-h-[60vh] overflow-auto rounded-[2px] border border-[#d9d9d9] dark:border-[#4a4a4a]">
               <DataTable
-                ariaLabel="تفاصيل المؤشر"
+                ariaLabel={t('exec-drill-title','تفاصيل المؤشر')}
                 rows={result.rows.map((row: any, index: number) => ({ ...row, __index: index }))}
                 rowKey={(row: any) => String(row.__index)}
                 minWidth={680}

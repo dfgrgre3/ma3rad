@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Plus, RefreshCw } from 'lucide-react';
 import { AuthService } from '../../../services/domains/auth/AuthService';
-import { FinancialCalendarEventsService, type FinancialCalendarEvent } from '../../../services/domains/finance/FinancialCalendarEventsService';
+import { FinancialCalendarEventsService, type FinancialCalendarEvent, type OperationalMilestone } from '../../../services/domains/finance/FinancialCalendarEventsService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { useToast } from '../../../components/ui/Toast';
 import { exportToExcel, exportToPdf } from '../../../utils/export/export';
@@ -13,6 +13,7 @@ import { CalendarView } from './FinancialEventsCalendar/CalendarView';
 import { EventFormModal } from './FinancialEventsCalendar/EventFormModal';
 import { EventDetailsModal } from './FinancialEventsCalendar/EventDetailsModal';
 import { PaymentModal } from './FinancialEventsCalendar/PaymentModal';
+import { OperationalMilestones } from './FinancialEventsCalendar/OperationalMilestones';
 import { RescheduleModal } from './FinancialEventsCalendar/RescheduleModal';
 import { AttachmentModal } from './FinancialEventsCalendar/AttachmentModal';
 import {
@@ -46,6 +47,7 @@ export const FinancialEventsCalendar: React.FC = () => {
   const [mode, setMode] = useState<ViewMode>('month');
   const [anchorDate, setAnchorDate] = useState(() => new Date());
   const [events, setEvents] = useState<FinancialCalendarEvent[]>([]);
+  const [milestones, setMilestones] = useState<OperationalMilestone[]>([]);
   const [reminderEvents, setReminderEvents] = useState<FinancialCalendarEvent[]>([]);
   const [options, setOptions] = useState<EventOptions | null>(null);
   const [loading, setLoading] = useState(false);
@@ -111,6 +113,7 @@ export const FinancialEventsCalendar: React.FC = () => {
     }
     try {
       setEvents(service.getEvents(queryRange.start, queryRange.end));
+      setMilestones(service.getOperationalMilestones(queryRange.start, queryRange.end));
     } catch (error) {
       const message = error instanceof Error ? error.message : 'تعذر تحميل الأحداث المالية.';
       setLoadError(message);
@@ -524,6 +527,8 @@ export const FinancialEventsCalendar: React.FC = () => {
           />
         }
       />
+
+      <OperationalMilestones items={milestones} title="مواعيد تشغيلية مؤثرة على السيولة" />
 
       {form && (
         <EventFormModal

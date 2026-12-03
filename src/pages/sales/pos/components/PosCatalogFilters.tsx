@@ -7,6 +7,8 @@ import type { CategoryWithCount } from '../../../../services/domains/products/Ca
 import type { SortMode } from '../../../../types/pos';
 import type { ProductGradeOption } from '../../../../services/domains/products/OperationalFieldService';
 import { formatProductQuantity } from '../../../../utils/products/productUnits';
+import { ActivityGate } from '../../../../components/ui/ActivityGate';
+import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
 import { CeramicMath } from '../../../../utils/products/ceramicMath';
 
 export interface PosCatalogFiltersProps {
@@ -112,6 +114,7 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
   onMaxStockChange,
   priceBounds,
 }) => {
+  const copy = usePosActivityCopy();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
   const suggestionListId = useId();
@@ -137,14 +140,14 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
       <div className="flex items-center gap-2">
         <div className="flex-1 min-w-0 relative">
           <form onSubmit={onSearchSubmit} className="relative">
-            <label htmlFor="pos-product-search" className="sr-only">بحث عن منتج</label>
+            <label htmlFor="pos-product-search" className="sr-only">{copy.searchAriaLabel}</label>
             <Search className="w-5 h-5 absolute right-3.5 top-1/2 -translate-y-1/2 text-primary pointer-events-none" />
             <input
               id="pos-product-search"
               ref={barcodeInputRef}
               type="text"
-              aria-label="بحث عن منتج"
-              placeholder="امسح الباركود أو ابحث بالاسم / SKU / رقم تسلسلي / IMEI / المقاس… (F2)"
+              aria-label={copy.searchAriaLabel}
+              placeholder={copy.searchPlaceholder}
               value={searchQuery}
               onChange={(e) => { onSearchQueryChange(e.target.value); closeSuggestions(); }}
               className="w-full h-11 pl-10 pr-11 bg-accent-soft/60 border-2 border-accent-border rounded-2xl text-sm font-bold placeholder-muted focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary transition"
@@ -286,46 +289,48 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
                 : 'bg-surface-muted border-line hover:border-line-strong text-ink'
             }`}
           >
-            <Package className="w-4 h-4" /> المتوفر فقط
+            <Package className="w-4 h-4" /> {copy.inStockOnlyLabel}
           </button>
 
-          <label htmlFor="pos-brand-filter" className="sr-only">فلتر الماركة</label>
-          <select id="pos-brand-filter" aria-label="فلتر الماركة" value={selectedBrand} onChange={(e) => onBrandChange(e.target.value)} className={`${controlCls} h-9`}>
-            <option value="ALL">كل الماركات</option>{visibleBrands.map(([id, name]) => <option key={id} value={id}>{name || 'بدون ماركة'}</option>)}
+          <label htmlFor="pos-brand-filter" className="sr-only">{copy.brandFilterLabel}</label>
+          <select id="pos-brand-filter" aria-label={copy.brandFilterLabel} value={selectedBrand} onChange={(e) => onBrandChange(e.target.value)} className={`${controlCls} h-9`}>
+            <option value="ALL">{copy.brandAllLabel}</option>{visibleBrands.map(([id, name]) => <option key={id} value={id}>{name || 'بدون ماركة'}</option>)}
           </select>
 
           {hasCeramicCatalog && (
-            <>
+            <ActivityGate element="grade-filter" atPath="/pos">
               <label htmlFor="pos-grade-filter" className="sr-only">فلتر الفرز</label>
               <select id="pos-grade-filter" aria-label="فلتر الفرز" value={selectedGrade} onChange={(e) => onGradeChange(e.target.value)} className={`${controlCls} h-9`}>
-                <option value="ALL">كل الأنواع والفرز</option>{gradeOptions.map((grade) => <option key={grade.value} value={grade.value}>{grade.label}</option>)}
+                <option value="ALL">{copy.gradeAllLabel}</option>{gradeOptions.map((grade) => <option key={grade.value} value={grade.value}>{grade.label}</option>)}
               </select>
+              <ActivityGate element="size-filter" atPath="/pos">
               {visibleSizes.length > 0 && (
                 <>
                   <label htmlFor="pos-size-filter" className="sr-only">فلتر المقاس</label>
                   <select id="pos-size-filter" aria-label="فلتر المقاس" value={selectedSize} onChange={(e) => onSizeChange(e.target.value)} className={`${controlCls} h-9`}>
-                    <option value="ALL">كل المقاسات</option>{visibleSizes.map((size) => <option key={size} value={size}>{size}</option>)}
+                    <option value="ALL">{copy.sizeAllLabel}</option>{visibleSizes.map((size) => <option key={size} value={size}>{size}</option>)}
                   </select>
                 </>
               )}
-            </>
+              </ActivityGate>
+            </ActivityGate>
           )}
           {visibleColors.length > 0 && (
-            <>
+            <ActivityGate element="color-filter" atPath="/pos">
               <label htmlFor="pos-color-filter" className="sr-only">فلتر اللون</label>
               <select id="pos-color-filter" aria-label="فلتر اللون" value={selectedColor} onChange={(e) => onColorChange(e.target.value)} className={`${controlCls} h-9`}>
-                <option value="ALL">كل الألوان</option>{visibleColors.map((color) => <option key={color} value={color}>{color}</option>)}
+                <option value="ALL">{copy.colorAllLabel}</option>{visibleColors.map((color) => <option key={color} value={color}>{color}</option>)}
               </select>
-            </>
+            </ActivityGate>
           )}
 
           {suppliers.length > 0 && onSupplierChange && (
-            <>
+            <ActivityGate element="supplier-filter" atPath="/pos">
               <label htmlFor="pos-supplier-filter" className="sr-only">فلتر المورد</label>
               <select id="pos-supplier-filter" aria-label="فلتر المورد" value={selectedSupplier} onChange={(e) => onSupplierChange(e.target.value)} className={`${controlCls} h-9`}>
-                <option value="ALL">كل الموردين</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                <option value="ALL">{copy.supplierAllLabel}</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
-            </>
+            </ActivityGate>
           )}
 
           {(onMinPriceChange || onMaxPriceChange) && (
@@ -389,13 +394,15 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
           )}
 
           {hasCeramicCatalog && (
+            <ActivityGate element="catalog-calculator" atPath="/pos">
             <button
               type="button"
               onClick={onOpenCalculator}
               className="flex items-center gap-1.5 h-9 px-3 bg-warning/10 hover:bg-warning/20 text-warning border border-warning/30 rounded-xl text-xs font-bold transition"
             >
-              <Calculator className="w-4 h-4" /> حاسبة المقايسة
+              <Calculator className="w-4 h-4" /> {copy.calculatorLabel === 'مقايسة' ? 'حاسبة المقايسة' : copy.calculatorLabel}
             </button>
+            </ActivityGate>
           )}
         </div>
       )}
@@ -433,7 +440,7 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
           ))}
         </div>
         <div className="flex items-center gap-2 shrink-0 text-[11px] text-muted">
-          <span className="hidden xs:inline">النتائج: <strong className="text-ink">{resultCount}</strong> صنف</span>
+          <span className="hidden xs:inline">النتائج: <strong className="text-ink">{resultCount}</strong> {copy.itemNoun}</span>
           {hasActiveFilters && (
             <button
               type="button"

@@ -100,6 +100,48 @@ router.get('/configuration/current', authenticateDevice, async (req, res, next) 
   }
 });
 
+/**
+ * GET /api/v1/configuration/establishment — establishment profile and active
+ * branches for the tenant that owns the authenticated device. The tenant is
+ * resolved from the device row, never from client input.
+ */
+router.get('/configuration/establishment', authenticateDevice, async (req, res, next) => {
+  try {
+    const db = getDb();
+    const tenantId = String(req.device.tenant_id || '');
+    const tenant = tenantId
+      ? await db.get('SELECT * FROM platform_tenants WHERE id = ?', [tenantId])
+      : null;
+    const branches = tenantId
+      ? await db.all(
+          `SELECT id, code, name, phone, address, city FROM platform_tenant_branches
+            WHERE tenant_id = ? AND status != 'CLOSED' ORDER BY is_main DESC, name ASC`,
+          [tenantId]
+        )
+      : [];
+    res.json({
+      establishment: tenant
+        ? {
+            id: tenant.id,
+            name: tenant.name,
+            legal_name: null,
+            tax_number: null,
+            commercial_register: null,
+          }
+        : null,
+      branches: branches.map((b) => ({
+        id: b.id,
+        name: b.name,
+        phone: b.phone ?? null,
+        address: b.address ?? null,
+        city: b.city ?? null,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get(
   '/admin/config/feature-permissions',
   authenticatePlatformUser,

@@ -5,6 +5,7 @@ import { getEffectiveBusinessType } from '../../services/domains/config/Business
 import { useDashboardPrefs } from '../../hooks/domains/dashboard/useDashboardPrefs';
 import { useActivityPathHidden } from '../../hooks/domains/config/useActivityUi';
 import { useRouteAccess } from '../../hooks/domains/auth/useRouteAccess';
+import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
 import type { QuickActionItem } from '../../types/dashboard/components';
 
 const QuickActionLink: React.FC<{ action: QuickActionItem }> = ({ action }) => {
@@ -32,9 +33,10 @@ export const QuickActions: React.FC = () => {
   const businessType = getEffectiveBusinessType();
   const prefs = useDashboardPrefs();
   const actions = resolveDashboardLayout(businessType, prefs).quickActions;
+  const ui = useActivityElements('/dashboard');
   if (actions.length === 0) return null;
   return (
-    <section aria-label="اختصارات سريعة" className="grid min-w-0 grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:grid-cols-4 sm:gap-3">
+    <section aria-label={ui['quick-actions-aria']?.label ?? 'اختصارات سريعة'} className="grid min-w-0 grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:grid-cols-4 sm:gap-3">
       {actions.map((action) => (
         <QuickActionLink key={action.to} action={action} />
       ))}

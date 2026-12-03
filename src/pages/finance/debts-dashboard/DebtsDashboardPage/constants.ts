@@ -13,3 +13,9 @@ export const TYPE_LABELS: Record<DebtRow["type"], { label: string; color: string
 
 export const fmt = (n: number) =>
   new Intl.NumberFormat("ar-EG", { maximumFractionDigits: 2 }).format(n) + " ج";
+
+import { getActivityElementLabel, isActivityElementHidden } from '../../../../config/activityElementSpec';
+
+/** Activity-aware wording for the debts dashboard (non-hook: children re-render with the page). */
+export const dt = (id: string, fallback: string): string => getActivityElementLabel('/finance/debts', id) ?? fallback;
+export const dtShown = (id: string): boolean => !isActivityElementHidden('/finance/debts', id);

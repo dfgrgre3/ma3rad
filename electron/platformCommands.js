@@ -10,9 +10,23 @@
  */
 
 const { app, BrowserWindow, ipcMain } = require('electron');
+const path = require('path');
 const { resolveCentralRequest, sanitizeCentralHeaders } = require('./centralApi');
 
 let locked = false;
+
+// Remote platform commands may name a file, but main-process file access is
+// confined to a dedicated folder so a command cannot read or write arbitrary
+// paths on the device.
+function platformFileDir() {
+  return path.join(app.getPath('documents'), 'CeraMisys', 'Platform');
+}
+
+function resolvePlatformFilePath(requested) {
+  const name = path.basename(String(requested || '').trim());
+  if (!name || name === '.' || name === '..') return null;
+  return path.join(platformFileDir(), name);
+}
 
 function broadcast(channel, payload) {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -25,19 +39,46 @@ function broadcast(channel, payload) {
  * @param {() => Promise<string|null>} [deps.getCredential]
  * @param {() => Promise<string>} [deps.getDeviceId]
  * @param {(event: unknown) => void} [deps.validateIpcSender]
+ * @param {string} [deps.origin] Trusted central origin (e.g. https://host).
+ * @param {boolean} [deps.allowLocalHttp] Allow http:// loopback origins (dev only).
  */
-function registerPlatformCommandHandlers({ getCredential, getDeviceId, validateIpcSender = () => {} } = {}) {
+function registerPlatformCommandHandlers({ getCredential, getDeviceId, validateIpcSender = () => {}, origin, allowLocalHttp = false } = {}) {
   async function reportCommandResult(commandId, ok, error) {
     const credential = await getCredential?.();
     if (!credential || !commandId) return { ok: false, error: 'No device credential or command id' };
+    if (!origin) return { ok: false, error: 'Central API is not configured.' };
     const headers = sanitizeCentralHeaders({ 'x-device-id': await getDeviceId?.() });
     headers['X-Device-Credential'] = credential;
-    return resolveCentralRequest({
-      path: `/api/v1/client/live-controls/commands/${encodeURIComponent(commandId)}/result`,
+    headers['Content-Type'] = 'application/json';
+    const path = `/api/v1/client/live-controls/commands/${encodeURIComponent(commandId)}/result`;
+    const target = resolveCentralRequest(origin, {
+      path,
       method: 'POST',
-      headers,
-      body: JSON.stringify({ ok: Boolean(ok), error: error ? String(error).slice(0, 500) : undefined }),
-    });
+    }, allowLocalHttp);
+    const body = JSON.stringify({ ok: Boolean(ok), error: error ? String(error).slice(0, 500) : undefined });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const response = await fetch(target, {
+        method: 'POST',
+        headers,
+        body,
+        signal: controller.signal,
+        redirect: 'error',
+      });
+      const text = await response.text();
+      let responseBody = null;
+      if (text) {
+        try { responseBody = JSON.parse(text); }
+        catch { responseBody = null; }
+      }
+      if (!response.ok) {
+        return { ok: false, status: response.status, error: responseBody?.error || `HTTP ${response.status}` };
+      }
+      return { ok: true, status: response.status, body: responseBody };
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   ipcMain.handle('platform:command-result', async (event, request) => {
@@ -54,7 +95,7 @@ function registerPlatformCommandHandlers({ getCredential, getDeviceId, validateI
   ipcMain.handle('platform:set-lock', (event, next) => {
     validateIpcSender(event);
     locked = Boolean(next);
-    broadcast('platform:lock-state', { locked });
+    broadcast('platform:live-command', { type: 'LOCK_STATE', locked });
     return { locked };
   });
 
@@ -91,10 +132,12 @@ function registerPlatformCommandHandlers({ getCredential, getDeviceId, validateI
     }
   });
 
-  ipcMain.handle('platform:take-screenshot', async (event, path) => {
+  ipcMain.handle('platform:take-screenshot', async (event, requestedPath) => {
     validateIpcSender(event);
     try {
-      const { BrowserWindow, desktopCapturer } = require('electron');
+      const target = resolvePlatformFilePath(requestedPath);
+      if (!target) return { ok: false, error: 'Invalid screenshot path' };
+      const { desktopCapturer } = require('electron');
       const sources = await desktopCapturer.getSources({
         types: ['screen'],
         thumbnailSize: { width: 1920, height: 1080 },
@@ -102,13 +145,9 @@ function registerPlatformCommandHandlers({ getCredential, getDeviceId, validateI
       if (sources.length > 0) {
         const image = sources[0].thumbnail;
         const fs = require('fs');
-        const pathModule = require('path');
-        const dir = pathModule.dirname(path);
-        if (!fs.existsSync(dir)) {
-          fs.mkdirSync(dir, { recursive: true });
-        }
-        fs.writeFileSync(path, image.toPNG());
-        return { ok: true };
+        fs.mkdirSync(platformFileDir(), { recursive: true });
+        fs.writeFileSync(target, image.toPNG());
+        return { ok: true, path: target };
       }
       return { ok: false, error: 'No screen sources found' };
     } catch (err) {
@@ -116,35 +155,35 @@ function registerPlatformCommandHandlers({ getCredential, getDeviceId, validateI
     }
   });
 
-  ipcMain.handle('platform:export-data', async (event, exportPath) => {
+  ipcMain.handle('platform:export-data', async (event, requestedPath) => {
     validateIpcSender(event);
     try {
+      const target = resolvePlatformFilePath(requestedPath);
+      if (!target) return { ok: false, error: 'Invalid export path' };
       const fs = require('fs');
-      const pathModule = require('path');
-      const dir = pathModule.dirname(exportPath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
+      fs.mkdirSync(platformFileDir(), { recursive: true });
       const data = {
         exportedAt: new Date().toISOString(),
         appVersion: app.getVersion(),
         platform: process.platform,
       };
-      fs.writeFileSync(exportPath, JSON.stringify(data, null, 2));
-      return { ok: true };
+      fs.writeFileSync(target, JSON.stringify(data, null, 2));
+      return { ok: true, path: target };
     } catch (err) {
       return { ok: false, error: String(err) };
     }
   });
 
-  ipcMain.handle('platform:import-config', async (event, configPath) => {
+  ipcMain.handle('platform:import-config', async (event, requestedPath) => {
     validateIpcSender(event);
     try {
+      const target = resolvePlatformFilePath(requestedPath);
+      if (!target) return { ok: false, error: 'Invalid config path' };
       const fs = require('fs');
-      if (!fs.existsSync(configPath)) {
+      if (!fs.existsSync(target)) {
         return { ok: false, error: 'Config file not found' };
       }
-      const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      const config = JSON.parse(fs.readFileSync(target, 'utf8'));
       return { ok: true, config };
     } catch (err) {
       return { ok: false, error: String(err) };

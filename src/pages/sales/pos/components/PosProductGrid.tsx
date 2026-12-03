@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
+import type { PosActivityCopy } from '../../../../config/posActivityCopy';
 import {
   Plus, Search, CheckSquare, Square, ShoppingCart, LayoutGrid, List, Package,
 } from 'lucide-react';
@@ -25,10 +27,10 @@ export interface PosProductGridProps {
   onViewModeChange?: (mode: PosProductViewMode) => void;
 }
 
-const stockStatusOf = (available: number, minLevel: number) => {
-  if (available <= 0) return { label: 'غير متوفر', className: 'text-danger bg-danger-soft border-danger-border', dot: 'bg-danger' };
-  if (minLevel > 0 && available <= minLevel) return { label: 'منخفض', className: 'text-warning bg-warning-soft border-warning-border', dot: 'bg-warning' };
-  return { label: 'متوفر', className: 'text-success bg-success-soft border-success-border', dot: 'bg-success' };
+const stockStatusOf = (available: number, minLevel: number, copy: PosActivityCopy) => {
+  if (available <= 0) return { label: copy.statusUnavailable, className: 'text-danger bg-danger-soft border-danger-border', dot: 'bg-danger' };
+  if (minLevel > 0 && available <= minLevel) return { label: copy.statusLow, className: 'text-warning bg-warning-soft border-warning-border', dot: 'bg-warning' };
+  return { label: copy.statusAvailable, className: 'text-success bg-success-soft border-success-border', dot: 'bg-success' };
 };
 
 const PAGE_SIZE = 48;
@@ -62,6 +64,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
   viewMode = 'grid',
   onViewModeChange,
 }) => {
+  const copy = usePosActivityCopy();
   const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(new Set());
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
 
@@ -141,7 +144,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
   tableColumns.push(
     {
       key: 'product',
-      header: 'الصنف',
+      header: copy.itemNoun,
       render: (product) => (
         <div className="flex min-w-[180px] items-center gap-2">
           <div className="h-8 w-8 shrink-0 overflow-hidden rounded-md border border-line bg-surface-sunken">
@@ -217,7 +220,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
       className: 'text-center',
       render: (product) => {
         const available = stockOf(product.id);
-        const status = stockStatusOf(available, product.minStockLevel);
+        const status = stockStatusOf(available, product.minStockLevel, copy);
         return (
           <div className="flex min-w-[92px] flex-col items-center gap-1">
             <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${status.className}`}>
@@ -233,7 +236,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
     },
     {
       key: 'in-cart',
-      header: 'في السلة',
+      header: copy.inCartLabel,
       headerClassName: 'text-center',
       className: 'text-center',
       render: (product) => {
@@ -251,7 +254,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
       render: (product) => (
         <button
           type="button"
-          aria-label={`إضافة ${product.name} إلى السلة`}
+          aria-label={`${copy.addToCartLabel}: ${product.name}`}
           onClick={() => {
             const available = stockOf(product.id);
             if (available <= 0 && allowNegativeStock && !window.confirm(`رصيد ${product.name} غير متاح (${formatProductQuantity(available, product)}). هل تريد إضافته مع السماح بالمخزون السالب؟`)) return;
@@ -262,7 +265,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
           className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-primary px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-primary disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
         >
           <Plus className="h-3.5 w-3.5" />
-          أضف للسلة
+          {copy.addToCartLabel}
         </button>
       ),
     },
@@ -276,7 +279,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
     const inCartQuantityM2 = cartQuantityByProduct.get(p.id) || 0;
     const inCart = inCartQuantityM2 > 0;
     const isSelected = selectedProductIds.has(p.id);
-    const status = stockStatusOf(available, p.minStockLevel);
+    const status = stockStatusOf(available, p.minStockLevel, copy);
     const unitLabel = getProductUnitLabel(p);
     const isCeramic = p.productType !== 'GENERAL';
     const isTrackedStock = p.productType !== 'GENERAL' && p.baseUnit !== 'SERVICE';
@@ -307,13 +310,13 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
 
         {inCart && (
           <span className="absolute top-0 right-4 bg-primary text-white text-[11px] font-black px-2.5 py-1 rounded-b-xl shadow">
-            في السلة: {formatProductQuantity(inCartQuantityM2, p)}
+            {copy.inCartLabel}: {formatProductQuantity(inCartQuantityM2, p)}
           </span>
         )}
 
         <button
           type="button"
-          aria-label={`إضافة ${p.name} إلى السلة`}
+          aria-label={`${copy.addToCartLabel}: ${p.name}`}
           onClick={() => {
             if (cannotAdd) return;
             if (isTrackedStock && available <= 0 && allowNegativeStock && !window.confirm(`رصيد ${p.name} غير متاح (${formatProductQuantity(available, p)}). هل تريد إضافته مع السماح بالمخزون السالب؟`)) return;
@@ -366,7 +369,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
           </div>
 
           <span className={`flex items-center justify-center gap-1.5 border-t border-line py-1.5 text-[11px] font-black ${cannotAdd ? 'bg-danger-soft text-danger' : isTrackedStock && available <= p.minStockLevel ? 'bg-warning-soft text-warning' : 'bg-surface-muted/60 text-primary transition group-hover:bg-accent-soft group-hover:text-primary'}`}>
-            <Plus className="h-3.5 w-3.5" /> {cannotAdd ? 'لا يوجد رصيد متاح' : isTrackedStock && available <= p.minStockLevel ? `رصيد منخفض · ${formatProductQuantity(available, p)}` : 'أضف إلى السلة'}
+            <Plus className="h-3.5 w-3.5" /> {cannotAdd ? 'لا يوجد رصيد متاح' : isTrackedStock && available <= p.minStockLevel ? `رصيد منخفض · ${formatProductQuantity(available, p)}` : copy.addToCartLabel}
           </span>
         </button>
       </article>
@@ -448,8 +451,8 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
         {products.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center text-muted">
             <Search className="w-14 h-14 mb-3 opacity-30" strokeWidth={1.5} />
-            <p className="font-black text-lg">لا توجد أصناف مطابقة</p>
-            <p className="text-xs mt-1.5">جرّب تغيير كلمة البحث أو مسح الفلاتر</p>
+            <p className="font-black text-lg">{copy.emptyResultsTitle}</p>
+            <p className="text-xs mt-1.5">{copy.emptyResultsHint}</p>
           </div>
         ) : (
           viewMode === 'list' ? (

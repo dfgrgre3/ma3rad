@@ -10,10 +10,17 @@ import {
 import { FinanceEnterpriseService } from '../../../services/domains/finance/FinanceEnterpriseService';
 import type { CashForecastDaySummary } from '../../../types/finance';
 import { useToast } from '../../../components/ui/Toast';
+import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
 
 export const CashFlowForecastPage: React.FC = () => {
   const service = useMemo(() => new FinanceEnterpriseService(), []);
   const toast = useToast();
+  const el = useActivityElements('/finance/cash-forecast');
+  const useInstallments = el['installments-source']?.visible !== false;
+  const usePipeline = el['quotation-pipeline']?.visible !== false;
+  const pageTitle = el.title?.label ?? 'توقع التدفقات النقدية والسيولة المستقبلية';
+  const inflowNote = el['inflow-note']?.label ?? 'تحصيلات عملاء + شيكات واردة';
+  const outflowNote = el['outflow-note']?.label ?? 'سداد موردين + شيكات صادرة';
 
   const [daysHorizon, setDaysHorizon] = useState<number>(60);
   const [forecastData, setForecastData] = useState<{
@@ -30,7 +37,7 @@ export const CashFlowForecastPage: React.FC = () => {
   const loadData = useCallback(() => {
     setLoading(true);
     try {
-      const data = service.getCashFlowForecast(daysHorizon);
+      const data = service.getCashFlowForecast(daysHorizon, { installments: useInstallments, quotationPipeline: usePipeline });
       setForecastData(data);
       if (data.days.length > 0) {
         setSelectedDay(data.days[0]);
@@ -40,7 +47,7 @@ export const CashFlowForecastPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [service, toast, daysHorizon, setLoading, setForecastData, setSelectedDay]);
+  }, [service, toast, daysHorizon, useInstallments, usePipeline, setLoading, setForecastData, setSelectedDay]);
 
   useEffect(() => {
     loadData();
@@ -50,13 +57,66 @@ export const CashFlowForecastPage: React.FC = () => {
     return forecastData?.days.some((d) => d.projectedClosingBalance < 0) || false;
   }, [forecastData]);
 
+  // Insights derived from the forecast itself; the mix depends on which sources the activity has.
+  const insights = useMemo(() => {
+    if (!forecastData) return [];
+    const { currentCashBalance, totalExpectedInflow, totalExpectedOutflow, days } = forecastData;
+    const allItems = days.flatMap((d) => d.items);
+    const sumBy = (types: string[]) => allItems.filter((i) => i.type === 'INFLOW' && types.includes(i.sourceType)).reduce((s, i) => s + i.amount, 0);
+    const list: { label: string; value: string; tone: 'ok' | 'warn' | 'bad'; hint: string }[] = [];
+
+    const coverage = totalExpectedOutflow > 0 ? (currentCashBalance + totalExpectedInflow) / totalExpectedOutflow : null;
+    if (coverage !== null) {
+      list.push({
+        label: 'نسبة تغطية الالتزامات',
+        value: `${coverage.toFixed(2)}×`,
+        tone: coverage >= 1.5 ? 'ok' : coverage >= 1 ? 'warn' : 'bad',
+        hint: 'السيولة الحالية + الوارد ÷ الصادر المتوقع',
+      });
+    }
+    const firstDeficit = days.find((d) => d.projectedClosingBalance < 0);
+    list.push({
+      label: 'أول يوم عجز',
+      value: firstDeficit ? firstDeficit.date : 'لا يوجد',
+      tone: firstDeficit ? 'bad' : 'ok',
+      hint: firstDeficit ? 'جهّز تحصيلاً أو تمويلاً قبل هذا التاريخ' : 'الرصيد موجب طوال الفترة',
+    });
+    const peak = [...days].sort((a, b) => b.outflows - a.outflows)[0];
+    if (peak && peak.outflows > 0) {
+      list.push({ label: 'أكبر يوم صرف', value: peak.date, tone: 'warn', hint: `${peak.outflows.toLocaleString()} ج.م` });
+    }
+    if (useInstallments) {
+      const inst = sumBy(['INSTALLMENT']);
+      list.push({
+        label: 'الأقساط المتوقع تحصيلها',
+        value: `${inst.toLocaleString()} ج.م`,
+        tone: 'ok',
+        hint: totalExpectedInflow > 0 ? `${Math.round((inst / totalExpectedInflow) * 100)}% من إجمالي الوارد` : '—',
+      });
+    }
+    if (usePipeline) {
+      const pipe = sumBy(['QUOTATION']);
+      list.push({ label: 'إيراد محتمل من عروض الأسعار', value: `${pipe.toLocaleString()} ج.م`, tone: 'warn', hint: 'مرجّح باحتمال تحويل 30% — غير مضمون' });
+    }
+    const supplierOut = allItems.filter((i) => i.type === 'OUTFLOW' && i.sourceType === 'PURCHASE').reduce((s, i) => s + i.amount, 0);
+    if (supplierOut > 0) {
+      list.push({
+        label: 'التزامات الموردين',
+        value: `${supplierOut.toLocaleString()} ج.م`,
+        tone: supplierOut > currentCashBalance ? 'bad' : 'ok',
+        hint: supplierOut > currentCashBalance ? 'تتجاوز السيولة الحالية' : 'ضمن السيولة الحالية',
+      });
+    }
+    return list;
+  }, [forecastData, useInstallments, usePipeline]);
+
   return (
     <div className="p-3 lg:p-4 bg-surface-muted min-h-0 text-ink space-y-4">
       {/* Header */}
       <div className="bg-surface px-5 py-3 rounded-2xl border border-line shadow-sm">
         <PageHeader
           icon={<TrendingUp className="h-5 w-5" />}
-          title="توقع التدفقات النقدية والسيولة المستقبلية"
+          title={pageTitle}
           description="نموذج تنبؤي استباقي للسيولة المالية بناءً على مواعيد استحقاق الفواتير والشيكات والأقساط والالتزامات"
           actions={<>
             <div className="flex items-center bg-surface-sunken rounded-xl p-1 border border-line text-xs font-semibold">
@@ -119,7 +179,7 @@ export const CashFlowForecastPage: React.FC = () => {
           <span className="text-lg font-bold font-mono text-success">
             +{(forecastData?.totalExpectedInflow || 0).toLocaleString()} ج.م
           </span>
-          <span className="text-[10px] text-muted block mt-1">تحصيلات عملاء + شيكات واردة</span>
+          <span className="text-[10px] text-muted block mt-1">{inflowNote}</span>
         </div>
 
         <div className="bg-surface p-4 rounded-xl border border-line">
@@ -127,7 +187,7 @@ export const CashFlowForecastPage: React.FC = () => {
           <span className="text-lg font-bold font-mono text-danger">
             -{(forecastData?.totalExpectedOutflow || 0).toLocaleString()} ج.م
           </span>
-          <span className="text-[10px] text-muted block mt-1">سداد موردين + شيكات صادرة</span>
+          <span className="text-[10px] text-muted block mt-1">{outflowNote}</span>
         </div>
 
         <div className="bg-surface p-4 rounded-xl border border-line">
@@ -142,6 +202,18 @@ export const CashFlowForecastPage: React.FC = () => {
           <span className="text-[10px] text-muted block mt-1">بعد {daysHorizon} يوم من الآن</span>
         </div>
       </div>
+
+      {insights.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {insights.map((ins) => (
+            <div key={ins.label} className="rounded-xl border border-line bg-surface p-3">
+              <span className="block text-[11px] text-muted">{ins.label}</span>
+              <span className={`block font-mono text-sm font-bold ${ins.tone === 'bad' ? 'text-danger' : ins.tone === 'warn' ? 'text-warning' : 'text-success'}`}>{ins.value}</span>
+              <span className="block text-[10px] text-muted">{ins.hint}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Forecast Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

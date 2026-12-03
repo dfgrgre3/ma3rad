@@ -57,8 +57,10 @@ export const PlatformAnalyticsPage: React.FC = () => {
     setLoading(true);
     const centralState = getCentralDataSourceState();
     setIsCentral(centralState.active);
-    // Load installation events from local storage (synced from clients)
-    setInstallationEvents(InstallationAnalyticsService.getEvents());
+    // Load installation events — server-side when reachable, local mirror otherwise.
+    void InstallationAnalyticsService.getMergedEvents()
+      .then(setInstallationEvents)
+      .catch(() => setInstallationEvents(InstallationAnalyticsService.getEvents()));
     try {
       if (centralState.active) {
         const [plns, bp, cm, sm, lm, om] = await Promise.all([

@@ -18,6 +18,8 @@ import { QuickActions } from './QuickActions';
 import { useOverviewDashboardData } from '../../hooks/domains/dashboard/useOverviewDashboardData';
 import { resolveDashboardLayout, type PulseWidgetId } from '../../config/activityDashboardLayout';
 import { useDashboardPrefs } from '../../hooks/domains/dashboard/useDashboardPrefs';
+import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
+import { useBusinessProfileMeta } from '../../hooks/domains/config/useBusinessTerm';
 import { getEffectiveBusinessType } from '../../services/domains/config/BusinessTypeService';
 
 interface OverviewSectionProps {
@@ -27,6 +29,12 @@ interface OverviewSectionProps {
 export const OverviewSection: React.FC<OverviewSectionProps> = ({ onDataLoaded }) => {
   const refreshToken = useDashboardRefresh()?.refreshToken;
   const prefs = useDashboardPrefs();
+  const ui = useActivityElements('/dashboard');
+  const profileMeta = useBusinessProfileMeta();
+  const isCustomActivity = profileMeta.businessType === 'custom';
+  const activityName = profileMeta.label;
+  const t = (id: string, fallback: string, customText?: (name: string) => string) =>
+    isCustomActivity && customText ? customText(activityName) : ui[id]?.label ?? fallback;
   const initialRef = useRef(true);
   const {
     metrics,
@@ -68,7 +76,7 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({ onDataLoaded }
 
   if (!metrics && loading) {
     return (
-      <div className="min-w-0 min-h-[900px] space-y-3 sm:space-y-4" aria-busy="true" aria-label="جاري استرجاع بيانات لوحة المؤشرات">
+      <div className="min-w-0 min-h-[900px] space-y-3 sm:space-y-4" aria-busy="true" aria-label={t('overview-loading', 'جاري استرجاع بيانات لوحة المؤشرات', (name) => `جاري استرجاع بيانات لوحة ${name}`)}>
         <div className="flex items-center justify-end">
           <div className="h-9 w-full rounded-lg border border-line bg-surface-muted/60 sm:h-8 sm:w-32" />
         </div>
@@ -84,7 +92,7 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({ onDataLoaded }
         </div>
         <div className="flex items-center justify-center gap-2 py-4 text-xs font-bold text-ink-secondary">
           <Activity className="h-4 w-4 animate-pulse text-primary" />
-          <span>جاري استرجاع بيانات لوحة المؤشرات...</span>
+          <span>{t('overview-loading-text', 'جاري استرجاع بيانات لوحة المؤشرات...', (name) => `جاري استرجاع بيانات لوحة ${name}...`)}</span>
         </div>
       </div>
     );
@@ -94,13 +102,13 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({ onDataLoaded }
     return (
       <div className="rounded-xl border border-danger-border bg-danger-soft p-6 text-center dark:bg-danger/30" role="alert">
         <AlertTriangle className="mx-auto mb-2 h-6 w-6 text-danger" />
-        <p className="text-xs font-bold text-danger ">{dashboardError || 'تعذر تحميل مؤشرات النظام'}</p>
+        <p className="text-xs font-bold text-danger ">{dashboardError || t('overview-error', 'تعذر تحميل مؤشرات النظام', (name) => `تعذر تحميل مؤشرات ${name}`)}</p>
         <button
           type="button"
           onClick={loadData}
           className="mt-3 rounded-lg bg-danger px-3 py-1.5 text-xs font-bold text-white hover:bg-danger"
         >
-          إعادة المحاولة
+          {t('overview-retry', 'إعادة المحاولة')}
         </button>
       </div>
     );
@@ -124,7 +132,7 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({ onDataLoaded }
             <AlertTriangle className="h-4 w-4 shrink-0 text-danger" />
             {dashboardError}
           </span>
-          <button type="button" onClick={loadData} className="shrink-0 font-bold underline">إعادة المحاولة</button>
+          <button type="button" onClick={loadData} className="shrink-0 font-bold underline">{t('overview-retry', 'إعادة المحاولة')}</button>
         </div>
       )}
 
@@ -136,10 +144,10 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({ onDataLoaded }
           className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-ink shadow-sm transition hover:bg-surface-muted disabled:opacity-50 dark:hover:bg-primary sm:w-32 sm:py-1.5"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          تحديث البيانات
+          {t('overview-refresh', 'تحديث البيانات', (name) => `تحديث بيانات ${name}`)}
         </button>
       </div>
-      <GettingStartedCard />
+      {ui['getting-started']?.visible !== false && <GettingStartedCard />}
       {show('attention') && <AttentionRequiredSection metrics={metrics} />}
       {show('quickActions') && <QuickActions />}
       {show('profileKpis') && <ProfileKpiPanel />}

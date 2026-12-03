@@ -9,6 +9,9 @@ export interface InstallationEvent {
 }
 
 const INSTALLATION_EVENTS_KEY = 'ceramisys_installation_events_v1';
+const INSTALLATION_EVENT_TYPES = new Set([
+  'SETUP_STARTED', 'SETUP_COMPLETED', 'SETUP_FAILED', 'LICENSE_ACTIVATED', 'DEVICE_REGISTERED',
+]);
 
 function readEvents(): InstallationEvent[] {
   try {
@@ -53,7 +56,7 @@ export const InstallationAnalyticsService = {
     // Try to send to platform analytics endpoint
     try {
       await platformAdminApiClient.requestEnvelope({
-        path: '/api/v1/platform/analytics/installation-events',
+        path: '/api/v1/telemetry/installation-events',
         method: 'POST',
         body: payload,
       });
@@ -65,6 +68,48 @@ export const InstallationAnalyticsService = {
 
   getEvents(): InstallationEvent[] {
     return readEvents();
+  },
+
+  /** Installation events stored server-side (platform_analytics_events). */
+  async fetchServerEvents(limit = 500): Promise<InstallationEvent[]> {
+    try {
+      const res = await platformAdminApiClient.requestEnvelope<unknown>({
+        path: `/api/v1/admin/analytics/events?limit=${limit}`,
+        method: 'GET',
+      });
+      const rows = Array.isArray(res.data) ? (res.data as any[]) : [];
+      return rows
+        .filter((row) => INSTALLATION_EVENT_TYPES.has(String(row?.event_type || '').toUpperCase()))
+        .map((row) => {
+          let meta: Record<string, unknown> = {};
+          try {
+            meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
+          } catch { meta = {}; }
+          return {
+            eventType: String(row.event_type).toUpperCase() as InstallationEvent['eventType'],
+            tenantId: row.tenant_id ?? undefined,
+            deviceId: row.actor_id ?? (meta.deviceId as string | undefined),
+            metadata: meta && typeof meta === 'object' ? meta : undefined,
+            timestamp: String(row.created_at || new Date().toISOString()),
+          };
+        });
+    } catch {
+      return [];
+    }
+  },
+
+  /** Server events are the source of truth; local events fill unsynced gaps. */
+  async getMergedEvents(): Promise<InstallationEvent[]> {
+    const [server, local] = await Promise.all([this.fetchServerEvents(), Promise.resolve(this.getEvents())]);
+    if (!server.length) return local;
+    const seen = new Set(
+      server.map((e) => `${e.eventType}|${e.tenantId || ''}|${e.deviceId || ''}|${Math.floor(new Date(e.timestamp).getTime() / 60000)}`)
+    );
+    const extraLocal = local.filter((e) => {
+      const key = `${e.eventType}|${e.tenantId || ''}|${e.deviceId || ''}|${Math.floor(new Date(e.timestamp).getTime() / 60000)}`;
+      return !seen.has(key);
+    });
+    return [...server, ...extraLocal];
   },
 
   clearEvents(): void {

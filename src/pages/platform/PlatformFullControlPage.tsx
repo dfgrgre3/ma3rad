@@ -446,7 +446,9 @@ export const PlatformFullControlPage: React.FC = () => {
   useEffect(() => {
     if (activeTab === 'COMMANDS') void loadCommandHistory();
     if (activeTab === 'CHANGELOG') {
-      setChangelogEntries(ChangeLogService.getRecentEntries(100));
+      void ChangeLogService.getMergedRecentEntries(100)
+        .then(setChangelogEntries)
+        .catch(() => setChangelogEntries(ChangeLogService.getRecentEntries(100)));
     }
   }, [activeTab]);
 

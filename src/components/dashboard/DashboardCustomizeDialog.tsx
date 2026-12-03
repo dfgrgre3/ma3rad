@@ -10,6 +10,8 @@ import {
 import { getProfileKpiCatalog } from '../../config/profileDashboardKpis';
 import { getEffectiveBusinessType } from '../../services/domains/config/BusinessTypeService';
 import { DashboardPreferencesService } from '../../services/domains/dashboard/DashboardPreferencesService';
+import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
+import { useBusinessProfileMeta } from '../../hooks/domains/config/useBusinessTerm';
 import type { BusinessProfileDashboardKpi } from '../../config/businessProfiles';
 import type { DashboardSectionConfig, QuickActionItem, SectionId } from '../../types/dashboard/components';
 
@@ -98,6 +100,12 @@ export const DashboardCustomizeDialog: React.FC<DashboardCustomizeDialogProps> =
   const [actions, setActions] = useState<string[]>([]);
 
   const businessType = getEffectiveBusinessType();
+  const ui = useActivityElements('/dashboard');
+  const profileMeta = useBusinessProfileMeta();
+  const isCustom = profileMeta.businessType === 'custom';
+  const activityName = profileMeta.label;
+  const t = (id: string, fallback: string, customText?: (name: string) => string) =>
+    isCustom && customText ? customText(activityName) : ui[id]?.label ?? fallback;
   const kpiCatalog = useMemo(() => getProfileKpiCatalog(businessType), [businessType]);
   const actionCatalog = useMemo(() => getActivityDashboardQuickActions(businessType), [businessType]);
 
@@ -149,17 +157,17 @@ export const DashboardCustomizeDialog: React.FC<DashboardCustomizeDialogProps> =
       open={open}
       onClose={onClose}
       size="lg"
-      title="تخصيص لوحة المعلومات"
-      description="رتّب الأقسام، وأظهر أو أخفِ الودجات والمؤشرات والإجراءات — تُحفظ التخصيصات لحسابك فقط."
+      title={t('customize-title', 'تخصيص لوحة المعلومات', (name) => `تخصيص لوحة ${name}`)}
+      description={t('customize-description', 'رتّب الأقسام، وأظهر أو أخفِ الودجات والمؤشرات والإجراءات — تُحفظ التخصيصات لحسابك فقط.', (name) => `رتّب أقسام ${name} وودجاته ومؤشراته وإجراءاته — تُحفظ التخصيصات لحسابك فقط.`)}
       icon={<LayoutGrid className="h-5 w-5" />}
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <Button variant="ghost" size="sm" onClick={reset} leadingIcon={<RotateCcw className="h-3.5 w-3.5" />}>
-            استعادة افتراضي النشاط
+            {t('customize-reset', 'استعادة افتراضي النشاط', (name) => `استعادة افتراضي ${name}`)}
           </Button>
           <div className="flex gap-2">
-            <Button variant="secondary" size="sm" onClick={onClose}>إلغاء</Button>
-            <Button variant="primary" size="sm" onClick={save}>حفظ التخصيص</Button>
+            <Button variant="secondary" size="sm" onClick={onClose}>{t('customize-cancel', 'إلغاء')}</Button>
+            <Button variant="primary" size="sm" onClick={save}>{t('customize-save', 'حفظ التخصيص', (name) => `حفظ تخصيص ${name}`)}</Button>
           </div>
         </div>
       }
@@ -179,7 +187,7 @@ export const DashboardCustomizeDialog: React.FC<DashboardCustomizeDialogProps> =
                   : 'text-[#4d4d4d] hover:bg-[#f0f6fc] dark:text-[#c8c8c8] dark:hover:bg-[#30363b]'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" /> {label}
+              <Icon className="h-3.5 w-3.5" /> {t(`customize-tab-${id}`, label)}
             </button>
           ))}
         </div>
@@ -188,7 +196,7 @@ export const DashboardCustomizeDialog: React.FC<DashboardCustomizeDialogProps> =
           {tab === 'sections' && (
             <>
               <p className="pb-1 text-[11px] text-[#767676] dark:text-[#a6a6a6]">
-                فعّل القسم لعرضه في التبويبات، ورتّبها بالأسهم. يجب إبقاء قسم واحد على الأقل ظاهرًا.
+                {t('customize-hint-sections', 'فعّل القسم لعرضه في التبويبات، ورتّبها بالأسهم. يجب إبقاء قسم واحد على الأقل ظاهرًا.', (name) => `فعّل القسم لعرضه في تبويبات ${name} ورتّبها بالأسهم. يجب إبقاء قسم واحد على الأقل ظاهرًا.`)}
               </p>
               {order.map((id, index) => {
                 const section = sections.find((s) => s.id === id);
@@ -218,7 +226,7 @@ export const DashboardCustomizeDialog: React.FC<DashboardCustomizeDialogProps> =
           {tab === 'widgets' && (
             <>
               <p className="pb-1 text-[11px] text-[#767676] dark:text-[#a6a6a6]">
-                اختر الودجات التي تظهر داخل قسم «نبض حركة اليوم».
+                {t('customize-hint-widgets', 'اختر الودجات التي تظهر داخل قسم «نبض حركة اليوم».', (name) => `اختر الودجات التي تظهر داخل قسم «نبض ${name}».`)}
               </p>
               {PULSE_WIDGETS_META.map(({ id, label }) => (
                 <label key={id} className={`${rowClass} cursor-pointer`}>
@@ -237,7 +245,7 @@ export const DashboardCustomizeDialog: React.FC<DashboardCustomizeDialogProps> =
           {tab === 'kpis' && (
             <>
               <p className="pb-1 text-[11px] text-[#767676] dark:text-[#a6a6a6]">
-                اختر مؤشرات النشاط الظاهرة ورتّبها — المتاح حاليًا مؤشرات نشاطك.
+                {t('customize-hint-kpis', 'اختر مؤشرات النشاط الظاهرة ورتّبها — المتاح حاليًا مؤشرات نشاطك.', (name) => `اختر مؤشرات ${name} الظاهرة ورتّبها — المتاح حاليًا مؤشرات نشاطك.`)}
               </p>
               {kpiCatalog.map((kpi: BusinessProfileDashboardKpi) => {
                 const index = kpis.indexOf(kpi.id);
@@ -264,7 +272,7 @@ export const DashboardCustomizeDialog: React.FC<DashboardCustomizeDialogProps> =
           {tab === 'actions' && (
             <>
               <p className="pb-1 text-[11px] text-[#767676] dark:text-[#a6a6a6]">
-                اختر الاختصارات السريعة الظاهرة ورتّبها — الروابط المخفية لنشاطك لا تظهر.
+                {t('customize-hint-actions', 'اختر الاختصارات السريعة الظاهرة ورتّبها — الروابط المخفية لنشاطك لا تظهر.')}
               </p>
               {actionCatalog.map((action: QuickActionItem) => {
                 const index = actions.indexOf(action.to);

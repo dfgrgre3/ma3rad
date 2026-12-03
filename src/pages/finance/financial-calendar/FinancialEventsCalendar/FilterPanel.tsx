@@ -1,7 +1,7 @@
 import React from 'react';
 import { CalendarDays, Search } from 'lucide-react';
 import type { PartyOption } from './types';
-import { dateString, reportOptions, typeOptions } from './constants';
+import { dateString, getActivityReportOptions, getActivityTypeOptions } from './constants';
 
 type Props = {
   filteredCount: number;
@@ -104,7 +104,7 @@ export const FilterPanel: React.FC<Props> = ({
       </label>
       <select aria-label="نوع الحدث" value={selectedType} onChange={(event) => onTypeChange(event.target.value)} className="rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
         <option value="all">كل أنواع الأحداث</option>
-        {typeOptions.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
+        {getActivityTypeOptions().map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
       </select>
       <select aria-label="حالة الحدث" value={selectedStatus} onChange={(event) => onStatusChange(event.target.value)} className="rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
         <option value="all">كل الحالات</option>
@@ -138,7 +138,7 @@ export const FilterPanel: React.FC<Props> = ({
       {(dateFrom || dateTo) && <button type="button" onClick={onClearDateRange} className="justify-self-start text-xs font-semibold text-primary hover:underline">إلغاء نطاق التاريخ</button>}
       <div className="flex gap-2">
         <select aria-label="التقرير المالي" value={reportType} onChange={(event) => onReportTypeChange(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-line-strong bg-surface px-2 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-          {reportOptions.map((report) => <option key={report.value} value={report.value}>{report.label}</option>)}
+          {getActivityReportOptions().map((report) => <option key={report.value} value={report.value}>{report.label}</option>)}
         </select>
         {canExport && (
           <>

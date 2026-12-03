@@ -28,7 +28,7 @@ test('parseAdmsLine ignores handshake and non-attendance lines', () => {
   assert.equal(parseAdmsLine(''), null);
 });
 
-test('device hub start/stop/status handlers over a real TCP socket', async (t) => {
+test('device hub start/stop/status handlers over a real TCP socket', async () => {
   // Fake ADMS device: accept connection, send one attendance line.
   const received = [];
   const server = net.createServer((socket) => {

@@ -15,7 +15,7 @@ export interface BillPreview {
   total: number;
 }
 
-interface PosCheckoutPanelProps {
+interface RestaurantCheckoutPanelProps {
   cartSubtotal: number;
   cartCount: number;
   orderCount: number;
@@ -32,7 +32,7 @@ interface PosCheckoutPanelProps {
   processing: boolean;
 }
 
-export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = (props) => {
+export const RestaurantCheckoutPanel: React.FC<RestaurantCheckoutPanelProps> = (props) => {
   const p = props;
   return (
     <div className="shrink-0 rounded-xl border border-line bg-surface p-2">

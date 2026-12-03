@@ -1,4 +1,5 @@
 import React from "react";
+import { dt } from "./constants";
 import { Search } from "lucide-react";
 
 type Props = {
@@ -28,7 +29,7 @@ export const SearchToolbar: React.FC<Props> = ({
       <input
         value={search}
         onChange={(e) => onSearchChange(e.target.value)}
-        placeholder="بحث باسم الحساب ثم اضغط إدخال..."
+        placeholder={dt('search-placeholder', 'بحث باسم الحساب ثم اضغط إدخال...')}
         className="w-full pl-4 pr-10 py-2.5 bg-surface border border-line rounded-xl text-sm focus:outline-none focus:border-danger"
       />
     </form>
@@ -37,13 +38,13 @@ export const SearchToolbar: React.FC<Props> = ({
         onClick={onExportExcel}
         className="px-3 py-2 rounded-lg bg-success text-white text-xs"
       >
-        تقرير المتأخرات بصيغة جدول بيانات
+        {dt('export-overdue', 'تقرير المتأخرات بصيغة جدول بيانات')}
       </button>
       <button
         onClick={onExportPdf}
         className="px-3 py-2 rounded-lg bg-primary text-white text-xs"
       >
-        طباعة التقرير
+        {dt('print-report', 'طباعة التقرير')}
       </button>
     </div>
   </div>

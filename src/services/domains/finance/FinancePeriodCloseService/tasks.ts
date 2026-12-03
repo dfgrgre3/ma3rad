@@ -1,6 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { PeriodCloseRunsBase } from './closeRuns';
-import { DEFAULT_CLOSE_TASKS } from './types';
+import { getDefaultCloseTasks } from './types';
 import type { PeriodCloseTask, TaskInput } from './types';
 
 export abstract class PeriodCloseTasksBase extends PeriodCloseRunsBase {
@@ -74,7 +74,7 @@ export abstract class PeriodCloseTasksBase extends PeriodCloseRunsBase {
     const dueDate = period.endDate;
     let created = 0;
     this.db.executeFinancialTransaction((tx) => {
-      for (const task of DEFAULT_CLOSE_TASKS) {
+      for (const task of getDefaultCloseTasks()) {
         const id = `pct_${uuidv4().slice(0, 8)}`;
         const now = new Date().toISOString();
         tx.run(`

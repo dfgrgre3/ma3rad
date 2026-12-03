@@ -34,10 +34,9 @@ function broadcastToRenderers(payload) {
  *        http://localhost in unpackaged development only).
  * @param {() => Promise<string|null>} deps.getCredential
  * @param {() => Promise<string>} deps.getDeviceId
- * @param {(event: unknown) => void} [deps.validateIpcSender]
  * @param {(commandId: string, ok: boolean, error?: string) => Promise<unknown>} deps.reportResult
  */
-function startPlatformLiveSocket({ origin, getCredential, getDeviceId, validateIpcSender = () => {}, reportResult }) {
+function startPlatformLiveSocket({ origin, getCredential, getDeviceId, reportResult }) {
   if (!origin) return { stop() {}, status: () => ({ connected: false, reason: 'not-configured' }) };
 
   let socket = null;
