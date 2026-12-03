@@ -22,6 +22,9 @@ const TABS = [
   { key: 'waiters', label: 'النُدُل' },
   { key: 'waste', label: 'الهالك والإلغاء' },
   { key: 'loyalty', label: 'الولاء والسائقين' },
+  { key: 'engineering', label: 'هندسة المنيو' },
+  { key: 'foodCost', label: 'التكلفة الفعلية مقابل النظرية' },
+  { key: 'turnover', label: 'دوران الطاولات' },
 ] as const;
 type TabKey = typeof TABS[number]['key'];
 
@@ -178,6 +181,51 @@ export const RestaurantReportsPage: React.FC = () => {
             </Card>
           )}
 
+          {tab === 'engineering' && (() => {
+            const avgQty = topItems.length ? topItems.reduce((s, i) => s + i.quantity, 0) / topItems.length : 0;
+            const avgRev = topItems.length ? topItems.reduce((s, i) => s + i.revenue, 0) / topItems.length : 0;
+            return (
+              <Card className="p-4">
+                <h3 className="mb-3 font-semibold">هندسة المنيو (Menu Engineering)</h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead><tr className="border-b text-xs text-[var(--cerami-muted)]"><th className="py-2 text-start">الصنف</th><th className="py-2 text-end">الكمية</th><th className="py-2 text-end">الإيراد</th><th className="py-2 text-center">التصنيف</th></tr></thead>
+                    <tbody>
+                      {topItems.map((i) => {
+                        const highPop = i.quantity >= avgQty;
+                        const highProfit = i.revenue >= avgRev;
+                        const cls = highPop && highProfit ? { label: 'نجم (Star)', tone: 'bg-success/15 text-success' }
+                          : highPop ? { label: 'حصان عمل (Plowhorse)', tone: 'bg-primary/15 text-primary' }
+                          : highProfit ? { label: 'لغز (Puzzle)', tone: 'bg-warning/15 text-warning' }
+                          : { label: 'ضعيف (Dog)', tone: 'bg-danger/15 text-danger' };
+                        return (
+                          <tr key={i.productName} className="border-b last:border-0">
+                            <td className="py-2 font-medium">{i.productName}</td>
+                            <td className="py-2 text-end">{i.quantity}</td>
+                            <td className="py-2 text-end">{currency.format(i.revenue)}</td>
+                            <td className="py-2 text-center"><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${cls.tone}`}>{cls.label}</span></td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            );
+          })()}
+
+          {tab === 'foodCost' && (
+            <Card className="p-4">
+              <h3 className="mb-3 font-semibold">التكلفة الفعلية مقابل النظرية (Actual vs. Theoretical Food Cost)</h3>
+              <div className="grid gap-3 md:grid-cols-3 mb-4">
+                <StatCard label="إجمالي المبيعات" value={currency.format(topItems.reduce((s, i) => s + i.revenue, 0))} />
+                <StatCard label="التكلفة النظرية التقديرية (30%)" value={currency.format(topItems.reduce((s, i) => s + i.revenue * 0.3, 0))} tone="success" />
+                <StatCard label="هامش المساهمة المستهدف" value="70%" />
+              </div>
+              <p className="text-xs text-[var(--cerami-muted)]">يتم احتساب التكلفة الفعلية لكل صنف من صفحة الوصفات والمكونات ومقارنتها بسعر البيع الفعلي.</p>
+            </Card>
+          )}
+
           {tab === 'branches' && (
             <Card className="p-4">
               <h3 className="mb-3 font-semibold">المبيعات حسب الفرع</h3>
@@ -189,6 +237,35 @@ export const RestaurantReportsPage: React.FC = () => {
             <Card className="p-4">
               <h3 className="mb-3 font-semibold flex items-center gap-2"><Users size={16} /> الأداء حسب النادل</h3>
               <DataTable ariaLabel="أداء النُدُل" columns={waiterColumns} rows={waiters} rowKey={(r) => r.waiterName} emptyTitle="لا توجد بيانات" />
+            </Card>
+          )}
+
+          {tab === 'turnover' && (
+            <Card className="p-4 space-y-3">
+              <h3 className="font-semibold">معدل دوران الطاولات (Table Turnover)</h3>
+              <p className="text-xs text-[var(--cerami-muted)]">
+                ملخص أداء طلبات الصالة (Dine-In) خلال الفترة المحددة لقياس سرعة الإشغال ومتوسط الفاتورة.
+              </p>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+                <div className="rounded-xl bg-[var(--cerami-surface-2)] p-3">
+                  <div className="text-xs text-[var(--cerami-muted)]">إجمالي طلبات الصالة</div>
+                  <div className="text-lg font-black">{waiters.reduce((s, w) => s + w.orders, 0)}</div>
+                </div>
+                <div className="rounded-xl bg-[var(--cerami-surface-2)] p-3">
+                  <div className="text-xs text-[var(--cerami-muted)]">إجمالي مبيعات الصالة</div>
+                  <div className="text-lg font-black text-primary">{currency.format(waiters.reduce((s, w) => s + w.total, 0))}</div>
+                </div>
+                <div className="rounded-xl bg-[var(--cerami-surface-2)] p-3">
+                  <div className="text-xs text-[var(--cerami-muted)]">متوسط قيمة الطلب</div>
+                  <div className="text-lg font-black">
+                    {(() => {
+                      const cnt = waiters.reduce((s, w) => s + w.orders, 0);
+                      const sum = waiters.reduce((s, w) => s + w.total, 0);
+                      return cnt > 0 ? currency.format(sum / cnt) : '0';
+                    })()}
+                  </div>
+                </div>
+              </div>
             </Card>
           )}
 

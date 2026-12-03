@@ -50,6 +50,18 @@ export interface RestaurantSettingsValues {
   loyaltyGoldAt: number;
 }
 
+export interface RestaurantExternalIntegrationConfig {
+  id: string;
+  name: string;
+  category: 'DELIVERY' | 'PAYMENT' | 'MESSAGING';
+  enabled: boolean;
+  apiKey: string;
+  merchantId: string;
+  autoAccept: boolean;
+  lastSyncAt?: string;
+  syncedItemsCount?: number;
+}
+
 export interface RestaurantOperationalSettings {
   serviceChargePct: number;
   taxPct: number;
@@ -282,6 +294,35 @@ export class RestaurantSettingsService {
           typeof v === 'boolean' ? (v ? '1' : '0') : String(v),
         ]);
       });
+    });
+  }
+
+  public getIntegrations(): RestaurantExternalIntegrationConfig[] | null {
+    const user = this.actor();
+    PermissionService.require(user, 'restaurant.settings', 'view');
+    const rows = this.db.query<{ value?: string }>(
+      'SELECT value FROM system_settings WHERE key = ?',
+      ['restaurant.external_integrations'],
+    );
+    const raw = rows[0]?.value;
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as RestaurantExternalIntegrationConfig[]) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public saveIntegrations(configs: RestaurantExternalIntegrationConfig[]): void {
+    const user = this.actor();
+    PermissionService.require(user, 'restaurant.settings', 'edit');
+    const serialized = JSON.stringify(Array.isArray(configs) ? configs : []);
+    this.db.executeTransaction((d) => {
+      d.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
+        'restaurant.external_integrations',
+        serialized,
+      ]);
     });
   }
 }

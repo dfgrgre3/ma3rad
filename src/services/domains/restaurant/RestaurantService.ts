@@ -30,142 +30,11 @@ import type {
 } from './types';
 import type { RestaurantKitchenStatus, RestaurantReservationStatus, RestaurantWaitlistStatus } from './types';
 
-const KITCHEN_TRANSITIONS: Record<RestaurantKitchenStatus, RestaurantKitchenStatus[]> = {
-  NEW: ['PREPARING', 'VOID'],
-  PREPARING: ['READY', 'VOID'],
-  READY: ['SERVED', 'PREPARING', 'VOID'],
-  SERVED: [],
-  VOID: [],
-};
-
-const SERVICE_MODE_LABELS: Record<RestaurantServiceMode, string> = {
-  DINE_IN: 'صالة',
-  TAKEAWAY: 'سفري',
-  DELIVERY: 'توصيل',
-  COUNTER: 'كاونتر',
-};
-
-const minor = (value: number) => Math.round(value * 100);
-const major = (value: number | null | undefined) => Number(value || 0) / 100;
-
 export { SERVICE_MODE_LABELS };
 
-interface OrderRow {
-  id: string;
-  orderNumber: string;
-  branchId: string;
-  tableId: string | null;
-  tableNumber: number | null;
-  tableLabel: string | null;
-  sectionName: string | null;
-  serviceMode: RestaurantServiceMode;
-  channel: RestaurantOrder['channel'];
-  guestName: string | null;
-  guestPhone: string | null;
-  customerId: string;
-  customerName: string;
-  customerPhone: string | null;
-  warehouseId: string;
-  warehouseName: string;
-  waiterId: string | null;
-  waiterName: string | null;
-  guestCount: number;
-  status: RestaurantOrder['status'];
-  billRequested: number;
-  notes: string | null;
-  deliveryZone: string | null;
-  deliveryAddress: string | null;
-  deliveryPhone: string | null;
-  deliveryFeeMinor: number;
-  deliveryLat: number | null;
-  deliveryLng: number | null;
-  couponCode: string | null;
-  discountMinor: number;
-  serviceChargeMinor: number;
-  taxMinor: number;
-  invoiceId: string | null;
-  invoiceNumber: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-const ORDER_SELECT = `
-  SELECT o.id, o.order_number AS orderNumber, o.branch_id AS branchId,
-         o.table_id AS tableId, t.table_number AS tableNumber, t.label AS tableLabel,
-         s.name AS sectionName,
-         o.service_mode AS serviceMode, o.channel AS channel,
-         o.guest_name AS guestName, o.guest_phone AS guestPhone,
-         o.customer_id AS customerId,
-         c.name AS customerName, c.phone AS customerPhone,
-         o.warehouse_id AS warehouseId, w.name AS warehouseName,
-         o.waiter_id AS waiterId, u.full_name AS waiterName,
-         o.guest_count AS guestCount, o.status,
-         o.bill_requested AS billRequested, o.notes,
-         o.delivery_zone AS deliveryZone, o.delivery_address AS deliveryAddress,
-         o.delivery_phone AS deliveryPhone, o.delivery_fee_minor AS deliveryFeeMinor,
-         o.delivery_lat AS deliveryLat, o.delivery_lng AS deliveryLng,
-         o.coupon_code AS couponCode, o.discount_minor AS discountMinor,
-         o.service_charge_minor AS serviceChargeMinor, o.tax_minor AS taxMinor,
-         o.invoice_id AS invoiceId, i.invoice_number AS invoiceNumber,
-         o.created_at AS createdAt, o.updated_at AS updatedAt
-  FROM restaurant_orders o
-  JOIN customers c ON c.id = o.customer_id
-  JOIN warehouses w ON w.id = o.warehouse_id
-  LEFT JOIN restaurant_tables t ON t.id = o.table_id
-  LEFT JOIN restaurant_sections s ON s.id = t.section_id
-  LEFT JOIN users u ON u.id = o.waiter_id
-  LEFT JOIN sales_invoices i ON i.id = o.invoice_id
-`;
-
-function mapOrderRow(row: OrderRow, items: RestaurantOrderItem[]): RestaurantOrder {
-  const subtotal = round2(items.reduce((sum, item) => sum + item.lineTotal, 0));
-  const discount = major(row.discountMinor);
-  const serviceCharge = major(row.serviceChargeMinor);
-  const tax = major(row.taxMinor);
-  const deliveryFee = major(row.deliveryFeeMinor);
-  const total = round2(subtotal - discount + serviceCharge + tax + deliveryFee);
-  return {
-    id: row.id,
-    orderNumber: row.orderNumber,
-    branchId: row.branchId,
-    tableId: row.tableId,
-    tableNumber: row.tableNumber,
-    tableLabel: row.tableLabel,
-    sectionName: row.sectionName,
-    serviceMode: row.serviceMode,
-    channel: row.channel ?? 'POS',
-    guestName: row.guestName ?? null,
-    guestPhone: row.guestPhone ?? null,
-    customerId: row.customerId,
-    customerName: row.customerName,
-    customerPhone: row.customerPhone,
-    warehouseId: row.warehouseId,
-    warehouseName: row.warehouseName,
-    waiterId: row.waiterId,
-    waiterName: row.waiterName,
-    guestCount: row.guestCount,
-    status: row.status,
-    billRequested: row.billRequested === 1,
-    notes: row.notes,
-    deliveryZone: row.deliveryZone,
-    deliveryAddress: row.deliveryAddress,
-    deliveryPhone: row.deliveryPhone,
-    deliveryFee,
-    deliveryLat: row.deliveryLat ?? null,
-    deliveryLng: row.deliveryLng ?? null,
-    couponCode: row.couponCode,
-    discountMinor: row.discountMinor,
-    serviceChargeMinor: row.serviceChargeMinor,
-    taxMinor: row.taxMinor,
-    invoiceId: row.invoiceId,
-    invoiceNumber: row.invoiceNumber,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-    items,
-    subtotal,
-    total,
-  };
-}
+import { KITCHEN_TRANSITIONS, SERVICE_MODE_LABELS } from './restaurantConstants';
+import { major, minor } from './restaurantMoney';
+import { ORDER_SELECT, mapOrderRow, type OrderRow } from './orderMapping';
 
 export class RestaurantService {
   private db = DatabaseManager.getInstance();
@@ -173,6 +42,7 @@ export class RestaurantService {
   private manufacturing = new ManufacturingService();
   private sales = new SalesService();
   private recipes = new RestaurantRecipeService();
+  private engagement = new RestaurantEngagementService();
 
   private requirePermission(permission: string) {
     ModuleRegistryService.assertModuleEnabled('restaurant');
@@ -391,6 +261,23 @@ export class RestaurantService {
       resultId = id;
     }
     return this.getTables().find((t) => t.id === resultId)!;
+  }
+
+  /** Persists a table's position on the floor plan. Coordinates are percentages (0-100) of the section canvas. */
+  public updateTablePosition(tableId: string, posX: number, posY: number): void {
+    const actor = this.requirePermission('restaurant.manage');
+    if (!Number.isFinite(posX) || !Number.isFinite(posY)) throw new Error('إحداثيات الطاولة غير صالحة.');
+    const table = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_tables WHERE id = ?`, [tableId]
+    )[0];
+    if (!table) throw new Error('الطاولة غير موجودة.');
+    this.branchAccess.requireBranchAccess(table.branchId, actor);
+    const clamp = (v: number) => Math.min(100, Math.max(0, Math.round(v * 100) / 100));
+    this.db.run(
+      `UPDATE restaurant_tables SET pos_x = ?, pos_y = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [clamp(posX), clamp(posY), tableId]
+    );
+    this.audit(actor.id, actor.fullName, 'تحريك طاولة في خريطة الصالة', tableId, { posX, posY });
   }
 
   public setTableActive(tableId: string, isActive: boolean): void {
@@ -744,7 +631,9 @@ export class RestaurantService {
     this.assertCoordinates(input.deliveryLat, input.deliveryLng);
 
     const channel = input.channel ?? 'POS';
-    if (channel !== 'POS' && channel !== 'QR') throw new Error('قناة الطلب غير صالحة.');
+    if (channel !== 'POS' && channel !== 'QR' && channel !== 'EXTERNAL') {
+      throw new Error('قناة الطلب غير صالحة.');
+    }
     const id = `ro_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
     this.db.executeTransaction((db) => {
@@ -786,6 +675,138 @@ export class RestaurantService {
       });
     });
     return this.getOrder(id)!;
+  }
+
+  /**
+   * Converts an imported external delivery-platform order into an internal
+   * restaurant order so it flows through the kitchen and dispatch pipeline.
+   *
+   * `items_json` accepts either a bare array or `{ items: [...] }`; each entry
+   * may carry `productId` / `menuItemId`, or a `name` matched against the
+   * branch menu. The external row is linked to the new order on success.
+   */
+  public acceptExternalOrder(
+    externalOrderId: string,
+    input: { customerId?: string; warehouseId?: string; deliveryFeeMinor?: number; notes?: string } = {}
+  ): RestaurantOrder {
+    const actor = this.requirePermission('restaurant.orders.create');
+    PermissionService.require(actor, 'restaurant.view');
+    const row = this.db.query<{
+      platform: string; externalRef: string; branchId: string | null; customerName: string | null;
+      phone: string | null; address: string | null; itemsJson: string | null;
+      status: string; linkedOrderId: string | null;
+    }>(
+      `SELECT platform, external_ref AS externalRef, branch_id AS branchId,
+              customer_name AS customerName, phone, address, items_json AS itemsJson,
+              status, restaurant_order_id AS linkedOrderId
+       FROM restaurant_external_delivery_orders WHERE id = ?`,
+      [externalOrderId]
+    )[0];
+    if (!row) throw new Error('الطلب الخارجي غير موجود.');
+    if (row.linkedOrderId) throw new Error('هذا الطلب الخارجي مرتبط بطلب داخلي بالفعل.');
+    if (row.status === 'CANCELLED' || row.status === 'REJECTED') {
+      throw new Error('لا يمكن تحويل طلب خارجي ملغي أو مرفوض.');
+    }
+    if (!row.branchId) throw new Error('الطلب الخارجي غير مرتبط بفرع.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+
+    let payload: unknown = null;
+    try { payload = row.itemsJson ? JSON.parse(row.itemsJson) : null; }
+    catch { throw new Error('أصناف الطلب الخارجي غير صالحة (JSON).'); }
+    const rawItems: any[] = Array.isArray(payload)
+      ? payload as any[]
+      : Array.isArray((payload as any)?.items) ? (payload as any).items : [];
+    if (!rawItems.length) {
+      throw new Error('لا توجد أصناف في الطلب الخارجي — أضف الأصناف (itemsJson) أولاً.');
+    }
+
+    const items: RestaurantOrderItemInput[] = rawItems.map((raw, index) => {
+      const quantity = Number(raw?.quantity ?? raw?.qty ?? 1);
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw new Error(`كمية غير صالحة في الصنف رقم ${index + 1}.`);
+      }
+      let productId: string | undefined = raw?.productId ?? raw?.product_id ?? undefined;
+      let menuItemId: string | undefined = raw?.menuItemId ?? raw?.menu_item_id ?? undefined;
+      if (menuItemId && !productId) {
+        productId = this.db.query<{ productId: string }>(
+          `SELECT product_id AS productId FROM restaurant_menu_items
+           WHERE id = ? AND branch_id = ?`, [menuItemId, row.branchId]
+        )[0]?.productId;
+      }
+      if (!productId && typeof raw?.name === 'string' && raw.name.trim()) {
+        const name = raw.name.trim();
+        // Explicit platform→internal mapping wins over fuzzy name matching.
+        const mappedItemId = new RestaurantDeliveryService()
+          .resolveExternalMenuItem(row.platform, name, row.branchId ?? undefined);
+        if (mappedItemId) {
+          menuItemId = mappedItemId;
+          productId = this.db.query<{ productId: string }>(
+            `SELECT product_id AS productId FROM restaurant_menu_items WHERE id = ?`,
+            [mappedItemId]
+          )[0]?.productId;
+        }
+        if (!productId) {
+          const match = this.db.query<{ id: string; menuItemId: string | null }>(
+            `SELECT p.id, mi.id AS menuItemId
+             FROM products p
+             LEFT JOIN restaurant_menu_items mi ON mi.product_id = p.id AND mi.branch_id = ?
+             WHERE p.name = ? COLLATE NOCASE AND p.is_active = 1
+             ORDER BY mi.id IS NULL LIMIT 1`,
+            [row.branchId, name]
+          )[0];
+          if (match) { productId = match.id; menuItemId = menuItemId ?? match.menuItemId ?? undefined; }
+        }
+      }
+      if (!productId) {
+        throw new Error(`تعذر مطابقة الصنف «${raw?.name ?? index + 1}» بمنتجات الفرع — أضف productId.`);
+      }
+      const unitPrice = Number(raw?.unitPrice ?? raw?.price);
+      return {
+        productId,
+        menuItemId,
+        quantity,
+        unitPrice: Number.isFinite(unitPrice) && unitPrice >= 0 ? unitPrice : undefined,
+        notes: typeof raw?.notes === 'string' ? raw.notes : undefined,
+      };
+    });
+
+    const customerId = input.customerId ?? 'cust_cash';
+    if (!this.db.query<{ id: string }>(`SELECT id FROM customers WHERE id = ? AND is_active = 1`, [customerId])[0]) {
+      throw new Error('عميل الفاتورة غير موجود أو غير نشط.');
+    }
+    const warehouseId = input.warehouseId ?? this.db.query<{ id: string }>(
+      `SELECT id FROM warehouses WHERE branch_id = ? ORDER BY id LIMIT 1`, [row.branchId]
+    )[0]?.id;
+    if (!warehouseId) throw new Error('لا يوجد مستودع متاح في فرع الطلب الخارجي.');
+
+    const order = this.createOrder({
+      serviceMode: 'DELIVERY',
+      channel: 'EXTERNAL',
+      customerId,
+      warehouseId,
+      guestName: row.customerName ?? undefined,
+      guestPhone: row.phone ?? undefined,
+      deliveryAddress: row.address ?? undefined,
+      deliveryPhone: row.phone ?? undefined,
+      deliveryFeeMinor: input.deliveryFeeMinor,
+      notes: input.notes?.trim() || `طلب ${row.platform} — ${row.externalRef}`,
+      items,
+    });
+
+    this.db.run(
+      `UPDATE restaurant_external_delivery_orders
+       SET status = 'ACCEPTED', restaurant_order_id = ?, accepted_at = COALESCE(accepted_at, CURRENT_TIMESTAMP),
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [order.id, externalOrderId]
+    );
+    try {
+      new RestaurantDeliveryService().queueExternalStatusUpdate(externalOrderId, 'ACCEPTED');
+    } catch { /* outbound status push is retried from the sync log */ }
+    this.audit(actor.id, actor.fullName, 'تحويل طلب توصيل خارجي إلى طلب مطعم', order.id, {
+      platform: row.platform, externalRef: row.externalRef, externalOrderId,
+    });
+    return order;
   }
 
   /** Append items to an existing OPEN order (second round of drinks, etc.). */
@@ -1160,12 +1181,16 @@ export class RestaurantService {
     paymentType: PaymentType = 'CASH',
     options: {
       discountMinor?: number; serviceChargeMinor?: number; taxMinor?: number; taxPercentage?: number; couponCode?: string;
+      /** Cashier shift to book the invoice against; defaults to the current user's open shift. */
+      shiftId?: string;
       /** Tip in major units (requires the tips setting). Booked with the service charge as an extra fee. */
       tipAmount?: number;
       /** Split tender breakdown. CREDIT legs are not tender — they become the invoice balance. */
       payments?: { method: PaymentType; amount: number; reference?: string; bankAccountId?: string }[];
       /** Bill only these order-item ids (split billing); billed items leave the order. */
       itemIds?: string[];
+      /** Redeem loyalty points as a discount on this bill. */
+      loyaltyRedemption?: { points: number; discountAmount?: number };
     } = {},
   ): SalesInvoice {
     const actor = this.requirePermission('sales.create');
@@ -1204,9 +1229,35 @@ export class RestaurantService {
     const isFullBill = billableItems.length === openItems.length;
 
     const itemsTotal = round2(billableItems.reduce((sum, i) => sum + i.lineTotal, 0));
-    const discountMinor = options.discountMinor ?? order.discountMinor;
+    const manualDiscountMinor = options.discountMinor ?? order.discountMinor;
     const serviceChargeMinor = options.serviceChargeMinor ?? order.serviceChargeMinor;
     const taxMinor = options.taxMinor ?? order.taxMinor;
+    // A coupon is validated against the items total and stacked on top of the manual
+    // discount. It is redeemed only after the bill is committed (see below).
+    const couponCode = (options.couponCode ?? order.couponCode ?? '').trim().toUpperCase();
+    if (couponCode && !isFullBill) {
+      throw new Error('كوبون الخصم يُطبق على الفاتورة الكاملة فقط — ألغِ تقسيم الفاتورة أولاً.');
+    }
+    let couponId: string | null = null;
+    let couponDiscountMinor = 0;
+    if (couponCode) {
+      const validated = this.engagement.validateCoupon(couponCode, itemsTotal, order.branchId);
+      couponId = validated.couponId;
+      couponDiscountMinor = Math.round(validated.discount * 100);
+    }
+    let loyaltyDiscountMinor = 0;
+    const loyaltyRedemption = options.loyaltyRedemption;
+    if (loyaltyRedemption && Number(loyaltyRedemption.points) > 0) {
+      const redeemValue = restaurantSettingsService.getPolicySettings().loyaltyRedeemValue;
+      const redeemedValue = this.engagement.redeemPointsForOrder(
+        order.customerId, Math.floor(loyaltyRedemption.points), orderId, redeemValue,
+      );
+      loyaltyDiscountMinor = Math.round(redeemedValue * 100);
+    }
+    const discountMinor = Math.min(
+      Math.round(itemsTotal * 100),
+      manualDiscountMinor + couponDiscountMinor + loyaltyDiscountMinor,
+    );
     const discount = major(discountMinor);
     const serviceCharge = major(serviceChargeMinor);
     const tax = major(taxMinor);
@@ -1244,7 +1295,7 @@ export class RestaurantService {
       invoice = this.sales.createSale({
         customerId: order.customerId,
         warehouseId: order.warehouseId,
-        shiftId: undefined,
+        shiftId: options.shiftId,
         items: billableItems.map((item) => {
           const modifierTotal = item.modifiers.reduce((sum, m) => sum + m.priceMinor, 0) / 100;
           return {
@@ -1288,7 +1339,7 @@ export class RestaurantService {
              coupon_code = ?, updated_at = CURRENT_TIMESTAMP
            WHERE id = ?`,
           [invoice.id, discountMinor, serviceChargeMinor, taxMinor,
-            options.couponCode ?? order.couponCode, orderId]
+            couponCode || order.couponCode, orderId]
         );
         if (order.tableId) {
           db.run(
@@ -1314,6 +1365,13 @@ export class RestaurantService {
         partial: !isFullBill, itemCount: billableItems.length,
       });
     });
+    // The coupon is consumed once the bill is committed; a redemption failure must
+    // never surface as a failed payment after the invoice was already issued.
+    if (couponId) {
+      try {
+        this.engagement.redeemCoupon(couponId, orderId, couponDiscountMinor);
+      } catch { /* usage counters are best-effort here; the discount is already on the invoice */ }
+    }
     // Deduct recipe ingredients (opt-in per recipe). Never blocks or undoes a paid bill: failures are stored for retry.
     const consumption = this.recipes.consumeForBilledItems({
       orderId, orderNumber: order.orderNumber, invoiceId: invoice.id, warehouseId: order.warehouseId,

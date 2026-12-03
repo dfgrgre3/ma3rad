@@ -28,6 +28,30 @@ export const RestaurantSettingsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [stations, setStations] = useState<RestaurantStation[]>([]);
   const [stationForm, setStationForm] = useState<StationForm | null>(null);
+  const [printTaxCfg, setPrintTaxCfg] = useState<{
+    paperWidth: '80mm' | '58mm';
+    autoCut: boolean;
+    openDrawer: boolean;
+    logoUrl: string;
+    taxCountry: 'SA' | 'EG' | 'AE' | 'GENERIC';
+    vatNumber: string;
+    zatcaQr: boolean;
+  }>(() => {
+    try {
+      const raw = localStorage.getItem('restaurant_pos_print_zatca_v1');
+      return raw ? JSON.parse(raw) : {
+        paperWidth: '80mm', autoCut: true, openDrawer: true, logoUrl: '',
+        taxCountry: 'SA', vatNumber: '', zatcaQr: true,
+      };
+    } catch {
+      return { paperWidth: '80mm', autoCut: true, openDrawer: true, logoUrl: '', taxCountry: 'SA', vatNumber: '', zatcaQr: true };
+    }
+  });
+  const savePrintTax = (patch: Partial<typeof printTaxCfg>) => {
+    const next = { ...printTaxCfg, ...patch };
+    setPrintTaxCfg(next);
+    try { localStorage.setItem('restaurant_pos_print_zatca_v1', JSON.stringify(next)); } catch { /* ignore */ }
+  };
   const [settings, setSettings] = useState<RestaurantSettingsValues>(RESTAURANT_SETTINGS_DEFAULTS);
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<RestaurantStation | null>(null);
@@ -183,6 +207,35 @@ export const RestaurantSettingsPage: React.FC = () => {
             <div className="grid grid-cols-2 gap-2">
               <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><input type="checkbox" checked={settings.receiptShowTax} onChange={(e) => set('receiptShowTax', e.target.checked)} />إظهار الضريبة</label>
               <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><input type="checkbox" checked={settings.receiptShowServiceCharge} onChange={(e) => set('receiptShowServiceCharge', e.target.checked)} />إظهار رسوم الخدمة</label>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <h3 className="mb-3 flex items-center gap-2 font-semibold"><Settings size={16} /> الطباعة الحرارية (ESC/POS) والفوترة الإلكترونية</h3>
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+              <FormField label="عرض الورق">
+                <select className={inputCls} value={printTaxCfg.paperWidth} onChange={(e) => savePrintTax({ paperWidth: e.target.value as '80mm' | '58mm' })}>
+                  <option value="80mm">80mm (قياسي)</option>
+                  <option value="58mm">58mm (مصغر)</option>
+                </select>
+              </FormField>
+              <FormField label="النظام الضريبي / الدولة">
+                <select className={inputCls} value={printTaxCfg.taxCountry} onChange={(e) => savePrintTax({ taxCountry: e.target.value as 'SA' | 'EG' | 'AE' | 'GENERIC' })}>
+                  <option value="SA">السعودية (ZATCA)</option>
+                  <option value="EG">مصر (ETA)</option>
+                  <option value="AE">الإمارات (FTA)</option>
+                  <option value="GENERIC">عام</option>
+                </select>
+              </FormField>
+            </div>
+            <FormField label="الرقم الضريبي (VAT Number)"><input className={inputCls} placeholder="300000000000003" value={printTaxCfg.vatNumber} onChange={(e) => savePrintTax({ vatNumber: e.target.value })} /></FormField>
+            <FormField label="رابط / مسار الشعار (Logo)"><input className={inputCls} placeholder="/logo.png" value={printTaxCfg.logoUrl} onChange={(e) => savePrintTax({ logoUrl: e.target.value })} /></FormField>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="flex items-center gap-2 rounded-lg border px-2 py-1.5 text-xs"><input type="checkbox" checked={printTaxCfg.autoCut} onChange={(e) => savePrintTax({ autoCut: e.target.checked })} />قطع الورق تلقائياً</label>
+              <label className="flex items-center gap-2 rounded-lg border px-2 py-1.5 text-xs"><input type="checkbox" checked={printTaxCfg.openDrawer} onChange={(e) => savePrintTax({ openDrawer: e.target.checked })} />فتح الدرج تلقائياً</label>
+              <label className="flex items-center gap-2 rounded-lg border px-2 py-1.5 text-xs"><input type="checkbox" checked={printTaxCfg.zatcaQr} onChange={(e) => savePrintTax({ zatcaQr: e.target.checked })} />رمز QR الضريبي</label>
             </div>
           </div>
         </Card>

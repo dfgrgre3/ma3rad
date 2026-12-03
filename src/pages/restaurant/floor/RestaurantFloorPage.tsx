@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Armchair, UtensilsCrossed, Sparkles, Printer, CalendarCheck, ArrowLeftRight, Clock3 } from 'lucide-react';
+import { Armchair, UtensilsCrossed, Sparkles, Printer, CalendarCheck, ArrowLeftRight, Clock3, LayoutGrid, Move } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -8,6 +8,7 @@ import { Modal } from '../../../components/ui/Modal';
 import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
+import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
 import type { RestaurantOrder, RestaurantReservation, RestaurantSection, RestaurantTable } from '../../../services/domains/restaurant/types';
 import { formatMoney } from '../../../utils/money';
@@ -45,6 +46,83 @@ export const RestaurantFloorPage: React.FC = () => {
   const [now, setNow] = useState(() => Date.now());
   const [transferFrom, setTransferFrom] = useState<RestaurantTable | null>(null);
   const [transferTo, setTransferTo] = useState('');
+
+  const can = usePermission();
+  const canManageLayout = can('restaurant.manage');
+  const [viewMode, setViewMode] = useState<'GRID' | 'MAP'>('GRID');
+  const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({});
+  const canvasRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const dragRef = useRef<{
+    id: string; pointerId: number; startX: number; startY: number;
+    originX: number; originY: number; started: boolean; lastX: number; lastY: number;
+  } | null>(null);
+
+  const MAP_PADDING = 5;
+  const defaultPos = (index: number) => ({
+    x: 10 + (index % 4) * 22,
+    y: 14 + Math.floor(index / 4) * 22,
+  });
+  const clampPct = (v: number) => Math.min(100 - MAP_PADDING, Math.max(MAP_PADDING, v));
+
+  const beginDrag = (e: React.PointerEvent<HTMLDivElement>, t: RestaurantTable) => {
+    if (!canManageLayout) return;
+    const canvas = canvasRefs.current[t.sectionName ?? 'بدون قسم'];
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const elRect = e.currentTarget.getBoundingClientRect();
+    const originX = ((elRect.left + elRect.width / 2 - rect.left) / rect.width) * 100;
+    const originY = ((elRect.top + elRect.height / 2 - rect.top) / rect.height) * 100;
+    dragRef.current = {
+      id: t.id, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY,
+      originX, originY, started: false, lastX: originX, lastY: originY,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const moveDrag = (e: React.PointerEvent<HTMLDivElement>, t: RestaurantTable) => {
+    const d = dragRef.current;
+    if (!d || d.id !== t.id) return;
+    const canvas = canvasRefs.current[t.sectionName ?? 'بدون قسم'];
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (!d.started && Math.hypot(dx, dy) < 4) return;
+    d.started = true;
+    const x = clampPct(d.originX + (dx / rect.width) * 100);
+    const y = clampPct(d.originY + (dy / rect.height) * 100);
+    d.lastX = x;
+    d.lastY = y;
+    setPositions((p) => ({ ...p, [t.id]: { x, y } }));
+  };
+
+  const endDrag = (e: React.PointerEvent<HTMLDivElement>, t: RestaurantTable) => {
+    const d = dragRef.current;
+    if (!d || d.id !== t.id) return;
+    dragRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    if (!d.started) { setDetail(t); return; }
+    try {
+      service.updateTablePosition(t.id, d.lastX, d.lastY);
+      toast.success(`تم حفظ موقع ${t.label ?? `طاولة ${t.tableNumber}`}`);
+      setPositions((p) => ({ ...p, [t.id]: { x: d.lastX, y: d.lastY } }));
+    } catch (err: any) {
+      toast.error('تعذر حفظ موقع الطاولة', err?.message);
+      load();
+    }
+  };
+
+const RESERVATION_LEAD_MINUTES = 30;
+
+const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number): boolean => {
+  if (!res?.reservationTime) return false;
+  const [hh, mm] = res.reservationTime.split(':').map(Number);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return false;
+  const target = new Date(nowMs);
+  target.setHours(hh, mm, 0, 0);
+  const diffMin = (target.getTime() - nowMs) / 60000;
+  return diffMin >= -15 && diffMin <= RESERVATION_LEAD_MINUTES;
+};
 
   const load = () => {
     try {
@@ -247,13 +325,72 @@ export const RestaurantFloorPage: React.FC = () => {
             {STATUS_LABEL[f]}
           </button>
         ))}
+        <div className="ms-auto flex items-center gap-1 rounded-full border bg-white p-0.5">
+          <button
+            onClick={() => setViewMode('GRID')}
+            className={`flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium ${viewMode === 'GRID' ? 'bg-[var(--cerami-primary)] text-white' : 'text-muted'}`}
+          >
+            <LayoutGrid size={13} /> شبكة
+          </button>
+          <button
+            onClick={() => setViewMode('MAP')}
+            className={`flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium ${viewMode === 'MAP' ? 'bg-[var(--cerami-primary)] text-white' : 'text-muted'}`}
+          >
+            <Move size={13} /> خريطة
+          </button>
+        </div>
       </div>
+
+      {viewMode === 'MAP' && !loading && (
+        <div className="rounded-lg border border-dashed bg-surface-muted/50 px-3 py-2 text-xs text-muted">
+          {canManageLayout
+            ? 'اسحب أي طاولة لضبط موقعها على الخريطة، ثم أفلت لحفظ الموقع تلقائيًا.'
+            : 'عرض الخريطة — تعديل المواقع يحتاج صلاحية إدارة المطعم.'}
+        </div>
+      )}
 
       {loading ? <LoadingState /> : grouped.length === 0 ? (
         <Card className="p-10 text-center text-[var(--cerami-muted)]">
           <Armchair className="mx-auto mb-3 opacity-40" size={40} />
           لا توجد طاولات — <button className="text-[var(--cerami-primary)] underline" onClick={() => navigate('/restaurant/tables')}>أضف طاولات من صفحة الإدارة</button>
         </Card>
+      ) : viewMode === 'MAP' ? (
+        grouped.map(([sectionName, items]) => (
+          <Card key={sectionName}>
+            <h3 className="mb-3 font-semibold flex items-center gap-2"><Armchair size={16} /> {sectionName}</h3>
+            <div
+              ref={(el) => { canvasRefs.current[sectionName] = el; }}
+              className="relative w-full overflow-hidden rounded-xl border-2 border-dashed border-line bg-white"
+              style={{ minHeight: 460, touchAction: 'none' }}
+            >
+              {items.map((t, i) => {
+                const order = orderByTable.get(t.id);
+                const pos = positions[t.id]
+                  ?? (t.posX != null && t.posY != null ? { x: t.posX, y: t.posY } : defaultPos(i));
+                return (
+                  <div
+                    key={t.id}
+                    role="button"
+                    tabIndex={0}
+                    onPointerDown={(e) => beginDrag(e, t)}
+                    onPointerMove={(e) => moveDrag(e, t)}
+                    onPointerUp={(e) => endDrag(e, t)}
+                    onPointerCancel={(e) => endDrag(e, t)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') setDetail(t); }}
+                    style={{ left: `${pos.x}%`, top: `${pos.y}%`, touchAction: 'none' }}
+                    className={`absolute w-24 -translate-x-1/2 -translate-y-1/2 select-none rounded-xl border-2 p-2 text-center shadow-sm sm:w-28 ${tableColor(t)} ${canManageLayout ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}`}
+                  >
+                    <div className="truncate text-sm font-bold">{t.label ?? `طاولة ${t.tableNumber}`}</div>
+                    <div className="truncate text-[10px] opacity-80">
+                      {t.tableState === 'CLOSED' ? 'مغلقة' : t.tableState === 'MANAGER' ? 'تحتاج مدير' : t.billRequested ? 'طلبت الحساب' : t.occupied ? 'مشغولة' : t.needsCleaning ? 'للتنظيف' : 'فارغة'}
+                    </div>
+                    {order && <div className="text-[10px] font-extrabold">{formatMoney(order.total)}</div>}
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        ))
       ) : (
         grouped.map(([sectionName, items]) => (
           <Card key={sectionName}>
@@ -277,8 +414,9 @@ export const RestaurantFloorPage: React.FC = () => {
                       </div>
                     )}
                     {upcoming && (
-                      <div className="mt-1 rounded bg-white/60 px-1 text-[10px] text-foreground">
-                        حجز {upcoming.reservationTime ?? ''} — {upcoming.customerName}
+                      <div className={`mt-1 rounded px-1 text-[10px] ${isReservationSoon(upcoming, now) ? 'bg-accent text-white font-bold' : 'bg-white/60 text-foreground'}`}>
+                        {isReservationSoon(upcoming, now) ? '⏰ محجوزة قريباً: ' : 'حجز '}
+                        {upcoming.reservationTime ?? ''} — {upcoming.customerName}
                       </div>
                     )}
                     <div className="mt-2 flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>

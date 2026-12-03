@@ -45,6 +45,8 @@ export interface CashShift {
   closingNotes?: string;
   managerName?: string | null;
   autoClosed?: boolean | number;
+  differenceReason?: string | null;
+  approvalId?: string | null;
 }
 
 export interface ExpenseCategory {

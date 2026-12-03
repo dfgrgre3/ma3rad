@@ -12,6 +12,7 @@ interface PosReceiptModalProps {
   onPrint: () => void;
   onSendElectronic: () => void;
   onNewOrder: () => void;
+  onVoid?: () => void;
   onClose: () => void;
 }
 
@@ -28,6 +29,17 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = (props) => {
         <div className="flex w-full flex-wrap justify-end gap-2">
           <Button variant="secondary" leadingIcon={<Printer size={15} />} onClick={props.onPrint}>طباعة الإيصال</Button>
           <Button variant="secondary" leadingIcon={<Mail size={15} />} loading={props.processing} onClick={props.onSendElectronic}>إرسال إلكتروني</Button>
+          {props.onVoid && (
+            <Button
+              variant="secondary"
+              leadingIcon={<ReceiptText size={15} />}
+              loading={props.processing}
+              onClick={props.onVoid}
+              className="text-warning"
+            >
+              إلغاء الفاتورة
+            </Button>
+          )}
           <Button variant="primary" onClick={props.onNewOrder}>طلب جديد</Button>
         </div>
       }

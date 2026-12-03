@@ -12,8 +12,10 @@ import type {
   RestaurantDriverStatus,
   RestaurantDriverVehicle,
   RestaurantDriverSettlement,
+  RestaurantExternalMenuMapping,
   RestaurantExternalOrder,
   RestaurantExternalStatus,
+  RestaurantExternalSyncLogEntry,
 } from './types';
 
 const minor = (value: number) => Math.round(value * 100);
@@ -495,69 +497,292 @@ export class RestaurantDeliveryService {
       `SELECT e.id, e.platform, e.external_ref AS externalRef, e.branch_id AS branchId,
               e.customer_name AS customerName, e.phone, e.address,
               e.items_json AS itemsJson, e.status, e.restaurant_order_id AS restaurantOrderId,
-              e.created_at AS createdAt
+              e.total_minor AS totalMinor, e.subtotal_minor AS subtotalMinor,
+              e.commission_minor AS commissionMinor, e.fees_minor AS feesMinor,
+              e.currency, e.accepted_at AS acceptedAt, e.synced_at AS syncedAt,
+              e.sync_error AS syncError, e.created_at AS createdAt
        FROM restaurant_external_delivery_orders e
        WHERE ${clauses.join(' AND ')}
        ORDER BY e.created_at DESC LIMIT 300`,
       params
     ).map((row: any) => {
       let itemsSummary: string | null = null;
+      let items: RestaurantExternalOrder['items'];
       try {
-        const items = row.itemsJson ? JSON.parse(row.itemsJson) : null;
-        if (Array.isArray(items)) {
-          itemsSummary = items.map((i: any) => `${i.name ?? i.productName ?? ''} ×${i.quantity ?? i.qty ?? 1}`).join('، ');
+        const parsed = row.itemsJson ? JSON.parse(row.itemsJson) : null;
+        if (Array.isArray(parsed)) {
+          items = parsed.map((i: any) => ({
+            name: String(i.name ?? i.productName ?? ''),
+            quantity: Number(i.quantity ?? i.qty ?? 1),
+            unitPrice: i.unitPrice == null ? undefined : Number(i.unitPrice),
+            modifiers: Array.isArray(i.modifiers) ? i.modifiers.map(String) : undefined,
+            notes: i.notes == null ? undefined : String(i.notes),
+          }));
+          itemsSummary = items!.map((i) => `${i.name} ×${i.quantity}`).join('، ');
         }
       } catch { /* keep null */ }
       return {
         id: row.id, platform: row.platform, externalRef: row.externalRef,
         branchId: row.branchId, customerName: row.customerName, phone: row.phone,
-        address: row.address, itemsSummary, status: row.status,
-        restaurantOrderId: row.restaurantOrderId, createdAt: row.createdAt,
+        address: row.address, itemsSummary, items, status: row.status,
+        restaurantOrderId: row.restaurantOrderId,
+        total: major(row.totalMinor), subtotal: major(row.subtotalMinor),
+        commission: major(row.commissionMinor), fees: major(row.feesMinor),
+        currency: row.currency ?? 'EGP', acceptedAt: row.acceptedAt ?? null,
+        syncedAt: row.syncedAt ?? null, syncError: row.syncError ?? null,
+        createdAt: row.createdAt,
       };
     });
   }
 
+  /**
+   * Stores an order received from an external platform. Importing the same
+   * (platform, externalRef) twice updates the existing row instead of creating a
+   * duplicate, so webhook retries and offline re-sync are safe.
+   */
   public importExternalOrder(input: {
     platform: string; externalRef: string; customerName?: string; phone?: string;
     address?: string; itemsJson?: string; branchId?: string;
+    items?: Array<{ name: string; quantity: number; unitPrice?: number; modifiers?: string[]; notes?: string }>;
+    subtotal?: number; total?: number; commission?: number; fees?: number; currency?: string;
+    raw?: unknown;
   }): RestaurantExternalOrder {
     const actor = this.requirePermission('restaurant.delivery.manage');
     if (!input.platform.trim() || !input.externalRef.trim()) throw new Error('المنصة والمرجع مطلوبان.');
     const branchId = input.branchId ?? this.branchAccess.getDefaultAccessibleBranchId(actor);
     this.branchAccess.requireBranchAccess(branchId, actor);
     const id = `rex_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    const itemsJson = input.items ? JSON.stringify(input.items) : (input.itemsJson || null);
+    const raw = input.raw === undefined ? input : input.raw;
     this.db.run(
       `INSERT INTO restaurant_external_delivery_orders
-        (id, platform, external_ref, branch_id, customer_name, phone, address, items_json, raw_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, platform, external_ref, branch_id, customer_name, phone, address, items_json, raw_json,
+         subtotal_minor, total_minor, commission_minor, fees_minor, currency)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(platform, external_ref) DO UPDATE SET
          customer_name = excluded.customer_name, phone = excluded.phone,
          address = excluded.address, items_json = excluded.items_json,
-         updated_at = CURRENT_TIMESTAMP`,
+         subtotal_minor = excluded.subtotal_minor, total_minor = excluded.total_minor,
+         commission_minor = excluded.commission_minor, fees_minor = excluded.fees_minor,
+         currency = excluded.currency, updated_at = CURRENT_TIMESTAMP`,
       [id, input.platform.trim(), input.externalRef.trim(), branchId,
         input.customerName?.trim() || null, input.phone?.trim() || null,
-        input.address?.trim() || null, input.itemsJson || null,
-        JSON.stringify(input)]
+        input.address?.trim() || null, itemsJson,
+        JSON.stringify(raw),
+        minor(input.subtotal ?? 0), minor(input.total ?? 0),
+        minor(input.commission ?? 0), minor(input.fees ?? 0), input.currency ?? 'EGP']
     );
     const row = this.db.query<{ id: string }>(
       `SELECT id FROM restaurant_external_delivery_orders WHERE platform = ? AND external_ref = ?`,
       [input.platform.trim(), input.externalRef.trim()]
     )[0];
+    this.logExternalSync({
+      platform: input.platform.trim(), externalRef: input.externalRef.trim(),
+      direction: 'IN', action: 'ORDER_IMPORTED', status: 'SENT', payload: raw,
+    });
     return this.getExternalOrders().find((o) => o.id === row?.id)!;
   }
 
   public updateExternalStatus(id: string, status: RestaurantExternalStatus, restaurantOrderId?: string): void {
     const actor = this.requirePermission('restaurant.delivery.manage');
-    const row = this.db.query<{ id: string; branchId: string | null }>(
-      `SELECT id, branch_id AS branchId FROM restaurant_external_delivery_orders WHERE id = ?`, [id]
+    const row = this.db.query<{ id: string; branchId: string | null; platform: string; externalRef: string }>(
+      `SELECT id, branch_id AS branchId, platform, external_ref AS externalRef
+       FROM restaurant_external_delivery_orders WHERE id = ?`, [id]
     )[0];
     if (!row) throw new Error('الطلب الخارجي غير موجود.');
     if (row.branchId) this.branchAccess.requireBranchAccess(row.branchId, actor);
     this.db.run(
       `UPDATE restaurant_external_delivery_orders SET status = ?,
-         restaurant_order_id = COALESCE(?, restaurant_order_id), updated_at = CURRENT_TIMESTAMP
+         restaurant_order_id = COALESCE(?, restaurant_order_id),
+         accepted_at = CASE WHEN ? = 'ACCEPTED' AND accepted_at IS NULL THEN CURRENT_TIMESTAMP ELSE accepted_at END,
+         updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
-      [status, restaurantOrderId || null, id]
+      [status, restaurantOrderId || null, status, id]
     );
+    // Outbound status updates are queued (offline-safe) and retried by the page.
+    this.queueExternalStatusUpdate(id, status);
+  }
+
+  // ── External menu item mapping ──────────────────────────────────────────
+
+  public getExternalMenuMappings(platform?: string, branchId?: string): RestaurantExternalMenuMapping[] {
+    const actor = this.requirePermission('restaurant.view');
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    if (platform) { clauses.push('m.platform = ?'); params.push(platform); }
+    if (branchId) { clauses.push('(m.branch_id = ? OR m.branch_id IS NULL)'); params.push(branchId); }
+    const scope = this.branchAccess.sqlScope('m.branch_id', undefined, actor);
+    clauses.push(`(m.branch_id IS NULL OR ${scope.clause})`);
+    params.push(...scope.params);
+    return this.db.query<any>(
+      `SELECT m.id, m.platform, m.branch_id AS branchId, m.external_name AS externalName,
+              m.menu_item_id AS menuItemId, p.name AS menuItemName
+       FROM restaurant_external_menu_map m
+       LEFT JOIN restaurant_menu_items mi ON mi.id = m.menu_item_id
+       LEFT JOIN products p ON p.id = mi.product_id
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY m.platform, m.external_name`,
+      params
+    );
+  }
+
+  public saveExternalMenuMapping(input: {
+    id?: string; platform: string; branchId?: string | null;
+    externalName: string; menuItemId: string;
+  }): RestaurantExternalMenuMapping {
+    const actor = this.requirePermission('restaurant.delivery.manage');
+    const platform = input.platform.trim();
+    const name = input.externalName.trim();
+    if (!platform || !name || !input.menuItemId) throw new Error('المنصة واسم الصنف وصنف القائمة مطلوبة.');
+    const branchId = input.branchId ?? this.branchAccess.getDefaultAccessibleBranchId(actor);
+    if (branchId) this.branchAccess.requireBranchAccess(branchId, actor);
+    const menuItem = this.db.query<{ id: string }>(
+      `SELECT id FROM restaurant_menu_items WHERE id = ?`, [input.menuItemId]
+    )[0];
+    if (!menuItem) throw new Error('صنف القائمة غير موجود.');
+    const id = input.id ?? `rem_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    this.db.run(
+      `INSERT INTO restaurant_external_menu_map (id, platform, branch_id, external_name, menu_item_id)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(platform, branch_id, external_name) DO UPDATE SET
+         menu_item_id = excluded.menu_item_id`,
+      [id, platform, branchId, name, input.menuItemId]
+    );
+    return this.getExternalMenuMappings(platform, branchId ?? undefined)
+      .find((m) => m.externalName === name)!;
+  }
+
+  public deleteExternalMenuMapping(id: string): void {
+    this.requirePermission('restaurant.delivery.manage');
+    this.db.run(`DELETE FROM restaurant_external_menu_map WHERE id = ?`, [id]);
+  }
+
+  /** Resolves a platform item name to an internal menu item id (per-branch mapping wins). */
+  public resolveExternalMenuItem(platform: string, externalName: string, branchId?: string): string | null {
+    const row = this.db.query<{ menuItemId: string }>(
+      `SELECT menu_item_id AS menuItemId FROM restaurant_external_menu_map
+       WHERE platform = ? AND external_name = ? AND (branch_id = ? OR branch_id IS NULL)
+       ORDER BY CASE WHEN branch_id = ? THEN 0 ELSE 1 END LIMIT 1`,
+      [platform, externalName.trim(), branchId ?? null, branchId ?? null]
+    )[0];
+    return row?.menuItemId ?? null;
+  }
+
+  // ── Sync log ────────────────────────────────────────────────────────────
+
+  public logExternalSync(input: {
+    platform: string; externalRef?: string; direction: 'IN' | 'OUT'; action: string;
+    status?: 'PENDING' | 'SENT' | 'FAILED'; payload?: unknown; error?: string | null;
+  }): string {
+    const id = `rsl_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    this.db.run(
+      `INSERT INTO restaurant_external_sync_log
+        (id, platform, external_ref, direction, action, status, payload, error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.platform, input.externalRef ?? null, input.direction, input.action,
+        input.status ?? 'PENDING',
+        input.payload == null ? null : JSON.stringify(input.payload), input.error ?? null]
+    );
+    return id;
+  }
+
+  /** Queues an outbound status update for the platform (sent later / after reconnect). */
+  public queueExternalStatusUpdate(externalOrderId: string, status?: RestaurantExternalStatus): string {
+    const row = this.db.query<{ platform: string; externalRef: string; status: string }>(
+      `SELECT platform, external_ref AS externalRef, status
+       FROM restaurant_external_delivery_orders WHERE id = ?`, [externalOrderId]
+    )[0];
+    if (!row) throw new Error('الطلب الخارجي غير موجود.');
+    return this.logExternalSync({
+      platform: row.platform, externalRef: row.externalRef, direction: 'OUT',
+      action: `STATUS_${status ?? row.status}`, status: 'PENDING',
+      payload: { status: status ?? row.status },
+    });
+  }
+
+  public getExternalSyncLog(platform?: string, limit = 100): RestaurantExternalSyncLogEntry[] {
+    this.requirePermission('restaurant.view');
+    const params: unknown[] = [];
+    let where = '';
+    if (platform) { where = 'WHERE platform = ?'; params.push(platform); }
+    params.push(Math.min(500, Math.max(1, limit)));
+    return this.db.query<any>(
+      `SELECT id, platform, external_ref AS externalRef, direction, action, status,
+              attempts, error, created_at AS createdAt
+       FROM restaurant_external_sync_log ${where}
+       ORDER BY created_at DESC LIMIT ?`,
+      params
+    );
+  }
+
+  /**
+   * Marks every pending outbound entry of an external order as sent. Called after
+   * the integration layer confirms delivery, or manually when the platform is
+   * reconciled offline.
+   */
+  public confirmExternalSync(externalOrderId: string): void {
+    const actor = this.requirePermission('restaurant.delivery.manage');
+    const row = this.db.query<{ platform: string; externalRef: string; branchId: string | null }>(
+      `SELECT platform, external_ref AS externalRef, branch_id AS branchId
+       FROM restaurant_external_delivery_orders WHERE id = ?`, [externalOrderId]
+    )[0];
+    if (!row) throw new Error('الطلب الخارجي غير موجود.');
+    if (row.branchId) this.branchAccess.requireBranchAccess(row.branchId, actor);
+    this.db.executeTransaction((db) => {
+      db.run(
+        `UPDATE restaurant_external_sync_log SET status = 'SENT', attempts = attempts + 1,
+           error = NULL, updated_at = CURRENT_TIMESTAMP
+         WHERE platform = ? AND external_ref = ? AND direction = 'OUT' AND status IN ('PENDING','FAILED')`,
+        [row.platform, row.externalRef]
+      );
+      db.run(
+        `UPDATE restaurant_external_delivery_orders SET synced_at = CURRENT_TIMESTAMP,
+           sync_error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [externalOrderId]
+      );
+    });
+  }
+
+  /** Records a failed push attempt; the order keeps the error for the report and retry. */
+  public markExternalSyncFailed(externalOrderId: string, error: string): void {
+    this.requirePermission('restaurant.delivery.manage');
+    const row = this.db.query<{ platform: string; externalRef: string }>(
+      `SELECT platform, external_ref AS externalRef
+       FROM restaurant_external_delivery_orders WHERE id = ?`, [externalOrderId]
+    )[0];
+    if (!row) throw new Error('الطلب الخارجي غير موجود.');
+    this.db.run(
+      `UPDATE restaurant_external_delivery_orders SET sync_error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [error, externalOrderId]
+    );
+    this.logExternalSync({
+      platform: row.platform, externalRef: row.externalRef, direction: 'OUT',
+      action: 'STATUS_PUSH_FAILED', status: 'FAILED', error,
+    });
+  }
+
+  /** Commission/fee report per platform for a date range. */
+  public getExternalCommissionReport(fromDate: string, toDate: string): Array<{
+    platform: string; orderCount: number; gross: number; commission: number; fees: number; net: number;
+  }> {
+    const actor = this.requirePermission('restaurant.reports.view');
+    const scope = this.branchAccess.sqlScope('branch_id', undefined, actor);
+    return this.db.query<any>(
+      `SELECT platform, COUNT(*) AS orderCount,
+              COALESCE(SUM(total_minor), 0) AS grossMinor,
+              COALESCE(SUM(commission_minor), 0) AS commissionMinor,
+              COALESCE(SUM(fees_minor), 0) AS feesMinor
+       FROM restaurant_external_delivery_orders
+       WHERE date(created_at) BETWEEN date(?) AND date(?) AND (branch_id IS NULL OR ${scope.clause})
+       GROUP BY platform ORDER BY platform`,
+      [fromDate, toDate, ...scope.params]
+    ).map((row: any) => ({
+      platform: row.platform,
+      orderCount: Number(row.orderCount),
+      gross: major(row.grossMinor),
+      commission: major(row.commissionMinor),
+      fees: major(row.feesMinor),
+      net: major(row.grossMinor) - major(row.commissionMinor) - major(row.feesMinor),
+    }));
   }
 }

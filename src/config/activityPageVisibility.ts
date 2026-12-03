@@ -254,7 +254,8 @@ const ACTIVITY_HIDDEN_PATHS: Record<string, string[]> = {
     // Product tooling a restaurant does not use.
     '/products/barcodes',
     '/products/units',
-    // CRM hub dashboard, activities & campaigns (leads/pipeline stay).
+    // CRM hub dashboard, activities & campaigns. Leads/pipeline are hidden below
+    // because a restaurant does not run a B2B sales pipeline.
     '/crm/hub',
     '/crm/dashboard',
     '/crm/activities',

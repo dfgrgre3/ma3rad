@@ -6,7 +6,7 @@ export type RestaurantWaitlistStatus = 'WAITING' | 'NOTIFIED' | 'SEATED' | 'CANC
 export type RestaurantDeliveryStatus = 'NEW' | 'ACCEPTED' | 'PREPARING' | 'READY' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'FAILED' | 'CANCELLED';
 export type RestaurantExternalStatus = 'NEW' | 'ACCEPTED' | 'REJECTED' | 'PREPARING' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED';
 export type RestaurantTableShape = 'SQUARE' | 'ROUND' | 'RECTANGLE';
-export type RestaurantOrderChannel = 'POS' | 'QR';
+export type RestaurantOrderChannel = 'POS' | 'QR' | 'EXTERNAL';
 
 export interface RestaurantSection {
   id: string;
@@ -356,8 +356,16 @@ export interface RestaurantExternalOrder {
   phone: string | null;
   address: string | null;
   itemsSummary: string | null;
+  items?: RestaurantExternalMenuItem[];
   status: RestaurantExternalStatus;
   restaurantOrderId: string | null;
+  subtotal: number;
+  commission: number;
+  fees: number;
+  currency: string;
+  acceptedAt: string | null;
+  syncedAt: string | null;
+  syncError: string | null;
   createdAt: string;
 }
 
@@ -381,10 +389,14 @@ export interface RestaurantLoyaltyTransaction {
   createdAt: string;
 }
 
+export type RestaurantCouponAudience = 'ALL' | 'NEW' | 'EXISTING';
+export type RestaurantCouponChannel = 'ALL' | 'POS' | 'QR' | 'DELIVERY';
+
 export interface RestaurantCoupon {
   id: string;
   code: string;
   branchId: string | null;
+  branchName?: string | null;
   type: 'PERCENT' | 'FIXED';
   percentValue: number | null;
   value: number;
@@ -394,6 +406,53 @@ export interface RestaurantCoupon {
   startsAt: string | null;
   endsAt: string | null;
   isActive: boolean;
+  /** Hard cap on the discount a single use may give (major units); null = no cap. */
+  maxDiscount: number | null;
+  /** ALL | ITEMS | CATEGORIES */
+  appliesTo: 'ALL' | 'ITEMS' | 'CATEGORIES';
+  channel: RestaurantCouponChannel;
+  audience: RestaurantCouponAudience;
+  /** When false the coupon cannot be combined with another offer. */
+  stackable: boolean;
+  perCustomerLimit: number | null;
+  /** Buy-X-get-Y definition (buys `buyQty`, gets `getQty` with `getPercent` off). */
+  buyQty: number | null;
+  getQty: number | null;
+  getPercent: number | null;
+  menuItemIds: string[];
+  categoryIds: string[];
+  /** Number of redemptions and total discount cost for reports. */
+  redemptionCount?: number;
+  discountCost?: number;
+}
+
+export interface RestaurantExternalMenuItem {
+  name: string;
+  quantity: number;
+  unitPrice?: number;
+  modifiers?: string[];
+  notes?: string;
+}
+
+export interface RestaurantExternalMenuMapping {
+  id: string;
+  platform: string;
+  branchId: string | null;
+  externalName: string;
+  menuItemId: string;
+  menuItemName?: string | null;
+}
+
+export interface RestaurantExternalSyncLogEntry {
+  id: string;
+  platform: string;
+  externalRef: string | null;
+  direction: 'IN' | 'OUT';
+  action: string;
+  status: 'PENDING' | 'SENT' | 'FAILED';
+  attempts: number;
+  error: string | null;
+  createdAt: string;
 }
 
 export interface RestaurantFeedback {

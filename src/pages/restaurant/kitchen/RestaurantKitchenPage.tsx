@@ -19,6 +19,7 @@ const NEXT_ACTION: Record<RestaurantKitchenStatus, { label: string; to: Restaura
   SERVED: null,
   VOID: null,
 };
+const WARN_MINUTES = 10;
 const LATE_MINUTES = 20;
 
 type ColumnKey = 'NEW' | 'PREPARING' | 'READY' | 'LATE' | 'DONE';
@@ -54,6 +55,7 @@ export const RestaurantKitchenPage: React.FC = () => {
   const [soundOn, setSoundOn] = useState(true);
   const [voidItemId, setVoidItemId] = useState<string | null>(null);
   const [modeFilter, setModeFilter] = useState('ALL');
+  const [expoMode, setExpoMode] = useState(false);
   const [postponed, setPostponed] = useState<Set<string>>(new Set());
   const lastCount = useRef(0);
 
@@ -132,7 +134,11 @@ export const RestaurantKitchenPage: React.FC = () => {
   };
 
   const postpone = (g: Group) => {
-    setPostponed((prev) => { const n = new Set(prev); n.has(g.order.id) ? n.delete(g.order.id) : n.add(g.order.id); return n; });
+    setPostponed((prev) => {
+      const n = new Set(prev);
+      if (n.has(g.order.id)) n.delete(g.order.id); else n.add(g.order.id);
+      return n;
+    });
     logEvent(g.order, 'POSTPONE');
   };
 
@@ -193,9 +199,104 @@ export const RestaurantKitchenPage: React.FC = () => {
             {m === 'ALL' ? 'كل الأنماط' : MODE_LABEL[m]}
           </button>
         ))}
+        <span className="mx-2 border-s" />
+        <button
+          type="button"
+          onClick={() => setExpoMode((v) => !v)}
+          className={`rounded-full px-3 py-1 text-xs font-bold border transition ${expoMode ? 'border-primary bg-primary text-white' : 'border-line bg-white text-ink'}`}
+        >
+          {expoMode ? '✓ شاشة التجميع (Expo)' : 'شاشة التجميع (Expo)'}
+        </button>
       </div>
 
-      {totalActive === 0 && board.DONE.length === 0 ? (
+      {/* All-Day / Item Summary */}
+      {(() => {
+        const totals = new Map<string, number>();
+        for (const o of orders) {
+          if (modeFilter !== 'ALL' && o.serviceMode !== modeFilter) continue;
+          for (const item of o.items ?? []) {
+            if (item.kitchenStatus !== 'NEW' && item.kitchenStatus !== 'PREPARING') continue;
+            if (stationFilter !== 'ALL' && item.stationId !== stationFilter) continue;
+            totals.set(item.productName, (totals.get(item.productName) ?? 0) + item.quantity);
+          }
+        }
+        if (totals.size === 0) return null;
+        return (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-xs">
+            <span className="font-bold text-[var(--cerami-muted)]">ملخص التحضير (All-Day):</span>
+            {Array.from(totals.entries())
+              .sort((a, b) => b[1] - a[1])
+              .map(([name, qty]) => (
+                <span key={name} className="rounded-lg bg-[var(--cerami-surface-2)] px-2 py-0.5 font-bold">
+                  {name} <span className="text-primary">×{qty}</span>
+                </span>
+              ))}
+          </div>
+        );
+      })()}
+
+      {expoMode ? (
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {orders
+            .filter((o) => modeFilter === 'ALL' || o.serviceMode === modeFilter)
+            .map((order) => {
+              const activeItems = order.items.filter((i) => i.kitchenStatus !== 'VOID');
+              if (activeItems.length === 0) return null;
+              const readyCount = activeItems.filter((i) => i.kitchenStatus === 'READY' || i.kitchenStatus === 'SERVED').length;
+              const allReady = activeItems.every((i) => i.kitchenStatus === 'READY' || i.kitchenStatus === 'SERVED');
+              const mins = minutesSince(order.createdAt);
+              const slaTone = mins >= LATE_MINUTES ? 'border-2 border-danger bg-danger/10' : mins >= WARN_MINUTES ? 'border-2 border-warning bg-warning/10' : '';
+              return (
+                <Card key={`expo-${order.id}`} className={`p-3 ${slaTone}`}>
+                  <div className="mb-2 flex items-center justify-between border-b border-line pb-2">
+                    <div>
+                      <div className="font-bold">{order.orderNumber}</div>
+                      <div className="text-[11px] text-[var(--cerami-muted)]">
+                        {MODE_LABEL[order.serviceMode]}{order.tableNumber ? ` — ط${order.tableNumber}` : ''} · {mins} د
+                      </div>
+                    </div>
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${allReady ? 'bg-success/20 text-success' : 'bg-warning/20 text-warning'}`}>
+                      جاهز {readyCount}/{activeItems.length}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5 text-xs">
+                    {activeItems.map((item) => (
+                      <div key={item.id} className="flex items-center justify-between gap-2 rounded-lg bg-surface-2 px-2 py-1">
+                        <span className="font-semibold">
+                          {item.productName} ×{item.quantity}
+                          {item.stationName && <span className="ms-1 text-[10px] text-[var(--cerami-muted)]">[{item.stationName}]</span>}
+                        </span>
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          item.kitchenStatus === 'READY' || item.kitchenStatus === 'SERVED'
+                            ? 'bg-success/20 text-success'
+                            : item.kitchenStatus === 'PREPARING'
+                              ? 'bg-warning/20 text-warning'
+                              : 'bg-accent-soft text-accent-text'
+                        }`}>
+                          {item.kitchenStatus === 'NEW' ? 'جديد' : item.kitchenStatus === 'PREPARING' ? 'تحضير' : item.kitchenStatus === 'READY' ? 'جاهز' : 'سُلِّم'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {allReady && activeItems.some((i) => i.kitchenStatus === 'READY') && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      className="mt-3 w-full"
+                      onClick={() => {
+                        activeItems.filter((i) => i.kitchenStatus === 'READY').forEach((i) => restaurant.updateKitchenStatus(i.id, 'SERVED'));
+                        toast.success(`تم تسليم الطلب ${order.orderNumber} بالكامل`);
+                        load(true);
+                      }}
+                    >
+                      تسليم الطلب بالكامل (Bump)
+                    </Button>
+                  )}
+                </Card>
+              );
+            })}
+        </div>
+      ) : totalActive === 0 && board.DONE.length === 0 ? (
         <Card className="p-12 text-center text-[var(--cerami-muted)]">
           <ChefHat className="mx-auto mb-3 opacity-40" size={48} />
           لا توجد طلبات قيد التحضير — المطبخ واضح
@@ -213,8 +314,15 @@ export const RestaurantKitchenPage: React.FC = () => {
                   const mins = minutesSince(g.order.createdAt);
                   const isPostponed = postponed.has(g.order.id);
                   const advanceable = g.items.filter((i) => NEXT_ACTION[i.kitchenStatus]);
+                  const slaTone = col.key !== 'DONE'
+                    ? mins >= LATE_MINUTES
+                      ? 'border-2 border-danger bg-danger/10'
+                      : mins >= WARN_MINUTES
+                        ? 'border-2 border-warning bg-warning/10'
+                        : ''
+                    : '';
                   return (
-                    <Card key={`${col.key}-${g.order.id}`} className={`p-2 ${isPostponed ? 'opacity-60' : ''}`}>
+                    <Card key={`${col.key}-${g.order.id}`} className={`p-2 ${slaTone} ${isPostponed ? 'opacity-60' : ''}`}>
                       <div className="flex items-start justify-between gap-1">
                         <div>
                           <div className="font-bold">{g.order.orderNumber}
@@ -242,6 +350,14 @@ export const RestaurantKitchenPage: React.FC = () => {
                               {item.modifiers.length > 0 && <div className="text-xs text-[var(--cerami-muted)]">+ {item.modifiers.map((m) => m.name).join('، ')}</div>}
                               {item.notes && <div className="text-xs font-medium text-warning">ملاحظة: {item.notes}</div>}
                               {item.seatNo != null && <div className="text-[11px] text-[var(--cerami-muted)]">مقعد {item.seatNo}</div>}
+                              {col.key === 'DONE' && item.kitchenStatus === 'SERVED' && (
+                                <div className="mt-1">
+                                  <Button size="sm" variant="ghost" leadingIcon={<BellRing size={13} />}
+                                    onClick={() => act(item.id, 'READY', 'تم استرجاع الصنف للشاشة')}>
+                                    استرجاع (Recall)
+                                  </Button>
+                                </div>
+                              )}
                               {col.key !== 'DONE' && (
                                 <div className="mt-1 flex flex-wrap gap-1">
                                   {next && (

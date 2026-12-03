@@ -206,25 +206,162 @@ export class RestaurantEngagementService {
     });
   }
 
+  // ── Loyalty redemption at the till ──────────────────────────────────────
+
+  /** Current balance for a customer (0 when not enrolled). */
+  public getLoyaltyBalance(customerId: string): number {
+    const actor = this.requirePermission('restaurant.view');
+    void actor;
+    return Number(this.db.query<{ points: number }>(
+      `SELECT points_balance AS points FROM restaurant_loyalty_accounts WHERE customer_id = ?`,
+      [customerId]
+    )[0]?.points ?? 0);
+  }
+
+  /**
+   * Value of `points` in major currency units according to the configured
+   * redemption rate. Returns 0 for non-positive input.
+   */
+  public pointsValue(points: number, redeemValue: number): number {
+    if (!Number.isFinite(points) || points <= 0 || !Number.isFinite(redeemValue) || redeemValue <= 0) return 0;
+    return round2(Math.floor(points) * redeemValue);
+  }
+
+  /**
+   * Spends loyalty points on an order and records a REDEEM ledger entry tied to
+   * the order. Returns the monetary value actually redeemed.
+   */
+  public redeemPointsForOrder(customerId: string, points: number, orderId: string, redeemValue: number): number {
+    const actor = this.requirePermission('restaurant.orders.update');
+    if (!Number.isInteger(points) || points <= 0) throw new Error('عدد النقاط غير صالح.');
+    const account = this.db.query<{ id: string; pointsBalance: number; isFrozen: number }>(
+      `SELECT id, points_balance AS pointsBalance, is_frozen AS isFrozen
+       FROM restaurant_loyalty_accounts WHERE customer_id = ?`,
+      [customerId]
+    )[0];
+    if (!account) throw new Error('العميل غير مسجل في برنامج الولاء.');
+    if (account.isFrozen === 1) throw new Error('حساب الولاء مجمد.');
+    if (points > account.pointsBalance) throw new Error('رصيد النقاط لا يكفي.');
+    const value = this.pointsValue(points, redeemValue);
+    if (value <= 0) throw new Error('قيمة استبدال النقاط غير مضبوطة.');
+    const next = account.pointsBalance - points;
+    this.db.executeTransaction((db) => {
+      db.run(
+        `UPDATE restaurant_loyalty_accounts SET points_balance = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [next, account.id]
+      );
+      db.run(
+        `INSERT INTO restaurant_loyalty_transactions (id, account_id, order_id, points, type, balance_after, notes, created_by)
+         VALUES (?, ?, ?, ?, 'REDEEM', ?, ?, ?)`,
+        [`rlt_${uuidv4().replace(/-/g, '').slice(0, 12)}`, account.id, orderId, -points, next,
+          `استبدال ${points} نقطة بقيمة ${value}`, actor.id]
+      );
+    });
+    return value;
+  }
+
+  /** Reverses EARN and REDEEM movements of a voided/refunded order (best effort). */
+  public restorePointsForOrder(orderId: string): void {
+    const actor = this.requirePermission('restaurant.orders.update');
+    const rows = this.db.query<{ id: string; accountId: string; points: number; type: string }>(
+      `SELECT id, account_id AS accountId, points, type
+       FROM restaurant_loyalty_transactions WHERE order_id = ? AND type IN ('EARN','REDEEM')`,
+      [orderId]
+    );
+    if (!rows.length) return;
+    this.db.executeTransaction((db) => {
+      for (const tx of rows) {
+        const reversal = tx.type === 'EARN' ? -Math.abs(tx.points) : Math.abs(tx.points);
+        const account = db.query<{ points: number }>(
+          `SELECT points_balance AS points FROM restaurant_loyalty_accounts WHERE id = ?`, [tx.accountId]
+        )[0];
+        if (!account) continue;
+        const next = Math.max(0, Number(account.points) + reversal);
+        db.run(
+          `UPDATE restaurant_loyalty_accounts SET points_balance = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          [next, tx.accountId]
+        );
+        db.run(
+          `INSERT INTO restaurant_loyalty_transactions (id, account_id, order_id, points, type, balance_after, notes, created_by)
+           VALUES (?, ?, ?, ?, 'ADJUST', ?, ?, ?)`,
+          [`rlt_${uuidv4().replace(/-/g, '').slice(0, 12)}`, tx.accountId, orderId, reversal, next,
+            `عكس حركة ولاء عند إلغاء/استرجاع الطلب`, actor.id]
+        );
+      }
+    });
+  }
+
   // ── Coupons ─────────────────────────────────────────────────────────────
+
+  private couponMaps(couponIds: string[]): { items: Map<string, string[]>; categories: Map<string, string[]> } {
+    const items = new Map<string, string[]>();
+    const categories = new Map<string, string[]>();
+    if (!couponIds.length) return { items, categories };
+    const placeholders = couponIds.map(() => '?').join(',');
+    for (const row of this.db.query<{ couponId: string; menuItemId: string }>(
+      `SELECT coupon_id AS couponId, menu_item_id AS menuItemId FROM restaurant_coupon_items
+       WHERE coupon_id IN (${placeholders})`,
+      couponIds
+    )) {
+      items.set(row.couponId, [...(items.get(row.couponId) ?? []), row.menuItemId]);
+    }
+    for (const row of this.db.query<{ couponId: string; categoryId: string }>(
+      `SELECT coupon_id AS couponId, menu_category_id AS categoryId FROM restaurant_coupon_categories
+       WHERE coupon_id IN (${placeholders})`,
+      couponIds
+    )) {
+      categories.set(row.couponId, [...(categories.get(row.couponId) ?? []), row.categoryId]);
+    }
+    return { items, categories };
+  }
 
   public getCoupons(): RestaurantCoupon[] {
     const actor = this.requirePermission('restaurant.view');
     const scope = this.branchAccess.sqlScope('cp.branch_id', undefined, actor);
-    return this.db.query<any>(
-      `SELECT cp.id, cp.code, cp.branch_id AS branchId, cp.type, cp.percent_value AS percentValue,
-              cp.value_minor AS valueMinor, cp.min_order_minor AS minOrderMinor,
+    const rows = this.db.query<any>(
+      `SELECT cp.id, cp.code, cp.branch_id AS branchId, b.name AS branchName,
+              cp.type, cp.percent_value AS percentValue, cp.value_minor AS valueMinor,
+              cp.min_order_minor AS minOrderMinor, cp.max_discount_minor AS maxDiscountMinor,
               cp.max_uses AS maxUses, cp.used_count AS usedCount,
+              cp.applies_to AS appliesTo, cp.channel, cp.audience, cp.stackable AS stackableFlag,
+              cp.per_customer_limit AS perCustomerLimit, cp.buy_qty AS buyQty,
+              cp.get_qty AS getQty, cp.get_percent AS getPercent,
               cp.starts_at AS startsAt, cp.ends_at AS endsAt, cp.is_active AS isActiveFlag
        FROM restaurant_coupons cp
+       LEFT JOIN branches b ON b.id = cp.branch_id
        WHERE (cp.branch_id IS NULL OR ${scope.clause})
        ORDER BY cp.code`,
       scope.params
-    ).map((row: any) => ({
-      id: row.id, code: row.code, branchId: row.branchId, type: row.type,
-      percentValue: row.percentValue, value: major(row.valueMinor),
+    );
+    const maps = this.couponMaps(rows.map((r) => r.id));
+    const stats = new Map<string, { count: number; cost: number }>();
+    if (rows.length) {
+      const placeholders = rows.map(() => '?').join(',');
+      for (const row of this.db.query<{ couponId: string; count: number; cost: number }>(
+        `SELECT coupon_id AS couponId, COUNT(*) AS count, COALESCE(SUM(discount_minor), 0) AS cost
+         FROM restaurant_coupon_redemptions WHERE coupon_id IN (${placeholders}) GROUP BY coupon_id`,
+        rows.map((r) => r.id)
+      )) {
+        stats.set(row.couponId, { count: Number(row.count), cost: major(row.cost) });
+      }
+    }
+    return rows.map((row: any) => ({
+      id: row.id, code: row.code, branchId: row.branchId, branchName: row.branchName,
+      type: row.type, percentValue: row.percentValue, value: major(row.valueMinor),
       minOrder: major(row.minOrderMinor), maxUses: row.maxUses, usedCount: row.usedCount,
       startsAt: row.startsAt, endsAt: row.endsAt, isActive: row.isActiveFlag === 1,
+      maxDiscount: row.maxDiscountMinor == null ? null : major(row.maxDiscountMinor),
+      appliesTo: row.appliesTo === 'ITEMS' || row.appliesTo === 'CATEGORIES' ? row.appliesTo : 'ALL',
+      channel: row.channel ?? 'ALL', audience: row.audience ?? 'ALL',
+      stackable: row.stackableFlag === 1,
+      perCustomerLimit: row.perCustomerLimit == null ? null : Number(row.perCustomerLimit),
+      buyQty: row.buyQty == null ? null : Number(row.buyQty),
+      getQty: row.getQty == null ? null : Number(row.getQty),
+      getPercent: row.getPercent == null ? null : Number(row.getPercent),
+      menuItemIds: maps.items.get(row.id) ?? [],
+      categoryIds: maps.categories.get(row.id) ?? [],
+      redemptionCount: stats.get(row.id)?.count ?? 0,
+      discountCost: stats.get(row.id)?.cost ?? 0,
     }));
   }
 
@@ -232,80 +369,211 @@ export class RestaurantEngagementService {
     id?: string; code: string; type?: 'PERCENT' | 'FIXED'; percentValue?: number;
     value?: number; minOrder?: number; maxUses?: number | null;
     startsAt?: string; endsAt?: string; isActive?: boolean; branchId?: string | null;
+    maxDiscount?: number | null; appliesTo?: 'ALL' | 'ITEMS' | 'CATEGORIES';
+    channel?: 'ALL' | 'POS' | 'QR' | 'DELIVERY'; audience?: 'ALL' | 'NEW' | 'EXISTING';
+    stackable?: boolean; perCustomerLimit?: number | null;
+    buyQty?: number | null; getQty?: number | null; getPercent?: number | null;
+    menuItemIds?: string[]; categoryIds?: string[];
   }): RestaurantCoupon {
     const actor = this.requirePermission('restaurant.coupons.manage');
     const code = input.code.trim().toUpperCase();
     if (!code) throw new Error('كود الكوبون مطلوب.');
     const type = input.type ?? 'PERCENT';
+    const appliesTo = input.appliesTo ?? 'ALL';
+    if (type === 'PERCENT' && input.percentValue != null && (input.percentValue <= 0 || input.percentValue > 100)) {
+      throw new Error('نسبة الخصم يجب أن تكون بين 1 و100.');
+    }
+    if (type === 'FIXED' && (input.value ?? 0) <= 0) throw new Error('قيمة الخصم يجب أن تكون أكبر من صفر.');
+    if (input.maxDiscount != null && input.maxDiscount < 0) throw new Error('الحد الأقصى للخصم غير صالح.');
+    if (appliesTo !== 'ALL' && !(input.menuItemIds?.length || input.categoryIds?.length)) {
+      throw new Error('حدد الأصناف أو الفئات التي ينطبق عليها الكوبون.');
+    }
     const branchId = input.branchId === undefined
       ? this.branchAccess.getDefaultAccessibleBranchId(actor)
       : input.branchId;
     if (branchId) this.branchAccess.requireBranchAccess(branchId, actor);
     const now = new Date().toISOString();
-    let resultId = input.id;
-    if (input.id) {
-      this.db.run(
-        `UPDATE restaurant_coupons SET code = ?, type = ?, percent_value = ?, value_minor = ?,
-           min_order_minor = ?, max_uses = ?, starts_at = ?, ends_at = ?, is_active = ?, updated_at = ?
-         WHERE id = ?`,
-        [code, type, input.percentValue ?? null, minor(input.value ?? 0),
-          minor(input.minOrder ?? 0), input.maxUses ?? null, input.startsAt || null,
-          input.endsAt || null, input.isActive === false ? 0 : 1, now, input.id]
-      );
-    } else {
-      const id = `rcp_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-      this.db.run(
-        `INSERT INTO restaurant_coupons
-          (id, code, branch_id, type, percent_value, value_minor, min_order_minor, max_uses, starts_at, ends_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, code, branchId, type, input.percentValue ?? null, minor(input.value ?? 0),
-          minor(input.minOrder ?? 0), input.maxUses ?? null, input.startsAt || null, input.endsAt || null]
-      );
-      resultId = id;
-    }
-    return this.getCoupons().find((c) => c.id === resultId)!;
+    const id = input.id ?? `rcp_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    this.db.executeTransaction((db) => {
+      if (input.id) {
+        const existing = db.query<{ id: string }>(
+          `SELECT id FROM restaurant_coupons WHERE id = ?`, [input.id]
+        )[0];
+        if (!existing) throw new Error('الكوبون غير موجود.');
+        db.run(
+          `UPDATE restaurant_coupons SET code = ?, branch_id = ?, type = ?, percent_value = ?, value_minor = ?,
+             min_order_minor = ?, max_uses = ?, starts_at = ?, ends_at = ?, is_active = ?,
+             max_discount_minor = ?, applies_to = ?, channel = ?, audience = ?, stackable = ?,
+             per_customer_limit = ?, buy_qty = ?, get_qty = ?, get_percent = ?, updated_at = ?
+           WHERE id = ?`,
+          [code, branchId, type, input.percentValue ?? null, minor(input.value ?? 0),
+            minor(input.minOrder ?? 0), input.maxUses ?? null, input.startsAt || null,
+            input.endsAt || null, input.isActive === false ? 0 : 1,
+            input.maxDiscount == null ? null : minor(input.maxDiscount),
+            appliesTo, input.channel ?? 'ALL', input.audience ?? 'ALL', input.stackable ? 1 : 0,
+            input.perCustomerLimit ?? null, input.buyQty ?? null, input.getQty ?? null,
+            input.getPercent ?? null, now, input.id]
+        );
+      } else {
+        db.run(
+          `INSERT INTO restaurant_coupons
+            (id, code, branch_id, type, percent_value, value_minor, min_order_minor, max_uses,
+             starts_at, ends_at, max_discount_minor, applies_to, channel, audience, stackable,
+             per_customer_limit, buy_qty, get_qty, get_percent)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [id, code, branchId, type, input.percentValue ?? null, minor(input.value ?? 0),
+            minor(input.minOrder ?? 0), input.maxUses ?? null, input.startsAt || null, input.endsAt || null,
+            input.maxDiscount == null ? null : minor(input.maxDiscount), appliesTo,
+            input.channel ?? 'ALL', input.audience ?? 'ALL', input.stackable ? 1 : 0,
+            input.perCustomerLimit ?? null, input.buyQty ?? null, input.getQty ?? null, input.getPercent ?? null]
+        );
+      }
+      db.run(`DELETE FROM restaurant_coupon_items WHERE coupon_id = ?`, [id]);
+      for (const menuItemId of input.menuItemIds ?? []) {
+        db.run(`INSERT OR IGNORE INTO restaurant_coupon_items (coupon_id, menu_item_id) VALUES (?, ?)`, [id, menuItemId]);
+      }
+      db.run(`DELETE FROM restaurant_coupon_categories WHERE coupon_id = ?`, [id]);
+      for (const categoryId of input.categoryIds ?? []) {
+        db.run(`INSERT OR IGNORE INTO restaurant_coupon_categories (coupon_id, menu_category_id) VALUES (?, ?)`, [id, categoryId]);
+      }
+    });
+    return this.getCoupons().find((c) => c.id === id)!;
   }
 
   public deleteCoupon(id: string): void {
     this.requirePermission('restaurant.coupons.manage');
-    this.db.run(`DELETE FROM restaurant_coupons WHERE id = ?`, [id]);
+    this.db.executeTransaction((db) => {
+      db.run(`DELETE FROM restaurant_coupon_items WHERE coupon_id = ?`, [id]);
+      db.run(`DELETE FROM restaurant_coupon_categories WHERE coupon_id = ?`, [id]);
+      db.run(`DELETE FROM restaurant_coupons WHERE id = ?`, [id]);
+    });
   }
 
-  /** Validate a coupon against an order total; returns discount in major units or throws. */
-  public validateCoupon(code: string, orderTotal: number, branchId?: string): { couponId: string; discount: number } {
+  /**
+   * Validate a coupon against an order total; returns discount in major units or throws.
+   * The optional context enables item/category scoping, channel/sales-channel
+   * restrictions, new/existing customer offers, per-customer limits and BOGO.
+   */
+  public validateCoupon(
+    code: string,
+    orderTotal: number,
+    branchId?: string,
+    context: {
+      channel?: 'POS' | 'QR' | 'DELIVERY';
+      customerId?: string;
+      items?: Array<{ menuItemId?: string | null; categoryId?: string | null; unitPrice: number; quantity: number }>;
+    } = {},
+  ): { couponId: string; discount: number } {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'restaurant.view');
     const row = this.db.query<any>(
       `SELECT cp.id, cp.type, cp.percent_value AS percentValue, cp.value_minor AS valueMinor,
               cp.min_order_minor AS minOrderMinor, cp.max_uses AS maxUses, cp.used_count AS usedCount,
+              cp.max_discount_minor AS maxDiscountMinor, cp.applies_to AS appliesTo,
+              cp.channel, cp.audience, cp.per_customer_limit AS perCustomerLimit,
+              cp.buy_qty AS buyQty, cp.get_qty AS getQty, cp.get_percent AS getPercent,
               cp.starts_at AS startsAt, cp.ends_at AS endsAt, cp.is_active AS isActiveFlag,
               cp.branch_id AS branchId
        FROM restaurant_coupons cp WHERE cp.code = ?`,
       [code.trim().toUpperCase()]
     )[0];
     if (!row || row.isActiveFlag !== 1) throw new Error('الكوبون غير صالح.');
-    if (row.branchId && branchId && row.branchId !== branchId) throw new Error('الكوبون غير صالح لهذا الفرع.');
+    if (row.branchId && row.branchId !== branchId) throw new Error('الكوبون غير صالح لهذا الفرع.');
+    if (row.channel && row.channel !== 'ALL' && context.channel && row.channel !== context.channel) {
+      throw new Error('الكوبون غير صالح لقناة الطلب هذه.');
+    }
     const today = new Date().toISOString().slice(0, 10);
     if (row.startsAt && row.startsAt > today) throw new Error('الكوبون لم يبدأ بعد.');
     if (row.endsAt && row.endsAt < today) throw new Error('الكوبون منتهي الصلاحية.');
     if (row.maxUses != null && row.usedCount >= row.maxUses) throw new Error('الكوبون استُنفد.');
     if (orderTotal < major(row.minOrderMinor)) throw new Error('إجمالي الطلب أقل من الحد الأدنى للكوبون.');
-    const discount = row.type === 'PERCENT'
-      ? round2(orderTotal * (row.percentValue ?? 0) / 100)
-      : Math.min(major(row.valueMinor), orderTotal);
-    return { couponId: row.id, discount: Math.max(0, discount) };
+
+    if (row.audience && row.audience !== 'ALL') {
+      if (!context.customerId) throw new Error('هذا العرض مخصص لعملاء محددين — اختر العميل أولاً.');
+      const prior = this.db.query<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM restaurant_orders
+         WHERE customer_id = ? AND status = 'BILLED'`, [context.customerId]
+      )[0]?.c ?? 0;
+      if (row.audience === 'NEW' && prior > 0) throw new Error('هذا العرض للعملاء الجدد فقط.');
+      if (row.audience === 'EXISTING' && prior === 0) throw new Error('هذا العرض للعملاء الحاليين فقط.');
+    }
+    if (row.perCustomerLimit != null && context.customerId) {
+      const used = this.db.query<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM restaurant_coupon_redemptions WHERE coupon_id = ? AND customer_id = ?`,
+        [row.id, context.customerId]
+      )[0]?.c ?? 0;
+      if (used >= Number(row.perCustomerLimit)) throw new Error('تم استهلاك حد استخدام هذا الكوبون لهذا العميل.');
+    }
+
+    // Determine the base amount the coupon applies to.
+    let eligible = orderTotal;
+    const scopedItemIds = new Set(this.db.query<{ id: string }>(
+      `SELECT menu_item_id AS id FROM restaurant_coupon_items WHERE coupon_id = ?`, [row.id]
+    ).map((r) => r.id));
+    const scopedCategoryIds = new Set(this.db.query<{ id: string }>(
+      `SELECT menu_category_id AS id FROM restaurant_coupon_categories WHERE coupon_id = ?`, [row.id]
+    ).map((r) => r.id));
+    if (row.appliesTo !== 'ALL') {
+      if (!context.items?.length) throw new Error('هذا الكوبون ينطبق على أصناف محددة ولا يمكن حسابه على إجمالي الطلب.');
+      const matching = context.items.filter((item) =>
+        (item.menuItemId && scopedItemIds.has(item.menuItemId))
+        || (item.categoryId && scopedCategoryIds.has(item.categoryId))
+      );
+      if (!matching.length) throw new Error('لا توجد أصناف في الطلب ينطبق عليها هذا الكوبون.');
+      eligible = round2(matching.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0));
+    }
+
+    let discount = row.type === 'PERCENT'
+      ? round2(eligible * (row.percentValue ?? 0) / 100)
+      : Math.min(major(row.valueMinor), eligible);
+
+    // Buy-X-get-Y: within the eligible items, every completed group of (buy+get)
+    // units makes the cheapest `get` units free at get_percent (default 100%).
+    const buyQty = Number(row.buyQty ?? 0);
+    const getQty = Number(row.getQty ?? 0);
+    if (buyQty > 0 && getQty > 0 && context.items?.length) {
+      const scoped = row.appliesTo === 'ALL' ? context.items : context.items.filter((item) =>
+        (item.menuItemId && scopedItemIds.has(item.menuItemId))
+        || (item.categoryId && scopedCategoryIds.has(item.categoryId))
+      );
+      const units: number[] = [];
+      for (const item of scoped) {
+        const qty = Math.max(0, Math.floor(item.quantity));
+        for (let i = 0; i < qty; i += 1) units.push(item.unitPrice);
+      }
+      if (units.length >= buyQty + getQty) {
+        units.sort((a, b) => a - b);
+        const groups = Math.floor(units.length / (buyQty + getQty));
+        const freeUnits = groups * getQty;
+        const pct = row.getPercent == null ? 100 : Number(row.getPercent);
+        discount = round2(units.slice(0, freeUnits).reduce((s, p) => s + p, 0) * (pct / 100));
+      } else {
+        throw new Error(`هذا العرض يتطلب ${buyQty + getQty} وحدات على الأقل من الأصناف المشمولة.`);
+      }
+    }
+
+    if (row.maxDiscountMinor != null) discount = Math.min(discount, major(row.maxDiscountMinor));
+    discount = Math.min(discount, eligible, orderTotal);
+    if (discount <= 0) throw new Error('الكوبون لا يمنح أي خصم على هذا الطلب.');
+    return { couponId: row.id, discount: round2(discount) };
   }
 
-  public redeemCoupon(couponId: string, orderId: string, discountMinor: number): void {
+  public redeemCoupon(
+    couponId: string,
+    orderId: string,
+    discountMinor: number,
+    context: { customerId?: string; channel?: string } = {},
+  ): void {
     this.db.executeTransaction((db) => {
       db.run(
         `UPDATE restaurant_coupons SET used_count = used_count + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [couponId]
       );
       db.run(
-        `INSERT INTO restaurant_coupon_redemptions (id, coupon_id, order_id, discount_minor)
-         VALUES (?, ?, ?, ?)`,
-        [`rcr_${uuidv4().replace(/-/g, '').slice(0, 12)}`, couponId, orderId, discountMinor]
+        `INSERT INTO restaurant_coupon_redemptions (id, coupon_id, order_id, customer_id, channel, discount_minor)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [`rcr_${uuidv4().replace(/-/g, '').slice(0, 12)}`, couponId, orderId,
+          context.customerId ?? null, context.channel ?? null, discountMinor]
       );
     });
   }

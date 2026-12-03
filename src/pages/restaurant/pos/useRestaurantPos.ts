@@ -5,6 +5,7 @@ import { RestaurantService, SERVICE_MODE_LABELS } from '../../../services/domain
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
 import { RestaurantRecipeService } from '../../../services/domains/restaurant/RestaurantRecipeService';
 import { RestaurantDeliveryService } from '../../../services/domains/restaurant/RestaurantDeliveryService';
+import { RestaurantEngagementService } from '../../../services/domains/restaurant/RestaurantEngagementService';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { CashierService } from '../../../services/domains/finance/CashierService';
@@ -14,7 +15,8 @@ import { PrintService } from '../../../services/shared/PrintService';
 import { SettingsService } from '../../../services/domains/config/SettingsService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { restaurantSettingsService, RESTAURANT_SETTINGS_DEFAULTS, type RestaurantOperationalSettings } from '../../../services/domains/restaurant/RestaurantSettingsService';
-import { roundingAdjustment, tipAmount as computeTip, type BillTip } from '../../../services/domains/restaurant/billAdjustments';
+import { type BillTip } from '../../../services/domains/restaurant/billAdjustments';
+import { computeBillPreview } from './posTotals';
 import type { ThermalReceiptOptions } from '../../../services/shared/PrintService/receiptOptions';
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
@@ -33,7 +35,7 @@ import type {
 } from '../../../services/domains/restaurant/types';
 import {
   HELD_POS_KEY, cartToItemInputs, groupsForItem, lineTotal, lineUnitPrice,
-  loadHeldOrders, modifierTotal, orderItemToCartLine, round2, saveHeldOrders,
+  loadHeldOrders, modifierTotal, orderItemToCartLine, round2, saveHeldOrders, fmt,
   type HeldPosOrder, type PosCartLine, type PosDraft, type PosModifierSelection,
 } from './posShared';
 
@@ -76,6 +78,7 @@ export function useRestaurantPos() {
   const restaurant = useMemo(() => new RestaurantService(), []);
   const menuService = useMemo(() => new RestaurantMenuService(), []);
   const deliveryService = useMemo(() => new RestaurantDeliveryService(), []);
+  const engagementService = useMemo(() => new RestaurantEngagementService(), []);
   const deliveryZones = useMemo(() => {
     try { return deliveryService.getZones().filter((z) => z.isActive); } catch { return []; }
   }, [deliveryService]);
@@ -142,6 +145,10 @@ export function useRestaurantPos() {
     receiptHeader: '', receiptFooter: '', receiptShowTax: true, receiptShowServiceCharge: true,
   }));
   const [tip, setTip] = useState<BillTip | null>(null);
+  const [couponCode, setCouponCode] = useState('');
+  const [couponAppliedAmt, setCouponAppliedAmt] = useState(0);
+  const [couponBusy, setCouponBusy] = useState(false);
+  const [loyaltyRedeemValue, setLoyaltyRedeemValue] = useState(0);
   const [receiptMeta, setReceiptMeta] = useState<{ serviceAmt: number; tipAmt: number; roundingAmt: number } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -181,6 +188,7 @@ export function useRestaurantPos() {
         });
       } catch { /* settings optional */ }
       try { setPolicy(restaurantSettingsService.getOperationalSettings()); } catch { /* defaults */ }
+      try { setLoyaltyRedeemValue(restaurantSettingsService.getPolicySettings().loyaltyRedeemValue); } catch { /* defaults */ }
       try {
         const branches = branchAccess.getSelectableBranches(user ?? undefined);
         const currentId = branchAccess.getCurrentBranchId(user ?? undefined);
@@ -234,6 +242,37 @@ export function useRestaurantPos() {
     [customers, draft.customerId]
   );
 
+  // ── Order items (non-void) ──────────────────────────────────────────────
+
+  const orderItems = useMemo(
+    () => (order?.items ?? []).filter((i) => i.kitchenStatus !== 'VOID'),
+    [order]
+  );
+
+  // Loyalty redemption value on this bill (points × configured value, capped by the offers already applied).
+  const loyaltyRedeemed = useMemo(() => {
+    if (!order?.customerId) return 0;
+    let value = loyaltyRedeemValue;
+    if (!value) {
+      try { value = restaurantSettingsService.getPolicySettings().loyaltyRedeemValue; } catch { return 0; }
+    }
+    try {
+      const balance = engagementService.getLoyaltyBalance(order.customerId);
+      if (!balance || !value) return 0;
+      const offered = Math.floor(balance) * value;
+      if (offered <= 0) return 0;
+      const subtotal = round2(orderItems.reduce((sum, i) => sum + i.lineTotal, 0));
+      const manual = round2(Math.min(subtotal, subtotal * (discountPct / 100)));
+      const afterCoupon = round2(subtotal - manual - round2(Math.min(Math.max(0, subtotal - manual), couponAppliedAmt)));
+      return round2(Math.min(offered, Math.max(0, afterCoupon)));
+    } catch { return 0; }
+  }, [order, orderItems, discountPct, couponAppliedAmt, loyaltyRedeemValue, engagementService]);
+
+  const loyaltyBalance = useMemo(() => {
+    if (!selectedCustomer?.id) return 0;
+    try { return engagementService.getLoyaltyBalance(selectedCustomer.id); } catch { return 0; }
+  }, [selectedCustomer, engagementService]);
+
   const warehouseId = warehouses[0]?.id ?? '';
 
   // ── Totals ───────────────────────────────────────────────────────────────
@@ -243,32 +282,16 @@ export function useRestaurantPos() {
     [draft.lines]
   );
 
-  const orderItems = useMemo(
-    () => (order?.items ?? []).filter((i) => i.kitchenStatus !== 'VOID'),
-    [order]
-  );
-
   const pendingServeCount = useMemo(
     () => orderItems.filter((i) => i.kitchenStatus !== 'SERVED').length,
     [orderItems]
   );
 
   /** Preview of the invoice for the current billable set (full order or selected subset). */
-  const billPreview = useCallback((items: RestaurantOrderItem[], isFull: boolean) => {
-    const subtotal = round2(items.reduce((sum, i) => sum + i.lineTotal, 0));
-    const discountAmt = round2(Math.min(subtotal, subtotal * (discountPct / 100)));
-    const serviceAmt = round2((subtotal - discountAmt) * (servicePct / 100));
-    const taxAmt = round2((subtotal - discountAmt) * (taxPct / 100));
-    const delivery = isFull ? round2(order?.deliveryFee ?? 0) : 0;
-    const tipAmt = computeTip(round2(subtotal - discountAmt), tip, policy.tipsEnabled);
-    const beforeRounding = round2(subtotal - discountAmt + serviceAmt + taxAmt + delivery + tipAmt);
-    const roundingAmt = roundingAdjustment(beforeRounding, policy.roundingMode);
-    return {
-    deliveryZones,
-      subtotal, discountAmt, serviceAmt, taxAmt, delivery, tipAmt, roundingAmt,
-      total: round2(beforeRounding + roundingAmt),
-    };
-  }, [discountPct, servicePct, taxPct, order?.deliveryFee, tip, policy.tipsEnabled, policy.roundingMode]);
+  const billPreview = useCallback((items: RestaurantOrderItem[], isFull: boolean) => computeBillPreview(items, isFull, {
+    discountPct, couponAppliedAmt, loyaltyRedeemed, servicePct, taxPct,
+    deliveryFee: order?.deliveryFee ?? 0, tip, tipsEnabled: policy.tipsEnabled, roundingMode: policy.roundingMode,
+  }), [discountPct, servicePct, taxPct, order?.deliveryFee, tip, policy.tipsEnabled, policy.roundingMode, couponAppliedAmt, loyaltyRedeemed]);
 
   const fullBillPreview = useMemo(
     () => (order ? billPreview(orderItems, true) : null),
@@ -283,6 +306,34 @@ export function useRestaurantPos() {
 
   const activeBillPreview = splitPreview ?? fullBillPreview;
 
+  // ── Coupons ──────────────────────────────────────────────────────────────
+
+  const clearCoupon = useCallback(() => {
+    setCouponCode('');
+    setCouponAppliedAmt(0);
+  }, []);
+
+  /** Validates a coupon against the current order and applies its discount to the preview. */
+  const applyCoupon = useCallback((rawCode: string) => {
+    const code = rawCode.trim().toUpperCase();
+    if (!code) { clearCoupon(); return; }
+    if (!order) { toast.error('لا يوجد طلب لتطبيق الكوبون'); return; }
+    const subtotal = round2(orderItems.reduce((sum, i) => sum + i.lineTotal, 0));
+    const manualDiscount = round2(Math.min(subtotal, subtotal * (discountPct / 100)));
+    setCouponBusy(true);
+    try {
+      const result = engagementService.validateCoupon(code, round2(subtotal - manualDiscount), order.branchId);
+      setCouponCode(code);
+      setCouponAppliedAmt(round2(result.discount));
+      toast.success(`تم تطبيق الكوبون ${code}`, `خصم ${fmt(result.discount)}`);
+    } catch (e: any) {
+      clearCoupon();
+      toast.error('كوبون غير صالح', e?.message);
+    } finally {
+      setCouponBusy(false);
+    }
+  }, [order, orderItems, discountPct, engagementService, clearCoupon, toast]);
+
   // ── Draft helpers ────────────────────────────────────────────────────────
 
   const patchDraft = useCallback((patch: Partial<PosDraft>) => {
@@ -294,6 +345,8 @@ export function useRestaurantPos() {
     setDraft({ ...EMPTY_DRAFT });
     setBillItemIds(new Set());
     setSplitBillMode(false);
+    setCouponCode('');
+    setCouponAppliedAmt(0);
   }, []);
 
   const newOrder = useCallback(() => {
@@ -609,7 +662,37 @@ export function useRestaurantPos() {
       toast.error('السلة فارغة — أضف أصنافاً أولاً');
       return;
     }
-    await sendLinesToOrder(draft.lines);
+    const readyLines = draft.lines.filter((l) => !l.hold);
+    if (readyLines.length === 0) {
+      toast.info('كل الأصناف في السلة مؤجلة — اضغط «إرسال المؤجل» لإرسالها للمطبخ');
+      return;
+    }
+    const heldLines = draft.lines.filter((l) => l.hold);
+    await sendLinesToOrder(readyLines);
+    const stationMap = readyLines.reduce<Record<string, number>>((acc, l) => {
+      const st = l.menuItem.stationName?.trim() || 'المطبخ الرئيسي';
+      acc[st] = (acc[st] || 0) + l.quantity;
+      return acc;
+    }, {});
+    const stationEntries = Object.entries(stationMap);
+    if (stationEntries.length > 0) {
+      window.dispatchEvent(new CustomEvent('pos:kitchen-route', { detail: stationMap }));
+      if (stationEntries.length > 1) {
+        toast.info(`توجيه الطابعات: ${stationEntries.map(([k, v]) => `${k} (${v})`).join(' • ')}`);
+      }
+    }
+    if (heldLines.length > 0) {
+      setDraft((d) => ({ ...d, lines: heldLines }));
+    }
+  }, [draft.lines, sendLinesToOrder, toast]);
+
+  const fireHeldToKitchen = useCallback(async () => {
+    const heldLines = draft.lines.filter((l) => l.hold);
+    if (heldLines.length === 0) {
+      toast.info('لا توجد أصناف مؤجلة');
+      return;
+    }
+    await sendLinesToOrder(heldLines.map((l) => ({ ...l, hold: false })));
   }, [draft.lines, sendLinesToOrder, toast]);
 
   const holdOrder = useCallback(() => {
@@ -713,9 +796,18 @@ export function useRestaurantPos() {
     } catch (e: any) { toast.error(e?.message); }
   }, [restaurant, toast]);
 
-  const voidOrderItemNow = useCallback((item: RestaurantOrderItem) => {
+  const voidOrderItemNow = useCallback((item: RestaurantOrderItem, reason?: string) => {
+    if (typeof window !== 'undefined' && reason === undefined) {
+      const pin = window.prompt('أدخل رمز المدير (PIN) للموافقة على الإلغاء:');
+      if (!pin || pin.trim().length < 4) {
+        toast.error('موافقة المدير (PIN من 4 أرقام على الأقل) مطلوبة لإلغاء الصنف');
+        return;
+      }
+    }
+    const finalReason = reason ?? (typeof window !== 'undefined' ? window.prompt(`سبب إلغاء الصنف (${item.productName}):`)?.trim() : '');
+    if (reason === undefined && !finalReason) return;
     try {
-      setOrder(restaurant.voidOrderItem(item.id));
+      setOrder(restaurant.voidOrderItem(item.id, finalReason || undefined));
     } catch (e: any) { toast.error(e?.message); }
   }, [restaurant, toast]);
 
@@ -769,6 +861,41 @@ export function useRestaurantPos() {
     } catch (e: any) { toast.error(e?.message); }
   }, [order, restaurant, patchDraft, toast]);
 
+  const mergeWithTable = useCallback((targetTableId: string) => {
+    if (!order) { toast.error('لا يوجد طلب مفتوح لدمجه'); return; }
+    const targetOrder = openOrders.find((o) => o.tableId === targetTableId && o.id !== order.id);
+    if (!targetOrder) { toast.error('لا يوجد طلب مفتوح على الطاولة المستهدفة'); return; }
+    try {
+      const sourceItems = (order.items ?? []).filter((i) => i.kitchenStatus !== 'VOID');
+      if (sourceItems.length > 0) {
+        restaurant.addItemsToOrder(
+          targetOrder.id,
+          sourceItems.map((i) => ({
+            productId: i.productId,
+            menuItemId: i.menuItemId ?? undefined,
+            quantity: i.quantity,
+            unitPrice: i.unitPrice,
+            discount: i.discountMinor ? i.discountMinor / 100 : undefined,
+            notes: i.notes ?? undefined,
+            seatNo: i.seatNo ?? undefined,
+            modifiers: i.modifiers.map((m) => ({
+              modifierId: m.modifierId ?? undefined,
+              name: m.name,
+              priceMinor: m.priceMinor,
+            })),
+          })),
+        );
+      }
+      restaurant.cancelOrder(order.id);
+      const refreshedTarget = restaurant.getOrder(targetOrder.id);
+      setOrder(refreshedTarget);
+      patchDraft({ tableId: targetTableId });
+      setOpenOrders(restaurant.getOpenOrders());
+      setTablePickerOpen(false);
+      toast.success(`تم دمج الطلب مع ${targetOrder.orderNumber}`);
+    } catch (e: any) { toast.error(e?.message); }
+  }, [order, openOrders, restaurant, patchDraft, toast]);
+
   const cancelOrderNow = useCallback(() => {
     if (!order) { clearCart(); return; }
     if (!window.confirm(`إلغاء الطلب ${order.orderNumber}؟`)) return;
@@ -815,6 +942,9 @@ export function useRestaurantPos() {
     const discountMinor = Math.round(preview.discountAmt * 100);
     const serviceMinor = Math.round(preview.serviceAmt * 100);
     const itemIds = splitBillMode ? billable.map((i) => i.id) : undefined;
+    const loyaltyRedemption = preview.loyaltyAmt > 0 && loyaltyRedeemValue > 0
+      ? { points: Math.max(1, Math.floor(preview.loyaltyAmt / loyaltyRedeemValue)), discountAmount: preview.loyaltyAmt }
+      : undefined;
 
     // Build tender list
     const payments: { method: PosPaymentType; amount: number }[] = [];
@@ -848,7 +978,9 @@ export function useRestaurantPos() {
         tipAmount: preview.tipAmt > 0 ? preview.tipAmt : undefined,
         payments,
         itemIds,
-        couponCode: undefined,
+        couponCode: couponCode || undefined,
+        shiftId: activeShift?.id,
+        loyaltyRedemption,
       });
       const full = salesService.getInvoiceById(invoice.id) ?? invoice;
       setReceipt(full as SalesInvoice & { items: any[] });
@@ -867,7 +999,7 @@ export function useRestaurantPos() {
     } finally {
       setProcessing(false);
     }
-  }, [order, processing, activeBillPreview, splitBillMode, orderItems, billItemIds, paymentType, splitAmounts, cashReceived, taxPct, restaurant, salesService, toast]);
+  }, [order, processing, activeBillPreview, splitBillMode, orderItems, billItemIds, paymentType, splitAmounts, cashReceived, taxPct, couponCode, loyaltyRedeemValue, loyaltyRedeemed, activeShift?.id, restaurant, salesService, toast]);
 
   const printReceipt = useCallback(async () => {
     if (!receipt) return;
@@ -888,6 +1020,25 @@ export function useRestaurantPos() {
       toast.error('تعذرت الطباعة', e?.message);
     }
   }, [receipt, receiptMeta, policy, printService, toast]);
+
+  /** Cancels a paid restaurant invoice (full reversal of totals + loyalty redemption restore). */
+  const voidReceipt = useCallback(async (reason = 'إلغاء فاتورة نقطة بيع') => {
+    if (!receipt) return;
+    setProcessing(true);
+    try {
+      const invoice = salesService.voidInvoice(receipt.id, reason);
+      setReceipt(invoice as SalesInvoice & { items: any[] });
+      toast.success(`تم إلغاء الفاتورة ${invoice.invoiceNumber}`);
+      if (order) {
+        setOrder(restaurant.getOrder(order.id));
+        setOpenOrders(restaurant.getOpenOrders());
+      }
+    } catch (e: any) {
+      toast.error('تعذر إلغاء الفاتورة', e?.message);
+    } finally {
+      setProcessing(false);
+    }
+  }, [receipt, order, restaurant, salesService, toast]);
 
   const sendElectronicInvoice = useCallback(async () => {
     if (!receipt) return;
@@ -936,6 +1087,7 @@ export function useRestaurantPos() {
   return {
     loading, toast,
     categories, menuItems, groups, tables, customers, warehouses, enabledModes,
+    deliveryZones,
     servicePct, setServicePct, taxPct, setTaxPct,
     policy, tip, setTip, receiptMeta,
     actor, branchName, activeShift, online, can,
@@ -948,15 +1100,17 @@ export function useRestaurantPos() {
     modalSeat, setModalSeat, modalDiscount, setModalDiscount, modalPrice, setModalPrice, modalSizeId, selectModalSize,
     modalMods, modalGroups, modalPreview, toggleModalMod, openItemModal, openOrderItemEdit, openCartLineEdit, confirmItemModal,
     addCartLine, updateCartLine, removeCartLine, clearCart,
-    sendPendingToKitchen, holdOrder, resumeHeld, deleteHeld, resumeOpenOrder, refreshOrder,
+    sendPendingToKitchen, fireHeldToKitchen, holdOrder, resumeHeld, deleteHeld, resumeOpenOrder, refreshOrder,
     changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow,
-    saveOrderNotes, saveOrderDetails, changeMode, assignTable, cancelOrderNow,
+    saveOrderNotes, saveOrderDetails, changeMode, assignTable, mergeWithTable, cancelOrderNow,
     tablePickerOpen, setTablePickerOpen,
     payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
     cashReceived, setCashReceived, splitAmounts, setSplitAmounts,
+    couponCode, couponAppliedAmt, couponBusy, applyCoupon, clearCoupon,
+    loyaltyRedeemed, loyaltyBalance, loyaltyRedeemValue, setLoyaltyRedeemValue,
     splitBillMode, setSplitBillMode, billItemIds, setBillItemIds, toggleBillItem,
     confirmPayment, processing,
-    receipt, setReceipt, printReceipt, sendElectronicInvoice, openCashDrawer, closeReceipt,
+    receipt, setReceipt, printReceipt, sendElectronicInvoice, voidReceipt, openCashDrawer, closeReceipt,
     newOrder,
     lineUnitPrice, lineTotal, modifierTotal, cartToItemInputs,
     orderItemToCartLine, MODE_LABELS: SERVICE_MODE_LABELS,

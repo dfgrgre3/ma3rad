@@ -82,6 +82,7 @@ export const RestaurantCouponsPage: React.FC = () => {
     { key: 'value', header: 'الخصم', align: 'end', render: (c) => c.type === 'PERCENT' ? `${c.percentValue}%` : currency.format(c.value) },
     { key: 'min', header: 'حد أدنى', align: 'end', render: (c) => currency.format(c.minOrder) },
     { key: 'uses', header: 'الاستخدام', align: 'end', render: (c) => `${c.usedCount}${c.maxUses ? ` / ${c.maxUses}` : ''}` },
+    { key: 'cost', header: 'تكلفة الخصم الفعلي', align: 'end', render: (c) => currency.format(c.discountCost ?? 0) },
     { key: 'period', header: 'السريان', render: (c) => `${c.startsAt ?? '—'} → ${c.endsAt ?? '—'}` },
     { key: 'active', header: 'الحالة', render: (c) => COUPON_STATE_LABEL[couponState(c)] },
     {

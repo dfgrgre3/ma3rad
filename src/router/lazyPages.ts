@@ -181,6 +181,6 @@ export {
   RestaurantDashboardPage, RestaurantFloorPage, RestaurantPosPage, RestaurantOrdersPage,
   RestaurantKitchenPage, RestaurantTablesPage, RestaurantMenuPage, RestaurantModifiersPage,
   RestaurantRecipesPage, RestaurantWastePage, RestaurantShiftsPage, RestaurantReservationsPage, RestaurantDeliveryPage,
-  RestaurantDispatchPage, RestaurantExternalDeliveryPage, RestaurantLoyaltyPage, RestaurantCustomersPage,
+  RestaurantDispatchPage, RestaurantExternalDeliveryPage, RestaurantIntegrationsPage, RestaurantLoyaltyPage, RestaurantCustomersPage,
   RestaurantCouponsPage, RestaurantFeedbackPage, RestaurantReportsPage, RestaurantSettingsPage,
 } from './lazyPages_part01';

@@ -9,6 +9,8 @@ import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { RestaurantDeliveryService } from '../../../services/domains/restaurant/RestaurantDeliveryService';
+import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
+import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import type { RestaurantExternalOrder, RestaurantExternalStatus } from '../../../services/domains/restaurant/types';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
@@ -19,11 +21,14 @@ const STATUS_LABEL: Record<RestaurantExternalStatus, string> = {
   OUT_FOR_DELIVERY: 'في الطريق', DELIVERED: 'تم التسليم', CANCELLED: 'ملغي',
 };
 
-interface ImportForm { platform: string; externalRef: string; customerName: string; phone: string; address: string }
+interface ImportForm { platform: string; externalRef: string; customerName: string; phone: string; address: string; itemsJson: string }
 
 export const RestaurantExternalDeliveryPage: React.FC = () => {
   const toast = useToast();
   const service = useMemo(() => new RestaurantDeliveryService(), []);
+  const restaurantService = useMemo(() => new RestaurantService(), []);
+  const can = usePermission();
+  const canAccept = can('restaurant.orders.create');
   const [loading, setLoading] = useState(true);
   const [orders, setOrders] = useState<RestaurantExternalOrder[]>([]);
   const [statusFilter, setStatusFilter] = useState<RestaurantExternalStatus | 'ALL'>('ALL');
@@ -45,7 +50,7 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
       service.importExternalOrder({
         platform: form.platform.trim(), externalRef: form.externalRef.trim(),
         customerName: form.customerName || undefined, phone: form.phone || undefined,
-        address: form.address || undefined,
+        address: form.address || undefined, itemsJson: form.itemsJson.trim() || undefined,
       });
       toast.success('تم استيراد الطلب.');
       setForm(null);
@@ -61,6 +66,14 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل التحديث.'); }
   };
 
+  const acceptOrder = (o: RestaurantExternalOrder) => {
+    try {
+      const created = restaurantService.acceptExternalOrder(o.id);
+      toast.success(`تم تحويل الطلب إلى طلب مطعم ${created.orderNumber}.`);
+      load();
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل تحويل الطلب.'); }
+  };
+
   const columns: DataTableColumn<RestaurantExternalOrder>[] = [
     { key: 'platform', header: 'المنصة', render: (o) => <span className="font-extrabold">{o.platform}</span> },
     { key: 'ref', header: 'المرجع', render: (o) => <span className="font-mono text-[11px]">{o.externalRef}</span> },
@@ -71,13 +84,18 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
     { key: 'date', header: 'التاريخ', render: (o) => new Date(o.createdAt).toLocaleString('ar-EG') },
     {
       key: 'actions', header: '', render: (o) => (
-        <select
-          className="rounded-lg border px-2 py-1 text-[11px]"
-          value={o.status}
-          onChange={(e) => setStatus(o, e.target.value as RestaurantExternalStatus)}
-        >
-          {Object.entries(STATUS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
+        <div className="flex items-center gap-2">
+          <select
+            className="rounded-lg border px-2 py-1 text-[11px]"
+            value={o.status}
+            onChange={(e) => setStatus(o, e.target.value as RestaurantExternalStatus)}
+          >
+            {Object.entries(STATUS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+          {canAccept && !o.restaurantOrderId && o.status !== 'CANCELLED' && o.status !== 'REJECTED' && (
+            <Button size="sm" variant="secondary" onClick={() => acceptOrder(o)} title="تحويل إلى طلب مطعم داخلي">تحويل لطلب</Button>
+          )}
+        </div>
       ),
     },
   ];
@@ -128,7 +146,7 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
               <option value="ALL">كل الحالات</option>
               {Object.entries(STATUS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
-            <Button size="sm" onClick={() => setForm({ platform: '', externalRef: '', customerName: '', phone: '', address: '' })}><Plus className="ml-1 h-4 w-4" />استيراد طلب</Button>
+            <Button size="sm" onClick={() => setForm({ platform: '', externalRef: '', customerName: '', phone: '', address: '', itemsJson: '' })}><Plus className="ml-1 h-4 w-4" />استيراد طلب</Button>
             <Button size="sm" variant="ghost" onClick={load}><RefreshCw className="h-4 w-4" /></Button>
           </div>
         }
@@ -149,7 +167,7 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
 
       <Card>
         <p className="mb-3 text-[11px] text-muted">
-          تُسجَّل الطلبات الواردة من منصات التوصيل هنا، وتُحدَّث حالتها لتُزامَن مع المنصة. الربط بالطلب الداخلي يتم عبر رقم الطلب.
+          تُسجَّل الطلبات الواردة من منصات التوصيل هنا، وتُحدَّث حالتها لتُزامَن مع المنصة. زر «تحويل لطلب» يُنشئ طلب مطعم داخليًا ويربطه بالطلب الخارجي ليمر عبر المطبخ والتوصيل.
         </p>
         <DataTable ariaLabel="الطلبات الخارجية" columns={columns} rows={shown} rowKey={(o) => o.id} emptyTitle="لا توجد طلبات خارجية" />
       </Card>
@@ -177,6 +195,18 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
                 <input className="w-full rounded-lg border px-2 py-1.5" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
               </FormField>
             </div>
+            <FormField
+              label="أصناف الطلب (JSON)"
+              hint='مثال: [{"name":"برجر","quantity":2}] أو [{"productId":"prd_1","quantity":1}] — تُطابق الأسماء مع منيو الفرع عند التحويل.'
+            >
+              <textarea
+                className="h-24 w-full rounded-lg border px-2 py-1.5 font-mono text-xs"
+                dir="ltr"
+                placeholder='[{"name":"برجر لحم","quantity":2,"notes":"بدون بصل"}]'
+                value={form.itemsJson}
+                onChange={(e) => setForm({ ...form, itemsJson: e.target.value })}
+              />
+            </FormField>
           </div>
         )}
       </Modal>

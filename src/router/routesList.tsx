@@ -242,6 +242,7 @@ export const appRoutes: RouteDef[] = [
   { path: 'restaurant/delivery', element: <P.RestaurantDeliveryPage /> },
   { path: 'restaurant/delivery/dispatch', element: <P.RestaurantDispatchPage /> },
   { path: 'restaurant/external-delivery', element: <P.RestaurantExternalDeliveryPage /> },
+  { path: 'restaurant/integrations', element: <P.RestaurantIntegrationsPage /> },
   { path: 'restaurant/customers', element: <P.RestaurantCustomersPage /> },
   { path: 'restaurant/loyalty', element: <P.RestaurantLoyaltyPage /> },
   { path: 'restaurant/coupons', element: <P.RestaurantCouponsPage /> },

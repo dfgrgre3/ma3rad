@@ -215,6 +215,7 @@ export const APP_ROUTE_PATHS = [
 "restaurant/delivery",
 "restaurant/delivery/dispatch",
 "restaurant/external-delivery",
+"restaurant/integrations",
 "restaurant/customers",
 "restaurant/loyalty",
 "restaurant/coupons",

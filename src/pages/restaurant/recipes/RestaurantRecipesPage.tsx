@@ -132,6 +132,18 @@ export const RestaurantRecipesPage: React.FC = () => {
     { key: 'components', header: 'المكونات', render: (r) => `${r.items.length} مكوّن` },
     { key: 'cost', header: 'تكلفة الحصة', render: (r) => currency.format(r.totalCost) },
     { key: 'price', header: 'سعر البيع', render: (r) => currency.format(r.sellingPrice) },
+    {
+      key: 'foodCost',
+      header: 'Food Cost %',
+      render: (r) => {
+        const fc = r.sellingPrice > 0 ? (r.totalCost / r.sellingPrice) * 100 : 0;
+        return (
+          <span className={`font-semibold ${fc <= 30 ? 'text-success' : fc <= 40 ? 'text-warning' : 'text-danger'}`}>
+            {fc.toFixed(1)}%
+          </span>
+        );
+      },
+    },
     { key: 'margin', header: 'الهامش', render: (r) => (
       <span className={`font-semibold ${r.marginPercent >= 60 ? 'text-success' : r.marginPercent >= 30 ? 'text-warning' : 'text-danger'}`}>
         {r.marginPercent.toFixed(0)}%
@@ -298,7 +310,33 @@ export const RestaurantRecipesPage: React.FC = () => {
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <h4 className="text-sm font-semibold">المكونات</h4>
-                <Button size="sm" variant="secondary" leadingIcon={<Plus size={13} />} onClick={() => setForm({ ...form, items: [...form.items, { productId: '', quantity: 1, unit: '', notes: '' }] })}>مكوّن</Button>
+                <div className="flex items-center gap-2">
+                  <select
+                    className="rounded-lg border px-2 py-1 text-xs"
+                    value=""
+                    onChange={(e) => {
+                      const sub = recipes.find((r) => r.id === e.target.value);
+                      if (!sub) return;
+                      const factor = sub.yieldQuantity > 0 ? 1 / sub.yieldQuantity : 1;
+                      const subItems = sub.items.map((si) => ({
+                        productId: si.productId,
+                        quantity: Math.round(si.quantity * factor * 1000) / 1000,
+                        unit: si.unit ?? '',
+                        notes: `وصفة فرعية: ${sub.productName}`,
+                      }));
+                      setForm({ ...form, items: [...form.items.filter((i) => i.productId), ...subItems] });
+                      toast.success(`تم إدراج مكونات الوصفة الفرعية «${sub.productName}»`);
+                    }}
+                  >
+                    <option value="">+ إدراج وصفة فرعية...</option>
+                    {recipes
+                      .filter((r) => r.menuItemId !== form.menuItemId && r.items.length > 0)
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>{r.productName} ({r.items.length} مكوّن)</option>
+                      ))}
+                  </select>
+                  <Button size="sm" variant="secondary" leadingIcon={<Plus size={13} />} onClick={() => setForm({ ...form, items: [...form.items, { productId: '', quantity: 1, unit: '', notes: '' }] })}>مكوّن</Button>
+                </div>
               </div>
               <div className="space-y-2">
                 {form.items.map((item, idx) => (

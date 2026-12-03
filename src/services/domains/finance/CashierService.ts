@@ -410,15 +410,17 @@ export class CashierService {
 
   public closeShift(
     shiftId: string,
-    actualEndingCash: number,
+    actualEndingCash: number | null,
     closingNotes = '',
     _performedBy = 'usr_admin',
     denominations?: Record<number, number> | null,
-    managerName?: string
+    managerName?: string,
+    differenceReason?: string,
+    approvalId?: string
   ): CashShift {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.cashier.cashier.close_shift');
-    if (!Number.isFinite(actualEndingCash) || actualEndingCash < 0) {
+    if (actualEndingCash !== null && (!Number.isFinite(actualEndingCash) || actualEndingCash < 0)) {
       throw new Error('المبلغ الفعلي يجب أن يكون رقمًا صحيحًا غير سالب.');
     }
     if (denominations !== undefined && denominations !== null) {
@@ -439,7 +441,7 @@ export class CashierService {
     if (actor.id !== shift.userId && actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN') {
       PermissionService.require(actor, 'ui.cashier.cashier.manage');
     }
-    return this.closeShiftInternal(shiftId, actualEndingCash, closingNotes, actor.id, false, denominations ?? null, managerName?.trim() || null);
+    return this.closeShiftInternal(shiftId, actualEndingCash, closingNotes, actor.id, false, denominations ?? null, managerName?.trim() || null, differenceReason?.trim() || null, approvalId?.trim() || null);
   }
 
   private calculateExpectedEndingCash(shift: CashShift): number {
@@ -522,7 +524,9 @@ export class CashierService {
     performedBy: string,
     autoClosed: boolean,
     denominations: Record<number, number> | null = null,
-    managerName: string | null = null
+    managerName: string | null = null,
+    differenceReason?: string | null,
+    approvalId?: string | null
   ): CashShift {
     return this.db.executeTransaction((sqliteDb) => {
       const shift = this.db.query<CashShift>(
@@ -535,6 +539,12 @@ export class CashierService {
         ? null
         : Number((actualEndingCash - expected).toFixed(2));
 
+      // Blind close (actualEndingCash === null) skips the count entirely; any
+      // non-blind close that still differs requires a manager approval record.
+      if (!autoClosed && diff !== null && diff !== 0 && !approvalId) {
+        throw new Error('فرق مبلغ الوردية يجب أن يُعتمد من المدير قبل إغلاقها.');
+      }
+
       sqliteDb.run(`
         UPDATE cash_shifts SET
           closed_at = CURRENT_TIMESTAMP,
@@ -545,10 +555,12 @@ export class CashierService {
           closing_notes = ?,
           auto_closed = ?,
           denomination_counts = ?,
-          manager_name = ?
+          manager_name = ?,
+          difference_reason = ?,
+          approval_id = ?
         WHERE id = ?
       `, [expected, actualEndingCash, diff, closingNotes, autoClosed ? 1 : 0,
-        denominations ? JSON.stringify(denominations) : null, managerName, shiftId]);
+        denominations ? JSON.stringify(denominations) : null, managerName, differenceReason ?? null, approvalId ?? null, shiftId]);
 
       sqliteDb.run(`
         INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)

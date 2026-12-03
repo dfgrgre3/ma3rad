@@ -535,7 +535,7 @@ export class MaterialIssueService {
           id, issue_number, requestor_type, requestor_id, requestor_name,
           warehouse_id, date, status, approval_status, total_quantity, total_value,
           notes, issued_by, created_by, approved_by, approved_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'DRAFT', 'APPROVED', ?, ?, ?, ?, ?, 'SYSTEM', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'DRAFT', 'APPROVED', ?, ?, ?, ?, ?, NULL, NULL, CURRENT_TIMESTAMP)
       `, [issueId, issueNumber, input.requestorType, input.requestorId, input.requestorName, input.warehouseId, date,
         totalQuantity, totalValue * 100, input.notes || null, actor.id, actor.id]);
 

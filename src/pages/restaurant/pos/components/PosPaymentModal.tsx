@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Banknote, CheckSquare, CreditCard, FileText, Landmark, Scale, Smartphone, SplitSquareHorizontal, Square } from 'lucide-react';
 import type { RestaurantOrderItem } from '../../../../services/domains/restaurant/types';
 import { Modal } from '../../../../components/ui/Modal';
@@ -25,11 +25,20 @@ interface PosPaymentModalProps {
   onToggleSplitBillMode: () => void;
   billItemIds: Set<string>;
   onToggleBillItem: (id: string) => void;
+  onSelectBillItems?: (ids: string[]) => void;
   processing: boolean;
   tipsEnabled: boolean;
   tipPresets: number[];
   tip: BillTip | null;
   onTip: (t: BillTip | null) => void;
+  couponCode: string;
+  couponAppliedAmt: number;
+  couponBusy: boolean;
+  onApplyCoupon: (code: string) => void;
+  onClearCoupon: () => void;
+  /** Loyalty redemption discount (major units) auto-calculated from the customer's point balance. */
+  loyaltyRedeemed: number;
+  loyaltyBalance: number;
   onClose: () => void;
   onConfirm: () => void;
 }
@@ -54,6 +63,11 @@ const SPLIT_METHODS: Array<{ key: string; label: string }> = [
 
 export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
   const p = props;
+  const [couponInput, setCouponInput] = useState(p.couponCode);
+  const [equalSplitCount, setEqualSplitCount] = useState<number>(1);
+  const [currencyCode, setCurrencyCode] = useState<'BASE' | 'USD' | 'EUR' | 'SAR'>('BASE');
+  const [exchangeRate, setExchangeRate] = useState<number>(1);
+  const couponApplied = p.couponAppliedAmt > 0 && p.couponCode !== '';
   const tendered = p.paymentType === 'CASH' && p.cashReceived !== ''
     ? Math.max(0, Number(p.cashReceived) || 0)
     : (p.preview?.total ?? 0);
@@ -93,8 +107,69 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
           تقسيم الفاتورة — تحصيل أصناف محددة الآن وباقي الطلب لاحقاً
         </button>
 
+        {/* Equal split by guests */}
+        {!p.splitBillMode && p.preview && p.preview.total > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-[var(--cerami-surface-alt)] px-3 py-2 text-xs">
+            <span className="font-bold text-ink-secondary">تقسيم بالتساوي على عدد الأشخاص:</span>
+            <div className="flex items-center gap-1.5">
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setEqualSplitCount(n)}
+                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold transition ${equalSplitCount === n ? 'border-primary bg-primary text-white' : 'border-line bg-surface hover:border-primary'}`}
+                >
+                  {n === 1 ? 'كامل' : n}
+                </button>
+              ))}
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={equalSplitCount}
+                onChange={(e) => setEqualSplitCount(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+                className="w-12 rounded-lg border border-line bg-surface px-1.5 py-0.5 text-center text-xs font-bold"
+              />
+            </div>
+            {equalSplitCount > 1 && (
+              <div className="w-full text-[11px] font-black text-primary">
+                حصة الفرد ({equalSplitCount} أشخاص): {fmt(p.preview.total / equalSplitCount)}
+              </div>
+            )}
+          </div>
+        )}
+
         {p.splitBillMode && (
-          <div className="max-h-40 space-y-1 overflow-y-auto rounded-xl border border-line p-2">
+          <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-line p-2">
+            {p.onSelectBillItems && (() => {
+              const activeItems = p.orderItems.filter((i) => i.kitchenStatus !== 'VOID');
+              const seats = Array.from(new Set(activeItems.map((i) => i.seatNo).filter((s): s is number => s != null))).sort((a, b) => a - b);
+              if (seats.length === 0) return null;
+              return (
+                <div className="flex flex-wrap items-center gap-1 border-b border-line pb-1.5">
+                  <span className="text-[10px] font-bold text-[var(--cerami-muted)]">تحديد حسب المقعد:</span>
+                  {seats.map((seat) => (
+                    <button
+                      key={seat}
+                      type="button"
+                      onClick={() => p.onSelectBillItems!(activeItems.filter((i) => i.seatNo === seat && i.kitchenStatus === 'SERVED').map((i) => i.id))}
+                      className="rounded-lg border border-line bg-surface-muted px-2 py-0.5 text-[10px] font-bold hover:border-primary hover:text-primary"
+                    >
+                      مقعد {seat}
+                    </button>
+                  ))}
+                  {activeItems.some((i) => i.seatNo == null) && (
+                    <button
+                      type="button"
+                      onClick={() => p.onSelectBillItems!(activeItems.filter((i) => i.seatNo == null && i.kitchenStatus === 'SERVED').map((i) => i.id))}
+                      className="rounded-lg border border-line bg-surface-muted px-2 py-0.5 text-[10px] font-bold hover:border-primary hover:text-primary"
+                    >
+                      بدون مقعد
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
             {p.orderItems.filter((i) => i.kitchenStatus !== 'VOID').map((item) => {
               const selected = p.billItemIds.has(item.id);
               const billable = item.kitchenStatus === 'SERVED';
@@ -119,6 +194,74 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
           </div>
         )}
 
+        {/* Coupon */}
+        <div className="space-y-1.5 rounded-xl border border-line p-2">
+          <div className="text-[11px] font-bold text-ink-secondary">كوبون خصم</div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              className="w-full rounded-lg border border-line px-3 py-1.5 text-sm font-bold uppercase"
+              placeholder="أدخل كود الكوبون"
+              value={couponInput}
+              disabled={p.splitBillMode || couponApplied}
+              onChange={(e) => setCouponInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !p.splitBillMode && !couponApplied) {
+                  e.preventDefault();
+                  p.onApplyCoupon(couponInput);
+                }
+              }}
+            />
+            {couponApplied ? (
+              <Button
+                variant="secondary"
+                onClick={() => { p.onClearCoupon(); setCouponInput(''); }}
+              >
+                إزالة
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                loading={p.couponBusy}
+                disabled={p.splitBillMode || !couponInput.trim()}
+                onClick={() => p.onApplyCoupon(couponInput)}
+              >
+                تطبيق
+              </Button>
+            )}
+          </div>
+          {p.splitBillMode && (
+            <p className="text-[10px] text-[var(--cerami-muted)]">الكوبون يُطبق على الفاتورة الكاملة فقط — ألغِ تقسيم الفاتورة أولاً.</p>
+          )}
+          {couponApplied && (
+            <p className="text-[11px] font-bold text-success">تم تطبيق {p.couponCode} — خصم {fmt(p.couponAppliedAmt)}</p>
+          )}
+        </div>
+
+        {/* Loyalty redemption */}
+        <div className="space-y-1.5 rounded-xl border border-line p-2">
+          <div className="flex items-center justify-between">
+            <div className="text-[11px] font-bold text-ink-secondary">نقاط الولاء</div>
+            <div className="text-[11px] font-bold text-ink-secondary">
+              الرصيد: <span className="text-ink">{p.loyaltyBalance > 0 ? `${Math.floor(p.loyaltyBalance)} نقطة` : 'بلا رصيد'}</span>
+            </div>
+          </div>
+          {p.loyaltyRedeemed > 0 ? (
+            <p className="text-[11px] font-bold text-success">
+              سيُستبدل {Math.max(1, Math.floor(p.loyaltyRedeemed))} نقطة — خصم {fmt(p.loyaltyRedeemed)} على الفاتورة.
+            </p>
+          ) : (
+            <p className="text-[10px] text-[var(--cerami-muted)]">
+              {p.loyaltyBalance > 0
+                ? 'يُستبدل الرصيد كاملًا عند التأكيد — يُخصم النقاط ويُسجَّل الاستبدال.'
+                : 'لا يوجد رصيد كافٍ للاستبدال بالولاء.'}
+            </p>
+          )}
+          {p.splitBillMode && (
+            <p className="text-[10px] text-[var(--cerami-muted)]">الاستبدال يحسب على إجمالي الفاتورة الكاملة — ألغِ تقسيم الفاتورة أولاً.</p>
+          )}
+        </div>
+
         {/* Tip */}
         {p.tipsEnabled && (
           <div className="space-y-1.5 rounded-xl border border-line p-2">
@@ -140,6 +283,47 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
             </div>
           </div>
         )}
+
+        {/* Multi-currency selector */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-2 text-xs">
+          <span className="font-bold text-ink-secondary">العملة:</span>
+          <div className="flex items-center gap-1.5">
+            {([
+              { code: 'BASE', label: 'العملة الأساسية', defaultRate: 1 },
+              { code: 'USD', label: 'USD $', defaultRate: 50 },
+              { code: 'SAR', label: 'SAR ر.س', defaultRate: 13.3 },
+              { code: 'EUR', label: 'EUR €', defaultRate: 54 },
+            ] as const).map((c) => (
+              <button
+                key={c.code}
+                type="button"
+                onClick={() => {
+                  setCurrencyCode(c.code);
+                  setExchangeRate(c.defaultRate);
+                }}
+                className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold ${currencyCode === c.code ? 'border-primary bg-primary text-white' : 'border-line'}`}
+              >
+                {c.label}
+              </button>
+            ))}
+            {currencyCode !== 'BASE' && (
+              <input
+                type="number"
+                min={0.01}
+                step="0.01"
+                value={exchangeRate}
+                onChange={(e) => setExchangeRate(Math.max(0.01, Number(e.target.value) || 1))}
+                className="w-20 rounded-lg border border-line px-1.5 py-0.5 text-center text-xs font-bold"
+                title="سعر الصرف"
+              />
+            )}
+          </div>
+          {currencyCode !== 'BASE' && p.preview && (
+            <div className="w-full text-[11px] font-black text-primary">
+              المطلوب بـ {currencyCode}: {fmt(p.preview.total / exchangeRate)} (سعر الصرف: {exchangeRate})
+            </div>
+          )}
+        </div>
 
         {/* Payment methods */}
         <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="طريقة الدفع">
@@ -208,6 +392,8 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
           <div className="space-y-1 rounded-xl bg-[var(--cerami-surface-2,#f7f7f7)] p-3 text-xs">
             <div className="flex justify-between"><span>إجمالي الأصناف</span><span>{fmt(p.preview.subtotal)}</span></div>
             {p.preview.discountAmt > 0 && <div className="flex justify-between text-success"><span>الخصم</span><span>-{fmt(p.preview.discountAmt)}</span></div>}
+            {p.preview.couponAmt > 0 && <div className="flex justify-between text-success"><span>كوبون</span><span>-{fmt(p.preview.couponAmt)}</span></div>}
+            {p.preview.loyaltyAmt > 0 && <div className="flex justify-between text-success"><span>استبدال نقاط</span><span>-{fmt(p.preview.loyaltyAmt)}</span></div>}
             {p.preview.serviceAmt > 0 && <div className="flex justify-between"><span>رسوم الخدمة</span><span>{fmt(p.preview.serviceAmt)}</span></div>}
             {p.preview.taxAmt > 0 && <div className="flex justify-between"><span>الضريبة</span><span>{fmt(p.preview.taxAmt)}</span></div>}
             {p.preview.delivery > 0 && <div className="flex justify-between"><span>رسوم التوصيل</span><span>{fmt(p.preview.delivery)}</span></div>}

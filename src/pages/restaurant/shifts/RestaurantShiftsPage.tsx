@@ -9,6 +9,7 @@ import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { CashierService } from '../../../services/domains/finance/CashierService';
+import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import type { CashRegister, CashShift } from '../../../types/treasury/cash';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
@@ -19,18 +20,23 @@ const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const dtFmt = new Intl.DateTimeFormat('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
 
 interface OpenForm { registerId: string; openingBalance: number }
-interface CloseForm { shift: CashShift; actualEndingCash: number; notes: string }
+interface CloseForm { shift: CashShift; actualEndingCash: number; notes: string; blind: boolean; denominationJson: string; managerName: string; differenceReason: string; approvalId: string }
 interface MoveForm { shiftId: string; direction: 'IN' | 'OUT'; amount: number; notes: string }
 
 export const RestaurantShiftsPage: React.FC = () => {
   const toast = useToast();
   const cashier = useMemo(() => new CashierService(), []);
+  const restaurantService = useMemo(() => new RestaurantService(), []);
   const [loading, setLoading] = useState(true);
   const [registers, setRegisters] = useState<CashRegister[]>([]);
   const [shifts, setShifts] = useState<CashShift[]>([]);
   const [openForm, setOpenForm] = useState<OpenForm | null>(null);
   const [closeForm, setCloseForm] = useState<CloseForm | null>(null);
   const [moveForm, setMoveForm] = useState<MoveForm | null>(null);
+  const [tipsTotal, setTipsTotal] = useState(0);
+  const [waitersPct, setWaitersPct] = useState(70);
+  const [waitersCount, setWaitersCount] = useState(2);
+  const [kitchenCount, setKitchenCount] = useState(2);
   const [busy, setBusy] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('ALL');
 
@@ -66,9 +72,30 @@ export const RestaurantShiftsPage: React.FC = () => {
 
   const closeShift = () => {
     if (!closeForm) return;
+    // Block closing while restaurant operations on this branch are still open.
+    if (closeForm.shift.branchId) {
+      try {
+        const openOrders = restaurantService.getOpenOrders();
+        if (openOrders.length) {
+          toast.error(`يوجد ${openOrders.length} طلبات مطعم مفتوحة على الفرع — لا يمكن إغلاق الوردية قبل إغلاقها.`);
+          return;
+        }
+      } catch { /* guard is best-effort */ }
+    }
     setBusy(true);
     try {
-      cashier.closeShift(closeForm.shift.id, closeForm.actualEndingCash, closeForm.notes);
+      cashier.closeShift(
+        closeForm.shift.id,
+        closeForm.blind ? null : closeForm.actualEndingCash,
+        closeForm.notes,
+        actor?.id ?? 'usr_admin',
+        closeForm.blind || !closeForm.denominationJson.trim()
+          ? null
+          : (JSON.parse(closeForm.denominationJson) as Record<string, number>),
+        closeForm.managerName.trim() || undefined,
+        closeForm.differenceReason.trim() || undefined,
+        closeForm.approvalId.trim() || undefined,
+      );
       toast.success('تم إغلاق الوردية');
       setCloseForm(null); load();
     } catch (e: any) { toast.error('تعذر إغلاق الوردية', e?.message); }
@@ -108,7 +135,7 @@ export const RestaurantShiftsPage: React.FC = () => {
         <div className="flex gap-1">
           <Button size="sm" variant="secondary" leadingIcon={<ArrowDownToLine size={13} />} onClick={() => setMoveForm({ shiftId: s.id, direction: 'IN', amount: 0, notes: '' })}>إيداع</Button>
           <Button size="sm" variant="secondary" leadingIcon={<ArrowUpFromLine size={13} />} onClick={() => setMoveForm({ shiftId: s.id, direction: 'OUT', amount: 0, notes: '' })}>سحب</Button>
-          <Button size="sm" variant="primary" leadingIcon={<Square size={13} />} onClick={() => setCloseForm({ shift: s, actualEndingCash: s.expectedEndingCash ?? 0, notes: '' })}>إغلاق</Button>
+          <Button size="sm" variant="primary" leadingIcon={<Square size={13} />} onClick={() => setCloseForm({ shift: s, actualEndingCash: s.expectedEndingCash ?? 0, notes: '', blind: false, denominationJson: '', managerName: '', differenceReason: '', approvalId: '' })}>إغلاق</Button>
         </div>
       ) : null,
     },
@@ -144,6 +171,38 @@ export const RestaurantShiftsPage: React.FC = () => {
         <StatCard label="إجمالي المبيعات النقدية (مفتوحة)" value={currency.format(activeShifts.reduce((s, x) => s + (x.totalSalesCash ?? 0), 0))} />
       </div>
 
+      {/* Tips Pooling */}
+      <Card className="p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-sm font-bold">توزيع الإكراميات (Tips Pooling)</h3>
+          <span className="text-xs text-[var(--cerami-muted)]">حساب نصيب الصالة والمطبخ في نهاية الوردية</span>
+        </div>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <label className="text-xs">
+            <span className="mb-1 block font-medium">إجمالي الإكراميات</span>
+            <input type="number" min={0} className="w-full rounded-lg border px-2 py-1.5" value={tipsTotal} onChange={(e) => setTipsTotal(Math.max(0, Number(e.target.value)))} />
+          </label>
+          <label className="text-xs">
+            <span className="mb-1 block font-medium">نسبة الصالة / الويترز (%)</span>
+            <input type="number" min={0} max={100} className="w-full rounded-lg border px-2 py-1.5" value={waitersPct} onChange={(e) => setWaitersPct(Math.min(100, Math.max(0, Number(e.target.value))))} />
+          </label>
+          <label className="text-xs">
+            <span className="mb-1 block font-medium">عدد الويترز</span>
+            <input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={waitersCount} onChange={(e) => setWaitersCount(Math.max(1, Number(e.target.value)))} />
+          </label>
+          <label className="text-xs">
+            <span className="mb-1 block font-medium">عدد طاقم المطبخ</span>
+            <input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={kitchenCount} onChange={(e) => setKitchenCount(Math.max(1, Number(e.target.value)))} />
+          </label>
+        </div>
+        {tipsTotal > 0 && (
+          <div className="mt-3 flex flex-wrap gap-4 rounded-xl bg-[var(--cerami-surface-2)] p-3 text-xs">
+            <div>نصيب الصالة ({waitersPct}%): <b>{currency.format((tipsTotal * waitersPct) / 100)}</b> — للفرد: <b className="text-primary">{currency.format(((tipsTotal * waitersPct) / 100) / waitersCount)}</b></div>
+            <div>نصيب المطبخ ({100 - waitersPct}%): <b>{currency.format((tipsTotal * (100 - waitersPct)) / 100)}</b> — للفرد: <b className="text-primary">{currency.format(((tipsTotal * (100 - waitersPct)) / 100) / kitchenCount)}</b></div>
+          </div>
+        )}
+      </Card>
+
       <Card className="p-4">
         {loading ? <LoadingState /> : (
           <DataTable ariaLabel="ورديات الكاشير" columns={columns} rows={shownShifts} rowKey={(s) => s.id}
@@ -172,12 +231,37 @@ export const RestaurantShiftsPage: React.FC = () => {
         {closeForm && (
           <div className="space-y-3">
             <div className="rounded-lg bg-[var(--cerami-surface-2)] p-3 text-sm space-y-1">
-              <div className="flex justify-between"><span>الرصيد المتوقع</span><b>{currency.format(closeForm.shift.expectedEndingCash ?? 0)}</b></div>
+              <div className="flex justify-between"><span>الرصيد المتوقع</span><b>{closeForm.blind ? '— (وهمي)' : currency.format(closeForm.shift.expectedEndingCash ?? 0)}</b></div>
+              <div className="flex justify-between"><span>مبيعات نقدية</span><b>{currency.format(closeForm.shift.totalSalesCash ?? 0)}</b></div>
             </div>
-            <FormField label="النقد الفعلي بعد العد" required>
-              <input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={closeForm.actualEndingCash} onChange={(e) => setCloseForm({ ...closeForm, actualEndingCash: Number(e.target.value) })} />
+            {closeForm.blind ? (
+              <p className="rounded-lg bg-[var(--cerami-surface-2)] px-3 py-2 text-[11px] font-bold text-ink-secondary">
+                وضع الإغلاق الظاهري: لا يُظهر المبلغ المتوقع ولا يُدخل العد النقدي.
+              </p>
+            ) : (
+              <>
+                <FormField label="النقد الفعلي بعد العد" required>
+                  <input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={closeForm.actualEndingCash} onChange={(e) => setCloseForm({ ...closeForm, actualEndingCash: Number(e.target.value) })} />
+                </FormField>
+              </>
+            )}
+            <FormField label="عدّ فئات النقد (JSON — اختياري)">
+              <textarea
+                className="h-20 w-full rounded-lg border px-2 py-1.5 font-mono text-xs"
+                dir="ltr"
+                placeholder='{"200": 2, "100": 5, "50": 1}'
+                value={closeForm.denominationJson}
+                onChange={(e) => setCloseForm({ ...closeForm, denominationJson: e.target.value })}
+              />
             </FormField>
             <FormField label="ملاحظات الإغلاق"><input className="w-full rounded-lg border px-2 py-1.5" value={closeForm.notes} onChange={(e) => setCloseForm({ ...closeForm, notes: e.target.value })} /></FormField>
+            <FormField label="مدير الاعتماد (اختياري)"><input className="w-full rounded-lg border px-2 py-1.5" value={closeForm.managerName} onChange={(e) => setCloseForm({ ...closeForm, managerName: e.target.value })} placeholder="اسم المدير الذي يُعتمد عن الفرق" /></FormField>
+            <FormField label="سبب الفرق (عجز / زيادة)"><input className="w-full rounded-lg border px-2 py-1.5" value={closeForm.differenceReason} onChange={(e) => setCloseForm({ ...closeForm, differenceReason: e.target.value })} placeholder="فرق بسبب …" /></FormField>
+            <FormField label="معرّف اعتماد المدير"><input className="w-full rounded-lg border px-2 py-1.5" value={closeForm.approvalId} onChange={(e) => setCloseForm({ ...closeForm, approvalId: e.target.value })} placeholder="معرّف موافقة التسويات" /></FormField>
+            <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold">
+              <input type="checkbox" checked={closeForm.blind} onChange={(e) => setCloseForm({ ...closeForm, blind: e.target.checked })} />
+              إغلاق بلا عدّ نقدي (إخفاء المتوقع قبل العد)
+            </label>
           </div>
         )}
       </Modal>

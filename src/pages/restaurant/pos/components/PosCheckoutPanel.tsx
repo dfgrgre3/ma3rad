@@ -5,6 +5,8 @@ import { fmt } from '../posShared';
 export interface BillPreview {
   subtotal: number;
   discountAmt: number;
+  couponAmt: number;
+  loyaltyAmt: number;
   serviceAmt: number;
   taxAmt: number;
   delivery: number;
@@ -81,6 +83,7 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = (props) => {
           <>
             <div className="flex justify-between"><span>إجمالي الأصناف</span><span>{fmt(p.preview.subtotal)}</span></div>
             {p.preview.discountAmt > 0 && <div className="flex justify-between text-success"><span>الخصم</span><span>-{fmt(p.preview.discountAmt)}</span></div>}
+            {p.preview.couponAmt > 0 && <div className="flex justify-between text-success"><span>كوبون</span><span>-{fmt(p.preview.couponAmt)}</span></div>}
             {p.preview.serviceAmt > 0 && <div className="flex justify-between"><span>رسوم الخدمة</span><span>{fmt(p.preview.serviceAmt)}</span></div>}
             {p.preview.taxAmt > 0 && <div className="flex justify-between"><span>الضريبة</span><span>{fmt(p.preview.taxAmt)}</span></div>}
             {p.preview.delivery > 0 && <div className="flex justify-between"><span>رسوم التوصيل</span><span>{fmt(p.preview.delivery)}</span></div>}

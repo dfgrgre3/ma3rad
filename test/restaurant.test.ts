@@ -12,6 +12,10 @@ import { RestaurantMenuService } from '../src/services/domains/restaurant/Restau
 import { RestaurantRecipeService } from '../src/services/domains/restaurant/RestaurantRecipeService.ts';
 import { RestaurantReportsService } from '../src/services/domains/restaurant/RestaurantReportsService.ts';
 import { QrMenuService } from '../src/services/domains/restaurant/QrMenuService.ts';
+import { RestaurantEngagementService } from '../src/services/domains/restaurant/RestaurantEngagementService.ts';
+import { RestaurantWasteService } from '../src/services/domains/restaurant/RestaurantWasteService.ts';
+import { RestaurantDeliveryService } from '../src/services/domains/restaurant/RestaurantDeliveryService.ts';
+import { readFileSync } from 'node:fs';
 
 function q<T = any>(sql: string, params: any[] = []): T[] {
   return DatabaseManager.getInstance().query<T>(sql, params);
@@ -261,4 +265,252 @@ test('qr menu: token, public menu, and self-order channel', async () => {
   );
 
   assert.throws(() => qr.createQrOrder(token, { items: [{ menuItemId: 'nope', quantity: 1 }] }));
+});
+
+// ── Business-profile role permissions (regression: billing / waste) ──────────
+
+const RESTAURANT_PROFILE = JSON.parse(
+  readFileSync(new URL('../src/config/business-profiles/restaurant.json', import.meta.url), 'utf8')
+) as { permissions: { roles: Array<{ role: string; name: string; permissions: string[] }> } };
+
+function profileRole(roleCode: string) {
+  const role = RESTAURANT_PROFILE.permissions.roles.find((r) => r.role === roleCode);
+  assert.ok(role, `role ${roleCode} missing from restaurant profile`);
+  return role!;
+}
+
+/** Creates/updates a role from the restaurant profile, then returns a branch-scoped user carrying it. */
+function installProfileRole(roleCode: string) {
+  const admin = AuthService.getCurrentUser()!;
+  const role = profileRole(roleCode);
+  const exists = q<{ code: string }>(`SELECT code FROM roles WHERE code = ?`, [roleCode]).length > 0;
+  if (!exists) {
+    PermissionService.createRole({ code: roleCode, name: role.name, description: 'restaurant test' }, admin);
+  }
+  PermissionService.setRolePermissions(roleCode, role.permissions, admin);
+
+  const userId = `u_rst_${roleCode.toLowerCase()}`;
+  const branchId = q<{ branchId: string }>(`SELECT branch_id AS branchId FROM users WHERE id = ?`, [admin.id])[0]?.branchId ?? 'br_main';
+  q(
+    `INSERT OR IGNORE INTO users (id, username, password_hash, full_name, role, is_active, branch_id, branch_scope)
+     VALUES (?, ?, 'test', ?, ?, 1, ?, 'ASSIGNED')`,
+    [userId, userId, `اختبار ${role.name}`, roleCode, branchId]
+  );
+  q(`INSERT OR IGNORE INTO users_branches (user_id, branch_id) VALUES (?, ?)`, [userId, branchId]);
+  PermissionService.invalidate();
+  return { ...admin, id: userId, username: userId, fullName: `اختبار ${role.name}`, role: roleCode } as typeof admin;
+}
+
+test('restaurant profile roles can complete billing and waste approval', () => {
+  const cashier = profileRole('RESTAURANT_CASHIER').permissions;
+  const manager = profileRole('RESTAURANT_MANAGER').permissions;
+  // billOrder requires all three permissions together.
+  for (const permission of ['sales.create', 'sales.view', 'restaurant.orders.update']) {
+    assert.ok(cashier.includes(permission), `cashier missing ${permission}`);
+    assert.ok(manager.includes(permission), `manager missing ${permission}`);
+  }
+  // The waste cycle requires manage + approve.
+  for (const permission of ['restaurant.waste.manage', 'restaurant.waste.approve']) {
+    assert.ok(manager.includes(permission), `manager missing ${permission}`);
+  }
+});
+
+test('restaurant billing works for a user holding the profile cashier role', async () => {
+  await boot();
+  ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'restaurant cashier test');
+  const admin = AuthService.getCurrentUser()!;
+  const restaurant = new RestaurantService();
+  const menu = new RestaurantMenuService();
+
+  seedProduct('prod_rst_cashier');
+  seedCustomer('cus_rst_cashier');
+  const category = menu.saveCategory({ name: 'أصناف الكاشير', sortOrder: 5 });
+  const meal = menu.saveMenuItem({
+    productId: 'prod_rst_cashier', menuCategoryId: category.id, unitPrice: 100,
+  });
+  const order = restaurant.createOrder({
+    serviceMode: 'COUNTER',
+    customerId: 'cus_rst_cashier',
+    warehouseId: 'wh_main',
+    items: [{ productId: 'prod_rst_cashier', menuItemId: meal.id, quantity: 1 }],
+  });
+  const itemId = order.items[0].id;
+  restaurant.updateKitchenStatus(itemId, 'PREPARING');
+  restaurant.updateKitchenStatus(itemId, 'READY');
+  restaurant.updateKitchenStatus(itemId, 'SERVED');
+
+  const cashier = installProfileRole('RESTAURANT_CASHIER');
+  // Opening a shift requires the cashier UI permission; the bill itself only needs an open shift.
+  new CashierService().openShift('cr_main', cashier.id, 0);
+  AuthService.setCurrentUser(cashier);
+  try {
+    assert.equal(PermissionService.can(cashier, 'sales.view'), true);
+    assert.equal(PermissionService.can(cashier, 'restaurant.orders.update'), true);
+    const invoice = restaurant.billOrder(order.id);
+    assert.equal(invoice.totalAmount, 100);
+    assert.equal(restaurant.getOrder(order.id)!.status, 'BILLED');
+  } finally {
+    AuthService.setCurrentUser(admin);
+  }
+});
+
+test('coupon is validated, discounted, and redeemed through billOrder', async () => {
+  await boot();
+  ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'restaurant coupon test');
+  const restaurant = new RestaurantService();
+  const menu = new RestaurantMenuService();
+  const engagement = new RestaurantEngagementService();
+
+  seedProduct('prod_rst_coupon');
+  seedCustomer('cus_rst_coupon');
+  const category = menu.saveCategory({ name: 'أصناف الكوبون', sortOrder: 6 });
+  const meal = menu.saveMenuItem({
+    productId: 'prod_rst_coupon', menuCategoryId: category.id, unitPrice: 200,
+  });
+  const coupon = engagement.saveCoupon({
+    code: 'RST10', type: 'PERCENT', percentValue: 10, maxUses: 5,
+  });
+  assert.equal(coupon.usedCount, 0);
+
+  const createServedOrder = () => {
+    const order = restaurant.createOrder({
+      serviceMode: 'COUNTER',
+      customerId: 'cus_rst_coupon',
+      warehouseId: 'wh_main',
+      items: [{ productId: 'prod_rst_coupon', menuItemId: meal.id, quantity: 1 }],
+    });
+    const itemId = order.items[0].id;
+    restaurant.updateKitchenStatus(itemId, 'PREPARING');
+    restaurant.updateKitchenStatus(itemId, 'READY');
+    restaurant.updateKitchenStatus(itemId, 'SERVED');
+    return order;
+  };
+
+  // An unknown code must block billing and leave the order OPEN.
+  const rejected = createServedOrder();
+  assert.throws(() => restaurant.billOrder(rejected.id, 'CASH', { couponCode: 'NOPE' }), /الكوبون غير صالح/);
+  assert.equal(restaurant.getOrder(rejected.id)!.status, 'OPEN');
+
+  const order = createServedOrder();
+  const invoice = restaurant.billOrder(order.id, 'CASH', { couponCode: 'rst10' });
+  // 10% of the 200 order total.
+  assert.equal(invoice.discountAmount, 20);
+  assert.equal(invoice.totalAmount, 180);
+
+  const billed = restaurant.getOrder(order.id)!;
+  assert.equal(billed.couponCode, 'RST10');
+  assert.equal(billed.discountMinor, 2000);
+
+  const redemption = q<{ discount_minor: number }>(
+    `SELECT discount_minor FROM restaurant_coupon_redemptions WHERE coupon_id = ? AND order_id = ?`,
+    [coupon.id, order.id]
+  )[0];
+  assert.equal(redemption?.discount_minor, 2000);
+  assert.equal(engagement.getCoupons().find((c) => c.id === coupon.id)?.usedCount, 1);
+
+  // The same coupon can only be used up to maxUses.
+  const usage = q<{ used_count: number }>(`SELECT used_count FROM restaurant_coupons WHERE id = ?`, [coupon.id])[0];
+  assert.equal(usage.used_count, 1);
+});
+
+test('restaurant manager role completes the waste cycle (manage + approve)', async () => {
+  await boot();
+  ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'restaurant waste test');
+  const admin = AuthService.getCurrentUser()!;
+  const waste = new RestaurantWasteService();
+  seedProduct('prod_rst_waste', 50);
+
+  const manager = installProfileRole('RESTAURANT_MANAGER');
+  AuthService.setCurrentUser(manager);
+  try {
+    const reason = waste.addReason('تلف أثناء التحضير');
+    const draft = waste.saveDraft({
+      warehouseId: 'wh_main',
+      productId: 'prod_rst_waste',
+      quantity: 2,
+      reasonId: reason.id,
+      date: new Date().toISOString().slice(0, 10),
+    });
+    assert.equal(draft.status, 'DRAFT');
+
+    const submitted = waste.submitForApproval(draft.id);
+    assert.equal(submitted.status, 'PENDING');
+
+    const approved = waste.approve(draft.id);
+    assert.equal(approved.status, 'APPROVED');
+    assert.ok(approved.issueId, 'approval must post a material issue');
+    assert.equal(approved.totalValue, 100, 'value is frozen from the issue cost');
+
+    const stock = q<{ quantity_m2: number }>(
+      `SELECT quantity_m2 FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = 'prod_rst_waste'`
+    )[0];
+    assert.equal(stock.quantity_m2, 48);
+  } finally {
+    AuthService.setCurrentUser(admin);
+  }
+});
+
+// ── External delivery platform conversion ──────────────────────────────────
+
+test('external delivery order converts to an internal restaurant order', async () => {
+  await boot();
+  ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'restaurant external test');
+  const restaurant = new RestaurantService();
+  const menu = new RestaurantMenuService();
+  const delivery = new RestaurantDeliveryService();
+
+  seedProduct('prod_ext_meal');
+  seedCustomer('cus_ext');
+  const category = menu.saveCategory({ name: 'توصيل خارجي', sortOrder: 3 });
+  const meal = menu.saveMenuItem({ productId: 'prod_ext_meal', menuCategoryId: category.id, unitPrice: 40 });
+
+  const imported = delivery.importExternalOrder({
+    platform: 'Talabat', externalRef: `TB-${Date.now()}`,
+    customerName: 'ضيف خارجي', phone: '01001112223', address: 'شارع 1',
+    itemsJson: JSON.stringify([
+      { menuItemId: meal.id, quantity: 2, notes: 'حار' },
+      { name: 'صنف مطعم prod_ext_meal', quantity: 1 },
+    ]),
+  });
+  assert.equal(imported.status, 'NEW');
+
+  const order = restaurant.acceptExternalOrder(imported.id, { customerId: 'cus_ext' });
+  assert.equal(order.serviceMode, 'DELIVERY');
+  assert.equal(order.items.length, 2);
+  assert.equal(order.items.reduce((sum, item) => sum + item.quantity, 0), 3);
+  assert.equal(order.deliveryAddress, 'شارع 1');
+
+  const linked = delivery.getExternalOrders().find((o) => o.id === imported.id)!;
+  assert.equal(linked.status, 'ACCEPTED');
+  assert.equal(linked.restaurantOrderId, order.id);
+  assert.throws(() => restaurant.acceptExternalOrder(imported.id), /مرتبط بطلب داخلي/);
+});
+
+// ── Configuration drift guard ───────────────────────────────────────────────
+
+test('restaurant routes, sidebar navigation and profile navigation stay in sync', () => {
+  const root = new URL('../', import.meta.url);
+  const routesSource = readFileSync(new URL('src/router/routesList.tsx', root), 'utf8');
+  const routes = new Set(
+    [...routesSource.matchAll(/path:\s*'(restaurant(?:\/[^']*)?)'/g)].map((m) => `/${m[1]}`)
+  );
+  assert.ok(routes.size >= 21, `expected the full restaurant route set, found ${routes.size}`);
+
+  const navigationSource = readFileSync(new URL('src/config/navigationGroups02.ts', root), 'utf8');
+  const sidebarPaths = new Set(
+    [...navigationSource.matchAll(/to:\s*'(\/restaurant[^']*)'/g)].map((m) => m[1])
+  );
+
+  const profile = JSON.parse(
+    readFileSync(new URL('src/config/business-profiles/restaurant.json', root), 'utf8')
+  ) as { navigation: { groups: Array<{ items: Array<{ path: string }> }> } };
+  const profilePaths = new Set(profile.navigation.groups.flatMap((g) => g.items.map((i) => i.path)));
+
+  assert.deepEqual([...profilePaths].sort(), [...routes].sort(), 'profile navigation drifts from routesList');
+  for (const path of sidebarPaths) {
+    assert.ok(routes.has(path), `sidebar links to ${path} which has no route`);
+  }
+  for (const path of routes) {
+    assert.ok(sidebarPaths.has(path), `route ${path} is missing from the sidebar navigation`);
+  }
 });

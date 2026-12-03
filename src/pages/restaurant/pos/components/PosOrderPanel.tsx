@@ -226,7 +226,14 @@ export const PosOrderPanel: React.FC<PosOrderPanelProps> = (props) => {
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 font-bold text-ink">
                   <span className="line-clamp-1">{line.menuItem.productName}</span>
-                  <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[9px] font-black text-primary">لم يُرسل</span>
+                  <button
+                    type="button"
+                    onClick={() => p.onUpdateCartLine(line.key, { hold: !line.hold })}
+                    title={line.hold ? 'اضغط لإلغاء التأجيل وإرسال الصنف مع الطلب' : 'اضغط لتأجيل إرسال هذا الصنف (Hold)'}
+                    className={`rounded-full px-1.5 py-0.5 text-[9px] font-black transition ${line.hold ? 'bg-warning/20 text-warning' : 'bg-primary/15 text-primary'}`}
+                  >
+                    {line.hold ? 'مؤجل (Hold)' : 'لم يُرسل'}
+                  </button>
                 </div>
                 {line.modifiers.length > 0 && (
                   <div className="mt-0.5 text-[10px] text-[var(--cerami-muted)]">+ {line.modifiers.map((m) => m.name).join('، ')}</div>

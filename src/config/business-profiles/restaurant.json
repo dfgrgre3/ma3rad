@@ -105,7 +105,17 @@
       "approvals",
       "documents",
       "projects",
-      "hr"
+      "hr",
+      "restaurant_reservations",
+      "restaurant_delivery",
+      "restaurant_delivery_dispatch",
+      "restaurant_external_delivery",
+      "restaurant_crm",
+      "restaurant_loyalty",
+      "restaurant_coupons",
+      "restaurant_feedback",
+      "branches",
+      "warehouses"
     ]
   },
   "support": {
@@ -245,6 +255,7 @@
           "restaurant.orders.update",
           "restaurant.menu.view",
           "sales.create",
+          "sales.view",
           "sales.invoice.print",
           "customers.view",
           "cashier.view",
@@ -279,6 +290,10 @@
         "permissions": [
           "restaurant.view",
           "restaurant.manage",
+          "restaurant.orders.create",
+          "restaurant.orders.update",
+          "restaurant.waste.manage",
+          "restaurant.waste.approve",
           "restaurant.menu.manage",
           "restaurant.recipes.manage",
           "restaurant.kitchen.manage",
@@ -289,6 +304,7 @@
           "restaurant.feedback.manage",
           "restaurant.reports.view",
           "restaurant.settings.manage",
+          "sales.create",
           "sales.view",
           "inventory.view",
           "reports.view",
@@ -345,11 +361,14 @@
           { "path": "/restaurant/delivery", "order": 12 },
           { "path": "/restaurant/delivery/dispatch", "order": 13 },
           { "path": "/restaurant/external-delivery", "order": 14 },
-          { "path": "/restaurant/loyalty", "order": 15 },
-          { "path": "/restaurant/coupons", "order": 16 },
-          { "path": "/restaurant/feedback", "order": 17 },
-          { "path": "/restaurant/reports", "order": 18 },
-          { "path": "/restaurant/settings", "order": 19 }
+          { "path": "/restaurant/integrations", "order": 15 },
+          { "path": "/restaurant/customers", "order": 16 },
+          { "path": "/restaurant/waste", "order": 17 },
+          { "path": "/restaurant/loyalty", "order": 18 },
+          { "path": "/restaurant/coupons", "order": 19 },
+          { "path": "/restaurant/feedback", "order": 20 },
+          { "path": "/restaurant/reports", "order": 21 },
+          { "path": "/restaurant/settings", "order": 22 }
         ]
       }
     ]

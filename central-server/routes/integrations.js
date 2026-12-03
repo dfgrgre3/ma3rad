@@ -236,4 +236,84 @@ router.post('/adapters/:type/ingest', authenticatePlatformUser, requirePlatformP
   } catch (e) { next(e); }
 });
 
+router.post('/restaurant/delivery-webhook/:platform', async (req, res, next) => {
+  try {
+    const platform = String(req.params.platform || '').trim().toLowerCase();
+    const supported = ['talabat', 'hungerstation', 'jahez', 'mrsool', 'careem'];
+    if (!supported.includes(platform)) {
+      return res.status(400).json({
+        success: false,
+        data: null,
+        error: 'unsupported delivery platform',
+        message: 'منصة التوصيل غير مدعومة',
+        code: 'VALIDATION_ERROR',
+        requestId: req.requestId,
+        meta: {},
+      });
+    }
+
+    const expectedSecret = process.env.RESTAURANT_DELIVERY_WEBHOOK_SECRET;
+    if (expectedSecret) {
+      const provided = req.headers['x-webhook-secret'] || req.headers['x-api-key'];
+      if (provided !== expectedSecret) {
+        return res.status(401).json({
+          success: false,
+          data: null,
+          error: 'invalid webhook secret',
+          message: 'مفتاح التحقق غير صالح',
+          code: 'UNAUTHORIZED',
+          requestId: req.requestId,
+          meta: {},
+        });
+      }
+    }
+
+    const body = req.body || {};
+    const externalOrderId = body.externalOrderId || body.orderId || body.id;
+    if (!externalOrderId) {
+      return res.status(400).json({
+        success: false,
+        data: null,
+        error: 'externalOrderId is required',
+        message: 'رقم الطلب الخارجي مطلوب',
+        code: 'VALIDATION_ERROR',
+        requestId: req.requestId,
+        meta: {},
+      });
+    }
+
+    const normalized = {
+      id: `extwh_${uuidv4().replace(/-/g, '').slice(0, 12)}`,
+      platform: platform.toUpperCase(),
+      externalOrderId: String(externalOrderId),
+      tenantId: body.tenantId ? String(body.tenantId) : null,
+      customerName: body.customerName || body.customer?.name || null,
+      customerPhone: body.customerPhone || body.customer?.phone || null,
+      deliveryAddress: body.deliveryAddress || body.address || null,
+      items: Array.isArray(body.items) ? body.items : [],
+      total: Number(body.total ?? body.amount ?? 0) || 0,
+      status: String(body.status || 'NEW').toUpperCase(),
+      receivedAt: new Date().toISOString(),
+    };
+
+    await recordAuditEvent({
+      actorId: null,
+      actorName: `webhook:${platform}`,
+      action: 'RESTAURANT_DELIVERY_WEBHOOK_RECEIVED',
+      resourceType: 'restaurant_external_delivery_orders',
+      resourceId: normalized.externalOrderId,
+      afterData: normalized,
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+
+    res.status(202).json({
+      success: true,
+      data: normalized,
+      message: 'تم استلام إشعار طلب التوصيل',
+      meta: {},
+    });
+  } catch (e) { next(e); }
+});
+
 module.exports = router;

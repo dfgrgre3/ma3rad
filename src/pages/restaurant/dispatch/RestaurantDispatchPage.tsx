@@ -34,7 +34,7 @@ export const RestaurantDispatchPage: React.FC = () => {
   const [drivers, setDrivers] = useState<RestaurantDriver[]>([]);
   const [driverForm, setDriverForm] = useState<DriverForm | null>(null);
   const [ledgerForm, setLedgerForm] = useState<LedgerForm | null>(null);
-  const [assignFor, setAssignFor] = useState<{ driverId: string; deliveryId: string } | null>(null);
+  const [assignFor, setAssignFor] = useState<{ driverId: string; deliveryIds: string[] } | null>(null);
 
   const run = (fn: () => void, ok: string) => {
     try { fn(); toast.success(ok); load(); } catch (e) { toast.error(e instanceof Error ? e.message : 'فشلت العملية.'); }
@@ -141,7 +141,7 @@ export const RestaurantDispatchPage: React.FC = () => {
             </div>
             <div className="mt-3 flex flex-wrap gap-1">
               <Button size="sm" variant="secondary" onClick={() => setDriverForm({ id: d.id, name: d.name, phone: d.phone ?? '', vehicle: d.vehicle, isActive: d.isActive })}>تعديل</Button>
-              {d.isActive && d.status !== 'OFF_SHIFT' && <Button size="sm" variant="secondary" onClick={() => setAssignFor({ driverId: d.id, deliveryId: '' })}>تعيين طلب</Button>}
+              {d.isActive && d.status !== 'OFF_SHIFT' && <Button size="sm" variant="secondary" onClick={() => setAssignFor({ driverId: d.id, deliveryIds: [] })}>تعيين طلبات</Button>}
               {d.isActive && (d.status === 'OFF_SHIFT'
                 ? <Button size="sm" variant="primary" onClick={() => run(() => service.setDriverShift(d.id, true), 'بدأت الوردية.')}>بدء وردية</Button>
                 : <Button size="sm" variant="secondary" onClick={() => run(() => service.setDriverShift(d.id, false), 'انتهت الوردية.')}>إنهاء وردية</Button>)}
@@ -216,18 +216,41 @@ export const RestaurantDispatchPage: React.FC = () => {
         )}
       </Modal>
 
-      <Modal open={!!assignFor} onClose={() => setAssignFor(null)} title="تعيين طلب للمندوب" size="sm"
+      <Modal open={!!assignFor} onClose={() => setAssignFor(null)} title="تعيين طلب / مسار مجمّع للمندوب (Batch Dispatch)" size="sm"
         footer={<><Button variant="secondary" onClick={() => setAssignFor(null)}>إلغاء</Button>
-          <Button onClick={() => assignFor && run(() => { if (!assignFor.deliveryId) throw new Error('اختر الطلب.'); service.assignDriverById(assignFor.deliveryId, assignFor.driverId); setAssignFor(null); }, 'تم تعيين الطلب.')}>تعيين</Button></>}>
+          <Button onClick={() => assignFor && run(() => {
+            if (assignFor.deliveryIds.length === 0) throw new Error('اختر طلباً واحداً على الأقل.');
+            assignFor.deliveryIds.forEach((id) => service.assignDriverById(id, assignFor.driverId));
+            setAssignFor(null);
+          }, `تم تعيين ${assignFor.deliveryIds.length} طلب للمندوب.`)}>تعيين ({assignFor?.deliveryIds.length ?? 0})</Button></>}>
         {assignFor && (
-          <FormField label="الطلب" required>
-            <select className="w-full rounded-lg border px-2 py-1.5" value={assignFor.deliveryId} onChange={(e) => setAssignFor({ ...assignFor, deliveryId: e.target.value })}>
-              <option value="">— اختر —</option>
-              {deliveries.filter((d) => !d.driverName && ['NEW', 'ACCEPTED', 'PREPARING', 'READY'].includes(d.status)).map((d) => (
-                <option key={d.id} value={d.id}>{d.orderNumber} — {d.customerName}</option>
-              ))}
-            </select>
-          </FormField>
+          <div className="space-y-2 max-h-64 overflow-y-auto">
+            <div className="text-xs text-muted">اختر طلباً أو أكثر لتعيينها في نفس المسار:</div>
+            {deliveries.filter((d) => !d.driverName && ['NEW', 'ACCEPTED', 'PREPARING', 'READY'].includes(d.status)).map((d) => {
+              const checked = assignFor.deliveryIds.includes(d.id);
+              return (
+                <label key={d.id} className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs ${checked ? 'border-primary bg-primary/5 font-bold' : 'border-line'}`}>
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => setAssignFor({
+                        ...assignFor,
+                        deliveryIds: checked
+                          ? assignFor.deliveryIds.filter((x) => x !== d.id)
+                          : [...assignFor.deliveryIds, d.id],
+                      })}
+                    />
+                    <span>{d.orderNumber} — {d.customerName}</span>
+                  </span>
+                  <span className="text-[10px] text-muted">{d.zoneName ?? ''}</span>
+                </label>
+              );
+            })}
+            {deliveries.filter((d) => !d.driverName && ['NEW', 'ACCEPTED', 'PREPARING', 'READY'].includes(d.status)).length === 0 && (
+              <p className="py-4 text-center text-xs text-muted">لا توجد طلبات متاحة للتعيين حالياً.</p>
+            )}
+          </div>
         )}
       </Modal>
     </div>

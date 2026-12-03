@@ -11,6 +11,15 @@ export interface PosModifierSelection {
   priceMinor: number;
 }
 
+export type PosCourse = 'APPETIZER' | 'MAIN' | 'DESSERT' | 'DRINK';
+
+export const COURSE_LABELS: Record<PosCourse, string> = {
+  APPETIZER: 'مقبلات',
+  MAIN: 'رئيسي',
+  DESSERT: 'حلويات',
+  DRINK: 'مشروبات',
+};
+
 /** A cart line that has not been sent to the kitchen yet. */
 export interface PosCartLine {
   key: string;
@@ -23,6 +32,10 @@ export interface PosCartLine {
   discount: number;
   /** Optional price override for the base unit (major units); modifiers are added on top. */
   unitPrice?: number;
+  /** Optional course tag for Hold & Fire kitchen pacing. */
+  course?: PosCourse;
+  /** When true, this line is held in the cart and not sent to kitchen until fired. */
+  hold?: boolean;
 }
 
 export interface PosDraft {
@@ -107,6 +120,15 @@ export function cartToItemInputs(lines: PosCartLine[]) {
       priceMinor: m.priceMinor,
     })),
   }));
+}
+
+export function groupLinesByStation(lines: PosCartLine[]): Record<string, PosCartLine[]> {
+  return lines.reduce<Record<string, PosCartLine[]>>((acc, line) => {
+    const station = line.menuItem.stationName?.trim() || 'المطبخ الرئيسي';
+    if (!acc[station]) acc[station] = [];
+    acc[station].push(line);
+    return acc;
+  }, {});
 }
 
 export function loadHeldOrders(): HeldPosOrder[] {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { useRestaurantPos } from './useRestaurantPos';
 import { PosHeaderBar } from './components/PosHeaderBar';
@@ -13,7 +13,6 @@ import { PosReceiptModal } from './components/PosReceiptModal';
 
 export const RestaurantPosPage: React.FC = () => {
   const vm = useRestaurantPos();
-  if (vm.loading) return <LoadingState />;
 
   const {
     actor, branchName, activeShift, online, can,
@@ -30,13 +29,15 @@ export const RestaurantPosPage: React.FC = () => {
     updateCartLine, removeCartLine, clearCart,
     sendPendingToKitchen, holdOrder, resumeHeld, deleteHeld, resumeOpenOrder,
     changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow,
-    saveOrderNotes, saveOrderDetails, changeMode, assignTable, cancelOrderNow,
+    saveOrderNotes, saveOrderDetails, changeMode, assignTable, mergeWithTable, cancelOrderNow,
     tablePickerOpen, setTablePickerOpen,
     payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
     cashReceived, setCashReceived, splitAmounts, setSplitAmounts, setSplitBillMode,
     splitBillMode, billItemIds, setBillItemIds, toggleBillItem,
     confirmPayment, processing,
-    receipt, setReceipt, printReceipt, sendElectronicInvoice, openCashDrawer, closeReceipt,
+    couponCode, couponAppliedAmt, couponBusy, applyCoupon, clearCoupon,
+    loyaltyRedeemed, loyaltyBalance,
+    receipt, setReceipt, printReceipt, sendElectronicInvoice, voidReceipt, openCashDrawer, closeReceipt,
     newOrder, categories, tables, customers, enabledModes, searchRef,
   } = vm;
 
@@ -44,8 +45,46 @@ export const RestaurantPosPage: React.FC = () => {
     setSplitAmounts((prev) => ({ ...prev, [method]: value }));
   };
 
+  // Keyboard shortcuts (POS cashier flow) - ignored while typing in form fields.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if (typing) return;
+      const key = e.key;
+      const meta = e.ctrlKey || e.metaKey;
+      if (e.key === 'Escape') {
+        if (payOpen) setPayOpen(false);
+        else if (itemModal) setItemModal(null);
+        else if (tablePickerOpen) setTablePickerOpen(false);
+        else if (pendingOpen) setPendingOpen(false);
+        else if (receipt) closeReceipt();
+        return;
+      }
+      if (meta && !e.shiftKey && !e.altKey) {
+        const lower = key.toLowerCase();
+        if (lower === 'enter') { e.preventDefault(); openPayment(); return; }
+        if (lower === 'n') { e.preventDefault(); newOrder(); return; }
+        if (lower === 'h') { e.preventDefault(); holdOrder(); return; }
+        if (lower === 'k') { e.preventDefault(); void sendPendingToKitchen(); return; }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [payOpen, itemModal, tablePickerOpen, pendingOpen, receipt, openPayment, newOrder, holdOrder, sendPendingToKitchen, closeReceipt, setItemModal, setPayOpen, setPendingOpen, setTablePickerOpen]);
+
+  // Touchscreen friendly: tap-friendly pointer handling + no tap delay on interactive controls.
+  useEffect(() => {
+    const root = document.getElementById('restaurant-pos-root');
+    if (!root) return;
+    root.style.touchAction = 'manipulation';
+    return () => { root.style.touchAction = ''; };
+  }, []);
+
+  if (vm.loading) return <LoadingState />;
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 p-2" dir="rtl">
+    <div id="restaurant-pos-root" className="flex h-full min-h-0 flex-col gap-2 p-2" dir="rtl" style={{ touchAction: 'manipulation', WebkitTapHighlightColor: 'transparent' }}>
       <PosHeaderBar
         orderNumber={order?.orderNumber ?? null}
         orderStatus={order?.status ?? null}
@@ -202,18 +241,29 @@ export const RestaurantPosPage: React.FC = () => {
         splitBillMode={splitBillMode}
         onToggleSplitBillMode={() => {
           setSplitBillMode((v) => !v);
-          if (!splitBillMode && order) {
-            // default: all served items selected
-            setBillItemIds(new Set(orderItems.filter((i) => i.kitchenStatus === 'SERVED').map((i) => i.id)));
+          if (!splitBillMode) {
+            clearCoupon();
+            if (order) {
+              // default: all served items selected
+              setBillItemIds(new Set(orderItems.filter((i) => i.kitchenStatus === 'SERVED').map((i) => i.id)));
+            }
           }
         }}
         billItemIds={billItemIds}
         onToggleBillItem={toggleBillItem}
+        onSelectBillItems={(ids) => setBillItemIds(new Set(ids))}
         processing={processing}
         tipsEnabled={policy.tipsEnabled}
         tipPresets={policy.tipPresets}
         tip={tip}
         onTip={setTip}
+        couponCode={couponCode}
+        couponAppliedAmt={couponAppliedAmt}
+        couponBusy={couponBusy}
+        onApplyCoupon={applyCoupon}
+        onClearCoupon={clearCoupon}
+        loyaltyRedeemed={loyaltyRedeemed}
+        loyaltyBalance={loyaltyBalance}
         onClose={() => setPayOpen(false)}
         onConfirm={() => void confirmPayment()}
       />
@@ -232,7 +282,9 @@ export const RestaurantPosPage: React.FC = () => {
         open={tablePickerOpen}
         tables={tables}
         currentTableId={order?.tableId ?? draft.tableId}
+        canMerge={Boolean(order)}
         onSelect={assignTable}
+        onMerge={mergeWithTable}
         onClose={() => setTablePickerOpen(false)}
       />
 
@@ -243,6 +295,7 @@ export const RestaurantPosPage: React.FC = () => {
         onPrint={() => void printReceipt()}
         onSendElectronic={() => void sendElectronicInvoice()}
         onNewOrder={() => { closeReceipt(); }}
+        onVoid={() => void voidReceipt('إلغاء فاتورة نقطة بيع')}
         onClose={() => setReceipt(null)}
       />
     </div>
