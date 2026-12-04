@@ -14,6 +14,10 @@ const express = require('express');
 const { getDb } = require('../lib/db');
 const { authenticateApiKey, requireApiScope } = require('../lib/apiKeyAuth');
 const { parseJsonArray } = require('../lib/entitlements');
+const {
+  ensureTenantSyncTable,
+  mapSyncEventRow,
+} = require('../lib/tenantSyncStore');
 
 const router = express.Router();
 
@@ -212,29 +216,6 @@ router.get('/entitlements', async (req, res, next) => {
   }
 });
 
-async function ensureTenantSyncTable(db) {
-  await db.exec(`
-    CREATE TABLE IF NOT EXISTS tenant_sync_events (
-      seq INTEGER PRIMARY KEY AUTOINCREMENT,
-      event_id TEXT NOT NULL,
-      tenant_id TEXT NOT NULL,
-      branch_id TEXT NOT NULL DEFAULT '',
-      device_id TEXT,
-      entity_type TEXT NOT NULL,
-      entity_id TEXT NOT NULL,
-      operation_type TEXT NOT NULL,
-      entity_version INTEGER NOT NULL DEFAULT 1,
-      schema_version INTEGER NOT NULL DEFAULT 1,
-      data_scope TEXT,
-      payload_json TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      UNIQUE(tenant_id, event_id)
-    );
-    CREATE INDEX IF NOT EXISTS idx_tenant_sync_events_tenant_seq
-      ON tenant_sync_events(tenant_id, seq);
-  `);
-}
-
 /**
  * POST /api/v1/tenant/v1/sync/push
  * Accepts a batch of offline-first SyncEvents from an authenticated tenant/device.
@@ -362,24 +343,6 @@ function syncEventFilters(req) {
   if (branchId) { filters.clauses.push('branch_id = ?'); filters.params.push(branchId); }
   if (operationType) { filters.clauses.push('operation_type = ?'); filters.params.push(operationType); }
   return filters;
-}
-
-function mapSyncEventRow(row) {
-  return {
-    seq: row.seq,
-    eventId: row.event_id,
-    tenantId: row.tenant_id,
-    branchId: row.branch_id,
-    deviceId: row.device_id,
-    entityType: row.entity_type,
-    entityId: row.entity_id,
-    operationType: row.operation_type,
-    entityVersion: row.entity_version,
-    schemaVersion: row.schema_version,
-    dataScope: row.data_scope,
-    payload: JSON.parse(row.payload_json),
-    createdAt: row.created_at,
-  };
 }
 
 /**

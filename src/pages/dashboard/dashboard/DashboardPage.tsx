@@ -236,7 +236,7 @@ export const DashboardPage: React.FC = () => {
       </SectionCard>
     ) : (
       <SectionCard id="sec-pulse" title={dashboardElements['denied-title']?.label ?? 'ملخص لوحة المعلومات'} subtitle="تتطلب المؤشرات صلاحيات المجالات التي تعرض بياناتها." icon={LayoutDashboard}>
-        <p className="p-4 text-sm text-ink-secondary">لا توجد صلاحية كافية لعرض مؤشرات المبيعات والمشتريات والمالية والعملاء والمخزون.</p>
+        <p className="p-4 text-sm text-ink-secondary">{dashboardElements['pulse-denied-body']?.label ?? 'لا توجد صلاحية كافية لعرض مؤشرات المبيعات والمشتريات والمالية والعملاء والمخزون.'}</p>
       </SectionCard>
     ),
     activity: (

@@ -1,5 +1,6 @@
 import React from 'react';
 import { SECTIONS_CONFIG, type DashboardSectionConfig, type SectionId } from '../../types/dashboard/components';
+import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
 
 interface DashboardSectionNavProps {
   activeTab: SectionId;
@@ -9,8 +10,9 @@ interface DashboardSectionNavProps {
 }
 
 export const DashboardSectionNav: React.FC<DashboardSectionNavProps> = ({ activeTab, onSelectSection, sections }) => {
+  const ui = useActivityElements('/dashboard');
   return (
-    <nav aria-label="أقسام لوحة المعلومات" className="no-scrollbar -mx-3 flex scroll-px-3 gap-0.5 overflow-x-auto border-b border-[#d9d9d9] px-3 dark:border-[#3d3d3d] sm:mx-0 sm:px-0">
+    <nav aria-label={ui['sections-nav-aria']?.label ?? 'أقسام لوحة المعلومات'} className="no-scrollbar -mx-3 flex scroll-px-3 gap-0.5 overflow-x-auto border-b border-[#d9d9d9] px-3 dark:border-[#3d3d3d] sm:mx-0 sm:px-0">
       {(sections ?? SECTIONS_CONFIG).map((section) => {
         const Icon = section.icon;
         const selected = activeTab === section.id;

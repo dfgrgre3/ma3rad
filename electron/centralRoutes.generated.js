@@ -3,7 +3,7 @@
  * Source: central-server/routeManifest.js
  * Regenerate with: node central-server/scripts/generate-routes.mjs
  *
- * 259 allowlisted endpoint pattern(s).
+ * 263 allowlisted endpoint pattern(s).
  */
 
 const ROUTE_DEFINITIONS = [
@@ -1457,6 +1457,30 @@ const ROUTE_DEFINITIONS = [
   },
   {
     "pattern": "/api/v1/tenant/v1/sync/summary",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/erp/types",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/erp/:entityType",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/erp/:entityType/:entityId",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/erp/:entityType/:entityId/history",
     "methods": [
       "GET"
     ]

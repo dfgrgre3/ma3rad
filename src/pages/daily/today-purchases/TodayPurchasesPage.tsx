@@ -31,9 +31,11 @@ import {
   printPurchaseStatement, printPurchaseInvoice, type PurchaseExportContext,
 } from './exports';
 import type { PurchaseFilters, PurchaseVoidTarget, SortKey, TabKey } from '../../../types/dashboard/todayPurchases';
+import { usePurchaseLabels } from './usePurchaseLabels';
 
 export const TodayPurchasesPage: React.FC = () => {
   const toast = useToast();
+  const { L, tpl } = usePurchaseLabels();
   const navigate = useNavigate();
   const service = useMemo(() => new DailyOperationsService(), []);
   const user = useMemo(() => AuthService.getCurrentUser(), []);
@@ -79,12 +81,12 @@ export const TodayPurchasesPage: React.FC = () => {
       setData(service.getPurchases(date));
       setError(null);
     } catch (e: any) {
-      setError(e?.message || 'تعذر تحميل مشتريات اليوم');
+      setError(e?.message || L('unavailable-title', 'تعذر تحميل مشتريات اليوم'));
       setData(null);
     } finally {
       setLoading(false);
     }
-  }, [date, service, setLoading, setData, setError]);
+  }, [date, service, setLoading, setData, setError, L]);
 
   useEffect(() => { load();   }, [load]);
   const _loadFor = useCallback(
@@ -94,13 +96,13 @@ export const TodayPurchasesPage: React.FC = () => {
         setData(service.getPurchases(dateValue));
         setError(null);
       } catch (e: any) {
-        setError(e?.message || 'تعذر تحميل مشتريات اليوم');
+        setError(e?.message || L('unavailable-title', 'تعذر تحميل مشتريات اليوم'));
         setData(null);
       } finally {
         setLoading(false);
       }
     },
-    [service],
+    [service, L],
   );
   useEffect(() => {
     setPage(1);
@@ -198,7 +200,7 @@ export const TodayPurchasesPage: React.FC = () => {
   const pageRows = filteredRows.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const exportContext: PurchaseExportContext = {
-    date, data, rows: filteredRows, items: filteredItems, supplierStats, payments: filteredPayments, plain, fmt, toast,
+    date, data, rows: filteredRows, items: filteredItems, supplierStats, payments: filteredPayments, plain, fmt, toast, L, tpl,
   };
 
   const exportInvoices = () => exportPurchaseInvoices(exportContext);
@@ -214,6 +216,7 @@ export const TodayPurchasesPage: React.FC = () => {
       currency,
       storeName: settings?.showroomName || 'سيراميسيس',
       toast,
+      L,
     });
   };
 
@@ -360,7 +363,7 @@ export const TodayPurchasesPage: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
                 <span className="inline-flex items-center gap-1.5">
                   <CircleDollarSign className="h-3.5 w-3.5" />
-                  جميع المبالغ بعملة {currency} — البيانات محدّثة لحظيًا من قاعدة البيانات المحلية
+                  {tpl('footer-currency', 'جميع المبالغ بعملة {currency} — البيانات محدّثة لحظيًا من قاعدة البيانات المحلية', { currency })}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <Store className="h-3.5 w-3.5" />

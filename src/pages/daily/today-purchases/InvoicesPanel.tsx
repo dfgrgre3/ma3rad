@@ -10,6 +10,7 @@ import { sortIndicator, timeOf } from './helpers';
 import { StatusBadge } from './primitives';
 import { useActivityElementHidden, useActivityElementLabel } from '../../../hooks/domains/config/useActivityUi';
 import type { NumberFormatter, SortDir, SortKey } from '../../../types/dashboard/todayPurchases';
+import { usePurchaseLabels } from './usePurchaseLabels';
 
 export interface InvoicesPanelProps {
   rows: DailyPurchaseRow[];
@@ -52,20 +53,22 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({
   const detailsHidden = useActivityElementHidden('details', '/daily/purchases');
   const quickHidden = useActivityElementHidden('quick-purchase', '/daily/purchases');
   const quickLabel = useActivityElementLabel('quick-purchase', '/daily/purchases');
+  const { L, tpl } = usePurchaseLabels();
+  const unit = L('unit-invoice', 'فاتورة توريد');
   return (
-  <div role="tabpanel" aria-label="فواتير التوريد">
+  <div role="tabpanel" aria-label={L('panel-invoices-aria', 'فواتير التوريد')}>
     {filteredCount === 0 ? (
       <div className="flex flex-col items-center px-4 py-14 text-center">
         <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-warning-soft text-warning ">
           <ShoppingBag className="h-5 w-5" />
         </div>
-        <p className="mt-3 text-sm font-bold text-ink ">{rows.length === 0 ? 'لا توجد مشتريات مسجلة في هذا اليوم' : 'لا توجد فواتير تطابق البحث'}</p>
-        <p className="mt-1 max-w-sm text-xs text-muted ">{rows.length === 0 ? 'ستظهر فواتير التوريد هنا فور تسجيلها، مع الأصناف وحالة السداد.' : 'غيّر كلمات البحث أو الفلاتر لعرض نتائج أخرى.'}</p>
+        <p className="mt-3 text-sm font-bold text-ink ">{rows.length === 0 ? L('inv-empty-none', 'لا توجد مشتريات مسجلة في هذا اليوم') : L('inv-empty-search', 'لا توجد فواتير تطابق البحث')}</p>
+        <p className="mt-1 max-w-sm text-xs text-muted ">{rows.length === 0 ? L('inv-empty-hint-none', 'ستظهر فواتير التوريد هنا فور تسجيلها، مع الأصناف وحالة السداد.') : L('inv-empty-hint-search', 'غيّر كلمات البحث أو الفلاتر لعرض نتائج أخرى.')}</p>
         {hasFilters ? (
           <button type="button" onClick={onClearFilters} className="mt-4 rounded-lg border border-line px-3 py-2 text-xs font-bold text-ink hover:bg-surface-muted dark:hover:bg-primary">مسح الفلاتر</button>
         ) : canCreate && !quickHidden ? (
           <button type="button" onClick={onOpenQuickCreate} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-warning px-4 py-2.5 text-xs font-bold text-white hover:bg-warning">
-            <Plus className="h-4 w-4" /> تسجيل أول {quickLabel ?? 'فاتورة توريد'}
+            <Plus className="h-4 w-4" /> {L('first-invoice', `تسجيل أول ${quickLabel ?? 'فاتورة توريد'}`)}
           </button>
         ) : null}
       </div>
@@ -94,7 +97,7 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({
                   <div><p className="text-[10px] text-muted ">المتبقي</p><p className={`mt-0.5 font-bold tabular-nums ${row.remaining > 0 ? 'text-danger dark:text-danger' : 'text-muted dark:text-muted'}`}>{fmt(row.remaining)}</p></div>
                   <div><p className="text-[10px] text-muted ">الضريبة · الشحن</p><p className="mt-0.5 font-semibold tabular-nums text-ink ">{fmt(row.tax)} · {fmt(row.shippingCost)}</p></div>
                 </div>
-                {row.supplierInvoiceNumber && <p className="mt-2 text-[10px] text-muted ">فاتورة المورد: <span className="font-mono">{row.supplierInvoiceNumber}</span></p>}
+                {row.supplierInvoiceNumber && <p className="mt-2 text-[10px] text-muted ">{L('supplier-invoice-prefix', 'فاتورة المورد:')} <span className="font-mono">{row.supplierInvoiceNumber}</span></p>}
                 {isOpen && (
                   <div className="mt-3 overflow-x-auto rounded-lg border border-line ">
                     <DataTable
@@ -166,7 +169,7 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({
                         columns={[
                           { key: 'product', header: 'الصنف', render: (line) => <span className="font-semibold text-ink ">{line.productName}</span> },
                           { key: 'sku', header: 'الكود', render: (line) => <span className="font-mono text-muted ">{line.sku || '—'}</span> },
-                          { key: 'grade', header: 'الفرز', render: (line) => <span className="text-muted ">{line.grade || '—'}</span> },
+                          { key: 'grade', header: L('col-grade', 'الفرز'), render: (line) => <span className="text-muted ">{line.grade || '—'}</span> },
                           { key: 'qty', header: 'الكمية', render: (line) => <span className="tabular-nums">{plain(line.quantityM2)}</span> },
                           { key: 'boxes', header: 'الكراتين', render: (line) => <span className="tabular-nums">{plain(line.boxesCount)}</span> },
                           { key: 'cost', header: 'تكلفة الوحدة', render: (line) => <span className="tabular-nums">{fmt(line.unitCost)}</span> },
@@ -186,7 +189,7 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({
                       {row.notes && <p className="border-t border-line pt-1.5 text-muted ">{row.notes}</p>}
                       {!printHidden && (
                         <button type="button" onClick={() => onPrint(row)} className="mt-1 inline-flex w-full items-center justify-center gap-1 rounded-md border border-line py-1.5 text-[10px] font-bold text-ink-secondary hover:bg-surface-muted dark:hover:bg-primary">
-                          <Printer className="h-3 w-3" /> طباعة الفاتورة
+                          <Printer className="h-3 w-3" /> {L('print-invoice-btn', 'طباعة الفاتورة')}
                         </button>
                       )}
                     </div>
@@ -215,7 +218,7 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({
               {
                 key: 'invoice', header: (
                   <button type="button" onClick={() => onSort('invoiceNumber')} className="inline-flex items-center gap-1 hover:text-ink dark:hover:text-muted">
-                    الفاتورة <ArrowUpDown className="h-3 w-3" /> <span aria-hidden="true">{sortIndicator(sortKey, sortDir, 'invoiceNumber')}</span>
+                    {L('col-invoice', 'الفاتورة')} <ArrowUpDown className="h-3 w-3" /> <span aria-hidden="true">{sortIndicator(sortKey, sortDir, 'invoiceNumber')}</span>
                   </button>
                 ),
                 render: (row) => <span className="whitespace-nowrap font-mono font-bold text-warning ">{row.invoiceNumber}</span>,
@@ -231,7 +234,7 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({
               {
                 key: 'supplier', header: (
                   <button type="button" onClick={() => onSort('supplierName')} className="inline-flex items-center gap-1 hover:text-ink dark:hover:text-muted">
-                    المورد <ArrowUpDown className="h-3 w-3" /> <span aria-hidden="true">{sortIndicator(sortKey, sortDir, 'supplierName')}</span>
+                    {L('col-supplier', 'المورد')} <ArrowUpDown className="h-3 w-3" /> <span aria-hidden="true">{sortIndicator(sortKey, sortDir, 'supplierName')}</span>
                   </button>
                 ),
                 render: (row) => (
@@ -241,8 +244,8 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({
                   </span>
                 ),
               },
-              { key: 'supplierInvoice', header: 'فاتورة المورد', render: (row) => <span className="whitespace-nowrap font-mono text-[11px] text-ink-secondary ">{row.supplierInvoiceNumber || <span className="text-warning ">—</span>}</span> },
-              { key: 'warehouse', header: 'المخزن', render: (row) => <span className="whitespace-nowrap text-ink-secondary ">{row.warehouseName || '—'}</span> },
+              { key: 'supplierInvoice', header: L('col-supplier-invoice', 'فاتورة المورد'), render: (row) => <span className="whitespace-nowrap font-mono text-[11px] text-ink-secondary ">{row.supplierInvoiceNumber || <span className="text-warning ">—</span>}</span> },
+              { key: 'warehouse', header: L('col-warehouse', 'المخزن'), render: (row) => <span className="whitespace-nowrap text-ink-secondary ">{row.warehouseName || '—'}</span> },
               {
                 key: 'items', header: (
                   <button type="button" onClick={() => onSort('itemsCount')} className="inline-flex items-center gap-1 hover:text-ink dark:hover:text-muted">
@@ -319,7 +322,7 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({
 
         <div className="flex flex-col gap-2 border-t border-line px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
           <span className="text-[11px] text-muted ">
-            عرض {plain(filteredCount === 0 ? 0 : (page - 1) * pageSize + 1)}–{plain(Math.min(page * pageSize, filteredCount))} من {plain(filteredCount)} فاتورة
+            {tpl('page-range', 'عرض {from}–{to} من {total} {unit}', { from: plain(filteredCount === 0 ? 0 : (page - 1) * pageSize + 1), to: plain(Math.min(page * pageSize, filteredCount)), total: plain(filteredCount), unit })}
           </span>
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1 text-[10px] font-semibold text-muted ">
@@ -332,7 +335,7 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({
               <button type="button" onClick={() => onPageChange(Math.max(1, page - 1))} disabled={page <= 1} aria-label="الصفحة السابقة" className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-line text-ink-secondary hover:bg-surface-muted disabled:opacity-40 dark:hover:bg-primary">
                 <ChevronLeft className="h-4 w-4 rotate-180" />
               </button>
-              <span className="min-w-[70px] text-center text-[11px] font-bold tabular-nums text-ink-secondary ">صفحة {plain(page)} من {plain(pageCount)}</span>
+              <span className="min-w-[70px] text-center text-[11px] font-bold tabular-nums text-ink-secondary ">{tpl('page-x-of-y', 'صفحة {page} من {total}', { page: plain(page), total: plain(pageCount) })}</span>
               <button type="button" onClick={() => onPageChange(Math.min(pageCount, page + 1))} disabled={page >= pageCount} aria-label="الصفحة التالية" className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-line text-ink-secondary hover:bg-surface-muted disabled:opacity-40 dark:hover:bg-primary">
                 <ChevronLeft className="h-4 w-4" />
               </button>

@@ -3,15 +3,15 @@ import { PAY_LABEL } from './constants';
 import { formatDay, timeOf } from './helpers';
 import type { PurchaseExportContext } from './exports_part01';
 
-export const exportSupplierPayments = ({ date, payments, toast }: PurchaseExportContext) => {
+export const exportSupplierPayments = ({ date, payments, toast, L }: PurchaseExportContext) => {
   try {
     exportToExcel({
-      title: 'سداد الموردين اليوم',
+      title: L('xls-payments-title', 'سداد الموردين اليوم'),
       subtitle: formatDay(date),
       columns: [
         { key: 'receiptNumber', label: 'السند' },
-        { key: 'supplierName', label: 'المورد' },
-        { key: 'invoiceNumbers', label: 'الفواتير' },
+        { key: 'supplierName', label: L('col-supplier', 'المورد') },
+        { key: 'invoiceNumbers', label: L('col-invoices', 'الفواتير') },
         { key: 'amount', label: 'المبلغ' },
         { key: 'paymentTypeLabel', label: 'طريقة السداد' },
         { key: 'performedByName', label: 'بواسطة' },
@@ -24,24 +24,25 @@ export const exportSupplierPayments = ({ date, payments, toast }: PurchaseExport
       fileName: `daily-supplier-payments-${date}`,
       permission: 'purchases.export',
     });
-    toast.success('تم تصدير سداد الموردين');
+    toast.success(L('toast-payments', 'تم تصدير سداد الموردين'));
   } catch (e: any) {
     toast.error(e?.message || 'تعذر تصدير السداد');
   }
 };
 
-export const printPurchaseStatement = ({ date, data, rows, plain, fmt, toast }: PurchaseExportContext) => {
+export const printPurchaseStatement = ({ date, data, rows, plain, fmt, toast, L, tpl }: PurchaseExportContext) => {
   if (!data) return;
+  const unit = L('unit-invoice', 'فاتورة توريد');
   try {
     exportToPdf({
-      title: 'كشف مشتريات اليوم',
-      subtitle: `${formatDay(date)} — ${plain(data.summary.count)} فاتورة — الإجمالي ${fmt(data.summary.total)}`,
+      title: L('xls-invoices-title', 'كشف مشتريات اليوم'),
+      subtitle: tpl('pdf-subtitle', '{day} — {count} {unit} — الإجمالي {total}', { day: formatDay(date), count: plain(data.summary.count), unit, total: fmt(data.summary.total) }),
       columns: [
-        { key: 'invoiceNumber', label: 'الفاتورة' },
+        { key: 'invoiceNumber', label: L('col-invoice', 'الفاتورة') },
         { key: 'time', label: 'الوقت' },
-        { key: 'supplierName', label: 'المورد' },
-        { key: 'supplierInvoiceNumber', label: 'فاتورة المورد' },
-        { key: 'itemsCount', label: 'الأصناف' },
+        { key: 'supplierName', label: L('col-supplier', 'المورد') },
+        { key: 'supplierInvoiceNumber', label: L('col-supplier-invoice', 'فاتورة المورد') },
+        { key: 'itemsCount', label: L('tab-items', 'الأصناف') },
         { key: 'total', label: 'الإجمالي' },
         { key: 'paid', label: 'المدفوع' },
         { key: 'remaining', label: 'المتبقي' },

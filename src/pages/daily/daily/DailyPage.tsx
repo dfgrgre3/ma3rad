@@ -24,7 +24,7 @@ import { DataTable as UiDataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { StatCard as UiStatCard } from '../../../components/ui/Card';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
-import { useActivityElementLabel } from '../../../hooks/domains/config/useActivityUi';
+import { useActivityElements, useActivityElementLabel } from '../../../hooks/domains/config/useActivityUi';
 import { getActivityNavLabel } from '../../../config/activityNavLabels';
 
 
@@ -100,6 +100,8 @@ const SalesMetric: React.FC<{
 );
 
 const SalesPulse: React.FC<{ rows: any[]; format: (value: number) => string }> = ({ rows, format }) => {
+  const el = useActivityElements('/daily/sales');
+  const L = (id: string, fallback: string) => el[id]?.label ?? fallback;
   const hourly = Array.from({ length: 24 }, () => ({ total: 0, count: 0 }));
   rows.forEach((row) => {
     const timestamp = new Date(row.createdAt);
@@ -120,12 +122,12 @@ const SalesPulse: React.FC<{ rows: any[]; format: (value: number) => string }> =
     <section className="rounded-xl border border-line bg-surface p-4 sm:p-5" aria-labelledby="sales-pulse-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 id="sales-pulse-title" className="text-sm font-black text-ink ">نبض المبيعات</h2>
-          <p className="mt-1 text-xs text-muted ">توزيع قيمة الفواتير المسجلة على ساعات اليوم</p>
+          <h2 id="sales-pulse-title" className="text-sm font-black text-ink ">{L('pulse-title', 'نبض المبيعات')}</h2>
+          <p className="mt-1 text-xs text-muted ">{L('pulse-subtitle', 'توزيع قيمة الفواتير المسجلة على ساعات اليوم')}</p>
         </div>
         <div className="text-left">
-          <p className="text-xs font-bold tabular-nums text-ink ">{totalInvoices} فاتورة</p>
-          <p className="mt-1 text-[11px] text-muted ">{peak > 0 ? `أعلى ساعة · ${format(peak)}` : 'لا توجد حركة مسجلة'}</p>
+          <p className="text-xs font-bold tabular-nums text-ink ">{L('pulse-count', '{count} فاتورة').replace('{count}', String(totalInvoices))}</p>
+          <p className="mt-1 text-[11px] text-muted ">{peak > 0 ? `أعلى ساعة · ${format(peak)}` : L('pulse-no-movement', 'لا توجد حركة مسجلة')}</p>
         </div>
       </div>
       <p id="sales-pulse-description" className="sr-only">{hourlyDescription}</p>
@@ -152,7 +154,7 @@ const SalesPulse: React.FC<{ rows: any[]; format: (value: number) => string }> =
         </div>
       ) : (
         <div className="mt-5 flex h-24 items-center justify-center rounded-lg border border-dashed border-line text-xs text-muted ">
-          {hourlyDescription} سيظهر النشاط هنا بعد تسجيل أول فاتورة.
+          {hourlyDescription} سيظهر النشاط هنا بعد تسجيل أول {L('count-unit', 'فاتورة')}.
         </div>
       )}
     </section>
@@ -337,10 +339,19 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
     : kind === 'purchases'
       ? getActivityNavLabel('/daily/purchases')
       : undefined;
-  const meta = { ...META[kind], title: activityTitle || META[kind].title };
-  const Icon = meta.icon;
   const dailyPath = `/daily/${kind}` as const;
   const quickSaleLabel = useActivityElementLabel('quick-sale', dailyPath);
+  const dailyElements = useActivityElements(dailyPath);
+  const L = (id: string, fallback: string) => dailyElements[id]?.label ?? fallback;
+  const tpl = (id: string, fallback: string, vars: Record<string, string>) =>
+    (dailyElements[id]?.label ?? fallback).replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m);
+  const newExpenseLabel = useActivityElementLabel('new-expense', dailyPath);
+  const meta = {
+    ...META[kind],
+    title: activityTitle || L('title', META[kind].title),
+    subtitle: L('subtitle', META[kind].subtitle),
+  };
+  const Icon = meta.icon;
   const toast = useToast();
   const navigate = useNavigate();
   const service = useMemo(() => new DailyOperationsService(), []);
@@ -464,7 +475,7 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
   const saleActions = (row: any) => (
     <div className="flex items-center gap-1">
       {canCustomerPay && row.remaining > 0 && (
-        <button type="button" aria-label={`تسجيل دفعة للفاتورة ${row.invoiceNumber}`} title="تسجيل دفعة" onClick={() => setPaymentTarget({ kind: 'sale', id: row.id, branchId: row.branchId, name: `${row.invoiceNumber} — ${row.customerName || ''}`, remaining: row.remaining })} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-success transition hover:bg-success-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success dark:hover:bg-success">
+        <button type="button" aria-label={`تسجيل دفعة للفاتورة ${row.invoiceNumber}`} title={L('act-pay', 'تسجيل دفعة')} onClick={() => setPaymentTarget({ kind: 'sale', id: row.id, branchId: row.branchId, name: `${row.invoiceNumber} — ${row.customerName || ''}`, remaining: row.remaining })} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-success transition hover:bg-success-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success dark:hover:bg-success">
           <HandCoins className="h-4 w-4" />
         </button>
       )}
@@ -472,7 +483,7 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
         <Eye className="h-4 w-4" />
       </button>
       {canVoidSale && (
-        <button type="button" aria-label={`إلغاء الفاتورة ${row.invoiceNumber}`} title="إلغاء الفاتورة" onClick={() => setVoidTarget({ kind: 'sale', id: row.id, name: row.invoiceNumber })} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-danger transition hover:bg-danger-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger dark:hover:bg-danger">
+        <button type="button" aria-label={`إلغاء الفاتورة ${row.invoiceNumber}`} title={L('act-void', 'إلغاء الفاتورة')} onClick={() => setVoidTarget({ kind: 'sale', id: row.id, name: row.invoiceNumber })} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-danger transition hover:bg-danger-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger dark:hover:bg-danger">
           <Ban className="h-4 w-4" />
         </button>
       )}
@@ -534,12 +545,12 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
                     />
                   </label>
                 </div>
-                <button type="button" onClick={load} aria-label="تحديث بيانات المبيعات" title="تحديث" className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-surface text-ink-secondary transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success dark:hover:bg-primary">
+                <button type="button" onClick={load} aria-label={L('refresh-title', 'تحديث بيانات المبيعات')} title={L('refresh-title', 'تحديث')} className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-surface text-ink-secondary transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success dark:hover:bg-primary">
                   <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
                 </button>
                 <ActivityGate element="export" atPath={dailyPath}>
                 <button type="button" onClick={handleExport} disabled={!data} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-xs font-bold text-ink transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-primary">
-                  <Download className="h-4 w-4" /> تصدير جدول بيانات
+                  <Download className="h-4 w-4" /> {L('export-btn', 'تصدير جدول بيانات')}
                 </button>
                 </ActivityGate>
               </>}
@@ -563,7 +574,7 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
             {kind === 'expenses' && canExpense && (
               <ActivityGate element="new-expense" atPath={dailyPath}>
               <button onClick={() => setExpenseModal({})} className="flex items-center gap-1.5 px-3.5 py-2.5 bg-danger text-white rounded-xl text-xs font-bold hover:bg-danger">
-                <Plus className="w-4 h-4" /> إضافة مصروف
+                <Plus className="w-4 h-4" /> {newExpenseLabel ?? 'إضافة مصروف'}
               </button>
               </ActivityGate>
             )}
@@ -608,25 +619,25 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="ابحث برقم الفاتورة أو العميل أو الهاتف..."
-              aria-label="البحث في فواتير المبيعات"
+              placeholder={L('search-placeholder', 'ابحث برقم الفاتورة أو العميل أو الهاتف...')}
+              aria-label={L('search-aria', 'البحث في فواتير المبيعات')}
               className="w-full rounded-lg border border-line bg-surface-muted py-2.5 pl-3 pr-9 text-xs text-ink outline-none transition placeholder:text-muted focus:border-success focus:ring-2 focus:ring-success/20 "
             />
           </div>
           <label className="flex items-center gap-2">
-            <span className="shrink-0 text-[11px] font-bold text-muted ">حالة السداد</span>
-            <select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="تصفية حسب حالة السداد" className="min-h-10 flex-1 rounded-lg border border-line bg-surface px-3 text-xs font-semibold text-ink outline-none focus:border-success focus:ring-2 focus:ring-success/20 sm:flex-none">
-              <option value="ALL">كل الحالات</option>
-              <option value="PAID">مدفوعة</option>
-              <option value="PARTIAL">مدفوعة جزئيًا</option>
-              <option value="UNPAID">غير مدفوعة</option>
+            <span className="shrink-0 text-[11px] font-bold text-muted ">{L('filter-status-label', 'حالة السداد')}</span>
+            <select value={status} onChange={(event) => setStatus(event.target.value)} aria-label={L('filter-aria', 'تصفية حسب حالة السداد')} className="min-h-10 flex-1 rounded-lg border border-line bg-surface px-3 text-xs font-semibold text-ink outline-none focus:border-success focus:ring-2 focus:ring-success/20 sm:flex-none">
+              <option value="ALL">{L('opt-all', 'كل الحالات')}</option>
+              <option value="PAID">{L('opt-paid', 'مدفوعة')}</option>
+              <option value="PARTIAL">{L('opt-partial', 'مدفوعة جزئيًا')}</option>
+              <option value="UNPAID">{L('opt-unpaid', 'غير مدفوعة')}</option>
             </select>
           </label>
           {(search || status !== 'ALL') && (
             <button type="button" onClick={() => { setSearch(''); setStatus('ALL'); }} className="min-h-9 rounded-lg px-2 text-xs font-bold text-ink-secondary underline underline-offset-2 hover:text-success focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success dark:hover:text-success">مسح الفلاتر</button>
           )}
           <span className="text-[11px] font-semibold text-muted sm:ms-auto" aria-live="polite">
-            {loading ? 'جارٍ التحديث…' : `${plain(filteredRows.length)} من ${plain(data?.rows?.length || 0)} فاتورة`}
+            {loading ? 'جارٍ التحديث…' : `${plain(filteredRows.length)} من ${plain(data?.rows?.length || 0)} ${L('count-unit', 'فاتورة')}`}
           </span>
         </div>
         ) : (
@@ -636,7 +647,7 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={kind === 'expenses' ? 'بحث بالبند أو البيان...' : 'بحث بالرقم أو الاسم...'}
+              placeholder={kind === 'expenses' ? L('search-placeholder', 'بحث بالبند أو البيان...') : 'بحث بالرقم أو الاسم...'}
               className="w-full pr-9 pl-3 py-2.5 bg-surface border border-line rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary"
             />
           </div>
@@ -652,7 +663,7 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
             <button onClick={() => { setSearch(''); setStatus('ALL'); }} className="px-3 py-2.5 text-xs font-semibold text-muted hover:text-ink">مسح الفلاتر</button>
           )}
           <span className="text-[11px] text-muted sm:ms-auto">
-            {kind === 'debts' ? `${filteredRows.length} فاتورة · ${filteredPayments.length} سند` : `${filteredRows.length} صف`}
+            {kind === 'debts' ? `${filteredRows.length} فاتورة · ${filteredPayments.length} سند` : kind === 'expenses' ? `${filteredRows.length} ${L('unit-movement', 'حركة')}` : `${filteredRows.length} صف`}
           </span>
         </div>
         )}
@@ -660,22 +671,22 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
         {loading ? (
           <div className="flex min-h-56 flex-col items-center justify-center gap-3 text-center" role="status" aria-live="polite">
             <Loader2 className="h-7 w-7 animate-spin text-primary" />
-            <span className="text-xs font-semibold text-muted ">جارٍ تحميل بيانات اليوم…</span>
+            <span className="text-xs font-semibold text-muted ">{L('loading', 'جارٍ تحميل بيانات اليوم…')}</span>
           </div>
         ) : !data ? (
           <div className="flex min-h-48 flex-col items-center justify-center text-center">
             <AlertTriangle className="h-6 w-6 text-danger" aria-hidden="true" />
-            <p className="mt-3 text-sm font-bold text-ink ">تعذر تحميل {meta.title}</p>
+            <p className="mt-3 text-sm font-bold text-ink ">{tpl('unavailable-title', 'تعذر تحميل {title}', { title: meta.title })}</p>
             <p className="mt-1 text-xs text-muted ">تحقق من الاتصال بقاعدة البيانات ثم أعد المحاولة.</p>
-            <button type="button" onClick={load} className="mt-4 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white hover:bg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success dark:text-ink">إعادة المحاولة</button>
+            <button type="button" onClick={load} className="mt-4 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white hover:bg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success dark:text-ink">{L('retry', 'إعادة المحاولة')}</button>
           </div>
         ) : kind === 'sales' ? (
           <section className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 xl:grid-cols-6">
-              <SalesMetric featured label="إجمالي المبيعات" value={fmt(data.summary.total)} hint={`${plain(data.summary.count)} فاتورة في ${date === todayDate ? 'اليوم' : formatDate(date)}`} />
-              <SalesMetric label="عدد الفواتير" value={plain(data.summary.count)} hint="الفواتير غير الملغاة" />
+              <SalesMetric featured label={L('metric-total', 'إجمالي المبيعات')} value={fmt(data.summary.total)} hint={tpl('hint-total', '{count} فاتورة في {date}', { count: plain(data.summary.count), date: date === todayDate ? 'اليوم' : formatDate(date) })} />
+              <SalesMetric label={L('metric-invoices', 'عدد الفواتير')} value={plain(data.summary.count)} hint={L('hint-invoices', 'الفواتير غير الملغاة')} />
               <SalesMetric label="المحصّل" value={fmt(data.summary.paid)} hint="إجمالي المدفوع" tone="text-success " />
-              <SalesMetric label="المتبقي" value={fmt(data.summary.remaining)} hint="رصيد مستحق على العملاء" tone={data.summary.remaining > 0 ? 'text-danger ' : 'text-ink '} />
+              <SalesMetric label={L('metric-remaining', 'المتبقي')} value={fmt(data.summary.remaining)} hint={L('hint-remaining', 'رصيد مستحق على العملاء')} tone={data.summary.remaining > 0 ? 'text-danger ' : 'text-ink '} />
               <SalesMetric label="هامش الربح" value={fmt(data.summary.profit)} hint="المبيعات بعد تكلفة الأصناف" tone={data.summary.profit >= 0 ? 'text-success ' : 'text-danger '} />
               <SalesMetric label="الضريبة والخصم" value={fmt(data.summary.tax)} hint={`خصومات الفواتير · ${fmt(data.summary.discount)}`} />
             </div>
@@ -685,23 +696,23 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
             <section className="overflow-hidden rounded-xl border border-line bg-surface " aria-labelledby="sales-invoices-title">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3 sm:px-5">
                 <div>
-                  <h2 id="sales-invoices-title" className="text-sm font-black text-ink ">فواتير المبيعات</h2>
-                  <p className="mt-0.5 text-[11px] text-muted ">تفاصيل الفواتير والمدفوعات المسجلة</p>
+                  <h2 id="sales-invoices-title" className="text-sm font-black text-ink ">{L('invoices-title', 'فواتير المبيعات')}</h2>
+                  <p className="mt-0.5 text-[11px] text-muted ">{L('invoices-subtitle', 'تفاصيل الفواتير والمدفوعات المسجلة')}</p>
                 </div>
-                <span className="rounded-md bg-surface-sunken px-2.5 py-1 text-[11px] font-bold text-ink-secondary ">{plain(filteredRows.length)} فاتورة</span>
+                <span className="rounded-md bg-surface-sunken px-2.5 py-1 text-[11px] font-bold text-ink-secondary ">{L('invoices-count', '{count} فاتورة').replace('{count}', plain(filteredRows.length))}</span>
               </div>
               {filteredRows.length === 0 ? (
                 <div className="flex flex-col items-center px-4 py-12 text-center">
                   <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-surface-sunken text-muted ">
                     <Receipt className="h-5 w-5" />
                   </div>
-                  <p className="mt-3 text-sm font-bold text-ink ">{data.rows.length === 0 ? 'لا توجد مبيعات مسجلة في هذا اليوم' : 'لا توجد فواتير تطابق البحث'}</p>
-                  <p className="mt-1 max-w-sm text-xs text-muted ">{data.rows.length === 0 ? 'ستظهر الفواتير هنا فور تسجيلها.' : 'غيّر كلمات البحث أو حالة السداد لعرض نتائج أخرى.'}</p>
+                  <p className="mt-3 text-sm font-bold text-ink ">{data.rows.length === 0 ? L('empty-none', 'لا توجد مبيعات مسجلة في هذا اليوم') : L('empty-search', 'لا توجد فواتير تطابق البحث')}</p>
+                  <p className="mt-1 max-w-sm text-xs text-muted ">{data.rows.length === 0 ? L('empty-hint-none', 'ستظهر الفواتير هنا فور تسجيلها.') : L('empty-hint-search', 'غيّر كلمات البحث أو حالة السداد لعرض نتائج أخرى.')}</p>
                   {search || status !== 'ALL' ? (
                     <button type="button" onClick={() => { setSearch(''); setStatus('ALL'); }} className="mt-4 rounded-lg border border-line px-3 py-2 text-xs font-bold text-ink hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success dark:hover:bg-primary">مسح الفلاتر</button>
                   ) : canCreateSale ? (
                     <CentralLimitGuard metric="maxInvoices">
-                      <button type="button" onClick={() => setQuickSaleOpen(true)} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-success px-4 py-2.5 text-xs font-bold text-white hover:bg-success focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900"><Plus className="h-4 w-4" /> تسجيل أول عملية بيع</button>
+                      <button type="button" onClick={() => setQuickSaleOpen(true)} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-success px-4 py-2.5 text-xs font-bold text-white hover:bg-success focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900"><Plus className="h-4 w-4" /> {L('first-sale-btn', 'تسجيل أول عملية بيع')}</button>
                     </CentralLimitGuard>
                   ) : null}
                 </div>
@@ -713,16 +724,16 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <p className="font-mono text-sm font-bold text-primary ">{row.invoiceNumber}</p>
-                            <p className="mt-1 truncate text-xs font-semibold text-ink ">{row.customerName || 'عميل نقدي'}</p>
-                            <p className="mt-1 text-[11px] text-muted ">{time(row.createdAt)} · {plain(row.itemsCount)} أصناف</p>
+                            <p className="mt-1 truncate text-xs font-semibold text-ink ">{row.customerName || L('fallback-customer', 'عميل نقدي')}</p>
+                            <p className="mt-1 text-[11px] text-muted ">{time(row.createdAt)} · {plain(row.itemsCount)} {L('col-items', 'أصناف')}</p>
                           </div>
                           {payBadge(row.paymentStatus, true)}
                         </div>
                         <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-2 border-t border-line pt-3 text-xs ">
-                          <div><p className="text-[10px] text-muted ">الإجمالي</p><p className="mt-0.5 font-black tabular-nums text-ink ">{fmt(row.total)}</p></div>
+                          <div><p className="text-[10px] text-muted ">{L('lbl-total', 'الإجمالي')}</p><p className="mt-0.5 font-black tabular-nums text-ink ">{fmt(row.total)}</p></div>
                           <div><p className="text-[10px] text-muted ">المدفوع</p><p className="mt-0.5 font-bold tabular-nums text-success ">{fmt(row.paid)}</p></div>
-                          <div><p className="text-[10px] text-muted ">المتبقي</p><p className={`mt-0.5 font-bold tabular-nums ${row.remaining > 0 ? 'text-danger dark:text-danger' : 'text-muted dark:text-muted'}`}>{fmt(row.remaining)}</p></div>
-                          <div><p className="text-[10px] text-muted ">الربح · الضريبة · الخصم</p><p className="mt-0.5 font-semibold tabular-nums text-ink ">{fmt(row.profit)} · {fmt(row.tax)} · {fmt(row.discount)}</p></div>
+                          <div><p className="text-[10px] text-muted ">{L('lbl-remaining', 'المتبقي')}</p><p className={`mt-0.5 font-bold tabular-nums ${row.remaining > 0 ? 'text-danger dark:text-danger' : 'text-muted dark:text-muted'}`}>{fmt(row.remaining)}</p></div>
+                          <div><p className="text-[10px] text-muted ">{L('lbl-profit-tax', 'الربح · الضريبة · الخصم')}</p><p className="mt-0.5 font-semibold tabular-nums text-ink ">{fmt(row.profit)} · {fmt(row.tax)} · {fmt(row.discount)}</p></div>
                         </div>
                         <div className="mt-2 flex items-center justify-end border-t border-line pt-2 ">{saleActions(row)}</div>
                       </article>
@@ -738,18 +749,18 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
                     tableClassName="text-xs"
                     rowClassName={() => 'transition-colors hover:bg-surface-muted/80 dark:hover:bg-primary/50'}
                     columns={[
-                      { key: 'invoice', header: 'الفاتورة', render: (row: any) => <span className="font-mono font-bold text-primary ">{row.invoiceNumber}</span> },
+                      { key: 'invoice', header: L('col-invoice', 'الفاتورة'), render: (row: any) => <span className="font-mono font-bold text-primary ">{row.invoiceNumber}</span> },
                       { key: 'time', header: 'الوقت', render: (row: any) => <span className="whitespace-nowrap text-muted ">{time(row.createdAt)}</span> },
                       {
-                        key: 'customer', header: 'العميل',
+                        key: 'customer', header: L('col-customer', 'العميل'),
                         render: (row: any) => (
                           <span>
-                            <span className="block font-semibold text-ink ">{row.customerName || 'عميل نقدي'}</span>
+                            <span className="block font-semibold text-ink ">{row.customerName || L('fallback-customer', 'عميل نقدي')}</span>
                             {row.customerPhone && <span className="mt-0.5 block text-[10px] text-muted " dir="ltr">{row.customerPhone}</span>}
                           </span>
                         ),
                       },
-                      { key: 'items', header: 'الأصناف', render: (row: any) => <span className="tabular-nums text-ink-secondary ">{plain(row.itemsCount)}</span> },
+                      { key: 'items', header: L('col-items', 'الأصناف'), render: (row: any) => <span className="tabular-nums text-ink-secondary ">{plain(row.itemsCount)}</span> },
                       { key: 'total', header: 'الإجمالي', render: (row: any) => <span className="whitespace-nowrap font-black tabular-nums text-ink ">{fmt(row.total)}</span> },
                       { key: 'paid', header: 'المدفوع', render: (row: any) => <span className="whitespace-nowrap font-semibold tabular-nums text-success ">{fmt(row.paid)}</span> },
                       { key: 'remaining', header: 'المتبقي', render: (row: any) => <span className={`whitespace-nowrap font-semibold tabular-nums ${row.remaining > 0 ? 'text-danger dark:text-danger' : 'text-muted dark:text-muted'}`}>{fmt(row.remaining)}</span> },
@@ -762,7 +773,7 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
                 </div>
                 <div className="flex flex-col gap-2 border-t border-line px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                   <span className="text-[11px] text-muted ">
-                    عرض {plain(filteredRows.length === 0 ? 0 : (safePage - 1) * pageSize + 1)}–{plain(Math.min(safePage * pageSize, filteredRows.length))} من {plain(filteredRows.length)} فاتورة
+                    {tpl('page-range', 'عرض {from}–{to} من {total} {unit}', { from: plain(filteredRows.length === 0 ? 0 : (safePage - 1) * pageSize + 1), to: plain(Math.min(safePage * pageSize, filteredRows.length)), total: plain(filteredRows.length), unit: L('count-unit', 'فاتورة') })}
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="flex items-center gap-1 text-[10px] font-semibold text-muted ">
@@ -775,7 +786,7 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
                       <button type="button" onClick={() => setPage(Math.max(1, safePage - 1))} disabled={safePage <= 1} aria-label="الصفحة السابقة" className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-line text-ink-secondary hover:bg-surface-muted disabled:opacity-40 dark:hover:bg-primary">
                         <ChevronLeft className="h-4 w-4 rotate-180" />
                       </button>
-                      <span className="min-w-[70px] text-center text-[11px] font-bold tabular-nums text-ink-secondary ">صفحة {plain(safePage)} من {plain(pageCount)}</span>
+                      <span className="min-w-[70px] text-center text-[11px] font-bold tabular-nums text-ink-secondary ">{tpl('page-x-of-y', 'صفحة {page} من {total}', { page: plain(safePage), total: plain(pageCount) })}</span>
                       <button type="button" onClick={() => setPage(Math.min(pageCount, safePage + 1))} disabled={safePage >= pageCount} aria-label="الصفحة التالية" className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-line text-ink-secondary hover:bg-surface-muted disabled:opacity-40 dark:hover:bg-primary">
                         <ChevronLeft className="h-4 w-4" />
                       </button>
@@ -821,14 +832,14 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
         ) : kind === 'expenses' ? (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <StatCard label="إجمالي المنصرف" value={fmt(data.summary.total)} hint={`${data.summary.count} حركة`} tone="text-danger" />
-              <StatCard label="المنصرف النقدي" value={fmt(data.summary.cash)} />
-              <StatCard label="أعلى بند" value={data.summary.topCategory || '—'} hint={data.summary.topCategory ? fmt(data.summary.topCategoryAmount) : ''} />
-              <StatCard label="متوسط الحركة" value={data.summary.count ? fmt(data.summary.total / data.summary.count) : fmt(0)} />
+              <StatCard label={L('stat-total', 'إجمالي المنصرف')} value={fmt(data.summary.total)} hint={`${data.summary.count} ${L('unit-movement', 'حركة')}`} tone="text-danger" />
+              <StatCard label={L('stat-cash', 'المنصرف النقدي')} value={fmt(data.summary.cash)} />
+              <StatCard label={L('stat-top', 'أعلى بند')} value={data.summary.topCategory || '—'} hint={data.summary.topCategory ? fmt(data.summary.topCategoryAmount) : ''} />
+              <StatCard label={L('stat-avg', 'متوسط الحركة')} value={data.summary.count ? fmt(data.summary.total / data.summary.count) : fmt(0)} />
             </div>
             <Table
-              headers={['البند', 'البيان', 'المستفيد', 'الخزينة', 'طريقة الدفع', 'المبلغ', 'الوقت', 'إجراءات']}
-              empty="لا توجد مصروفات مسجلة في هذا اليوم"
+              headers={[L('col-category', 'البند'), L('col-desc', 'البيان'), L('col-recipient', 'المستفيد'), L('col-register', 'الخزينة'), L('col-paytype', 'طريقة الدفع'), L('col-amount', 'المبلغ'), 'الوقت', 'إجراءات']}
+              empty={L('empty-none', 'لا توجد مصروفات مسجلة في هذا اليوم')}
               rows={filteredRows.map((row: any) => [
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-danger-soft text-danger font-bold">{row.category}</span>,
                 <span className="font-semibold text-ink">{row.description}</span>,

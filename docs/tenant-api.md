@@ -59,6 +59,46 @@ are ever exposed.
 
 Effective modules and features after plan defaults + tenant overrides.
 
+## ERP business-data API — `/api/v1/tenant/v1/erp`
+
+Read-only REST access to the business records that tenant devices push through
+`POST /sync/push` (customers, products, suppliers, sales/purchase documents,
+inventory movements, payments, expenses…). Reads always return the **latest
+known state** of each entity; writes are not exposed here — mutations flow
+through the offline-first sync channel.
+
+Common `entityType` values: `customer`, `product`, `supplier`, `brand`,
+`category`, `sales_invoice`, `sales_order`, `sales_quotation`, `sales_return`,
+`held_order`, `customer_payment`, `purchase_invoice`, `purchase_order`,
+`purchase_return`, `supplier_payment`, `expense`, `inventory_transaction`,
+`stock_adjustment`, `stock_transfer`.
+
+### `GET /erp/types`
+
+Catalog of synced entity types with event/entity counts and last event time.
+
+### `GET /erp/:entityType`
+
+Latest record per entity of the given type, newest first.
+
+Query params: `entityId`, `branchId`, `operationType`, `q` (substring search
+over entity id and payload), `updatedAfter` / `updatedBefore` (ISO timestamps),
+`sort=recent|entity`, `limit` (≤500, default 100), `offset`.
+
+```bash
+curl -s "$BASE/erp/sales_invoice?updatedAfter=2025-01-01T00:00:00Z&limit=50" \
+  -H "Authorization: Bearer $TENANT_API_KEY" | jq '.data.records[] | {entityId, entityVersion, createdAt}'
+```
+
+### `GET /erp/:entityType/:entityId`
+
+Latest known state of a single entity (404 when never synced).
+
+### `GET /erp/:entityType/:entityId/history`
+
+Every synced version of one entity, oldest first, cursor-paginated by `seq`
+(same contract as `/sync/events`): `cursor`, `limit` (≤500).
+
 ## Errors
 
 | Status | Meaning                                            |

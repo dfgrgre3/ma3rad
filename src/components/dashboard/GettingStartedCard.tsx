@@ -8,6 +8,9 @@ import { getEffectiveBusinessType } from '../../services/domains/config/Business
 import { ProductService } from '../../services/domains/products/ProductService';
 import { CustomerService } from '../../services/domains/customers/CustomerService';
 import { SalesService } from '../../services/domains/sales/SalesService';
+import { SupplierService } from '../../services/domains/suppliers/SupplierService';
+import { ManufacturingService } from '../../services/domains/manufacturing/ManufacturingService';
+import { RestaurantService } from '../../services/domains/restaurant/RestaurantService';
 import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
 import { useBusinessProfileMeta } from '../../hooks/domains/config/useBusinessTerm';
 
@@ -60,9 +63,75 @@ const STEP_META: Record<string, StepMeta> = {
     customLabel: (name) => `سجّل أول فاتورة بيع في ${name}`,
     customDetail: (name) => `من شاشة فواتير مبيعات ${name}`,
   },
+  '/suppliers': {
+    icon: Package,
+    label: 'أضف أول مورد',
+    detail: 'لتوريد المشتريات من الموردين',
+    labelKey: 'getting-step-suppliers',
+    detailKey: 'getting-step-suppliers-detail',
+    customLabel: (name) => `أضف أول مورد في ${name}`,
+    customDetail: (name) => `لتوريد مشتريات ${name} من الموردين`,
+  },
+  '/manufacturing': {
+    icon: ReceiptText,
+    label: 'أنشئ أول أمر إنتاج',
+    detail: 'من شاشة أوامر الإنتاج',
+    labelKey: 'getting-step-production',
+    detailKey: 'getting-step-production-detail',
+    customLabel: (name) => `أنشئ أول أمر إنتاج في ${name}`,
+    customDetail: (name) => `من شاشة الإنتاج في ${name}`,
+  },
+  '/restaurant': {
+    icon: ReceiptText,
+    label: 'سجّل أول طلب مطعم',
+    detail: 'من كاشير المطعم أو طلب جديد',
+    labelKey: 'getting-step-restaurant',
+    detailKey: 'getting-step-restaurant-detail',
+    customLabel: (name) => `سجّل أول طلب في ${name}`,
+    customDetail: (name) => `من كاشير ${name} أو طلب جديد`,
+  },
 };
 
 type StepStatus = 'done' | 'todo' | 'unavailable';
+
+/** فحص «تمت الخطوة» لكل نوع خطوة — يعزل فشل الصلاحية عن باقي الخطوات. */
+const STEP_PROBES: Record<string, () => Promise<boolean>> = {
+  products: async () => (await new ProductService().getProductStatsAsync()).totalProducts > 0,
+  customers: async () => (await new CustomerService().getCustomersPage('', 1, 1)).totalItems > 0,
+  sales: async () => (await new SalesService().getStatsAsync()).count > 0,
+  suppliers: async () => (await new SupplierService().getAllSuppliersAsync()).length > 0,
+  production: async () => new ManufacturingService().getProductionOrders().length > 0,
+  restaurant: async () => new RestaurantService().getOrders({ status: 'ALL', limit: 1 }).length > 0,
+};
+
+interface StepPlan {
+  targets: string[];
+  probe: string;
+}
+
+/**
+ * خطوات البدء حسب النشاط: كل نشاط يعرض ثلاث خطوات تناسب تشغيله —
+ * المعرض: منتج + عميل + بيع، المصنع: خامات + مورد + أمر إنتاج،
+ * المطعم: صنف منيو + ضيف + طلب، وغيره: المسار الافتراضي.
+ */
+const ACTIVITY_STEP_PLANS: Record<string, StepPlan[]> = {
+  manufacturing: [
+    { targets: ['/products'], probe: 'products' },
+    { targets: ['/suppliers'], probe: 'suppliers' },
+    { targets: ['/manufacturing'], probe: 'production' },
+  ],
+  restaurant: [
+    { targets: ['/products'], probe: 'products' },
+    { targets: ['/customers'], probe: 'customers' },
+    { targets: ['/restaurant'], probe: 'restaurant' },
+  ],
+};
+
+const DEFAULT_STEP_PLANS: StepPlan[] = [
+  { targets: ['/products'], probe: 'products' },
+  { targets: ['/customers'], probe: 'customers' },
+  { targets: ['/pos', '/sales'], probe: 'sales' },
+];
 
 interface GettingStartedStep {
   id: string;
@@ -100,12 +169,11 @@ export const GettingStartedCard: React.FC = () => {
   const [steps, setSteps] = useState<GettingStartedStep[] | null>(null);
 
   const loadSteps = useCallback(async () => {
-    const check = async (
-      targets: string[],
-      probe: () => Promise<boolean>,
-    ): Promise<GettingStartedStep | null> => {
-      const to = targets.find((path) => canAccess(path) && !isActivityPathHidden(path, businessType));
-      if (!to) return null;
+    const plans = ACTIVITY_STEP_PLANS[businessType] ?? DEFAULT_STEP_PLANS;
+    const check = async (plan: StepPlan): Promise<GettingStartedStep | null> => {
+      const to = plan.targets.find((path) => canAccess(path) && !isActivityPathHidden(path, businessType));
+      const probe = STEP_PROBES[plan.probe];
+      if (!to || !probe) return null;
       try {
         const done = await probe();
         return { id: to, label: '', detail: '', icon: STEP_META[to]?.icon ?? Package, targets: [to], status: done ? 'done' : 'todo' };
@@ -114,15 +182,8 @@ export const GettingStartedCard: React.FC = () => {
       }
     };
 
-    const [products, customers, sales] = await Promise.all([
-      check(['/products'], async () => (await new ProductService().getProductStatsAsync()).totalProducts > 0),
-      check(['/customers'], async () => (await new CustomerService().getCustomersPage('', 1, 1)).totalItems > 0),
-      check(['/pos', '/sales'], async () => (await new SalesService().getStatsAsync()).count > 0),
-    ]);
-
-    const resolved = [products, customers, sales]
-      .filter((step): step is GettingStartedStep => step !== null)
-      .map((step) => ({ ...step }));
+    const resolved = (await Promise.all(plans.map(check)))
+      .filter((step): step is GettingStartedStep => step !== null);
 
     setSteps(resolved);
   }, [canAccess, businessType]);

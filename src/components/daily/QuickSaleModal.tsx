@@ -13,6 +13,7 @@ import type { PaymentType } from '../../types';
 import { round2 } from '../../services/domains/finance/financials';
 import { evaluateManualDiscountPolicy } from '../../services/domains/sales/discountPolicy';
 import { LoadErrorNotice, ModalShell } from './DailyModalShared';
+import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
 import { useLists } from '../../hooks/domains/daily/useLists';
 import { fmt, input, label } from './DailyModalUtils';
 import { ProductPicker } from '../products/ProductPicker';
@@ -32,6 +33,8 @@ const emptyLine = (): SaleLine => ({ productId: '', quantityM2: '', unitPrice: '
 
 export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void }> = ({ onClose, onSaved }) => {
   const toast = useToast();
+  const el = useActivityElements('/daily/sales');
+  const L = (id: string, fallback: string) => el[id]?.label ?? fallback;
   const { customers, products, warehouses, error: listsError } = useLists();
   const [customerId, setCustomerId] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
@@ -249,10 +252,10 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
   });
 
   return (
-    <ModalShell title="بيع سريع" subtitle="تسجيل فاتورة بيع مباشرة من صفحة مبيعات اليوم" onClose={onClose} wide busy={saving}>
+    <ModalShell title={L('qs-title', 'بيع سريع')} subtitle={L('qs-subtitle', 'تسجيل فاتورة بيع مباشرة من صفحة مبيعات اليوم')} onClose={onClose} wide busy={saving}>
       <div className="space-y-4">
         <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); const input = event.currentTarget.elements.namedItem('barcode') as HTMLInputElement; addBarcodeProduct(input.value); input.value = ''; }}>
-          <div className="relative flex-1"><Barcode className="absolute right-3 top-2.5 h-4 w-4 text-muted" /><input id="sale-barcode" name="barcode" autoComplete="off" placeholder="امسح الباركود أو أدخل كود الصنف (F2)" className={`${input} pr-9`} /></div>
+          <div className="relative flex-1"><Barcode className="absolute right-3 top-2.5 h-4 w-4 text-muted" /><input id="sale-barcode" name="barcode" autoComplete="off" placeholder={L('qs-barcode', 'امسح الباركود أو أدخل كود الصنف (F2)')} className={`${input} pr-9`} /></div>
           <button type="submit" className="rounded-lg bg-primary px-4 text-xs font-bold text-white">إضافة</button>
         </form>
         {listsError && <LoadErrorNotice message={listsError} />}
@@ -278,16 +281,16 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
         )}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
-            <label htmlFor="sale-customer" className={label}>العميل *</label>
+            <label htmlFor="sale-customer" className={label}>{L('qs-customer', 'العميل')} *</label>
             <select id="sale-customer" value={customerId} onChange={(e) => setCustomerId(e.target.value)} className={input} disabled={Boolean(listsError)}>
-              <option value="">اختر العميل</option>
+              <option value="">اختر {L('qs-customer', 'العميل')}</option>
               {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` — ${c.phone}` : ''}</option>)}
             </select>
           </div>
           <div>
-            <label htmlFor="sale-warehouse" className={label}>المخزن *</label>
+            <label htmlFor="sale-warehouse" className={label}>{L('qs-warehouse', 'المخزن')} *</label>
             <select id="sale-warehouse" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className={input} disabled={Boolean(listsError)}>
-              <option value="">اختر المخزن</option>
+              <option value="">اختر {L('qs-warehouse', 'المخزن')}</option>
               {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
             </select>
           </div>
@@ -303,14 +306,14 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-line p-3">
-          <div><label htmlFor="sale-discount" className={label}><Percent className="inline h-3 w-3" /> خصم الفاتورة</label><input id="sale-discount" type="number" min="0" step="0.01" value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} className={input} placeholder="0.00" /></div>
+          <div><label htmlFor="sale-discount" className={label}><Percent className="inline h-3 w-3" /> {L('qs-discount', 'خصم الفاتورة')}</label><input id="sale-discount" type="number" min="0" step="0.01" value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} className={input} placeholder="0.00" /></div>
           <div><label htmlFor="sale-tax" className={label}><Percent className="inline h-3 w-3" /> ضريبة %</label><input id="sale-tax" type="number" min="0" max="100" step="0.01" value={taxPercentage} onChange={(e) => setTaxPercentage(e.target.value)} className={input} placeholder="0" /></div>
           <div><label htmlFor="sale-shipping" className={label}><Truck className="inline h-3 w-3" /> مشال / نقل</label><input id="sale-shipping" type="number" min="0" step="0.01" value={shippingCost} onChange={(e) => setShippingCost(e.target.value)} className={input} placeholder="0.00" /></div>
         </div>
 
         <div className="rounded-xl border border-line overflow-hidden">
           <div className="px-3 py-2 bg-surface-muted flex items-center justify-between">
-            <span className="text-xs font-bold text-ink">الأصناف</span>
+            <span className="text-xs font-bold text-ink">{L('qs-items', 'الأصناف')}</span>
             <button type="button" onClick={() => setLines((prev) => [...prev, emptyLine()])} className="flex items-center gap-1 text-[11px] font-bold text-primary">
               <Plus className="w-3.5 h-3.5" /> إضافة صنف
             </button>
@@ -326,7 +329,7 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
               return (
               <div key={index} className="p-3 grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
                 <div className="sm:col-span-4">
-                  <label htmlFor={productId} className={label}>الصنف</label>
+                  <label htmlFor={productId} className={label}>{L('qs-item', 'الصنف')}</label>
                   {products.length > 0 ? (
                     <ProductPicker
                       id={productId}
@@ -385,7 +388,7 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
 
         <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 rounded-xl bg-surface-muted border border-line px-4 py-3 text-center">
           <div>
-            <span className="block text-[11px] text-muted">قيمة الأصناف</span>
+            <span className="block text-[11px] text-muted">{L('qs-subtotal', 'قيمة الأصناف')}</span>
             <span className="text-sm font-black text-ink">{fmt(subtotal)}</span>
           </div>
           <div><span className="block text-[11px] text-muted">الخصم والضريبة والنقل</span><span className="text-sm font-black text-ink">-{fmt(discount)} · +{fmt(tax + shipping)}</span></div>
@@ -403,7 +406,7 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} disabled={saving} className="px-4 py-2 text-sm font-semibold text-ink-secondary rounded-lg hover:bg-surface-sunken disabled:opacity-50">إلغاء</button>
           <button type="button" onClick={save} disabled={saving || Boolean(listsError)} className="flex items-center gap-1.5 px-5 py-2 bg-success text-white rounded-lg text-sm font-bold hover:bg-success disabled:opacity-50">
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} حفظ الفاتورة <span className="text-[10px] opacity-80">Ctrl+إدخال</span>
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} {L('qs-save', 'حفظ الفاتورة')} <span className="text-[10px] opacity-80">Ctrl+إدخال</span>
           </button>
         </div>
       </div>

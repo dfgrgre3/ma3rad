@@ -37,7 +37,9 @@ interface PanelProps {
   children: React.ReactNode;
 }
 
-const Panel: React.FC<PanelProps> = ({ title, subtitle, actionLabel, onAction, className = '', children }) => (
+const Panel: React.FC<PanelProps> = ({ title, subtitle, actionLabel, onAction, className = '', children }) => {
+  const ui = useActivityElements('/dashboard/executive');
+  return (
   <section className={`min-w-0 rounded-[2px] border border-[#d9d9d9] bg-surface dark:border-[#3d3d3d] dark:bg-[#2b2b2b] ${className}`}>
     <header className="flex items-center justify-between gap-2 border-b border-[#d9d9d9] px-3 py-2.5 dark:border-[#3d3d3d]">
       <div className="min-w-0">
@@ -50,14 +52,15 @@ const Panel: React.FC<PanelProps> = ({ title, subtitle, actionLabel, onAction, c
           onClick={onAction}
           className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold text-[#0067b8] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0078d4] dark:text-[#8ec8f5]"
         >
-          {actionLabel ?? 'عرض التفاصيل'}
+          {actionLabel ?? ui['exec-view-details']?.label ?? 'عرض التفاصيل'}
           <ChevronLeft className="h-3 w-3" aria-hidden="true" />
         </button>
       )}
     </header>
     <div className="min-w-0 p-3">{children}</div>
   </section>
-);
+  );
+};
 
 const EmptyLine: React.FC<{ text: string }> = ({ text }) => (
   <p className="py-8 text-center text-[11px] font-semibold text-[#767676] dark:text-[#a6a6a6]">{text}</p>
@@ -132,7 +135,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
       <PageHeader
         icon={<Activity className="h-5 w-5" />}
         title={t('title','مركز القيادة التنفيذي',(name)=>`مركز قيادة ${name}`)}
-        description={`${data.period.label} · ${data.period.from} ← ${data.period.to} · آخر تحديث ${latestUpdate.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`}
+        description={`${data.period.label} · ${data.period.from} ← ${data.period.to} · ${t('exec-updated','آخر تحديث')} ${latestUpdate.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`}
         actions={<>
           {COMMAND_RANGES.map((item) => (
             <button
@@ -207,7 +210,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
           <CommandKpiCard
             label={t('kpi-sales-today','مبيعات اليوم')}
             value={commandFormatters.money(sales.today)}
-            hint={`${commandFormatters.count(sales.todayInvoiceCount)} فاتورة اليوم`}
+            hint={tp('exec-kpi-sales-today-hint','{count} فاتورة اليوم',{count:commandFormatters.count(sales.todayInvoiceCount)})}
             icon={ShoppingCart}
             tone="info"
             onClick={open('salesToday')}
@@ -215,7 +218,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
           <CommandKpiCard
             label={t('kpi-sales-period','مبيعات الفترة')}
             value={commandFormatters.money(sales.net)}
-            hint={`${commandFormatters.count(sales.invoiceCount)} فاتورة · صافي بعد المرتجعات`}
+            hint={tp('exec-kpi-sales-period-hint','{count} فاتورة · صافي بعد المرتجعات',{count:commandFormatters.count(sales.invoiceCount)})}
             icon={TrendingUp}
             tone="default"
             change={salesChange}
@@ -224,7 +227,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
           <CommandKpiCard
             label={t('kpi-profit','صافي الربح الفعلي')}
             value={commandFormatters.money(profit.net)}
-            hint={`هامش ${profit.margin.toLocaleString('ar-EG', { maximumFractionDigits: 1 })}% · ${profit.source === 'ledger' ? 'من القيود المرحلة' : 'تقديري'}`}
+            hint={tp(profit.source === 'ledger' ? 'exec-kpi-profit-hint-ledger' : 'exec-kpi-profit-hint-est', profit.source === 'ledger' ? 'هامش {pct}% · من القيود المرحلة' : 'هامش {pct}% · تقديري',{pct:profit.margin.toLocaleString('ar-EG', { maximumFractionDigits: 1 })})}
             icon={CircleDollarSign}
             tone={profit.net < 0 ? 'negative' : 'positive'}
             change={profitChange}
@@ -233,7 +236,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
           <CommandKpiCard
             label={t('kpi-expenses','إجمالي المصروفات')}
             value={commandFormatters.money(expenses.total)}
-            hint={`${commandFormatters.count(expenses.count)} حركة · اليوم ${shortMoney(expenses.today)}`}
+            hint={tp('exec-kpi-expenses-hint','{count} حركة · اليوم {amount}',{count:commandFormatters.count(expenses.count),amount:shortMoney(expenses.today)})}
             icon={ReceiptText}
             tone="warning"
             change={expenseChange}
@@ -242,7 +245,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
           <CommandKpiCard
             label={t('kpi-collections','إجمالي التحصيلات')}
             value={commandFormatters.money(collections.total)}
-            hint={`${commandFormatters.count(collections.count)} حركة تحصيل`}
+            hint={tp('exec-kpi-collections-hint','{count} حركة تحصيل',{count:commandFormatters.count(collections.count)})}
             icon={Banknote}
             tone="positive"
             change={collectionChange}
@@ -252,7 +255,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
 <CommandKpiCard
             label={t('kpi-receivables','المديونيات المستحقة')}
             value={commandFormatters.money(receivables.total)}
-            hint={`${commandFormatters.count(receivables.overdueCount)} فاتورة متأخرة · ${shortMoney(receivables.overdueTotal)}`}
+            hint={tp('exec-kpi-receivables-hint','{count} فاتورة متأخرة · {amount}',{count:commandFormatters.count(receivables.overdueCount),amount:shortMoney(receivables.overdueTotal)})}
             icon={Wallet}
             tone={receivables.overdueCount > 0 ? 'warning' : 'default'}
             onClick={open('receivables')}
@@ -307,7 +310,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
           <CommandKpiCard
             label={t('exec-kpi-cash','أرصدة الخزائن والبنوك',(name)=>`أرصدة خزائن ${name} وبنوكه`)}
             value={commandFormatters.money(liquidity.total)}
-            hint={`نقدية ${shortMoney(liquidity.cashTotal)} · بنوك ${shortMoney(liquidity.bankTotal)}`}
+            hint={tp('exec-kpi-cash-hint','نقدية {cash} · بنوك {bank}',{cash:shortMoney(liquidity.cashTotal),bank:shortMoney(liquidity.bankTotal)})}
             icon={Landmark}
             tone="info"
             onClick={open('cashBalance')}
@@ -315,7 +318,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
           <CommandKpiCard
             label={t('kpi-inventory','قيمة المخزون الحالية')}
             value={commandFormatters.money(inventory.costValue)}
-            hint={`${commandFormatters.count(inventory.productCount)} صنف · ${commandFormatters.numberAr(inventory.totalQuantity)} وحدة`}
+            hint={tp('exec-kpi-inventory-hint','{count} صنف · {qty} وحدة',{count:commandFormatters.count(inventory.productCount),qty:commandFormatters.numberAr(inventory.totalQuantity)})}
             icon={Boxes}
             tone="default"
             onClick={open('inventoryValue')}
@@ -331,7 +334,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
           <CommandKpiCard
             label={t('kpi-purchases','المشتريات')}
             value={commandFormatters.money(sales.purchases)}
-            hint={`${commandFormatters.count(sales.purchaseCount)} فاتورة توريد`}
+            hint={tp('exec-kpi-purchases-hint','{count} فاتورة توريد',{count:commandFormatters.count(sales.purchaseCount)})}
             icon={ShoppingBag}
             tone="warning"
             onClick={open('purchases')}
@@ -339,7 +342,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
           <CommandKpiCard
             label={t('kpi-low-stock','نواقص المخزون')}
             value={`${commandFormatters.count(inventory.lowStockCount)} صنف`}
-            hint={`${commandFormatters.count(inventory.outOfStockCount)} صنف نفد من المخزن`}
+            hint={tp('exec-kpi-lowstock-hint','{count} صنف نفد من المخزن',{count:commandFormatters.count(inventory.outOfStockCount)})}
             icon={AlertTriangle}
             tone={inventory.lowStockCount > 0 ? 'negative' : 'positive'}
             onClick={open('lowStock')}
@@ -347,7 +350,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
           <CommandKpiCard
             label={t('kpi-slow','الأصناف الراكدة')}
             value={`${commandFormatters.count(data.slowMoving.length)} صنف`}
-            hint={`قيمة ${shortMoney(slowMovingValue)} بدون بيع ٦٠ يومًا`}
+            hint={tp('exec-kpi-slow-hint','قيمة {amount} بدون بيع ٦٠ يومًا',{amount:shortMoney(slowMovingValue)})}
             icon={TrendingDown}
             tone={data.slowMoving.length > 0 ? 'warning' : 'positive'}
             onClick={open('slowMoving')}
@@ -366,7 +369,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
             <CommandKpiCard
               label={t('exec-mfg-active','أوامر إنتاج نشطة')}
               value={commandFormatters.count(data.manufacturing.activeOrders)}
-              hint={`${commandFormatters.count(data.manufacturing.inProgressOrders)} قيد التنفيذ`}
+              hint={tp('exec-mfg-active-hint','{count} قيد التنفيذ',{count:commandFormatters.count(data.manufacturing.inProgressOrders)})}
               icon={Factory}
               tone="info"
               onClick={open('manufacturing')}
@@ -374,7 +377,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
             <CommandKpiCard
               label={t('exec-mfg-done','أُنجزت في الفترة')}
               value={commandFormatters.count(data.manufacturing.completedInPeriod)}
-              hint={`${commandFormatters.numberAr(data.manufacturing.completedQuantity)} وحدة`}
+              hint={tp('exec-mfg-done-hint','{count} وحدة',{count:commandFormatters.numberAr(data.manufacturing.completedQuantity)})}
               icon={Package}
               tone="positive"
               onClick={open('manufacturing')}
@@ -382,7 +385,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
             <CommandKpiCard
               label={t('exec-mfg-wip','قيمة WIP (مواد)')}
               value={shortMoney(data.manufacturing.wipMaterialCost)}
-              hint={`${commandFormatters.count(data.manufacturing.wipOrders)} أمر قيد التجهيز`}
+              hint={tp('exec-mfg-wip-hint','{count} أمر قيد التجهيز',{count:commandFormatters.count(data.manufacturing.wipOrders)})}
               icon={Boxes}
               tone="default"
               onClick={open('manufacturing')}
@@ -390,7 +393,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
             <CommandKpiCard
               label={t('exec-mfg-shortages','نواقص مواد الإنتاج')}
               value={commandFormatters.count(data.manufacturing.materialShortages)}
-              hint="عناصر مطلوبة غير متوفرة في المخزون"
+              hint={t('exec-mfg-shortages-hint','عناصر مطلوبة غير متوفرة في المخزون')}
               icon={AlertTriangle}
               tone={data.manufacturing.materialShortages > 0 ? 'negative' : 'positive'}
               onClick={open('manufacturing')}
@@ -398,7 +401,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
             <CommandKpiCard
               label={t('exec-mfg-bom','مكوّنات BOM حرجة')}
               value={commandFormatters.count(data.manufacturing.bomStockAlerts)}
-              hint="مكوّنات نشطة تحت حد الطلب"
+              hint={t('exec-mfg-bom-hint','مكوّنات نشطة تحت حد الطلب')}
               icon={AlertTriangle}
               tone={data.manufacturing.bomStockAlerts > 0 ? 'warning' : 'positive'}
               onClick={open('manufacturing')}
@@ -407,8 +410,8 @@ export const ExecutiveCommandCenter: React.FC = () => {
               label={t('exec-mfg-target','الإنتاج: مستهدف / فعلي')}
               value={data.manufacturing.targetQty ? `${commandFormatters.numberAr(data.manufacturing.producedQty ?? 0)} / ${commandFormatters.numberAr(data.manufacturing.targetQty)}` : '—'}
               hint={data.manufacturing.targetQty
-                ? `تحقيق ${Math.round(((data.manufacturing.producedQty ?? 0) / (data.manufacturing.targetQty || 1)) * 100)}% — سليم ${commandFormatters.numberAr(data.manufacturing.goodQty ?? 0)}`
-                : 'لا توجد سجلات ورديات في الفترة'}
+                ? tp('exec-mfg-target-hint-ok','تحقيق {pct}% — سليم {qty}',{pct:String(Math.round(((data.manufacturing.producedQty ?? 0) / (data.manufacturing.targetQty || 1)) * 100)),qty:commandFormatters.numberAr(data.manufacturing.goodQty ?? 0)})
+                : t('exec-mfg-target-hint-empty','لا توجد سجلات ورديات في الفترة')}
               icon={Target}
               tone={data.manufacturing.targetQty && (data.manufacturing.producedQty ?? 0) >= (data.manufacturing.targetQty || 1) ? 'positive' : 'info'}
               onClick={open('manufacturing')}
@@ -416,7 +419,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
             <CommandKpiCard
               label={t('exec-mfg-scrap','نسبة الهالك')}
               value={data.manufacturing.scrapRate !== undefined ? `${data.manufacturing.scrapRate}%` : '—'}
-              hint={`هالك ${commandFormatters.numberAr(data.manufacturing.scrapQty ?? 0)} من ${commandFormatters.numberAr(data.manufacturing.producedQty ?? 0)} منتج`}
+              hint={tp('exec-mfg-scrap-hint','هالك {scrap} من {produced} منتج',{scrap:commandFormatters.numberAr(data.manufacturing.scrapQty ?? 0),produced:commandFormatters.numberAr(data.manufacturing.producedQty ?? 0)})}
               icon={Gauge}
               tone={(data.manufacturing.scrapRate ?? 0) > 5 ? 'negative' : (data.manufacturing.scrapRate ?? 0) > 0 ? 'warning' : 'positive'}
               onClick={open('manufacturing')}
@@ -424,7 +427,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
             <CommandKpiCard
               label={t('exec-mfg-downtime','توقف الماكينات')}
               value={data.manufacturing.downtimeMinutes !== undefined ? `${commandFormatters.numberAr(data.manufacturing.downtimeMinutes ?? 0)} د` : '—'}
-              hint="دقائق التوقف المسجلة في الفترة"
+              hint={t('exec-mfg-downtime-hint','دقائق التوقف المسجلة في الفترة')}
               icon={Timer}
               tone={(data.manufacturing.downtimeMinutes ?? 0) > 240 ? 'negative' : (data.manufacturing.downtimeMinutes ?? 0) > 0 ? 'warning' : 'positive'}
               onClick={open('manufacturing')}
@@ -432,7 +435,7 @@ export const ExecutiveCommandCenter: React.FC = () => {
             <CommandKpiCard
               label={t('exec-mfg-ontime','الالتزام بالمواعيد')}
               value={data.manufacturing.onTimeRate !== undefined && data.manufacturing.onTimeRate !== null ? `${data.manufacturing.onTimeRate}%` : '—'}
-              hint="أوامر مكتملة في موعدها من المكتملة في الفترة"
+              hint={t('exec-mfg-ontime-hint','أوامر مكتملة في موعدها من المكتملة في الفترة')}
               icon={Package}
               tone={(data.manufacturing.onTimeRate ?? 100) >= 90 ? 'positive' : (data.manufacturing.onTimeRate ?? 100) >= 70 ? 'warning' : 'negative'}
               onClick={open('manufacturing')}

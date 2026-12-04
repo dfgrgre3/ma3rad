@@ -8,6 +8,8 @@ import { CeramicMath } from '../../utils/products/ceramicMath';
 import type { DashboardMetrics, MonthlyComparison } from '../../services/domains/finance/AccountingService';
 import type { TodayOperationsSummary } from '../../services/domains/dashboard/DashboardMetricsService';
 import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
+import { isActivityPathHidden } from '../../config/activityPageVisibility';
+import { getEffectiveBusinessType } from '../../services/domains/config/BusinessTypeService';
 
 export interface OverviewKpiGridProps {
   metrics: DashboardMetrics;
@@ -34,6 +36,7 @@ export const TONE_CLASS: Record<NonNullable<KpiTileProps['tone']>, string> = {
 };
 
 export const KpiTile: React.FC<KpiTileProps> = ({ label, value, hint, icon: Icon, tone = 'default', to }) => {
+  const ui = useActivityElements('/dashboard');
   const content = (
     <>
       <span className="absolute inset-y-0 right-0 w-1 bg-[#0078d4] opacity-70" aria-hidden="true" />
@@ -52,7 +55,7 @@ export const KpiTile: React.FC<KpiTileProps> = ({ label, value, hint, icon: Icon
  }`;
 
   return to ? (
-    <Link to={to} className={className} aria-label={`فتح سجلات ${label}`}>
+    <Link to={to} className={className} aria-label={(ui['kpi-open-records']?.label ?? 'فتح سجلات {label}').replace('{label}', label)}>
       {content}
     </Link>
   ) : (
@@ -63,7 +66,14 @@ export const KpiTile: React.FC<KpiTileProps> = ({ label, value, hint, icon: Icon
 export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, monthlyComparison, profitMarginPercent, averageTicket, todayOps }) => {
   const ui = useActivityElements('/dashboard');
   const t = (id: string, fallback: string) => ui[id]?.label ?? fallback;
+  const tp = (id: string, fallback: string, vars: Record<string, string>) =>
+    Object.entries(vars).reduce((text, [key, value]) => text.replaceAll(`{${key}}`, value), t(id, fallback));
   const shown = (id: string) => ui[id]?.visible !== false;
+  // أنشطة بدون صفحة /sales (مثل التصنيع) تُوجَّه سجلات المبيعات إلى مبيعات اليوم.
+  const businessType = getEffectiveBusinessType();
+  const salesTo = isActivityPathHidden('/sales', businessType) && !isActivityPathHidden('/daily/sales', businessType)
+    ? '/daily/sales'
+    : '/sales';
   const salesGrowth = (metrics.previousMonthSales ?? 0) > 0 && typeof metrics.salesGrowthRate === 'number' && Number.isFinite(metrics.salesGrowthRate)
     ? metrics.salesGrowthRate
     : null;
@@ -93,8 +103,8 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
             label={t('kpi-today-sales','مبيعات اليوم')}
             icon={ShoppingCart}
             value={formatMoney(metrics.todaySales)}
-            hint={hasSales ? `${formatCount(metrics.salesCount)} فاتورة اليوم` : 'لا توجد مبيعات مسجلة اليوم'}
-            to="/sales"
+            hint={hasSales ? tp('kpi-today-sales-hint','{count} فاتورة اليوم',{count:formatCount(metrics.salesCount)}) : t('kpi-today-sales-empty','لا توجد مبيعات مسجلة اليوم')}
+            to={salesTo}
           />
 
           <KpiTile
@@ -102,9 +112,9 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
             icon={TrendingUp}
             value={formatMoney(metrics.monthSales)}
             hint={salesGrowth !== null
-              ? growthHint(salesGrowth, 'مقارنة بنفس الفترة من الشهر السابق')
-              : 'لا تتوفر مبيعات للفترة السابقة للمقارنة'}
-            to="/sales"
+              ? growthHint(salesGrowth, t('kpi-month-sales-hint','مقارنة بنفس الفترة من الشهر السابق'))
+              : t('kpi-month-sales-empty','لا تتوفر مبيعات للفترة السابقة للمقارنة')}
+            to={salesTo}
           />
 
           <KpiTile
@@ -112,7 +122,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
             icon={DollarSign}
             tone={(metrics.netProfit ?? 0) < 0 ? 'negative' : 'positive'}
             value={formatMoney(metrics.netProfit)}
-            hint={hasSales ? `من بداية الشهر · هامش الربح ${profitMarginPercent}%` : 'لا توجد أرباح مسجلة بعد'}
+            hint={hasSales ? tp('kpi-net-profit-hint','من بداية الشهر · هامش الربح {pct}%',{pct:profitMarginPercent}) : t('kpi-net-profit-empty','لا توجد أرباح مسجلة بعد')}
             to="/finance"
           />
 
@@ -120,8 +130,8 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
             label={t('kpi-avg-ticket','متوسط الفاتورة')}
             icon={CreditCard}
             value={formatMoney(averageTicket)}
-            hint={hasSales ? 'متوسط قيمة فواتير اليوم' : 'لا توجد فواتير حتى الآن'}
-            to="/sales"
+            hint={hasSales ? t('kpi-avg-ticket-hint','متوسط قيمة فواتير اليوم') : t('kpi-avg-ticket-empty','لا توجد فواتير حتى الآن')}
+            to={salesTo}
           />
 
           {shown('kpi-receivables') && (
@@ -130,7 +140,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
             icon={Wallet}
             tone={(metrics.totalReceivables ?? 0) > 0 ? 'warning' : 'default'}
             value={formatMoney(metrics.totalReceivables)}
-            hint={(metrics.totalReceivables ?? 0) > 0 ? 'إجمالي المستحقات القائمة' : metrics.totalReceivables == null ? 'يتطلب صلاحية عرض الذمم' : 'لا توجد ديون مستحقة'}
+            hint={(metrics.totalReceivables ?? 0) > 0 ? t('kpi-receivables-hint','إجمالي المستحقات القائمة') : metrics.totalReceivables == null ? t('kpi-receivables-denied','يتطلب صلاحية عرض الذمم') : t('kpi-receivables-empty','لا توجد ديون مستحقة')}
             to="/finance/debts"
           />
 )}
@@ -141,10 +151,10 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
             value={monthlyComparison ? formatCount(monthlyComparison.currentMonthInvoices) : '—'}
             hint={monthlyComparison
               ? invoiceGrowth !== null
-                ? growthHint(invoiceGrowth, `مقارنة بالشهر السابق · ${formatCount(monthlyComparison.previousMonth.invoices)} فاتورة`)
-                : `حتى الآن · الشهر السابق ${formatCount(monthlyComparison.previousMonth.invoices)} فاتورة`
-              : 'بيانات المقارنة غير متاحة'}
-            to="/sales"
+                ? growthHint(invoiceGrowth, tp('kpi-invoices-compare','مقارنة بالشهر السابق · {prev}',{prev:`${formatCount(monthlyComparison.previousMonth.invoices)} فاتورة`}))
+                : tp('kpi-invoices-sofar','حتى الآن · الشهر السابق {prev}',{prev:`${formatCount(monthlyComparison.previousMonth.invoices)} فاتورة`})
+              : t('kpi-invoices-unavailable','بيانات المقارنة غير متاحة')}
+            to={salesTo}
           />
         </div>
       </section>
@@ -161,7 +171,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
               icon={ShoppingBag}
               tone="warning"
               value={formatMoney(todayOps.purchasesTotal)}
-              hint={`${formatCount(todayOps.purchasesCount)} فاتورة توريد`}
+              hint={tp('kpi-purchases-hint','{count} فاتورة توريد',{count:formatCount(todayOps.purchasesCount)})}
               to="/purchases"
             />
             <KpiTile
@@ -169,7 +179,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
               icon={ReceiptText}
               tone="warning"
               value={formatMoney(todayOps.expensesTotal)}
-              hint={`${formatCount(todayOps.expensesCount)} حركة مصروف`}
+              hint={tp('kpi-expenses-hint','{count} حركة مصروف',{count:formatCount(todayOps.expensesCount)})}
               to="/finance/expenses"
             />
             <KpiTile
@@ -177,7 +187,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
               icon={Banknote}
               tone="positive"
               value={formatMoney(todayOps.collectionsTotal)}
-              hint={`${formatCount(todayOps.collectionsCount)} حركة تحصيل`}
+              hint={tp('kpi-collections-hint','{count} حركة تحصيل',{count:formatCount(todayOps.collectionsCount)})}
               to="/finance/debts"
             />
             <KpiTile
@@ -185,7 +195,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
               icon={ArrowLeftRight}
               tone={todayOps.netCashFlow < 0 ? 'negative' : 'positive'}
               value={formatMoney(todayOps.netCashFlow)}
-              hint={`داخل ${formatMoney(todayOps.cashInflow)} · خارج ${formatMoney(todayOps.cashOutflow)}`}
+              hint={tp('kpi-net-cash-hint','داخل {in} · خارج {out}',{in:formatMoney(todayOps.cashInflow),out:formatMoney(todayOps.cashOutflow)})}
             />
             {shown('kpi-new-debt') && (
 <KpiTile
@@ -193,7 +203,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
               icon={HandCoins}
               tone={todayOps.newDebtTotal != null && todayOps.newDebtTotal > 0 ? 'warning' : 'default'}
               value={todayOps.newDebtTotal == null ? '—' : formatMoney(todayOps.newDebtTotal)}
-              hint={todayOps.newDebtTotal == null ? 'يتطلب صلاحية متابعة الديون' : `${formatCount(todayOps.newDebtCount)} فاتورة آجلة اليوم`}
+              hint={todayOps.newDebtTotal == null ? t('kpi-new-debt-denied','يتطلب صلاحية متابعة الديون') : tp('kpi-new-debt-hint','{count} فاتورة آجلة اليوم',{count:formatCount(todayOps.newDebtCount)})}
               to="/finance/debts"
             />
 )}
@@ -203,7 +213,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
               icon={CalendarClock}
               tone={todayOps.dueInstallmentsTotal != null && todayOps.dueInstallmentsTotal > 0 ? 'warning' : 'default'}
               value={todayOps.dueInstallmentsTotal == null ? '—' : formatMoney(todayOps.dueInstallmentsTotal)}
-              hint={todayOps.dueInstallmentsTotal == null ? 'يتطلب صلاحية متابعة الديون' : `${formatCount(todayOps.dueInstallmentsCount)} قسط مستحق`}
+              hint={todayOps.dueInstallmentsTotal == null ? t('kpi-new-debt-denied','يتطلب صلاحية متابعة الديون') : tp('kpi-due-installments-hint','{count} قسط مستحق',{count:formatCount(todayOps.dueInstallmentsCount)})}
               to="/finance/installments"
             />
 )}
@@ -213,7 +223,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
               icon={Truck}
               tone={todayOps.supplierOutstandingTotal != null && todayOps.supplierOutstandingTotal > 0 ? 'warning' : 'default'}
               value={todayOps.supplierOutstandingTotal == null ? '—' : formatMoney(todayOps.supplierOutstandingTotal)}
-              hint="إجمالي المتبقي على فواتير التوريد"
+              hint={t('kpi-supplier-outstanding-hint','إجمالي المتبقي على فواتير التوريد')}
               to="/purchases"
             />
 )}
@@ -221,7 +231,7 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
               label={t('kpi-operations-count','عدد العمليات اليوم')}
               icon={ListChecks}
               value={formatCount(todayOps.operationsCount)}
-              hint="فواتير بيع وتوريد + مصروفات + تحصيلات"
+              hint={t('kpi-operations-count-hint','فواتير بيع وتوريد + مصروفات + تحصيلات')}
             />
           </div>
         </section>
@@ -237,13 +247,13 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
             label={t('kpi-inventory-value','قيمة المخزون بالتكلفة')}
             icon={Package}
             value={metrics.inventoryValuationUnavailable ? 'غير متاح' : metrics.inventoryValuationCost == null ? '—' : formatMoney(metrics.inventoryValuationCost)}
-            hint={metrics.inventoryValuationUnavailable 
-              ? 'تقييم المخزون غير متاح (خطأ FIFO - راجع المخزون)' 
+            hint={metrics.inventoryValuationUnavailable
+              ? t('kpi-inventory-error','تقييم المخزون غير متاح (خطأ FIFO - راجع المخزون)')
               : metrics.inventoryValuationCost == null
-                ? 'يتطلب صلاحية عرض المخزون'
-                : metrics.inventoryValuationCost > 0 
-                  ? 'تقييم المخزون الحالي' 
-                  : 'لا توجد قيمة مخزون مسجلة'}
+                ? t('kpi-inventory-denied','يتطلب صلاحية عرض المخزون')
+                : metrics.inventoryValuationCost > 0
+                  ? t('kpi-inventory-value-hint','تقييم المخزون الحالي')
+                  : t('kpi-inventory-value-empty','لا توجد قيمة مخزون مسجلة')}
             to="/inventory"
           />
 
@@ -251,8 +261,8 @@ export const OverviewKpiGrid: React.FC<OverviewKpiGridProps> = ({ metrics, month
             label={t('kpi-low-stock','نواقص المخزون')}
             icon={AlertTriangle}
             tone={(metrics.lowStockCount ?? 0) > 0 ? 'negative' : 'positive'}
-            value={metrics.lowStockCount == null ? '—' : `${formatCount(metrics.lowStockCount)} صنف`}
-            hint={metrics.lowStockCount == null ? 'يتطلب صلاحية عرض المخزون' : metrics.lowStockCount > 0 ? 'أصناف بلغت حد إعادة الطلب' : 'المخزون بمستوى آمن'}
+            value={metrics.lowStockCount == null ? '—' : tp('kpi-low-stock-value','{count} صنف',{count:formatCount(metrics.lowStockCount)})}
+            hint={metrics.lowStockCount == null ? t('kpi-inventory-denied','يتطلب صلاحية عرض المخزون') : metrics.lowStockCount > 0 ? t('kpi-low-stock-hint','أصناف بلغت حد إعادة الطلب') : t('kpi-low-stock-empty','المخزون بمستوى آمن')}
             to="/inventory/reorder-planning"
           />
         </div>

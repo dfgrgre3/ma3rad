@@ -7,6 +7,8 @@ import { commandFormatters } from '../../../services/domains/dashboard/Executive
 import type { DrilldownKey, DrilldownResult } from '../../../types/dashboard/executiveCommand';
 import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
 import { useBusinessProfileMeta } from '../../../hooks/domains/config/useBusinessTerm';
+import { getEffectiveBusinessType } from '../../../services/domains/config/BusinessTypeService';
+import { isActivityPathHidden } from '../../../config/activityPageVisibility';
 
 interface DrilldownModalProps {
   open: boolean;
@@ -40,6 +42,25 @@ const FULL_RECORD_ROUTE: Partial<Record<DrilldownKey, string>> = {
   comparison: '/reports?tab=finance',
 };
 
+/**
+ * «فتح السجل الكامل» يتبع صفحة السجلات الخاصة بكل نشاط: المصنع بلا /sales
+ * فيوجَّه إلى أوامر الإنتاج/مبيعات اليوم، والمطعم إلى سجل طلباته.
+ */
+const ACTIVITY_RECORD_ROUTES: Record<string, Partial<Record<DrilldownKey, string>>> = {
+  manufacturing: {
+    sales: '/daily/sales',
+    salesMonth: '/daily/sales',
+    salesToday: '/daily/sales',
+    topProducts: '/products',
+  },
+  restaurant: {
+    sales: '/restaurant/orders',
+    salesMonth: '/restaurant/orders',
+    salesToday: '/restaurant/orders',
+    topProducts: '/restaurant/menu',
+  },
+};
+
 function formatCell(value: string | number | null, type: DrilldownResult['columns'][number]['type']): string {
   if (value === null || value === undefined || value === '') return '—';
   if (typeof value !== 'number') return String(value);
@@ -57,7 +78,14 @@ export const DrilldownModal: React.FC<DrilldownModalProps> = ({
   onClose,
   onRetry,
 }) => {
-  const route = result ? FULL_RECORD_ROUTE[result.key] : undefined;
+  const businessType = getEffectiveBusinessType();
+  const override = result ? ACTIVITY_RECORD_ROUTES[businessType]?.[result.key] : undefined;
+  const baseRoute = result ? FULL_RECORD_ROUTE[result.key] : undefined;
+  const route = override && !isActivityPathHidden(override, businessType)
+    ? override
+    : baseRoute && !isActivityPathHidden(baseRoute.split('?')[0], businessType)
+      ? baseRoute
+      : undefined;
   const ui = useActivityElements('/dashboard/executive');
   const profileMeta = useBusinessProfileMeta();
   const isCustom = profileMeta.businessType === 'custom';

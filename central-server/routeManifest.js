@@ -791,6 +791,11 @@ const ROUTE_MANIFEST = [
   route('/api/v1/tenant/v1/sync/events', ['GET'], { GET: ['tenant.sync.pull'] }),
   route('/api/v1/tenant/v1/sync/records', ['GET'], { GET: ['tenant.sync.pull'] }),
   route('/api/v1/tenant/v1/sync/summary', ['GET'], { GET: ['tenant.sync.pull'] }),
+  // ERP business-data reads over synced records (latest state + history).
+  route('/api/v1/tenant/v1/erp/types', ['GET'], { GET: ['tenant.sync.pull'] }),
+  route('/api/v1/tenant/v1/erp/:entityType', ['GET'], { GET: ['tenant.sync.pull'] }),
+  route('/api/v1/tenant/v1/erp/:entityType/:entityId', ['GET'], { GET: ['tenant.sync.pull'] }),
+  route('/api/v1/tenant/v1/erp/:entityType/:entityId/history', ['GET'], { GET: ['tenant.sync.pull'] }),
 
   // ── Client-owned endpoints (device-authenticated, served by this server) ──
   route('/api/v1/licensing/activate', ['POST'], null),

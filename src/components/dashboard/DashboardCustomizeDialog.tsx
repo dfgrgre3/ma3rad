@@ -236,7 +236,7 @@ export const DashboardCustomizeDialog: React.FC<DashboardCustomizeDialogProps> =
                     onChange={() => toggleIn(widgets, id, setWidgets)}
                     className="h-4 w-4 shrink-0 accent-[#0078d4]"
                   />
-                  <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-[#1b1b1b] dark:text-[#f0f0f0]">{label}</span>
+                  <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-[#1b1b1b] dark:text-[#f0f0f0]">{t(`widget-meta-${id}`, label)}</span>
                 </label>
               ))}
             </>

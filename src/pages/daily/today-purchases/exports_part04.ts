@@ -9,15 +9,17 @@ export const printPurchaseInvoice = ({
   currency,
   storeName,
   toast,
+  L,
 }: {
   row: DailyPurchaseRow;
   items: DailyPurchaseItemRow[];
   currency: string;
   storeName: string;
   toast: ToastApi;
+  L?: (id: string, fallback: string) => string;
 }) => {
   try {
-    const html = buildPurchaseInvoiceHtml(row, items, currency, storeName);
+    const html = buildPurchaseInvoiceHtml(row, items, currency, storeName, L);
     printHtml(html);
   } catch (e: any) {
     toast.error(e?.message || 'تعذر طباعة الفاتورة');

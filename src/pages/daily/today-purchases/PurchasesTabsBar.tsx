@@ -1,6 +1,7 @@
 import React from 'react';
 import { Download, Package, ReceiptText, Truck, Wallet } from 'lucide-react';
 import type { NumberFormatter, TabKey } from '../../../types/dashboard/todayPurchases';
+import { usePurchaseLabels } from './usePurchaseLabels';
 
 export interface PurchasesTabsBarProps {
   tab: TabKey;
@@ -18,14 +19,16 @@ export const PurchasesTabsBar: React.FC<PurchasesTabsBarProps> = ({
   tab, tabCounts, onTabChange,
   onExportInvoices, onExportItems, onExportSuppliers, onExportPayments, plain,
   canViewPayments = true,
-}) => (
-  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 sm:px-4" role="tablist" aria-label="أقسام مشتريات اليوم">
+}) => {
+  const { L } = usePurchaseLabels();
+  return (
+  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 sm:px-4" role="tablist" aria-label={L('tabs-aria', 'أقسام مشتريات اليوم')}>
     <div className="flex flex-wrap items-center gap-1">
       {([
-        { key: 'invoices', label: 'فواتير التوريد', icon: ReceiptText },
-        { key: 'items', label: 'الأصناف', icon: Package },
-        { key: 'suppliers', label: 'الموردون', icon: Truck },
-        { key: 'payments', label: 'سداد الموردين', icon: Wallet },
+        { key: 'invoices', label: L('tab-invoices', 'فواتير التوريد'), icon: ReceiptText },
+        { key: 'items', label: L('tab-items', 'الأصناف'), icon: Package },
+        { key: 'suppliers', label: L('tab-suppliers', 'الموردون'), icon: Truck },
+        { key: 'payments', label: L('tab-payments', 'سداد الموردين'), icon: Wallet },
       ] as { key: TabKey; label: string; icon: React.ElementType }[]).filter((entry) => entry.key !== 'payments' || canViewPayments).map((entry) => {
         const TabIcon = entry.icon;
         const active = tab === entry.key;
@@ -68,4 +71,5 @@ export const PurchasesTabsBar: React.FC<PurchasesTabsBarProps> = ({
       )}
     </div>
   </div>
-);
+  );
+};

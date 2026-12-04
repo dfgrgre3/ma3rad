@@ -143,7 +143,7 @@
     {
       "id": "today_sales",
       "label": {
-        "ar": "مبيعات اليوم",
+        "ar": "مبيعات البلاط اليوم",
         "en": "today_sales"
       },
       "source": "sales",
@@ -152,7 +152,7 @@
     {
       "id": "month_sales",
       "label": {
-        "ar": "مبيعات الشهر",
+        "ar": "مبيعات البلاط بالشهر",
         "en": "month_sales"
       },
       "source": "sales",
@@ -161,7 +161,7 @@
     {
       "id": "gross_profit",
       "label": {
-        "ar": "مجمل الربح",
+        "ar": "مجمل ربح البلاط",
         "en": "gross_profit"
       },
       "source": "sales",
@@ -170,7 +170,7 @@
     {
       "id": "avg_order",
       "label": {
-        "ar": "متوسط الفاتورة",
+        "ar": "متوسط فاتورة البلاط",
         "en": "avg_order"
       },
       "source": "sales",
@@ -179,7 +179,7 @@
     {
       "id": "low_stock",
       "label": {
-        "ar": "نواقص المخزون",
+        "ar": "نواقص تصاميم البلاط",
         "en": "low_stock"
       },
       "source": "inventory",
@@ -188,7 +188,7 @@
     {
       "id": "receivables",
       "label": {
-        "ar": "ديون العملاء",
+        "ar": "مستحقات العملاء والمقاولين",
         "en": "receivables"
       },
       "source": "finance",

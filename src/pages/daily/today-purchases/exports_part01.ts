@@ -17,22 +17,25 @@ export interface PurchaseExportContext {
   plain: NumberFormatter;
   fmt: NumberFormatter;
   toast: ToastApi;
+  L: (id: string, fallback: string) => string;
+  tpl: (id: string, fallback: string, vars: Record<string, string>) => string;
 }
 
-export const exportPurchaseInvoices = ({ date, data, rows, plain, toast }: PurchaseExportContext) => {
+export const exportPurchaseInvoices = ({ date, data, rows, plain, toast, L, tpl }: PurchaseExportContext) => {
   if (!data) return;
+  const unit = L('unit-invoice', 'فاتورة توريد');
   try {
     exportToExcel({
-      title: 'كشف مشتريات اليوم',
-      subtitle: `${formatDay(date)} — ${plain(data.summary.count)} فاتورة`,
+      title: L('xls-invoices-title', 'كشف مشتريات اليوم'),
+      subtitle: `${formatDay(date)} — ${tpl('chip-count', '{count} {unit}', { count: plain(data.summary.count), unit })}`,
       columns: [
-        { key: 'invoiceNumber', label: 'الفاتورة' },
-        { key: 'supplierInvoiceNumber', label: 'فاتورة المورد' },
+        { key: 'invoiceNumber', label: L('col-invoice', 'الفاتورة') },
+        { key: 'supplierInvoiceNumber', label: L('col-supplier-invoice', 'فاتورة المورد') },
         { key: 'time', label: 'الوقت' },
-        { key: 'supplierName', label: 'المورد' },
+        { key: 'supplierName', label: L('col-supplier', 'المورد') },
         { key: 'supplierPhone', label: 'الهاتف' },
-        { key: 'warehouseName', label: 'المخزن' },
-        { key: 'itemsCount', label: 'الأصناف' },
+        { key: 'warehouseName', label: L('col-warehouse', 'المخزن') },
+        { key: 'itemsCount', label: L('tab-items', 'الأصناف') },
         { key: 'subtotal', label: 'قبل الخصم' },
         { key: 'discount', label: 'الخصم' },
         { key: 'tax', label: 'الضريبة' },
@@ -54,7 +57,7 @@ export const exportPurchaseInvoices = ({ date, data, rows, plain, toast }: Purch
       fileName: `daily-purchases-${date}`,
       permission: 'purchases.export',
     });
-    toast.success('تم تصدير فواتير التوريد');
+    toast.success(L('toast-invoices', 'تم تصدير فواتير التوريد'));
   } catch (e: any) {
     toast.error(e?.message || 'تعذر تصدير الفواتير');
   }

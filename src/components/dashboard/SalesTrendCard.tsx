@@ -5,6 +5,8 @@ import { CeramicMath } from '../../utils/products/ceramicMath';
 import type { SalesTrendPoint } from '../../types/dashboard/components';
 import { ArrowUpRight } from 'lucide-react';
 import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
+import { isActivityPathHidden } from '../../config/activityPageVisibility';
+import { getEffectiveBusinessType } from '../../services/domains/config/BusinessTypeService';
 
 interface SalesTrendCardProps {
   chartData: SalesTrendPoint[];
@@ -14,6 +16,10 @@ export const SalesTrendCard: React.FC<SalesTrendCardProps> = ({ chartData }) => 
   const ui = useActivityElements('/dashboard');
   const t = (id: string, fallback: string) => ui[id]?.label ?? fallback;
   const shown = (id: string) => ui[id]?.visible !== false;
+  const businessType = getEffectiveBusinessType();
+  const salesTo = isActivityPathHidden('/sales', businessType) && !isActivityPathHidden('/daily/sales', businessType)
+    ? '/daily/sales'
+    : '/sales';
   const hasSales = chartData.some((point) => point.sales !== 0);
 
   return (
@@ -23,7 +29,7 @@ export const SalesTrendCard: React.FC<SalesTrendCardProps> = ({ chartData }) => 
           <h3 className="text-[12px] font-extrabold text-[#1b1b1b] dark:text-[#f0f0f0]">{t('sales-trend-title','حركة المبيعات خلال آخر 7 أيام')}</h3>
           <p className="text-[10px] text-[#767676] dark:text-[#a6a6a6]">{t('sales-trend-subtitle','الإيراد اليومي بناءً على الفواتير المعتمدة')}</p>
         </div>
-        <Link to="/sales" className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0067b8] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0078d4] dark:text-[#76c7ff]">
+        <Link to={salesTo} className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0067b8] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0078d4] dark:text-[#76c7ff]">
           {t('sales-trend-action','سجلات المبيعات')} <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
         </Link>
       </div>

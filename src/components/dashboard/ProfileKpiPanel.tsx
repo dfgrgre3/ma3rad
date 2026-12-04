@@ -118,7 +118,14 @@ export const ProfileKpiPanel: React.FC = () => {
               value = metrics?.profitMargin ?? null;
               break;
             case 'avg_order':
+            case 'avg_ticket':
               value = metrics?.averageOrderValue ?? null;
+              break;
+            case 'today_orders':
+              value = metrics?.salesCount ?? null;
+              break;
+            case 'customer_receivables':
+              value = metrics?.totalReceivables ?? null;
               break;
             case 'total_debt':
               value = execData?.totalDebt ?? metrics?.totalReceivables ?? null;

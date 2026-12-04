@@ -8,6 +8,7 @@ export const buildPurchaseInvoiceHtml = (
   items: DailyPurchaseItemRow[],
   currency: string,
   storeName: string,
+  L: (id: string, fallback: string) => string = (_id, fallback) => fallback,
 ) => {
   const money = (value: number) => `${new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(value) || 0)} ${currency}`;
   const lines = items.map((item, index) => `
@@ -24,7 +25,7 @@ export const buildPurchaseInvoiceHtml = (
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <title>فاتورة توريد ${escapeHtml(row.invoiceNumber)}</title>
+  <title>${escapeHtml(L('doc-kind', 'فاتورة توريد / مشتريات'))} ${escapeHtml(row.invoiceNumber)}</title>
   <style>
     @page { size: A4 portrait; margin: 12mm; }
     body { font-family: 'Segoe UI', Tahoma, Arial, sans-serif; color: #0f172a; margin: 0; padding: 18px; font-size: 12px; }
@@ -45,29 +46,29 @@ export const buildPurchaseInvoiceHtml = (
   <div class="head">
     <div>
       <div class="title">${escapeHtml(storeName || 'CeramiSys ERP')}</div>
-      <div class="muted">فاتورة توريد / مشتريات</div>
+      <div class="muted">${escapeHtml(L('doc-kind', 'فاتورة توريد / مشتريات'))}</div>
     </div>
     <div style="text-align:left">
       <div style="font-weight:800">${escapeHtml(row.invoiceNumber)}</div>
       <div class="muted">${escapeHtml(row.date)}</div>
-      ${row.supplierInvoiceNumber ? `<div class="muted">فاتورة المورد: ${escapeHtml(row.supplierInvoiceNumber)}</div>` : ''}
+      ${row.supplierInvoiceNumber ? `<div class="muted">${escapeHtml(L('doc-supplier-inv', 'فاتورة المورد:'))} ${escapeHtml(row.supplierInvoiceNumber)}</div>` : ''}
     </div>
   </div>
   <div class="grid">
-    <div><strong>المورد:</strong> ${escapeHtml(row.supplierName || '—')}<br/><span class="muted">${escapeHtml(row.supplierPhone || '')}</span></div>
-    <div><strong>المخزن:</strong> ${escapeHtml(row.warehouseName || '—')}</div>
-    <div><strong>طريقة السداد:</strong> ${escapeHtml(PAY_LABEL[row.paymentType] || row.paymentType || '—')}</div>
+    <div><strong>${escapeHtml(L('col-supplier', 'المورد'))}:</strong> ${escapeHtml(row.supplierName || '—')}<br/><span class="muted">${escapeHtml(row.supplierPhone || '')}</span></div>
+    <div><strong>${escapeHtml(L('col-warehouse', 'المخزن'))}:</strong> ${escapeHtml(row.warehouseName || '—')}</div>
+    <div><strong>${escapeHtml(L('col-method', 'طريقة السداد'))}:</strong> ${escapeHtml(PAY_LABEL[row.paymentType] || row.paymentType || '—')}</div>
   </div>
   <table>
-    <thead><tr><th>#</th><th>الصنف</th><th>الكمية</th><th>الكراتين</th><th>تكلفة الوحدة</th><th>الإجمالي</th></tr></thead>
-    <tbody>${lines || '<tr><td colspan="6">لا توجد أصناف</td></tr>'}</tbody>
+    <thead><tr><th>#</th><th>${escapeHtml(L('qp-item', 'الصنف'))}</th><th>${escapeHtml(L('col-qty', 'الكمية'))}</th><th>${escapeHtml(L('col-boxes', 'الكراتين'))}</th><th>${escapeHtml(L('col-cost', 'تكلفة الوحدة'))}</th><th>${escapeHtml(L('col-total', 'الإجمالي'))}</th></tr></thead>
+    <tbody>${lines || `<tr><td colspan="6">${escapeHtml(L('doc-no-items', 'لا توجد أصناف'))}</td></tr>`}</tbody>
   </table>
   <div class="totals">
-    <div class="row"><span>الإجمالي قبل الخصم</span><span>${escapeHtml(money(row.subtotal))}</span></div>
+    <div class="row"><span>${escapeHtml(L('doc-subtotal', 'الإجمالي قبل الخصم'))}</span><span>${escapeHtml(money(row.subtotal))}</span></div>
     <div class="row"><span>الخصم</span><span>${escapeHtml(money(row.discount))}</span></div>
     <div class="row"><span>الضريبة</span><span>${escapeHtml(money(row.tax))}</span></div>
     <div class="row"><span>الشحن</span><span>${escapeHtml(money(row.shippingCost))}</span></div>
-    <div class="row grand"><span>إجمالي الفاتورة</span><span>${escapeHtml(money(row.total))}</span></div>
+    <div class="row grand"><span>${escapeHtml(L('doc-grand', 'إجمالي الفاتورة'))}</span><span>${escapeHtml(money(row.total))}</span></div>
     <div class="row"><span>المدفوع</span><span>${escapeHtml(money(row.paid))}</span></div>
     <div class="row"><span>المتبقي</span><span>${escapeHtml(money(row.remaining))}</span></div>
   </div>
