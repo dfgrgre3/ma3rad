@@ -87,3 +87,64 @@ export async function printKitchenTicketsByStation(input: KotPrintInput): Promis
 
   return printedCount;
 }
+
+export interface KotModificationInput {
+  orderNumber: string;
+  serviceMode: string;
+  tableName?: string | null;
+  /** Human-readable description of what changed, e.g. "الكمية: 2 → 3". */
+  change: string;
+  item: KotLineItem;
+  stations: KotStation[];
+}
+
+/**
+ * Prints a "modification" KOT when a sent order line is edited after it
+ * reached the kitchen (quantity, notes, seat…). Routed to the item's station
+ * printer like regular tickets; falls back to a browser print window when no
+ * station printer is configured.
+ */
+export async function printKitchenModificationTicket(input: KotModificationInput): Promise<number> {
+  const rawPrint = typeof window !== 'undefined' ? (window as any).ceramisys?.printing?.raw : undefined;
+  const station = input.stations.find((s) => s.id === input.item.kitchenStationId && s.isActive !== false);
+  const target = station?.printerTarget?.trim();
+
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+  const now = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+  const itemLines = [
+    `*** تعديل ***`,
+    `طلب: ${input.orderNumber}  (${input.serviceMode})`,
+    input.tableName ? `طاولة: ${input.tableName}` : '',
+    `الوقت: ${now}`,
+    `التغيير: ${input.change}`,
+    '--------------------------------',
+    `${input.item.quantity}x ${input.item.productName}${input.item.seatNumber ? ` [مقعد ${input.item.seatNumber}]` : ''}`,
+    input.item.notes ? `* ${input.item.notes}` : '',
+    '--------------------------------\n\n\n',
+  ].filter(Boolean);
+
+  if (typeof rawPrint === 'function' && target) {
+    const textBytes = new TextEncoder().encode(itemLines.join('\n'));
+    const bytes = new Uint8Array(2 + textBytes.length + 3);
+    bytes.set([0x1b, 0x40], 0);
+    bytes.set(textBytes, 2);
+    bytes.set([0x1d, 0x56, 0x01], 2 + textBytes.length);
+    const isNetwork = target.startsWith('tcp://') || /^\d+\.\d+\.\d+\.\d+/.test(target);
+    try {
+      await rawPrint(Array.from(bytes), target, isNetwork);
+      return 1;
+    } catch { /* fall through to browser print */ }
+  }
+
+  // Fallback: open a small print window so the modification still reaches the kitchen.
+  const w = typeof window !== 'undefined' ? window.open('', '_blank', 'width=320,height=480') : null;
+  if (w) {
+    w.document.write(`<html dir="rtl"><body style="font-family:sans-serif;font-size:14px"><h3>*** تعديل طلب ${esc(input.orderNumber)} ***</h3><div>${esc(input.change)}</div><hr/>${itemLines.map(esc).join('<br/>')}</body></html>`);
+    w.document.close();
+    w.focus();
+    w.print();
+    w.close();
+    return 1;
+  }
+  return 0;
+}

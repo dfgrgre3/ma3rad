@@ -21,6 +21,9 @@ interface PosOrderPanelProps {
   tables: RestaurantTable[];
   tableId: string;
   onPickTable: () => void;
+  waiterName: string;
+  waiterOptions: string[];
+  onWaiterChange: (name: string) => void;
   guestCount: number;
   onGuestCount: (n: number) => void;
   guestName: string;
@@ -51,6 +54,7 @@ interface PosOrderPanelProps {
   onItemQty: (item: RestaurantOrderItem, qty: number) => void;
   onItemStep: (item: RestaurantOrderItem, delta: number) => void;
   onEditOrderItem: (item: RestaurantOrderItem) => void;
+  onEditSentNotes: (item: RestaurantOrderItem) => void;
   onRemoveOrderItem: (item: RestaurantOrderItem) => void;
   onVoidOrderItem: (item: RestaurantOrderItem) => void;
   canVoidKitchen: boolean;
@@ -102,6 +106,23 @@ export const PosOrderPanel: React.FC<PosOrderPanelProps> = (props) => {
                   {p.tableId ? (p.tables.find((t) => t.id === p.tableId)?.label ?? `طاولة ${p.tables.find((t) => t.id === p.tableId)?.tableNumber ?? ''}`) : 'بدون طاولة'}
                 </button>
               </label>
+              {p.tableId && (
+                <label className="flex items-center gap-1 text-[11px] font-bold text-ink-secondary">
+                  <Users size={11} /> النادل
+                  <input
+                    key={p.tableId}
+                    list="restaurant-pos-waiter-options"
+                    className="w-full rounded-lg border border-line px-2 py-1"
+                    defaultValue={p.waiterName}
+                    onBlur={(e) => { if (e.target.value.trim() !== p.waiterName.trim()) p.onWaiterChange(e.target.value); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+                    placeholder="اسم النادل"
+                  />
+                  <datalist id="restaurant-pos-waiter-options">
+                    {p.waiterOptions.map((name) => <option key={name} value={name} />)}
+                  </datalist>
+                </label>
+              )}
               {p.mode === 'DELIVERY' && (
                 <>
                   <label className="text-[11px] font-bold text-ink-secondary">منطقة التوصيل
@@ -193,17 +214,20 @@ export const PosOrderPanel: React.FC<PosOrderPanelProps> = (props) => {
             {item.kitchenStatus !== 'VOID' && (
               <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-line/60 pt-1.5">
                 <div className="flex items-center gap-1">
-                  <button type="button" className={iconBtn} disabled={item.kitchenStatus !== 'NEW'} title="إنقاص الكمية" onClick={() => p.onItemStep(item, -1)}><Minus size={11} /></button>
+                  <button type="button" className={iconBtn} disabled={item.kitchenStatus === 'SERVED'} title="إنقاص الكمية" onClick={() => p.onItemStep(item, -1)}><Minus size={11} /></button>
                   <input
                     type="number" min={0.001} step={1}
                     className="w-12 rounded-md border border-line px-1 py-0.5 text-center text-[11px] font-bold"
                     value={item.quantity}
-                    disabled={item.kitchenStatus !== 'NEW'}
+                    disabled={item.kitchenStatus === 'SERVED'}
                     onChange={(e) => { if (e.target.value !== '') p.onItemQty(item, Number(e.target.value)); }}
                   />
-                  <button type="button" className={iconBtn} disabled={item.kitchenStatus !== 'NEW'} title="زيادة الكمية" onClick={() => p.onItemStep(item, 1)}><Plus size={11} /></button>
+                  <button type="button" className={iconBtn} disabled={item.kitchenStatus === 'SERVED'} title="زيادة الكمية" onClick={() => p.onItemStep(item, 1)}><Plus size={11} /></button>
                 </div>
                 <div className="flex items-center gap-1">
+                  {item.kitchenStatus === 'PREPARING' && (
+                    <button type="button" className={btn} onClick={() => p.onEditSentNotes(item)} title="تعديل ملاحظة المطبخ وإرسال تذكرة تعديل"><Pencil size={11} /> ملاحظة</button>
+                  )}
                   {item.kitchenStatus === 'NEW' && (
                     <>
                       <button type="button" className={btn} onClick={() => p.onEditOrderItem(item)} title="تعديل الإضافات/السعر/الكمية"><Pencil size={11} /> تعديل</button>

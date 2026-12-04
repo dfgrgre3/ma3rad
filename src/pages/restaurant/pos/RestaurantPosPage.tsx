@@ -10,6 +10,8 @@ import { PosPaymentModal } from './components/PosPaymentModal';
 import { PosPendingModal } from './components/PosPendingModal';
 import { PosTablePicker } from './components/PosTablePicker';
 import { PosReceiptModal } from './components/PosReceiptModal';
+import { ConfirmModal } from '../shared/ConfirmModal';
+import { PromptModal } from '../shared/PromptModal';
 
 export const RestaurantPosPage: React.FC = () => {
   const vm = useRestaurantPos();
@@ -28,8 +30,8 @@ export const RestaurantPosPage: React.FC = () => {
     openOrderItemEdit, openCartLineEdit, confirmItemModal,
     updateCartLine, removeCartLine, clearCart,
     sendPendingToKitchen, holdOrder, resumeHeld, deleteHeld, resumeOpenOrder,
-    changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow,
-    saveOrderNotes, saveOrderDetails, changeMode, assignTable, mergeWithTable, cancelOrderNow,
+    changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow, editSentItemNotes,
+    saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow,
     tablePickerOpen, setTablePickerOpen,
     payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
     cashReceived, setCashReceived, splitAmounts, setSplitAmounts, setSplitBillMode,
@@ -39,6 +41,8 @@ export const RestaurantPosPage: React.FC = () => {
     loyaltyRedeemed, loyaltyBalance,
     receipt, setReceipt, printReceipt, sendElectronicInvoice, voidReceipt, openCashDrawer, closeReceipt,
     newOrder, categories, tables, customers, enabledModes, searchRef,
+    confirmDialog, setConfirmDialog, promptDialog, setPromptDialog,
+    customerDisplayOpen, toggleCustomerDisplay,
   } = vm;
 
   const setSplitAmount = (method: string, value: number) => {
@@ -103,6 +107,8 @@ export const RestaurantPosPage: React.FC = () => {
         onNewOrder={newOrder}
         onOpenPending={() => setPendingOpen(true)}
         onOpenDrawer={openCashDrawer}
+        customerDisplayOpen={customerDisplayOpen}
+        onToggleCustomerDisplay={toggleCustomerDisplay}
       />
 
       <div className="flex min-h-0 flex-1 gap-2 max-[900px]:flex-col">
@@ -139,6 +145,9 @@ export const RestaurantPosPage: React.FC = () => {
             tables={tables}
             tableId={order?.tableId ?? draft.tableId}
             onPickTable={() => setTablePickerOpen(true)}
+            waiterName={order?.waiterName ?? tables.find((t) => t.id === (order?.tableId ?? draft.tableId))?.waiterName ?? ''}
+            waiterOptions={waiterOptions}
+            onWaiterChange={assignWaiter}
             guestCount={draft.guestCount}
             onGuestCount={(n) => patchDraft({ guestCount: n })}
             guestName={draft.guestName}
@@ -170,6 +179,7 @@ export const RestaurantPosPage: React.FC = () => {
             onItemQty={(item, qty) => setItemQty(item, qty)}
             onItemStep={(item, delta) => changeItemQty(item, delta)}
             onEditOrderItem={openOrderItemEdit}
+            onEditSentNotes={editSentItemNotes}
             onRemoveOrderItem={removeOrderItemNow}
             onVoidOrderItem={voidOrderItemNow}
             canVoidKitchen={can('restaurant.kitchen.manage')}
@@ -297,6 +307,37 @@ export const RestaurantPosPage: React.FC = () => {
         onNewOrder={() => { closeReceipt(); }}
         onVoid={() => void voidReceipt('إلغاء فاتورة نقطة بيع')}
         onClose={() => setReceipt(null)}
+      />
+
+      <ConfirmModal
+        open={!!confirmDialog}
+        title={confirmDialog?.title ?? ''}
+        message={confirmDialog?.message ?? ''}
+        confirmLabel={confirmDialog?.confirmLabel}
+        danger={confirmDialog?.danger ?? false}
+        onClose={() => setConfirmDialog(null)}
+        onConfirm={() => {
+          const dialog = confirmDialog;
+          setConfirmDialog(null);
+          dialog?.onConfirm();
+        }}
+      />
+
+      <PromptModal
+        open={!!promptDialog}
+        title={promptDialog?.title ?? ''}
+        label={promptDialog?.label ?? ''}
+        placeholder={promptDialog?.placeholder}
+        required={promptDialog?.required}
+        secret={promptDialog?.secret}
+        danger={promptDialog?.danger}
+        confirmLabel={promptDialog?.confirmLabel}
+        onClose={() => setPromptDialog(null)}
+        onSubmit={(value) => {
+          const dialog = promptDialog;
+          setPromptDialog(null);
+          dialog?.onSubmit(value);
+        }}
       />
     </div>
   );

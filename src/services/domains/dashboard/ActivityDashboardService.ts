@@ -20,6 +20,7 @@ import { localDateString } from '../../../utils/shared/date';
 import { RestaurantService } from '../restaurant/RestaurantService';
 import { RestaurantReportsService } from '../restaurant/RestaurantReportsService';
 import { buildManufacturingKpiGroups } from './manufacturingKpiGroups';
+import { applyActivityDashboardPresentation } from './activityDashboardPresentation';
 
 export interface ActivityTile {
   id: string;
@@ -1709,7 +1710,7 @@ async function buildRestaurant(m: Metrics | null, ctx: BuildContext): Promise<Ac
   ];
 
   return {
-    kind: 'generic',
+    kind: 'restaurant',
     tiles: [],
     kpiGroups,
     progress,
@@ -1953,7 +1954,8 @@ export class ActivityDashboardService {
         }
       })();
 
-      return ctx.warnings.length ? { ...data, warnings: ctx.warnings } : data;
+      const presented = applyActivityDashboardPresentation(data, businessType);
+      return ctx.warnings.length ? { ...presented, warnings: ctx.warnings } : presented;
     } finally {
       restoreBranch?.();
     }

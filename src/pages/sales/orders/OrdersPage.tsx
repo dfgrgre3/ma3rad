@@ -33,10 +33,15 @@ import { ConvertInvoiceModal } from './ConvertInvoiceModal';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
 import { SavedFiltersMenu } from '../../../components/ui/SavedFiltersMenu';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
+import { salesTpl } from '../../../config/salesActivityCopy';
 
 import { useToast } from '../../../components/ui/Toast';
 export const OrdersPage: React.FC = () => {
   const toast = useToast();
+  const copy = useSalesActivityCopy();
+  const ord = copy.orders;
+  const c = copy.common;
   const service = useMemo(() => new OrderService(), []);
   const customerService = useMemo(() => new CustomerService(), []);
   const productService = useMemo(() => new ProductService(), []);
@@ -486,19 +491,19 @@ export const OrdersPage: React.FC = () => {
 
   const doExport = (_kind: 'excel' | 'pdf') => {
     const options = {
-      title: 'سجل طلبات وحجوزات العملاء',
-      subtitle: `عدد الطلبات: ${orders.length}`,
+      title: ord.exportTitle,
+      subtitle: salesTpl(ord.exportSubtitleTemplate, { count: orders.length }),
       columns: [
-        { key: 'orderNumber', label: 'رقم الطلب' },
-        { key: 'date', label: 'التاريخ' },
-        { key: 'customer', label: 'العميل' },
-        { key: 'phone', label: 'الهاتف' },
-        { key: 'warehouse', label: 'المخزن' },
-        { key: 'delivery', label: 'التسليم المتوقع' },
-        { key: 'items', label: 'عدد البنود' },
-        { key: 'total', label: 'الإجمالي' },
-        { key: 'status', label: 'الحالة' },
-        { key: 'invoice', label: 'الفاتورة' },
+        { key: 'orderNumber', label: ord.exportColNumber },
+        { key: 'date', label: ord.exportColDate },
+        { key: 'customer', label: ord.exportColCustomer },
+        { key: 'phone', label: ord.exportColPhone },
+        { key: 'warehouse', label: ord.exportColWarehouse },
+        { key: 'delivery', label: ord.exportColDelivery },
+        { key: 'items', label: ord.exportColItems },
+        { key: 'total', label: c.totalLabel },
+        { key: 'status', label: ord.exportColStatus },
+        { key: 'invoice', label: ord.exportColInvoice },
         ...operationalFields.map((field) => ({ key: field.name, label: field.name })),
       ],
       rows: exportRows(),
@@ -506,7 +511,7 @@ export const OrdersPage: React.FC = () => {
       permission: 'orders.export',
     };
     setDocPreview({
-      title: 'معاينة سجل أوامر البيع',
+      title: ord.exportPreviewTitle,
       subtitle: options.subtitle,
       fileName: options.fileName,
       html: buildExportHtml(options),
@@ -661,13 +666,13 @@ export const OrdersPage: React.FC = () => {
       {deliveryDateTarget && (
         <form onSubmit={submitDeliveryDate} className="fixed inset-0 bg-primary/50 backdrop-blur-sm flex items-center justify-center z-50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setDeliveryDateTarget(null); }}>
           <div className="bg-surface rounded-2xl border border-line shadow-2xl w-full max-w-md p-6">
-            <h3 className="text-base font-black text-ink mb-1">تحديث موعد التسليم — {deliveryDateTarget.orderNumber}</h3>
-            <p className="text-[11px] text-muted mb-4">العميل: {deliveryDateTarget.customerName || '—'}</p>
-            <label className="font-bold text-ink block mb-1 text-xs">موعد التسليم المتوقع</label>
+            <h3 className="text-base font-black text-ink mb-1">{salesTpl(ord.deliveryDateTitleTemplate, { orderNumber: deliveryDateTarget.orderNumber })}</h3>
+            <p className="text-[11px] text-muted mb-4">{ord.deliveryDateCustomerLabel}: {deliveryDateTarget.customerName || '—'}</p>
+            <label className="font-bold text-ink block mb-1 text-xs">{ord.deliveryDateLabel}</label>
             <input type="date" value={deliveryDateValue} onChange={(e) => setDeliveryDateValue(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line mb-4" />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setDeliveryDateTarget(null)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl text-xs">إلغاء</button>
-              <button type="submit" disabled={saving} className="px-5 py-2 bg-primary hover:bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} حفظ الموعد</button>
+              <button type="button" onClick={() => setDeliveryDateTarget(null)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl text-xs">{c.cancelLabel}</button>
+              <button type="submit" disabled={saving} className="px-5 py-2 bg-primary hover:bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} {ord.saveDateLabel}</button>
             </div>
           </div>
         </form>
@@ -677,12 +682,12 @@ export const OrdersPage: React.FC = () => {
       {noteTarget && (
         <form onSubmit={submitNote} className="fixed inset-0 bg-primary/50 backdrop-blur-sm flex items-center justify-center z-50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setNoteTarget(null); }}>
           <div className="bg-surface rounded-2xl border border-line shadow-2xl w-full max-w-md p-6">
-            <h3 className="text-base font-black text-ink mb-1">إضافة ملاحظة — {noteTarget.orderNumber}</h3>
-            <p className="text-[11px] text-muted mb-4">تُسجَّل الملاحظة في سجل حالات الطلب.</p>
-            <textarea rows={3} value={noteText} onChange={(e) => setNoteText(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line mb-4 text-xs" placeholder="مثال: العميل طلب تأخير التسليم أسبوعاً..." />
+            <h3 className="text-base font-black text-ink mb-1">{salesTpl(ord.noteTitleTemplate, { orderNumber: noteTarget.orderNumber })}</h3>
+            <p className="text-[11px] text-muted mb-4">{ord.noteHint}</p>
+            <textarea rows={3} value={noteText} onChange={(e) => setNoteText(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line mb-4 text-xs" placeholder={ord.notePlaceholder} />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setNoteTarget(null)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl text-xs">إلغاء</button>
-              <button type="submit" disabled={saving || !noteText.trim()} className="px-5 py-2 bg-primary hover:bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} حفظ الملاحظة</button>
+              <button type="button" onClick={() => setNoteTarget(null)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl text-xs">{c.cancelLabel}</button>
+              <button type="submit" disabled={saving || !noteText.trim()} className="px-5 py-2 bg-primary hover:bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} {ord.saveNoteLabel}</button>
             </div>
           </div>
         </form>

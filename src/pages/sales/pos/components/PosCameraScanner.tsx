@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, ScanLine, X } from 'lucide-react';
+import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
 
 interface DetectedBarcode { rawValue: string }
 interface BarcodeDetectorLike {
@@ -21,6 +22,7 @@ export const PosCameraScanner: React.FC<{
   onScan: (code: string) => void;
   onClose: () => void;
 }> = ({ onScan, onClose }) => {
+  const copy = usePosActivityCopy();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string>('');
   const [lastCode, setLastCode] = useState('');
@@ -31,11 +33,11 @@ export const PosCameraScanner: React.FC<{
   useEffect(() => {
     const Detector = getBarcodeDetector();
     if (!Detector) {
-      setError('متصفحك لا يدعم التعرف على الباركود بالكاميرا. استخدم باركود سلكي أو جهازاً يدعم هذه الميزة.');
+      setError(copy.cameraErrorUnsupported);
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError('الكاميرا غير متاحة في هذا الجهاز أو المتصفح.');
+      setError(copy.cameraErrorNoDevice);
       return;
     }
 
@@ -90,8 +92,8 @@ export const PosCameraScanner: React.FC<{
       } catch (e: any) {
         if (!cancelled) {
           setError(e?.name === 'NotAllowedError'
-            ? 'تم رفض إذن الكاميرا. اسمح بالوصول من إعدادات المتصفح ثم أعد المحاولة.'
-            : 'تعذر تشغيل الكاميرا على هذا الجهاز.');
+            ? copy.cameraErrorPermission
+            : copy.cameraErrorGeneric);
         }
       }
     })();
@@ -108,12 +110,12 @@ export const PosCameraScanner: React.FC<{
       <div className="bg-surface rounded-3xl border border-line shadow-2xl w-full max-w-md overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-line">
           <h3 className="flex items-center gap-2 text-sm font-black text-ink">
-            <ScanLine className="w-4 h-4 text-primary" /> مسح الباركود بالكاميرا
+            <ScanLine className="w-4 h-4 text-primary" /> {copy.cameraTitle}
           </h3>
           <button
             type="button"
             onClick={onClose}
-            aria-label="إغلاق الماسح"
+            aria-label={copy.scannerCloseAriaLabel}
             className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-surface-muted"
           >
             <X className="w-5 h-5" />
@@ -138,12 +140,12 @@ export const PosCameraScanner: React.FC<{
 
           {lastCode && (
             <p className="text-center text-xs font-bold text-success">
-              آخر كود ممسوح: <span className="font-mono" dir="ltr">{lastCode}</span>
+              {copy.cameraLastCode} <span className="font-mono" dir="ltr">{lastCode}</span>
             </p>
           )}
           {!error && (
             <p className="text-center text-[11px] text-muted">
-              وجّه الكاميرا نحو الباركود — تتم الإضافة تلقائياً عند التعرف عليه.
+              {copy.cameraHint}
             </p>
           )}
 
@@ -152,7 +154,7 @@ export const PosCameraScanner: React.FC<{
             onClick={onClose}
             className="w-full py-2.5 bg-surface-muted hover:bg-surface-sunken text-ink font-bold rounded-xl text-xs border border-line"
           >
-            إغلاق الماسح
+            {copy.cameraCloseLabel}
           </button>
         </div>
       </div>

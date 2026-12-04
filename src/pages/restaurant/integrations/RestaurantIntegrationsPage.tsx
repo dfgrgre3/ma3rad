@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  CheckCircle2, KeyRound, Link2, RefreshCw, Save, Send, ShieldCheck, Smartphone, Truck, Zap,
+  CheckCircle2, KeyRound, Link2, RefreshCw, Save, Send, ShieldCheck, Smartphone, Truck, Zap, RotateCcw,
 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
@@ -12,6 +12,7 @@ import {
   restaurantSettingsService,
   type RestaurantExternalIntegrationConfig,
 } from '../../../services/domains/restaurant/RestaurantSettingsService';
+import { maskSecret } from '../../../services/domains/restaurant/SecretManager';
 
 type IntegrationConfig = RestaurantExternalIntegrationConfig;
 
@@ -27,6 +28,17 @@ const DEFAULT_INTEGRATIONS: IntegrationConfig[] = [
   { id: 'whatsapp', name: 'WhatsApp Business API', category: 'MESSAGING', enabled: false, apiKey: '', merchantId: '', autoAccept: true },
 ];
 
+/** Per-integration hints for the credential fields. */
+const FIELD_HINTS: Record<string, { merchant: string; key: string }> = {
+  talabat: { merchant: 'معرّف المتجر / Restaurant ID', key: 'مفتاح API المخصص للمتجر' },
+  jahez: { merchant: 'معرّف المتجر', key: 'مفتاح API' },
+  mrsool: { merchant: 'معرّف حساب المطعم', key: 'مفتاح API' },
+  careem: { merchant: 'معرّف مطعم كريم', key: 'مفتاح API' },
+  paymob: { merchant: 'Integration ID (أو ID للإعداد)', key: 'مفتاح Paymob API (Secret Key)' },
+  stcpay: { merchant: 'Merchant ID الخاص بـ STC Pay', key: 'مفتاح API / Client Secret' },
+  whatsapp: { merchant: 'Phone Number ID (من Meta Business)', key: 'Meta Access Token' },
+};
+
 export const RestaurantIntegrationsPage: React.FC = () => {
   const toast = useToast();
   const menuService = useMemo(() => new RestaurantMenuService(), []);
@@ -40,7 +52,7 @@ export const RestaurantIntegrationsPage: React.FC = () => {
       if (raw) {
         const parsed = JSON.parse(raw) as IntegrationConfig[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          restaurantSettingsService.saveIntegrations(parsed);
+          void restaurantSettingsService.saveIntegrations(parsed).catch(() => { /* migration is best-effort */ });
           window.localStorage.removeItem(STORAGE_KEY);
           return parsed;
         }
@@ -51,39 +63,49 @@ export const RestaurantIntegrationsPage: React.FC = () => {
 
   const [catFilter, setCatFilter] = useState<'ALL' | 'DELIVERY' | 'PAYMENT' | 'MESSAGING'>('ALL');
   const [editing, setEditing] = useState<IntegrationConfig | null>(null);
+  /** Stored (encrypted) apiKey of the config being edited — preserved when the field is left blank. */
+  const [storedKey, setStoredKey] = useState('');
 
-  const persist = (next: IntegrationConfig[]) => {
-    setConfigs(next);
-    try {
-      restaurantSettingsService.saveIntegrations(next);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'تعذر حفظ إعدادات التكامل');
-    }
+  const openEditor = (cfg: IntegrationConfig) => {
+    setStoredKey(cfg.apiKey ?? '');
+    // Never render the stored (encrypted) secret back into the input.
+    setEditing({ ...cfg, apiKey: '' });
   };
 
   const activeCount = configs.filter((c) => c.enabled).length;
   const deliveryActive = configs.filter((c) => c.category === 'DELIVERY' && c.enabled).length;
 
-  const saveEdit = () => {
+  const saveEdit = async () => {
     if (!editing) return;
-    if (editing.enabled && !editing.apiKey?.trim() && !editing.merchantId?.trim()) {
+    const apiKey = editing.apiKey.trim() || storedKey;
+    if (editing.enabled && !apiKey && !editing.merchantId?.trim()) {
       toast.error('أدخل مفتاح API أو معرف التاجر قبل تفعيل التكامل');
       return;
     }
-    const next = configs.map((c) => (c.id === editing.id ? editing : c));
-    persist(next);
-    setEditing(null);
-    toast.success(`تم حفظ إعدادات ${editing.name}`);
+    const next = configs.map((c) => (c.id === editing.id ? { ...editing, apiKey } : c));
+    try {
+      await restaurantSettingsService.saveIntegrations(next);
+      setConfigs(next);
+      setEditing(null);
+      toast.success(`تم حفظ إعدادات ${editing.name}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'تعذر حفظ إعدادات التكامل');
+    }
   };
 
-  const syncMenuNow = (cfg: IntegrationConfig) => {
+  const syncMenuNow = async (cfg: IntegrationConfig) => {
     const items = menuService.getMenuItems().filter((i) => i.isAvailable);
     const now = new Date().toISOString();
     const next = configs.map((c) => (
       c.id === cfg.id ? { ...c, lastSyncAt: now, syncedItemsCount: items.length } : c
     ));
-    persist(next);
-    toast.success(`تمت مزامنة ${items.length} صنف متاح مع ${cfg.name}`);
+    try {
+      await restaurantSettingsService.saveIntegrations(next);
+      setConfigs(next);
+      toast.success(`تمت مزامنة ${items.length} صنف متاح مع ${cfg.name}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'تعذر حفظ إعدادات التكامل');
+    }
   };
 
   const simulateIncomingOrder = (cfg: IntegrationConfig) => {
@@ -106,7 +128,7 @@ export const RestaurantIntegrationsPage: React.FC = () => {
           productId: sample.productId,
           menuItemId: sample.id,
           quantity: 1,
-          unitPrice: (sample as { basePrice?: number }).basePrice ?? 0,
+          unitPrice: sample.unitPrice,
         }],
       });
       toast.success(`تم استقبال طلب #${order.orderNumber} من ${cfg.name} وإرساله للمطبخ`);
@@ -177,6 +199,11 @@ export const RestaurantIntegrationsPage: React.FC = () => {
               <div className="text-xs text-[var(--cerami-muted)]">
                 {cfg.merchantId ? `معرّف المتجر: ${cfg.merchantId}` : 'لم يتم إدخال بيانات الربط بعد'}
               </div>
+              {cfg.apiKey && (
+                <div className="text-[11px] text-muted mt-1">
+                  مفتاح API: {maskSecret(cfg.apiKey)}
+                </div>
+              )}
               {cfg.lastSyncAt && (
                 <div className="text-[11px] text-success">
                   آخر مزامنة: {new Date(cfg.lastSyncAt).toLocaleTimeString('ar-EG')} ({cfg.syncedItemsCount ?? 0} صنف)
@@ -185,7 +212,7 @@ export const RestaurantIntegrationsPage: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap gap-1.5 border-t border-line pt-3">
-              <Button size="sm" variant="primary" leadingIcon={<KeyRound size={13} />} onClick={() => setEditing({ ...cfg })}>
+              <Button size="sm" variant="primary" leadingIcon={<KeyRound size={13} />} onClick={() => openEditor(cfg)}>
                 إعداد الربط
               </Button>
               {cfg.category === 'DELIVERY' && (
@@ -221,19 +248,31 @@ export const RestaurantIntegrationsPage: React.FC = () => {
                 className="w-full rounded-lg border px-3 py-1.5"
                 value={editing.merchantId}
                 onChange={(e) => setEditing({ ...editing, merchantId: e.target.value })}
-                placeholder="مثال: STR-99412"
+                placeholder={FIELD_HINTS[editing.id]?.merchant ?? 'مثال: STR-99412'}
               />
             </label>
             <label className="block text-xs">
-              <span className="mb-1 block font-medium">مفتاح الربط (API Key / Secret)</span>
+              <span className="mb-1 block font-medium">مفتاح الربط (API Key / Secret){storedKey ? ' — محفوظ' : ''}</span>
               <input
                 type="password"
                 className="w-full rounded-lg border px-3 py-1.5"
                 value={editing.apiKey}
                 onChange={(e) => setEditing({ ...editing, apiKey: e.target.value })}
-                placeholder="••••••••••••"
+                placeholder={FIELD_HINTS[editing.id]?.key ?? (storedKey ? '•••••••••••• (اتركه فارغاً للإبقاء)' : '••••••••••••')}
               />
             </label>
+            {editing.category === 'DELIVERY' && (
+              <label className="block text-xs">
+                <span className="mb-1 block font-medium">رابط Central Server (لاستقبال طلبات المنصة)</span>
+                <input
+                  className="w-full rounded-lg border px-3 py-1.5"
+                  dir="ltr"
+                  value={editing.webhookBaseUrl ?? ''}
+                  onChange={(e) => setEditing({ ...editing, webhookBaseUrl: e.target.value })}
+                  placeholder="https://central.example.com"
+                />
+              </label>
+            )}
             {editing.category === 'DELIVERY' && (
               <label className="flex items-center gap-2 text-xs">
                 <input

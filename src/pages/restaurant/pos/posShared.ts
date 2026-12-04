@@ -4,6 +4,10 @@ import type {
   RestaurantOrderItem,
   RestaurantServiceMode,
 } from '../../../services/domains/restaurant/types';
+import {
+  restaurantSettingsService,
+  RestaurantSettingsService,
+} from '../../../services/domains/restaurant/RestaurantSettingsService';
 
 export interface PosModifierSelection {
   modifierId?: string;
@@ -63,6 +67,9 @@ export interface HeldPosOrder {
 }
 
 export const HELD_POS_KEY = 'restaurant_pos_held_v1';
+
+/** system_settings key backing held POS orders (see RestaurantSettingsService). */
+const HELD_ORDERS_DOC_KEY = RestaurantSettingsService.DOC_KEYS.posHeldOrders;
 
 export const MODE_LABELS: Record<RestaurantServiceMode, string> = {
   DINE_IN: 'صالة',
@@ -133,6 +140,10 @@ export function groupLinesByStation(lines: PosCartLine[]): Record<string, PosCar
 
 export function loadHeldOrders(): HeldPosOrder[] {
   try {
+    const doc = restaurantSettingsService.getJsonDoc<HeldPosOrder[]>(HELD_ORDERS_DOC_KEY);
+    if (Array.isArray(doc)) return doc;
+  } catch { /* service unavailable (e.g. signed out) — fall back to localStorage */ }
+  try {
     const raw = localStorage.getItem(HELD_POS_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
@@ -142,6 +153,11 @@ export function loadHeldOrders(): HeldPosOrder[] {
 }
 
 export function saveHeldOrders(list: HeldPosOrder[]): void {
+  try {
+    restaurantSettingsService.saveJsonDoc(HELD_ORDERS_DOC_KEY, list, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.staff);
+    try { localStorage.removeItem(HELD_POS_KEY); } catch { /* ignore */ }
+    return;
+  } catch { /* service unavailable — fall back to localStorage */ }
   try {
     localStorage.setItem(HELD_POS_KEY, JSON.stringify(list));
   } catch { /* storage full/blocked — held orders are best-effort */ }

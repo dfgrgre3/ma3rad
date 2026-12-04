@@ -12,13 +12,19 @@ import { CashierService } from '../../../services/domains/finance/CashierService
 import { SalesService } from '../../../services/domains/sales/SalesService';
 import { ElectronicInvoiceService } from '../../../services/domains/sales/ElectronicInvoiceService';
 import { PrintService } from '../../../services/shared/PrintService';
-import { printKitchenTicketsByStation } from '../../../services/domains/restaurant/kitchenTicketPrinter';
+import { printKitchenTicketsByStation, printKitchenModificationTicket } from '../../../services/domains/restaurant/kitchenTicketPrinter';
+import { stockPolicyService, type StockShortagePolicy } from '../../../services/domains/restaurant/StockPolicyService';
 import { notifyRestaurantKdsUpdate } from '../../../services/domains/restaurant/restaurantEvents';
 import { SettingsService } from '../../../services/domains/config/SettingsService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { restaurantSettingsService, RESTAURANT_SETTINGS_DEFAULTS, type RestaurantOperationalSettings } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { type BillTip } from '../../../services/domains/restaurant/billAdjustments';
 import { computeBillPreview } from './posTotals';
+import {
+  openRestaurantCustomerDisplay,
+  type RestaurantCustomerDisplay,
+  type RestaurantDisplaySnapshot,
+} from './restaurantCustomerDisplay';
 import type { ThermalReceiptOptions } from '../../../services/shared/PrintService/receiptOptions';
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
@@ -49,6 +55,26 @@ export interface ItemModalState {
   editItem?: RestaurantOrderItem;
   /** When set, the modal edits this unsent cart line. */
   editCartKey?: string;
+}
+
+export interface PosConfirmDialog {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  danger?: boolean;
+  onConfirm: () => void;
+}
+
+export interface PosPromptDialog {
+  title: string;
+  label: string;
+  placeholder?: string;
+  required?: boolean;
+  /** Mask the input (e.g. manager PIN entry). */
+  secret?: boolean;
+  danger?: boolean;
+  confirmLabel?: string;
+  onSubmit: (value: string) => void;
 }
 
 const EMPTY_DRAFT: PosDraft = {
@@ -92,6 +118,7 @@ export function useRestaurantPos() {
   const recipeService = useMemo(() => new RestaurantRecipeService(), []);
   const printService = useMemo(() => new PrintService(), []);
   const branchAccess = useMemo(() => new BranchAccessService(), []);
+  const stockPolicy = useMemo(() => stockPolicyService, []);
 
   const [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState<RestaurantMenuCategory[]>([]);
@@ -152,6 +179,8 @@ export function useRestaurantPos() {
   const [couponBusy, setCouponBusy] = useState(false);
   const [loyaltyRedeemValue, setLoyaltyRedeemValue] = useState(0);
   const [receiptMeta, setReceiptMeta] = useState<{ serviceAmt: number; tipAmt: number; roundingAmt: number } | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<PosConfirmDialog | null>(null);
+  const [promptDialog, setPromptDialog] = useState<PosPromptDialog | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const can = useCallback(
@@ -252,25 +281,19 @@ export function useRestaurantPos() {
         const base = effectivePriceMap[item.productId] ?? item.unitPrice;
         let adjusted = base;
         try {
-          const hhRaw = localStorage.getItem('restaurant_happy_hour_v1');
-          if (hhRaw) {
-            const hh = JSON.parse(hhRaw) as { enabled?: boolean; discountPct?: number; from?: string; until?: string };
-            if (hh.enabled && (hh.discountPct ?? 0) > 0 && hh.from && hh.until) {
-              const now = new Date();
-              const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-              const inWindow = hh.from <= hh.until
-                ? (hhmm >= hh.from && hhmm <= hh.until)
-                : (hhmm >= hh.from || hhmm <= hh.until);
-              if (inWindow) adjusted = round2(adjusted * (1 - (hh.discountPct ?? 0) / 100));
-            }
+          const hh = restaurantSettingsService.getHappyHourConfig();
+          if (hh.enabled && hh.discountPct > 0 && hh.from && hh.until) {
+            const now = new Date();
+            const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+            const inWindow = hh.from <= hh.until
+              ? (hhmm >= hh.from && hhmm <= hh.until)
+              : (hhmm >= hh.from || hhmm <= hh.until);
+            if (inWindow) adjusted = round2(adjusted * (1 - hh.discountPct / 100));
           }
-          const mmRaw = localStorage.getItem('restaurant_multi_menus_v1');
-          if (mmRaw) {
-            const menus = JSON.parse(mmRaw) as Array<{ active?: boolean; priceAdjPct?: number }>;
-            const activeMenu = menus.find((m) => m.active && (m.priceAdjPct ?? 0) !== 0);
-            if (activeMenu) adjusted = round2(adjusted * (1 + (activeMenu.priceAdjPct ?? 0) / 100));
-          }
-        } catch { /* ignore malformed storage */ }
+          const menus = restaurantSettingsService.getMultiMenus();
+          const activeMenu = menus.find((m) => m.active && m.priceAdjPct !== 0);
+          if (activeMenu) adjusted = round2(adjusted * (1 + activeMenu.priceAdjPct / 100));
+        } catch { /* pricing rules optional */ }
         return adjusted !== item.unitPrice ? { ...item, unitPrice: adjusted } : item;
       });
   }, [menuItems, effectivePriceMap, search, categoryId, featuredOnly, availableOnly]);
@@ -344,6 +367,106 @@ export function useRestaurantPos() {
 
   const activeBillPreview = splitPreview ?? fullBillPreview;
 
+  // ── Customer display (second screen) ────────────────────────────────────
+
+  const customerDisplayRef = useRef<RestaurantCustomerDisplay | null>(null);
+  const [customerDisplayOpen, setCustomerDisplayOpen] = useState(false);
+
+  const customerDisplaySnapshot = useMemo<RestaurantDisplaySnapshot>(() => {
+    const mode = order?.serviceMode ?? draft.mode;
+    const tableId = order?.tableId ?? draft.tableId;
+    const tableLabel = tables.find((t) => t.id === tableId)?.tableNumber != null
+      ? `طاولة ${tables.find((t) => t.id === tableId)?.tableNumber}`
+      : null;
+    const sentItems = orderItems.map((i) => ({
+      name: i.productName,
+      qty: i.quantity,
+      modifiers: (i.modifiers ?? []).map((m) => m.name).filter(Boolean).join('، '),
+      notes: i.notes ?? '',
+      price: i.unitPrice,
+      lineTotal: i.lineTotal,
+    }));
+    const cartItems = draft.lines.map((l) => ({
+      name: l.menuItem.productName,
+      qty: l.quantity,
+      modifiers: l.modifiers.map((m) => m.name).filter(Boolean).join('، '),
+      notes: l.notes ?? '',
+      price: lineUnitPrice(l),
+      lineTotal: lineTotal(l),
+    }));
+    const items = [...sentItems, ...cartItems];
+    const phase = receipt ? 'PAID' : items.length > 0 ? (orderItems.length > 0 ? 'SENT' : 'CART') : 'WAITING';
+    const preview = activeBillPreview;
+    const cartOnlyTotal = cartSubtotal;
+    const subtotal = preview?.subtotal ?? cartOnlyTotal;
+    const discount = preview ? round2(preview.discountAmt + preview.couponAmt + preview.loyaltyAmt) : 0;
+    const service = preview?.serviceAmt ?? 0;
+    const tax = preview?.taxAmt ?? 0;
+    const deliveryFee = preview?.delivery ?? (mode === 'DELIVERY' ? draft.deliveryFee : 0);
+    const total = preview?.total ?? cartOnlyTotal;
+    const paid = receipt
+      ? round2(preview?.total ?? total)
+      : paymentType === 'CASH' && cashReceived !== ''
+        ? Math.max(0, Number(cashReceived) || 0)
+        : total;
+    const change = Math.max(0, round2(paid - total));
+    return {
+      phase,
+      restaurantName: SettingsService.getValue('showroomName') || branchName || 'مطعم',
+      tableLabel,
+      serviceModeLabel: SERVICE_MODE_LABELS[mode] ?? mode,
+      guestCount: order?.guestCount ?? draft.guestCount,
+      orderNumber: order?.orderNumber ?? null,
+      items,
+      subtotal,
+      discount,
+      service,
+      tax,
+      deliveryFee,
+      total,
+      paymentLabel: receipt || payOpen ? (PAYMENT_LABELS[paymentType] ?? null) : null,
+      paid: phase === 'PAID' ? paid : 0,
+      change: phase === 'PAID' ? change : 0,
+    };
+  }, [receipt, order, orderItems, draft.lines, draft.mode, draft.tableId, draft.guestCount, draft.deliveryFee,
+    activeBillPreview, cartSubtotal, tables, branchName, paymentType, payOpen, cashReceived]);
+
+  // Push every snapshot change to the customer window while it is open.
+  useEffect(() => {
+    const display = customerDisplayRef.current;
+    if (!display) return;
+    if (display.closed) {
+      customerDisplayRef.current = null;
+      setCustomerDisplayOpen(false);
+      return;
+    }
+    display.push(customerDisplaySnapshot);
+  }, [customerDisplaySnapshot]);
+
+  // Never leave a stray customer window behind when leaving the POS.
+  useEffect(() => () => {
+    customerDisplayRef.current?.close();
+    customerDisplayRef.current = null;
+  }, []);
+
+  const toggleCustomerDisplay = useCallback(() => {
+    const existing = customerDisplayRef.current;
+    if (existing && !existing.closed) {
+      existing.close();
+      customerDisplayRef.current = null;
+      setCustomerDisplayOpen(false);
+      return;
+    }
+    const display = openRestaurantCustomerDisplay();
+    if (!display) {
+      toast.error('تعذر فتح شاشة العميل', 'اسمح بالنوافذ المنبثقة (Pop-ups) من المتصفح.');
+      return;
+    }
+    customerDisplayRef.current = display;
+    setCustomerDisplayOpen(true);
+    display.push(customerDisplaySnapshot);
+  }, [customerDisplaySnapshot, toast]);
+
   // ── Coupons ──────────────────────────────────────────────────────────────
 
   const clearCoupon = useCallback(() => {
@@ -389,9 +512,20 @@ export function useRestaurantPos() {
 
   const newOrder = useCallback(() => {
     const dirty = draft.lines.length > 0 || order;
-    if (dirty && !window.confirm('بدء طلب جديد؟ الطلب الحالي سيبقى في الطلبات المعلقة إن كان مفتوحاً.')) return;
-    resetForNewOrder();
-    toast.success('طلب جديد');
+    const proceed = () => {
+      resetForNewOrder();
+      toast.success('طلب جديد');
+    };
+    if (dirty) {
+      setConfirmDialog({
+        title: 'بدء طلب جديد',
+        message: 'الطلب الحالي سيبقى في الطلبات المعلقة إن كان مفتوحاً.',
+        confirmLabel: 'طلب جديد',
+        onConfirm: proceed,
+      });
+      return;
+    }
+    proceed();
   }, [draft.lines.length, order, resetForNewOrder, toast]);
 
   // ── Cart (unsent lines) ──────────────────────────────────────────────────
@@ -630,16 +764,42 @@ export function useRestaurantPos() {
         return;
       }
     }
-    // Non-blocking stock check: warn when the size's recipe ingredients are not covered by current stock.
-    try {
-      const check = recipeService.checkIngredientStock(itemModal.item.id, modalSizeId || null, modalQty > 0 ? modalQty : 1);
-      if (!check.ok) {
-        toast.warning(
-          'مخزون المكونات غير كافٍ لهذه الكمية',
-          check.shortages.slice(0, 3).map((x) => `${x.productName}: المطلوب ${Number(x.required.toFixed(2))} — المتاح ${Number(x.available.toFixed(2))}`).join('، ')
-        );
-      }
-    } catch { /* stock check is advisory — never block the sale */ }
+    // Stock check based on policy settings
+    const policySettings = stockPolicy.getSettings();
+    if (policySettings.enabled) {
+      try {
+        const check = recipeService.checkIngredientStock(itemModal.item.id, modalSizeId || null, modalQty > 0 ? modalQty : 1);
+
+        if (!check.ok) {
+          const shortageMessage = check.shortages.slice(0, 3).map((x) =>
+            `${x.productName}: المطلوب ${Number(x.required.toFixed(2))} — المتاح ${Number(x.available.toFixed(2))}`
+          ).join('، ');
+
+          switch (policySettings.policy) {
+            case 'WARN':
+              // Current behavior: allow with warning
+              toast.warning('مخزون المكونات غير كافٍ لهذه الكمية', shortageMessage);
+              break;
+
+            case 'BLOCK':
+              // Block the sale entirely
+              toast.error('لا يمكن إضافة الصنف: مخزون المكونات غير كافٍ', shortageMessage);
+              return;
+
+            case 'MANAGER_OVERRIDE':
+              // Check if user can override
+              if (stockPolicy.canOverrideStock()) {
+                toast.warning('مخزون المكونات غير كافٍ - سيتم تسجيل تجاوز', shortageMessage);
+                // Record override when order is saved
+              } else {
+                toast.error('لا يمكن إضافة الصنف: مخزون المكونات غير كافٍ (يتطلب صلاحية المدير)', shortageMessage);
+                return;
+              }
+              break;
+          }
+        }
+      } catch { /* stock check is advisory — never block the sale */ }
+    }
     const { modifiers } = modalPreview;
     const baseOverride = modalPrice !== '' ? Number(modalPrice) : undefined;
     const priceOverride = baseOverride !== undefined && Number.isFinite(baseOverride) && baseOverride >= 0
@@ -774,16 +934,26 @@ export function useRestaurantPos() {
   const resumeHeld = useCallback((heldId: string) => {
     const held = heldOrders.find((h) => h.id === heldId);
     if (!held) return;
-    if ((draft.lines.length > 0 || order) && !window.confirm('استبدال الطلب الحالي بالطلب المعلّق؟')) return;
-    setDraft({ ...held.draft, lines: held.draft.lines.map((l) => ({ ...l, modifiers: [...l.modifiers] })) });
-    setOrder(null);
-    setHeldOrders((prev) => {
-      const next = prev.filter((h) => h.id !== heldId);
-      saveHeldOrders(next);
-      return next;
-    });
-    setPendingOpen(false);
-    toast.success('تم استرجاع الطلب المعلّق');
+    const apply = () => {
+      setDraft({ ...held.draft, lines: held.draft.lines.map((l) => ({ ...l, modifiers: [...l.modifiers] })) });
+      setOrder(null);
+      setHeldOrders((prev) => {
+        const next = prev.filter((h) => h.id !== heldId);
+        saveHeldOrders(next);
+        return next;
+      });
+      setPendingOpen(false);
+      toast.success('تم استرجاع الطلب المعلّق');
+    };
+    if (draft.lines.length > 0 || order) {
+      setConfirmDialog({
+        title: 'استرجاع طلب معلّق',
+        message: 'استبدال الطلب الحالي بالطلب المعلّق؟',
+        onConfirm: apply,
+      });
+      return;
+    }
+    apply();
   }, [heldOrders, draft.lines.length, order, toast]);
 
   const deleteHeld = useCallback((heldId: string) => {
@@ -797,26 +967,36 @@ export function useRestaurantPos() {
   const resumeOpenOrder = useCallback((orderId: string) => {
     const found = restaurant.getOrder(orderId);
     if (!found) { toast.error('الطلب غير موجود'); return; }
-    if ((draft.lines.length > 0) && !window.confirm('استبدال السلة الحالية؟')) return;
-    setOrder(found);
-    setDraft((d) => ({
-      ...d,
-      lines: [],
-      mode: found.serviceMode,
-      tableId: found.tableId ?? '',
-      customerId: found.customerId,
-      guestCount: found.guestCount,
-      orderNotes: found.notes ?? '',
-      guestName: found.guestName ?? '',
-      guestPhone: found.guestPhone ?? '',
-      deliveryZone: found.deliveryZone ?? '',
-      deliveryAddress: found.deliveryAddress ?? '',
-      deliveryPhone: found.deliveryPhone ?? '',
-      deliveryFee: found.deliveryFee,
-      deliveryLocation: formatCoordinates(found.deliveryLat, found.deliveryLng),
-    }));
-    setPendingOpen(false);
-    toast.success(`تم فتح الطلب ${found.orderNumber}`);
+    const apply = () => {
+      setOrder(found);
+      setDraft((d) => ({
+        ...d,
+        lines: [],
+        mode: found.serviceMode,
+        tableId: found.tableId ?? '',
+        customerId: found.customerId,
+        guestCount: found.guestCount,
+        orderNotes: found.notes ?? '',
+        guestName: found.guestName ?? '',
+        guestPhone: found.guestPhone ?? '',
+        deliveryZone: found.deliveryZone ?? '',
+        deliveryAddress: found.deliveryAddress ?? '',
+        deliveryPhone: found.deliveryPhone ?? '',
+        deliveryFee: found.deliveryFee,
+        deliveryLocation: formatCoordinates(found.deliveryLat, found.deliveryLng),
+      }));
+      setPendingOpen(false);
+      toast.success(`تم فتح الطلب ${found.orderNumber}`);
+    };
+    if (draft.lines.length > 0) {
+      setConfirmDialog({
+        title: 'فتح طلب آخر',
+        message: 'استبدال السلة الحالية؟',
+        onConfirm: apply,
+      });
+      return;
+    }
+    apply();
   }, [restaurant, draft.lines.length, toast]);
 
   const refreshOrder = useCallback(() => {
@@ -826,21 +1006,71 @@ export function useRestaurantPos() {
 
   // ── Order item actions ───────────────────────────────────────────────────
 
+  /** Print a modification KOT when a line already sent to the kitchen is edited. */
+  const printItemModification = useCallback((ord: RestaurantOrder, item: RestaurantOrderItem, change: string) => {
+    const table = tables.find((t) => t.id === ord.tableId);
+    void printKitchenModificationTicket({
+      orderNumber: ord.orderNumber,
+      serviceMode: ord.serviceMode,
+      tableName: table?.tableNumber != null ? String(table.tableNumber) : null,
+      change,
+      item: {
+        productName: item.productName,
+        quantity: item.quantity,
+        kitchenStationId: item.stationId ?? null,
+        seatNumber: item.seatNo ?? null,
+        notes: item.notes ?? null,
+      },
+      stations: menuService.getStations(),
+    });
+  }, [tables, menuService]);
+
   const changeItemQty = useCallback((item: RestaurantOrderItem, delta: number) => {
     const next = round2(item.quantity + delta);
     if (next <= 0) { removeOrderItemNow(item); return; }
+    const wasSent = item.kitchenStatus === 'PREPARING' || item.kitchenStatus === 'READY';
     try {
-      setOrder(restaurant.updateItemQuantity(item.id, next));
+      const updated = restaurant.updateItemQuantity(item.id, next);
+      setOrder(updated);
+      if (wasSent && order) {
+        const fresh = updated.items.find((i) => i.id === item.id);
+        if (fresh) printItemModification(updated, fresh, `الكمية: ${item.quantity} → ${next}`);
+      }
     } catch (e: any) { toast.error(e?.message); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restaurant, toast]);
+  }, [restaurant, toast, order, printItemModification]);
 
   const setItemQty = useCallback((item: RestaurantOrderItem, qty: number) => {
     if (!Number.isFinite(qty) || qty <= 0) return;
+    const wasSent = item.kitchenStatus === 'PREPARING' || item.kitchenStatus === 'READY';
     try {
-      setOrder(restaurant.updateItemQuantity(item.id, qty));
+      const updated = restaurant.updateItemQuantity(item.id, qty);
+      setOrder(updated);
+      if (wasSent && order) {
+        const fresh = updated.items.find((i) => i.id === item.id);
+        if (fresh) printItemModification(updated, fresh, `الكمية: ${item.quantity} → ${qty}`);
+      }
     } catch (e: any) { toast.error(e?.message); }
-  }, [restaurant, toast]);
+  }, [restaurant, toast, order, printItemModification]);
+
+  /** Edit the kitchen note of a line that was already sent (PREPARING/READY). */
+  const editSentItemNotes = useCallback((item: RestaurantOrderItem) => {
+    setPromptDialog({
+      title: `ملاحظة المطبخ — ${item.productName}`,
+      label: 'ملاحظة الصنف',
+      placeholder: 'مثال: بدون بصل، صلصة على جنب',
+      confirmLabel: 'حفظ وتحديث المطبخ',
+      onSubmit: (value) => {
+        try {
+          const updated = restaurant.updateItemNotes(item.id, value);
+          setOrder(updated);
+          const fresh = updated.items.find((i) => i.id === item.id);
+          if (fresh && order) printItemModification(updated, fresh, `الملاحظة: ${fresh.notes ?? '—'}`);
+          toast.success('تم تحديث الملاحظة وإرسال تذكرة التعديل للمطبخ');
+        } catch (e: any) { toast.error(e?.message); }
+      },
+    });
+  }, [restaurant, order, printItemModification, toast]);
 
   const removeOrderItemNow = useCallback((item: RestaurantOrderItem) => {
     try {
@@ -851,18 +1081,41 @@ export function useRestaurantPos() {
   }, [restaurant, toast]);
 
   const voidOrderItemNow = useCallback((item: RestaurantOrderItem, reason?: string) => {
-    if (typeof window !== 'undefined' && reason === undefined) {
-      const pin = window.prompt('أدخل رمز المدير (PIN) للموافقة على الإلغاء:');
-      if (!pin || pin.trim().length < 4) {
-        toast.error('موافقة المدير (PIN من 4 أرقام على الأقل) مطلوبة لإلغاء الصنف');
-        return;
-      }
-    }
-    const finalReason = reason ?? (typeof window !== 'undefined' ? window.prompt(`سبب إلغاء الصنف (${item.productName}):`)?.trim() : '');
-    if (reason === undefined && !finalReason) return;
-    try {
-      setOrder(restaurant.voidOrderItem(item.id, finalReason || undefined));
-    } catch (e: any) { toast.error(e?.message); }
+    const runVoid = (finalReason?: string) => {
+      try {
+        setOrder(restaurant.voidOrderItem(item.id, finalReason || undefined));
+      } catch (e: any) { toast.error(e?.message); }
+    };
+    if (reason !== undefined) { runVoid(reason); return; }
+    const pinDialog: PosPromptDialog = {
+      title: 'موافقة المدير على الإلغاء',
+      label: 'رمز المدير (PIN)',
+      placeholder: 'أدخل رمز PIN',
+      required: true,
+      secret: true,
+      danger: true,
+      confirmLabel: 'متابعة',
+      onSubmit: (pin) => {
+        if (pin.trim().length < 4) {
+          toast.error('موافقة المدير (PIN من 4 أرقام على الأقل) مطلوبة لإلغاء الصنف');
+          setPromptDialog({ ...pinDialog });
+          return;
+        }
+        setPromptDialog({
+          title: `إلغاء الصنف — ${item.productName}`,
+          label: 'سبب الإلغاء',
+          placeholder: 'مثال: خطأ في الطلب',
+          required: true,
+          danger: true,
+          confirmLabel: 'تأكيد الإلغاء',
+          onSubmit: (value) => {
+            runVoid(value.trim() || undefined);
+            setPromptDialog(null);
+          },
+        });
+      },
+    };
+    setPromptDialog(pinDialog);
   }, [restaurant, toast]);
 
   const saveOrderNotes = useCallback(() => {
@@ -915,6 +1168,28 @@ export function useRestaurantPos() {
     } catch (e: any) { toast.error(e?.message); }
   }, [order, restaurant, patchDraft, toast]);
 
+  const waiterOptions = useMemo(() => {
+    const names = new Set<string>();
+    tables.forEach((t) => { if (t.waiterName) names.add(t.waiterName); });
+    openOrders.forEach((o) => { if (o.waiterName) names.add(o.waiterName); });
+    if (order?.waiterName) names.add(order.waiterName);
+    return [...names];
+  }, [tables, openOrders, order?.waiterName]);
+
+  const assignWaiter = useCallback((waiterName: string) => {
+    const tableId = order?.tableId ?? (draft.tableId || null);
+    if (!tableId) { toast.error('اختر طاولة أولاً لتعيين النادل'); return; }
+    try {
+      restaurant.setTableWaiter(tableId, waiterName.trim() || null);
+      if (order) {
+        const refreshed = restaurant.getOrder(order.id);
+        if (refreshed) setOrder(refreshed);
+      }
+      setOpenOrders(restaurant.getOpenOrders());
+      toast.success(waiterName.trim() ? 'تم تعيين النادل' : 'تم إلغاء تعيين النادل');
+    } catch (e: any) { toast.error(e?.message); }
+  }, [order, draft.tableId, restaurant, toast]);
+
   const mergeWithTable = useCallback((targetTableId: string) => {
     if (!order) { toast.error('لا يوجد طلب مفتوح لدمجه'); return; }
     const targetOrder = openOrders.find((o) => o.tableId === targetTableId && o.id !== order.id);
@@ -952,13 +1227,21 @@ export function useRestaurantPos() {
 
   const cancelOrderNow = useCallback(() => {
     if (!order) { clearCart(); return; }
-    if (!window.confirm(`إلغاء الطلب ${order.orderNumber}؟`)) return;
-    try {
-      restaurant.cancelOrder(order.id);
-      setOrder(null);
-      setOpenOrders(restaurant.getOpenOrders());
-      toast.success('تم إلغاء الطلب');
-    } catch (e: any) { toast.error(e?.message); }
+    const target = order;
+    setConfirmDialog({
+      title: `إلغاء الطلب ${target.orderNumber}؟`,
+      message: 'سيتم إلغاء الطلب نهائياً.',
+      confirmLabel: 'إلغاء الطلب',
+      danger: true,
+      onConfirm: () => {
+        try {
+          restaurant.cancelOrder(target.id);
+          setOrder(null);
+          setOpenOrders(restaurant.getOpenOrders());
+          toast.success('تم إلغاء الطلب');
+        } catch (e: any) { toast.error(e?.message); }
+      },
+    });
   }, [order, restaurant, clearCart, toast]);
 
   // ── Payment ──────────────────────────────────────────────────────────────
@@ -1155,8 +1438,8 @@ export function useRestaurantPos() {
     modalMods, modalGroups, modalPreview, toggleModalMod, openItemModal, openOrderItemEdit, openCartLineEdit, confirmItemModal,
     addCartLine, updateCartLine, removeCartLine, clearCart,
     sendPendingToKitchen, fireHeldToKitchen, holdOrder, resumeHeld, deleteHeld, resumeOpenOrder, refreshOrder,
-    changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow,
-    saveOrderNotes, saveOrderDetails, changeMode, assignTable, mergeWithTable, cancelOrderNow,
+    changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow, editSentItemNotes,
+    saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow,
     tablePickerOpen, setTablePickerOpen,
     payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
     cashReceived, setCashReceived, splitAmounts, setSplitAmounts,
@@ -1166,6 +1449,8 @@ export function useRestaurantPos() {
     confirmPayment, processing,
     receipt, setReceipt, printReceipt, sendElectronicInvoice, voidReceipt, openCashDrawer, closeReceipt,
     newOrder,
+    confirmDialog, setConfirmDialog, promptDialog, setPromptDialog,
+    customerDisplayOpen, toggleCustomerDisplay,
     lineUnitPrice, lineTotal, modifierTotal, cartToItemInputs,
     orderItemToCartLine, MODE_LABELS: SERVICE_MODE_LABELS,
     searchRef, HELD_POS_KEY,

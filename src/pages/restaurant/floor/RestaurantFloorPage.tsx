@@ -208,8 +208,31 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
   const [detail, setDetail] = useState<RestaurantTable | null>(null);
   const [mergeFrom, setMergeFrom] = useState<RestaurantTable | null>(null);
   const [mergeWith, setMergeWith] = useState('');
+  const [waiterDraft, setWaiterDraft] = useState('');
 
   const detailOrder = detail ? orderByTable.get(detail.id) : undefined;
+
+  useEffect(() => {
+    setWaiterDraft(detail?.waiterName ?? detailOrder?.waiterName ?? '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail?.id]);
+
+  const waiterOptions = useMemo(() => {
+    const names = new Set<string>();
+    tables.forEach((t) => { if (t.waiterName) names.add(t.waiterName); });
+    orders.forEach((o) => { if (o.waiterName) names.add(o.waiterName); });
+    return [...names];
+  }, [tables, orders]);
+
+  const canAssignWaiter = can('restaurant.orders.update');
+
+  const saveWaiter = (t: RestaurantTable) => {
+    try {
+      service.setTableWaiter(t.id, waiterDraft.trim() || null);
+      toast.success('تم تحديث النادل المسؤول');
+      load();
+    } catch (e: any) { toast.error('تعذر تحديث النادل', e?.message); }
+  };
   const mergeTargets = tables.filter((t) => t.id !== mergeFrom?.id && orderByTable.has(t.id));
 
   const requestBill = (t: RestaurantTable) => {
@@ -456,6 +479,12 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
                 <Button variant="secondary" onClick={() => { setMergeFrom(detail); setMergeWith(''); setDetail(null); }}>دمج الطاولة</Button>
                 <Button variant="secondary" onClick={() => navigate(`/restaurant/pos?mode=DINE_IN&table=${detail.id}`)}>تقسيم الحساب</Button>
                 <Button variant="secondary" disabled={detail.billRequested} onClick={() => requestBill(detail)}>طلب الحساب</Button>
+                {detail.billRequested && detailOrder && (
+                  <Button variant="secondary" onClick={() => {
+                    try { service.clearBillRequest(detailOrder.id); toast.success('تم إلغاء طلب الحساب'); load(); setDetail(null); }
+                    catch (e: any) { toast.error('تعذر إلغاء طلب الحساب', e?.message); }
+                  }}>إلغاء طلب الحساب</Button>
+                )}
               </>
             ) : (
               <>
@@ -469,7 +498,23 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div><span className="text-muted">عدد المقاعد: </span>{detail.capacity}</div>
             {detail.tableState !== 'NORMAL' && <div className="col-span-2 rounded bg-danger-soft p-2 text-danger">{detail.tableState === 'CLOSED' ? 'الطاولة مغلقة' : 'تحتاج تدخل المدير'}{detail.stateReason ? ` — ${detail.stateReason}` : ''}</div>}
-            <div><span className="text-muted">الموظف المسؤول: </span>{detail.waiterName ?? detailOrder?.waiterName ?? '—'}</div>
+            <div className="col-span-2 flex items-center gap-2">
+              <span className="shrink-0 text-muted">الموظف المسؤول: </span>
+              <input
+                list="restaurant-waiter-options"
+                className="min-w-0 flex-1 rounded-lg border px-2 py-1 text-sm"
+                value={waiterDraft}
+                onChange={(e) => setWaiterDraft(e.target.value)}
+                placeholder="اسم النادل"
+                disabled={!canAssignWaiter}
+              />
+              <datalist id="restaurant-waiter-options">
+                {waiterOptions.map((name) => <option key={name} value={name} />)}
+              </datalist>
+              {canAssignWaiter && waiterDraft.trim() !== (detail.waiterName ?? detailOrder?.waiterName ?? '') && (
+                <Button size="sm" onClick={() => saveWaiter(detail)}>حفظ</Button>
+              )}
+            </div>
             <div><span className="text-muted">عدد الأشخاص: </span>{detailOrder?.guestCount ?? '—'}</div>
             <div><span className="text-muted">الوقت المنقضي: </span>{detailOrder ? elapsed(detailOrder.createdAt, now) : '—'}</div>
             <div><span className="text-muted">الطلب الحالي: </span>{detailOrder?.orderNumber ?? 'لا يوجد'}</div>

@@ -456,4 +456,57 @@ router.get('/sync/summary', async (req, res, next) => {
   }
 });
 
+/**
+ * GET /api/v1/tenant/v1/delivery-events?since=<iso>&limit=<n>
+ * Inbound delivery-platform webhook events (Talabat/Jahez/…) queued for this
+ * tenant. Returns events not yet acknowledged, oldest first.
+ */
+router.get('/delivery-events', async (req, res, next) => {
+  try {
+    const db = getDb();
+    const tenantId = req.apiKey?.tenantId || req.tenantId;
+    const since = typeof req.query?.since === 'string' && req.query.since ? req.query.since : null;
+    const limit = Math.min(200, Math.max(1, Number.parseInt(String(req.query?.limit ?? '50'), 10) || 50));
+    const clauses = ['tenant_id = ?', 'delivered_at IS NULL'];
+    const params = [tenantId];
+    if (since) { clauses.push('created_at > ?'); params.push(since); }
+    params.push(limit);
+    const rows = await db.all(
+      `SELECT id, platform, external_order_id AS externalOrderId, payload_json AS payloadJson, created_at AS createdAt
+       FROM delivery_webhook_events
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY created_at ASC
+       LIMIT ?`,
+      params
+    );
+    const events = rows.map((r) => {
+      let payload = null;
+      try { payload = r.payloadJson ? JSON.parse(r.payloadJson) : null; } catch { payload = null; }
+      return { id: r.id, platform: r.platform, externalOrderId: r.externalOrderId, createdAt: r.createdAt, payload };
+    });
+    res.json({ events, meta: { count: events.length } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/v1/tenant/v1/delivery-events/:id/ack
+ * Marks a webhook event as delivered after the tenant imported it locally.
+ */
+router.post('/delivery-events/:id/ack', async (req, res, next) => {
+  try {
+    const db = getDb();
+    const tenantId = req.apiKey?.tenantId || req.tenantId;
+    const result = await db.run(
+      `UPDATE delivery_webhook_events SET delivered_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL`,
+      [String(req.params.id || ''), tenantId]
+    );
+    res.json({ acknowledged: Boolean(result?.changes) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;

@@ -307,6 +307,28 @@ router.post('/restaurant/delivery-webhook/:platform', async (req, res, next) => 
       userAgent: req.headers['user-agent'],
     });
 
+    // Queue the event for the owning tenant's devices to pull. INSERT OR
+    // IGNORE on (platform, external_order_id) keeps platform retries safe.
+    try {
+      const db = getDb();
+      await db.run(
+        `INSERT OR IGNORE INTO delivery_webhook_events
+          (id, tenant_id, platform, external_order_id, payload_json)
+         VALUES (?, ?, ?, ?, ?)`,
+        [
+          normalized.id,
+          normalized.tenantId,
+          normalized.platform,
+          normalized.externalOrderId,
+          JSON.stringify(normalized),
+        ]
+      );
+    } catch (storeErr) {
+      // Never reject the platform's webhook because our queue write failed —
+      // the audit event above still records the payload.
+      console.error('delivery webhook store failed:', storeErr?.message || storeErr);
+    }
+
     res.status(202).json({
       success: true,
       data: normalized,

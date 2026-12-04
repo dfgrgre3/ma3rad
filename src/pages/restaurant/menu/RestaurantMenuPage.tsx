@@ -9,6 +9,13 @@ import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
+import {
+  restaurantSettingsService,
+  RESTAURANT_HAPPY_HOUR_DEFAULTS,
+  RESTAURANT_MULTI_MENUS_DEFAULTS,
+  type RestaurantHappyHourConfig,
+  type RestaurantMultiMenuConfig,
+} from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { ProductService } from '../../../services/domains/products/ProductService';
 import type { RestaurantMenuCategory, RestaurantMenuItem, RestaurantModifierGroup, RestaurantStation } from '../../../services/domains/restaurant/types';
 import type { Product } from '../../../types/products';
@@ -69,22 +76,15 @@ export const RestaurantMenuPage: React.FC = () => {
   const [importOpen, setImportOpen] = useState(false);
   const [priceListsOpen, setPriceListsOpen] = useState(false);
   const [pricingRulesOpen, setPricingRulesOpen] = useState(false);
-  const [happyHour, setHappyHour] = useState<{ enabled: boolean; discountPct: number; from: string; until: string }>(() => {
+  const [happyHour, setHappyHour] = useState<RestaurantHappyHourConfig>(() => {
     try {
-      const raw = localStorage.getItem('restaurant_happy_hour_v1');
-      return raw ? JSON.parse(raw) : { enabled: false, discountPct: 20, from: '14:00', until: '17:00' };
-    } catch { return { enabled: false, discountPct: 20, from: '14:00', until: '17:00' }; }
+      return restaurantSettingsService.getHappyHourConfig();
+    } catch { return RESTAURANT_HAPPY_HOUR_DEFAULTS; }
   });
-  const [multiMenus, setMultiMenus] = useState<Array<{ id: string; name: string; priceAdjPct: number; active: boolean }>>(() => {
+  const [multiMenus, setMultiMenus] = useState<RestaurantMultiMenuConfig[]>(() => {
     try {
-      const raw = localStorage.getItem('restaurant_multi_menus_v1');
-      return raw ? JSON.parse(raw) : [
-        { id: 'breakfast', name: 'قائمة الإفطار', priceAdjPct: 0, active: true },
-        { id: 'lunch', name: 'قائمة الغداء', priceAdjPct: 0, active: true },
-        { id: 'dinner', name: 'قائمة العشاء', priceAdjPct: 0, active: true },
-        { id: 'aggregators', name: 'قائمة تطبيقات التوصيل', priceAdjPct: 15, active: true },
-      ];
-    } catch { return []; }
+      return restaurantSettingsService.getMultiMenus();
+    } catch { return RESTAURANT_MULTI_MENUS_DEFAULTS; }
   });
   const [bulkMode, setBulkMode] = useState<'percent' | 'amount'>('percent');
   const [bulkValue, setBulkValue] = useState('');
@@ -316,11 +316,11 @@ export const RestaurantMenuPage: React.FC = () => {
         footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
           <Button onClick={() => {
             try {
-              localStorage.setItem('restaurant_happy_hour_v1', JSON.stringify(happyHour));
-              localStorage.setItem('restaurant_multi_menus_v1', JSON.stringify(multiMenus));
+              restaurantSettingsService.saveHappyHourConfig(happyHour);
+              restaurantSettingsService.saveMultiMenus(multiMenus);
               toast.success('تم حفظ قواعد التسعير والقوائم');
               setPricingRulesOpen(false);
-            } catch { toast.error('تعذر الحفظ'); }
+            } catch (e: any) { toast.error(e?.message ?? 'تعذر الحفظ'); }
           }}>حفظ</Button></>}>
         <div className="space-y-4">
           <div className="rounded-xl border border-line p-3 space-y-2">

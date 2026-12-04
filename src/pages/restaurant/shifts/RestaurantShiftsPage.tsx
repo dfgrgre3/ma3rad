@@ -10,6 +10,11 @@ import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { CashierService } from '../../../services/domains/finance/CashierService';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
+import {
+  restaurantSettingsService,
+  RESTAURANT_TIPS_POOLING_DEFAULTS,
+  type RestaurantTipsPoolingConfig,
+} from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import type { CashRegister, CashShift } from '../../../types/treasury/cash';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
@@ -33,22 +38,20 @@ export const RestaurantShiftsPage: React.FC = () => {
   const [openForm, setOpenForm] = useState<OpenForm | null>(null);
   const [closeForm, setCloseForm] = useState<CloseForm | null>(null);
   const [moveForm, setMoveForm] = useState<MoveForm | null>(null);
-  const [tipsTotal, setTipsTotal] = useState<number>(() => {
-    try { return JSON.parse(localStorage.getItem('restaurant_tips_pooling_v1') || '{}').tipsTotal ?? 0; } catch { return 0; }
+  const [tipsCfg, setTipsCfg] = useState<RestaurantTipsPoolingConfig>(() => {
+    try { return restaurantSettingsService.getTipsPoolingConfig(); }
+    catch { return RESTAURANT_TIPS_POOLING_DEFAULTS; }
   });
-  const [waitersPct, setWaitersPct] = useState<number>(() => {
-    try { return JSON.parse(localStorage.getItem('restaurant_tips_pooling_v1') || '{}').waitersPct ?? 70; } catch { return 70; }
-  });
-  const [waitersCount, setWaitersCount] = useState<number>(() => {
-    try { return JSON.parse(localStorage.getItem('restaurant_tips_pooling_v1') || '{}').waitersCount ?? 2; } catch { return 2; }
-  });
-  const [kitchenCount, setKitchenCount] = useState<number>(() => {
-    try { return JSON.parse(localStorage.getItem('restaurant_tips_pooling_v1') || '{}').kitchenCount ?? 2; } catch { return 2; }
-  });
+  const { tipsTotal, waitersPct, waitersCount, kitchenCount } = tipsCfg;
 
-  const saveTipsConfig = (patch: { tipsTotal?: number; waitersPct?: number; waitersCount?: number; kitchenCount?: number }) => {
-    const next = { tipsTotal, waitersPct, waitersCount, kitchenCount, ...patch };
-    try { localStorage.setItem('restaurant_tips_pooling_v1', JSON.stringify(next)); } catch { /* ignore */ }
+  const saveTipsConfig = (patch: Partial<RestaurantTipsPoolingConfig>) => {
+    const next = { ...tipsCfg, ...patch };
+    setTipsCfg(next);
+    try {
+      restaurantSettingsService.saveTipsPoolingConfig(next);
+    } catch (e: any) {
+      toast.error('تعذر حفظ إعدادات الإكراميات', e?.message);
+    }
   };
 
   const recordTipsDistribution = () => {
@@ -69,11 +72,10 @@ export const RestaurantShiftsPage: React.FC = () => {
       perKitchen: kitchenShare / kitchenCount,
     };
     try {
-      const prev = JSON.parse(localStorage.getItem('restaurant_tips_history_v1') || '[]');
-      localStorage.setItem('restaurant_tips_history_v1', JSON.stringify([entry, ...prev].slice(0, 50)));
+      restaurantSettingsService.appendTipsDistribution(entry);
       toast.success('تم حفظ سجل توزيع الإكراميات');
-    } catch {
-      toast.error('تعذر حفظ سجل توزيع الإكراميات');
+    } catch (e: any) {
+      toast.error('تعذر حفظ سجل توزيع الإكراميات', e?.message);
     }
   };
   const [busy, setBusy] = useState(false);
@@ -222,19 +224,19 @@ export const RestaurantShiftsPage: React.FC = () => {
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <label className="text-xs">
             <span className="mb-1 block font-medium">إجمالي الإكراميات</span>
-            <input type="number" min={0} className="w-full rounded-lg border px-2 py-1.5" value={tipsTotal} onChange={(e) => { const v = Math.max(0, Number(e.target.value)); setTipsTotal(v); saveTipsConfig({ tipsTotal: v }); }} />
+            <input type="number" min={0} className="w-full rounded-lg border px-2 py-1.5" value={tipsTotal} onChange={(e) => { const v = Math.max(0, Number(e.target.value)); saveTipsConfig({ tipsTotal: v }); }} />
           </label>
           <label className="text-xs">
             <span className="mb-1 block font-medium">نسبة الصالة / الويترز (%)</span>
-            <input type="number" min={0} max={100} className="w-full rounded-lg border px-2 py-1.5" value={waitersPct} onChange={(e) => { const v = Math.min(100, Math.max(0, Number(e.target.value))); setWaitersPct(v); saveTipsConfig({ waitersPct: v }); }} />
+            <input type="number" min={0} max={100} className="w-full rounded-lg border px-2 py-1.5" value={waitersPct} onChange={(e) => { const v = Math.min(100, Math.max(0, Number(e.target.value))); saveTipsConfig({ waitersPct: v }); }} />
           </label>
           <label className="text-xs">
             <span className="mb-1 block font-medium">عدد الويترز</span>
-            <input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={waitersCount} onChange={(e) => { const v = Math.max(1, Number(e.target.value)); setWaitersCount(v); saveTipsConfig({ waitersCount: v }); }} />
+            <input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={waitersCount} onChange={(e) => { const v = Math.max(1, Number(e.target.value)); saveTipsConfig({ waitersCount: v }); }} />
           </label>
           <label className="text-xs">
             <span className="mb-1 block font-medium">عدد طاقم المطبخ</span>
-            <input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={kitchenCount} onChange={(e) => { const v = Math.max(1, Number(e.target.value)); setKitchenCount(v); saveTipsConfig({ kitchenCount: v }); }} />
+            <input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={kitchenCount} onChange={(e) => { const v = Math.max(1, Number(e.target.value)); saveTipsConfig({ kitchenCount: v }); }} />
           </label>
         </div>
         {tipsTotal > 0 && (

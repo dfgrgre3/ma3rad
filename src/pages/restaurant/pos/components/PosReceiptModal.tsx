@@ -1,9 +1,17 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Mail, Printer, ReceiptText } from 'lucide-react';
+import QRCode from 'qrcode';
 import type { SalesInvoice } from '../../../../types';
 import { Modal } from '../../../../components/ui/Modal';
 import { Button } from '../../../../components/ui/Button';
 import { fmt } from '../posShared';
+import { buildZatcaTlv } from '../../../../utils/zatcaTlv';
+import { SettingsService } from '../../../../services/domains/config/SettingsService';
+import {
+  restaurantSettingsService,
+  RestaurantSettingsService,
+  type RestaurantPrintTaxConfig,
+} from '../../../../services/domains/restaurant/RestaurantSettingsService';
 
 interface PosReceiptModalProps {
   invoice: (SalesInvoice & { items: any[] }) | null;
@@ -18,12 +26,39 @@ interface PosReceiptModalProps {
 
 export const PosReceiptModal: React.FC<PosReceiptModalProps> = (props) => {
   const inv = props.invoice;
+  const [zatcaQr, setZatcaQr] = useState<string | null>(null);
+
+  useEffect(() => {
+    setZatcaQr(null);
+    if (!inv) return;
+    let printCfg: Partial<RestaurantPrintTaxConfig> | null = null;
+    try {
+      printCfg = restaurantSettingsService.getJsonDoc<Partial<RestaurantPrintTaxConfig>>(
+        RestaurantSettingsService.DOC_KEYS.printTax
+      );
+    } catch { return; }
+    if (!printCfg?.zatcaQr || !printCfg.vatNumber) return;
+    try {
+      const tlv = buildZatcaTlv({
+        sellerName: SettingsService.getValue('showroomName') || 'مطعم',
+        vatNumber: printCfg.vatNumber,
+        timestamp: inv.createdAt || new Date().toISOString(),
+        total: inv.totalAmount,
+        vatAmount: inv.taxAmount ?? 0,
+      });
+      QRCode.toDataURL(tlv, { width: 180, margin: 1 })
+        .then(setZatcaQr)
+        .catch(() => setZatcaQr(null));
+    } catch { /* TLV build is best-effort */ }
+  }, [inv]);
+
   if (!inv) return null;
-  let printCfg: { paperWidth?: string; taxCountry?: string; vatNumber?: string; zatcaQr?: boolean } = {};
+  let printCfg: Partial<RestaurantPrintTaxConfig> | null = null;
   try {
-    const raw = localStorage.getItem('restaurant_pos_print_zatca_v1');
-    if (raw) printCfg = JSON.parse(raw);
-  } catch { /* ignore */ }
+    printCfg = restaurantSettingsService.getJsonDoc<Partial<RestaurantPrintTaxConfig>>(
+      RestaurantSettingsService.DOC_KEYS.printTax
+    );
+  } catch { /* settings unavailable — show receipt without tax footer */ }
   return (
     <Modal
       open={!!inv}
@@ -74,11 +109,17 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = (props) => {
             <div className="flex justify-between font-bold text-warning"><span>المتبقي (آجل)</span><span>{fmt(inv.remainingAmount)}</span></div>
           )}
         </div>
-        {(printCfg.vatNumber || printCfg.zatcaQr || printCfg.paperWidth) && (
+        {printCfg && (printCfg.vatNumber || printCfg.zatcaQr || printCfg.paperWidth) && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line px-3 py-2 text-[11px] text-muted">
             {printCfg.vatNumber && <span>الرقم الضريبي: {printCfg.vatNumber} ({printCfg.taxCountry ?? 'SA'})</span>}
             {printCfg.zatcaQr && <span>رمز QR الضريبي مفعّل</span>}
             {printCfg.paperWidth && <span>ورق: {printCfg.paperWidth}</span>}
+          </div>
+        )}
+        {zatcaQr && (
+          <div className="flex flex-col items-center gap-1 rounded-xl border border-line p-3">
+            <img src={zatcaQr} alt="ZATCA QR" width={140} height={140} />
+            <span className="text-[10px] text-muted">امسح الرمز للتحقق من الفاتورة ضريبياً</span>
           </div>
         )}
       </div>

@@ -185,3 +185,4 @@ export {
   RestaurantDispatchPage, RestaurantExternalDeliveryPage, RestaurantIntegrationsPage, RestaurantLoyaltyPage, RestaurantCustomersPage,
   RestaurantCouponsPage, RestaurantFeedbackPage, RestaurantReportsPage, RestaurantSettingsPage,
 } from './lazyPages_part01';
+export const StockPolicySettings = moduleLazy('restaurant', () => import('../pages/restaurant/settings/StockPolicySettings').then(m => ({ default: m.StockPolicySettings })));

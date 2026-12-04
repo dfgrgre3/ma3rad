@@ -24,6 +24,7 @@ import { BranchAccessService } from '../../../services/domains/auth/BranchAccess
 import { ExportService } from '../../../services/shared/ExportService';
 import { exportToExcel } from '../../../utils/export/export';
 import { addLocalDays, localDateString } from '../../../utils/shared/date';
+import { isActivityPathHidden } from '../../../config/activityPageVisibility';
 
 const STATUS_LABEL: Record<string, string> = {
   OPEN: 'مفتوح', BILLED: 'مفوتر', CANCELLED: 'ملغى',
@@ -277,7 +278,7 @@ export const RestaurantDashboardPage: React.FC = () => {
         actions={
           <div className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => navigate('/restaurant/pos')}>إنشاء طلب</Button>
-            <Button size="sm" variant="secondary" onClick={() => navigate('/operations/cashier')}>فتح الكاشير</Button>
+            <Button size="sm" variant="secondary" onClick={() => navigate('/restaurant/shifts')}>فتح الكاشير</Button>
             <Button size="sm" variant="secondary" onClick={() => navigate('/restaurant/orders')}>كل الطلبات</Button>
             <Button size="sm" variant="secondary" onClick={() => navigate('/restaurant/reports')}>تقرير المبيعات</Button>
             <Button size="sm" variant="ghost" onClick={load} aria-label="تحديث البيانات"><RefreshCw className="h-4 w-4" /></Button>
@@ -520,7 +521,7 @@ export const RestaurantDashboardPage: React.FC = () => {
             <Card>
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-extrabold">الورديات المفتوحة</h3>
-                <Button size="sm" variant="ghost" onClick={() => navigate('/operations/cashier')}>الكاشير</Button>
+                <Button size="sm" variant="ghost" onClick={() => navigate('/restaurant/shifts')}>الكاشير</Button>
               </div>
               {overview.openShifts.length === 0 ? (
                 <p className="py-6 text-center text-xs text-muted">لا توجد ورديات مفتوحة</p>
@@ -556,7 +557,9 @@ export const RestaurantDashboardPage: React.FC = () => {
             <Card>
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-extrabold">فواتير مستحقة</h3>
-                <Button size="sm" variant="ghost" onClick={() => navigate('/finance/debts')}>الذمم</Button>
+                {!isActivityPathHidden('/finance/debts') && (
+                  <Button size="sm" variant="ghost" onClick={() => navigate('/finance/debts')}>الذمم</Button>
+                )}
               </div>
               {overview.dueInvoices.length === 0 ? (
                 <p className="py-6 text-center text-xs text-muted">لا توجد فواتير مستحقة</p>

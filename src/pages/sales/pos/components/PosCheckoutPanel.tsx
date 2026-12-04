@@ -9,6 +9,7 @@ import type { AppliedPromotion } from '../../../../services/domains/sales/Pricin
 import { CentralLimitGuard } from '../../../../components/ui/CentralLimitGuard';
 import { round2 } from '../../../../types/pos';
 import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
+import { posTpl } from '../../../../config/posActivityCopy';
 import { ActivityGate } from '../../../../components/ui/ActivityGate';
 
 const paymentLabel = (type: PaymentType) => ({ CASH: 'نقدي', CARD: 'بطاقة', BANK_TRANSFER: 'تحويل بنكي', CHEQUE: 'شيك', CREDIT: 'آجل', MIXED: 'دفع مختلط', WALLET: 'محفظة', ONLINE: 'أونلاين' }[type]);
@@ -177,15 +178,15 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
       <div className="min-w-0">
         <label htmlFor="pos-invoice-discount" className="flex items-center gap-1 text-xs font-bold text-ink-secondary "><Percent className="w-3 h-3 shrink-0" /> {copy.invoiceDiscountLabel}</label>
         {!canDiscount && (
-          <p className="mt-0.5 text-[10px] font-bold text-warning">لا تملك صلاحية منح خصم — الحقل للعرض فقط.</p>
+          <p className="mt-0.5 text-[10px] font-bold text-warning">{copy.noDiscountPermissionNote}</p>
         )}
-        <div role="group" aria-label="نوع الخصم" className="mt-1 flex w-full items-center overflow-hidden rounded-lg border border-line ">
+        <div role="group" aria-label={copy.discountTypeAriaLabel} className="mt-1 flex w-full items-center overflow-hidden rounded-lg border border-line ">
             <button
               type="button"
               onClick={() => onDiscountModeChange('percent')}
               disabled={!canDiscount}
               aria-pressed={discountMode === 'percent'}
-              title="خصم بنسبة مئوية"
+              title={copy.percentDiscountTitle}
               className={`min-h-8 min-w-0 flex-1 px-2 py-1 text-xs font-black transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${discountMode === 'percent' ? 'bg-primary text-white' : 'bg-surface text-ink-secondary hover:text-ink dark:bg-primary dark:text-muted'}`}
             >%</button>
             <button
@@ -193,7 +194,7 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
               onClick={() => onDiscountModeChange('amount')}
               disabled={!canDiscount}
               aria-pressed={discountMode === 'amount'}
-              title="خصم بمبلغ ثابت"
+              title={copy.fixedDiscountTitle}
               className={`min-h-8 min-w-0 flex-1 px-2 py-1 text-xs font-black transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${discountMode === 'amount' ? 'bg-primary text-white' : 'bg-surface text-ink-secondary hover:text-ink dark:bg-primary dark:text-muted'}`}
             >{CeramicMath.getCurrencySymbol()}</button>
         </div>
@@ -228,7 +229,7 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
           <p className="mt-0.5 text-xs text-muted ">= {CeramicMath.formatCurrency(discountAmount)}</p>
         )}
         {discountMode === 'percent' && (
-          <div className="mt-1 flex flex-wrap gap-1" role="group" aria-label="نسب خصم سريعة">
+          <div className="mt-1 flex flex-wrap gap-1" role="group" aria-label={copy.quickPercentsAriaLabel}>
             {[5, 10, 15, 25].map((preset) => (
               <button
                 key={preset}
@@ -246,7 +247,7 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
       </div>
       </ActivityGate>
       <div>
-        <label htmlFor="pos-tax-percentage" className="flex items-center gap-1 text-xs font-bold text-ink-secondary "><Percent className="w-3 h-3" /> ضريبة %</label>
+        <label htmlFor="pos-tax-percentage" className="flex items-center gap-1 text-xs font-bold text-ink-secondary "><Percent className="w-3 h-3" /> {copy.taxPercentLabel}</label>
         <input
           id="pos-tax-percentage"
           type="number"
@@ -285,6 +286,7 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
 
     {/* Delivery request — linked to the deliveries module on checkout */}
     {selectedCustomer && selectedCustomer.id !== 'cust_cash' && onDeliveryEnabledChange && (
+      <ActivityGate element="delivery-order" atPath="/pos">
       <section className="space-y-1.5 rounded-xl border border-line bg-surface-muted/60 p-2">
         <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs font-black text-ink">
           <input
@@ -300,15 +302,15 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
             <input
               value={deliveryAddress}
               onChange={(e) => setDeliveryAddress?.(e.target.value)}
-              placeholder="عنوان التسليم *"
-              aria-label="عنوان التسليم"
+              placeholder={`${copy.deliveryAddressLabel} *`}
+              aria-label={copy.deliveryAddressLabel}
               className={`${numberInputCls} sm:col-span-2`}
             />
             <input
               value={deliveryCity}
               onChange={(e) => setDeliveryCity?.(e.target.value)}
-              placeholder="المدينة / المنطقة"
-              aria-label="مدينة التسليم"
+              placeholder={copy.deliveryCityPlaceholder}
+              aria-label={copy.deliveryCityAriaLabel}
               className={numberInputCls}
             />
             <div>
@@ -321,17 +323,18 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
               />
             </div>
             <p className="text-[10px] leading-4 text-muted sm:col-span-2">
-              يُنشأ أمر توصيل مرتبط بالفاتورة عند الاعتماد (يظهر في وحدة التوصيلات). رسوم الشحن المدخلة أعلاه تُسجَّل كرسوم التوصيل.
+              {posTpl(copy.deliveryCheckoutNote, { invoice: copy.invoiceLabel })}
             </p>
           </div>
         )}
       </section>
+      </ActivityGate>
     )}
 
     {/* Payment type */}
     <section className="space-y-1.5 rounded-xl border-r-4 border-primary border-y border-l border-line bg-accent-soft/70 p-2 dark:bg-primary/30">
       <p className="text-xs font-black text-ink ">{copy.paymentTitle}</p>
-      <div role="group" aria-label="طريقة السداد" className="grid grid-cols-2 gap-1.5 min-[480px]:grid-cols-3 xl:grid-cols-6">
+      <div role="group" aria-label={copy.paymentTitle} className="grid grid-cols-2 gap-1.5 min-[480px]:grid-cols-3 xl:grid-cols-6">
         {visiblePaymentTypes
           .map((type) => {
           const active = paymentType === type;
@@ -341,81 +344,83 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
               type="button"
               onClick={() => setPaymentType(type)}
               aria-pressed={active}
-              title={paymentLabel(type)}
+              title={copy.paymentTypeLabels[type] || paymentLabel(type)}
               className={`min-h-10 rounded-lg border px-2 py-2 text-xs font-bold transition flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 ${
  active
  ? 'border-primary bg-primary text-white'
  : 'border-line bg-surface text-ink hover:border-primary hover:text-primary '
  }`}
             >
-              {paymentLabel(type)}
+              {copy.paymentTypeLabels[type] || paymentLabel(type)}
             </button>
           );
         })}
       </div>
       {(paymentType === 'BANK_TRANSFER' || (paymentType === 'MIXED' && splitBank > 0)) && (
         <div>
-          <label className="text-xs font-bold text-ink-secondary ">الحساب البنكي المستلم *</label>
+          <label className="text-xs font-bold text-ink-secondary ">{copy.bankAccountLabel}</label>
           <select required value={bankAccountId} onChange={(event) => setBankAccountId(event.target.value)} className={numberInputCls}>
-            <option value="">اختر الحساب البنكي</option>
+            <option value="">{copy.bankAccountPlaceholder}</option>
             {bankAccounts.map((account) => <option key={account.id} value={account.id}>{account.accountName} — {account.bankName}</option>)}
           </select>
-          {bankAccounts.length === 0 && <p className="mt-1 text-xs text-danger">لا توجد حسابات بنكية متاحة؛ اختر وسيلة دفع أخرى.</p>}
+          {bankAccounts.length === 0 && <p className="mt-1 text-xs text-danger">{copy.noBankAccountsNote}</p>}
         </div>
       )}
     </section>
 
     {paymentType === 'MIXED' && (
+      <ActivityGate element="split-payment" atPath="/pos">
       <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-line bg-surface p-2 text-xs sm:grid-cols-3">
         <div>
-          <label className="text-xs font-bold text-ink-secondary ">نقداً</label>
+          <label className="text-xs font-bold text-ink-secondary ">{copy.cashLabel}</label>
           <input type="number" min="0" step="0.01" value={splitCash || ''} onChange={(e) => setSplitCash(Number.parseFloat(e.target.value) || 0)} className={numberInputCls} />
         </div>
         <div>
-          <label className="text-xs font-bold text-ink-secondary ">بطاقة</label>
+          <label className="text-xs font-bold text-ink-secondary ">{copy.cardLabel}</label>
           <input type="number" min="0" step="0.01" value={splitCard || ''} onChange={(e) => setSplitCard(Number.parseFloat(e.target.value) || 0)} className={numberInputCls} />
         </div>
         <div>
-          <label className="text-xs font-bold text-ink-secondary ">تحويل بنكي</label>
+          <label className="text-xs font-bold text-ink-secondary ">{copy.bankTransferLabel}</label>
           <input type="number" min="0" step="0.01" value={splitBank || ''} onChange={(e) => setSplitBank(Number.parseFloat(e.target.value) || 0)} className={numberInputCls} />
         </div>
         <div>
-          <label className="text-xs font-bold text-ink-secondary ">شيك</label>
+          <label className="text-xs font-bold text-ink-secondary ">{copy.chequeLabel}</label>
           <input type="number" min="0" step="0.01" value={splitCheque || ''} onChange={(e) => setSplitCheque(Number.parseFloat(e.target.value) || 0)} className={numberInputCls} />
         </div>
         <div className="sm:col-span-2">
           <div className="flex items-center justify-between gap-1">
-            <label htmlFor="pos-split-credit" className="text-xs font-bold text-ink-secondary ">آجل (على الحساب)</label>
+            <label htmlFor="pos-split-credit" className="text-xs font-bold text-ink-secondary ">{copy.creditOnAccountLabel}</label>
             <button
               type="button"
               onClick={() => setSplitCredit(round2(Math.max(0, totalAmount - (splitCash + splitCard + splitBank + splitCheque))))}
-              title="تعبئة المتبقي على حساب العميل"
+              title={copy.fillRemainderTitle}
               className="text-xs font-bold text-primary transition hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:hover:text-primary"
             >
-              تعبئة المتبقي
+              {copy.fillRemainderLabel}
             </button>
           </div>
           <input id="pos-split-credit" type="number" min="0" step="0.01" value={splitCredit || ''} onChange={(e) => setSplitCredit(Number.parseFloat(e.target.value) || 0)} className={numberInputCls} />
         </div>
         <div className="col-span-2 sm:col-span-3 space-y-0.5">
           <div className="text-xs text-ink-secondary flex items-center justify-between gap-2 flex-wrap">
-            <span>مجموع الدفع: <strong className="tabular-nums">{CeramicMath.formatCurrency(round2(splitCash + splitCard + splitBank + splitCheque + splitCredit))}</strong> / الإجمالي: <strong className="tabular-nums">{CeramicMath.formatCurrency(totalAmount)}</strong></span>
+            <span>{copy.paymentSumLabel} <strong className="tabular-nums">{CeramicMath.formatCurrency(round2(splitCash + splitCard + splitBank + splitCheque + splitCredit))}</strong> / {copy.grandTotalLabel} <strong className="tabular-nums">{CeramicMath.formatCurrency(totalAmount)}</strong></span>
             {Math.abs(round2(splitCash + splitCard + splitBank + splitCheque + splitCredit) - totalAmount) > 0.01 ? (
-              <span className="text-danger font-bold">يجب أن يساوي إجمالي الفاتورة — لا يمكن اعتماد الفاتورة</span>
+              <span className="text-danger font-bold">{posTpl(copy.splitMismatchTemplate, { invoice: copy.invoiceLabel })}</span>
             ) : (
-              <span className="text-success font-bold">✓ مطابق للإجمالي</span>
+              <span className="text-success font-bold">{copy.paymentMatchedLabel}</span>
             )}
           </div>
-          <p className="text-xs text-muted ">يُسجَّل الجزء المسدد فوراً، ويُضاف الجزء الآجل إلى رصيد العميل.</p>
+          <p className="text-xs text-muted ">{copy.splitNoteLabel}</p>
         </div>
       </div>
+      </ActivityGate>
     )}
 
     {/* Coupon code */}
     {showCouponCode && (
       <ActivityGate element="promotions">
       <div className="flex items-center gap-2 border-b border-line pb-1.5 ">
-        <input value={couponCode} onChange={(e) => setCouponCode(e.target.value)} placeholder="رمز القسيمة" aria-label="رمز القسيمة" className="min-h-10 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 " />
+        <input value={couponCode} onChange={(e) => setCouponCode(e.target.value)} placeholder={copy.couponPlaceholder} aria-label={copy.couponAriaLabel} className="min-h-10 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 " />
         {appliedPromotion && <span className="text-xs font-bold text-success ">✓ {appliedPromotion.name} (-{appliedPromotion.discountAmount})</span>}
       </div>
       </ActivityGate>
@@ -425,9 +430,9 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
     {showLoyaltyPoints && selectedCustomer && canRedeemPoints && (
       <ActivityGate element="loyalty">
       <div className="flex items-center gap-2 border-b border-line pb-1.5 ">
-        <input type="number" min={0} step={1} value={redeemPoints || ''} onChange={(e) => setRedeemPoints(Number.parseFloat(e.target.value) || 0)} placeholder="عدد نقاط الولاء" aria-label="عدد نقاط الولاء" className="min-h-10 w-32 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 " />
-        <button type="button" onClick={onRedeemPoints} className="min-h-10 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-xs font-bold text-warning hover:bg-warning-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning">تطبيق النقاط</button>
-        {redeemPoints > 0 && <span className="text-xs text-ink-secondary ">تُخصم عند حفظ الفاتورة</span>}
+        <input type="number" min={0} step={1} value={redeemPoints || ''} onChange={(e) => setRedeemPoints(Number.parseFloat(e.target.value) || 0)} placeholder={copy.loyaltyPointsPlaceholder} aria-label={copy.loyaltyPointsPlaceholder} className="min-h-10 w-32 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 " />
+        <button type="button" onClick={onRedeemPoints} className="min-h-10 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-xs font-bold text-warning hover:bg-warning-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning">{copy.loyaltyApplyLabel}</button>
+        {redeemPoints > 0 && <span className="text-xs text-ink-secondary ">{posTpl(copy.loyaltyRedeemNoteTemplate, { invoice: copy.invoiceLabel })}</span>}
       </div>
       </ActivityGate>
     )}
@@ -436,7 +441,7 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
     <div className="space-y-1">
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-2.5 py-1.5 ">
       <label htmlFor="pos-paid-amount" className="text-xs font-bold text-ink ">
-        {paymentType === 'MIXED' ? 'المبلغ المدفوع (يُحتسب من أطر الدفع):' : 'المبلغ المدفوع (F4):'}
+        {paymentType === 'MIXED' ? copy.paidAmountMixedLabel : copy.paidAmountLabel}
       </label>
       <input
         id="pos-paid-amount"
@@ -445,18 +450,18 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
         value={paidAmount}
         disabled={paymentType === 'MIXED'}
         onChange={(e) => setPaidAmount(e.target.value === '' ? 0 : Number.parseFloat(e.target.value))}
-        aria-label="المبلغ المدفوع"
+        aria-label={copy.paidAmountAriaLabel}
         className="min-h-10 w-32 rounded-lg border border-line bg-surface px-3 py-2 text-left text-sm font-black tabular-nums text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:bg-surface-sunken disabled:text-muted dark:disabled:bg-primary"
       />
     </div>
     {paymentType === 'CASH' && (
-      <div className="flex flex-wrap items-center gap-1" role="group" aria-label="مبالغ دفع سريعة">
+      <div className="flex flex-wrap items-center gap-1" role="group" aria-label={copy.quickAmountsAriaLabel}>
         <button
           type="button"
           onClick={() => setPaidAmount(round2(totalAmount))}
           className="min-h-7 rounded-md border border-line bg-surface px-2 text-[11px] font-black text-ink-secondary transition hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary "
         >
-          بالضبط
+          {copy.exactAmountLabel}
         </button>
         {[50, 100, 200, 500]
           .map((step) => Math.ceil(totalAmount / step) * step)
@@ -477,24 +482,24 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
     </div>
 
     {/* Totals — مرتبة حسب الأهمية: من الإجمالي الفرعي إلى الإجمالي النهائي */}
-    <section aria-label="ملخص الفاتورة" className="space-y-1.5 rounded-lg border-r-2 border-line-strong bg-surface-muted p-2 text-xs dark:bg-primary/70">
+    <section aria-label={posTpl(copy.totalsSummaryAriaTemplate, { invoice: copy.invoiceLabel })} className="space-y-1.5 rounded-lg border-r-2 border-line-strong bg-surface-muted p-2 text-xs dark:bg-primary/70">
       <div className="flex justify-between text-muted">
-        <span>{copy.itemsTotalLabel} ({cartLength} صنف{cartQuantitySummary ? ` / ${cartQuantitySummary}` : ''})</span>
+        <span>{copy.itemsTotalLabel} ({cartLength} {copy.itemsNoun}{cartQuantitySummary ? ` / ${cartQuantitySummary}` : ''})</span>
         <span>{CeramicMath.formatCurrency(lineSubtotal)}</span>
       </div>
       {lineDiscountTotal > 0 && (
         <div className="flex justify-between text-danger">
-          <span>خصم المنتجات</span>
+          <span>{copy.lineDiscountsTotalLabel}</span>
           <span>-{CeramicMath.formatCurrency(lineDiscountTotal)}</span>
         </div>
       )}
       <div className="flex justify-between text-ink-secondary font-bold">
-        <span>المجموع قبل الخصم</span>
+        <span>{copy.subtotalBeforeDiscountLabel}</span>
         <span>{CeramicMath.formatCurrency(round2(lineSubtotal - lineDiscountTotal))}</span>
       </div>
       {promotionDiscount > 0 && (
         <div className="flex justify-between text-danger">
-          <span>خصم العروض والكوبون</span>
+          <span>{copy.promoDiscountLabel}</span>
           <span>-{CeramicMath.formatCurrency(promotionDiscount)}</span>
         </div>
       )}
@@ -506,13 +511,13 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
       )}
       {loyaltyDiscount > 0 && (
         <div className="flex justify-between text-warning">
-          <span>خصم نقاط الولاء</span>
+          <span>{copy.loyaltyDiscountLabel}</span>
           <span>-{CeramicMath.formatCurrency(loyaltyDiscount)}</span>
         </div>
       )}
       {taxAmount > 0 && (
         <div className="flex justify-between text-muted">
-          <span>الضرائب ({taxPercentage}%)</span>
+          <span>{posTpl(copy.taxesLabelTemplate, { percent: taxPercentage })}</span>
           <span>+{CeramicMath.formatCurrency(taxAmount)}</span>
         </div>
       )}
@@ -552,10 +557,10 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
           onChange={(e) => onSalesRepChange(e.target.value)}
           className="min-h-10 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm font-bold text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 "
         >
-          <option value="">— بدون —</option>
+          <option value="">{copy.noneOptionLabel}</option>
           {salesReps.map((rep) => (
             <option key={rep.id} value={rep.id}>
-              {rep.name}{rep.isSalesRep ? ' · مندوب' : ''}{rep.servesBranch === false ? ` — خارج نطاق الفرع: ${rep.branchNames || ''}` : ''}
+              {rep.name}{rep.isSalesRep ? ` · ${copy.salesRepSuffix}` : ''}{rep.servesBranch === false ? ` — ${posTpl(copy.outOfBranchTemplate, { branches: rep.branchNames || '' })}` : ''}
             </option>
           ))}
         </select>
@@ -591,7 +596,7 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
         disabled={cartLength === 0}
         className="flex min-h-8 items-center justify-center gap-1 rounded-lg bg-surface-sunken px-1.5 py-1 text-[11px] font-bold text-ink transition hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40 dark:hover:bg-primary"
       >
-        <RefreshCw className="h-3.5 w-3.5" /> إفراغ
+        <RefreshCw className="h-3.5 w-3.5" /> {copy.clearButtonLabel}
       </button>
       {hasCeramicCatalog && (
         <button
@@ -616,7 +621,7 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
       metric="maxInvoices"
       fallback={
         <div className="w-full rounded-xl border border-warning-border bg-warning-soft px-4 py-3 text-center text-[11px] font-bold text-warning">
-          <span className="text-xs">تم بلوغ الحد الشهري المسموح من الفواتير في الترخيص؛ راجع الإدارة المركزية لرفع الحد.</span>
+          <span className="text-xs">{copy.licenseLimitNote}</span>
         </div>
       }
     >

@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  Banknote, ClipboardList, FilePlus2, PauseCircle, User, Wallet,
+  Banknote, ClipboardList, FilePlus2, MonitorSmartphone, PauseCircle, User, Wallet,
 } from 'lucide-react';
 import type { Customer } from '../../../../types/parties';
 import type { CashShift } from '../../../../types/treasury/cash';
@@ -25,6 +25,8 @@ interface PosHeaderBarProps {
   onNewOrder: () => void;
   onOpenPending: () => void;
   onOpenDrawer: () => void;
+  customerDisplayOpen: boolean;
+  onToggleCustomerDisplay: () => void;
 }
 
 const chip = 'inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[11px] font-bold text-ink-secondary';
@@ -92,6 +94,17 @@ export const PosHeaderBar: React.FC<PosHeaderBarProps> = (props) => {
         </button>
         <button type="button" onClick={props.onOpenDrawer} className={actionBtn} title="فتح درج النقدية">
           <Banknote size={13} /> فتح الدرج
+        </button>
+        <button
+          type="button"
+          onClick={props.onToggleCustomerDisplay}
+          aria-pressed={props.customerDisplayOpen}
+          className={props.customerDisplayOpen
+            ? 'flex items-center gap-1.5 rounded-lg border border-primary bg-primary px-2.5 py-1.5 text-[11px] font-bold text-white transition'
+            : actionBtn}
+          title="شاشة العميل (شاشة ثانية)"
+        >
+          <MonitorSmartphone size={13} /> شاشة العميل
         </button>
       </div>
     </div>

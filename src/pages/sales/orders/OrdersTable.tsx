@@ -10,6 +10,8 @@ import { OperationalFieldsChips } from '../../../components/products/Operational
 import { IconBtn } from './ui';
 import { getOrderStatusLabel, fmt } from '../../../types/sales/ordersPage';
 import { useDocElements } from '../../../hooks/domains/config/useActivityUi';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
+import { salesTpl } from '../../../config/salesActivityCopy';
 
 interface OrdersTableProps {
   orders: Order[];
@@ -43,11 +45,14 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
 }) => {
   const doc = useDocElements('/doc/sales_order');
   const docVisible = (id: string) => doc[id]?.visible !== false;
+  const copy = useSalesActivityCopy();
+  const ord = copy.orders;
+  const c = copy.common;
   return (
   <>
     <div className="bg-surface border border-line rounded-xl overflow-x-auto">
       <DataTable
-      ariaLabel="طلبات المبيعات"
+      ariaLabel={ord.exportTitle}
       rows={pageItems}
       rowKey={(o: any) => String(o.id)}
       dense
@@ -55,9 +60,9 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
       tableClassName="text-xs"
       rowClassName={() => 'transition hover:bg-surface-muted/70'}
       columns={[
-        { key: 'num', header: 'رقم الطلب', render: (o: any) => <span className="font-mono font-bold text-primary">{o.orderNumber}</span> },
+        { key: 'num', header: ord.colNumber, render: (o: any) => <span className="font-mono font-bold text-primary">{o.orderNumber}</span> },
         {
-          key: 'customer', header: 'العميل',
+          key: 'customer', header: ord.colCustomer,
           render: (o: any) => (
             <div>
               <div className="flex items-center gap-1 font-bold text-ink"><User className="h-3.5 w-3.5 text-muted" />{o.customerName}</div>
@@ -65,18 +70,18 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
             </div>
           ),
         },
-        { key: 'warehouse', header: 'المخزن', render: (o: any) => <span className="font-semibold text-primary">{o.warehouseName}</span> },
-        { key: 'date', header: 'التاريخ', render: (o: any) => <span className="font-mono text-muted">{o.date}</span> },
-        { key: 'expected', header: 'التسليم المتوقع', render: (o: any) => <span className="font-mono text-muted">{o.expectedDeliveryDate || '—'}</span> },
-        { key: 'items', header: 'البنود', render: (o: any) => <span className="text-muted">{o.itemsCount || 0} بند</span> },
+        { key: 'warehouse', header: c.warehouseNoun, render: (o: any) => <span className="font-semibold text-primary">{o.warehouseName}</span> },
+        { key: 'date', header: c.dateLabel, render: (o: any) => <span className="font-mono text-muted">{o.date}</span> },
+        { key: 'expected', header: ord.colExpected, render: (o: any) => <span className="font-mono text-muted">{o.expectedDeliveryDate || '—'}</span> },
+        { key: 'items', header: ord.colItems, render: (o: any) => <span className="text-muted">{o.itemsCount || 0} {c.lineNoun}</span> },
         {
-          key: 'delivery', header: 'التسليم',
+          key: 'delivery', header: ord.colDelivery,
           render: (o: any) => {
             const pct = Math.min(100, Math.round(Number(o.deliveryProgress) || 0));
             return (
               <div className="min-w-[90px]">
                 <div className="mb-1 flex items-center justify-between text-[9px] font-bold text-muted">
-                  <span>اكتمال البنود</span>
+                  <span>{ord.deliveryProgress}</span>
                   <span className={pct >= 100 ? 'text-success' : 'text-primary'}>{pct}%</span>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-surface-sunken">
@@ -86,53 +91,53 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
             );
           },
         },
-        { key: 'total', header: 'الإجمالي', render: (o: any) => <span className="font-black text-ink">{fmt(o.totalAmount)}</span> },
+        { key: 'total', header: c.totalLabel, render: (o: any) => <span className="font-black text-ink">{fmt(o.totalAmount)}</span> },
         {
-          key: 'status', header: 'الحالة',
+          key: 'status', header: ord.colStatus,
           render: (o: any) => {
             const st = getOrderStatusLabel(o.status);
             return (
               <div>
                 <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${st.color}`}>{st.label}</span>
                 <div className="mt-1 flex flex-col gap-0.5 text-[9px] font-bold text-muted">
-                  <span>التسليم: {o.deliveryStatus === 'DELIVERED' ? 'كامل' : o.deliveryStatus === 'PARTIAL' ? 'جزئي' : 'لم يبدأ'}</span>
-                  <span>الفوترة: {o.billingStatus === 'INVOICED' ? 'مفوتر' : 'غير مفوتر'}</span>
-                  <span>ماليًا: {o.financialStatus === 'PAID' ? 'مسدد' : o.financialStatus === 'PARTIAL' ? 'جزئي' : 'غير مسدد'}</span>
+                  <span>{ord.deliveryTag}: {o.deliveryStatus === 'DELIVERED' ? ord.deliveryFull : o.deliveryStatus === 'PARTIAL' ? ord.deliveryPartial : ord.deliveryNone}</span>
+                  <span>{ord.billingTag}: {o.billingStatus === 'INVOICED' ? ord.billingInvoiced : ord.billingNot}</span>
+                  <span>{ord.financialTag}: {o.financialStatus === 'PAID' ? ord.financialPaid : o.financialStatus === 'PARTIAL' ? ord.financialPartial : ord.financialUnpaid}</span>
                 </div>
               </div>
             );
           },
         },
-        { key: 'invoice', header: 'الفاتورة', render: (o: any) => <span className="font-mono text-[10px] text-success">{o.invoiceNumber || '—'}</span> },
+        { key: 'invoice', header: ord.colInvoice, render: (o: any) => <span className="font-mono text-[10px] text-success">{o.invoiceNumber || '—'}</span> },
         ...(operationalFields.length > 0 ? [{
           key: 'activityFields', header: 'بيانات النشاط',
           render: (o: any) => <OperationalFieldsChips fields={operationalFields} values={valuesByOrder[o.id]} />,
         }] : []),
         {
-          key: 'actions', header: 'الإجراءات', align: 'center',
+          key: 'actions', header: ord.colActions, align: 'center',
           render: (o: any) => (
             <div className="flex items-center justify-center gap-1">
-              <IconBtn title="تفاصيل الطلب" onClick={() => onViewDetails(o)}><Eye className="h-4 w-4" /></IconBtn>
-              {docVisible('print') && <IconBtn title="طباعة الطلب" onClick={() => onPrintOrder(o)}><Printer className="h-4 w-4" /></IconBtn>}
-              {docVisible('timeline') && <IconBtn title="سجل الحالات" onClick={() => onOpenTimeline(o)}><History className="h-4 w-4" /></IconBtn>}
-              {docVisible('share') && <IconBtn title="مشاركة واتساب" onClick={() => onShareOnWhatsApp(o)}><MessageCircle className="h-4 w-4 text-success" /></IconBtn>}
+              <IconBtn title={ord.actionDetails} onClick={() => onViewDetails(o)}><Eye className="h-4 w-4" /></IconBtn>
+              {docVisible('print') && <IconBtn title={ord.actionPrint} onClick={() => onPrintOrder(o)}><Printer className="h-4 w-4" /></IconBtn>}
+              {docVisible('timeline') && <IconBtn title={ord.actionTimeline} onClick={() => onOpenTimeline(o)}><History className="h-4 w-4" /></IconBtn>}
+              {docVisible('share') && <IconBtn title={ord.actionShare} onClick={() => onShareOnWhatsApp(o)}><MessageCircle className="h-4 w-4 text-success" /></IconBtn>}
               {canUpdate && o.status === 'PENDING' && (
-                <IconBtn title="تعديل الطلب" onClick={() => onEditOrder(o)}><Pencil className="h-4 w-4" /></IconBtn>
+                <IconBtn title={ord.actionEdit} onClick={() => onEditOrder(o)}><Pencil className="h-4 w-4" /></IconBtn>
               )}
               {canUpdate && docVisible('delivery') && ['CONFIRMED', 'PROCESSING', 'PARTIAL', 'READY'].includes(o.status) && (
-                <IconBtn title="تسجيل تسليم" onClick={() => onOpenDelivery(o)}><PackageCheck className="h-4 w-4 text-primary" /></IconBtn>
+                <IconBtn title={ord.actionDeliver} onClick={() => onOpenDelivery(o)}><PackageCheck className="h-4 w-4 text-primary" /></IconBtn>
               )}
               {canUpdate && docVisible('convert-to-invoice') && ['PENDING', 'CONFIRMED', 'PROCESSING', 'PARTIAL', 'READY'].includes(o.status) && (
-                <button onClick={() => onOpenConvert(o)} className="flex items-center gap-1 rounded-lg border border-success-border bg-success-soft px-2 py-1 text-[10px] font-bold text-success"><Receipt className="h-3 w-3" /> فاتورة</button>
+                <button onClick={() => onOpenConvert(o)} className="flex items-center gap-1 rounded-lg border border-success-border bg-success-soft px-2 py-1 text-[10px] font-bold text-success"><Receipt className="h-3 w-3" /> {ord.convertToInvoice}</button>
               )}
               {canDelete && docVisible('delete') && o.status === 'CANCELLED' && (
-                <IconBtn title="حذف الطلب الملغي" onClick={() => onRemoveOrder(o)}><Trash2 className="h-4 w-4 text-danger" /></IconBtn>
+                <IconBtn title={ord.actionDelete} onClick={() => onRemoveOrder(o)}><Trash2 className="h-4 w-4 text-danger" /></IconBtn>
               )}
             </div>
           ),
         },
       ]}
-      emptyTitle="لا توجد طلبات مطابقة."
+      emptyTitle={ord.emptyTitle}
     />
     </div>
 

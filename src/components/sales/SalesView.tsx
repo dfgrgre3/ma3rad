@@ -26,6 +26,8 @@ import { useToast } from '../ui/Toast';
 import { localDateString } from '../../utils/shared/date';
 import { openWhatsAppChat } from '../../utils/shared/externalLinks';
 import { useBusinessProfileMeta, useBusinessTerm } from '../../hooks/domains/config/useBusinessTerm';
+import { useSalesActivityCopy } from '../../hooks/pages/sales/useSalesActivityCopy';
+import { salesTpl } from '../../config/salesActivityCopy';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../services/domains/products/OperationalFieldService';
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../products/OperationalFieldsFilter';
 import { FinanceEnterpriseService } from '../../services/domains/finance/FinanceEnterpriseService';
@@ -36,11 +38,8 @@ type InvoiceRow = SalesInvoice & { itemsCount?: number; returnedAmount?: number 
 const PAGE_SIZE = 20;
 const fmt = (n: number) => CeramicMath.formatCurrency(Number(n) || 0);
 
-const paymentStatusLabel: Record<string, string> = {
-  PAID: 'مسددة بالكامل',
-  PARTIAL: 'مسدد جزء',
-  UNPAID: 'آجل / غير مسدد',
-};
+const paymentStatusLabel = (status: string, inv: { badgePaid: string; badgePartial: string; badgeUnpaid: string }): string =>
+  status === 'PAID' ? inv.badgePaid : status === 'PARTIAL' ? inv.badgePartial : inv.badgeUnpaid;
 
 const _paymentTypeLabel: Record<string, string> = {
   CASH: 'نقدي',
@@ -56,6 +55,9 @@ export const SalesView: React.FC = () => {
   const salesLabel = useBusinessTerm('modules.sales');
   const newInvoiceLabel = useBusinessTerm('actions.newInvoice');
   const { label: businessProfileLabel } = useBusinessProfileMeta();
+  const copy = useSalesActivityCopy();
+  const c = copy.common;
+  const inv = copy.invoices;
   const salesService = useMemo(() => new SalesService(), []);
   const customerService = useMemo(() => new CustomerService(), []);
   const inventoryService = useMemo(() => new InventoryService(), []);
@@ -294,45 +296,45 @@ export const SalesView: React.FC = () => {
     ...(canViewDebts ? {
       paid: inv.paidAmount,
       remaining: inv.remainingAmount,
-      status: paymentStatusLabel[inv.paymentStatus] || inv.paymentStatus,
+      status: paymentStatusLabel(inv.paymentStatus, copy.invoices),
     } : {}),
     ...(canViewReturns ? { returned: inv.returnedAmount || 0 } : {}),
     profit: inv.grossProfit,
-    invoiceStatus: inv.invoiceStatus === 'VOID' ? 'ملغاة' : 'مكتملة',
+    invoiceStatus: inv.invoiceStatus === 'VOID' ? copy.invoices.badgeVoid : copy.invoices.badgeCompleted,
     ...(operationalFieldService.getRecordValuesForExport('sales_invoices', [inv.id])[inv.id] || {}),
   }));
 
   const exportColumns = [
-    { key: 'invoiceNumber', label: 'رقم الفاتورة' },
-    { key: 'date', label: 'التاريخ' },
-    { key: 'customer', label: 'العميل' },
-    { key: 'phone', label: 'الهاتف' },
-    { key: 'warehouse', label: 'المخزن' },
-    { key: 'shippingCost', label: 'النقل والشحن' },
-    { key: 'extraFees', label: 'مصاريف إضافية' },
-    { key: 'total', label: 'الإجمالي' },
+    { key: 'invoiceNumber', label: inv.exportColNumber },
+    { key: 'date', label: inv.exportColDate },
+    { key: 'customer', label: inv.exportColCustomer },
+    { key: 'phone', label: inv.exportColPhone },
+    { key: 'warehouse', label: inv.exportColWarehouse },
+    { key: 'shippingCost', label: inv.exportColShipping },
+    { key: 'extraFees', label: inv.exportColExtraFees },
+    { key: 'total', label: inv.exportColTotal },
     ...(canViewDebts ? [
-      { key: 'paid', label: 'المدفوع' },
-      { key: 'remaining', label: 'المتبقي' },
-      { key: 'status', label: 'حالة السداد' },
+      { key: 'paid', label: inv.exportColPaid },
+      { key: 'remaining', label: inv.exportColRemaining },
+      { key: 'status', label: inv.exportColStatus },
     ] : []),
-    ...(canViewReturns ? [{ key: 'returned', label: 'المرتجع' }] : []),
-    { key: 'profit', label: 'الربح' },
-    { key: 'invoiceStatus', label: 'حالة الفاتورة' },
+    ...(canViewReturns ? [{ key: 'returned', label: inv.exportColReturned }] : []),
+    { key: 'profit', label: inv.exportColProfit },
+    { key: 'invoiceStatus', label: inv.exportColInvoiceStatus },
     ...operationalFields.map((field) => ({ key: field.name, label: field.name })),
   ];
 
   const doExport = (_kind: 'excel' | 'pdf') => {
     const options = {
-      title: 'سجل فواتير المبيعات',
-      subtitle: `عدد الفواتير: ${invoices.length}`,
+      title: inv.exportTitle,
+      subtitle: salesTpl(inv.exportSubtitleTemplate, { count: invoices.length }),
       columns: exportColumns,
       rows: exportRows(),
       fileName: 'sales-invoices',
       permission: 'sales.export',
     };
     setDocPreview({
-      title: 'معاينة سجل فواتير المبيعات',
+      title: inv.exportPreviewTitle,
       subtitle: options.subtitle,
       fileName: options.fileName,
       html: buildExportHtml(options),
@@ -341,8 +343,8 @@ export const SalesView: React.FC = () => {
   };
 
   const invoiceExcelOptions = (full: SalesInvoice & { items: SalesInvoiceItem[] }) => ({
-    title: `فاتورة مبيعات ${full.invoiceNumber}`,
-    subtitle: `${full.customerName || 'عميل نقدي'} • ${full.date} • ${full.warehouseName || ''}`,
+    title: `${c.invoiceNoun} ${full.invoiceNumber}`,
+    subtitle: `${full.customerName || `${c.customerSingular} نقدي`} • ${full.date} • ${full.warehouseName || ''}`,
     columns: [
       { key: 'idx', label: '#' },
       { key: 'product', label: 'الصنف' },
@@ -369,9 +371,9 @@ export const SalesView: React.FC = () => {
 
   const shareInvoiceWhatsApp = (full: SalesInvoice & { items: SalesInvoiceItem[] }) => {
     const text =
-      `فاتورة مبيعات ${full.invoiceNumber}\nالتاريخ: ${full.date}\n` +
-      `الإجمالي: ${fmt(full.totalAmount)}\nالمدفوع: ${fmt(full.paidAmount)}\n` +
-      (full.remainingAmount > 0 ? `المتبقي: ${fmt(full.remainingAmount)}\n` : '') +
+      `${c.invoiceNoun} ${full.invoiceNumber}\n${c.dateLabel}: ${full.date}\n` +
+      `${c.totalLabel}: ${fmt(full.totalAmount)}\nالمدفوع: ${fmt(full.paidAmount)}\n` +
+      (full.remainingAmount > 0 ? `${inv.colRemaining}: ${fmt(full.remainingAmount)}\n` : '') +
       `شكراً لتعاملكم معنا.`;
     openWhatsAppChat(full.customerPhone || '', text);
   };
@@ -381,8 +383,8 @@ export const SalesView: React.FC = () => {
     if (!full) return;
     const excel = invoiceExcelOptions(full);
     setDocPreview({
-      title: `معاينة الفاتورة ${full.invoiceNumber}`,
-      subtitle: `${full.customerName || 'عميل نقدي'} • ${full.date} • ${fmt(full.totalAmount)}`,
+      title: `${copy.invoices.actionPreview} ${full.invoiceNumber}`,
+      subtitle: `${full.customerName || `${c.customerSingular} نقدي`} • ${full.date} • ${fmt(full.totalAmount)}`,
       fileName: `invoice-${full.invoiceNumber}`,
       html: printService.getInvoiceHtml(full),
       excel: () => exportToExcel(excel),
@@ -397,8 +399,8 @@ export const SalesView: React.FC = () => {
   return (
     <div className="erp-page">
       <PageHeader
-        title={`سجل فواتير ${salesLabel}`}
-        description={`متابعة الفواتير، التحصيلات، المرتجعات، وإعادة الطباعة مع رقابة كاملة على الحسابات · ${businessProfileLabel}`}
+        title={inv.pageTitle}
+        description={`${inv.pageDescription} · ${businessProfileLabel}`}
         icon={<Receipt className="h-5 w-5" />}
         actions={
           <>
@@ -410,71 +412,71 @@ export const SalesView: React.FC = () => {
       />
 
       <div className="erp-stat-grid">
-        <StatCard label="عدد الفواتير" value={String(stats?.count ?? 0)} icon={<Receipt className="h-4 w-4" />} />
-        <StatCard label="إجمالي المبيعات" value={fmt(stats?.totalAmount ?? 0)} icon={<TrendingUp className="h-4 w-4" />} />
-        {canViewDebts && <StatCard label="المحصّل" value={fmt(stats?.paidAmount ?? 0)} icon={<Wallet className="h-4 w-4" />} tone="success" />}
-        {canViewDebts && <StatCard label="المتبقي (آجل)" value={fmt(stats?.remainingAmount ?? 0)} icon={<Banknote className="h-4 w-4" />} tone="warning" />}
-        {canViewReturns && <StatCard label="المرتجعات" value={fmt(stats?.returnedAmount ?? 0)} icon={<RotateCcw className="h-4 w-4" />} tone="danger" />}
-        <StatCard label="الربح الإجمالي" value={fmt(stats?.grossProfit ?? 0)} icon={<Percent className="h-4 w-4" />} />
+        <StatCard label={inv.statCount} value={String(stats?.count ?? 0)} icon={<Receipt className="h-4 w-4" />} />
+        <StatCard label={inv.statTotal} value={fmt(stats?.totalAmount ?? 0)} icon={<TrendingUp className="h-4 w-4" />} />
+        {canViewDebts && <StatCard label={inv.statCollected} value={fmt(stats?.paidAmount ?? 0)} icon={<Wallet className="h-4 w-4" />} tone="success" />}
+        {canViewDebts && <StatCard label={inv.statRemaining} value={fmt(stats?.remainingAmount ?? 0)} icon={<Banknote className="h-4 w-4" />} tone="warning" />}
+        {canViewReturns && <StatCard label={inv.statReturns} value={fmt(stats?.returnedAmount ?? 0)} icon={<RotateCcw className="h-4 w-4" />} tone="danger" />}
+        <StatCard label={inv.statProfit} value={fmt(stats?.grossProfit ?? 0)} icon={<Percent className="h-4 w-4" />} />
       </div>
 
-      <FilterToolbar ariaLabel="بحث وفلاتر فواتير المبيعات" className="space-y-3">
+      <FilterToolbar ariaLabel={inv.searchAria} className="space-y-3">
         <div className="flex flex-col xl:flex-row gap-2">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cerami-muted)]" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="بحث برقم الفاتورة أو اسم العميل أو الهاتف..."
-              aria-label="بحث في الفواتير"
+              placeholder={inv.searchPlaceholder}
+              aria-label={inv.searchAria}
               className="ui-input w-full pe-9"
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5">
               <CalendarDays className="h-3.5 w-3.5 text-[var(--cerami-muted)]" />
-              <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="ui-input" aria-label="من تاريخ" />
+              <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="ui-input" aria-label={inv.dateFromAria} />
               <span className="text-[var(--cerami-muted)]">—</span>
-              <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="ui-input" aria-label="إلى تاريخ" />
+              <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="ui-input" aria-label={inv.dateToAria} />
             </div>
-            <select value={paymentFilter} onChange={(e) => setPaymentFilter(e.target.value as any)} className="ui-input" aria-label="حالة السداد">
-              <option value="ALL">كل حالات السداد</option>
-              <option value="PAID">مسددة بالكامل</option>
-              <option value="PARTIAL">مسدد جزء</option>
-              <option value="UNPAID">آجل / غير مسدد</option>
+            <select value={paymentFilter} onChange={(e) => setPaymentFilter(e.target.value as any)} className="ui-input" aria-label={inv.paymentFilterAria}>
+              <option value="ALL">{inv.paymentFilterAll}</option>
+              <option value="PAID">{inv.paymentPaid}</option>
+              <option value="PARTIAL">{inv.paymentPartial}</option>
+              <option value="UNPAID">{inv.paymentUnpaid}</option>
             </select>
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as any)} className="ui-input" aria-label="حالة الفاتورة">
-              <option value="COMPLETED">الفواتير المكتملة</option>
-              <option value="VOID">الفواتير الملغاة</option>
-              <option value="ALL">كل الفواتير</option>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as any)} className="ui-input" aria-label={inv.statusFilterAria}>
+              <option value="COMPLETED">{inv.statusCompletedOnly}</option>
+              <option value="VOID">{inv.statusVoidOnly}</option>
+              <option value="ALL">{inv.statusAll}</option>
             </select>
-            <select value={customerFilter} onChange={(e) => setCustomerFilter(e.target.value)} className="ui-input max-w-[180px]" aria-label="العميل">
-              <option value="">كل العملاء</option>
+            <select value={customerFilter} onChange={(e) => setCustomerFilter(e.target.value)} className="ui-input max-w-[180px]" aria-label={inv.customerFilterAria}>
+              <option value="">{inv.allCustomers}</option>
               {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
-            <select value={warehouseFilter} onChange={(e) => setWarehouseFilter(e.target.value)} className="ui-input" aria-label="المخزن">
-              <option value="">كل المخازن</option>
+            <select value={warehouseFilter} onChange={(e) => setWarehouseFilter(e.target.value)} className="ui-input" aria-label={inv.warehouseFilterAria}>
+              <option value="">{inv.allWarehouses}</option>
               {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
             </select>
-            <Button variant="secondary" size="sm" iconOnly onClick={load} title="تحديث" aria-label="تحديث">
+            <Button variant="secondary" size="sm" iconOnly onClick={load} title={c.refreshTitle} aria-label={c.refreshTitle}>
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             </Button>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-bold text-[var(--cerami-muted)] ml-1">فترات سريعة:</span>
+          <span className="text-[10px] font-bold text-[var(--cerami-muted)] ml-1">{inv.presetsLabel}</span>
           {([
-            ['today', 'اليوم'],
-            ['yesterday', 'أمس'],
-            ['week', 'آخر 7 أيام'],
-            ['month', 'هذا الشهر'],
+            ['today', inv.presetToday],
+            ['yesterday', inv.presetYesterday],
+            ['week', inv.presetWeek],
+            ['month', inv.presetMonth],
           ] as const).map(([key, label]) => (
             <button key={key} type="button" onClick={() => applyPreset(key)} className="erp-btn erp-btn--secondary erp-btn--sm">{label}</button>
           ))}
-          <button type="button" onClick={() => applyPreset('clear')} className="erp-btn erp-btn--ghost erp-btn--sm">مسح التاريخ</button>
+          <button type="button" onClick={() => applyPreset('clear')} className="erp-btn erp-btn--ghost erp-btn--sm">{inv.clearDates}</button>
           {(search || dateFrom || dateTo || customerFilter || warehouseFilter || paymentFilter !== 'ALL' || statusFilter !== 'COMPLETED') && (
             <button type="button" onClick={clearFilters} className="erp-btn erp-btn--danger erp-btn--sm inline-flex items-center gap-1">
-              <XCircle className="h-3 w-3" /> مسح كل الفلاتر
+              <XCircle className="h-3 w-3" /> {inv.clearFilters}
             </button>
           )}
         </div>
@@ -482,17 +484,17 @@ export const SalesView: React.FC = () => {
       </FilterToolbar>
 
       <DataTable<InvoiceRow>
-        ariaLabel="فواتير المبيعات"
+        ariaLabel={inv.pageTitle}
         columns={[
           {
             key: 'invoiceNumber',
-            header: 'رقم الفاتورة',
+            header: inv.colNumber,
             className: 'font-mono font-bold text-[var(--cerami-primary-readable)]',
             render: (inv) => inv.invoiceNumber,
           },
           {
             key: 'customer',
-            header: 'العميل',
+            header: inv.colCustomer,
             render: (inv) => (
               <div>
                 <div className="font-bold">{inv.customerName}</div>
@@ -502,44 +504,44 @@ export const SalesView: React.FC = () => {
           },
           {
             key: 'warehouse',
-            header: 'المخزن',
+            header: inv.colWarehouse,
             className: 'text-[var(--cerami-primary-readable)]',
             render: (inv) => inv.warehouseName,
           },
           {
             key: 'date',
-            header: 'التاريخ',
+            header: inv.colDate,
             className: 'font-mono text-[var(--cerami-muted)]',
             render: (inv) => inv.date,
           },
           {
             key: 'itemsCount',
-            header: 'البنود',
+            header: inv.colItems,
             render: (inv) => inv.itemsCount ?? inv.items?.length ?? 0,
           },
           {
             key: 'total',
-            header: 'الإجمالي',
+            header: inv.colTotal,
             className: 'font-black',
             render: (inv) => fmt(inv.totalAmount),
           },
           ...(canViewDebts ? [
             {
               key: 'paid',
-              header: 'المدفوع',
+              header: inv.colPaid,
               className: 'font-bold text-[var(--cerami-success)]',
               render: (inv: InvoiceRow) => fmt(inv.paidAmount),
             },
             {
               key: 'remaining',
-              header: 'المتبقي',
+              header: inv.colRemaining,
               className: 'font-bold text-[var(--cerami-warning)]',
               render: (inv: InvoiceRow) => fmt(inv.remainingAmount),
             },
           ] : []),
           {
             key: 'status',
-            header: 'حالة الفاتورة',
+            header: inv.colStatus,
             render: (inv) => (
               <div className="space-y-1">
                 <span className={`erp-badge ${
@@ -553,10 +555,10 @@ export const SalesView: React.FC = () => {
                           ? 'erp-badge--warning'
                           : ''
                 }`}>
-                  {inv.invoiceStatus === 'VOID' ? 'ملغاة' : canViewDebts ? paymentStatusLabel[inv.paymentStatus] : 'مكتملة'}
+                  {inv.invoiceStatus === 'VOID' ? copy.invoices.badgeVoid : canViewDebts ? paymentStatusLabel(inv.paymentStatus, copy.invoices) : copy.invoices.badgeCompleted}
                 </span>
                 {canViewReturns && (inv.returnedAmount || 0) > 0 && (
-                  <div className="text-[9px] text-[var(--cerami-danger)] font-bold">مرتجع: {fmt(inv.returnedAmount || 0)}</div>
+                  <div className="text-[9px] text-[var(--cerami-danger)] font-bold">{salesTpl(copy.invoices.returnedTagTemplate, { amount: fmt(inv.returnedAmount || 0) })}</div>
                 )}
               </div>
             ),
@@ -571,28 +573,28 @@ export const SalesView: React.FC = () => {
           })),
           {
             key: 'actions',
-            header: 'الإجراءات',
+            header: inv.colActions,
             align: 'center' as const,
             render: (inv) => (
               <div className="flex items-center justify-center gap-1">
-                <Button variant="ghost" size="sm" iconOnly title="معاينة الفاتورة" aria-label="معاينة الفاتورة" onClick={() => openInvoicePreview(inv)}><Eye className="h-4 w-4" /></Button>
-                <Button variant="ghost" size="sm" iconOnly title="تفاصيل الفاتورة" aria-label="تفاصيل الفاتورة" onClick={() => openDetails(inv)}><Info className="h-4 w-4" /></Button>
-                <ActivityGate element="print"><Button variant="ghost" size="sm" iconOnly title="طباعة A4" aria-label="طباعة A4" onClick={() => {
+                <Button variant="ghost" size="sm" iconOnly title={copy.invoices.actionPreview} aria-label={copy.invoices.actionPreview} onClick={() => openInvoicePreview(inv)}><Eye className="h-4 w-4" /></Button>
+                <Button variant="ghost" size="sm" iconOnly title={copy.invoices.actionDetails} aria-label={copy.invoices.actionDetails} onClick={() => openDetails(inv)}><Info className="h-4 w-4" /></Button>
+                <ActivityGate element="print"><Button variant="ghost" size="sm" iconOnly title={copy.invoices.actionPrintA4} aria-label={copy.invoices.actionPrintA4} onClick={() => {
                   const full = salesService.getInvoiceById(inv.id);
                   if (full) printService.printInvoice(full);
                 }}><Printer className="h-4 w-4" /></Button></ActivityGate>
-                <ActivityGate element="receipt-print"><Button variant="ghost" size="sm" iconOnly title="طباعة إيصال حراري" aria-label="طباعة إيصال حراري" onClick={() => {
+                <ActivityGate element="receipt-print"><Button variant="ghost" size="sm" iconOnly title={copy.invoices.actionPrintReceipt} aria-label={copy.invoices.actionPrintReceipt} onClick={() => {
                   const full = salesService.getInvoiceById(inv.id);
                   if (full) printService.printThermalReceipt(full);
                 }}><Receipt className="h-4 w-4" /></Button></ActivityGate>
                 {inv.invoiceStatus !== 'VOID' && inv.remainingAmount > 0 && canCollect && (
-                  <ActivityGate element="collect-payment"><Button variant="ghost" size="sm" iconOnly title="تحصيل دفعة" aria-label="تحصيل دفعة" onClick={() => {
+                  <ActivityGate element="collect-payment"><Button variant="ghost" size="sm" iconOnly title={copy.invoices.actionCollect} aria-label={copy.invoices.actionCollect} onClick={() => {
                     const full = salesService.getInvoiceById(inv.id);
                     if (full) openPayment(full);
                   }}><Wallet className="h-4 w-4" /></Button></ActivityGate>
                 )}
                 {inv.invoiceStatus !== 'VOID' && canRefund && (
-                  <ActivityGate element="sales-return"><Button variant="ghost" size="sm" iconOnly title="مرتجع مبيعات" aria-label="مرتجع مبيعات" onClick={() => goToReturn(inv.id)}>
+                  <ActivityGate element="sales-return"><Button variant="ghost" size="sm" iconOnly title={copy.invoices.actionReturn} aria-label={copy.invoices.actionReturn} onClick={() => goToReturn(inv.id)}>
                     <RotateCcw className="h-4 w-4" />
                   </Button></ActivityGate>
                 )}
@@ -605,7 +607,7 @@ export const SalesView: React.FC = () => {
         loading={loading}
         error={error}
         onRetry={load}
-        emptyTitle="لا توجد فواتير مطابقة للفلتر الحالي"
+        emptyTitle={inv.emptyTitle}
         minWidth={1100}
         stickyHeader
         page={page}

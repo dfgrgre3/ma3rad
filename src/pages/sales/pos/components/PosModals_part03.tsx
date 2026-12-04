@@ -3,17 +3,19 @@ import { History, PlayCircle, Trash2, AlertTriangle, Clock, User, GitBranch } fr
 import { CeramicMath } from '../../../../utils/products/ceramicMath';
 import { Modal } from './PosShared';
 import type { HeldOrder } from '../../../../types/pos';
+import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
+import { posTpl } from '../../../../config/posActivityCopy';
 
 const ageHours = (iso: string) => {
   const t = Date.parse(iso);
   return Number.isFinite(t) ? (Date.now() - t) / 3600_000 : 0;
 };
 
-const ageLabel = (hours: number) => {
-  if (hours < 1) return 'أقل من ساعة';
-  if (hours < 24) return `${Math.floor(hours)} ساعة`;
+const ageLabel = (hours: number, copy: ReturnType<typeof usePosActivityCopy>) => {
+  if (hours < 1) return copy.lessThanHourLabel;
+  if (hours < 24) return posTpl(copy.hoursAgoTemplate, { hours: Math.floor(hours) });
   const days = Math.floor(hours / 24);
-  return `${days} يوم ${Math.floor(hours % 24)} ساعة`.trim();
+  return posTpl(copy.daysHoursTemplate, { days, hours: Math.floor(hours % 24) }).trim();
 };
 
 export const HeldOrdersModal: React.FC<{
@@ -24,6 +26,7 @@ export const HeldOrdersModal: React.FC<{
   onDelete: (id: string) => void;
   onClose: () => void;
 }> = ({ orders, ttlHours = 72, staleHours = 24, onResume, onDelete, onClose }) => {
+  const copy = usePosActivityCopy();
   const [userFilter, setUserFilter] = useState('ALL');
   const [branchFilter, setBranchFilter] = useState('ALL');
   const [fromDate, setFromDate] = useState('');
@@ -48,39 +51,39 @@ export const HeldOrdersModal: React.FC<{
 
   const filtered = useMemo(() => orders.filter((o) => {
     if (userFilter !== 'ALL' && o.createdBy !== userFilter) return false;
-    if (branchFilter !== 'ALL' && (o.branchName || 'بدون فرع') !== branchFilter) return false;
+    if (branchFilter !== 'ALL' && (o.branchName || copy.noBranchLabel) !== branchFilter) return false;
     const day = o.createdAt?.slice(0, 10);
     if (fromDate && day && day < fromDate) return false;
     if (toDate && day && day > toDate) return false;
     return true;
-  }), [orders, userFilter, branchFilter, fromDate, toDate]);
+  }), [orders, userFilter, branchFilter, fromDate, toDate, copy.noBranchLabel]);
 
   const hasManaged = orders.some((o) => o.managed);
 
   return (
-  <Modal title="الطلبات المعلّقة" icon={<History className="w-5 h-5" />} onClose={onClose}>
+  <Modal title={copy.heldTitle} icon={<History className="w-5 h-5" />} onClose={onClose}>
     {orders.length === 0 ? (
-      <div className="text-center text-muted text-xs py-10">لا توجد طلبات معلّقة حالياً</div>
+      <div className="text-center text-muted text-xs py-10">{copy.heldEmpty}</div>
     ) : (
       <div className="space-y-2">
         {/* Filters: employee / branch / period */}
         <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-line bg-surface-muted/60 p-2 sm:grid-cols-4">
-          <select value={userFilter} onChange={(e) => setUserFilter(e.target.value)} aria-label="تصفية حسب الموظف" className="min-h-9 rounded-lg border border-line bg-surface px-2 text-[11px] font-bold text-ink">
-            <option value="ALL">كل الموظفين</option>
+          <select value={userFilter} onChange={(e) => setUserFilter(e.target.value)} aria-label={copy.filterByUserAriaLabel} className="min-h-9 rounded-lg border border-line bg-surface px-2 text-[11px] font-bold text-ink">
+            <option value="ALL">{copy.heldFilterStaff}</option>
             {owners.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
-          <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} aria-label="تصفية حسب الفرع" className="min-h-9 rounded-lg border border-line bg-surface px-2 text-[11px] font-bold text-ink">
-            <option value="ALL">كل الفروع</option>
+          <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} aria-label={copy.filterByBranchAriaLabel} className="min-h-9 rounded-lg border border-line bg-surface px-2 text-[11px] font-bold text-ink">
+            <option value="ALL">{copy.heldFilterBranches}</option>
             {branches.map((b) => <option key={b} value={b}>{b}</option>)}
-            {orders.some((o) => !o.branchName) && <option value="بدون فرع">بدون فرع</option>}
+            {orders.some((o) => !o.branchName) && <option value={copy.heldNoBranch}>{copy.noBranchLabel}</option>}
           </select>
-          <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} aria-label="من تاريخ" className="min-h-9 rounded-lg border border-line bg-surface px-2 text-[11px] font-bold text-ink" />
-          <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} aria-label="إلى تاريخ" className="min-h-9 rounded-lg border border-line bg-surface px-2 text-[11px] font-bold text-ink" />
+          <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} aria-label={copy.fromDateAriaLabel} className="min-h-9 rounded-lg border border-line bg-surface px-2 text-[11px] font-bold text-ink" />
+          <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} aria-label={copy.toDateAriaLabel} className="min-h-9 rounded-lg border border-line bg-surface px-2 text-[11px] font-bold text-ink" />
         </div>
-        <p className="text-[10px] text-muted">{filtered.length} من {orders.length} طلب{hasManaged ? ' — الطلبات الموسومة بموظف آخر تتطلب صلاحية إدارة الطلبات المعلقة' : ''}</p>
+        <p className="text-[10px] text-muted">{posTpl(copy.heldCountTemplate, { filtered: filtered.length, total: orders.length })}{hasManaged ? copy.heldManagedNote : ''}</p>
 
         {filtered.length === 0 ? (
-          <div className="text-center text-muted text-xs py-8">لا توجد طلبات مطابقة للفلاتر</div>
+          <div className="text-center text-muted text-xs py-8">{copy.heldNoMatch}</div>
         ) : filtered.map((h) => {
           const hours = ageHours(h.createdAt);
           const expired = hours > ttlHours;
@@ -103,24 +106,24 @@ export const HeldOrdersModal: React.FC<{
                 )}
               </div>
               <div className="text-[10px] text-muted flex items-center gap-1.5 flex-wrap">
-                <span>{h.items.length} أصناف • {new Date(h.createdAt).toLocaleString('ar-EG')}</span>
+                <span>{posTpl(copy.heldItemsTemplate, { count: h.items.length })} • {new Date(h.createdAt).toLocaleString('ar-EG')}</span>
                 <span className="inline-flex items-center gap-0.5">
-                  <Clock className="w-3 h-3" />{ageLabel(hours)}
+                  <Clock className="w-3 h-3" />{ageLabel(hours, copy)}
                 </span>
               </div>
               {stale && (
                 <div className="mt-1 inline-flex items-center gap-1 rounded bg-warning-soft px-1.5 py-0.5 text-[9px] font-black text-warning">
-                  <AlertTriangle className="w-2.5 h-2.5" /> معلق منذ فترة
+                  <AlertTriangle className="w-2.5 h-2.5" /> {copy.heldStaleBadge}
                 </div>
               )}
               {expired && (
                 <div className="mt-1 inline-flex items-center gap-1 rounded bg-danger-soft px-1.5 py-0.5 text-[9px] font-black text-danger">
-                  <AlertTriangle className="w-2.5 h-2.5" /> منتهي الصلاحية — لا يمكن استرجاعه
+                  <AlertTriangle className="w-2.5 h-2.5" /> {copy.heldExpiredBadge}
                 </div>
               )}
               {!expired && nearExpiry && (
                 <div className="mt-1 inline-flex items-center gap-1 rounded bg-accent-soft px-1.5 py-0.5 text-[9px] font-black text-primary">
-                  <Clock className="w-2.5 h-2.5" /> يقترب من انتهاء الصلاحية
+                  <Clock className="w-2.5 h-2.5" /> {copy.heldExpiringBadge}
                 </div>
               )}
               <div className="text-[11px] font-black text-primary tabular-nums mt-0.5">{CeramicMath.formatCurrency(heldTotal(h))}</div>
@@ -129,12 +132,12 @@ export const HeldOrdersModal: React.FC<{
               <button
                 onClick={() => onResume(h)}
                 disabled={expired}
-                title={expired ? 'انتهت صلاحية الطلب المعلق' : 'استرجاع الطلب إلى السلة'}
+                title={expired ? copy.heldExpiredTitle : copy.heldResumeTitle}
                 className="px-3 py-1.5 bg-primary hover:bg-primary text-white rounded-lg text-[11px] font-bold flex items-center gap-1 disabled:opacity-40"
               >
-                <PlayCircle className="w-3.5 h-3.5" /> استرجاع
+                <PlayCircle className="w-3.5 h-3.5" /> {copy.heldResumeLabel}
               </button>
-              <button onClick={() => onDelete(h.id)} aria-label="حذف الطلب المعلق" className="p-1.5 text-muted hover:text-danger">
+              <button onClick={() => onDelete(h.id)} aria-label={copy.heldDeleteAria} className="p-1.5 text-muted hover:text-danger">
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>

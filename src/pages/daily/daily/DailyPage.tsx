@@ -24,7 +24,7 @@ import { DataTable as UiDataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { StatCard as UiStatCard } from '../../../components/ui/Card';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
-import { useActivityElements, useActivityElementLabel } from '../../../hooks/domains/config/useActivityUi';
+import { getActivityElementLabel, useActivityElements, useActivityElementLabel } from '../../../hooks/domains/config/useActivityUi';
 import { getActivityNavLabel } from '../../../config/activityNavLabels';
 
 
@@ -275,21 +275,21 @@ const getDailyExportOptions = (kind: DailyKind, date: string, data: any) => {
       permission: 'finance.export',
     },
     debts: {
-      title: 'ديون اليوم',
+      title: getActivityElementLabel('/daily/debts', 'export-debts-title') || 'ديون اليوم',
       subtitle: date,
       columns: [
-        { key: 'invoiceNumber', label: 'الفاتورة' }, { key: 'customerName', label: 'العميل' },
+        { key: 'invoiceNumber', label: getActivityElementLabel('/daily/debts', 'col-invoice') || 'الفاتورة' }, { key: 'customerName', label: getActivityElementLabel('/daily/debts', 'col-customer') || 'العميل' },
         { key: 'total', label: 'الإجمالي' }, { key: 'paid', label: 'المدفوع' },
-        { key: 'remaining', label: 'المتبقي' }, { key: 'paymentStatus', label: 'الحالة' },
+        { key: 'remaining', label: 'المتبقي' }, { key: 'paymentStatus', label: getActivityElementLabel('/daily/debts', 'col-status') || 'الحالة' },
       ],
       rows: data.rows,
       sheets: [
         ...(data.payments?.length ? [{
-          name: 'التحصيلات',
+          name: getActivityElementLabel('/daily/debts', 'sheet-payments') || 'التحصيلات',
           columns: [
-            { key: 'receiptNumber', label: 'الإيصال' },
-            { key: 'customerName', label: 'العميل' },
-            { key: 'movementLabel', label: 'البيان' },
+            { key: 'receiptNumber', label: getActivityElementLabel('/daily/debts', 'col-receipt') || 'الإيصال' },
+            { key: 'customerName', label: getActivityElementLabel('/daily/debts', 'col-customer') || 'العميل' },
+            { key: 'movementLabel', label: getActivityElementLabel('/daily/debts', 'col-movement') || 'البيان' },
             { key: 'amount', label: 'المبلغ' },
             { key: 'paymentType', label: 'طريقة الدفع' },
             { key: 'performedByName', label: 'بواسطة' },
@@ -302,12 +302,12 @@ const getDailyExportOptions = (kind: DailyKind, date: string, data: any) => {
           })),
         }] : []),
         ...(data.dueInstallments?.length ? [{
-          name: 'الأقساط المستحقة',
+          name: getActivityElementLabel('/daily/debts', 'sheet-installments') || 'الأقساط المستحقة',
           columns: [
-            { key: 'planNumber', label: 'الخطة' },
-            { key: 'customerName', label: 'العميل' },
-            { key: 'customerPhone', label: 'الهاتف' },
-            { key: 'sequenceNumber', label: 'رقم القسط' },
+            { key: 'planNumber', label: getActivityElementLabel('/daily/debts', 'col-plan') || 'الخطة' },
+            { key: 'customerName', label: getActivityElementLabel('/daily/debts', 'col-customer') || 'العميل' },
+            { key: 'customerPhone', label: getActivityElementLabel('/daily/debts', 'col-phone') || 'الهاتف' },
+            { key: 'sequenceNumber', label: getActivityElementLabel('/daily/debts', 'col-installment') || 'رقم القسط' },
             { key: 'dueDate', label: 'تاريخ الاستحقاق' },
             { key: 'amount', label: 'المبلغ' },
             { key: 'paidAmount', label: 'المدفوع' },
@@ -343,8 +343,8 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
   const quickSaleLabel = useActivityElementLabel('quick-sale', dailyPath);
   const dailyElements = useActivityElements(dailyPath);
   const L = (id: string, fallback: string) => dailyElements[id]?.label ?? fallback;
-  const tpl = (id: string, fallback: string, vars: Record<string, string>) =>
-    (dailyElements[id]?.label ?? fallback).replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m);
+  const tpl = (id: string, fallback: string, vars: Record<string, string | number>) =>
+    (dailyElements[id]?.label ?? fallback).replace(/\{(\w+)\}/g, (m, k) => String(vars[k] ?? m));
   const newExpenseLabel = useActivityElementLabel('new-expense', dailyPath);
   const meta = {
     ...META[kind],
@@ -647,7 +647,7 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={kind === 'expenses' ? L('search-placeholder', 'بحث بالبند أو البيان...') : 'بحث بالرقم أو الاسم...'}
+              placeholder={kind === 'expenses' ? L('search-placeholder', 'بحث بالبند أو البيان...') : kind === 'debts' ? L('search-placeholder', 'بحث بالرقم أو الاسم...') : 'بحث بالرقم أو الاسم...'}
               className="w-full pr-9 pl-3 py-2.5 bg-surface border border-line rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary"
             />
           </div>
@@ -663,7 +663,7 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
             <button onClick={() => { setSearch(''); setStatus('ALL'); }} className="px-3 py-2.5 text-xs font-semibold text-muted hover:text-ink">مسح الفلاتر</button>
           )}
           <span className="text-[11px] text-muted sm:ms-auto">
-            {kind === 'debts' ? `${filteredRows.length} فاتورة · ${filteredPayments.length} سند` : kind === 'expenses' ? `${filteredRows.length} ${L('unit-movement', 'حركة')}` : `${filteredRows.length} صف`}
+            {kind === 'debts' ? tpl('count-debts', '{rows} فاتورة · {payments} سند', { rows: filteredRows.length, payments: filteredPayments.length }) : kind === 'expenses' ? `${filteredRows.length} ${L('unit-movement', 'حركة')}` : `${filteredRows.length} صف`}
           </span>
         </div>
         )}
@@ -862,16 +862,16 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
         ) : (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              <StatCard label="ديون جديدة اليوم" value={fmt(data.summary.newDebt)} hint={`${data.rows.length} فاتورة آجلة`} tone="text-danger" />
-              <StatCard label="تحصيلات اليوم" value={fmt(data.summary.collectedToday)} hint={`${data.payments.length} إيصال`} tone="text-success" />
-              <StatCard label="صافي التغير" value={fmt(data.summary.netChange)} tone={data.summary.netChange > 0 ? 'text-danger' : 'text-success'} />
-              <StatCard label="أقساط مستحقة" value={fmt(data.summary.dueInstallments)} hint={`${data.dueInstallments.length} قسط`} />
-              <StatCard label="إجمالي مديونية العملاء" value={fmt(data.summary.totalOutstanding)} />
+              <StatCard label={L('stat-newdebt', 'ديون جديدة اليوم')} value={fmt(data.summary.newDebt)} hint={tpl('hint-newdebt', '{count} فاتورة آجلة', { count: data.rows.length })} tone="text-danger" />
+              <StatCard label={L('stat-collected', 'تحصيلات اليوم')} value={fmt(data.summary.collectedToday)} hint={tpl('hint-collected', '{count} إيصال', { count: data.payments.length })} tone="text-success" />
+              <StatCard label={L('stat-net', 'صافي التغير')} value={fmt(data.summary.netChange)} tone={data.summary.netChange > 0 ? 'text-danger' : 'text-success'} />
+              <StatCard label={L('stat-due', 'أقساط مستحقة')} value={fmt(data.summary.dueInstallments)} hint={tpl('hint-due', '{count} قسط', { count: data.dueInstallments.length })} />
+              <StatCard label={L('stat-outstanding', 'إجمالي مديونية العملاء')} value={fmt(data.summary.totalOutstanding)} />
             </div>
             <Table
-              title="فواتير آجلة صادرة اليوم"
-              headers={['الفاتورة', 'العميل', 'الإجمالي', 'المدفوع', 'المتبقي', 'الحالة', 'إجراءات']}
-              empty="لا توجد ديون جديدة اليوم"
+              title={L('tbl-credit-title', 'فواتير آجلة صادرة اليوم')}
+              headers={[L('col-invoice', 'الفاتورة'), L('col-customer', 'العميل'), 'الإجمالي', 'المدفوع', 'المتبقي', L('col-status', 'الحالة'), 'إجراءات']}
+              empty={L('empty-debt-none', 'لا توجد ديون جديدة اليوم')}
               rows={filteredRows.map((row: any) => [
                 <span className="font-mono text-warning">{row.invoiceNumber}</span>,
                 <div><div className="font-semibold text-ink">{row.customerName || '—'}</div><div className="text-[11px] text-muted">{row.customerPhone || ''}</div></div>,
@@ -881,19 +881,19 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
                 payBadge(row.paymentStatus),
                 <div className="flex items-center gap-1">
                   {canCustomerPay && row.remaining > 0 && (
-                    <button title="تحصيل دفعة" onClick={() => setPaymentTarget({ kind: 'sale', id: row.id, branchId: row.branchId, name: `${row.invoiceNumber} — ${row.customerName || ''}`, remaining: row.remaining })} className="p-1.5 text-success hover:bg-success-soft rounded-lg"><HandCoins className="w-3.5 h-3.5" /></button>
+                    <button title={L('act-collect', 'تحصيل دفعة')} onClick={() => setPaymentTarget({ kind: 'sale', id: row.id, branchId: row.branchId, name: `${row.invoiceNumber} — ${row.customerName || ''}`, remaining: row.remaining })} className="p-1.5 text-success hover:bg-success-soft rounded-lg"><HandCoins className="w-3.5 h-3.5" /></button>
                   )}
                   <button title="التفاصيل" onClick={() => setDetailsTarget({ kind: 'sale', id: row.id })} className="p-1.5 text-primary hover:bg-accent-soft rounded-lg"><Eye className="w-3.5 h-3.5" /></button>
                   {canVoidSale && (
-                    <button title="إلغاء الفاتورة" onClick={() => setVoidTarget({ kind: 'sale', id: row.id, name: row.invoiceNumber })} className="p-1.5 text-danger hover:bg-danger-soft rounded-lg"><Ban className="w-3.5 h-3.5" /></button>
+                    <button title={L('act-void', 'إلغاء الفاتورة')} onClick={() => setVoidTarget({ kind: 'sale', id: row.id, name: row.invoiceNumber })} className="p-1.5 text-danger hover:bg-danger-soft rounded-lg"><Ban className="w-3.5 h-3.5" /></button>
                   )}
                 </div>,
               ])}
             />
             <Table
-              title="تحصيلات ومدفوعات العملاء اليوم"
-              headers={['الإيصال', 'العميل', 'المبلغ', 'طريقة الدفع', 'بواسطة', 'ملاحظات', 'إجراءات']}
-              empty="لا توجد تحصيلات اليوم"
+              title={L('tbl-payments-title', 'تحصيلات ومدفوعات العملاء اليوم')}
+              headers={[L('col-receipt', 'الإيصال'), L('col-customer', 'العميل'), 'المبلغ', 'طريقة الدفع', 'بواسطة', L('col-movement', 'ملاحظات'), 'إجراءات']}
+              empty={L('empty-payments', 'لا توجد تحصيلات اليوم')}
               rows={filteredPayments.map((row: any) => [
                 <span className={`font-mono ${row.movementType === 'ORDER_DEPOSIT_REFUND' ? 'text-danger' : 'text-success'}`}>{row.receiptNumber}</span>,
                 <span className="font-semibold text-ink">{row.customerName || '—'}</span>,
@@ -908,9 +908,9 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
             />
             {data.dueInstallments.length > 0 && (
               <Table
-                title="أقساط مستحقة غير مسددة"
-                headers={['الخطة', 'العميل', 'القسط', 'تاريخ الاستحقاق', 'المتبقي', 'الحالة', 'إجراءات']}
-                empty="لا توجد أقساط مستحقة"
+                title={L('tbl-installments-title', 'أقساط مستحقة غير مسددة')}
+                headers={[L('col-plan', 'الخطة'), L('col-customer', 'العميل'), L('col-installment', 'رقم القسط'), L('col-duedate', 'تاريخ الاستحقاق'), 'المتبقي', L('col-status', 'الحالة'), 'إجراءات']}
+                empty={L('empty-installments', 'لا توجد أقساط مستحقة')}
                 rows={data.dueInstallments.map((row: any) => [
                   <span className="font-mono text-warning">{row.planNumber}</span>,
                   <span className="font-semibold text-ink">{row.customerName || '—'}</span>,
@@ -918,7 +918,7 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
                   <span className="text-ink-secondary">{row.dueDate}</span>,
                   <b className="text-danger">{fmt(row.remaining)}</b>,
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-warning-soft text-warning font-bold">{row.status}</span>,
-                  <button title="فتح صفحة الأقساط" onClick={() => navigate('/finance/installments')} className="p-1.5 text-primary hover:bg-accent-soft rounded-lg inline-flex"><ExternalLink className="w-3.5 h-3.5" /></button>,
+                  <button title={L('act-open-installments', 'فتح صفحة الأقساط')} onClick={() => navigate('/finance/installments')} className="p-1.5 text-primary hover:bg-accent-soft rounded-lg inline-flex"><ExternalLink className="w-3.5 h-3.5" /></button>,
                 ])}
               />
             )}

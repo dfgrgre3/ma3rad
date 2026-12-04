@@ -32,14 +32,14 @@ export const PosShiftStatus: React.FC<PosShiftStatusProps> = ({ activeShift }) =
             <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] sm:grid-cols-4 lg:flex lg:flex-wrap lg:gap-x-5">
               <div className="min-w-0">
                 <dt className="text-muted">{copy.staffLabel}</dt>
-                <dd className="truncate font-bold text-ink">{activeShift.userName || 'غير محدد'}</dd>
+                <dd className="truncate font-bold text-ink">{activeShift.userName || copy.unspecifiedLabel}</dd>
               </div>
               <div className="min-w-0">
                 <dt className="text-muted">{copy.registerLabel}</dt>
-                <dd className="truncate font-bold text-ink">{activeShift.registerName || 'غير محددة'}</dd>
+                <dd className="truncate font-bold text-ink">{activeShift.registerName || copy.unspecifiedLabel}</dd>
               </div>
               <div>
-                <dt className="text-muted">الرصيد الافتتاحي</dt>
+                <dt className="text-muted">{copy.openingBalanceLabel}</dt>
                 <dd className="font-black tabular-nums text-ink">{CeramicMath.formatCurrency(activeShift.openingBalance)}</dd>
               </div>
               <div>

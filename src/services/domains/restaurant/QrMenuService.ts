@@ -3,6 +3,8 @@ import { AuthService } from '../auth/AuthService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { RestaurantService } from './RestaurantService';
 import type { RestaurantOrderItemInput } from './types';
+import { createPaymentIntent } from './payment/PaymentGatewayRegistry';
+import { paymentTransactionService } from './payment/PaymentTransactionService';
 
 /**
  * QrMenuService — backend for the customer-facing QR self-ordering channel.
@@ -387,33 +389,94 @@ export class QrMenuService {
     return { ok: true };
   }
 
-  public requestOnlinePayment(
+  public async requestOnlinePayment(
     token: string,
     orderNumber: string,
     provider: 'PAYMOB' | 'STC_PAY' | 'CARD' = 'CARD',
-  ): { ok: true; orderNumber: string; provider: string; status: 'PAYMENT_REQUESTED'; message: string } {
+  ): Promise<{
+    ok: true;
+    orderNumber: string;
+    provider: string;
+    status: 'PAYMENT_INITIATED';
+    paymentUrl?: string;
+    message: string;
+  }> {
     this.guard();
     const table = this.resolveTable(token);
     const num = String(orderNumber || '').trim();
     if (!num) throw new Error('رقم الطلب مطلوب.');
-    const order = this.db.query<{ id: string; status: string }>(
-      `SELECT id, status FROM restaurant_orders WHERE table_id = ? AND order_number = ? LIMIT 1`,
+
+    const order = this.db.query<{ id: string; status: string; total: number; currency: string }>(
+      `SELECT id, status, total, currency FROM restaurant_orders WHERE table_id = ? AND order_number = ? LIMIT 1`,
       [table.id, num],
     )[0];
     if (!order) throw new Error('الطلب غير موجود.');
     if (order.status !== 'OPEN') {
       throw new Error('لا يمكن طلب الدفع لطلب مغلق أو ملغى.');
     }
-    this.db.run(
-      `UPDATE restaurant_orders SET bill_requested = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      [order.id],
-    );
-    return {
-      ok: true,
-      orderNumber: num,
-      provider: String(provider || 'CARD').toUpperCase(),
-      status: 'PAYMENT_REQUESTED',
-      message: 'تم إرسال طلب الدفع الإلكتروني بنجاح، سيقوم الكاشير بتأكيد الفاتورة.',
+
+    // Map provider name to gateway ID
+    const gatewayMap: Record<string, string> = {
+      PAYMOB: 'paymob',
+      STC_PAY: 'stcpay',
+      CARD: 'paymob', // Default to Paymob for CARD
     };
+    const gatewayId = gatewayMap[provider] || 'paymob';
+
+    try {
+      // Create payment intent with the gateway
+      const intent = await createPaymentIntent(
+        gatewayId,
+        order.total,
+        order.currency || 'EGP',
+        `Restaurant Order ${num}`,
+        {
+          orderId: order.id,
+          orderNumber: num,
+          tableId: table.id,
+          tableNumber: table.tableNumber,
+        }
+      );
+
+      // Record the payment transaction
+      paymentTransactionService.recordPaymentIntent({
+        orderId: order.id,
+        orderNumber: num,
+        gatewayId,
+        gatewayName: provider,
+        intent,
+      });
+
+      // Mark bill as requested
+      this.db.run(
+        `UPDATE restaurant_orders SET bill_requested = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [order.id],
+      );
+
+      return {
+        ok: true,
+        orderNumber: num,
+        provider: String(provider || 'CARD').toUpperCase(),
+        status: 'PAYMENT_INITIATED',
+        paymentUrl: intent.paymentUrl,
+        message: intent.paymentUrl
+          ? 'تم إنشاء رابط الدفع الإلكتروني. اتبع الرابط لإتمام الدفع.'
+          : 'تم إرسال طلب الدفع الإلكتروني بنجاح.',
+      };
+    } catch (error) {
+      // Fallback to bill request if payment gateway fails
+      console.error('Payment gateway error, falling back to bill request:', error);
+      this.db.run(
+        `UPDATE restaurant_orders SET bill_requested = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [order.id],
+      );
+      return {
+        ok: true,
+        orderNumber: num,
+        provider: String(provider || 'CARD').toUpperCase(),
+        status: 'PAYMENT_INITIATED',
+        message: 'تعذر إنشاء رابط الدفع الإلكتروني. سيقوم الكاشير بتأكيد الفاتورة.',
+      };
+    }
   }
 }

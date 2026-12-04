@@ -48,7 +48,7 @@ export const PosToolbarActions: React.FC<PosToolbarActionsProps> = (props) => {
         </span>
       )}
     </button>
-    <button type="button" onClick={props.onOpenShortcuts} title="عرض اختصارات لوحة المفاتيح (F1)" aria-label="اختصارات لوحة المفاتيح (F1)" className={btnAccent}>
+    <button type="button" onClick={props.onOpenShortcuts} title={copy.shortcutsTitleLabel} aria-label={copy.shortcutsAriaLabel} className={btnAccent}>
       <Keyboard className="w-4 h-4" aria-hidden="true" /><span>{copy.shortcutsLabel}</span>
     </button>
     <PosToolbarMoreMenu

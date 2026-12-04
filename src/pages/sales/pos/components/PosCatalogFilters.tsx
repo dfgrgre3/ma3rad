@@ -9,6 +9,7 @@ import type { ProductGradeOption } from '../../../../services/domains/products/O
 import { formatProductQuantity } from '../../../../utils/products/productUnits';
 import { ActivityGate } from '../../../../components/ui/ActivityGate';
 import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
+import { posTpl } from '../../../../config/posActivityCopy';
 import { CeramicMath } from '../../../../utils/products/ceramicMath';
 
 export interface PosCatalogFiltersProps {
@@ -179,7 +180,7 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
             {searchQuery && (
               <button
                 type="button"
-                aria-label="مسح البحث"
+                aria-label={copy.clearSearchAriaLabel}
                 onClick={() => { onSearchQueryChange(''); closeSuggestions(); }}
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-muted hover:text-ink p-1"
               >
@@ -188,7 +189,7 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
             )}
           </form>
           {suggestionsOpen && (
-            <div id={suggestionListId} role="listbox" aria-label="اقتراحات المنتجات" className="selection-list absolute z-30 mt-1.5 w-full max-h-80 overflow-y-auto">
+            <div id={suggestionListId} role="listbox" aria-label={copy.suggestionsAriaLabel} className="selection-list absolute z-30 mt-1.5 w-full max-h-80 overflow-y-auto">
               {suggestions.map((product, index) => (
                 <button
                   key={product.id}
@@ -204,9 +205,9 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
                   <span className="min-w-0">
                     <span className="block truncate font-bold">{product.name}</span>
                     <span className="mt-1 block text-[10px] text-muted">
-                      {product.sku || product.barcode || 'بدون SKU'} · {Number(product.sellingPriceM2 || 0).toLocaleString('ar-EG')} {CeramicMath.getCurrencySymbol()}
+                      {product.sku || product.barcode || copy.noSkuLabel} · {Number(product.sellingPriceM2 || 0).toLocaleString('ar-EG')} {CeramicMath.getCurrencySymbol()}
                     </span>
-                    <span className="mt-0.5 block text-[10px] text-muted">المتاح: {formatProductQuantity(stockOf(product.id), product)}</span>
+                    <span className="mt-0.5 block text-[10px] text-muted">{copy.availablePrefix} {formatProductQuantity(stockOf(product.id), product)}</span>
                   </span>
                 </button>
               ))}
@@ -218,39 +219,39 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
           <button
             type="button"
             onClick={onOpenCameraScanner}
-            title="مسح الباركود بالكاميرا"
-            aria-label="مسح الباركود بالكاميرا"
+            title={copy.cameraTitle}
+            aria-label={copy.cameraTitle}
             className="h-11 w-11 shrink-0 flex items-center justify-center rounded-2xl bg-surface-muted border border-line text-primary hover:border-primary hover:bg-accent-soft transition"
           >
             <Camera className="w-5 h-5" />
           </button>
         )}
 
-        <label htmlFor="pos-warehouse-filter" className="sr-only">اختيار المخزن</label>
+        <label htmlFor="pos-warehouse-filter" className="sr-only">{copy.warehouseFilterAriaLabel}</label>
         <select
           id="pos-warehouse-filter"
-          aria-label="اختيار المخزن"
+          aria-label={copy.warehouseFilterAriaLabel}
           value={selectedWarehouseId}
           onChange={(e) => onWarehouseChange(e.target.value)}
           className={`${controlCls} min-w-0 w-[34%] flex-1 sm:flex-none sm:max-w-[180px]`}
         >
           {warehouses.map((w) => (
-            <option key={w.id} value={w.id}>المخزن: {w.name}</option>
+            <option key={w.id} value={w.id}>{copy.warehousePrefix} {w.name}</option>
           ))}
         </select>
 
-        <label htmlFor="pos-sort-mode" className="sr-only">ترتيب المنتجات</label>
+        <label htmlFor="pos-sort-mode" className="sr-only">{copy.sortFilterAriaLabel}</label>
         <select
           id="pos-sort-mode"
-          aria-label="ترتيب المنتجات"
+          aria-label={copy.sortFilterAriaLabel}
           value={sortMode}
           onChange={(e) => onSortModeChange(e.target.value as SortMode)}
           className={`${controlCls} min-w-0 w-[29%] flex-1 sm:flex-none sm:max-w-[150px]`}
         >
-          <option value="NAME">ترتيب: الاسم</option>
-          <option value="PRICE_ASC">الأرخص أولاً</option>
-          <option value="PRICE_DESC">الأغلى أولاً</option>
-          <option value="STOCK_DESC">الأكثر رصيداً</option>
+          <option value="NAME">{copy.sortNameLabel}</option>
+          <option value="PRICE_ASC">{copy.sortPriceAscLabel}</option>
+          <option value="PRICE_DESC">{copy.sortPriceDescLabel}</option>
+          <option value="STOCK_DESC">{copy.sortStockDescLabel}</option>
         </select>
 
         <button
@@ -258,7 +259,7 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
           aria-pressed={filtersOpen}
           aria-expanded={filtersOpen}
           onClick={() => setFiltersOpen((v) => !v)}
-          title="فلاتر متقدمة (ماركة / فرز / مقاس / لون / متوفر)"
+          title={copy.filtersAdvancedTitle}
           className={`h-10 flex items-center gap-1.5 px-3 rounded-xl text-xs font-bold border transition ${
             filtersOpen || advancedActiveCount > 0
               ? 'bg-primary text-white border-primary'
@@ -266,7 +267,7 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
           }`}
         >
           <ListFilter className="w-4 h-4" />
-          <span className="hidden sm:inline">فلاتر</span>
+          <span className="hidden sm:inline">{copy.filtersButtonLabel}</span>
           {advancedActiveCount > 0 && (
             <span className={`min-w-5 h-5 px-1 rounded-full text-[10px] font-black flex items-center justify-center ${filtersOpen ? 'bg-surface text-primary' : 'bg-primary text-white'}`}>
               {advancedActiveCount}
@@ -294,20 +295,20 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
 
           <label htmlFor="pos-brand-filter" className="sr-only">{copy.brandFilterLabel}</label>
           <select id="pos-brand-filter" aria-label={copy.brandFilterLabel} value={selectedBrand} onChange={(e) => onBrandChange(e.target.value)} className={`${controlCls} h-9`}>
-            <option value="ALL">{copy.brandAllLabel}</option>{visibleBrands.map(([id, name]) => <option key={id} value={id}>{name || 'بدون ماركة'}</option>)}
+            <option value="ALL">{copy.brandAllLabel}</option>{visibleBrands.map(([id, name]) => <option key={id} value={id}>{name || copy.noBrandLabel}</option>)}
           </select>
 
           {hasCeramicCatalog && (
             <ActivityGate element="grade-filter" atPath="/pos">
-              <label htmlFor="pos-grade-filter" className="sr-only">فلتر الفرز</label>
-              <select id="pos-grade-filter" aria-label="فلتر الفرز" value={selectedGrade} onChange={(e) => onGradeChange(e.target.value)} className={`${controlCls} h-9`}>
+              <label htmlFor="pos-grade-filter" className="sr-only">{copy.gradeFilterAriaLabel}</label>
+              <select id="pos-grade-filter" aria-label={copy.gradeFilterAriaLabel} value={selectedGrade} onChange={(e) => onGradeChange(e.target.value)} className={`${controlCls} h-9`}>
                 <option value="ALL">{copy.gradeAllLabel}</option>{gradeOptions.map((grade) => <option key={grade.value} value={grade.value}>{grade.label}</option>)}
               </select>
               <ActivityGate element="size-filter" atPath="/pos">
               {visibleSizes.length > 0 && (
                 <>
-                  <label htmlFor="pos-size-filter" className="sr-only">فلتر المقاس</label>
-                  <select id="pos-size-filter" aria-label="فلتر المقاس" value={selectedSize} onChange={(e) => onSizeChange(e.target.value)} className={`${controlCls} h-9`}>
+                  <label htmlFor="pos-size-filter" className="sr-only">{copy.sizeFilterAriaLabel}</label>
+                  <select id="pos-size-filter" aria-label={copy.sizeFilterAriaLabel} value={selectedSize} onChange={(e) => onSizeChange(e.target.value)} className={`${controlCls} h-9`}>
                     <option value="ALL">{copy.sizeAllLabel}</option>{visibleSizes.map((size) => <option key={size} value={size}>{size}</option>)}
                   </select>
                 </>
@@ -317,8 +318,8 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
           )}
           {visibleColors.length > 0 && (
             <ActivityGate element="color-filter" atPath="/pos">
-              <label htmlFor="pos-color-filter" className="sr-only">فلتر اللون</label>
-              <select id="pos-color-filter" aria-label="فلتر اللون" value={selectedColor} onChange={(e) => onColorChange(e.target.value)} className={`${controlCls} h-9`}>
+              <label htmlFor="pos-color-filter" className="sr-only">{copy.colorFilterAriaLabel}</label>
+              <select id="pos-color-filter" aria-label={copy.colorFilterAriaLabel} value={selectedColor} onChange={(e) => onColorChange(e.target.value)} className={`${controlCls} h-9`}>
                 <option value="ALL">{copy.colorAllLabel}</option>{visibleColors.map((color) => <option key={color} value={color}>{color}</option>)}
               </select>
             </ActivityGate>
@@ -326,8 +327,8 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
 
           {suppliers.length > 0 && onSupplierChange && (
             <ActivityGate element="supplier-filter" atPath="/pos">
-              <label htmlFor="pos-supplier-filter" className="sr-only">فلتر المورد</label>
-              <select id="pos-supplier-filter" aria-label="فلتر المورد" value={selectedSupplier} onChange={(e) => onSupplierChange(e.target.value)} className={`${controlCls} h-9`}>
+              <label htmlFor="pos-supplier-filter" className="sr-only">{copy.supplierFilterAriaLabel}</label>
+              <select id="pos-supplier-filter" aria-label={copy.supplierFilterAriaLabel} value={selectedSupplier} onChange={(e) => onSupplierChange(e.target.value)} className={`${controlCls} h-9`}>
                 <option value="ALL">{copy.supplierAllLabel}</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </ActivityGate>
@@ -335,62 +336,64 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
 
           {(onMinPriceChange || onMaxPriceChange) && (
             <div className="flex items-center gap-1" dir="ltr">
-              <label htmlFor="pos-min-price" className="sr-only">أقل سعر</label>
+              <label htmlFor="pos-min-price" className="sr-only">{copy.minPriceAriaLabel}</label>
               <input
                 id="pos-min-price"
                 type="number"
                 min={0}
                 inputMode="decimal"
-                placeholder={priceBounds && priceBounds.max > 0 ? `السعر من ${priceBounds.min}` : 'السعر من'}
+                placeholder={priceBounds && priceBounds.max > 0 ? `${copy.minPricePlaceholder} ${priceBounds.min}` : copy.minPricePlaceholder}
                 value={minPrice}
                 onChange={(e) => onMinPriceChange?.(e.target.value)}
                 className={`${controlCls} h-9 w-24`}
-                title="أقل سعر بيع"
+                title={copy.minPriceTitle}
               />
               <span className="text-[10px] text-muted font-bold">–</span>
-              <label htmlFor="pos-max-price" className="sr-only">أعلى سعر</label>
+              <label htmlFor="pos-max-price" className="sr-only">{copy.maxPriceAriaLabel}</label>
               <input
                 id="pos-max-price"
                 type="number"
                 min={0}
                 inputMode="decimal"
-                placeholder={priceBounds && priceBounds.max > 0 ? `إلى ${priceBounds.max}` : 'السعر إلى'}
+                placeholder={priceBounds && priceBounds.max > 0 ? `${copy.maxPricePlaceholder} ${priceBounds.max}` : copy.maxPricePlaceholder}
                 value={maxPrice}
                 onChange={(e) => onMaxPriceChange?.(e.target.value)}
                 className={`${controlCls} h-9 w-24`}
-                title="أعلى سعر بيع"
+                title={copy.maxPriceTitle}
               />
             </div>
           )}
 
           {(onMinStockChange || onMaxStockChange) && (
+            <ActivityGate element="stock-range-filter" atPath="/pos">
             <div className="flex items-center gap-1" dir="ltr">
-              <label htmlFor="pos-min-stock" className="sr-only">أقل رصيد</label>
+              <label htmlFor="pos-min-stock" className="sr-only">{copy.minStockAriaLabel}</label>
               <input
                 id="pos-min-stock"
                 type="number"
                 min={0}
                 inputMode="decimal"
-                placeholder="الرصيد من"
+                placeholder={copy.minStockPlaceholder}
                 value={minStock}
                 onChange={(e) => onMinStockChange?.(e.target.value)}
                 className={`${controlCls} h-9 w-24`}
-                title="أقل رصيد متاح في المخزن المحدد"
+                title={copy.minStockTitle}
               />
               <span className="text-[10px] text-muted font-bold">–</span>
-              <label htmlFor="pos-max-stock" className="sr-only">أعلى رصيد</label>
+              <label htmlFor="pos-max-stock" className="sr-only">{copy.maxStockAriaLabel}</label>
               <input
                 id="pos-max-stock"
                 type="number"
                 min={0}
                 inputMode="decimal"
-                placeholder="الرصيد إلى"
+                placeholder={copy.maxStockPlaceholder}
                 value={maxStock}
                 onChange={(e) => onMaxStockChange?.(e.target.value)}
                 className={`${controlCls} h-9 w-24`}
-                title="أعلى رصيد متاح في المخزن المحدد"
+                title={copy.maxStockTitle}
               />
             </div>
+            </ActivityGate>
           )}
 
           {hasCeramicCatalog && (
@@ -421,7 +424,7 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5 inline ml-1" />
-            الكل ({productsCount})
+            {posTpl(copy.categoryAllTemplate, { count: productsCount })}
           </button>
           {visibleCategories.map((c) => (
             <button
@@ -440,14 +443,14 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
           ))}
         </div>
         <div className="flex items-center gap-2 shrink-0 text-[11px] text-muted">
-          <span className="hidden xs:inline">النتائج: <strong className="text-ink">{resultCount}</strong> {copy.itemNoun}</span>
+          <span className="hidden xs:inline">{posTpl(copy.resultsCountTemplate, { count: resultCount, noun: copy.itemNoun })}</span>
           {hasActiveFilters && (
             <button
               type="button"
               onClick={onClearFilters}
               className="font-bold text-primary hover:text-primary whitespace-nowrap"
             >
-              مسح الفلاتر
+              {copy.clearFiltersLabel}
             </button>
           )}
         </div>

@@ -6,6 +6,8 @@ import { PosCustomerPicker } from './PosCustomerPicker';
 import { PosSubstituteDialog } from './PosSubstituteDialog';
 import type { PosCartPanelProps } from './PosCartPanel_part01';
 import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
+import { posTpl } from '../../../../config/posActivityCopy';
+import { ActivityGate } from '../../../../components/ui/ActivityGate';
 
 export const PosCartPanel: React.FC<PosCartPanelProps> = ({
   selectedCustomer,
@@ -65,6 +67,7 @@ export const PosCartPanel: React.FC<PosCartPanelProps> = ({
 
   return (
   <>
+    <ActivityGate element="customer" atPath="/pos">
     <PosCustomerPicker
       selectedCustomer={selectedCustomer}
       customerService={customerService}
@@ -82,6 +85,7 @@ export const PosCartPanel: React.FC<PosCartPanelProps> = ({
       customerSummary={customerSummary}
       onOpenProfile={onOpenCustomerProfile}
     />
+    </ActivityGate>
 
     {recentlyRemoved && onUndoRemove && (
       <div className="px-3 pt-2" role="status" aria-live="polite">
@@ -90,25 +94,25 @@ export const PosCartPanel: React.FC<PosCartPanelProps> = ({
           onClick={onUndoRemove}
           className="w-full px-3 py-1.5 bg-warning-soft hover:bg-warning-soft text-warning border border-warning-border rounded-xl text-xs font-bold transition"
         >
-          تم حذف {recentlyRemoved.product?.name || 'المنتج'} من السلة — تراجع
+          {posTpl(copy.undoRemovedTemplate, { name: recentlyRemoved.product?.name || copy.removedFallbackName })}
         </button>
       </div>
     )}
     <div className="flex items-center justify-between border-b border-line px-3 py-2 text-xs ">
-      <span className="font-black text-ink ">{copy.cartTitle} <span className="font-semibold text-muted ">({cart.length} أصناف)</span></span>
+      <span className="font-black text-ink ">{copy.cartTitle} <span className="font-semibold text-muted ">({cart.length} {copy.cartItemsCount})</span></span>
       <span className="flex items-center gap-2">
-        {cart.length > 0 && <span className="text-ink-secondary ">{cart.length} بنود{cartQuantitySummary ? ` · ${cartQuantitySummary}` : ''}</span>}
+        {cart.length > 0 && <span className="text-ink-secondary ">{cart.length} {copy.cartItemsCount}{cartQuantitySummary ? ` · ${cartQuantitySummary}` : ''}</span>}
         {cart.length > 1 && onBulkLineDiscount && (
           <button
             type="button"
             onClick={() => (bulkMode ? exitBulkMode() : setBulkMode(true))}
             aria-pressed={bulkMode}
-            title="تحديد عدة أصناف وتعديلها دفعة واحدة"
+            title={copy.bulkEditTitle}
             className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-black border transition ${
               bulkMode ? 'bg-primary text-white border-primary' : 'bg-surface-muted border-line text-ink hover:border-primary'
             }`}
           >
-            <ListChecks className="w-3.5 h-3.5" /> {bulkMode ? 'إنهاء التحديد' : 'تعديل جماعي'}
+            <ListChecks className="w-3.5 h-3.5" /> {bulkMode ? copy.bulkEditDoneLabel : copy.bulkEditTitle}
           </button>
         )}
       </span>
@@ -117,7 +121,7 @@ export const PosCartPanel: React.FC<PosCartPanelProps> = ({
     {cartProfitSummary && (
       <div className="mx-2.5 mt-2 rounded-xl border border-line bg-surface-muted px-3 py-1.5 text-[10px] flex items-center justify-between gap-2 flex-wrap">
         <span className="text-muted">
-          الربح التقديري{cartProfitSummary.coveredLines < cartProfitSummary.totalLines ? ` (بيانات تكلفة لـ ${cartProfitSummary.coveredLines}/${cartProfitSummary.totalLines} صنف)` : ''}:
+          {copy.estimatedProfitLabel}{cartProfitSummary.coveredLines < cartProfitSummary.totalLines ? posTpl(copy.costCoverageTemplate, { covered: cartProfitSummary.coveredLines, total: cartProfitSummary.totalLines, noun: copy.itemsNoun }) : ''}:
         </span>
         <span className={`font-black tabular-nums ${cartProfitSummary.profit < 0 ? 'text-danger' : cartProfitSummary.marginPercent < 10 ? 'text-warning' : 'text-success'}`}>
           {CeramicMath.formatCurrency(cartProfitSummary.profit)} ({cartProfitSummary.marginPercent}%)
@@ -128,8 +132,8 @@ export const PosCartPanel: React.FC<PosCartPanelProps> = ({
     {bulkMode && (
       <div className="mx-2.5 mt-2 rounded-xl border border-primary/30 bg-accent-soft/60 px-3 py-2 space-y-2">
         <div className="flex items-center justify-between text-[10px] font-bold text-ink">
-          <span>التعديل الجماعي — المحدد: {effectiveSelected.length} من {cart.length}</span>
-          <button type="button" onClick={() => setSelectedIndexes(new Set(cart.map((_, i) => i)))} className="text-primary hover:underline">تحديد الكل</button>
+          <span>{copy.bulkEditTitle} — المحدد: {effectiveSelected.length} من {cart.length}</span>
+          <button type="button" onClick={() => setSelectedIndexes(new Set(cart.map((_, i) => i)))} className="text-primary hover:underline">{copy.selectAllLabel}</button>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <input
@@ -139,9 +143,9 @@ export const PosCartPanel: React.FC<PosCartPanelProps> = ({
             inputMode="decimal"
             value={bulkDiscountPercent}
             onChange={(e) => setBulkDiscountPercent(e.target.value)}
-            placeholder="نسبة الخصم %"
+            placeholder={copy.bulkDiscountPlaceholder}
             disabled={!canDiscount}
-            aria-label="نسبة الخصم الجماعي"
+            aria-label={copy.bulkDiscountAriaLabel}
             className="w-24 px-2 py-1.5 bg-surface border border-line rounded-lg text-[11px] font-bold text-ink disabled:opacity-50"
           />
           <button
@@ -151,10 +155,10 @@ export const PosCartPanel: React.FC<PosCartPanelProps> = ({
               onBulkLineDiscount?.(effectiveSelected, Number(bulkDiscountPercent) || 0);
               setBulkDiscountPercent('');
             }}
-            title={canDiscount ? 'تطبيق نسبة الخصم على الأصناف المحددة' : 'لا تملك صلاحية الخصم'}
+            title={canDiscount ? copy.bulkDiscountApplyTitle : copy.bulkDiscountNoPermissionTitle}
             className="px-3 py-1.5 bg-primary text-white rounded-lg text-[11px] font-black disabled:opacity-50"
           >
-            تطبيق خصم %
+            {copy.bulkApplyDiscountLabel}
           </button>
           <button
             type="button"
@@ -162,21 +166,21 @@ export const PosCartPanel: React.FC<PosCartPanelProps> = ({
             onClick={() => { onRemoveCartLines?.(effectiveSelected); exitBulkMode(); }}
             className="px-3 py-1.5 bg-danger text-white rounded-lg text-[11px] font-black disabled:opacity-50 flex items-center gap-1"
           >
-            <Trash2 className="w-3 h-3" /> حذف المحدد
+            <Trash2 className="w-3 h-3" /> {copy.bulkDeleteSelectedLabel}
           </button>
           <button type="button" onClick={exitBulkMode} className="px-3 py-1.5 bg-surface-muted border border-line rounded-lg text-[11px] font-bold text-ink">
-            إلغاء
+            {copy.cancelLabel}
           </button>
         </div>
-        {!canDiscount && <p className="text-[10px] text-warning font-bold">لا تملك صلاحية تطبيق خصومات — الحذف الجماعي متاح فقط.</p>}
+        {!canDiscount && <p className="text-[10px] text-warning font-bold">{copy.bulkNoDiscountNote}</p>}
       </div>
     )}
     <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2 space-y-2">
       {cart.length === 0 ? (
         <div className="h-full flex flex-col items-center justify-center text-center text-ink-secondary">
           <ShoppingCart className="w-12 h-12 mb-2 opacity-40" />
-          <p className="text-xs font-bold">السلة فارغة</p>
-          <p className="text-[11px]">انقر على أي صنف لإضافته، أو امسح الباركود</p>
+          <p className="text-xs font-bold">{copy.cartEmptyTitle}</p>
+          <p className="text-[11px]">{copy.cartEmptyHint}</p>
         </div>
       ) : (
         cart.map((item, index) => (

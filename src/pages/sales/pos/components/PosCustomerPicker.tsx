@@ -6,6 +6,7 @@ import type { CustomerService } from '../../../../services/domains/customers/Cus
 import { CUSTOMER_TYPE_LABELS } from './customerLabels';
 import { PosCustomerSelectionDialog } from './PosCustomerSelectionDialog';
 import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
+import { posTpl } from '../../../../config/posActivityCopy';
 import { useBusinessTerm } from '../../../../hooks/domains/config/useBusinessTerm';
 
 export { CUSTOMER_TYPE_LABELS } from './customerLabels';
@@ -66,6 +67,7 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
 }) => {
   const copy = usePosActivityCopy();
   const customerTerm = useBusinessTerm('entities.customers.singular');
+  const typeLabel = (t: Customer['customerType']) => copy.customerTypeLabels?.[t] ?? CUSTOMER_TYPE_LABELS[t];
   const [isCustomerSelectionOpen, setIsCustomerSelectionOpen] = useState(false);
   const [recentCustomers, setRecentCustomers] = useState<Customer[]>([]);
   const closeCustomerSelection = useCallback(() => setIsCustomerSelectionOpen(false), []);
@@ -92,7 +94,7 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
             <button
               type="button"
               onClick={onOpenProfile}
-              title="فتح ملف العميل: كشف حساب، ولاء، توصيلات، ومتابعة"
+              title={copy.profileOpenHint}
               className="flex min-h-10 items-center gap-1 rounded-lg border border-line bg-surface px-2 text-xs font-bold text-ink-secondary transition hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:hover:bg-primary"
             >
               <FolderOpen className="w-3.5 h-3.5" /> {copy.customerFileLabel}
@@ -102,7 +104,7 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
             <button
               type="button"
               onClick={onClearCustomer}
-              title="إلغاء اختيار العميل والعودة للبيع النقدي"
+              title={copy.clearCustomerHint}
               className="flex min-h-10 items-center gap-1 text-xs font-bold text-ink-secondary transition hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:hover:text-white"
             >
               <X className="w-3.5 h-3.5" /> {copy.walkInLabel}
@@ -110,7 +112,7 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
           )}
           {canCreateCustomer && (
             <button onClick={onCreateNewCustomer} className="min-h-10 text-xs font-bold text-primary transition hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:hover:text-primary">
-              + {customerTerm} جديد
+              + {customerTerm} {copy.newCustomerSuffix}
             </button>
           )}
         </div>
@@ -122,26 +124,26 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
             id="pos-customer-search"
             value={selectedCustomer ? selectedCustomer.name : customerSearch}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder={`ابحث بالاسم أو الهاتف أو الكود${canSearchTaxNumber ? ' أو الرقم الضريبي' : ''}… (F3)`}
+            placeholder={`${copy.customerSearchFullPlaceholder}${canSearchTaxNumber ? ` ${copy.taxNumberSuffix}` : ''}… (F3)`}
             aria-label={copy.customerSearchLabel}
             className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2.5 text-sm font-bold text-ink transition focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 "
           />
           <button
             type="button"
             onClick={() => setIsCustomerSelectionOpen(true)}
-            aria-label="عرض قائمة العملاء"
+            aria-label={copy.customerListAriaLabel}
             aria-haspopup="dialog"
             aria-expanded={isCustomerSelectionOpen}
             aria-controls="pos-customer-list"
-            title="عرض جميع العملاء"
+            title={copy.customerListTitle}
             className="min-h-11 shrink-0 rounded-lg border border-line bg-surface px-3 text-ink-secondary transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:hover:bg-primary"
           >
             <ListFilter className="w-4 h-4" />
           </button>
         </div>
         {!selectedCustomer && !customerSearch.trim() && recentCustomers.length > 0 && (
-          <div className="mt-1 flex flex-wrap items-center gap-1.5" aria-label="عملاء تم اختيارهم مؤخرًا خلال هذه الجلسة">
-            <span className="text-[10px] font-bold text-muted">الأخيرة:</span>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5" aria-label={copy.recentCustomersAriaLabel}>
+            <span className="text-[10px] font-bold text-muted">{copy.recentCustomersLabel}</span>
             {recentCustomers.map((customer) => (
               <button key={customer.id} type="button" onClick={() => onSelectCustomer(customer)} className="max-w-36 truncate rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] font-bold text-ink hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ">
                 {customer.name}
@@ -165,14 +167,14 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
                     <span className="selection-list__meta shrink-0 font-mono text-xs">{c.phone}</span>
                   </div>
                   <div className="selection-list__meta flex items-center justify-between gap-2 text-xs">
-                    <span>{CUSTOMER_TYPE_LABELS[c.customerType]}</span>
-                    {canViewCustomerFinancials && c.currentBalance > 0 && <span className="font-bold text-warning ">مدين: {CeramicMath.formatCurrency(c.currentBalance)}</span>}
-                    {canViewCustomerFinancials && c.currentBalance < 0 && <span className="font-bold text-success ">دائن: {CeramicMath.formatCurrency(-c.currentBalance)}</span>}
+                    <span>{typeLabel(c.customerType)}</span>
+                    {canViewCustomerFinancials && c.currentBalance > 0 && <span className="font-bold text-warning ">{copy.debtorTag}: {CeramicMath.formatCurrency(c.currentBalance)}</span>}
+                    {canViewCustomerFinancials && c.currentBalance < 0 && <span className="font-bold text-success ">{copy.creditorTag}: {CeramicMath.formatCurrency(-c.currentBalance)}</span>}
                   </div>
                 </button>
               ))
             )}
-            {hasMoreCustomers && onLoadMoreCustomers && <button type="button" onClick={onLoadMoreCustomers} className="w-full border-t border-line px-3 py-2 text-xs font-bold text-primary hover:bg-accent-soft">تحميل المزيد من العملاء</button>}
+            {hasMoreCustomers && onLoadMoreCustomers && <button type="button" onClick={onLoadMoreCustomers} className="w-full border-t border-line px-3 py-2 text-xs font-bold text-primary hover:bg-accent-soft">{copy.loadMoreCustomersLabel}</button>}
           </div>
         )}
       </div>
@@ -192,7 +194,7 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-1">
             <div className="min-w-0">
               <p className="text-xs font-black text-ink truncate">{selectedCustomer.name}</p>
-              <p className="text-xs text-ink-secondary ">{CUSTOMER_TYPE_LABELS[selectedCustomer.customerType]}{selectedCustomer.code ? ` • كود: ${selectedCustomer.code}` : ''}</p>
+              <p className="text-xs text-ink-secondary ">{typeLabel(selectedCustomer.customerType)}{selectedCustomer.code ? ` • ${copy.profileCodePrefix} ${selectedCustomer.code}` : ''}</p>
             </div>
             {isWalkIn && <span className="shrink-0 rounded-md bg-surface-sunken px-2 py-1 text-xs font-bold text-ink-secondary ">{copy.directSaleBadge}</span>}
           </div>
@@ -201,34 +203,34 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
             <>
             <div className="grid grid-cols-3 gap-x-1">
               {/* الرصيد / المديونية */}
-              <div className={`min-w-0 rounded-xl border px-1.5 py-2 text-center ${balance > 0 ? 'border-warning bg-warning-soft dark:border-warning dark:bg-warning/30' : 'border-line dark:border-line-strong'}`} title="الرصيد الحالي للعميل">
-              <div className={`flex flex-wrap items-center justify-center gap-1 text-xs font-bold ${balance > 0 ? 'text-warning dark:text-warning' : 'text-muted dark:text-muted'}`}><Wallet className="h-3.5 w-3.5 shrink-0" />{balance > 0 ? 'مديونية العميل' : 'الرصيد'}</div>
+              <div className={`min-w-0 rounded-xl border px-1.5 py-2 text-center ${balance > 0 ? 'border-warning bg-warning-soft dark:border-warning dark:bg-warning/30' : 'border-line dark:border-line-strong'}`} title={copy.balanceTitle}>
+              <div className={`flex flex-wrap items-center justify-center gap-1 text-xs font-bold ${balance > 0 ? 'text-warning dark:text-warning' : 'text-muted dark:text-muted'}`}><Wallet className="h-3.5 w-3.5 shrink-0" />{balance > 0 ? copy.balanceDueLabel : copy.balanceLabel}</div>
               <div className={`mt-0.5 break-words text-sm font-black leading-tight tabular-nums ${balance > 0 ? 'text-warning dark:text-warning' : balance < 0 ? 'text-success dark:text-success' : 'text-ink dark:text-muted'}`}>
                   {CeramicMath.formatCurrency(Math.abs(balance))}
                 </div>
-                <div className="break-words text-xs leading-tight text-muted ">{balance > 0 ? 'عليه مديونية' : balance < 0 ? 'له رصيد' : 'لا يوجد رصيد'}</div>
+                <div className="break-words text-xs leading-tight text-muted ">{balance > 0 ? copy.balanceDueHint : balance < 0 ? copy.balanceCreditHint : copy.balanceZeroHint}</div>
               </div>
               {/* الحد الائتماني */}
-              <div className="min-w-0 px-1.5 py-1 text-center" title="الحد الائتماني والمتاح منه">
+              <div className="min-w-0 px-1.5 py-1 text-center" title={copy.creditLimitTitle}>
                 <div className="flex flex-wrap items-center justify-center gap-1 text-xs font-bold text-muted "><CreditCard className="h-3.5 w-3.5 shrink-0" />{copy.creditLabel}</div>
                 <div className="mt-0.5 break-words text-xs font-black leading-tight tabular-nums text-ink ">{CeramicMath.formatCurrency(selectedCustomer.creditLimit)}</div>
-                <div className={`break-words text-xs leading-tight ${availableCredit <= 0 ? 'font-bold text-danger dark:text-danger' : 'text-muted dark:text-muted'}`}>المتاح: {CeramicMath.formatCurrency(availableCredit)}</div>
+                <div className={`break-words text-xs leading-tight ${availableCredit <= 0 ? 'font-bold text-danger dark:text-danger' : 'text-muted dark:text-muted'}`}>{copy.availablePrefix} {CeramicMath.formatCurrency(availableCredit)}</div>
               </div>
               {/* نقاط الولاء */}
-              <div className="min-w-0 px-1.5 py-1 text-center" title="نقاط الولاء المتاحة للاستبدال">
+              <div className="min-w-0 px-1.5 py-1 text-center" title={copy.loyaltyPointsTitle}>
                 <div className="flex flex-wrap items-center justify-center gap-1 text-xs font-bold text-muted "><Star className="h-3.5 w-3.5 shrink-0" />{copy.loyaltyLabel}</div>
                 <div className="mt-0.5 break-words text-xs font-black leading-tight tabular-nums text-warning ">
-                  {customerSummary?.loyaltyPoints != null ? `${customerSummary.loyaltyPoints} نقطة` : '—'}
+                  {customerSummary?.loyaltyPoints != null ? `${customerSummary.loyaltyPoints} ${copy.pointsNoun}` : '—'}
                 </div>
-                <div className="break-words text-xs leading-tight text-muted ">نقاط متاحة</div>
+                <div className="break-words text-xs leading-tight text-muted ">{copy.pointsAvailableLabel}</div>
               </div>
             </div>
 
             {(isOverCreditLimit || isNearCreditLimit) && (
               <div role="status" className={`rounded-xl border px-3 py-2 text-xs font-bold ${isOverCreditLimit ? 'border-danger bg-danger-soft text-danger dark:border-danger dark:bg-danger/40 dark:text-danger' : 'border-warning bg-warning-soft text-warning dark:border-warning dark:bg-warning/40 dark:text-warning'}`}>
                 {isOverCreditLimit
-                  ? `تجاوز العميل حد الائتمان بمقدار ${CeramicMath.formatCurrency(balance - selectedCustomer!.creditLimit)} ${CeramicMath.getCurrencySymbol()}.`
-                  : `اقترب العميل من حد الائتمان: استُخدم ${Math.round(creditUsage * 100)}٪، والمتاح ${CeramicMath.formatCurrency(availableCredit)} ${CeramicMath.getCurrencySymbol()}.`}
+                  ? posTpl(copy.creditExceededTemplate, { amount: CeramicMath.formatCurrency(balance - selectedCustomer!.creditLimit), currency: CeramicMath.getCurrencySymbol() })
+                  : posTpl(copy.creditNearTemplate, { percent: Math.round(creditUsage * 100), available: CeramicMath.formatCurrency(availableCredit), currency: CeramicMath.getCurrencySymbol() })}
               </div>
             )}
             </>
@@ -245,7 +247,7 @@ export const PosCustomerPicker: React.FC<PosCustomerPickerProps> = ({
                     <span className="whitespace-nowrap text-muted ">{inv.date?.slice(0, 10)}</span>
                     <span className="whitespace-nowrap font-bold tabular-nums text-ink ">{CeramicMath.formatCurrency(inv.totalAmount)}</span>
                     <span className={`whitespace-nowrap text-xs font-bold ${inv.remainingAmount > 0 ? 'text-warning dark:text-warning' : 'text-success dark:text-success'}`}>
-                      {paymentStatusLabel(inv.paymentStatus)}
+                      {copy.paymentStatusLabels?.[inv.paymentStatus] ?? paymentStatusLabel(inv.paymentStatus)}
                     </span>
                   </li>
                 ))}

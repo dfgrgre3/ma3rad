@@ -188,7 +188,9 @@ test('industry profiles provide useful item attributes where their catalog needs
 
 test('JSON module defaults preserve the prior profile module selections', () => {
   assert.deepEqual(getProfileModuleIds('restaurant'), [
-    'restaurant', 'sales', 'inventory', 'customers', 'finance', 'operations', 'reports', 'manufacturing',
+    'restaurant', 'restaurant_reservations', 'restaurant_delivery', 'restaurant_delivery_dispatch',
+    'restaurant_external_delivery', 'restaurant_crm', 'restaurant_loyalty', 'restaurant_coupons',
+    'restaurant_feedback', 'sales', 'inventory', 'customers', 'finance', 'operations', 'reports', 'manufacturing',
   ]);
   assert.deepEqual(getProfileModuleIds('manufacturing'), [
     'inventory', 'purchasing', 'finance', 'operations', 'reports', 'approvals', 'documents', 'hr', 'manufacturing',

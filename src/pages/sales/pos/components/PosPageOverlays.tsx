@@ -8,8 +8,10 @@ import {
   ShortcutsModal, SuccessInvoiceModal, ToneWarningModal,
 } from './PosModals';
 import type { PosViewVm } from '../../../../hooks/pages/sales/pos/usePosView';
+import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
 
 export const PosPageOverlays: React.FC<{ vm: PosViewVm }> = ({ vm }) => {
+  const copy = usePosActivityCopy();
   const {
     isDiscountedStocksOpen, setIsDiscountedStocksOpen, discountedStocks, products, addDiscountedToCart,
     successInvoice, printService, openInvoicePreview, setSuccessInvoice, can, handleVoidInvoice,
@@ -31,14 +33,14 @@ export const PosPageOverlays: React.FC<{ vm: PosViewVm }> = ({ vm }) => {
   return (
     <>
       {isDiscountedStocksOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-primary/50 p-4" role="dialog" aria-modal="true" aria-label="مخزون البيع المخفض">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-primary/50 p-4" role="dialog" aria-modal="true" aria-label={copy.discountedStockModalTitle}>
           <div className="max-h-[80vh] w-full max-w-2xl overflow-hidden rounded-2xl bg-surface shadow-2xl">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div>
-                <h2 className="text-sm font-black text-ink">مخزون البيع المخفض</h2>
-                <p className="mt-1 text-xs text-muted">كل بند يُخصم من سجل الحجر وتُستخدم تكلفته وسعره المعتمدان.</p>
+                <h2 className="text-sm font-black text-ink">{copy.discountedStockModalTitle}</h2>
+                <p className="mt-1 text-xs text-muted">{copy.discountedStockModalHint}</p>
               </div>
-              <button type="button" onClick={() => setIsDiscountedStocksOpen(false)} className="rounded-lg px-3 py-2 text-sm font-bold text-ink-secondary hover:bg-surface-sunken">إغلاق</button>
+              <button type="button" onClick={() => setIsDiscountedStocksOpen(false)} className="rounded-lg px-3 py-2 text-sm font-bold text-ink-secondary hover:bg-surface-sunken">{copy.closeLabel}</button>
             </div>
             <div className="max-h-[65vh] space-y-2 overflow-auto p-4">
               {discountedStocks.map((source) => {
@@ -60,12 +62,12 @@ export const PosPageOverlays: React.FC<{ vm: PosViewVm }> = ({ vm }) => {
                       }}
                       className="rounded-lg bg-primary px-3 py-2 text-xs font-black text-white hover:bg-primary"
                     >
-                      أضف للسلة
+                      {copy.addToCartLabel}
                     </button>
                   </div>
                 );
               })}
-              {discountedStocks.length === 0 && <p className="py-8 text-center text-sm text-muted">لا توجد كميات مسعّرة للبيع المخفض في هذا المخزن.</p>}
+              {discountedStocks.length === 0 && <p className="py-8 text-center text-sm text-muted">{copy.discountedStockModalEmpty}</p>}
             </div>
           </div>
         </div>

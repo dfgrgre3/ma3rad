@@ -206,6 +206,20 @@ const QUICK_ACTIONS: Record<ActivityDashboardKind, QuickActionItem[]> = {
   ],
 };
 
+const SHOWROOM_QUICK_ACTIONS: QuickActionItem[] = [
+  action('/pos', 'فاتورة بيع', 'بيع مباشر من المعرض', ShoppingCart),
+  action('/retail', 'مساحة المعرض', 'طلبات وعروض أسعار', LayoutGrid),
+  action('/products', 'أصناف المعرض', 'الأصناف والأسعار', Package),
+  action('/finance/receivables', 'ديون العملاء', 'تحصيل عملاء المعرض', Wallet),
+];
+
+const customQuickActions = (name: string): QuickActionItem[] => [
+  action('/sales', 'فاتورة بيع', `بيع أو خدمة في ${name}`, ShoppingCart),
+  action('/orders', 'الطلبات', `متابعة طلبات ${name}`, FileText),
+  action('/products', 'منتجاتي وخدماتي', `أصناف ${name} وأسعارها`, Package),
+  action('/finance/receivables', 'الذمم والتحصيل', `مستحقات ${name} والعملاء`, Wallet),
+];
+
 const DEDICATED_ORDER: SectionId[] = [
   'activity', 'pulse', 'executive', 'sales', 'purchases', 'debts', 'crm', 'fleet', 'hr', 'all',
 ];
@@ -315,25 +329,17 @@ export function getActivityDashboardLayout(
   const type = businessType ?? getEffectiveBusinessType();
   const layout = KIND_LAYOUT[getActivityDashboardKind(type)];
   // Never offer a shortcut to a page the selected activity hides.
-  const quickActions = layout.quickActions.filter((item) => !isActivityPathHidden(item.to, type));
-  if (type !== 'custom') return { ...layout, quickActions };
+  const visible = (items: QuickActionItem[]) => items.filter((item) => !isActivityPathHidden(item.to, type));
+
+  if (type === 'showroom') {
+    return { ...layout, quickActions: visible(SHOWROOM_QUICK_ACTIONS) };
+  }
+  if (type !== 'custom') return { ...layout, quickActions: visible(layout.quickActions) };
 
   // Custom activities keep the generic layout but speak with the user's own
   // business name instead of the neutral «نشاطك» wording.
   const name = getActivityDisplayName(type);
-  const customActions = quickActions.map((item) => {
-    if (item.to === '/products') {
-      return { ...item, label: 'منتجاتي وخدماتي', detail: `أصناف ${name} وأسعارها` };
-    }
-    if (item.to === '/purchases') {
-      return { ...item, label: 'المشتريات والتوريد', detail: `فواتير موردين ${name}` };
-    }
-    if (item.to === '/finance/receivables') {
-      return { ...item, label: 'الذمم والتحصيل', detail: `مستحقات ${name} والعملاء` };
-    }
-    return item;
-  });
-  return { ...layout, quickActions: customActions };
+  return { ...layout, quickActions: visible(customQuickActions(name)) };
 }
 
 export function getActivityDashboardQuickActions(

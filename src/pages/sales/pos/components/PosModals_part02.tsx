@@ -22,17 +22,17 @@ export const SuccessInvoiceModal: React.FC<{
       <h3 className="text-lg font-black text-ink">{copy.successTitle}</h3>
       <div className="text-xs text-muted space-y-1">
         <p>{copy.invoiceNumberLabel}: <strong className="font-mono text-ink">{invoice.invoiceNumber}</strong></p>
-        <p>الإجمالي: <strong className="text-primary">{CeramicMath.formatCurrency(invoice.totalAmount)}</strong></p>
+        <p>{copy.successTotalLabel}: <strong className="text-primary">{CeramicMath.formatCurrency(invoice.totalAmount)}</strong></p>
         {invoice.paidAmount > 0 && (
-          <p>المدفوع: <strong className="text-ink">{CeramicMath.formatCurrency(invoice.paidAmount)}</strong></p>
+          <p>{copy.successPaidLabel}: <strong className="text-ink">{CeramicMath.formatCurrency(invoice.paidAmount)}</strong></p>
         )}
         {changeDue > 0 && (
-          <p>الباقي للعميل: <strong className="text-success">{CeramicMath.formatCurrency(changeDue)}</strong></p>
+          <p>{copy.displayChange}: <strong className="text-success">{CeramicMath.formatCurrency(changeDue)}</strong></p>
         )}
         {invoice.remainingAmount > 0 && (
-          <p>المتبقي: <strong className="text-warning">{CeramicMath.formatCurrency(invoice.remainingAmount)}</strong></p>
+          <p>{copy.successRemainingLabel}: <strong className="text-warning">{CeramicMath.formatCurrency(invoice.remainingAmount)}</strong></p>
         )}
-        <p className="text-[11px]">تم خصم الكميات من المخزن وتحديث حساب العميل آلياً.</p>
+        <p className="text-[11px]">{copy.successStockNote}</p>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
@@ -40,19 +40,19 @@ export const SuccessInvoiceModal: React.FC<{
           onClick={onPrintThermal}
           className="py-2.5 bg-warning hover:bg-warning text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5"
         >
-          <Receipt className="w-4 h-4" /> إيصال حراري
+          <Receipt className="w-4 h-4" /> {copy.thermalReceiptLabel}
         </button>
         <button
           onClick={onPreview}
           className="py-2.5 bg-primary hover:bg-primary text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5"
         >
-          <Printer className="w-4 h-4" /> معاينة وطباعة
+          <Printer className="w-4 h-4" /> {copy.previewPrintLabel}
         </button>
         <button
           onClick={onClose}
           className="py-2.5 bg-surface-sunken hover:bg-surface-sunken text-ink font-bold rounded-xl text-xs"
         >
-          إغلاق
+          {copy.closeLabel}
         </button>
       </div>
       {canVoid && onVoid && (

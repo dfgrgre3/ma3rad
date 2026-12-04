@@ -5,6 +5,8 @@ import { formatProductQuantity } from '../../../../utils/products/productUnits';
 import { openWhatsAppChat } from '../../../../utils/shared/externalLinks';
 import { exportToExcel } from '../../../../utils/export/export';
 import type { InvoicePreview } from '../../../../types/pos';
+import { usePosActivityCopy } from './usePosActivityCopy';
+import { posTpl } from '../../../../config/posActivityCopy';
 
 interface UsePosInvoicePreviewOptions {
   printService: PrintService;
@@ -12,20 +14,22 @@ interface UsePosInvoicePreviewOptions {
 }
 
 export const usePosInvoicePreview = ({ printService, setInvoicePreview }: UsePosInvoicePreviewOptions) => {
+  const copy = usePosActivityCopy();
   const openInvoicePreview = (invoice: any) => {
     if (!invoice) return;
+    const customerName = invoice.customerName || copy.walkInDocLabel;
     const excel = {
-      title: `فاتورة مبيعات ${invoice.invoiceNumber}`,
-      subtitle: `${invoice.customerName || 'عميل نقدي'} • ${invoice.date}`,
+      title: posTpl(copy.docTitleTemplate, { number: invoice.invoiceNumber }),
+      subtitle: `${customerName} • ${invoice.date}`,
       columns: [
-        { key: 'idx', label: '#' },
-        { key: 'product', label: 'الصنف' },
-        { key: 'sku', label: 'الكود' },
-        { key: 'qty', label: 'الكمية' },
-        { key: 'boxes', label: 'الكراتين' },
-        { key: 'price', label: 'سعر الوحدة' },
-        { key: 'discount', label: 'الخصم' },
-        { key: 'total', label: 'الإجمالي' },
+        { key: 'idx', label: copy.excelColIdx },
+        { key: 'product', label: copy.excelColProduct },
+        { key: 'sku', label: copy.excelColSku },
+        { key: 'qty', label: copy.excelColQty },
+        { key: 'boxes', label: copy.excelColBoxes },
+        { key: 'price', label: copy.excelColPrice },
+        { key: 'discount', label: copy.excelColDiscount },
+        { key: 'total', label: copy.excelColTotal },
       ],
       rows: (invoice.items || []).map((item: any, index: number) => ({
         idx: index + 1,
@@ -41,17 +45,17 @@ export const usePosInvoicePreview = ({ printService, setInvoicePreview }: UsePos
       permission: 'sales.export',
     };
     setInvoicePreview({
-      title: `معاينة الفاتورة ${invoice.invoiceNumber}`,
-      subtitle: `${invoice.customerName || 'عميل نقدي'} • ${invoice.date} • ${CeramicMath.formatCurrency(invoice.totalAmount)}`,
+      title: posTpl(copy.docPreviewTitleTemplate, { number: invoice.invoiceNumber }),
+      subtitle: `${customerName} • ${invoice.date} • ${CeramicMath.formatCurrency(invoice.totalAmount)}`,
       fileName: `invoice-${invoice.invoiceNumber}`,
       html: printService.getInvoiceHtml(invoice),
       excel: () => exportToExcel(excel),
       whatsapp: invoice.customerPhone ? () => {
         const text =
-          `فاتورة مبيعات ${invoice.invoiceNumber}\nالإجمالي: ${CeramicMath.formatCurrency(invoice.totalAmount)}\n` +
-          `المدفوع: ${CeramicMath.formatCurrency(invoice.paidAmount)}\n` +
-          (invoice.remainingAmount > 0 ? `المتبقي: ${CeramicMath.formatCurrency(invoice.remainingAmount)}\n` : '') +
-          `شكراً لتعاملكم معنا.`;
+          `${posTpl(copy.docTitleTemplate, { number: invoice.invoiceNumber })}\n${copy.whatsappTotalLabel} ${CeramicMath.formatCurrency(invoice.totalAmount)}\n` +
+          `${copy.whatsappPaidLabel} ${CeramicMath.formatCurrency(invoice.paidAmount)}\n` +
+          (invoice.remainingAmount > 0 ? `${copy.whatsappRemainingLabel} ${CeramicMath.formatCurrency(invoice.remainingAmount)}\n` : '') +
+          copy.whatsappThanksLabel;
         openWhatsAppChat(String(invoice.customerPhone || ''), text);
       } : undefined,
     });

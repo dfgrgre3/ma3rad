@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Settings, Plus, Pencil, Trash2, ChefHat, Clock3, Receipt, Coins, CalendarDays, Gift } from 'lucide-react';
+import { Settings, Plus, Pencil, Trash2, ChefHat, Clock3, Receipt, Coins, CalendarDays, Gift, ShieldAlert, ExternalLink } from 'lucide-react';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
@@ -13,47 +13,41 @@ import { RestaurantMenuService } from '../../../services/domains/restaurant/Rest
 import {
   restaurantSettingsService,
   RESTAURANT_SETTINGS_DEFAULTS,
+  RESTAURANT_PRINT_TAX_DEFAULTS,
   parseClosedDays,
+  type RestaurantPrintTaxConfig,
   type RestaurantRoundingMode,
   type RestaurantSettingsValues,
 } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import type { RestaurantStation } from '../../../services/domains/restaurant/types';
+import { useNavigate } from '../../../router';
 
 interface StationForm { id?: string; name: string; printerTarget: string; sortOrder: number; isActive: boolean }
 const emptyStation: StationForm = { name: '', printerTarget: '', sortOrder: 0, isActive: true };
 
 export const RestaurantSettingsPage: React.FC = () => {
   const toast = useToast();
+  const navigate = useNavigate();
   const service = useMemo(() => new RestaurantMenuService(), []);
   const [loading, setLoading] = useState(true);
   const [stations, setStations] = useState<RestaurantStation[]>([]);
   const [stationForm, setStationForm] = useState<StationForm | null>(null);
-  const [printTaxCfg, setPrintTaxCfg] = useState<{
-    paperWidth: '80mm' | '58mm';
-    autoCut: boolean;
-    openDrawer: boolean;
-    logoUrl: string;
-    taxCountry: 'SA' | 'EG' | 'AE' | 'GENERIC';
-    vatNumber: string;
-    zatcaQr: boolean;
-  }>(() => {
+  const [printTaxCfg, setPrintTaxCfg] = useState<RestaurantPrintTaxConfig>(() => {
     try {
-      const raw = localStorage.getItem('restaurant_pos_print_zatca_v1');
-      return raw ? JSON.parse(raw) : {
-        paperWidth: '80mm', autoCut: true, openDrawer: true, logoUrl: '',
-        taxCountry: 'SA', vatNumber: '', zatcaQr: true,
-      };
+      return restaurantSettingsService.getPrintTaxConfig();
     } catch {
-      return { paperWidth: '80mm', autoCut: true, openDrawer: true, logoUrl: '', taxCountry: 'SA', vatNumber: '', zatcaQr: true };
+      return RESTAURANT_PRINT_TAX_DEFAULTS;
     }
   });
-  const savePrintTax = (patch: Partial<typeof printTaxCfg>) => {
+  const savePrintTax = (patch: Partial<RestaurantPrintTaxConfig>) => {
     const next = { ...printTaxCfg, ...patch };
     setPrintTaxCfg(next);
     try {
-      localStorage.setItem('restaurant_pos_print_zatca_v1', JSON.stringify(next));
+      restaurantSettingsService.savePrintTaxConfig(next);
       window.dispatchEvent(new CustomEvent('restaurant:print-tax-updated', { detail: next }));
-    } catch { /* ignore */ }
+    } catch (e: any) {
+      toast.error('تعذر حفظ إعدادات الطباعة والضريبة', e?.message);
+    }
   };
   const [settings, setSettings] = useState<RestaurantSettingsValues>(RESTAURANT_SETTINGS_DEFAULTS);
   const [busy, setBusy] = useState(false);
@@ -277,6 +271,23 @@ export const RestaurantSettingsPage: React.FC = () => {
             <FormField label="صلاحية النقاط (يوم)" hint="0 = بلا انتهاء، تُحتسب من آخر نشاط"><input type="number" min={0} className={inputCls} value={settings.loyaltyExpiryDays} onChange={(e) => set('loyaltyExpiryDays', Number(e.target.value))} /></FormField>
             <FormField label="حد المستوى الفضي (نقطة)"><input type="number" min={0} className={inputCls} value={settings.loyaltySilverAt} onChange={(e) => set('loyaltySilverAt', Number(e.target.value))} /></FormField>
             <FormField label="حد المستوى الذهبي (نقطة)"><input type="number" min={0} className={inputCls} value={settings.loyaltyGoldAt} onChange={(e) => set('loyaltyGoldAt', Number(e.target.value))} /></FormField>
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <h3 className="mb-3 flex items-center gap-2 font-semibold"><ShieldAlert size={16} /> إعدادات متقدمة</h3>
+          <div className="space-y-2">
+            <Button
+              variant="secondary"
+              className="w-full justify-start"
+              leadingIcon={<ExternalLink size={14} />}
+              onClick={() => navigate('/restaurant/settings/stock-policy')}
+            >
+              سياسة نقص المخزون
+            </Button>
+            <p className="text-xs text-muted">
+              تحديد كيفية تعامل النظام عند نقص مكونات الوصفات (تحذير، منع، أو تجاوز بموافقة المدير)
+            </p>
           </div>
         </Card>
       </div>

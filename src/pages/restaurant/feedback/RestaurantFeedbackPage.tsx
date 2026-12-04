@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Star, MessageSquareReply, Flag, RefreshCw } from 'lucide-react';
+import { Star, MessageSquareReply, Flag, RefreshCw, Plus } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -34,6 +34,11 @@ export const RestaurantFeedbackPage: React.FC = () => {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [newOpen, setNewOpen] = useState(false);
+  const [newRating, setNewRating] = useState(5);
+  const [newCustomer, setNewCustomer] = useState('');
+  const [newComment, setNewComment] = useState('');
+  const [newComplaint, setNewComplaint] = useState(false);
 
   const load = () => {
     try { setItems(service.getFeedback()); setError(null); }
@@ -66,6 +71,21 @@ export const RestaurantFeedbackPage: React.FC = () => {
   const unansweredCount = items.filter((f) => !f.response).length;
   const avg = items.length ? (items.reduce((s, f) => s + f.rating, 0) / items.length).toFixed(1) : '—';
   const hasFilters = !!(stars || search || from || to || filter !== 'ALL');
+
+  const submitNew = () => {
+    try {
+      service.saveFeedback({
+        rating: newRating,
+        customerName: newCustomer.trim() || undefined,
+        comment: newComment.trim() || undefined,
+        isComplaint: newComplaint,
+      });
+      toast.success('تم تسجيل التقييم.');
+      setNewOpen(false);
+      setNewCustomer(''); setNewComment(''); setNewComplaint(false); setNewRating(5);
+      load();
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل تسجيل التقييم.'); }
+  };
 
   const submitReply = () => {
     if (!replyTo || !replyText.trim()) return;
@@ -109,6 +129,7 @@ export const RestaurantFeedbackPage: React.FC = () => {
                 rating: f.rating, complaint: f.isComplaint ? 'نعم' : 'لا', comment: f.comment ?? '', response: f.response ?? '',
               }))}
             />
+            <Button size="sm" variant="primary" leadingIcon={<Plus size={14} />} onClick={() => setNewOpen(true)}>تسجيل تقييم</Button>
             <Button size="sm" variant="ghost" onClick={load}><RefreshCw className="h-4 w-4" /></Button>
           </div>
         }
@@ -176,6 +197,30 @@ export const RestaurantFeedbackPage: React.FC = () => {
         ))}
         {shown.length === 0 && <Card><p className="py-8 text-center text-sm font-bold text-muted">{hasFilters ? 'لا نتائج مطابقة للفلاتر.' : 'لا توجد تقييمات بعد.'}</p></Card>}
       </div>
+
+      <Modal open={newOpen} onClose={() => setNewOpen(false)} title="تسجيل تقييم / شكوى" size="sm"
+        footer={<><Button variant="secondary" onClick={() => setNewOpen(false)}>إلغاء</Button><Button onClick={submitNew}>حفظ</Button></>}>
+        <div className="space-y-3">
+          <FormField label="التقييم" required>
+            <div className="flex gap-1">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button key={n} type="button" onClick={() => setNewRating(n)}
+                  className={`text-2xl ${n <= newRating ? 'text-warning' : 'text-muted/40'}`}>★</button>
+              ))}
+            </div>
+          </FormField>
+          <FormField label="اسم العميل">
+            <input className="w-full rounded-lg border px-2 py-1.5" value={newCustomer} onChange={(e) => setNewCustomer(e.target.value)} placeholder="عميل هاتفي / صالة…" />
+          </FormField>
+          <FormField label="التعليق">
+            <textarea className="w-full rounded-lg border px-2 py-1.5" rows={3} value={newComment} onChange={(e) => setNewComment(e.target.value)} />
+          </FormField>
+          <label className="flex items-center gap-2 text-sm font-bold">
+            <input type="checkbox" checked={newComplaint} onChange={(e) => setNewComplaint(e.target.checked)} />
+            تسجيل كشكوى
+          </label>
+        </div>
+      </Modal>
 
       <Modal open={!!replyTo} onClose={() => setReplyTo(null)} title="الرد على التقييم" size="sm"
         footer={<><Button variant="secondary" onClick={() => setReplyTo(null)}>إلغاء</Button><Button onClick={submitReply}>إرسال الرد</Button></>}>

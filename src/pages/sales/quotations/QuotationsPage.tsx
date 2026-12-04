@@ -28,6 +28,8 @@ import {
 import { openWhatsAppChat } from '../../../utils/shared/externalLinks';
 import { QuotationModals } from './QuotationModals';
 import { emptyForm } from './QuotationModals';
+import { getActivityElementLabel } from '../../../hooks/domains/config/useActivityUi';
+import { useQuotationLabels } from './useQuotationLabels';
 import type { FormState, Line } from './QuotationModals';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
@@ -63,6 +65,8 @@ export const QuotationsPage: React.FC = () => {
   const canApprove = PermissionService.can(user, 'ui.quotations.quotations.approve');
   const pageCopy = useActivityPageCopy('quotations');
   const newQuotationLabel = useBusinessTerm('actions.newQuotation');
+  const { L, tpl } = useQuotationLabels();
+  const statusText = (s: QuotationStatus) => L(`status-${s.toLowerCase()}`, STATUS_LABELS[s].label);
 
   const [docPreview, setDocPreview] = useState<{
     title: string;
@@ -132,7 +136,7 @@ export const QuotationsPage: React.FC = () => {
       setStats(service.getStats());
       setError(null);
     } catch (e: any) {
-      setError(e?.message || 'تعذر تحميل عروض الأسعار.');
+      setError(e?.message || getActivityElementLabel('/quotations', 'load-error') || 'تعذر تحميل عروض الأسعار.');
     } finally {
       setLoading(false);
     }
@@ -150,7 +154,7 @@ export const QuotationsPage: React.FC = () => {
       setForm({ ...emptyForm(), customerId: presetCustomerId, warehouseId: service.getDefaultWarehouseId() || whs[0]?.id || '' });
       setOperationalFieldValues({});
       setFormOpen(true);
-    } catch (e: any) { toast.error(e?.message || 'تعذر تحميل البيانات.'); }
+    } catch (e: any) { toast.error(e?.message || L('toast-load-error-generic', 'تعذر تحميل البيانات.')); }
     setSearchParams({}, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presetCustomerId]);
@@ -160,7 +164,7 @@ export const QuotationsPage: React.FC = () => {
     try {
       const q = service.getQuotation(presetEditId);
       if (q) openEdit(q);
-    } catch (e: any) { toast.error(e?.message || 'تعذر فتح عرض السعر للتعديل.'); }
+    } catch (e: any) { toast.error(e?.message || L('toast-edit-error', 'تعذر فتح عرض السعر للتعديل.')); }
     setSearchParams({}, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presetEditId]);
@@ -189,7 +193,7 @@ export const QuotationsPage: React.FC = () => {
       setForm({ ...emptyForm(), warehouseId: service.getDefaultWarehouseId() || whs[0]?.id || '' });
       setOperationalFieldValues({});
       setFormOpen(true);
-    } catch (e: any) { toast.error(e?.message || 'تعذر تحميل البيانات.'); }
+    } catch (e: any) { toast.error(e?.message || L('toast-load-error-generic', 'تعذر تحميل البيانات.')); }
   };
 
   const openEdit = (quotation: Quotation) => {
@@ -227,7 +231,7 @@ export const QuotationsPage: React.FC = () => {
         })),
       });
       setFormOpen(true);
-    } catch (e: any) { toast.error(e?.message || 'تعذر تحميل عرض السعر.'); }
+    } catch (e: any) { toast.error(e?.message || L('toast-load-error', 'تعذر تحميل عرض السعر.')); }
   };
 
   const setLine = (idx: number, patch: Partial<Line>) =>
@@ -279,8 +283,8 @@ export const QuotationsPage: React.FC = () => {
     e.preventDefault();
     const items = form.lines.filter((l) => l.productId && l.quantity > 0);
     const serviceItems = form.serviceLines.filter((line) => line.description.trim() && line.quantity > 0);
-    if (!form.customerId) return toast.warning('اختر العميل.');
-    if (items.length === 0 && serviceItems.length === 0) return toast.warning('أضف بنداً واحداً على الأقل بكمية أكبر من صفر.');
+    if (!form.customerId) return toast.warning(L('toast-select-customer', 'اختر العميل.'));
+    if (items.length === 0 && serviceItems.length === 0) return toast.warning(L('toast-add-line', 'أضف بنداً واحداً على الأقل بكمية أكبر من صفر.'));
     setSaving(true);
     try {
       fieldService.validateRecordValues(
@@ -324,7 +328,7 @@ export const QuotationsPage: React.FC = () => {
       setFormOpen(false);
       load();
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر حفظ عرض السعر.');
+      toast.error(err?.message || L('toast-save-error', 'تعذر حفظ عرض السعر.'));
     } finally {
       setSaving(false);
     }
@@ -352,16 +356,16 @@ export const QuotationsPage: React.FC = () => {
       });
       setConvertTarget(null);
       load();
-      toast.success(`تم تحويل عرض السعر إلى الفاتورة ${invoice.invoiceNumber} بنجاح.`);
+      toast.success(tpl('toast-converted', 'تم تحويل عرض السعر إلى الفاتورة {number} بنجاح.', { number: invoice.invoiceNumber }));
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تحويل عرض السعر.');
+      toast.error(err?.message || L('toast-convert-error', 'تعذر تحويل عرض السعر.'));
     } finally {
       setSaving(false);
     }
   };
 
   const cancelQuotation = (quotation: Quotation) => {
-    if (!window.confirm(`إلغاء عرض السعر ${quotation.quotationNumber}؟`)) return;
+    if (!window.confirm(tpl('confirm-cancel', 'إلغاء عرض السعر {number}؟', { number: quotation.quotationNumber }))) return;
     try { service.setStatus(quotation.id, 'CANCELLED'); load(); setDetail(null); }
     catch (e: any) { toast.warning(e?.message); }
   };
@@ -372,7 +376,7 @@ export const QuotationsPage: React.FC = () => {
   };
 
   const deleteQuotation = (quotation: Quotation) => {
-    if (!window.confirm(`حذف عرض السعر ${quotation.quotationNumber} نهائياً؟`)) return;
+    if (!window.confirm(tpl('confirm-delete', 'حذف عرض السعر {number} نهائياً؟', { number: quotation.quotationNumber }))) return;
     try { service.deleteQuotation(quotation.id); load(); setDetail(null); }
     catch (e: any) { toast.warning(e?.message); }
   };
@@ -383,10 +387,9 @@ export const QuotationsPage: React.FC = () => {
   };
 
   const shareOnWhatsApp = (quotation: Quotation) => {
-    const text =
-      `مرحباً ${quotation.customerName || ''}\nعرض السعر رقم ${quotation.quotationNumber}\n` +
-      `الإجمالي: ${fmt(quotation.totalAmount)}\nصالح حتى: ${quotation.validUntil}\n` +
-      `يسعدنا خدمتكم.`;
+    const text = tpl('whatsapp-text',
+      'مرحباً {customer}\nعرض السعر رقم {number}\nالإجمالي: {total}\nصالح حتى: {validUntil}\nيسعدنا خدمتكم.',
+      { customer: quotation.customerName || '', number: quotation.quotationNumber, total: fmt(quotation.totalAmount), validUntil: quotation.validUntil });
     openWhatsAppChat(quotation.customerPhone || '', text);
   };
 
@@ -406,7 +409,7 @@ export const QuotationsPage: React.FC = () => {
       setFollowUpTarget(null);
       load();
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر حفظ المتابعة.');
+      toast.error(err?.message || L('toast-followup-error', 'تعذر حفظ المتابعة.'));
     } finally {
       setSaving(false);
     }
@@ -417,7 +420,7 @@ export const QuotationsPage: React.FC = () => {
       service.recordContact(quotation.id, `تم التواصل مع العميل بتاريخ ${localDateString()}`);
       load();
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تسجيل التواصل.');
+      toast.error(err?.message || L('toast-contact-error', 'تعذر تسجيل التواصل.'));
     }
   };
 
@@ -425,7 +428,7 @@ export const QuotationsPage: React.FC = () => {
     const full = service.getQuotation(quotation.id) || quotation;
     setOrderTarget(full);
     setOrderDeliveryDate('');
-    setOrderNotes(`طلب مبيعات من عرض السعر ${quotation.quotationNumber}`);
+    setOrderNotes(tpl('order-notes-template', 'طلب مبيعات من عرض السعر {number}', { number: quotation.quotationNumber }));
   };
 
   const submitConvertOrder = (e: React.FormEvent) => {
@@ -440,9 +443,9 @@ export const QuotationsPage: React.FC = () => {
       setOrderTarget(null);
       setDetail(null);
       load();
-      toast.success(`تم إنشاء الطلب ${order.orderNumber} بنجاح.`);
+      toast.success(tpl('toast-order-created', 'تم إنشاء الطلب {number} بنجاح.', { number: order.orderNumber }));
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تحويل عرض السعر إلى طلب.');
+      toast.error(err?.message || L('toast-order-error', 'تعذر تحويل عرض السعر إلى طلب.'));
     } finally {
       setSaving(false);
     }
@@ -450,27 +453,27 @@ export const QuotationsPage: React.FC = () => {
 
   const doExport = (_kind: 'excel' | 'pdf') => {
     const options = {
-      title: 'سجل عروض الأسعار والمقايسات',
-      subtitle: `عدد العروض: ${quotations.length}`,
+      title: L('export-title', 'سجل عروض الأسعار والمقايسات'),
+      subtitle: tpl('export-subtitle', 'عدد العروض: {count}', { count: quotations.length }),
       columns: [
-        { key: 'quotationNumber', label: 'رقم العرض' },
-        { key: 'date', label: 'التاريخ' },
-        { key: 'validUntil', label: 'صالح لغاية' },
-        { key: 'customer', label: 'العميل' },
-        { key: 'phone', label: 'الهاتف' },
-        { key: 'items', label: 'عدد البنود' },
-        { key: 'total', label: 'الإجمالي' },
-        { key: 'status', label: 'الحالة' },
-        { key: 'followUp', label: 'المتابعة القادمة' },
-        { key: 'order', label: 'الطلب' },
-        { key: 'invoice', label: 'الفاتورة' },
+        { key: 'quotationNumber', label: L('col-number', 'رقم العرض') },
+        { key: 'date', label: L('col-date', 'التاريخ') },
+        { key: 'validUntil', label: L('col-valid', 'صالح لغاية') },
+        { key: 'customer', label: L('col-customer', 'العميل') },
+        { key: 'phone', label: L('col-phone', 'الهاتف') },
+        { key: 'items', label: L('col-items', 'عدد البنود') },
+        { key: 'total', label: L('col-total', 'الإجمالي') },
+        { key: 'status', label: L('col-status', 'الحالة') },
+        { key: 'followUp', label: L('col-followup', 'المتابعة القادمة') },
+        { key: 'order', label: L('col-order', 'الطلب') },
+        { key: 'invoice', label: L('col-invoice', 'الفاتورة') },
         ...operationalFields.map((field) => ({ key: field.name, label: field.name })),
       ],
       rows: quotations.map((q) => ({
         quotationNumber: q.quotationNumber, date: q.date, validUntil: q.validUntil,
         customer: q.customerName || '', phone: q.customerPhone || '',
         items: q.itemsCount || 0, total: q.totalAmount,
-        status: STATUS_LABELS[q.status].label,
+        status: statusText(q.status),
         followUp: q.followUpDate || '',
         order: q.convertedOrderNumber || '',
         invoice: q.convertedInvoiceNumber || '',
@@ -480,7 +483,7 @@ export const QuotationsPage: React.FC = () => {
       permission: 'quotations.export',
     };
     setDocPreview({
-      title: 'معاينة سجل عروض الأسعار',
+      title: L('doc-preview-title', 'معاينة سجل عروض الأسعار'),
       subtitle: options.subtitle,
       fileName: options.fileName,
       html: buildExportHtml(options),
@@ -493,12 +496,12 @@ export const QuotationsPage: React.FC = () => {
       <div className="bg-surface border-b border-line px-6 pt-4">
         <PageHeader
           icon={<FileText className="w-5 h-5" />}
-          title={pageCopy?.title || 'عروض الأسعار والمقايسات'}
-          description={pageCopy?.description || 'إنشاء المقايسات، متابعة صلاحيتها، وتحويلها إلى فواتير مبيعات معتمدة'}
+          title={pageCopy?.title || L('form-title-new', 'عروض الأسعار والمقايسات')}
+          description={pageCopy?.description || L('subtitle', 'إنشاء المقايسات، متابعة صلاحيتها، وتحويلها إلى فواتير مبيعات معتمدة')}
           meta={<OperationalFieldsFilter fields={operationalFields} values={fieldFilters} onChange={setFieldFilters} />}
           actions={<>
-            <button onClick={() => doExport('excel')} className="flex items-center gap-1.5 px-3 py-2 bg-surface border border-line hover:bg-surface-muted text-ink rounded-xl text-xs font-bold"><FileSpreadsheet className="w-4 h-4 text-success" /> جدول بيانات</button>
-            <button onClick={() => doExport('pdf')} className="flex items-center gap-1.5 px-3 py-2 bg-surface border border-line hover:bg-surface-muted text-ink rounded-xl text-xs font-bold"><FileDown className="w-4 h-4 text-danger" /> مستند</button>
+            <button onClick={() => doExport('excel')} className="flex items-center gap-1.5 px-3 py-2 bg-surface border border-line hover:bg-surface-muted text-ink rounded-xl text-xs font-bold"><FileSpreadsheet className="w-4 h-4 text-success" /> {L('export-excel', 'جدول بيانات')}</button>
+            <button onClick={() => doExport('pdf')} className="flex items-center gap-1.5 px-3 py-2 bg-surface border border-line hover:bg-surface-muted text-ink rounded-xl text-xs font-bold"><FileDown className="w-4 h-4 text-danger" /> {L('export-pdf', 'مستند')}</button>
             {canCreate && (
               <button onClick={openCreate} className="flex items-center gap-2 px-4 py-2 bg-warning hover:bg-warning text-white rounded-xl text-xs font-bold transition"><Plus className="w-4 h-4" /> {newQuotationLabel}</button>
             )}
@@ -508,19 +511,19 @@ export const QuotationsPage: React.FC = () => {
 
       <div className="p-4 bg-surface border-b border-line space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
-          <Stat label="إجمالي العروض" value={String(stats?.total ?? 0)} icon={FileText} tone="text-ink bg-surface-muted border-line" />
-          <Stat label="بانتظار الموافقة" value={`${stats?.pending ?? 0} • ${fmt(stats?.pendingValue ?? 0)}`} icon={Clock} tone="text-warning bg-warning-soft border-warning-border" />
-          <Stat label="محوّلة لفواتير" value={`${stats?.converted ?? 0} • ${fmt(stats?.convertedValue ?? 0)}`} icon={CheckCircle2} tone="text-success bg-success-soft border-success-border" />
-          <Stat label="منتهية الصلاحية" value={String(stats?.expired ?? 0)} icon={AlertTriangle} tone="text-ink-secondary bg-surface-muted border-line" />
-          <Stat label="متابعات مستحقة" value={String(stats?.followUpDue ?? 0)} icon={PhoneCall} tone="text-danger bg-danger-soft border-danger-border" />
-          <Stat label="تنتهي قريباً" value={String(stats?.expiringSoon ?? 0)} icon={CalendarClock} tone="text-primary bg-accent-soft border-accent-border" />
-          <Stat label="إجمالي القيمة" value={fmt(stats?.totalValue ?? 0)} icon={Percent} tone="text-primary bg-accent-soft border-accent-border" />
+          <Stat label={L('stat-total', 'إجمالي العروض')} value={String(stats?.total ?? 0)} icon={FileText} tone="text-ink bg-surface-muted border-line" />
+          <Stat label={L('stat-pending', 'بانتظار الموافقة')} value={`${stats?.pending ?? 0} • ${fmt(stats?.pendingValue ?? 0)}`} icon={Clock} tone="text-warning bg-warning-soft border-warning-border" />
+          <Stat label={L('stat-converted', 'محوّلة لفواتير')} value={`${stats?.converted ?? 0} • ${fmt(stats?.convertedValue ?? 0)}`} icon={CheckCircle2} tone="text-success bg-success-soft border-success-border" />
+          <Stat label={L('stat-expired', 'منتهية الصلاحية')} value={String(stats?.expired ?? 0)} icon={AlertTriangle} tone="text-ink-secondary bg-surface-muted border-line" />
+          <Stat label={L('stat-followup', 'متابعات مستحقة')} value={String(stats?.followUpDue ?? 0)} icon={PhoneCall} tone="text-danger bg-danger-soft border-danger-border" />
+          <Stat label={L('stat-expiring', 'تنتهي قريباً')} value={String(stats?.expiringSoon ?? 0)} icon={CalendarClock} tone="text-primary bg-accent-soft border-accent-border" />
+          <Stat label={L('stat-value', 'إجمالي القيمة')} value={fmt(stats?.totalValue ?? 0)} icon={Percent} tone="text-primary bg-accent-soft border-accent-border" />
         </div>
 
         <div className="flex flex-col xl:flex-row gap-2">
           <div className="relative flex-1">
             <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث برقم العرض أو العميل أو الهاتف أو الفاتورة..." className="w-full pl-4 pr-10 py-2 bg-surface-muted border border-line rounded-xl text-xs font-medium focus:outline-none focus:border-warning" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={L('search-placeholder', 'بحث برقم العرض أو العميل أو الهاتف أو الفاتورة...')} className="w-full pl-4 pr-10 py-2 bg-surface-muted border border-line rounded-xl text-xs font-medium focus:outline-none focus:border-warning" />
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 bg-surface-muted border border-line rounded-xl px-2 py-1.5">
@@ -530,17 +533,17 @@ export const QuotationsPage: React.FC = () => {
               <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="bg-transparent text-[11px] font-bold outline-none" />
             </div>
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as any)} className="px-3 py-2 bg-surface-muted border border-line rounded-xl text-[11px] font-bold">
-              <option value="ALL">كل الحالات</option>
-              {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+              <option value="ALL">{L('filter-all-status', 'كل الحالات')}</option>
+              {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{statusText(k as QuotationStatus)}</option>)}
             </select>
             <button
               type="button"
               onClick={() => setFollowUpOnly((v) => !v)}
               className={`px-3 py-2 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 ${followUpOnly ? 'bg-danger text-white border-danger' : 'bg-surface-muted text-ink-secondary border-line hover:bg-surface-sunken'}`}
             >
-              <PhoneCall className="w-3.5 h-3.5" /> متابعات مستحقة
+              <PhoneCall className="w-3.5 h-3.5" /> {L('followup-toggle', 'متابعات مستحقة')}
             </button>
-            <button onClick={load} className="p-2 bg-surface-muted border border-line rounded-xl text-ink-secondary hover:bg-surface-sunken" title="تحديث"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
+            <button onClick={load} className="p-2 bg-surface-muted border border-line rounded-xl text-ink-secondary hover:bg-surface-sunken" title={L('refresh-title', 'تحديث')}><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
             <SavedFiltersMenu
               scope="/quotations"
               getFilters={() => ({ search, status: statusFilter, dateFrom, dateTo, followUpOnly })}
@@ -568,37 +571,37 @@ export const QuotationsPage: React.FC = () => {
                     <div>
                       <div className="flex items-center justify-between mb-3">
                         <span className="text-xs font-mono font-bold text-warning bg-warning/10 px-2 py-0.5 rounded-lg border border-warning/20">{q.quotationNumber}</span>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${st.color}`}>{st.label}</span>
+                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${st.color}`}>{statusText(q.status)}</span>
                       </div>
                       <h3 className="font-bold text-ink text-sm">{q.customerName}</h3>
                       <p className="text-[11px] text-muted mb-3 font-mono">{q.customerPhone || '—'}</p>
                       <div className="space-y-1.5 text-[11px] text-muted bg-surface-muted p-3 rounded-xl border border-line">
-                        <div className="flex justify-between"><span>تاريخ العرض</span><span className="font-mono text-ink">{q.date}</span></div>
+                        <div className="flex justify-between"><span>{L('card-doc-date', 'تاريخ العرض')}</span><span className="font-mono text-ink">{q.date}</span></div>
                         <div className="flex justify-between">
-                          <span>صالح لغاية</span>
+                          <span>{L('card-valid-until', 'صالح لغاية')}</span>
                           <span className="font-mono text-ink flex items-center gap-1.5">
                             {q.validUntil}
                             {q.status === 'PENDING' && (() => {
                               const days = Math.ceil((new Date(q.validUntil).getTime() - Date.now()) / 86400000);
-                              if (days < 0) return <span className="text-[9px] font-bold text-muted">(منتهي)</span>;
-                              if (days <= 7) return <span className="text-[9px] font-bold text-danger bg-danger-soft border border-danger-border rounded px-1">باقي {days} يوم</span>;
+                              if (days < 0) return <span className="text-[9px] font-bold text-muted">{L('card-expired-tag', '(منتهي)')}</span>;
+                              if (days <= 7) return <span className="text-[9px] font-bold text-danger bg-danger-soft border border-danger-border rounded px-1">{tpl('card-days-left', 'باقي {days} يوم', { days })}</span>;
                               return null;
                             })()}
                           </span>
                         </div>
-                        <div className="flex justify-between"><span>البنود</span><span className="font-mono text-ink">{q.itemsCount || 0}</span></div>
+                        <div className="flex justify-between"><span>{L('card-items', 'البنود')}</span><span className="font-mono text-ink">{q.itemsCount || 0}</span></div>
                         {q.followUpDate && (
                           <div className="flex justify-between">
-                            <span>المتابعة القادمة</span>
+                            <span>{L('card-followup', 'المتابعة القادمة')}</span>
                             <span className={`font-mono ${q.status === 'PENDING' && q.followUpDate <= localDateString() ? 'text-danger font-bold' : 'text-ink'}`}>{q.followUpDate}</span>
                           </div>
                         )}
-                        {(q.contactCount || 0) > 0 && <div className="flex justify-between"><span>مرات التواصل</span><span className="font-mono text-ink">{q.contactCount}</span></div>}
-                        {q.convertedOrderNumber && <div className="flex justify-between"><span>الطلب</span><span className="font-mono text-primary">{q.convertedOrderNumber}</span></div>}
-                        {q.convertedInvoiceNumber && <div className="flex justify-between"><span>الفاتورة</span><span className="font-mono text-success">{q.convertedInvoiceNumber}</span></div>}
+                        {(q.contactCount || 0) > 0 && <div className="flex justify-between"><span>{L('card-contacts', 'مرات التواصل')}</span><span className="font-mono text-ink">{q.contactCount}</span></div>}
+                        {q.convertedOrderNumber && <div className="flex justify-between"><span>{L('card-order', 'الطلب')}</span><span className="font-mono text-primary">{q.convertedOrderNumber}</span></div>}
+                        {q.convertedInvoiceNumber && <div className="flex justify-between"><span>{L('card-invoice', 'الفاتورة')}</span><span className="font-mono text-success">{q.convertedInvoiceNumber}</span></div>}
                       </div>
                       <div className="bg-surface rounded-xl p-3 border border-line flex items-center justify-between mt-3">
-                        <span className="text-xs text-muted">إجمالي المقايسة</span>
+                        <span className="text-xs text-muted">{L('card-total', 'إجمالي المقايسة')}</span>
                         <span className="text-sm font-black text-success">{fmt(q.totalAmount)}</span>
                       </div>
                       {operationalFields.length > 0 && (
@@ -608,36 +611,36 @@ export const QuotationsPage: React.FC = () => {
                       )}
                     </div>
                     <div className="mt-4 pt-3 border-t border-line flex items-center justify-end gap-1.5 flex-wrap">
-                      <Btn onClick={() => navigate(`/quotations/${q.id}`)} tone="slate"><Eye className="w-3.5 h-3.5" /> تفاصيل</Btn>
-                      <Btn onClick={() => printService.printQuotation(service.getQuotation(q.id))} tone="slate"><Printer className="w-3.5 h-3.5" /> طباعة</Btn>
-                      <Btn onClick={() => shareOnWhatsApp(q)} tone="slate"><MessageCircle className="w-3.5 h-3.5 text-success" /> واتساب</Btn>
+                      <Btn onClick={() => navigate(`/quotations/${q.id}`)} tone="slate"><Eye className="w-3.5 h-3.5" /> {L('act-details', 'تفاصيل')}</Btn>
+                      <Btn onClick={() => printService.printQuotation(service.getQuotation(q.id))} tone="slate"><Printer className="w-3.5 h-3.5" /> {L('act-print', 'طباعة')}</Btn>
+                      <Btn onClick={() => shareOnWhatsApp(q)} tone="slate"><MessageCircle className="w-3.5 h-3.5 text-success" /> {L('act-whatsapp', 'واتساب')}</Btn>
                       {canCreate && q.status === 'PENDING' && (
-                        <Btn onClick={() => openFollowUp(q)} tone="sky"><CalendarClock className="w-3.5 h-3.5" /> متابعة</Btn>
+                        <Btn onClick={() => openFollowUp(q)} tone="sky"><CalendarClock className="w-3.5 h-3.5" /> {L('act-followup', 'متابعة')}</Btn>
                       )}
                       {canCreate && q.status === 'PENDING' && (
-                        <Btn onClick={() => logContact(q)} tone="slate"><PhoneCall className="w-3.5 h-3.5" /> تواصل</Btn>
+                        <Btn onClick={() => logContact(q)} tone="slate"><PhoneCall className="w-3.5 h-3.5" /> {L('act-contact', 'تواصل')}</Btn>
                       )}
                       {canCreate && ['PENDING', 'EXPIRED'].includes(q.status) && (
-                        <Btn onClick={() => openEdit(q)} tone="sky"><Pencil className="w-3.5 h-3.5" /> تعديل</Btn>
+                        <Btn onClick={() => openEdit(q)} tone="sky"><Pencil className="w-3.5 h-3.5" /> {L('act-edit', 'تعديل')}</Btn>
                       )}
                       {canCreate && q.status === 'PENDING' && !q.convertedOrderNumber && (
-                        <Btn onClick={() => openConvertOrder(q)} tone="sky"><ShoppingBag className="w-3.5 h-3.5" /> طلب</Btn>
+                        <Btn onClick={() => openConvertOrder(q)} tone="sky"><ShoppingBag className="w-3.5 h-3.5" /> {L('act-order', 'طلب')}</Btn>
                       )}
                       {canCreate && q.status === 'PENDING' && (
-                        <Btn onClick={() => openConvert(q)} tone="emerald"><Check className="w-3.5 h-3.5" /> فاتورة</Btn>
+                        <Btn onClick={() => openConvert(q)} tone="emerald"><Check className="w-3.5 h-3.5" /> {L('act-invoice', 'فاتورة')}</Btn>
                       )}
                     </div>
                   </div>
                 );
               })}
               {quotations.length === 0 && (
-                <div className="col-span-full py-16 text-center text-muted border-2 border-dashed border-line rounded-2xl bg-surface">لا توجد عروض أسعار مطابقة.</div>
+                <div className="col-span-full py-16 text-center text-muted border-2 border-dashed border-line rounded-2xl bg-surface">{L('empty-state', 'لا توجد عروض أسعار مطابقة.')}</div>
               )}
             </div>
 
             {quotations.length > PAGE_SIZE && (
               <div className="flex items-center justify-between mt-4 text-xs text-muted">
-                <span>{(page - 1) * PAGE_SIZE + 1} — {Math.min(page * PAGE_SIZE, quotations.length)} من {quotations.length}</span>
+                <span>{tpl('pagination-range', '{from} — {to} من {total}', { from: (page - 1) * PAGE_SIZE + 1, to: Math.min(page * PAGE_SIZE, quotations.length), total: quotations.length })}</span>
                 <div className="flex items-center gap-1">
                   <button disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="p-1.5 rounded-lg border border-line bg-surface disabled:opacity-40"><ChevronRight className="w-4 h-4" /></button>
                   <span className="px-3 font-bold">{page} / {totalPages}</span>

@@ -2,6 +2,8 @@ import { DatabaseManager } from '../../../database/repositories/databaseManager'
 import { AuthService } from '../auth/AuthService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
+import { encryptSecret, decryptSecret, isEncryptedSecret } from './secretBox';
+import { secretManager, maskSecret, validateSecretStrength } from './SecretManager';
 
 /**
  * Restaurant-wide settings persisted in `system_settings` under the
@@ -59,6 +61,8 @@ export interface RestaurantExternalIntegrationConfig {
   apiKey: string;
   merchantId: string;
   autoAccept: boolean;
+  /** Central-server base URL used to poll delivery-platform webhook events. */
+  webhookBaseUrl?: string;
   lastSyncAt?: string;
   syncedItemsCount?: number;
 }
@@ -84,6 +88,84 @@ export type RestaurantPolicySettings = Pick<RestaurantSettingsValues,
   'reservationHoldMinutes' | 'reservationMaxPartySize' | 'reservationAdvanceDays' |
   'loyaltyPointsPerCurrency' | 'loyaltyRedeemValue' | 'loyaltyExpiryDays' | 'loyaltySilverAt' | 'loyaltyGoldAt' |
   'openTime' | 'closeTime' | 'closedDays'>;
+
+/** Thermal printer / e-invoicing configuration shown on receipts and the settings page. */
+export interface RestaurantPrintTaxConfig {
+  paperWidth: '80mm' | '58mm';
+  autoCut: boolean;
+  openDrawer: boolean;
+  logoUrl: string;
+  taxCountry: 'SA' | 'EG' | 'AE' | 'GENERIC';
+  vatNumber: string;
+  zatcaQr: boolean;
+}
+
+export const RESTAURANT_PRINT_TAX_DEFAULTS: RestaurantPrintTaxConfig = {
+  paperWidth: '80mm', autoCut: true, openDrawer: true, logoUrl: '',
+  taxCountry: 'SA', vatNumber: '', zatcaQr: true,
+};
+
+/** Happy-hour pricing window applied at POS. */
+export interface RestaurantHappyHourConfig {
+  enabled: boolean;
+  discountPct: number;
+  from: string;
+  until: string;
+}
+
+export const RESTAURANT_HAPPY_HOUR_DEFAULTS: RestaurantHappyHourConfig = {
+  enabled: false, discountPct: 20, from: '14:00', until: '17:00',
+};
+
+/** Named menu with a price adjustment (breakfast/lunch/dinner/aggregators…). */
+export interface RestaurantMultiMenuConfig {
+  id: string;
+  name: string;
+  priceAdjPct: number;
+  active: boolean;
+}
+
+export const RESTAURANT_MULTI_MENUS_DEFAULTS: RestaurantMultiMenuConfig[] = [
+  { id: 'breakfast', name: 'قائمة الإفطار', priceAdjPct: 0, active: true },
+  { id: 'lunch', name: 'قائمة الغداء', priceAdjPct: 0, active: true },
+  { id: 'dinner', name: 'قائمة العشاء', priceAdjPct: 0, active: true },
+  { id: 'aggregators', name: 'قائمة تطبيقات التوصيل', priceAdjPct: 15, active: true },
+];
+
+/** Tips-pooling split configuration captured at shift level. */
+export interface RestaurantTipsPoolingConfig {
+  tipsTotal: number;
+  waitersPct: number;
+  waitersCount: number;
+  kitchenCount: number;
+}
+
+export const RESTAURANT_TIPS_POOLING_DEFAULTS: RestaurantTipsPoolingConfig = {
+  tipsTotal: 0, waitersPct: 70, waitersCount: 2, kitchenCount: 2,
+};
+
+/** One recorded tips distribution (kept as a capped JSON list). */
+export interface RestaurantTipsDistributionEntry {
+  id: string;
+  at: string;
+  shiftId: string | null;
+  tipsTotal: number;
+  waitersPct: number;
+  waitersCount: number;
+  kitchenCount: number;
+  waitersShare: number;
+  kitchenShare: number;
+  perWaiter: number;
+  perKitchen: number;
+}
+
+/** Last kitchen help request broadcast to other KDS screens. */
+export interface RestaurantKdsHelpAlert {
+  orderId: string;
+  orderNumber: string;
+  station: string;
+  at: string;
+}
 
 export const RESTAURANT_SETTINGS_DEFAULTS: RestaurantSettingsValues = {
   serviceChargePct: 0,
@@ -300,9 +382,154 @@ export class RestaurantSettingsService {
     });
   }
 
+  // ── JSON document settings ────────────────────────────────────────────
+  //
+  // Small JSON documents persisted under the `restaurant.*` namespace in
+  // `system_settings` so they sync with the rest of the restaurant
+  // configuration instead of living in per-device localStorage. Legacy
+  // localStorage keys are imported once on first read.
+
+  /** system_settings keys for the JSON documents below. */
+  public static readonly DOC_KEYS = {
+    printTax: 'restaurant.print_tax_config',
+    happyHour: 'restaurant.happy_hour',
+    multiMenus: 'restaurant.multi_menus',
+    tipsPooling: 'restaurant.tips_pooling',
+    tipsHistory: 'restaurant.tips_history',
+    posHeldOrders: 'restaurant.pos_held_orders',
+    kdsPostponed: 'restaurant.kds_postponed',
+    kdsHelpAlert: 'restaurant.kds_help_alert',
+  } as const;
+
+  /** Legacy localStorage keys migrated into the documents above. */
+  private static readonly LEGACY_STORAGE_KEYS: Record<string, string> = {
+    [RestaurantSettingsService.DOC_KEYS.printTax]: 'restaurant_pos_print_zatca_v1',
+    [RestaurantSettingsService.DOC_KEYS.happyHour]: 'restaurant_happy_hour_v1',
+    [RestaurantSettingsService.DOC_KEYS.multiMenus]: 'restaurant_multi_menus_v1',
+    [RestaurantSettingsService.DOC_KEYS.tipsPooling]: 'restaurant_tips_pooling_v1',
+    [RestaurantSettingsService.DOC_KEYS.tipsHistory]: 'restaurant_tips_history_v1',
+    [RestaurantSettingsService.DOC_KEYS.posHeldOrders]: 'restaurant_pos_held_v1',
+    [RestaurantSettingsService.DOC_KEYS.kdsPostponed]: 'restaurant_kds_postponed_v1',
+    [RestaurantSettingsService.DOC_KEYS.kdsHelpAlert]: 'restaurant_kds_help_alert_v1',
+  };
+
+  private static readonly DOC_READ_PERMS = [
+    'restaurant.view',
+    'restaurant.manage',
+    'restaurant.settings.manage',
+    'restaurant.menu.view',
+    'restaurant.menu.manage',
+    'restaurant.orders.create',
+    'restaurant.orders.update',
+  ];
+
+  /** Permissions allowed to write operational docs (held orders, KDS flags). */
+  public static readonly DOC_WRITE_PERMISSIONS = {
+    settings: ['restaurant.settings.manage', 'restaurant.manage'],
+    menu: ['restaurant.menu.manage', 'restaurant.settings.manage', 'restaurant.manage'],
+    tips: ['restaurant.settings.manage', 'restaurant.manage', 'restaurant.orders.update'],
+    staff: [
+      'restaurant.orders.create',
+      'restaurant.orders.update',
+      'restaurant.manage',
+      'restaurant.settings.manage',
+      'restaurant.view',
+    ],
+  } as const;
+
+  /**
+   * Read a JSON document from `system_settings`. When the row is absent, a
+   * legacy localStorage value (if any) is imported once and removed.
+   * Returns `null` when neither source has a value.
+   */
+  public getJsonDoc<T>(key: string): T | null {
+    const actor = this.actor();
+    PermissionService.requireAny(actor, RestaurantSettingsService.DOC_READ_PERMS);
+    const rows = this.db.query<{ value: string }>(
+      'SELECT value FROM system_settings WHERE key = ?', [key]
+    );
+    const raw = rows[0]?.value;
+    if (raw != null) {
+      try { return JSON.parse(raw) as T; } catch { return null; }
+    }
+    const legacyKey = RestaurantSettingsService.LEGACY_STORAGE_KEYS[key];
+    if (!legacyKey || typeof localStorage === 'undefined') return null;
+    try {
+      const legacy = localStorage.getItem(legacyKey);
+      if (legacy == null) return null;
+      const parsed = JSON.parse(legacy) as T;
+      this.db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [key, legacy]);
+      localStorage.removeItem(legacyKey);
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Persist a JSON document under `system_settings`. */
+  public saveJsonDoc(key: string, value: unknown, permissions: readonly string[]): void {
+    const actor = this.actor();
+    PermissionService.requireAny(actor, [...permissions]);
+    this.db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
+      key,
+      JSON.stringify(value ?? null),
+    ]);
+  }
+
+  public getPrintTaxConfig(): RestaurantPrintTaxConfig {
+    const doc = this.getJsonDoc<Partial<RestaurantPrintTaxConfig>>(RestaurantSettingsService.DOC_KEYS.printTax);
+    return { ...RESTAURANT_PRINT_TAX_DEFAULTS, ...(doc ?? {}) };
+  }
+
+  public savePrintTaxConfig(config: RestaurantPrintTaxConfig): void {
+    this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.printTax, config, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.settings);
+  }
+
+  public getHappyHourConfig(): RestaurantHappyHourConfig {
+    const doc = this.getJsonDoc<Partial<RestaurantHappyHourConfig>>(RestaurantSettingsService.DOC_KEYS.happyHour);
+    return { ...RESTAURANT_HAPPY_HOUR_DEFAULTS, ...(doc ?? {}) };
+  }
+
+  public saveHappyHourConfig(config: RestaurantHappyHourConfig): void {
+    this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.happyHour, config, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.menu);
+  }
+
+  public getMultiMenus(): RestaurantMultiMenuConfig[] {
+    const doc = this.getJsonDoc<RestaurantMultiMenuConfig[]>(RestaurantSettingsService.DOC_KEYS.multiMenus);
+    return Array.isArray(doc) && doc.length > 0 ? doc : RESTAURANT_MULTI_MENUS_DEFAULTS;
+  }
+
+  public saveMultiMenus(menus: RestaurantMultiMenuConfig[]): void {
+    this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.multiMenus, menus, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.menu);
+  }
+
+  public getTipsPoolingConfig(): RestaurantTipsPoolingConfig {
+    const doc = this.getJsonDoc<Partial<RestaurantTipsPoolingConfig>>(RestaurantSettingsService.DOC_KEYS.tipsPooling);
+    return { ...RESTAURANT_TIPS_POOLING_DEFAULTS, ...(doc ?? {}) };
+  }
+
+  public saveTipsPoolingConfig(config: RestaurantTipsPoolingConfig): void {
+    this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.tipsPooling, config, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.tips);
+  }
+
+  public getTipsHistory(): RestaurantTipsDistributionEntry[] {
+    const doc = this.getJsonDoc<RestaurantTipsDistributionEntry[]>(RestaurantSettingsService.DOC_KEYS.tipsHistory);
+    return Array.isArray(doc) ? doc : [];
+  }
+
+  /** Prepend a distribution entry and keep only the most recent 50. */
+  public appendTipsDistribution(entry: RestaurantTipsDistributionEntry): void {
+    const next = [entry, ...this.getTipsHistory()].slice(0, 50);
+    this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.tipsHistory, next, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.tips);
+  }
+
   public getIntegrations(): RestaurantExternalIntegrationConfig[] | null {
     const user = this.actor();
-    PermissionService.require(user, 'restaurant.settings', 'view');
+    PermissionService.requireAny(user, [
+      'restaurant.settings.manage',
+      'restaurant.manage',
+      'restaurant.view',
+    ]);
     const rows = this.db.query<{ value?: string }>(
       'SELECT value FROM system_settings WHERE key = ?',
       ['restaurant.external_integrations'],
@@ -317,16 +544,59 @@ export class RestaurantSettingsService {
     }
   }
 
-  public saveIntegrations(configs: RestaurantExternalIntegrationConfig[]): void {
+  /**
+   * Persist integration configs. `apiKey` values are encrypted at rest
+   * (AES-GCM, device-bound) before hitting `system_settings`. Additional
+   * security validation is performed using SecretManager.
+   */
+  public async saveIntegrations(configs: RestaurantExternalIntegrationConfig[]): Promise<void> {
     const user = this.actor();
-    PermissionService.require(user, 'restaurant.settings', 'edit');
-    const serialized = JSON.stringify(Array.isArray(configs) ? configs : []);
+    PermissionService.require(user, 'restaurant.settings.manage');
+
+    const secured = await Promise.all((Array.isArray(configs) ? configs : []).map(async (c) => {
+      const apiKey = c.apiKey?.trim() || '';
+
+      // Validate secret strength if key is provided
+      if (apiKey && !isEncryptedSecret(apiKey)) {
+        const validation = validateSecretStrength(apiKey);
+        if (!validation.valid) {
+          throw new Error(`مفتاح API لـ ${c.name} ضعيف: ${validation.issues.join(', ')}`);
+        }
+      }
+
+      // Store in SecretManager for enhanced protection and audit trail
+      if (apiKey && c.enabled) {
+        await secretManager.storeSecret({
+          id: `integration_${c.id}_apikey`,
+          type: `${c.category}_API_KEY`,
+          value: apiKey,
+        });
+      }
+
+      return {
+        ...c,
+        apiKey: apiKey ? await encryptSecret(apiKey) : '',
+      };
+    }));
+
+    const serialized = JSON.stringify(secured);
     this.db.executeTransaction((d) => {
       d.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
         'restaurant.external_integrations',
         serialized,
       ]);
     });
+  }
+
+  /**
+   * Returns the stored configs with `apiKey` decrypted. Use this wherever the
+   * real secret is needed (webhook sync, payment calls) — never expose the
+   * result to the UI.
+   */
+  public async getDecryptedIntegrations(): Promise<RestaurantExternalIntegrationConfig[] | null> {
+    const configs = this.getIntegrations();
+    if (!configs) return null;
+    return Promise.all(configs.map(async (c) => ({ ...c, apiKey: await decryptSecret(c.apiKey) })));
   }
 }
 

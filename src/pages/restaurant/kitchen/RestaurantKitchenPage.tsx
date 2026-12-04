@@ -9,6 +9,11 @@ import { LoadingState } from '../../../components/ui/StateViews';
 import { PromptModal } from '../shared/PromptModal';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
+import {
+  restaurantSettingsService,
+  RestaurantSettingsService,
+} from '../../../services/domains/restaurant/RestaurantSettingsService';
+import type { RestaurantKdsHelpAlert } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { subscribeRestaurantKdsUpdates } from '../../../services/domains/restaurant/restaurantEvents';
 import type { RestaurantKitchenStatus, RestaurantOrder, RestaurantOrderItem, RestaurantStation } from '../../../services/domains/restaurant/types';
 
@@ -59,14 +64,19 @@ export const RestaurantKitchenPage: React.FC = () => {
   const [voidItemId, setVoidItemId] = useState<string | null>(null);
   const [modeFilter, setModeFilter] = useState('ALL');
   const [expoMode, setExpoMode] = useState(false);
-  const [postponed, setPostponed] = useState<Set<string>>(() => {
+  const loadPostponed = (): Set<string> => {
+    try {
+      const doc = restaurantSettingsService.getJsonDoc<string[]>(RestaurantSettingsService.DOC_KEYS.kdsPostponed);
+      if (Array.isArray(doc)) return new Set(doc);
+    } catch { /* service unavailable — fall back to localStorage */ }
     try {
       const raw = localStorage.getItem('restaurant_kds_postponed_v1');
       return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
     } catch {
       return new Set();
     }
-  });
+  };
+  const [postponed, setPostponed] = useState<Set<string>>(loadPostponed);
   const lastCount = useRef(0);
 
   const load = (silent = false) => {
@@ -75,6 +85,7 @@ export const RestaurantKitchenPage: React.FC = () => {
       const open = restaurant.getOpenOrders();
       setOrders(open);
       setStations(menuService.getStations().filter((s) => s.isActive));
+      try { setPostponed(loadPostponed()); } catch { /* postponed flags are best-effort */ }
       const actionable = open.reduce((s, o) => s + o.items.filter((i) => i.kitchenStatus === 'NEW').length, 0);
       if (soundOnRef.current && actionable > lastCount.current && lastCount.current > 0) {
         try { const ctx = new AudioContext(); const o = ctx.createOscillator(); const g = ctx.createGain(); o.connect(g); g.connect(ctx.destination); o.frequency.value = 880; g.gain.value = 0.15; o.start(); o.stop(ctx.currentTime + 0.25); } catch { /* audio optional */ }
@@ -151,7 +162,16 @@ export const RestaurantKitchenPage: React.FC = () => {
     setPostponed((prev) => {
       const n = new Set(prev);
       if (n.has(g.order.id)) n.delete(g.order.id); else n.add(g.order.id);
-      try { localStorage.setItem('restaurant_kds_postponed_v1', JSON.stringify([...n])); } catch { /* storage optional */ }
+      const list = [...n];
+      try {
+        restaurantSettingsService.saveJsonDoc(
+          RestaurantSettingsService.DOC_KEYS.kdsPostponed, list,
+          RestaurantSettingsService.DOC_WRITE_PERMISSIONS.staff
+        );
+        localStorage.removeItem('restaurant_kds_postponed_v1');
+      } catch {
+        try { localStorage.setItem('restaurant_kds_postponed_v1', JSON.stringify(list)); } catch { /* storage optional */ }
+      }
       return n;
     });
     logEvent(g.order, 'POSTPONE');
@@ -161,8 +181,16 @@ export const RestaurantKitchenPage: React.FC = () => {
     logEvent(g.order, 'HELP');
     try {
       const stationName = stations.find((s) => s.id === stationFilter)?.name ?? 'المطبخ';
-      const payload = { orderId: g.order.id, orderNumber: g.order.orderNumber, station: stationName, at: new Date().toISOString() };
-      localStorage.setItem('restaurant_kds_help_alert_v1', JSON.stringify(payload));
+      const payload: RestaurantKdsHelpAlert = { orderId: g.order.id, orderNumber: g.order.orderNumber, station: stationName, at: new Date().toISOString() };
+      try {
+        restaurantSettingsService.saveJsonDoc(
+          RestaurantSettingsService.DOC_KEYS.kdsHelpAlert, payload,
+          RestaurantSettingsService.DOC_WRITE_PERMISSIONS.staff
+        );
+        localStorage.removeItem('restaurant_kds_help_alert_v1');
+      } catch {
+        localStorage.setItem('restaurant_kds_help_alert_v1', JSON.stringify(payload));
+      }
       if (typeof BroadcastChannel !== 'undefined') {
         const ch = new BroadcastChannel('restaurant_kds_alerts');
         ch.postMessage({ type: 'HELP', ...payload });

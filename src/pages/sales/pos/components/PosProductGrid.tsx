@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
 import type { PosActivityCopy } from '../../../../config/posActivityCopy';
+import { posTpl } from '../../../../config/posActivityCopy';
 import {
   Plus, Search, CheckSquare, Square, ShoppingCart, LayoutGrid, List, Package,
 } from 'lucide-react';
@@ -95,9 +96,9 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
     const selected = products.filter((p) => selectedProductIds.has(p.id));
     const blocked = selected.filter((p) => p.productType !== 'GENERAL' && p.baseUnit !== 'SERVICE' && stockOf(p.id) <= 0 && !allowNegativeStock);
     const toAdd = selected.filter((p) => !blocked.includes(p));
-    if (blocked.length > 0) window.alert(`تم استبعاد ${blocked.length} صنف لعدم توفر رصيد في المخزن المحدد.`);
+    if (blocked.length > 0) window.alert(posTpl(copy.gridBlockedTemplate, { count: blocked.length, noun: copy.itemsNoun }));
     const outOfStock = toAdd.filter((p) => p.productType !== 'GENERAL' && p.baseUnit !== 'SERVICE' && stockOf(p.id) <= 0);
-    if (outOfStock.length > 0 && !window.confirm(`يوجد ${outOfStock.length} صنف بدون رصيد. هل تريد إضافتها مع السماح بالمخزون السالب؟`)) return;
+    if (outOfStock.length > 0 && !window.confirm(posTpl(copy.gridOutOfStockTemplate, { count: outOfStock.length, noun: copy.itemsNoun }))) return;
     if (toAdd.length === 0) return;
     if (onAddMultipleToCart) {
       onAddMultipleToCart(toAdd);
@@ -127,13 +128,13 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
   if (multiSelectEnabled) {
     tableColumns.push({
       key: 'select',
-      header: 'تحديد',
+      header: copy.colSelectLabel,
       headerClassName: 'text-center',
       className: 'text-center',
       render: (product) => (
         <input
           type="checkbox"
-          aria-label={`تحديد ${product.name}`}
+          aria-label={`${copy.colSelectLabel} ${product.name}`}
           checked={selectedProductIds.has(product.id)}
           onChange={(event) => toggleSelect(product.id, event)}
           className="rounded border-line-strong text-primary"
@@ -156,7 +157,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
     },
     {
       key: 'codes',
-      header: 'الكود',
+      header: copy.colCodeLabel,
       className: 'font-mono',
       render: (product) => (
         <>
@@ -167,7 +168,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
     },
     {
       key: 'details',
-      header: 'التفاصيل',
+      header: copy.colDetailsLabel,
       render: (product) => (
         <>
           <div className="font-bold text-ink">{product.categoryName || product.brandName || '—'}</div>
@@ -185,13 +186,13 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
     },
     {
       key: 'unit',
-      header: 'الوحدة',
+      header: copy.colUnitLabel,
       render: (product) => (
         <>
           <div className="font-bold">{getProductUnitLabel(product)}</div>
           {product.productType !== 'GENERAL' && (
             <div className="text-[10px] text-muted">
-              {product.metersPerBox} م² / كرتونة · {product.piecesPerBox} قطعة
+              {product.metersPerBox} م² / {copy.boxesNoun} · {product.piecesPerBox} قطعة
             </div>
           )}
         </>
@@ -199,15 +200,15 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
     },
     {
       key: 'price',
-      header: 'السعر',
+      header: copy.colPriceLabel,
       className: 'font-mono font-bold text-primary',
       render: (product) => (
         <>
           <div>{CeramicMath.formatCurrency(product.sellingPriceM2)}</div>
-          <div className="text-[10px] font-normal text-muted">لكل {getProductUnitLabel(product)}</div>
+          <div className="text-[10px] font-normal text-muted">{posTpl(copy.perUnitTemplate, { unit: getProductUnitLabel(product) })}</div>
           {product.productType !== 'GENERAL' && product.sellingPriceBox > 0 && (
             <div className="text-[10px] font-normal text-muted">
-              الكرتونة: {CeramicMath.formatCurrency(product.sellingPriceBox)}
+              {copy.boxPriceLabel} {CeramicMath.formatCurrency(product.sellingPriceBox)}
             </div>
           )}
         </>
@@ -215,7 +216,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
     },
     {
       key: 'stock',
-      header: 'المخزون',
+      header: copy.colStockLabel,
       headerClassName: 'text-center',
       className: 'text-center',
       render: (product) => {
@@ -248,7 +249,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
     },
     {
       key: 'action',
-      header: 'الإجراء',
+      header: copy.colActionLabel,
       headerClassName: 'text-center',
       className: 'text-center',
       render: (product) => (
@@ -257,11 +258,11 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
           aria-label={`${copy.addToCartLabel}: ${product.name}`}
           onClick={() => {
             const available = stockOf(product.id);
-            if (available <= 0 && allowNegativeStock && !window.confirm(`رصيد ${product.name} غير متاح (${formatProductQuantity(available, product)}). هل تريد إضافته مع السماح بالمخزون السالب؟`)) return;
+            if (available <= 0 && allowNegativeStock && !window.confirm(posTpl(copy.gridSingleOutOfStockTemplate, { name: product.name, qty: formatProductQuantity(available, product) }))) return;
             onAddToCart(product);
           }}
           disabled={stockOf(product.id) <= 0 && !allowNegativeStock && product.productType !== 'GENERAL' && product.baseUnit !== 'SERVICE'}
-          title={stockOf(product.id) <= 0 && !allowNegativeStock ? 'لا يمكن الإضافة: لا يوجد رصيد متاح في المخزن المحدد' : undefined}
+          title={stockOf(product.id) <= 0 && !allowNegativeStock ? copy.cannotAddTitle : undefined}
           className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-primary px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-primary disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -297,7 +298,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
         {multiSelectEnabled && (
           <button
             type="button"
-            aria-label={isSelected ? 'إلغاء تحديد الصنف' : 'تحديد الصنف'}
+            aria-label={isSelected ? `إلغاء تحديد ${copy.itemNoun}` : `تحديد ${copy.itemNoun}`}
             aria-pressed={isSelected}
             onClick={(e) => toggleSelect(p.id, e)}
             className="absolute top-2 left-2 z-10 rounded-lg border border-line bg-surface/95 p-1.5 text-primary shadow-sm transition hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
@@ -319,11 +320,11 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
           aria-label={`${copy.addToCartLabel}: ${p.name}`}
           onClick={() => {
             if (cannotAdd) return;
-            if (isTrackedStock && available <= 0 && allowNegativeStock && !window.confirm(`رصيد ${p.name} غير متاح (${formatProductQuantity(available, p)}). هل تريد إضافته مع السماح بالمخزون السالب؟`)) return;
+            if (isTrackedStock && available <= 0 && allowNegativeStock && !window.confirm(posTpl(copy.gridSingleOutOfStockTemplate, { name: p.name, qty: formatProductQuantity(available, p) }))) return;
             onAddToCart(p);
           }}
           disabled={cannotAdd}
-          title={cannotAdd ? 'لا يمكن الإضافة: لا يوجد رصيد متاح في المخزن المحدد' : undefined}
+          title={cannotAdd ? copy.cannotAddTitle : undefined}
           className={`w-full flex flex-1 flex-col text-right rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${cannotAdd ? 'cursor-not-allowed opacity-70' : ''}`}
         >
           {/* صورة المنتج — أو مكان مخصص لها لو لم تُضف بعد */}
@@ -354,12 +355,12 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
                 <div className="whitespace-nowrap text-lg font-black leading-none tabular-nums text-primary">
                   {CeramicMath.formatCurrency(p.sellingPriceM2)}
                 </div>
-                <div className="mt-0.5 text-[9px] font-bold text-muted">لكل {unitLabel}</div>
+                <div className="mt-0.5 text-[9px] font-bold text-muted">{posTpl(copy.perUnitTemplate, { unit: unitLabel })}</div>
               </div>
               <div className="flex flex-col items-end gap-1 shrink-0">
                 <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${status.className}`}>
                   <span className={`w-1.5 h-1.5 rounded-full ${status.dot}`} />
-                  {cannotAdd ? 'غير متاح للبيع' : status.label}
+                  {cannotAdd ? copy.unavailableForSaleLabel : status.label}
                 </span>
                 <span className={`text-[11px] font-black tabular-nums ${isLow || available <= 0 ? 'text-warning' : 'text-ink-secondary'}`}>
                   {formatProductQuantity(available, p)}
@@ -369,7 +370,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
           </div>
 
           <span className={`flex items-center justify-center gap-1.5 border-t border-line py-1.5 text-[11px] font-black ${cannotAdd ? 'bg-danger-soft text-danger' : isTrackedStock && available <= p.minStockLevel ? 'bg-warning-soft text-warning' : 'bg-surface-muted/60 text-primary transition group-hover:bg-accent-soft group-hover:text-primary'}`}>
-            <Plus className="h-3.5 w-3.5" /> {cannotAdd ? 'لا يوجد رصيد متاح' : isTrackedStock && available <= p.minStockLevel ? `رصيد منخفض · ${formatProductQuantity(available, p)}` : copy.addToCartLabel}
+            <Plus className="h-3.5 w-3.5" /> {cannotAdd ? copy.noStockLabel : isTrackedStock && available <= p.minStockLevel ? posTpl(copy.lowStockLabelTemplate, { qty: formatProductQuantity(available, p) }) : copy.addToCartLabel}
           </span>
         </button>
       </article>
@@ -381,7 +382,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
       {/* شريط الوضع: Grid / List + عدد النتائج */}
       <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1 pt-2">
         <span className="text-[11px] text-muted font-bold" aria-live="polite">
-          {products.length > 0 && `يعرض ${Math.min(renderedProducts.length, products.length)} من ${products.length} محمّل · الإجمالي ${productsTotal} · المتبقي للتحميل ${Math.max(0, productsTotal - products.length)}`}
+          {products.length > 0 && posTpl(copy.resultsFooterTemplate, { shown: Math.min(renderedProducts.length, products.length), loaded: products.length, total: productsTotal, remaining: Math.max(0, productsTotal - products.length) })}
         </span>
         {onViewModeChange && (
           <div className="flex items-center overflow-hidden rounded-xl border border-line bg-surface shadow-sm">
@@ -389,21 +390,21 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
               type="button"
               onClick={() => onViewModeChange('grid')}
               aria-pressed={viewMode === 'grid'}
-              title="عرض شبكي Grid"
-              aria-label="عرض شبكي"
+              title={copy.gridViewTitleLabel}
+              aria-label={copy.gridViewAriaLabel}
               className={`h-9 px-3 flex items-center gap-1.5 text-[11px] font-bold transition ${viewMode === 'grid' ? 'bg-primary text-white' : 'bg-surface text-muted hover:text-ink'}`}
             >
-              <LayoutGrid className="w-4 h-4" /> شبكة
+              <LayoutGrid className="w-4 h-4" /> {copy.gridViewLabel}
             </button>
             <button
               type="button"
               onClick={() => onViewModeChange('list')}
               aria-pressed={viewMode === 'list'}
-              title="عرض جدول كامل"
-              aria-label="عرض جدول كامل"
+              title={copy.tableViewTitleLabel}
+              aria-label={copy.tableViewAriaLabel}
               className={`h-9 px-3 flex items-center gap-1.5 text-[11px] font-bold transition ${viewMode === 'list' ? 'bg-primary text-white' : 'bg-surface text-muted hover:text-ink'}`}
             >
-              <List className="w-4 h-4" /> جدول
+              <List className="w-4 h-4" /> {copy.tableViewLabel}
             </button>
           </div>
         )}
@@ -413,7 +414,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
         <div className="bg-accent-soft border-b border-accent-border px-4 py-2 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-primary">
-              تم تحديد {selectedProductIds.size} صنف
+              {posTpl(copy.selectedCountTemplate, { count: selectedProductIds.size, noun: copy.itemsNoun })}
             </span>
             <div className="flex items-center gap-1">
               <button
@@ -421,7 +422,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
                 onClick={selectAll}
                 className="text-[11px] text-primary hover:text-primary font-bold px-1.5 py-0.5 rounded hover:bg-accent-soft"
               >
-                تحديد المنتجات المعروضة
+                {copy.selectVisibleLabel}
               </button>
               {selectedProductIds.size > 0 && (
                 <button
@@ -429,7 +430,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
                   onClick={clearSelection}
                   className="text-[11px] text-muted hover:text-ink font-bold px-1.5 py-0.5 rounded hover:bg-surface-sunken"
                 >
-                  إلغاء التحديد
+                  {copy.clearSelectionLabel}
                 </button>
               )}
             </div>
@@ -442,7 +443,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary hover:bg-primary disabled:opacity-40 disabled:hover:bg-primary text-white text-xs font-bold shadow-sm transition"
           >
             <ShoppingCart className="w-3.5 h-3.5" />
-            أضف المحدد ({selectedProductIds.size})
+            {copy.addToCartLabel} ({selectedProductIds.size})
           </button>
         </div>
       )}
@@ -458,7 +459,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
           viewMode === 'list' ? (
             <>
               <DataTable
-                ariaLabel="جدول أصناف نقطة البيع"
+                ariaLabel={posTpl(copy.productsTableAriaLabel, { noun: copy.itemsNoun })}
                 columns={tableColumns}
                 rows={renderedProducts}
                 rowKey={(product) => product.id}
@@ -474,11 +475,11 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
                     onClick={() => setVisibleLimit((value) => value + PAGE_SIZE)}
                     className="rounded-lg border border-line bg-surface px-4 py-2 text-xs font-bold text-ink-secondary shadow-sm transition hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                   >
-                    عرض المزيد ({products.length - renderedProducts.length} صنف متبقي)
+                    {posTpl(copy.showMoreTemplate, { count: products.length - renderedProducts.length, noun: copy.itemsNoun })}
                   </button>
                 </div>
               )}
-              {onLoadMore && products.length < productsTotal && <div className="flex shrink-0 justify-center pt-3"><button type="button" onClick={onLoadMore} className="rounded-lg border border-line bg-surface px-4 py-2 text-xs font-bold text-ink-secondary shadow-sm">تحميل المزيد من المنتجات ({productsTotal - products.length} متبقي)</button></div>}
+              {onLoadMore && products.length < productsTotal && <div className="flex shrink-0 justify-center pt-3"><button type="button" onClick={onLoadMore} className="rounded-lg border border-line bg-surface px-4 py-2 text-xs font-bold text-ink-secondary shadow-sm">{posTpl(copy.loadMoreProductsTemplate, { count: productsTotal - products.length, noun: copy.itemsNoun })}</button></div>}
             </>
           ) : (
             <>
@@ -492,11 +493,11 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
                     onClick={() => setVisibleLimit((value) => value + PAGE_SIZE)}
                     className="px-5 py-2.5 rounded-xl bg-surface border border-line text-xs font-bold text-ink-secondary hover:border-primary hover:text-primary transition shadow-sm"
                   >
-                    عرض المزيد ({products.length - renderedProducts.length} صنف متبقي)
+                    {posTpl(copy.showMoreTemplate, { count: products.length - renderedProducts.length, noun: copy.itemsNoun })}
                   </button>
                 </div>
               )}
-              {onLoadMore && products.length < productsTotal && <div className="flex justify-center pt-4"><button type="button" onClick={onLoadMore} className="px-5 py-2.5 rounded-xl bg-surface border border-line text-xs font-bold text-ink-secondary shadow-sm">تحميل المزيد من المنتجات ({productsTotal - products.length} متبقي)</button></div>}
+              {onLoadMore && products.length < productsTotal && <div className="flex justify-center pt-4"><button type="button" onClick={onLoadMore} className="px-5 py-2.5 rounded-xl bg-surface border border-line text-xs font-bold text-ink-secondary shadow-sm">{posTpl(copy.loadMoreProductsTemplate, { count: productsTotal - products.length, noun: copy.itemsNoun })}</button></div>}
             </>
           )
         )}

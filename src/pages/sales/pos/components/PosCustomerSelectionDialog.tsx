@@ -7,6 +7,9 @@ import type { CustomerService } from '../../../../services/domains/customers/Cus
 import { CeramicMath } from '../../../../utils/products/ceramicMath';
 import { CUSTOMER_TYPE_LABELS } from './customerLabels';
 import { reportSlowReactRender } from '../../../../services/shared/rendererPerformanceMonitor';
+import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
+import { useBusinessTerm } from '../../../../hooks/domains/config/useBusinessTerm';
+import { posTpl } from '../../../../config/posActivityCopy';
 
 type CustomerPage = Awaited<ReturnType<CustomerService['getCustomersPageAsync']>>;
 type CustomerTypeFilter = Customer['customerType'] | 'ALL';
@@ -31,6 +34,9 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
   onClose,
   onSelectCustomer,
 }) => {
+  const copy = usePosActivityCopy();
+  const customerTerm = useBusinessTerm('entities.customers.singular');
+  const typeLabel = (t: string) => copy.customerTypeLabels?.[t] ?? (CUSTOMER_TYPE_LABELS as Record<string, string>)[t];
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [customerType, setCustomerType] = useState<CustomerTypeFilter>('ALL');
@@ -72,7 +78,7 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
           }
         } catch (loadError) {
           if (!cancelled) {
-            setError(loadError instanceof Error ? loadError.message : 'تعذر تحميل قائمة العملاء.');
+            setError(loadError instanceof Error ? loadError.message : copy.selectLoadError);
             setIsLoading(false);
           }
         }
@@ -124,16 +130,16 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
               <Users className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <h2 id="pos-customer-dialog-title" className="text-base font-black">اختيار عميل</h2>
+              <h2 id="pos-customer-dialog-title" className="text-base font-black">{copy.selectTitle}</h2>
               <p className="mt-0.5 text-xs text-muted ">
-                {isLoading && !result ? 'جارٍ تحميل العملاء…' : `${totalItems.toLocaleString('ar-EG')} عميل`}
+                {isLoading && !result ? copy.selectLoading : posTpl(copy.selectCountTemplate, { count: totalItems.toLocaleString('ar-EG') })}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="إغلاق نافذة اختيار العميل"
+            aria-label={copy.closeCustomerDialogAria}
             className="rounded-lg p-2 text-muted transition hover:bg-surface-sunken hover:text-ink dark:hover:bg-primary dark:hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -150,12 +156,12 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
                 setSearch(event.target.value);
                 setPage(1);
               }}
-              placeholder="ابحث بالاسم أو الهاتف أو كود العميل"
-              aria-label="البحث عن عميل"
+              placeholder={copy.selectSearchPlaceholder}
+              aria-label={copy.searchCustomerAriaLabel}
               className="w-full rounded-xl border border-line bg-surface py-2.5 pr-9 pl-3 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20 "
             />
           </label>
-          <label className="sr-only" htmlFor="pos-customer-type-filter">نوع العميل</label>
+          <label className="sr-only" htmlFor="pos-customer-type-filter">{copy.customerTypeFilterLabel}</label>
           <select
             id="pos-customer-type-filter"
             value={customerType}
@@ -165,12 +171,12 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
             }}
             className="rounded-xl border border-line bg-surface px-3 py-2.5 text-sm outline-none focus:border-primary "
           >
-            <option value="ALL">كل أنواع العملاء</option>
-            {Object.entries(CUSTOMER_TYPE_LABELS).map(([type, label]) => (
-              <option key={type} value={type}>{label}</option>
+            <option value="ALL">{copy.typeFilterAll}</option>
+            {Object.keys(CUSTOMER_TYPE_LABELS).map((type) => (
+              <option key={type} value={type}>{typeLabel(type)}</option>
             ))}
           </select>
-          <label className="sr-only" htmlFor="pos-customer-status-filter">حالة العميل</label>
+          <label className="sr-only" htmlFor="pos-customer-status-filter">{copy.customerStatusFilterLabel}</label>
           <select
             id="pos-customer-status-filter"
             value={status}
@@ -180,9 +186,9 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
             }}
             className="rounded-xl border border-line bg-surface px-3 py-2.5 text-sm outline-none focus:border-primary "
           >
-            <option value="ALL">كل الحالات</option>
-            <option value="ACTIVE">نشط</option>
-            <option value="INACTIVE">موقوف</option>
+            <option value="ALL">{copy.statusFilterAll}</option>
+            <option value="ACTIVE">{copy.statusActiveLabel}</option>
+            <option value="INACTIVE">{copy.statusInactiveLabel}</option>
           </select>
         </div>
 
@@ -195,17 +201,17 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
                 onClick={() => setReloadToken((token) => token + 1)}
                 className="rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white hover:bg-primary"
               >
-                إعادة المحاولة
+                {copy.selectRetry}
               </button>
             </div>
           ) : isLoading ? (
             <div role="status" className="flex min-h-56 items-center justify-center gap-2 text-sm text-muted">
               <LoaderCircle className="h-5 w-5 animate-spin" />
-              جارٍ تحميل العملاء…
+              {copy.selectLoading}
             </div>
           ) : result?.items.length ? (
             <DataTable
-              ariaLabel="اختيار العميل"
+              ariaLabel={copy.selectTitle}
               rows={result.items}
               rowKey={(customer: any) => String(customer.id)}
               minWidth={680}
@@ -213,7 +219,7 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
               rowClassName={(customer: any) => `selection-list__row ${customer.id === selectedCustomerId ? 'is-selected' : ''}`}
               columns={[
                 {
-                  key: 'customer', header: 'العميل',
+                  key: 'customer', header: customerTerm,
                   render: (customer: any) => (
                     <div>
                       <div className="font-bold">{customer.name}</div>
@@ -221,22 +227,22 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
                     </div>
                   ),
                 },
-                { key: 'phone', header: 'الهاتف', render: (customer: any) => <span className="selection-list__meta font-mono text-xs">{customer.phone}</span> },
-                { key: 'type', header: 'النوع', render: (customer: any) => <span className="text-xs">{(CUSTOMER_TYPE_LABELS as Record<string, string>)[customer.customerType]}</span> },
-                { key: 'balance', header: 'الرصيد', render: (customer: any) => <span className="text-xs font-bold tabular-nums">{CeramicMath.formatCurrency(customer.currentBalance)}</span> },
+                { key: 'phone', header: copy.customerPhoneHeader, render: (customer: any) => <span className="selection-list__meta font-mono text-xs">{customer.phone}</span> },
+                { key: 'type', header: copy.selectColType, render: (customer: any) => <span className="text-xs">{typeLabel(customer.customerType)}</span> },
+                { key: 'balance', header: copy.balanceLabel, render: (customer: any) => <span className="text-xs font-bold tabular-nums">{CeramicMath.formatCurrency(customer.currentBalance)}</span> },
                 {
-                  key: 'active', header: 'الحالة',
+                  key: 'active', header: copy.selectColStatus,
                   render: (customer: any) => {
                     const isActive = customer.isActive !== 0;
                     return (
                       <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${isActive ? 'bg-success-soft text-success dark:bg-success/40 dark:text-success' : 'bg-surface-sunken text-muted dark:bg-primary dark:text-muted'}`}>
-                        {isActive ? 'نشط' : 'موقوف'}
+                        {isActive ? copy.statusActiveLabel : copy.statusInactiveLabel}
                       </span>
                     );
                   },
                 },
                 {
-                  key: 'action', header: 'الإجراء', align: 'center',
+                  key: 'action', header: copy.selectColAction, align: 'center',
                   render: (customer: any) => {
                     const isActive = customer.isActive !== 0;
                     const isSelected = customer.id === selectedCustomerId;
@@ -251,7 +257,7 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
                         className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white transition hover:bg-primary disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-muted dark:disabled:bg-primary dark:disabled:text-muted"
                       >
                         {isSelected ? <Check className="h-3.5 w-3.5" /> : null}
-                        {isSelected ? 'محدد' : 'اختيار'}
+                        {isSelected ? copy.selectSelected : copy.selectPick}
                       </button>
                     );
                   },
@@ -261,15 +267,15 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
           ) : (
             <div className="flex min-h-56 flex-col items-center justify-center gap-2 p-6 text-center">
               <Users className="h-9 w-9 text-muted " />
-              <p className="text-sm font-bold text-ink-secondary ">لا توجد عملاء مطابقة</p>
-              <p className="text-xs text-muted">جرّب تغيير البحث أو الفلاتر.</p>
+              <p className="text-sm font-bold text-ink-secondary ">{copy.selectEmpty}</p>
+              <p className="text-xs text-muted">{copy.selectEmptyHint}</p>
             </div>
           )}
         </div>
 
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-xs ">
           <span className="text-muted ">
-            عرض {firstItem}–{lastItem} من {totalItems.toLocaleString('ar-EG')}
+            {posTpl(copy.selectRangeTemplate, { from: firstItem, to: lastItem, total: totalItems.toLocaleString('ar-EG') })}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -278,7 +284,7 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
               onClick={() => setPage((current) => Math.max(1, current - 1))}
               className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-2 font-bold disabled:opacity-40 "
             >
-              <ChevronRight className="h-4 w-4" /> السابق
+              <ChevronRight className="h-4 w-4" /> {copy.selectPrev}
             </button>
             <span aria-live="polite" className="min-w-16 text-center font-bold">{page} / {result?.totalPages ?? 1}</span>
             <button
@@ -287,7 +293,7 @@ export const PosCustomerSelectionDialog: React.FC<PosCustomerSelectionDialogProp
               onClick={() => setPage((current) => current + 1)}
               className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-2 font-bold disabled:opacity-40 "
             >
-              التالي <ChevronLeft className="h-4 w-4" />
+              {copy.selectNext} <ChevronLeft className="h-4 w-4" />
             </button>
           </div>
         </footer>

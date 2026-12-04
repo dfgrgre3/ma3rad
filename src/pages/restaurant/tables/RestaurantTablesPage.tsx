@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Pencil, Power, QrCode, Copy, RefreshCw, Printer } from 'lucide-react';
+import { Plus, Pencil, Power, QrCode, Copy, RefreshCw, Printer, Trash2 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
@@ -12,6 +12,7 @@ import { LoadingState } from '../../../components/ui/StateViews';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
 import type { RestaurantSection, RestaurantTable, RestaurantTableShape } from '../../../services/domains/restaurant/types';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
+import { ConfirmModal } from '../shared/ConfirmModal';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 
@@ -32,6 +33,7 @@ export const RestaurantTablesPage: React.FC = () => {
   const [sections, setSections] = useState<RestaurantSection[]>([]);
   const [tableModal, setTableModal] = useState<TableForm | null>(null);
   const [sectionModal, setSectionModal] = useState<SectionForm | null>(null);
+  const [deleteSectionTarget, setDeleteSectionTarget] = useState<RestaurantSection | null>(null);
   const [qrTable, setQrTable] = useState<RestaurantTable | null>(null);
   const [qrUrl, setQrUrl] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
@@ -126,6 +128,15 @@ export const RestaurantTablesPage: React.FC = () => {
     finally { setBusy(false); }
   };
 
+  const doDeleteSection = () => {
+    if (!deleteSectionTarget) return;
+    try {
+      service.deleteSection(deleteSectionTarget.id);
+      toast.success('تم حذف القسم');
+      setDeleteSectionTarget(null); load();
+    } catch (e: any) { toast.error('تعذر حذف القسم', e?.message); }
+  };
+
   const columns: DataTableColumn<RestaurantTable>[] = [
     { key: 'num', header: 'رقم الطاولة', render: (t) => <span className="font-bold">{t.tableNumber}</span> },
     { key: 'label', header: 'الاسم', render: (t) => t.label ?? '—' },
@@ -186,6 +197,28 @@ export const RestaurantTablesPage: React.FC = () => {
         ))}
       </div>
 
+      {sections.length > 0 && (
+        <Card className="p-4">
+          <h3 className="mb-3 text-sm font-bold">الأقسام</h3>
+          <div className="flex flex-wrap gap-2">
+            {sections.map((s) => {
+              const count = tables.filter((t) => t.sectionId === s.id && t.isActive).length;
+              return (
+                <div key={s.id} className="flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm">
+                  <span className="inline-block h-3 w-3 rounded-full" style={{ backgroundColor: s.color ?? '#3b82f6' }} />
+                  <span className="font-semibold">{s.name}</span>
+                  <span className="text-xs text-[var(--cerami-muted)]">({count} طاولة)</span>
+                  <Button size="sm" variant="ghost" iconOnly title="تعديل القسم" leadingIcon={<Pencil size={13} />}
+                    onClick={() => setSectionModal({ id: s.id, name: s.name, color: s.color ?? '#3b82f6', sortOrder: s.sortOrder, isActive: s.isActive })} />
+                  <Button size="sm" variant="ghost" iconOnly title="حذف القسم" leadingIcon={<Trash2 size={13} className="text-danger" />}
+                    onClick={() => setDeleteSectionTarget(s)} />
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
       <Card className="p-4">
         {loading ? <LoadingState /> : (
           <DataTable ariaLabel="طاولات المطعم" columns={columns} rows={shownTables} rowKey={(t) => t.id}
@@ -232,6 +265,16 @@ export const RestaurantTablesPage: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      <ConfirmModal
+        open={!!deleteSectionTarget}
+        title="حذف القسم"
+        message={deleteSectionTarget ? `سيتم حذف قسم «${deleteSectionTarget.name}». لا يمكن حذف قسم مرتبط بطاولات نشطة.` : ''}
+        confirmLabel="حذف"
+        danger
+        onClose={() => setDeleteSectionTarget(null)}
+        onConfirm={doDeleteSection}
+      />
 
       <Modal open={!!qrTable} onClose={() => setQrTable(null)} title={qrTable ? `QR الطلب الذاتي — ${qrTable.label ?? `طاولة ${qrTable.tableNumber}`}` : ''} size="sm"
         footer={<>

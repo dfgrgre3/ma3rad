@@ -7,6 +7,7 @@ import { getSellableUnits, getUomLabel, pricePerUnit } from '../../../../utils/p
 import { round2, type CartItem, type PosUnit } from '../../../../types/pos';
 import { getEffectiveBusinessType } from '../../../../services/domains/config/BusinessTypeService';
 import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
+import { posTpl } from '../../../../config/posActivityCopy';
 import { getPricingTierFactor } from '../../../../config/businessProfiles';
 import { getCartPriceUnitLabel, getCartQuantityStep } from './cartUtils';
 
@@ -80,7 +81,7 @@ export const CartLine: React.FC<CartLineProps> = ({
 
   // Build available price tiers according to sellingPriceTiersCount, names, and product attributes
   const priceTiers = React.useMemo(() => {
-    const defaultLabels = ['سعر القطاعي (الأساسي)', 'سعر الجملة', 'سعر خاص / موزع', 'سعر مشاريع', 'سعر كبار العملاء'];
+    const defaultLabels = copy.priceTierDefaults?.length ? copy.priceTierDefaults : ['سعر القطاعي (الأساسي)', 'سعر الجملة', 'سعر خاص / موزع', 'سعر مشاريع', 'سعر كبار العملاء'];
     const names = Array.isArray(sellingPriceTierNames) && sellingPriceTierNames.length ? sellingPriceTierNames : defaultLabels;
 
     const tiers: { id: string; label: string; price: number }[] = [
@@ -111,7 +112,7 @@ export const CartLine: React.FC<CartLineProps> = ({
     <div
       role="group"
       tabIndex={0}
-      aria-label={`سطر السلة: ${item.product.name}`}
+      aria-label={posTpl(copy.lineAriaTemplate, { name: item.product.name })}
       onFocus={() => onSelect?.(index)}
       onClick={() => onSelect?.(index)}
       onKeyDown={(event) => {
@@ -132,7 +133,7 @@ export const CartLine: React.FC<CartLineProps> = ({
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onToggleSelect(index); }}
-              aria-label={selected ? 'إلغاء تحديد السطر' : 'تحديد السطر'}
+              aria-label={selected ? copy.unselectLineLabel : copy.selectLineLabel}
               aria-pressed={selected}
               className="mt-0.5 shrink-0 text-primary"
             >
@@ -149,7 +150,7 @@ export const CartLine: React.FC<CartLineProps> = ({
           <div className="min-w-0">
             <div className="font-bold text-ink line-clamp-1">{item.product.name}</div>
           <div className="text-[10px] text-muted ">
-            {isGeneral ? `الوحدة الأساسية: ${getProductUnitLabel(item.product)}` : `${item.product.size} • ${gradeLabel(item.product.grade)}`} • {copy.availableLabel} {formatProductQuantity(item.availableStockM2, item.product)}
+            {isGeneral ? `${copy.baseUnitLabel}: ${getProductUnitLabel(item.product)}` : `${item.product.size} • ${gradeLabel(item.product.grade)}`} • {copy.availableLabel} {formatProductQuantity(item.availableStockM2, item.product)}
           </div>
           {item.specialStockId && (
             <div className="text-[10px] font-bold text-primary ">
@@ -163,8 +164,8 @@ export const CartLine: React.FC<CartLineProps> = ({
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onRequestSubstitute(index); }}
-              title="استبدال الصنف ببديل داخل نفس الفاتورة"
-              aria-label={`استبدال ${item.product.name}`}
+              title={`${copy.substituteTitle} — ${copy.invoiceLabel}`}
+              aria-label={posTpl(copy.substituteAriaTemplate, { name: item.product.name })}
               className="w-8 h-8 flex items-center justify-center text-muted hover:text-primary hover:bg-accent-soft rounded-lg transition"
             >
               <ArrowLeftRight className="w-4 h-4" />
@@ -183,13 +184,13 @@ export const CartLine: React.FC<CartLineProps> = ({
 
       {overStock && (
         <div className="text-[10px] text-danger flex items-center gap-1">
-          <AlertCircle className="w-3 h-3" /> الكمية تتجاوز الرصيد المتاح
+          <AlertCircle className="w-3 h-3" /> {copy.stockExceededLabel}
         </div>
       )}
 
       {item.serials?.length ? (
         <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
-          <span className="inline-flex items-center gap-1 font-bold text-muted"><Hash className="w-3 h-3" />الأرقام التسلسلية ({item.serials.length}):</span>
+          <span className="inline-flex items-center gap-1 font-bold text-muted"><Hash className="w-3 h-3" />{posTpl(copy.serialsCountTemplate, { count: item.serials.length })}</span>
           {item.serials.slice(0, 3).map((s) => (
             <span key={s.id} className="rounded bg-surface-sunken px-1.5 py-0.5 font-mono font-bold text-ink" dir="ltr">{s.serialNumber}</span>
           ))}
@@ -200,27 +201,27 @@ export const CartLine: React.FC<CartLineProps> = ({
               onClick={(e) => { e.stopPropagation(); onEditSerials(index); }}
               className="rounded border border-line px-1.5 py-0.5 font-black text-primary hover:bg-accent-soft"
             >
-              تعديل
+              {copy.editLabel}
             </button>
           )}
         </div>
       ) : item.product.trackSerials ? (
         <div className="text-[10px] font-bold text-danger flex items-center gap-1">
-          <AlertCircle className="w-3 h-3" /> الصنف يتتبع الأرقام التسلسلية ولم تُحدد بعد — أضفه من جديد لاختيارها
+          <AlertCircle className="w-3 h-3" /> {copy.serialPendingLabel}
         </div>
       ) : null}
 
       {costInfo && (costInfo.unitCost > 0 || costInfo.lastPurchaseCost != null) && (
         <div className="text-[10px] flex items-center gap-2 flex-wrap">
           <span className="text-muted">
-            التكلفة: <strong className="text-ink tabular-nums">{CeramicMath.formatCurrency(costInfo.unitCost > 0 ? costInfo.unitCost : costInfo.lastPurchaseCost || 0)}</strong>
+            {copy.costLabel} <strong className="text-ink tabular-nums">{CeramicMath.formatCurrency(costInfo.unitCost > 0 ? costInfo.unitCost : costInfo.lastPurchaseCost || 0)}</strong>
             {costInfo.lastPurchaseCost != null && costInfo.unitCost > 0 && (
-              <span className="text-muted"> • آخر شراء: {CeramicMath.formatCurrency(costInfo.lastPurchaseCost)}</span>
+              <span className="text-muted"> • {copy.lastPurchaseLabel} {CeramicMath.formatCurrency(costInfo.lastPurchaseCost)}</span>
             )}
           </span>
           {marginAmount != null && marginPercent != null && (
             <span className={`font-bold tabular-nums ${marginAmount < 0 ? 'text-danger' : marginPercent < 10 ? 'text-warning' : 'text-success'}`}>
-              هامش الربح: {CeramicMath.formatCurrency(marginAmount)} ({marginPercent}%)
+              {copy.marginLabel} {CeramicMath.formatCurrency(marginAmount)} ({marginPercent}%)
             </span>
           )}
         </div>
@@ -250,7 +251,7 @@ export const CartLine: React.FC<CartLineProps> = ({
         <div className="flex items-center gap-1 bg-surface border border-line rounded-lg p-0.5">
           <button
             onClick={() => onStepQuantity(index, -1)}
-            aria-label="إنقاص الكمية"
+            aria-label={copy.qtyDecreaseAriaLabel}
             className="w-7 h-7 flex items-center justify-center text-muted hover:bg-surface-sunken dark:hover:bg-primary rounded"
           >
             <Minus className="w-3 h-3" />
@@ -260,12 +261,12 @@ export const CartLine: React.FC<CartLineProps> = ({
             step={getCartQuantityStep(item)}
             value={item.soldQuantity}
             onChange={(e) => { if (e.target.value !== '') onUpdateQuantity(index, Number.parseFloat(e.target.value)); }}
-            aria-label={`تغيير الكمية للمنتج ${item.product.name}`}
+            aria-label={posTpl(copy.qtyChangeAriaTemplate, { name: item.product.name })}
             className="w-14 text-center font-bold bg-transparent focus:outline-none text-xs text-ink "
           />
           <button
             onClick={() => onStepQuantity(index, 1)}
-            aria-label="زيادة الكمية"
+            aria-label={copy.qtyIncreaseAriaLabel}
             className="w-7 h-7 flex items-center justify-center text-muted hover:bg-surface-sunken dark:hover:bg-primary rounded"
           >
             <Plus className="w-3 h-3" />
@@ -278,7 +279,7 @@ export const CartLine: React.FC<CartLineProps> = ({
             type="number"
             value={displayPrice}
             onChange={(e) => { if (e.target.value !== '') onUpdatePrice(index, Number.parseFloat(e.target.value)); }}
-            aria-label={`تغيير السعر للمنتج ${item.product.name}`}
+            aria-label={posTpl(copy.priceChangeAriaTemplate, { name: item.product.name })}
             readOnly={Boolean(item.specialStockId)}
             className={`w-16 text-center font-bold bg-surface border border-line rounded-lg p-1 text-xs text-ink ${item.specialStockId ? 'opacity-70 cursor-not-allowed' : ''}`}
           />
@@ -291,7 +292,7 @@ export const CartLine: React.FC<CartLineProps> = ({
               <button
                 type="button"
                 onClick={() => setIsPriceMenuOpen(!isPriceMenuOpen)}
-                title="تثبيت / اختيار مستوى السعر"
+                title={copy.priceTierTitleLabel}
                 className="p-1 rounded bg-surface-sunken hover:bg-accent-soft dark:hover:bg-primary/40 text-ink-secondary hover:text-primary border border-line transition"
               >
                 <Tag className="w-3 h-3 inline" />
@@ -304,7 +305,7 @@ export const CartLine: React.FC<CartLineProps> = ({
                   onMouseLeave={() => setIsPriceMenuOpen(false)}
                 >
                   <div className="px-2 py-1 text-[10px] font-bold text-muted border-b border-line ">
-                    تثبيت السعر للصنف
+                    {copy.priceTierMenuTitle}
                   </div>
                   {priceTiers.map((tier) => (
                     <button
@@ -334,15 +335,15 @@ export const CartLine: React.FC<CartLineProps> = ({
         <input
           type="number"
           value={item.discountAmount || ''}
-          placeholder={canDiscount ? '0' : 'بدون صلاحية'}
+          placeholder={canDiscount ? '0' : copy.noPermissionPlaceholder}
           disabled={!canDiscount}
-          title={canDiscount ? undefined : 'لا تملك صلاحية تطبيق خصم على الصنف'}
+          title={canDiscount ? undefined : copy.noDiscountPermissionTitle}
           onChange={(e) => onUpdateLineDiscount(index, e.target.value === '' ? 0 : Number.parseFloat(e.target.value))}
-          aria-label={`خصم الصنف ${item.product.name}`}
+          aria-label={posTpl(copy.lineDiscountAriaTemplate, { noun: copy.itemNoun, name: item.product.name })}
           className={`w-20 px-2 py-1 bg-surface border border-line rounded-lg text-[11px] font-bold text-ink ${canDiscount ? '' : 'opacity-50 cursor-not-allowed'}`}
         />
         {!canDiscount && item.discountAmount > 0 && (
-          <span className="text-[10px] font-bold text-warning">خصم مسجل سابقاً — لا تملك صلاحية تعديله</span>
+          <span className="text-[10px] font-bold text-warning">{copy.priorDiscountNoteLabel}</span>
         )}
       </div>
     </div>

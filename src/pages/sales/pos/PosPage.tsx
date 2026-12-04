@@ -14,6 +14,7 @@ import { PosCustomerProfileDialog } from './components/PosCustomerProfileDialog'
 import { PosSerialPickerDialog } from './components/PosSerialPickerDialog';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { usePosActivityCopy } from '../../../hooks/pages/sales/pos/usePosActivityCopy';
+import { posTpl } from '../../../config/posActivityCopy';
 
 export const PosView: React.FC = () => {
   const vm = usePosView();
@@ -89,7 +90,7 @@ export const PosView: React.FC = () => {
           heldCount={heldOrders.length}
           onCloseShift={() => setIsCloseShiftModalOpen(true)}
           onSwitchUser={() => setIsPinLoginOpen(true)}
-          onResetActingUser={() => { setActingUser(null); notify('تم العودة للمستخدم الأصلي', 'info'); }}
+          onResetActingUser={() => { setActingUser(null); notify(posCopy.returnedToOriginalUser, 'info'); }}
           onOpenCustomerDisplay={openCustomerDisplay}
           onToggleTouchMode={() => setTouchMode((v) => !v)}
           onOpenShift={() => {
@@ -193,10 +194,10 @@ export const PosView: React.FC = () => {
             const serialTracked = prods.filter((p) => p.trackSerials);
             prods.filter((p) => !p.trackSerials).forEach((prod) => requestAddProduct(prod));
             if (serialTracked.length) {
-              notify(`${serialTracked.length} صنف يتتبع الأرقام التسلسلية — أضفها فردياً لاختيار الأرقام`, 'warning');
+              notify(posTpl(posCopy.serialTrackedNotifyTemplate, { count: serialTracked.length, noun: posCopy.itemNoun }), 'warning');
             }
             if (prods.length - serialTracked.length > 0) {
-              notify(`تمت إضافة ${prods.length - serialTracked.length} أصناف إلى السلة بنجاح`, 'success');
+              notify(posTpl(posCopy.bulkAddedNotifyTemplate, { count: prods.length - serialTracked.length, noun: posCopy.itemsNoun }), 'success');
             }
           }}
           multiSelectEnabled={!!settings?.posMultiSelectSearch}
@@ -209,7 +210,7 @@ export const PosView: React.FC = () => {
       {isMobileCheckoutOpen && (
         <button
           type="button"
-          aria-label="إغلاق السلة وإتمام البيع"
+          aria-label={posCopy.cartBackdropAria}
           onClick={() => setIsMobileCheckoutOpen(false)}
           className="fixed inset-0 z-30 bg-primary/45 min-[901px]:hidden"
         />
@@ -219,19 +220,19 @@ export const PosView: React.FC = () => {
         id="pos-mobile-order-panel"
         role={isMobileCheckoutOpen ? 'dialog' : undefined}
         aria-modal={isMobileCheckoutOpen ? 'true' : undefined}
-        aria-label="السلة وإتمام البيع"
+        aria-label={posCopy.cartPanelAria}
         className={`hidden h-full min-h-0 w-[26rem] max-w-[90vw] shrink-0 flex-col border-r border-line bg-surface shadow-2xl min-[901px]:flex max-[900px]:fixed max-[900px]:inset-x-0 max-[900px]:bottom-0 max-[900px]:z-40 max-[900px]:h-[94dvh] max-[900px]:max-h-[94dvh] max-[900px]:w-full max-[900px]:max-w-none max-[900px]:rounded-t-2xl max-[900px]:border-r-0 max-[900px]:border-t ${isMobileCheckoutOpen ? 'max-[900px]:flex' : ''}`}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-line px-3 py-2 min-[901px]:hidden">
           <div className="min-w-0">
             <p className="text-sm font-black text-ink ">{posCopy.cartTitle} {posCopy.cartCompleteLabel}</p>
-            <p className="text-xs text-ink-secondary ">{cart.length} أصناف · {CeramicMath.formatCurrency(totalAmount)}</p>
+            <p className="text-xs text-ink-secondary ">{cart.length} {posCopy.cartItemsCount} · {CeramicMath.formatCurrency(totalAmount)}</p>
           </div>
           <button
             ref={mobileCheckoutCloseRef}
             type="button"
             onClick={() => setIsMobileCheckoutOpen(false)}
-            aria-label="إغلاق السلة"
+            aria-label={posCopy.cartCloseAria}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line text-ink-secondary transition hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:hover:bg-primary"
           >
             <X className="h-5 w-5" />
@@ -334,31 +335,31 @@ export const PosView: React.FC = () => {
           setRedeemPoints={setRedeemPoints}
           onRedeemPoints={() => {
             if (!selectedCustomer) {
-              notify('اختر العميل قبل تطبيق نقاط الولاء', 'warning');
+              notify(posCopy.loyaltySelectCustomerFirst, 'warning');
               return;
             }
             if (!Number.isInteger(redeemPoints) || redeemPoints < 0) {
-              notify('أدخل عددًا صحيحًا موجبًا من النقاط، أو صفرًا لإلغاء الخصم', 'error');
+              notify(posCopy.loyaltyInvalidPoints, 'error');
               return;
             }
             if (!can('loyalty.redeem')) {
-              notify('لا تملك صلاحية استبدال نقاط الولاء', 'error');
+              notify(posCopy.loyaltyNoPermission, 'error');
               return;
             }
             try {
               if (redeemPoints === 0) {
                 setLoyaltyDiscount(0);
-                notify('تم إلغاء خصم نقاط الولاء', 'info');
+                notify(posCopy.loyaltyCancelled, 'info');
                 return;
               }
               const availablePoints = loyaltyService.getRedeemablePointBalance(selectedCustomer.id);
               if (redeemPoints > availablePoints) {
-                notify(`رصيد الولاء غير كافٍ: المتاح ${availablePoints} نقطة`, 'error');
+                notify(posTpl(posCopy.loyaltyInsufficientTemplate, { available: availablePoints }), 'error');
                 return;
               }
               setLoyaltyDiscount(redeemPoints);
-              notify(`تم تطبيق خصم ${redeemPoints} ${CeramicMath.getCurrencySymbol()} من النقاط؛ ستُخصم النقاط عند حفظ الفاتورة`, 'success');
-            } catch (e: any) { notify(e?.message || 'تعذر التحقق من رصيد نقاط الولاء', 'error'); }
+              notify(posTpl(posCopy.loyaltyAppliedTemplate, { amount: redeemPoints, currency: CeramicMath.getCurrencySymbol() }), 'success');
+            } catch (e: any) { notify(e?.message || posCopy.loyaltyVerifyError, 'error'); }
           }}
           paidAmount={paidAmount}
           setPaidAmount={setPaidAmount}
@@ -400,7 +401,7 @@ export const PosView: React.FC = () => {
         >
           <span className="flex min-w-0 items-center gap-2 text-right">
             <ShoppingCart className="h-5 w-5 shrink-0" />
-            <span className="truncate text-sm font-bold">{cart.length === 0 ? posCopy.startSaleLabel : `السلة · ${cart.length} أصناف`}</span>
+            <span className="truncate text-sm font-bold">{cart.length === 0 ? posCopy.startSaleLabel : `${posCopy.cartTitle} · ${cart.length} ${posCopy.cartItemsCount}`}</span>
           </span>
           <span className="shrink-0 text-left text-sm font-black tabular-nums">{CeramicMath.formatCurrency(totalAmount)}</span>
         </button>

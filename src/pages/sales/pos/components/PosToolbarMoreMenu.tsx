@@ -42,14 +42,14 @@ export const PosToolbarMoreMenu: React.FC<PosToolbarMoreMenuProps> = (props) => 
       <button
         type="button"
         onClick={() => setMoreOpen((value) => !value)}
-        title="المزيد من الخيارات"
+        title={copy.moreOptionsLabel}
         aria-haspopup="menu"
         aria-expanded={moreOpen}
-        aria-label="المزيد من خيارات نقطة البيع"
+        aria-label={copy.moreOptionsAriaLabel}
         className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition whitespace-nowrap bg-surface-sunken text-ink border-line-strong hover:bg-surface-sunken ${moreOpen ? 'bg-surface-sunken' : ''}`}
       >
         <MoreHorizontal className="w-4 h-4" />
-        <span className="hidden lg:inline">المزيد</span>
+        <span className="hidden lg:inline">{copy.moreOptionsLabel}</span>
       </button>
       {moreOpen && (
         <div role="menu" className="absolute left-0 z-40 mt-2 w-64 rounded-2xl border border-line bg-surface shadow-2xl py-1.5 overflow-hidden">
@@ -60,7 +60,7 @@ export const PosToolbarMoreMenu: React.FC<PosToolbarMoreMenuProps> = (props) => 
           )}
           {props.actingUserName && (
             <button type="button" role="menuitem" onClick={() => { setMoreOpen(false); props.onResetActingUser(); }} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs font-bold text-warning hover:bg-warning-soft transition">
-              <Undo2 className="w-4 h-4 text-warning" /> العودة للمستخدم الأصلي
+              <Undo2 className="w-4 h-4 text-warning" /> {copy.resetUserLabel}
             </button>
           )}
           <ActivityGate element="customer-display" atPath="/pos">
@@ -74,7 +74,7 @@ export const PosToolbarMoreMenu: React.FC<PosToolbarMoreMenuProps> = (props) => 
           {props.activeShift && (
             <button type="button" role="menuitem" onClick={() => { setMoreOpen(false); props.onToggleTouchMode(); }} aria-pressed={props.touchMode} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs font-bold text-ink hover:bg-surface-muted transition">
               <MonitorSmartphone className="w-4 h-4 text-muted" /> {copy.touchModeLabel}
-              <span className={`ms-auto text-[10px] px-2 py-0.5 rounded-full ${props.touchMode ? 'bg-success-soft text-success' : 'bg-surface-sunken text-muted'}`}>{props.touchMode ? 'مفعل' : 'متوقف'}</span>
+              <span className={`ms-auto text-[10px] px-2 py-0.5 rounded-full ${props.touchMode ? 'bg-success-soft text-success' : 'bg-surface-sunken text-muted'}`}>{props.touchMode ? copy.enabledLabel : copy.disabledLabel}</span>
             </button>
           )}
           </ActivityGate>

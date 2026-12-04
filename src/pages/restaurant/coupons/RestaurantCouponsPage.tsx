@@ -11,6 +11,7 @@ import { LoadingState } from '../../../components/ui/StateViews';
 import { RestaurantEngagementService } from '../../../services/domains/restaurant/RestaurantEngagementService';
 import type { RestaurantCoupon } from '../../../services/domains/restaurant/types';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
+import { ConfirmModal } from '../shared/ConfirmModal';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 
@@ -40,6 +41,7 @@ export const RestaurantCouponsPage: React.FC = () => {
   const [form, setForm] = useState<CouponForm | null>(null);
   const [test, setTest] = useState<{ code: string; total: number; result: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<RestaurantCoupon | null>(null);
 
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
@@ -104,11 +106,7 @@ export const RestaurantCouponsPage: React.FC = () => {
             }
             catch (e) { toast.error(e instanceof Error ? e.message : 'فشل.'); }
           }}>{c.isActive ? <CheckCircle2 className="h-3.5 w-3.5 text-success" /> : <span className="text-[10px] font-bold text-muted">تفعيل</span>}</Button>
-          <Button size="sm" variant="ghost" onClick={() => {
-            if (!confirm(`حذف الكوبون ${c.code}؟`)) return;
-            try { service.deleteCoupon(c.id); toast.success('تم الحذف.'); load(); }
-            catch (e) { toast.error(e instanceof Error ? e.message : 'فشل الحذف.'); }
-          }}><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
+          <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(c)}><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
         </div>
       ),
     },
@@ -216,6 +214,21 @@ export const RestaurantCouponsPage: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      <ConfirmModal
+        open={!!deleteTarget}
+        title="حذف الكوبون"
+        message={`حذف الكوبون ${deleteTarget?.code ?? ''}؟`}
+        confirmLabel="حذف"
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          if (!target) return;
+          try { service.deleteCoupon(target.id); toast.success('تم الحذف.'); load(); }
+          catch (e) { toast.error(e instanceof Error ? e.message : 'فشل الحذف.'); }
+        }}
+      />
     </div>
   );
 };

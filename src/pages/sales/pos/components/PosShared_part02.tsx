@@ -1,6 +1,7 @@
 import React from 'react';
 import { X } from 'lucide-react';
 import { addControlId, hasFormControl } from './PosShared_part01';
+import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActivityCopy';
 
 export const Field: React.FC<{ label: string; id?: string; children: React.ReactNode }> = ({ label, id, children }) => {
   const controlId = id || `field-${label.replace(/\s+/g, '-').toLowerCase()}`;
@@ -29,11 +30,13 @@ export const Modal: React.FC<{
   icon: React.ReactNode;
   onClose: () => void;
   children: React.ReactNode;
-}> = ({ title, icon, onClose, children }) => (
+}> = ({ title, icon, onClose, children }) => {
+  const copy = usePosActivityCopy();
+  return (
   <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
     <button
       type="button"
-      aria-label="إغلاق النافذة"
+      aria-label={copy.closeDialogAriaLabel}
       className="absolute inset-0 h-full w-full border-0 bg-primary/50 p-0 backdrop-blur-sm"
       onClick={onClose}
     />
@@ -48,11 +51,12 @@ export const Modal: React.FC<{
           {icon}
           <h2 className="text-sm font-black text-ink">{title}</h2>
         </div>
-        <button onClick={onClose} aria-label="إغلاق النافذة" className="text-muted hover:text-ink">
+        <button onClick={onClose} aria-label={copy.closeDialogAriaLabel} className="text-muted hover:text-ink">
           <X className="w-5 h-5" />
         </button>
       </div>
       <div className="p-5 max-h-[70vh] overflow-y-auto">{children}</div>
     </div>
   </div>
-);
+  );
+};
