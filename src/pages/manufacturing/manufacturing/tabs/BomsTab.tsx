@@ -111,10 +111,10 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         substituteProductId: item.substituteProductId || undefined,
       }));
 
-  const create = (event: React.FormEvent) => {
+  const create = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
-      service.createBom({
+      await service.createBom({
         productId: form.productId,
         name: form.name,
         version: form.version,
@@ -149,8 +149,8 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
 
   const saveRouting = () => {
     if (!routingBom) return;
-    run(() => {
-      service.setBomOperations(routingBom.id, routingOps
+    run(async () => {
+      await service.setBomOperations(routingBom.id, routingOps
         .filter((op) => op.workCenterId)
         .map(opToPayload));
       setRoutingBom(null);
@@ -159,11 +159,11 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
 
   const approveRouting = () => {
     if (!routingBom) return;
-    run(() => {
-      service.setBomOperations(routingBom.id, routingOps
+    run(async () => {
+      await service.setBomOperations(routingBom.id, routingOps
         .filter((op) => op.workCenterId)
         .map(opToPayload));
-      service.approveBomRouting(routingBom.id);
+      await service.approveBomRouting(routingBom.id);
       setRoutingBom(null);
     }, 'تم اعتماد مسار التصنيع.');
   };
@@ -182,11 +182,11 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
     setEditItems((bom.items || []).map(itemDraft));
   };
 
-  const saveEdit = () => {
+  const saveEdit = async () => {
     if (!editingBom || editBusy) return;
     setEditBusy(true);
     try {
-      service.updateBom(editingBom.id, {
+      await service.updateBom(editingBom.id, {
         expectedVersion: editingVersion,
         name: editForm.name,
         version: editForm.version,
@@ -214,11 +214,11 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
   };
 
   /** نسخ BOM بالكامل (مكوّنات + توجيه) كمسودة جديدة لنفس المنتج. */
-  const duplicateBom = (bom: any) => {
+  const duplicateBom = async (bom: any) => {
     try {
       const full = service.getBom(bom.id);
       const ops = service.getBomOperations(bom.id) || [];
-      const copy = service.createBom({
+      const copy = await service.createBom({
         productId: full.productId,
         name: `${full.name} (نسخة)`,
         version: full.version,
@@ -229,7 +229,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         items: toItemPayload((full.items || []).map(itemDraft)),
       });
       if (ops.length) {
-        service.setBomOperations(copy.id, ops.map(opFromRecord).filter((op) => op.workCenterId).map(opToPayload));
+        await service.setBomOperations(copy.id, ops.map(opFromRecord).filter((op) => op.workCenterId).map(opToPayload));
       }
       toast.success('تم نسخ BOM كمسودة جديدة.');
       reload();
@@ -308,8 +308,8 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
     }
   };
 
-  const run = (action: () => void, success: string) => {
-    try { action(); toast.success(success); reload(); }
+  const run = async (action: () => unknown, success: string) => {
+    try { await action(); toast.success(success); reload(); }
     catch (error: any) { toast.error(error?.message || 'تعذر تنفيذ الإجراء.'); }
   };
 

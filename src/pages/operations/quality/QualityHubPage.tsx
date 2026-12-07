@@ -5,6 +5,7 @@ import { QmsService } from '../../../services/domains/operations/QmsService';
 import { QmsLabService, QmsAuditService } from '../../../services/domains/operations/QmsLabAuditService';
 import { QualityHubService } from '../../../services/domains/operations/QualityHubService';
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { DashboardTab } from './tabs/DashboardTab';
 import { PlansTab } from './tabs/PlansTab';
 import { IncomingTab } from './tabs/IncomingTab';
@@ -40,7 +41,7 @@ export interface QmsServices {
   legacy: QualityHubService;
   lab: QmsLabService;
   audit: QmsAuditService;
-  mfg: ManufacturingService | null;
+  mfg: RoutedManufacturingService | null;
 }
 
 export const QualityHubPage: React.FC = () => {
@@ -49,7 +50,7 @@ export const QualityHubPage: React.FC = () => {
     legacy: new QualityHubService(),
     lab: new QmsLabService(),
     audit: new QmsAuditService(),
-    mfg: (() => { try { return new ManufacturingService(); } catch { return null; } })(),
+    mfg: (() => { try { return createRoutedManufacturingService(); } catch { return null; } })(),
   }), []);
   const [tab, setTab] = useState<QmsTabId>('dashboard');
   const [refreshKey, setRefreshKey] = useState(0);

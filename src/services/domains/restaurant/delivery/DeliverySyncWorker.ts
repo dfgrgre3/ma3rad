@@ -227,5 +227,12 @@ export function registerPlaceholderAdapters(): void {
   }
 }
 
+/** Platforms whose status push is NOT implemented (placeholder adapter still registered). */
+export function getUnsupportedDeliveryPlatforms(): string[] {
+  return [...ADAPTER_REGISTRY.values()]
+    .filter((a) => a instanceof PlaceholderAdapter)
+    .map((a) => a.platformName);
+}
+
 // Auto-register placeholders on module load
 registerPlaceholderAdapters();

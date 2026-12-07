@@ -87,7 +87,7 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
     setConsumeQty(String(Math.max(0, row.remaining)));
   };
 
-  const submitConsume = () => {
+  const submitConsume = async () => {
     if (!consume || busy) return;
     const qty = Number(consumeQty);
     if (!Number.isFinite(qty) || qty <= 0) {
@@ -96,7 +96,7 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
     }
     setBusy(true);
     try {
-      service.consumeMaterial(consume.materialId, qty);
+      await service.consumeMaterial(consume.materialId, qty);
       toast.success('تم تسجيل صرف المواد.');
       setConsume(null);
       reload();
@@ -112,7 +112,7 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
     setRetQty(String(Math.max(0, row.netConsumed)));
   };
 
-  const submitReturn = () => {
+  const submitReturn = async () => {
     if (!ret || busy) return;
     const qty = Number(retQty);
     if (!Number.isFinite(qty) || qty <= 0) {
@@ -121,7 +121,7 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
     }
     setBusy(true);
     try {
-      service.returnMaterial(ret.materialId, qty, ret.notes || undefined);
+      await service.returnMaterial(ret.materialId, qty, ret.notes || undefined);
       toast.success('تم تسجيل مرتجع الخامة للمخزن.');
       setRet(null);
       reload();

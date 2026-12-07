@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { DataTable } from '../../../components/ui/DataTable';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -48,7 +49,7 @@ export const IncomingProductsPage: React.FC = () => {
   const today = localDateString();
   const filtered = orders.filter((o) => `${o.orderNumber} ${o.supplierName || ''} ${o.warehouseName || ''} ${o.items.map((i) => `${i.productName} ${i.productCode || ''} ${i.barcode || ''}`).join(' ')}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()) && (!overdueOnly || Boolean(o.expectedDate && o.expectedDate < today)) && (!supplierFilter || o.supplierId === supplierFilter) && (!warehouseFilter || o.warehouseId === warehouseFilter) && (statusFilter === 'ALL' || o.status === statusFilter) && (!dateFrom || Boolean(o.expectedDate && o.expectedDate >= dateFrom)) && (!dateTo || Boolean(o.expectedDate && o.expectedDate <= dateTo)));
   const canUpdate = PermissionService.can(AuthService.getCurrentUser(), 'ui.purchases.incoming.update');
-  const updateFollowUp = (order: IncomingOrder, date: string, notes: string) => { try { service.updateFollowUp(order.id, date || null, notes); load(); toast.success(p.inToastFollowUp); } catch (e: any) { toast.error(e?.message || p.inToastFollowUpError); } };
+  const updateFollowUp = async (order: IncomingOrder, date: string, notes: string) => { try { await routeCall('purchaseOrders.updateFollowUp', service, 'updateFollowUp', [order.id, date || null, notes]); load(); toast.success(p.inToastFollowUp); } catch (e: any) { toast.error(e?.message || p.inToastFollowUpError); } };
   const exportRows = () => filtered.flatMap(order => order.items.filter(item => left(item)>0).map(item => ({
     order: order.orderNumber,
     supplier: order.supplierName,
@@ -91,10 +92,10 @@ export const IncomingProductsPage: React.FC = () => {
     setQuantities(Object.fromEntries(order.items.map((item) => [item.id, left(item) ? String(left(item)) : '0'])));
     setReceiptNotes('');
   };
-  const submitReceipt = () => {
+  const submitReceipt = async () => {
     if (!receipt) return;
     try {
-      const invoice = service.receiveQuantities(receipt.id, Object.fromEntries(Object.entries(quantities).map(([id, value]) => [id, Number(value)])), receiptNotes);
+      const invoice = await routeCall('purchaseOrders.receiveQuantities', service, 'receiveQuantities', [receipt.id, Object.fromEntries(Object.entries(quantities).map(([id, value]) => [id, Number(value)])), receiptNotes]);
       toast.success(purchasingTpl(p.inToastReceiptTemplate, { invoice: invoice.invoiceNumber }));
       setReceipt(null); load();
     } catch (error: any) { toast.error(error?.message || p.inToastReceiptError); }

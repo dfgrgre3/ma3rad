@@ -8,6 +8,7 @@ import { Modal } from '../../../components/ui/Modal';
 import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { RestaurantRecipeService, type FailedRecipeConsumption, type RestaurantRecipe } from '../../../services/domains/restaurant/RestaurantRecipeService';
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
 import { ProductService } from '../../../services/domains/products/ProductService';
@@ -192,9 +193,9 @@ export const RestaurantRecipesPage: React.FC = () => {
         <Card className="border-danger-border bg-danger-soft p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-danger"><AlertTriangle size={16} /> {failedDeductions.length} خصم مكونات لم يُنفَّذ (غالبًا نقص رصيد)</div>
-            <Button size="sm" variant="primary" onClick={() => {
+            <Button size="sm" variant="primary" onClick={async () => {
               try {
-                const r = service.retryFailedConsumptions();
+                const r = await routeCall('restaurantRecipes.retryFailedConsumptions', service, 'retryFailedConsumptions', []);
                 if (r.stillFailed > 0) toast.warning('بعض الخصومات ما زالت متعثرة', `نُفّذ ${r.done} وتعثّر ${r.stillFailed}`);
                 else toast.success(`تم خصم ${r.done} سطر`);
                 load();

@@ -1,4 +1,5 @@
 import { runWithSodOverride } from '../../../utils/sod/runWithSodOverride';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CheckSquare, Search, Check, X, Clock, Loader2, Plus, Filter } from 'lucide-react';
@@ -166,11 +167,11 @@ export const ApprovalsPage: React.FC = () => {
     load();
   }, [load]);
 
-  const decide = (req: ApprovalRequest, approved: boolean) => {
+  const decide = async (req: ApprovalRequest, approved: boolean) => {
     const notes = prompt(approved ? 'ملاحظات الاعتماد (اختياري):' : (req.requestType === 'STOCK_ADJUSTMENT' ? 'سبب رفض طلب المخزون (مطلوب):' : 'سبب الرفض (اختياري):')) || undefined;
     if (!approved && req.requestType === 'STOCK_ADJUSTMENT' && !notes?.trim()) return;
     try {
-      runWithSodOverride((sodOverrideReason) => service.decide(req.id, approved, notes, { sodOverrideReason }));
+      await runWithSodOverride((sodOverrideReason) => routeCall('approvals.decide', service, 'decide', [req.id, approved, notes, { sodOverrideReason }]));
       load();
     } catch (e: any) {
       toast.error(e?.message || 'تعذر تنفيذ القرار.');

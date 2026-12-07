@@ -3,6 +3,7 @@ import { DataTable } from '../../../../components/ui/DataTable';
 import { exportToExcel } from '../../../../utils/export/export';
 import { Coins, Download, FlaskConical, Wrench, Zap } from 'lucide-react';
 import { ManufacturingService, type EnergyConsumptionReport, type ProductEnergyReport } from '../../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../../services/domains/manufacturing/manufacturingLanOps';
 import type { TabProps } from './OverviewTab';
 import { statusBadge } from './OverviewTab';
 
@@ -12,7 +13,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
   const report = data.costReport;
-  const service = React.useMemo(() => new ManufacturingService(), []);
+  const service = React.useMemo(() => createRoutedManufacturingService(), []);
   const [simOrderId, setSimOrderId] = React.useState('');
   const [simScale, setSimScale] = React.useState('1');
   const [simRows, setSimRows] = React.useState<any[] | null>(null);

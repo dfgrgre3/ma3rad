@@ -8,6 +8,7 @@ import {
 import {
   ManufacturingService, type ProductionOrder, type ProductionOrderRelatedDocument,
 } from '../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { OperationsShiftService } from '../../../services/domains/operations/OperationsShiftService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
@@ -87,7 +88,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const toast = useToast();
-  const service = useMemo(() => new ManufacturingService(), []);
+  const service = useMemo(() => createRoutedManufacturingService(), []);
   const can = usePermission();
   const canManage = can('manufacturing.manage');
   const canExport = can('manufacturing.export') || can('manufacturing.view');
@@ -137,8 +138,8 @@ export const ProductionOrderDetailPage: React.FC = () => {
 
   /* ---------------- Actions ---------------- */
 
-  const run = (action: () => void, success: string) => {
-    try { action(); toast.success(success); load(); }
+  const run = async (action: () => unknown, success: string) => {
+    try { await action(); toast.success(success); load(); }
     catch (error: any) { toast.error(error?.message || 'تعذر تنفيذ الإجراء.'); }
   };
 
@@ -198,21 +199,21 @@ export const ProductionOrderDetailPage: React.FC = () => {
     openActionModal({ kind: 'receive', order: ord }, String(Math.max(0, remaining)));
   };
 
-  const submitActionModal = () => {
+  const submitActionModal = async () => {
     if (!actionModal || modalBusy) return;
     setModalBusy(true);
     try {
       if (actionModal.kind === 'consume') {
-        service.consumeMaterial(actionModal.material.id, Number(modalQty));
+        await service.consumeMaterial(actionModal.material.id, Number(modalQty));
         toast.success('تم تسجيل صرف المواد.');
       } else if (actionModal.kind === 'completeOp') {
-        service.completeOperation(actionModal.operation.id, Number(modalQty));
+        await service.completeOperation(actionModal.operation.id, Number(modalQty));
         toast.success('تم إكمال العملية.');
       } else if (actionModal.kind === 'skipOp') {
-        service.skipOperation(actionModal.operation.id, modalReason || undefined);
+        await service.skipOperation(actionModal.operation.id, modalReason || undefined);
         toast.success('تم تخطي العملية.');
       } else if (actionModal.kind === 'downtime') {
-        service.recordDowntime({
+        await service.recordDowntime({
           operationId: actionModal.operation.id,
           workCenterId: actionModal.operation.workCenterId,
           productionOrderId: actionModal.order.id,
@@ -221,7 +222,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
         });
         toast.success('تم تسجيل التوقف.');
       } else if (actionModal.kind === 'reject') {
-        service.rejectProductionOrder(actionModal.order.id, modalReason || undefined);
+        await service.rejectProductionOrder(actionModal.order.id, modalReason || undefined);
         toast.success('تم رفض أمر الإنتاج.');
       } else if (actionModal.kind === 'receive') {
         const ord = actionModal.order;
@@ -229,10 +230,10 @@ export const ProductionOrderDetailPage: React.FC = () => {
         const remaining = Number(ord.quantity) - produced;
         const qty = modalQty === '' ? remaining : Number(modalQty);
         const partial = qty < remaining - 1e-6;
-        service.completeOrder(ord.id, qty);
+        await service.completeOrder(ord.id, qty);
         toast.success(partial ? 'تم تسجيل استلام إنتاج جزئي.' : 'تم إكمال الأمر.');
       } else if (actionModal.kind === 'editOrder') {
-        service.updateProductionOrder(actionModal.order.id, {
+        await service.updateProductionOrder(actionModal.order.id, {
           priority: editOrderForm.priority as any,
           startDate: editOrderForm.startDate || null,
           dueDate: editOrderForm.dueDate || null,

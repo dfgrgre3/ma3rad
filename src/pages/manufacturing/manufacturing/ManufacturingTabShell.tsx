@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Factory, Loader2, MonitorSmartphone, RefreshCw } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { ProductService } from '../../../services/domains/products/ProductService';
 import { BranchService } from '../../../services/domains/organization/BranchService';
 import { SiteService, type OrgSite } from '../../../services/domains/organization/SiteService';
@@ -18,7 +19,7 @@ import { getProfileWorkflows } from '../../../config/businessProfiles';
 import { EMPTY_DATA, TABS, type ManufacturingData, type ManufacturingTab } from './manufacturingShared';
 
 export interface ManufacturingShared {
-  service: ManufacturingService;
+  service: RoutedManufacturingService;
   data: ManufacturingData;
   reload: () => void;
   canManage: boolean;
@@ -28,7 +29,7 @@ export interface ManufacturingShared {
 }
 
 export const ManufacturingTabShell: React.FC<{ tab: ManufacturingTab; children: (shared: ManufacturingShared) => React.ReactNode }> = ({ tab, children }) => {
-  const service = useMemo(() => new ManufacturingService(), []);
+  const service = useMemo(() => createRoutedManufacturingService(), []);
   const toast = useToast();
   const navigate = useNavigate();
   const can = usePermission();

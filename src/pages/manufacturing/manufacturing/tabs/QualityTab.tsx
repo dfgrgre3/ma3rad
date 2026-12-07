@@ -36,10 +36,10 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
 
   const activeDefectCodes = (data.defectCodes || []).filter((code: any) => code.isActive !== false);
 
-  const create = (event: React.FormEvent) => {
+  const create = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
-      service.createQualityCheck({
+      await service.createQualityCheck({
         productionOrderId: form.productionOrderId,
         operationId: form.operationId || undefined,
         inspectionType: form.inspectionType as any,
@@ -64,10 +64,10 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
     }
   };
 
-  const createDefect = (event: React.FormEvent) => {
+  const createDefect = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
-      service.createDefectCode({
+      await service.createDefectCode({
         code: defectForm.code,
         name: defectForm.name,
         branchId: defectForm.branchId || undefined,
@@ -108,11 +108,11 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
     setEditDefects((check.defects || []).map((d: any) => ({ defectCodeId: d.defectCodeId, quantity: String(d.quantity ?? '') })));
   };
 
-  const saveEditCheck = () => {
+  const saveEditCheck = async () => {
     if (!editingCheck || editBusy) return;
     setEditBusy(true);
     try {
-      service.updateQualityCheck(editingCheck.id, {
+      await service.updateQualityCheck(editingCheck.id, {
         inspectionType: editForm.inspectionType as any,
         result: editForm.result as any,
         quantityInspected: Number(editForm.quantityInspected) || 0,
@@ -136,11 +136,11 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
     }
   };
 
-  const recordDisposition = (check: any) => {
+  const recordDisposition = async (check: any) => {
     const entry = dispositionForm[check.id];
     if (!entry?.disposition) return;
     try {
-      service.recordQualityDisposition(check.id, entry.disposition as any, Number(entry.quantity) || 0);
+      await service.recordQualityDisposition(check.id, entry.disposition as any, Number(entry.quantity) || 0);
       toast.success('تم تسجيل قرار المعالجة.');
       reload();
     } catch (error: any) {
@@ -148,14 +148,14 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
     }
   };
 
-  const createRework = (check: any) => {
+  const createRework = async (check: any) => {
     const qty = Number(check.dispositionQty) || Number(check.quantityRejected) || 0;
     if (!check.productionOrderId || qty <= 0) {
       toast.error('لا يمكن إنشاء أمر إعادة عمل بدون أمر إنتاج أو كمية مرفوضة.');
       return;
     }
     try {
-      const rework = service.createReworkOrder(check.productionOrderId, qty, { qualityCheckId: check.id });
+      const rework = await service.createReworkOrder(check.productionOrderId, qty, { qualityCheckId: check.id });
       toast.success(`تم إنشاء أمر إعادة العمل ${rework.orderNumber}.`);
       reload();
     } catch (error: any) {

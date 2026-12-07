@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   CheckCircle2, ClipboardList, FileSpreadsheet, FileText, History,
@@ -101,7 +102,7 @@ export const PurchaseRequestDetailPage: React.FC = () => {
 
   /* ---------------- Actions ---------------- */
 
-  const decide = (status: 'APPROVED' | 'REJECTED' | 'ORDERED' | 'CANCELLED') => {
+  const decide = async (status: 'APPROVED' | 'REJECTED' | 'ORDERED' | 'CANCELLED') => {
     if (!request) return;
     const isLevel2 = (request.estimatedTotal || 0) >= 25000;
     const text =
@@ -112,7 +113,7 @@ export const PurchaseRequestDetailPage: React.FC = () => {
       : p.prdDecisionApproveL1;
     if (!window.confirm(purchasingTpl(p.prdDecisionConfirmTemplate, { action: text, number: request.requestNumber, amount: fmt(request.estimatedTotal || 0) }))) return;
     try {
-      runWithSodOverride((sodOverrideReason) => service.decide(request.id, status, { sodOverrideReason }));
+      await runWithSodOverride((sodOverrideReason) => routeCall('purchaseRequests.decide', service, 'decide', [request.id, status, { sodOverrideReason }]));
       load();
       toast.success(purchasingTpl(p.prdToastDecidedTemplate, { action: text }));
     } catch (e: any) {
@@ -270,12 +271,14 @@ export const PurchaseRequestDetailPage: React.FC = () => {
     );
   }
 
-  const convertToOrder = (input: { supplierId: string; warehouseId?: string }) => {
+  const convertToOrder = async (input: { supplierId: string; warehouseId?: string }) => {
     if (!request) return;
-    const order = service.convertToOrder(request.id, input);
-    toast.success(purchasingTpl(p.prdToastOrderCreatedTemplate, { number: order.orderNumber }));
-    setConverting(false);
-    navigate(`/purchases/orders/${order.id}`);
+    try {
+      const order = await routeCall('purchaseRequests.convertToOrder', service, 'convertToOrder', [request.id, input]);
+      toast.success(purchasingTpl(p.prdToastOrderCreatedTemplate, { number: order.orderNumber }));
+      setConverting(false);
+      navigate(`/purchases/orders/${order.id}`);
+    } catch (e: any) { toast.error(e?.message); }
   };
 
   return (

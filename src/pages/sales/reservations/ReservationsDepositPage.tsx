@@ -202,7 +202,7 @@ export const ReservationsDepositPage: React.FC<ReservationsDepositPageProps> = (
   };
 
   // Handle Record Deposit
-  const handleSaveDeposit = (e: React.FormEvent) => {
+  const handleSaveDeposit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageOrdersDeposits) return;
     if (!depositModalOrder) return;
@@ -218,7 +218,7 @@ export const ReservationsDepositPage: React.FC<ReservationsDepositPageProps> = (
 
     setSubmittingDeposit(true);
     try {
-      orderService.recordDeposit(depositModalOrder.id, amount, depositPaymentType, depositNotes, depositBankAccountId || undefined, depositIdempotency.getKey());
+      await routeCall('orders.recordDeposit', orderService, 'recordDeposit', [depositModalOrder.id, amount, depositPaymentType, depositNotes, depositBankAccountId || undefined, depositIdempotency.getKey()]);
       toast.success(`تم تسجيل عربون بقيمة ${fmtCurrency(amount)} للطلب بنجاح.`);
       setDepositModalOrder(null);
       setDepositAmount('');
@@ -232,12 +232,12 @@ export const ReservationsDepositPage: React.FC<ReservationsDepositPageProps> = (
     }
   };
 
-  const handleRefundDeposit = (deposit: OrderDeposit) => {
+  const handleRefundDeposit = async (deposit: OrderDeposit) => {
     if (!canManageOrdersDeposits || deposit.refundable <= 0) return;
     const reason = window.prompt(`سبب رد العربون ${deposit.depositNumber} (${fmtCurrency(deposit.amount)}):`);
     if (reason === null) return;
     try {
-      orderService.refundDeposit(deposit.id, reason);
+      await routeCall('orders.refundDeposit', orderService, 'refundDeposit', [deposit.id, reason]);
       toast.success(`تم رد العربون ${deposit.depositNumber} بنجاح.`);
       loadData();
     } catch (e: any) {

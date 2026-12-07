@@ -280,7 +280,7 @@ export const QuotationsPage: React.FC = () => {
     + form.serviceLines.reduce((s, l) => s + l.quantity * l.unitPrice - (l.discountAmount || 0), 0);
   const total = Math.max(0, subtotal - (Number(form.discount) || 0) + (Number(form.tax) || 0));
 
-  const submitForm = (e: React.FormEvent) => {
+  const submitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     const items = form.lines.filter((l) => l.productId && l.quantity > 0);
     const serviceItems = form.serviceLines.filter((line) => line.description.trim() && line.quantity > 0);
@@ -319,10 +319,10 @@ export const QuotationsPage: React.FC = () => {
         })),
       };
       if (editingId) {
-        service.updateQuotation(editingId, { ...payload, expectedVersion: editingVersion });
+        await routeCall('quotations.updateQuotation', service, 'updateQuotation', [editingId, { ...payload, expectedVersion: editingVersion }]);
         fieldService.setRecordValues('quotations', editingId, operationalFieldValues, 'update');
       } else {
-        const created = service.createQuotation(payload);
+        const created = await routeCall('quotations.createQuotation', service, 'createQuotation', [payload]);
         fieldService.setRecordValues('quotations', created.id, operationalFieldValues, 'create');
       }
       setOperationalFieldValues({});
@@ -365,25 +365,25 @@ export const QuotationsPage: React.FC = () => {
     }
   };
 
-  const cancelQuotation = (quotation: Quotation) => {
+  const cancelQuotation = async (quotation: Quotation) => {
     if (!window.confirm(tpl('confirm-cancel', 'إلغاء عرض السعر {number}؟', { number: quotation.quotationNumber }))) return;
-    try { service.setStatus(quotation.id, 'CANCELLED'); load(); setDetail(null); }
+    try { await routeCall('quotations.setStatus', service, 'setStatus', [quotation.id, 'CANCELLED']); load(); setDetail(null); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
-  const reopenQuotation = (quotation: Quotation) => {
-    try { service.setStatus(quotation.id, 'PENDING'); load(); setDetail(null); }
+  const reopenQuotation = async (quotation: Quotation) => {
+    try { await routeCall('quotations.setStatus', service, 'setStatus', [quotation.id, 'PENDING']); load(); setDetail(null); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
-  const deleteQuotation = (quotation: Quotation) => {
+  const deleteQuotation = async (quotation: Quotation) => {
     if (!window.confirm(tpl('confirm-delete', 'حذف عرض السعر {number} نهائياً؟', { number: quotation.quotationNumber }))) return;
-    try { service.deleteQuotation(quotation.id); load(); setDetail(null); }
+    try { await routeCall('quotations.deleteQuotation', service, 'deleteQuotation', [quotation.id]); load(); setDetail(null); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
-  const duplicate = (quotation: Quotation) => {
-    try { service.duplicateQuotation(quotation.id); load(); }
+  const duplicate = async (quotation: Quotation) => {
+    try { await routeCall('quotations.duplicateQuotation', service, 'duplicateQuotation', [quotation.id]); load(); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
@@ -401,12 +401,12 @@ export const QuotationsPage: React.FC = () => {
     setFollowUpNotes(full.followUpNotes || '');
   };
 
-  const submitFollowUp = (e: React.FormEvent) => {
+  const submitFollowUp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!followUpTarget) return;
     setSaving(true);
     try {
-      service.scheduleFollowUp(followUpTarget.id, followUpDate || null, followUpNotes || null);
+      await routeCall('quotations.scheduleFollowUp', service, 'scheduleFollowUp', [followUpTarget.id, followUpDate || null, followUpNotes || null]);
       setFollowUpTarget(null);
       load();
     } catch (err: any) {
@@ -416,9 +416,9 @@ export const QuotationsPage: React.FC = () => {
     }
   };
 
-  const logContact = (quotation: Quotation) => {
+  const logContact = async (quotation: Quotation) => {
     try {
-      service.recordContact(quotation.id, `تم التواصل مع العميل بتاريخ ${localDateString()}`);
+      await routeCall('quotations.recordContact', service, 'recordContact', [quotation.id, `تم التواصل مع العميل بتاريخ ${localDateString()}`]);
       load();
     } catch (err: any) {
       toast.error(err?.message || L('toast-contact-error', 'تعذر تسجيل التواصل.'));
@@ -432,15 +432,15 @@ export const QuotationsPage: React.FC = () => {
     setOrderNotes(tpl('order-notes-template', 'طلب مبيعات من عرض السعر {number}', { number: quotation.quotationNumber }));
   };
 
-  const submitConvertOrder = (e: React.FormEvent) => {
+  const submitConvertOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!orderTarget) return;
     setSaving(true);
     try {
-      const order = service.convertToOrder(orderTarget.id, {
+      const order = await routeCall('quotations.convertToOrder', service, 'convertToOrder', [orderTarget.id, {
         expectedDeliveryDate: orderDeliveryDate || undefined,
         notes: orderNotes || undefined,
-      });
+      }]);
       setOrderTarget(null);
       setDetail(null);
       load();

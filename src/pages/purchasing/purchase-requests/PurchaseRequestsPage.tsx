@@ -1,4 +1,5 @@
 import { runWithSodOverride } from '../../../utils/sod/runWithSodOverride';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   ClipboardList, Plus, Search, FileText, Loader2, X, Trash2,
@@ -175,7 +176,7 @@ export const PurchaseRequestsPage: React.FC = () => {
 
   const estimated = lines.reduce((s, l) => s + l.quantityM2 * l.estimatedUnitCost, 0);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const payload = lines.filter((l) => l.productId && l.quantityM2 > 0);
     if (payload.length === 0) return toast.warning(p.reqAddItemWarn);
@@ -188,7 +189,8 @@ export const PurchaseRequestsPage: React.FC = () => {
         notes: notes || undefined,
         items: payload,
       };
-      if (editingId) service.updateRequest(editingId, input); else service.createRequest(input);
+      if (editingId) await routeCall('purchaseRequests.updateRequest', service, 'updateRequest', [editingId, input]);
+      else await routeCall('purchaseRequests.createRequest', service, 'createRequest', [input]);
       setModalOpen(false);
       load();
     } catch (err: any) {
@@ -203,16 +205,18 @@ export const PurchaseRequestsPage: React.FC = () => {
     catch (e: any) { toast.error(e?.message || p.reqPrintError); }
   };
 
-  const convertToOrder = (input: { supplierId: string; warehouseId?: string }) => {
+  const convertToOrder = async (input: { supplierId: string; warehouseId?: string }) => {
     if (!convertTarget) return;
-    const order = service.convertToOrder(convertTarget.id, input);
-    toast.success(purchasingTpl(p.reqConvertedTemplate, { order: p.purchaseOrderNoun, number: order.orderNumber }));
-    setConvertTarget(null);
-    load();
-    navigate(`/purchases/orders/${order.id}`);
+    try {
+      const order = await routeCall('purchaseRequests.convertToOrder', service, 'convertToOrder', [convertTarget.id, input]);
+      toast.success(purchasingTpl(p.reqConvertedTemplate, { order: p.purchaseOrderNoun, number: order.orderNumber }));
+      setConvertTarget(null);
+      load();
+      navigate(`/purchases/orders/${order.id}`);
+    } catch (e: any) { toast.error(e?.message); }
   };
 
-  const decide = (r: PurchaseRequest, status: 'APPROVED' | 'REJECTED' | 'ORDERED' | 'CANCELLED') => {
+  const decide = async (r: PurchaseRequest, status: 'APPROVED' | 'REJECTED' | 'ORDERED' | 'CANCELLED') => {
     const isLevel2 = (r.estimatedTotal || 0) >= 25000;
     const text =
       status === 'REJECTED'
@@ -227,7 +231,7 @@ export const PurchaseRequestsPage: React.FC = () => {
 
     if (!confirm(purchasingTpl(p.reqConfirmTemplate, { action: text, number: r.requestNumber, amount: fmt(r.estimatedTotal || 0) }))) return;
     try {
-      runWithSodOverride((sodOverrideReason) => service.decide(r.id, status, { sodOverrideReason }));
+      await runWithSodOverride((sodOverrideReason) => routeCall('purchaseRequests.decide', service, 'decide', [r.id, status, { sodOverrideReason }]));
       load();
     } catch (e: any) {
       toast.warning(e?.message);

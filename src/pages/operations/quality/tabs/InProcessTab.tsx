@@ -40,11 +40,11 @@ export const InProcessTab: React.FC<Props> = ({ services, refreshKey, onChanged 
     [selectedOrder]
   );
 
-  const startInspection = (e: React.FormEvent) => {
+  const startInspection = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!mfg || !newCheck.orderId) return;
     try {
-      const created = mfg.createQualityCheck({
+      const created = await mfg.createQualityCheck({
         productionOrderId: newCheck.orderId,
         inspectionType: 'IN_PROCESS',
         operationId: newCheck.operationId || undefined,
@@ -60,10 +60,10 @@ export const InProcessTab: React.FC<Props> = ({ services, refreshKey, onChanged 
     } catch (err: any) { setError(err?.message || 'تعذر إنشاء الفحص'); }
   };
 
-  const decide = (check: QualityCheck, result: 'PASS' | 'FAIL' | 'CONDITIONAL', notes?: string) => {
+  const decide = async (check: QualityCheck, result: 'PASS' | 'FAIL' | 'CONDITIONAL', notes?: string) => {
     if (!mfg) return;
     try {
-      mfg.updateQualityCheck(check.id, { result, notes } as any);
+      await mfg.updateQualityCheck(check.id, { result, notes } as any);
       setActiveCheck(null); reload(); onChanged(); setError('');
     } catch (err: any) { setError(err?.message || 'تعذر تحديث النتيجة'); }
   };

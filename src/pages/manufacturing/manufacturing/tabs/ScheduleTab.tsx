@@ -91,11 +91,11 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
     });
   };
 
-  const submitEdit = () => {
+  const submitEdit = async () => {
     if (!edit || busy) return;
     setBusy(true);
     try {
-      service.updateProductionOrder(edit.orderId, {
+      await service.updateProductionOrder(edit.orderId, {
         priority: edit.priority as any,
         startDate: edit.startDate || null,
         dueDate: edit.dueDate || null,

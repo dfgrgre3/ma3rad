@@ -37,18 +37,18 @@ export const FinalTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =
   }, [qms, mfg]);
   useEffect(() => { reload(); }, [reload, refreshKey]);
 
-  const decideCheck = (check: any, result: 'PASS' | 'FAIL' | 'CONDITIONAL') => {
+  const decideCheck = async (check: any, result: 'PASS' | 'FAIL' | 'CONDITIONAL') => {
     if (!mfg) return;
     try {
-      mfg.updateQualityCheck(check.id, { result } as any);
+      await mfg.updateQualityCheck(check.id, { result } as any);
       setActiveCheck(null); reload(); onChanged(); setError('');
     } catch (e: any) { setError(e?.message || 'تعذر تحديث النتيجة'); }
   };
 
-  const dispose = (checkId: string, disposition: 'ACCEPT' | 'SCRAP' | 'REWORK' | 'RETURN', qty: number) => {
+  const dispose = async (checkId: string, disposition: 'ACCEPT' | 'SCRAP' | 'REWORK' | 'RETURN', qty: number) => {
     if (!mfg) return;
     try {
-      mfg.recordQualityDisposition(checkId, disposition, qty);
+      await mfg.recordQualityDisposition(checkId, disposition, qty);
       reload(); onChanged(); setError('');
     } catch (e: any) { setError(e?.message || 'تعذر تسجيل القرار'); }
   };
@@ -87,13 +87,13 @@ export const FinalTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =
 
       <div className="flex flex-wrap gap-2">
         {mfg && (
-          <button onClick={() => {
+          <button onClick={async () => {
             const order = prompt('رقم أمر الإنتاج (order id أو order number)?');
             if (!order) return;
             try {
               const ord = mfg.getProductionOrders().find((o: any) => o.id === order || o.orderNumber === order);
               if (!ord) throw new Error('الأمر غير موجود');
-              const c = mfg.createQualityCheck({ productionOrderId: ord.id, inspectionType: 'FINAL', result: 'PENDING', quantityInspected: ord.quantity } as any);
+              const c = await mfg.createQualityCheck({ productionOrderId: ord.id, inspectionType: 'FINAL', result: 'PENDING', quantityInspected: ord.quantity } as any);
               reload(); onChanged(); setActiveCheck(c);
             } catch (e: any) { setError(e?.message); }
           }} className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-bold text-white"><Play className="h-3.5 w-3.5" /> إنشاء فحص نهائي</button>

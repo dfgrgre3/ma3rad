@@ -13,8 +13,8 @@ export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
   const canCreatePo = can('ui.purchases.orders.create');
   const [mpsForm, setMpsForm] = React.useState({ productId: '', quantity: '', needDate: '', warehouseId: '', notes: '' });
   const [targetSiteId, setTargetSiteId] = React.useState('');
-  const run = (action: () => void, success: string) => {
-    try { action(); toast.success(success); reload(); }
+  const run = async (action: () => unknown, success: string) => {
+    try { await action(); toast.success(success); reload(); }
     catch (error: any) { toast.error(error?.message || 'تعذر تنفيذ الإجراء.'); }
   };
 
@@ -78,9 +78,9 @@ export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
           <button
             className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white"
             title="تجميع الاحتياجات حسب المورد وإنشاء أوامر شراء مسودة مباشرة — المتبقي بلا مورد يُترك لطلبات الشراء"
-            onClick={() => {
+            onClick={async () => {
               try {
-                const result = service.createPurchaseOrdersFromMrp();
+                const result = await service.createPurchaseOrdersFromMrp();
                 const skippedNote = result.skipped.length > 0 ? ` — ${result.skipped.length} حاجة بلا مورد محدد (استخدم طلبات الشراء)` : '';
                 toast.success(`تم إنشاء ${result.orders.length} أمر شراء مجمّع حسب المورد${skippedNote}.`);
                 reload();

@@ -1,12 +1,13 @@
 import React from 'react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import type { ManufacturingService } from '../../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../../services/domains/manufacturing/manufacturingLanOps';
 import type { ManufacturingData } from '../manufacturingShared';
 import { OeePanel } from '../OeePanel';
 
 interface ToastApi { success: (message: string) => void; error: (message: string) => void }
 export interface TabProps {
-  service: ManufacturingService;
+  service: RoutedManufacturingService;
   data: ManufacturingData;
   reload: () => void;
   canManage: boolean;
@@ -187,9 +188,9 @@ export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canMana
             {canManage && data.purchaseSuggestions.length > 0 && (
               <button
                 className="rounded-lg bg-success px-3 py-1 text-xs font-bold text-white"
-                onClick={() => {
+                onClick={async () => {
                   try {
-                    const created = service.createPurchaseRequestsFromShortages();
+                    const created = await service.createPurchaseRequestsFromShortages();
                     toast.success(`تم إنشاء ${created.length} طلب شراء: ${created.map((row) => row.requestNumber).join('، ')}`);
                     reload();
                   } catch (error: any) {

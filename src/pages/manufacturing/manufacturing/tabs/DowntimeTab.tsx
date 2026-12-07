@@ -76,7 +76,7 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
 
   const openForm = () => setForm({ ...EMPTY_FORM });
 
-  const submit = () => {
+  const submit = async () => {
     if (!form || busy) return;
     const minutes = Number(form.minutes);
     if (!Number.isFinite(minutes) || minutes <= 0) {
@@ -85,7 +85,7 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
     }
     setBusy(true);
     try {
-      service.recordDowntime({
+      await service.recordDowntime({
         workCenterId: form.workCenterId || undefined,
         productionOrderId: form.productionOrderId || undefined,
         minutes,
@@ -104,9 +104,9 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
     }
   };
 
-  const requestMaintenance = (row: any) => {
+  const requestMaintenance = async (row: any) => {
     try {
-      service.createMaintenance({
+      await service.createMaintenance({
         workCenterId: row.workCenterId || undefined,
         equipmentName: row.workCenterName || 'معدات الإنتاج',
         maintenanceType: 'CORRECTIVE',

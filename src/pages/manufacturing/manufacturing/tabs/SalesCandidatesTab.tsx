@@ -22,7 +22,7 @@ export const SalesCandidatesTab: React.FC<TabProps> = ({ service, data, reload, 
     setForm({ quantity: String(row.quantity), priority: 'MEDIUM', startDate: '', dueDate: '', notes: '' });
   };
 
-  const createFromItem = () => {
+  const createFromItem = async () => {
     if (!selected) return;
     const quantity = form.quantity === '' ? undefined : Number(form.quantity);
     if (quantity !== undefined && (!Number.isFinite(quantity) || quantity <= 0)) {
@@ -31,7 +31,7 @@ export const SalesCandidatesTab: React.FC<TabProps> = ({ service, data, reload, 
     }
     setBusy(true);
     try {
-      const order = service.createProductionOrderFromSalesItem(selected.orderItemId, {
+      const order = await service.createProductionOrderFromSalesItem(selected.orderItemId, {
         quantity,
         priority: form.priority as any,
         startDate: form.startDate || undefined,

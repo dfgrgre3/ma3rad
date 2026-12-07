@@ -5,6 +5,7 @@ import {
   Boxes, Ruler, Banknote, Loader2, Download,
   Upload, GitBranch, Layers, XCircle, ClipboardList,
 } from 'lucide-react';
+import { routeCall } from '../../services/domains/lan/LanClientService';
 import { ProductService, ProductStats } from '../../services/domains/products/ProductService';
 import { ProductFormPreferencesService } from '../../services/domains/products/ProductFormPreferencesService';
 import { InventoryService } from '../../services/domains/inventory/InventoryService';
@@ -40,7 +41,7 @@ import {
   type TabId,
 } from './productFormModel';
 import { PRODUCT_FORM_DEFAULT_FIELDS, PRODUCT_FORM_FIELD_LABELS } from './ProductsView/productFormConstants';
-import { exportProductsToExcel, downloadProductImportTemplate, importProductsFromRows } from './ProductsView/productImportExport';
+import { exportProductsToExcel, downloadProductImportTemplate, importProductsWithServices } from './ProductsView/productImportExport';
 import { useProductFormEditor } from './ProductsView/useProductFormEditor';
 import { ProductsViewFilters } from './ProductsView/ProductsViewFilters';
 import { useProductsActivityCopy } from '../../hooks/pages/products/useProductsActivityCopy';
@@ -393,10 +394,10 @@ export const ProductsView: React.FC = () => {
     }
   };
 
-  const handleDeleteProduct = (id: string) => {
+  const handleDeleteProduct = async (id: string) => {
     if (confirm(pc.confirmDelete)) {
       try {
-        productService.deleteProduct(id);
+        await routeCall('products.deleteProduct', productService, 'deleteProduct', [id]);
         loadProducts();
         loadStats();
         loadLookups();
@@ -461,18 +462,12 @@ export const ProductsView: React.FC = () => {
       // (and header validation) are identical to every other import path.
       const parsed = parseSpreadsheetBuffer(await file.arrayBuffer(), file.name);
       const rawRows = parsed.sheets[0]?.rows ?? [];
-      const result = importProductsFromRows(rawRows, {
-        categories,
-        brands,
-        warehouses,
-        businessConfig,
-        gradeOptions,
-        tracksInventory,
-        categoryService,
-        brandService,
-        productService,
-        inventoryService,
-      });
+      const result = await routeCall(
+        'products.importRows',
+        { importRows: importProductsWithServices },
+        'importRows',
+        [rawRows, { categories, brands, warehouses, businessConfig, gradeOptions, tracksInventory }],
+      );
       created = result.created;
       errors.push(...result.errors);
 

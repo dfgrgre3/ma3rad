@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Ban, CalendarClock, CheckCircle2, ClipboardCheck, Copy, FileSpreadsheet, History,
@@ -112,10 +113,10 @@ export const PurchaseOrderDetailPage: React.FC = () => {
 
   /* ---------------- Actions ---------------- */
 
-  const changeStatus = (status: PurchaseOrderStatus) => {
+  const changeStatus = async (status: PurchaseOrderStatus) => {
     if (!order) return;
     try {
-      service.updateStatus(order.id, status);
+      await routeCall('purchaseOrders.updateStatus', service, 'updateStatus', [order.id, status]);
       load();
       toast.success(p.podToastStatusUpdated);
     } catch (e: any) {
@@ -123,11 +124,11 @@ export const PurchaseOrderDetailPage: React.FC = () => {
     }
   };
 
-  const receive = () => {
+  const receive = async () => {
     if (!order) return;
     setSaving(true);
     try {
-      const invoice = service.receiveOrder(order.id);
+      const invoice = await routeCall('purchaseOrders.receiveOrder', service, 'receiveOrder', [order.id]);
       load();
       toast.success(purchasingTpl(p.podToastReceivedTemplate, { invoice: invoice.invoiceNumber }));
     } catch (e: any) {
@@ -137,12 +138,12 @@ export const PurchaseOrderDetailPage: React.FC = () => {
     }
   };
 
-  const submitFollowUp = (e: React.FormEvent) => {
+  const submitFollowUp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!order || !followUpTarget) return;
     setSaving(true);
     try {
-      service.updateFollowUp(order.id, followUpTarget.expectedDate || null, followUpTarget.notes || '');
+      await routeCall('purchaseOrders.updateFollowUp', service, 'updateFollowUp', [order.id, followUpTarget.expectedDate || null, followUpTarget.notes || '']);
       setFollowUpTarget(null);
       load();
       toast.success(p.podToastFollowUpUpdated);
@@ -153,10 +154,10 @@ export const PurchaseOrderDetailPage: React.FC = () => {
     }
   };
 
-  const duplicateOrder = () => {
+  const duplicateOrder = async () => {
     if (!order) return;
     try {
-      const copy = service.duplicateOrder(order.id);
+      const copy = await routeCall('purchaseOrders.duplicateOrder', service, 'duplicateOrder', [order.id]);
       toast.success(p.podToastDuplicated, copy.orderNumber);
       navigate(`/purchases/orders/${copy.id}`);
     } catch (e: any) {

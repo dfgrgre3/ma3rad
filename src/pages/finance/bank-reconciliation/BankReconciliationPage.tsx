@@ -307,7 +307,7 @@ export const BankReconciliationPage: React.FC = () => {
                           type="checkbox"
                           checked={isChecked}
                           disabled={!canManage}
-                          onChange={() => {}}
+                          onChange={() => toggleCleared(item.id)}
                           onClick={(e) => e.stopPropagation()}
                           className={`w-4 h-4 rounded text-primary focus:ring-primary ${canManage ? 'cursor-pointer' : 'cursor-not-allowed'}`}
                         />

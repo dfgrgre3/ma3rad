@@ -97,9 +97,9 @@ export const ShopFloorTab: React.FC<TabProps> = ({ service, data, reload, canMan
     reload();
   };
 
-  const run = (action: () => void, success: string) => {
+  const run = async (action: () => unknown, success: string) => {
     try {
-      action();
+      await action();
       toast.success(success);
       refresh();
     } catch (error: any) {
@@ -114,19 +114,19 @@ export const ShopFloorTab: React.FC<TabProps> = ({ service, data, reload, canMan
     setDefectId('');
   };
 
-  const submitModal = () => {
+  const submitModal = async () => {
     if (!modal || !order || busy) return;
     setBusy(true);
     try {
       const n = Number(qty);
       if (modal.kind === 'completeOp' && modal.operation) {
-        service.completeOperation(modal.operation.id, n);
+        await service.completeOperation(modal.operation.id, n);
         toast.success('تم إكمال العملية.');
       } else if (modal.kind === 'skipOp' && modal.operation) {
-        service.skipOperation(modal.operation.id, reason || undefined);
+        await service.skipOperation(modal.operation.id, reason || undefined);
         toast.success('تم تخطي العملية.');
       } else if (modal.kind === 'downtime') {
-        service.recordDowntime({
+        await service.recordDowntime({
           operationId: modal.operation?.id || currentOp?.id || undefined,
           workCenterId: modal.operation?.workCenterId || currentOp?.workCenterId || undefined,
           productionOrderId: order.id,
@@ -135,13 +135,13 @@ export const ShopFloorTab: React.FC<TabProps> = ({ service, data, reload, canMan
         });
         toast.success('تم تسجيل التوقف.');
       } else if (modal.kind === 'produce') {
-        service.completeOrder(order.id, n);
+        await service.completeOrder(order.id, n);
         toast.success('تم تسجيل الإنتاج.');
       } else if (modal.kind === 'consume' && modal.material) {
-        service.consumeMaterial(modal.material.id, n);
+        await service.consumeMaterial(modal.material.id, n);
         toast.success('تم تسجيل استهلاك الخامات.');
       } else if (modal.kind === 'qcRequest') {
-        service.createQualityCheck({
+        await service.createQualityCheck({
           productionOrderId: order.id,
           operationId: currentOp?.id || undefined,
           inspectionType: 'IN_PROCESS',
@@ -152,7 +152,7 @@ export const ShopFloorTab: React.FC<TabProps> = ({ service, data, reload, canMan
         toast.success('تم إرسال طلب فحص الجودة.');
       } else if (modal.kind === 'scrap' || modal.kind === 'rework') {
         const disposition = modal.kind === 'scrap' ? 'SCRAP' : 'REWORK';
-        const check = service.createQualityCheck({
+        const check = await service.createQualityCheck({
           productionOrderId: order.id,
           operationId: currentOp?.id || undefined,
           inspectionType: 'IN_PROCESS',
@@ -162,10 +162,10 @@ export const ShopFloorTab: React.FC<TabProps> = ({ service, data, reload, canMan
           defects: defectId ? [{ defectCodeId: defectId, quantity: n }] : undefined,
           notes: reason || undefined,
         });
-        service.recordQualityDisposition(check.id, disposition, n, reason || undefined);
+        await service.recordQualityDisposition(check.id, disposition, n, reason || undefined);
         toast.success(modal.kind === 'scrap' ? 'تم تسجيل الهالك وخصم قيمته.' : 'تم تسجيل إعادة التشغيل وإنشاء أمر إعادة عمل.');
       } else if (modal.kind === 'maintenance') {
-        service.createMaintenance({
+        await service.createMaintenance({
           workCenterId: currentOp?.workCenterId || undefined,
           equipmentName: currentOp?.workCenterName || order.productName || 'معدات الإنتاج',
           maintenanceType: 'CORRECTIVE',

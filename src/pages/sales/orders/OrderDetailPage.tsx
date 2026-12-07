@@ -185,32 +185,32 @@ export const OrderDetailPage: React.FC = () => {
     openWhatsAppChat(order.customerPhone || '', text);
   };
 
-  const advance = () => {
+  const advance = async () => {
     if (!order) return;
     const next: Partial<Record<OrderStatus, OrderStatus>> = {
       PENDING: 'CONFIRMED', CONFIRMED: 'PROCESSING',
     };
     const target = next[order.status];
     if (!target) return;
-    try { service.updateStatus(order.id, target); refresh(); toast.success(ord.toastStatusUpdated); }
+    try { await routeCall('orders.updateStatus', service, 'updateStatus', [order.id, target]); refresh(); toast.success(ord.toastStatusUpdated); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
-  const setStatus = (status: OrderStatus) => {
+  const setStatus = async (status: OrderStatus) => {
     if (!order) return;
-    try { service.updateStatus(order.id, status); refresh(); toast.success(ord.toastStatusUpdated); }
+    try { await routeCall('orders.updateStatus', service, 'updateStatus', [order.id, status]); refresh(); toast.success(ord.toastStatusUpdated); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
-  const cancelOrder = () => {
+  const cancelOrder = async () => {
     if (!order) return;
-    try { service.cancelOrder(order.id); refresh(); toast.success(ord.toastCancelledSuccess); }
+    try { await routeCall('orders.cancelOrder', service, 'cancelOrder', [order.id]); refresh(); toast.success(ord.toastCancelledSuccess); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
-  const removeCancelled = () => {
+  const removeCancelled = async () => {
     if (!order) return;
-    try { service.deleteCancelledOrder(order.id); navigate('/orders'); toast.success(ord.toastDeletedCancelled); }
+    try { await routeCall('orders.deleteCancelledOrder', service, 'deleteCancelledOrder', [order.id]); navigate('/orders'); toast.success(ord.toastDeletedCancelled); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
@@ -226,7 +226,7 @@ export const OrderDetailPage: React.FC = () => {
     setDeliveryNote('');
   };
 
-  const submitDelivery = (e: React.FormEvent) => {
+  const submitDelivery = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!deliveryTarget) return;
     const lines = Object.entries(deliveryLines)
@@ -235,7 +235,7 @@ export const OrderDetailPage: React.FC = () => {
     if (lines.length === 0) return toast.warning(ord.toastDeliveryQty);
     setSaving(true);
     try {
-      service.recordDelivery(deliveryTarget.id, lines, deliveryNote || undefined);
+      await routeCall('orders.recordDelivery', service, 'recordDelivery', [deliveryTarget.id, lines, deliveryNote || undefined]);
       setDeliveryTarget(null);
       refresh();
       toast.success(ord.toastDeliverySaved);
@@ -281,12 +281,12 @@ export const OrderDetailPage: React.FC = () => {
     setDeliveryDateValue(full.expectedDeliveryDate || '');
   };
 
-  const submitDeliveryDate = (e: React.FormEvent) => {
+  const submitDeliveryDate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!deliveryDateTarget) return;
     setSaving(true);
     try {
-      service.updateExpectedDeliveryDate(deliveryDateTarget.id, deliveryDateValue || null);
+      await routeCall('orders.updateExpectedDeliveryDate', service, 'updateExpectedDeliveryDate', [deliveryDateTarget.id, deliveryDateValue || null]);
       setDeliveryDateTarget(null);
       refresh();
       toast.success(ord.toastDeliveryDateSaved);
@@ -303,12 +303,12 @@ export const OrderDetailPage: React.FC = () => {
     setNoteText('');
   };
 
-  const submitNote = (e: React.FormEvent) => {
+  const submitNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!noteTarget) return;
     setSaving(true);
     try {
-      service.addOrderNote(noteTarget.id, noteText);
+      await routeCall('orders.addOrderNote', service, 'addOrderNote', [noteTarget.id, noteText]);
       setNoteTarget(null);
       refresh();
       toast.success(ord.toastNoteSaved);
@@ -319,10 +319,10 @@ export const OrderDetailPage: React.FC = () => {
     }
   };
 
-  const duplicateOrder = () => {
+  const duplicateOrder = async () => {
     if (!order) return;
     try {
-      const copyOrder = service.duplicateOrder(order.id);
+      const copyOrder = await routeCall('orders.duplicateOrder', service, 'duplicateOrder', [order.id]);
       toast.success(salesTpl(ord.toastDuplicatedTemplate, { number: copyOrder.orderNumber }));
       navigate(`/orders/${copyOrder.id}`);
     } catch (e: any) {

@@ -23,10 +23,10 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
   const [downForm, setDownForm] = useState({ workCenterId: '', minutes: '30', reason: '' });
   const [downBusy, setDownBusy] = useState(false);
 
-  const create = (event: React.FormEvent) => {
+  const create = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
-      service.createMaintenance({
+      await service.createMaintenance({
         workCenterId: form.workCenterId || undefined,
         equipmentName: form.equipmentName,
         maintenanceType: form.maintenanceType as any,
@@ -43,11 +43,11 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
     }
   };
 
-  const update = (record: any) => {
+  const update = async (record: any) => {
     const edit = statusEdits[record.id];
     if (!edit?.status) return;
     try {
-      service.updateMaintenance(record.id, {
+      await service.updateMaintenance(record.id, {
         status: edit.status as any,
         cost: edit.cost === '' ? undefined : Number(edit.cost),
       });
@@ -58,7 +58,7 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
     }
   };
 
-  const submitDowntime = () => {
+  const submitDowntime = async () => {
     if (downBusy) return;
     const minutes = Number(downForm.minutes);
     if (!Number.isFinite(minutes) || minutes <= 0) {
@@ -67,7 +67,7 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
     }
     setDownBusy(true);
     try {
-      service.recordDowntime({
+      await service.recordDowntime({
         workCenterId: downForm.workCenterId || undefined,
         minutes,
         reason: downForm.reason || undefined,

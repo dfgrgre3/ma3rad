@@ -165,12 +165,12 @@ export const QuotationDetailPage: React.FC = () => {
     setFollowUpOpen(true);
   };
 
-  const submitFollowUp = (e: React.FormEvent) => {
+  const submitFollowUp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quotation) return;
     setSaving(true);
     try {
-      service.scheduleFollowUp(quotation.id, followUpDate || null, followUpNotes || null);
+      await routeCall('quotations.scheduleFollowUp', service, 'scheduleFollowUp', [quotation.id, followUpDate || null, followUpNotes || null]);
       setFollowUpOpen(false);
       load();
       toast.success(L('toast-followup-saved', 'تم حفظ المتابعة.'));
@@ -188,15 +188,15 @@ export const QuotationDetailPage: React.FC = () => {
     setOrderOpen(true);
   };
 
-  const submitConvertOrder = (e: React.FormEvent) => {
+  const submitConvertOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quotation) return;
     setSaving(true);
     try {
-      const order = service.convertToOrder(quotation.id, {
+      const order = await routeCall('quotations.convertToOrder', service, 'convertToOrder', [quotation.id, {
         expectedDeliveryDate: orderDeliveryDate || undefined,
         notes: orderNotes || undefined,
-      });
+      }]);
       setOrderOpen(false);
       load();
       toast.success(tpl('toast-order-created', 'تم إنشاء الطلب {number} بنجاح.', { number: order.orderNumber }));
@@ -237,36 +237,36 @@ export const QuotationDetailPage: React.FC = () => {
     }
   };
 
-  const runSimple = (action: () => void, success: string) => {
-    try { action(); load(); toast.success(success); }
+  const runSimple = async (action: () => unknown, success: string) => {
+    try { await action(); load(); toast.success(success); }
     catch (err: any) { toast.error(err?.message || L('toast-generic-error', 'تعذر تنفيذ الإجراء.')); }
   };
 
   const cancelQuotation = () => {
     if (!quotation) return;
     if (!window.confirm(tpl('confirm-cancel', 'إلغاء عرض السعر {number}؟', { number: quotation.quotationNumber }))) return;
-    runSimple(() => service.setStatus(quotation.id, 'CANCELLED'), L('toast-cancelled', 'تم إلغاء عرض السعر.'));
+    runSimple(async () => await routeCall('quotations.setStatus', service, 'setStatus', [quotation.id, 'CANCELLED']), L('toast-cancelled', 'تم إلغاء عرض السعر.'));
   };
 
   const reopenQuotation = () => {
     if (!quotation) return;
-    runSimple(() => service.setStatus(quotation.id, 'PENDING'), L('toast-reopened', 'تمت إعادة فتح عرض السعر.'));
+    runSimple(async () => await routeCall('quotations.setStatus', service, 'setStatus', [quotation.id, 'PENDING']), L('toast-reopened', 'تمت إعادة فتح عرض السعر.'));
   };
 
   const duplicateQuotation = () => {
     if (!quotation) return;
-    runSimple(() => service.duplicateQuotation(quotation.id), L('toast-duplicated', 'تم نسخ عرض السعر.'));
+    runSimple(async () => await routeCall('quotations.duplicateQuotation', service, 'duplicateQuotation', [quotation.id]), L('toast-duplicated', 'تم نسخ عرض السعر.'));
   };
 
   const deleteQuotation = () => {
     if (!quotation) return;
     if (!window.confirm(tpl('confirm-delete', 'حذف عرض السعر {number} نهائياً؟', { number: quotation.quotationNumber }))) return;
-    runSimple(() => service.deleteQuotation(quotation.id), L('toast-deleted', 'تم حذف عرض السعر.'));
+    runSimple(async () => await routeCall('quotations.deleteQuotation', service, 'deleteQuotation', [quotation.id]), L('toast-deleted', 'تم حذف عرض السعر.'));
   };
 
   const logContact = () => {
     if (!quotation) return;
-    runSimple(() => service.recordContact(quotation.id, `تم التواصل مع العميل بتاريخ ${localDateString()}`), L('toast-contact-logged', 'تم تسجيل التواصل.'));
+    runSimple(() => routeCall('quotations.recordContact', service, 'recordContact', [quotation.id, `تم التواصل مع العميل بتاريخ ${localDateString()}`]), L('toast-contact-logged', 'تم تسجيل التواصل.'));
   };
 
   /* ---------------- Header actions ---------------- */

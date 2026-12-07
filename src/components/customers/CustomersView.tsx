@@ -127,9 +127,9 @@ export const CustomersView: React.FC = () => {
       logger.error('فشل في تحميل العملاء:', e instanceof Error ? e : new Error(String(e)));
     }
   }, [search, page, pageSize, fieldFilters, customerService, operationalFieldService]);
-  const handleDeleteCustomer = (customer: any) => {
+  const handleDeleteCustomer = async (customer: any) => {
     if (!window.confirm(`حذف العميل "${customer.name}"؟`)) return;
-    try { customerService.deleteCustomer(customer.id); loadCustomers(); }
+    try { await routeCall('customers.deleteCustomer', customerService, 'deleteCustomer', [customer.id]); loadCustomers(); }
     catch (e: any) { toast.error('تعذر حذف العميل', e?.message); }
   };
   const handleToggleCustomerStatus = async (customer: Customer) => {

@@ -62,13 +62,13 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
     setDefectId('');
   };
 
-  const submitAction = () => {
+  const submitAction = async () => {
     if (!modal || busy) return;
     setBusy(true);
     try {
       const n = Number(qty);
       if (modal.kind === 'qcRequest') {
-        service.createQualityCheck({
+        await service.createQualityCheck({
           productionOrderId: orderId,
           inspectionType: 'FINAL',
           result: 'PENDING',
@@ -78,7 +78,7 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
         toast.success('تم إنشاء طلب فحص جودة.');
       } else {
         const disposition = modal.kind === 'scrap' ? 'SCRAP' : 'REWORK';
-        const check = service.createQualityCheck({
+        const check = await service.createQualityCheck({
           productionOrderId: orderId,
           inspectionType: 'IN_PROCESS',
           result: 'FAIL',
@@ -87,7 +87,7 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
           defects: defectId ? [{ defectCodeId: defectId, quantity: n }] : undefined,
           notes: reason || undefined,
         });
-        service.recordQualityDisposition(check.id, disposition, n, reason || undefined);
+        await service.recordQualityDisposition(check.id, disposition, n, reason || undefined);
         toast.success(modal.kind === 'scrap' ? 'تم تسجيل الهالك.' : 'تم تسجيل إعادة التشغيل وإنشاء أمر إعادة عمل.');
       }
       setModal(null);
@@ -99,7 +99,7 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
     }
   };
 
-  const submitDecision = () => {
+  const submitDecision = async () => {
     if (!decision || busy) return;
     const n = Number(decisionQty);
     if (!Number.isFinite(n) || n <= 0) {
@@ -108,7 +108,7 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
     }
     setBusy(true);
     try {
-      service.recordQualityDisposition(decision.entry.checkId, decision.disposition, n, decision.entry.notes || undefined);
+      await service.recordQualityDisposition(decision.entry.checkId, decision.disposition, n, decision.entry.notes || undefined);
       toast.success(decision.disposition === 'SCRAP' ? 'تم اعتماد الإتلاف.' : 'تم اعتماد إعادة التشغيل.');
       setDecision(null);
       reload();

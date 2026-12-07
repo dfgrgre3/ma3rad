@@ -389,7 +389,7 @@ export const ReturnsPage: React.FC = () => {
           () => service.returnSale(invoiceId, returnItemsArg, returnRefundFlag, returnPerformedBy, returnOptions),
           returnOptions.idempotencyKey,
         );
-        if (!isLanClient()) fieldService.setRecordValues('sales_returns', returned.id, operationalFieldValues, 'create');
+        fieldService.setRecordValues('sales_returns', returned.id, operationalFieldValues, 'create');
         returnIdempotency.resetKey();
       }
       const hint = recipeService.getInvoiceRestoreHint(invoiceId);

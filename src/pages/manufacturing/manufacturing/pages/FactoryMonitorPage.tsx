@@ -14,6 +14,7 @@ import {
   type MachineMonitorCard,
   type MachineLiveStatus,
 } from '../../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../../services/domains/manufacturing/manufacturingLanOps';
 
 const STATUS_META: Record<MachineLiveStatus, { label: string; badge: string; dot: string }> = {
   RUNNING: { label: 'تعمل', badge: 'bg-success-soft text-success border-success-border', dot: 'bg-success' },
@@ -120,7 +121,7 @@ const MachineCard: React.FC<{ card: MachineMonitorCard; now: number }> = ({ card
 };
 
 export const FactoryMonitorPage: React.FC = () => {
-  const service = useMemo(() => new ManufacturingService(), []);
+  const service = useMemo(() => createRoutedManufacturingService(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('manufacturing.manage');

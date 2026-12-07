@@ -1,4 +1,6 @@
 import bcrypt from 'bcryptjs';
+import { SodViolationError } from '../security/SodEngine';
+import { SOD_ERROR_PREFIX } from './lanErrors';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { authSession } from '../auth/session';
 import type { LanClientConfig } from '../../../types/electron';
@@ -191,6 +193,15 @@ export async function remoteCall<T>(op: string, args: unknown, idempotencyKey?: 
     const message = (error instanceof Error ? error.message : String(error))
       .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
     if (message.includes('انتهت الجلسة')) { sessionToken = null; sessionUserId = null; }
+    const sodAt = message.indexOf(SOD_ERROR_PREFIX);
+    if (sodAt >= 0) {
+      try {
+        const info = JSON.parse(message.slice(sodAt + SOD_ERROR_PREFIX.length));
+        throw new SodViolationError(info.message, info.ruleCode, info.ruleName, !!info.overridable);
+      } catch (parseError) {
+        if (parseError instanceof SodViolationError) throw parseError;
+      }
+    }
     throw new Error(message);
   }
 }

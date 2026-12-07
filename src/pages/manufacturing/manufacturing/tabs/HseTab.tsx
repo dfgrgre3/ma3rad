@@ -41,8 +41,8 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
   const [trainingForm, setTrainingForm] = useState({ employeeId: '', trainingName: '', provider: '', trainingDate: '', expiryDate: '', certificateRef: '', status: 'COMPLETED', branchId: '' });
   const [section, setSection] = useState<'incidents' | 'permits' | 'inspections' | 'trainings'>('incidents');
 
-  const run = (action: () => void, success: string) => {
-    try { action(); toast.success(success); reload(); }
+  const run = async (action: () => unknown, success: string) => {
+    try { await action(); toast.success(success); reload(); }
     catch (error: any) { toast.error(error?.message || 'تعذر تنفيذ الإجراء.'); }
   };
 
@@ -52,8 +52,8 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
 
   const submitIncident = (e: React.FormEvent) => {
     e.preventDefault();
-    run(() => {
-      service.createHseIncident({
+    run(async () => {
+      await service.createHseIncident({
         incidentDate: incidentForm.incidentDate, incidentType: incidentForm.incidentType, severity: incidentForm.severity,
         description: incidentForm.description, location: incidentForm.location || undefined,
         workCenterId: incidentForm.workCenterId || undefined, injuredEmployeeId: incidentForm.injuredEmployeeId || undefined,
@@ -66,8 +66,8 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
 
   const submitPermit = (e: React.FormEvent) => {
     e.preventDefault();
-    run(() => {
-      service.createHsePermit({
+    run(async () => {
+      await service.createHsePermit({
         permitType: permitForm.permitType, title: permitForm.title, location: permitForm.location || undefined,
         workCenterId: permitForm.workCenterId || undefined, validFrom: permitForm.validFrom, validTo: permitForm.validTo,
         conditions: permitForm.conditions || undefined, branchId: permitForm.branchId || undefined,
@@ -78,8 +78,8 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
 
   const submitInspection = (e: React.FormEvent) => {
     e.preventDefault();
-    run(() => {
-      service.createHseInspection({
+    run(async () => {
+      await service.createHseInspection({
         inspectionDate: inspectionForm.inspectionDate, area: inspectionForm.area,
         inspectionType: inspectionForm.inspectionType, result: inspectionForm.result,
         findings: inspectionForm.findings || undefined, correctiveAction: inspectionForm.correctiveAction || undefined,
@@ -92,8 +92,8 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
 
   const submitTraining = (e: React.FormEvent) => {
     e.preventDefault();
-    run(() => {
-      service.createHseTraining({
+    run(async () => {
+      await service.createHseTraining({
         employeeId: trainingForm.employeeId, trainingName: trainingForm.trainingName,
         provider: trainingForm.provider || undefined, trainingDate: trainingForm.trainingDate,
         expiryDate: trainingForm.expiryDate || undefined, certificateRef: trainingForm.certificateRef || undefined,

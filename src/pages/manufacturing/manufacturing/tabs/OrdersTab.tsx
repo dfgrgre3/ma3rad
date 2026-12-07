@@ -43,10 +43,10 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
     .filter((o) => !companyFilter || o.companyId === companyFilter)
     .filter((o) => !siteFilter || o.siteId === siteFilter);
 
-  const create = (event: React.FormEvent) => {
+  const create = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
-      service.createProductionOrder({
+      await service.createProductionOrder({
         productId: form.productId,
         bomId: form.bomId,
         quantity: Number(form.quantity) || 0,
@@ -69,8 +69,8 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
     }
   };
 
-  const run = (action: () => void, success: string) => {
-    try { action(); toast.success(success); reload(); }
+  const run = async (action: () => unknown, success: string) => {
+    try { await action(); toast.success(success); reload(); }
     catch (error: any) { toast.error(error?.message || 'تعذر تنفيذ الإجراء.'); }
   };
 

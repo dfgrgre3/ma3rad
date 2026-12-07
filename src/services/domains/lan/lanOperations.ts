@@ -1,4 +1,5 @@
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { SalesService } from '../sales/SalesService';
 import { OrderService } from '../sales/OrderService';
 import { QuotationService } from '../sales/QuotationService';
@@ -8,12 +9,24 @@ import { PurchaseService } from '../purchases/PurchaseService';
 import { CustomerService } from '../customers/CustomerService';
 import { SupplierService } from '../suppliers/SupplierService';
 import { ProcurementService } from '../procurement/ProcurementService';
+import { ApprovalService } from '../approvals/ApprovalService';
+import { PurchaseRequestService } from '../purchases/PurchaseRequestService';
+import { PurchaseOrderService } from '../purchases/PurchaseOrderService';
+import { ProductService } from '../products/ProductService';
+import { importProductsWithServices } from '../../../components/products/ProductsView/productImportExport';
+import { ProductExtraService } from '../products/ProductExtraService';
+import { OperationalFieldService } from '../products/OperationalFieldService';
 import { RestaurantService } from '../restaurant/RestaurantService';
 import { RestaurantDeliveryService } from '../restaurant/RestaurantDeliveryService';
 import { RESTAURANT_LAN_OPS } from '../restaurant/restaurantLanOps';
+import { RestaurantRecipeService } from '../restaurant/RestaurantRecipeService';
+import { ManufacturingService } from '../manufacturing/ManufacturingService';
+import { MANUFACTURING_LAN_OPS } from '../manufacturing/manufacturingLanOps';
 import type { CreateSaleDTO, ReturnRequestItem } from '../../../types/sales/serviceTypes';
 import { registerLanOperation, notifyLanClients, type LanCallContext } from './LanHostBridge';
 import { runAsActor } from './lanActor';
+import { isSodViolation } from '../security/SodEngine';
+import { SOD_ERROR_PREFIX } from './lanErrors';
 import { lanLogin, lanLogout, resolveLanSession } from './lanAuth';
 
 /**
@@ -86,13 +99,24 @@ function mutation<A, R>(
 
     const db = DatabaseManager.getInstance();
     let result!: R;
-    db.executeTransaction(() => {
-      result = runAsActor(actorUserId, () => run(env.args as A, ctx));
-      db.run(
-        'INSERT INTO lan_idempotency (key, operation, device_id, result_json, created_at) VALUES (?,?,?,?,?)',
-        [key, name, ctx.device.id, JSON.stringify(result ?? null), new Date().toISOString()],
-      );
-    });
+    try {
+      db.executeTransaction(() => {
+        result = runAsActor(actorUserId, () => run(env.args as A, ctx));
+        db.run(
+          'INSERT INTO lan_idempotency (key, operation, device_id, result_json, created_at) VALUES (?,?,?,?,?)',
+          [key, name, ctx.device.id, JSON.stringify(result ?? null), new Date().toISOString()],
+        );
+      });
+    } catch (error) {
+      // Electron IPC flattens errors to text: keep segregation-of-duties
+      // violations recognisable so the client can ask for an override reason.
+      if (isSodViolation(error)) {
+        throw new Error(SOD_ERROR_PREFIX + JSON.stringify({
+          message: error.message, ruleCode: error.ruleCode, ruleName: error.ruleName, overridable: error.overridable,
+        }));
+      }
+      throw error;
+    }
     try { pruneIdempotency(); } catch { /* best-effort housekeeping */ }
     notifyLanClients({ type: 'changed', entity, op: name });
     return result;
@@ -167,6 +191,74 @@ export function registerSalesLanOperations(): void {
   forward('suppliers.createSupplier', 'supplier', () => new SupplierService(), 'createSupplier');
   forward('suppliers.updateSupplier', 'supplier', () => new SupplierService(), 'updateSupplier');
   forward('procurement.createGoodsReceipt', 'goods_receipt', () => new ProcurementService(), 'createGoodsReceipt');
+  forward('customers.deleteCustomer', 'customer', () => new CustomerService(), 'deleteCustomer');
+
+  // Product catalogue (products table is Host-owned).
+  forward('products.createProduct', 'product', () => new ProductService(), 'createProduct');
+  forward('products.updateProduct', 'product', () => new ProductService(), 'updateProduct');
+  forward('products.deleteProduct', 'product', () => new ProductService(), 'deleteProduct');
+
+  // Purchase requests.
+  forward('purchaseRequests.createRequest', 'purchase_request', () => new PurchaseRequestService(), 'createRequest');
+  forward('purchaseRequests.updateRequest', 'purchase_request', () => new PurchaseRequestService(), 'updateRequest');
+  forward('purchaseRequests.convertToOrder', 'purchase_order', () => new PurchaseRequestService(), 'convertToOrder');
+
+  forward('purchaseRequests.decide', 'purchase_request', () => new PurchaseRequestService(), 'decide');
+  forward('approvals.decide', 'approval', () => new ApprovalService(), 'decide');
+
+  // Sales orders and quotations.
+  forward('orders.updateStatus', 'order', () => new OrderService(), 'updateStatus');
+  forward('orders.cancelOrder', 'order', () => new OrderService(), 'cancelOrder');
+  forward('orders.deleteCancelledOrder', 'order', () => new OrderService(), 'deleteCancelledOrder');
+  forward('orders.updateExpectedDeliveryDate', 'order', () => new OrderService(), 'updateExpectedDeliveryDate');
+  forward('orders.addOrderNote', 'order', () => new OrderService(), 'addOrderNote');
+  forward('orders.duplicateOrder', 'order', () => new OrderService(), 'duplicateOrder');
+  forward('orders.createOrder', 'order', () => new OrderService(), 'createOrder');
+  forward('orders.updateOrder', 'order', () => new OrderService(), 'updateOrder');
+  forward('orders.recordDelivery', 'order', () => new OrderService(), 'recordDelivery');
+  forward('quotations.convertToOrder', 'order', () => new QuotationService(), 'convertToOrder');
+  forward('orders.recordDeposit', 'order', () => new OrderService(), 'recordDeposit');
+  forward('orders.refundDeposit', 'order', () => new OrderService(), 'refundDeposit');
+  forward('quotations.setStatus', 'quotation', () => new QuotationService(), 'setStatus');
+  forward('quotations.deleteQuotation', 'quotation', () => new QuotationService(), 'deleteQuotation');
+  forward('quotations.duplicateQuotation', 'quotation', () => new QuotationService(), 'duplicateQuotation');
+  forward('quotations.createQuotation', 'quotation', () => new QuotationService(), 'createQuotation');
+  forward('quotations.updateQuotation', 'quotation', () => new QuotationService(), 'updateQuotation');
+  forward('quotations.scheduleFollowUp', 'quotation', () => new QuotationService(), 'scheduleFollowUp');
+  forward('quotations.recordContact', 'quotation', () => new QuotationService(), 'recordContact');
+
+  // Bulk product import: one Host call runs every row against the Host database.
+  forward('products.importRows', 'product', () => ({ importRows: importProductsWithServices }), 'importRows');
+
+  // Product extras (variants, images, attributes) and custom field values.
+  forward('productExtras.createVariant', 'product', () => new ProductExtraService(), 'createVariant');
+  forward('productExtras.updateVariant', 'product', () => new ProductExtraService(), 'updateVariant');
+  forward('productExtras.deleteVariant', 'product', () => new ProductExtraService(), 'deleteVariant');
+  forward('productExtras.addImage', 'product', () => new ProductExtraService(), 'addImage');
+  forward('productExtras.deleteImage', 'product', () => new ProductExtraService(), 'deleteImage');
+  forward('productExtras.setAttributeValues', 'product', () => new ProductExtraService(), 'setAttributeValues');
+  forward('operationalFields.setRecordValues', 'operational_field', () => new OperationalFieldService(), 'setRecordValues');
+
+  // Purchase orders: status changes and receiving create invoices and move stock.
+  forward('purchaseOrders.createOrder', 'purchase_order', () => new PurchaseOrderService(), 'createOrder');
+  forward('purchaseOrders.updateOrder', 'purchase_order', () => new PurchaseOrderService(), 'updateOrder');
+  forward('purchaseOrders.updateStatus', 'purchase_order', () => new PurchaseOrderService(), 'updateStatus');
+  forward('purchaseOrders.receiveOrder', 'purchase_order', () => new PurchaseOrderService(), 'receiveOrder');
+  forward('purchaseOrders.receiveQuantities', 'purchase_order', () => new PurchaseOrderService(), 'receiveQuantities');
+  forward('purchaseOrders.updateFollowUp', 'purchase_order', () => new PurchaseOrderService(), 'updateFollowUp');
+  forward('purchaseOrders.duplicateOrder', 'purchase_order', () => new PurchaseOrderService(), 'duplicateOrder');
+
+  // Supplier RFQs / quotations.
+  forward('procurement.createRfq', 'rfq', () => new ProcurementService(), 'createRfq');
+  forward('procurement.addSupplierQuotation', 'rfq', () => new ProcurementService(), 'addSupplierQuotation');
+  forward('procurement.awardQuotation', 'rfq', () => new ProcurementService(), 'awardQuotation');
+
+  forward('restaurantRecipes.retryFailedConsumptions', 'restaurant_recipe', () => new RestaurantRecipeService(), 'retryFailedConsumptions');
+
+  // Manufacturing: production orders, material issue/receipt, BOMs, quality, maintenance.
+  for (const method of MANUFACTURING_LAN_OPS) {
+    forward(`manufacturing.${method}`, 'manufacturing', () => new ManufacturingService(), method);
+  }
 
   mutation<{ invoiceId: string; reason: string }, unknown>('sales.voidInvoice', 'sales_invoice', (a) =>
     sales.voidInvoice(a.invoiceId, a.reason));

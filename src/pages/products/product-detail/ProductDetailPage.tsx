@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { useParams, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
@@ -170,13 +171,13 @@ export const ProductDetailPage: React.FC = () => {
     setEditOpen(true);
   };
 
-  const saveEdit = (e: React.FormEvent) => {
+  const saveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!product || !form) return;
     if (!form.name.trim()) return toast.warning(pc.nameRequired);
     setSaving(true);
     try {
-      productService.updateProduct(product.id, {
+      await routeCall('products.updateProduct', productService, 'updateProduct', [product.id, {
         name: form.name.trim(), size: form.size, color: form.color || undefined,
         finish: form.finish || undefined, thickness: Number(form.thickness) || 0,
         piecesPerBox: Number(form.piecesPerBox) || 1,
@@ -200,7 +201,7 @@ export const ProductDetailPage: React.FC = () => {
         trackLot: form.trackLot,
         expiryDate: form.expiryDate || null,
         storageDurationDays: Number(form.storageDurationDays) || null,
-      });
+      }]);
       setEditOpen(false);
       load();
     } catch (err: any) { toast.error(err?.message || pc.toastSaveError); }

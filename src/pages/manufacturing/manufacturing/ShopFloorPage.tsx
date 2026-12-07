@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Factory, Loader2, RefreshCw } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { useToast } from '../../../components/ui/Toast';
@@ -15,7 +16,7 @@ import { EMPTY_DATA, type ManufacturingData } from './manufacturingShared';
  * manufacturing aggregates. Intended for tablet/kiosk use next to machines.
  */
 export const ShopFloorPage: React.FC = () => {
-  const service = useMemo(() => new ManufacturingService(), []);
+  const service = useMemo(() => createRoutedManufacturingService(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('manufacturing.manage');

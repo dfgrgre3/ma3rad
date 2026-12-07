@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { BarChart3 } from 'lucide-react';
 import { DataTable } from '../../../components/ui/DataTable';
 import type { ManufacturingService, OeeAnalyticsResult, OeeWorkCenterRow, OeeBreakdownRow } from '../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { addLocalDays, localDateString } from '../../../utils/shared/date';
 
 interface ToastApi { success: (message: string) => void; error: (message: string) => void }
@@ -25,7 +26,7 @@ const DOWNTIME_TYPE_LABEL: Record<string, string> = {
  * Windowed OEE panel: availability × performance × quality per work center
  * over a selectable period (defaults to the last 30 days).
  */
-export const OeePanel: React.FC<{ service: ManufacturingService; toast: ToastApi; siteId?: string }> = ({ service, toast, siteId }) => {
+export const OeePanel: React.FC<{ service: RoutedManufacturingService; toast: ToastApi; siteId?: string }> = ({ service, toast, siteId }) => {
   const [to, setTo] = useState(() => localDateString());
   const [from, setFrom] = useState(() => localDateString(addLocalDays(new Date(), -29)));
   const [groupBy, setGroupBy] = useState<'workCenter' | 'shift' | 'line' | 'product'>('workCenter');

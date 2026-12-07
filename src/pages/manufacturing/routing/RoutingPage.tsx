@@ -16,6 +16,7 @@ import { useToast } from '../../../components/ui/Toast';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import type { BomOperationInput } from '../../../services/domains/manufacturing/ManufacturingService';
 
 interface OpDraft {
@@ -72,7 +73,7 @@ const inputCls = 'w-full rounded-lg border border-line bg-surface px-2 py-1.5 te
  *  التخطيط (MRP/Costing) وMES يقرآن نفس بيانات bom_operations، فأي تعديل هنا
  *  ينعكس على تقدير الطاقة وتوجيه المشغلين. */
 export const RoutingPage: React.FC = () => {
-  const service = useMemo(() => new ManufacturingService(), []);
+  const service = useMemo(() => createRoutedManufacturingService(), []);
   const toast = useToast();
   const currentUser = AuthService.getCurrentUser();
   const canManage = PermissionService.can(currentUser, 'manufacturing.bom.manage')
@@ -127,12 +128,12 @@ export const RoutingPage: React.FC = () => {
       return next;
     });
 
-  const persist = (approve = false) => {
+  const persist = async (approve = false) => {
     if (!selectedId) return false;
     setSaving(true);
     try {
-      service.setBomOperations(selectedId, ops.filter((op) => op.workCenterId).map(toPayload));
-      if (approve) service.approveBomRouting(selectedId);
+      await service.setBomOperations(selectedId, ops.filter((op) => op.workCenterId).map(toPayload));
+      if (approve) await service.approveBomRouting(selectedId);
       toast.success(approve ? 'تم اعتماد مسار التصنيع.' : 'تم حفظ مسار التصنيع.');
       loadOps(selectedId);
       load();

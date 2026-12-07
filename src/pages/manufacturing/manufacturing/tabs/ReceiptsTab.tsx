@@ -44,7 +44,7 @@ export const ReceiptsTab: React.FC<TabProps> = ({ service, data, reload, canMana
     ? `إجمالي الكمية المنتجة (${totalProduced}) يتجاوز المتبقي (${remaining}).`
     : null;
 
-  const submit = () => {
+  const submit = async () => {
     if (!selectedOrder || busy) return;
     const good = goodQty === '' ? remaining - (Number(rejectedQty) || 0) - (Number(reworkQty) || 0) : Number(goodQty);
     if (!Number.isFinite(good) || good < 0) {
@@ -63,7 +63,7 @@ export const ReceiptsTab: React.FC<TabProps> = ({ service, data, reload, canMana
     }
     setBusy(true);
     try {
-      service.completeOrder(selectedOrder.id, good, {
+      await service.completeOrder(selectedOrder.id, good, {
         rejectedQuantity: rejected || undefined,
         reworkQuantity: rework || undefined,
         notes: notes || undefined,

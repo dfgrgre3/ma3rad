@@ -248,7 +248,7 @@ export const OrdersPage: React.FC = () => {
   const subtotal = form.lines.reduce((s, l) => s + l.quantity * l.unitPrice - (l.discountAmount || 0), 0);
   const total = Math.max(0, subtotal - (Number(form.discount) || 0) + (Number(form.tax) || 0) + (Number(form.shipping) || 0));
 
-  const submitForm = (e: React.FormEvent) => {
+  const submitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     const items = form.lines.filter((l) => l.productId && l.quantity > 0);
     if (!form.customerId) return toast.warning(ord.toastSelectCustomer);
@@ -283,10 +283,10 @@ export const OrdersPage: React.FC = () => {
         })),
       };
       if (editingId) {
-        service.updateOrder(editingId, { ...payload, expectedVersion: editingVersion });
+        await routeCall('orders.updateOrder', service, 'updateOrder', [editingId, { ...payload, expectedVersion: editingVersion }]);
         operationalFieldService.setRecordValues('orders', editingId, operationalFieldValues, 'update');
       } else {
-        const created = service.createOrder(payload);
+        const created = await routeCall('orders.createOrder', service, 'createOrder', [payload]);
         operationalFieldService.setRecordValues('orders', created.id, operationalFieldValues, 'create');
       }
       setFormOpen(false);
@@ -298,24 +298,24 @@ export const OrdersPage: React.FC = () => {
     }
   };
 
-  const advance = (order: Order) => {
+  const advance = async (order: Order) => {
     const next: Partial<Record<OrderStatus, OrderStatus>> = {
       PENDING: 'CONFIRMED', CONFIRMED: 'PROCESSING',
     };
     const target = next[order.status];
     if (!target) return;
-    try { service.updateStatus(order.id, target); load(); setDetail(null); }
+    try { await routeCall('orders.updateStatus', service, 'updateStatus', [order.id, target]); load(); setDetail(null); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
-  const setStatus = (order: Order, status: OrderStatus) => {
-    try { service.updateStatus(order.id, status); load(); setDetail(null); }
+  const setStatus = async (order: Order, status: OrderStatus) => {
+    try { await routeCall('orders.updateStatus', service, 'updateStatus', [order.id, status]); load(); setDetail(null); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
-  const cancel = (order: Order) => {
+  const cancel = async (order: Order) => {
     if (!window.confirm(salesTpl(ord.cancelConfirmTemplate, { orderNumber: order.orderNumber }))) return;
-    try { service.cancelOrder(order.id); load(); setDetail(null); }
+    try { await routeCall('orders.cancelOrder', service, 'cancelOrder', [order.id]); load(); setDetail(null); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
@@ -336,7 +336,7 @@ export const OrdersPage: React.FC = () => {
     setDeliveryNote('');
   };
 
-  const submitDelivery = (e: React.FormEvent) => {
+  const submitDelivery = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!deliveryTarget) return;
     const lines = Object.entries(deliveryLines)
@@ -345,7 +345,7 @@ export const OrdersPage: React.FC = () => {
     if (lines.length === 0) return toast.warning(ord.toastDeliveryQty);
     setSaving(true);
     try {
-      service.recordDelivery(deliveryTarget.id, lines, deliveryNote || undefined);
+      await routeCall('orders.recordDelivery', service, 'recordDelivery', [deliveryTarget.id, lines, deliveryNote || undefined]);
       setDeliveryTarget(null);
       setDetail(null);
       load();
@@ -357,9 +357,9 @@ export const OrdersPage: React.FC = () => {
     }
   };
 
-  const removeOrder = (order: Order) => {
+  const removeOrder = async (order: Order) => {
     if (!window.confirm(salesTpl(ord.deleteCancelledConfirmTemplate, { orderNumber: order.orderNumber }))) return;
-    try { service.deleteCancelledOrder(order.id); load(); setDetail(null); }
+    try { await routeCall('orders.deleteCancelledOrder', service, 'deleteCancelledOrder', [order.id]); load(); setDetail(null); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
@@ -413,12 +413,12 @@ export const OrdersPage: React.FC = () => {
     setDeliveryDateValue(full.expectedDeliveryDate || '');
   };
 
-  const submitDeliveryDate = (e: React.FormEvent) => {
+  const submitDeliveryDate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!deliveryDateTarget) return;
     setSaving(true);
     try {
-      service.updateExpectedDeliveryDate(deliveryDateTarget.id, deliveryDateValue || null);
+      await routeCall('orders.updateExpectedDeliveryDate', service, 'updateExpectedDeliveryDate', [deliveryDateTarget.id, deliveryDateValue || null]);
       setDeliveryDateTarget(null);
       setDetail(null);
       load();
@@ -436,12 +436,12 @@ export const OrdersPage: React.FC = () => {
     setNoteText('');
   };
 
-  const submitNote = (e: React.FormEvent) => {
+  const submitNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!noteTarget) return;
     setSaving(true);
     try {
-      service.addOrderNote(noteTarget.id, noteText);
+      await routeCall('orders.addOrderNote', service, 'addOrderNote', [noteTarget.id, noteText]);
       setNoteTarget(null);
       load();
       toast.success(ord.toastNoteSaved);

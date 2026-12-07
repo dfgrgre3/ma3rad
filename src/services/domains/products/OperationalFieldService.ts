@@ -3,6 +3,7 @@ import { isFieldRequiredByActivity } from '../../../config/activityDocumentSpec'
 import { getEffectiveBusinessType } from '../config/BusinessTypeService';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../auth/AuthService';
+import { isLanClient, routeWrite } from '../lan/LanClientService';
 import { PermissionService } from '../auth/PermissionService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { MasterDataSyncService } from '../../../sync/MasterDataSyncService';
@@ -61,6 +62,12 @@ export const OPERATIONAL_ENTITY_TYPES: OperationalEntityType[] = [
 
 const FIELD_TYPES = new Set<DynamicAttributeDataType>([
   'TEXT', 'NUMBER', 'BOOLEAN', 'SELECT', 'MULTI_SELECT', 'DATE',
+]);
+
+/** Entity types whose records are created through Host RPC operations. */
+const HOST_OWNED_FIELD_ENTITIES = new Set([
+  'customers', 'suppliers', 'products', 'purchase_orders', 'purchase_invoices', 'sales_invoices', 'sales_returns',
+  'orders', 'quotations',
 ]);
 
 export class OperationalFieldService {
@@ -430,6 +437,17 @@ export class OperationalFieldService {
     const branchId = this.resolveRecordBranchId(entityType, recordId)
       ?? this.branchAccess.getCurrentBranchId(actor);
     this.validateRecordValues(entityType, values, operation, recordId);
+    // Records of Host-owned documents live on the Host: a local write on a
+    // client replica would be wiped by the next snapshot. Validated above,
+    // then sent to the Host (ordered after the document's own creation).
+    if (isLanClient() && HOST_OWNED_FIELD_ENTITIES.has(entityType)) {
+      void routeWrite(
+        'operationalFields.setRecordValues',
+        { args: [entityType, recordId, values, operation] },
+        () => undefined,
+      ).catch((error) => console.error('[OperationalFields] Host write failed', error));
+      return;
+    }
     const definitions = this.getDefinitions(entityType);
     const definitionsById = new Map(definitions.map((definition) => [definition.id, definition]));
     const normalized = new Map<string, string>();

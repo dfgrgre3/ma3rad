@@ -16,10 +16,10 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
   const capacityByCenter = new Map(data.capacityPlan.map((row) => [row.workCenterId, row]));
   const linesForBranch = (branchId: string) => data.productionLines.filter((line: any) => !branchId || line.branchId === branchId);
 
-  const create = (event: React.FormEvent) => {
+  const create = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
-      service.createWorkCenter({
+      await service.createWorkCenter({
         code: form.code,
         name: form.name,
         description: form.description || undefined,
@@ -53,11 +53,11 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
     });
   };
 
-  const saveEdit = () => {
+  const saveEdit = async () => {
     if (!editing || busy) return;
     setBusy(true);
     try {
-      service.updateWorkCenter(editing.id, {
+      await service.updateWorkCenter(editing.id, {
         code: editForm.code,
         name: editForm.name,
         description: editForm.description,
@@ -77,9 +77,9 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
     }
   };
 
-  const toggleActive = (wc: any) => {
+  const toggleActive = async (wc: any) => {
     try {
-      service.updateWorkCenter(wc.id, { isActive: !wc.isActive });
+      await service.updateWorkCenter(wc.id, { isActive: !wc.isActive });
       toast.success(wc.isActive ? 'تم إيقاف مركز العمل.' : 'تم تفعيل مركز العمل.');
       reload();
     } catch (error: any) {
@@ -176,10 +176,10 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
 
       {canManage && (
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             try {
-              service.createProductionLine({ code: lineForm.code, name: lineForm.name, branchId: lineForm.branchId || undefined });
+              await service.createProductionLine({ code: lineForm.code, name: lineForm.name, branchId: lineForm.branchId || undefined });
               setLineForm(EMPTY_LINE);
               toast.success('تم إضافة خط الإنتاج.');
               reload();

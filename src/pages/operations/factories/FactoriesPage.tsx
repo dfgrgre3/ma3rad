@@ -22,6 +22,7 @@ import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { EmployeeOrganizationService } from '../../../services/domains/hr/EmployeeOrganizationService';
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { OperationsShiftService } from '../../../services/domains/operations/OperationsShiftService';
 import type { OrgSite, OrgSiteInput } from '../../../types';
 
@@ -72,7 +73,7 @@ const CHILD_LABELS: Record<ChildEntity, { title: string; button: string; icon: R
 export const FactoriesPage: React.FC = () => {
   const siteService = useMemo(() => new SiteService(), []);
   const hrOrg = useMemo(() => new EmployeeOrganizationService(), []);
-  const manufacturing = useMemo(() => new ManufacturingService(), []);
+  const manufacturing = useMemo(() => createRoutedManufacturingService(), []);
   const shifts = useMemo(() => new OperationsShiftService(), []);
   const toast = useToast();
   const currentUser = AuthService.getCurrentUser();
@@ -241,7 +242,7 @@ export const FactoriesPage: React.FC = () => {
         await Promise.resolve(hrOrg.createDepartment({ name, code: childForm.code.trim() || undefined, branchId, siteId }));
         toast.success('تمت إضافة القسم');
       } else if (childType === 'PRODUCTION_LINE') {
-        await Promise.resolve(manufacturing.createProductionLine({ code: childForm.code.trim(), name, branchId }));
+        await Promise.resolve(await manufacturing.createProductionLine({ code: childForm.code.trim(), name, branchId }));
         toast.success('تمت إضافة خط الإنتاج');
       } else if (childType === 'COST_CENTER') {
         await Promise.resolve(hrOrg.createCostCenter({ code: childForm.code.trim(), name, branchId, siteId }));

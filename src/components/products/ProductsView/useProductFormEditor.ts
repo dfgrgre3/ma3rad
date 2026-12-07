@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import type { Product, CeramicGrade } from '../../../types';
 import type { ProductService } from '../../../services/domains/products/ProductService';
 import type { ProductFormPreferencesService } from '../../../services/domains/products/ProductFormPreferencesService';
@@ -331,15 +332,15 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
     Array.from(files).forEach((file) => {
       if (!file.type.startsWith('image/')) return;
       const reader = new FileReader();
-      reader.onload = () => {
+      reader.onload = async () => {
         const dataUrl = String(reader.result || '');
         if (!dataUrl) return;
         if (editingProduct) {
           try {
-            const img = extraService.addImage(editingProduct.id, dataUrl, file.name);
+            const img = await routeCall('productExtras.addImage', extraService, 'addImage', [editingProduct.id, dataUrl, file.name]);
             setExistingImages(extraService.getImages(editingProduct.id));
             if (img.isPrimary) {
-              productService.updateProduct(editingProduct.id, { imagePath: dataUrl });
+              await routeCall('products.updateProduct', productService, 'updateProduct', [editingProduct.id, { imagePath: dataUrl }]);
             }
           } catch (err: any) {
             toast.error(`تعذر رفع الصورة: ${err?.message || err}`);
@@ -374,9 +375,9 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
     });
   };
 
-  const syncVariants = (productId: string) => {
-    variants.forEach((v) => {
-      if (!v.variantName.trim()) return;
+  const syncVariants = async (productId: string) => {
+    for (const v of variants) {
+      if (!v.variantName.trim()) continue;
       const base = {
         variantName: v.variantName.trim(),
         color: v.color || undefined,
@@ -387,16 +388,16 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
         isActive: true,
       };
       if (v.id) {
-        extraService.updateVariant(v.id, base as any);
+        await routeCall('productExtras.updateVariant', extraService, 'updateVariant', [v.id, base as any]);
       } else {
-        extraService.createVariant(productId, {
+        await routeCall('productExtras.createVariant', extraService, 'createVariant', [productId, {
           ...base,
           sku: v.sku || `${formData.sku}-V${Date.now().toString().slice(-4)}`,
           barcode: v.barcode || undefined,
-        } as any);
+        } as any]);
       }
-    });
-    removedVariantIds.forEach((id) => extraService.deleteVariant(id));
+    }
+    for (const id of removedVariantIds) await routeCall('productExtras.deleteVariant', extraService, 'deleteVariant', [id]);
   };
 
   const isProductFormValid = () => {
@@ -495,39 +496,39 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
     };
   };
 
-  const saveNewProductImages = (productId: string) => {
-    pendingImages.forEach((dataUrl, index) => {
+  const saveNewProductImages = async (productId: string) => {
+    for (const [index, dataUrl] of pendingImages.entries()) {
       try {
-        extraService.addImage(productId, dataUrl, `صورة ${index + 1}`);
+        await routeCall('productExtras.addImage', extraService, 'addImage', [productId, dataUrl, `صورة ${index + 1}`]);
       } catch (err) {
         console.error(err);
       }
-    });
+    }
     if (pendingImages.length > 0) {
       try {
-        productService.updateProduct(productId, { imagePath: pendingImages[0] });
+        await routeCall('products.updateProduct', productService, 'updateProduct', [productId, { imagePath: pendingImages[0] }]);
       } catch (err) {
         console.error(err);
       }
     }
   };
 
-  const saveOpeningStock = (productId: string): number => {
+  const saveOpeningStock = async (productId: string): Promise<number> => {
     // A business that does not track inventory has no stock to open.
     if (!tracksInventory) return 0;
     const rows = openingRows.filter((row) => row.warehouseId && row.meters > 0);
-    rows.forEach((row) => inventoryService.createAdjustment({
+    for (const row of rows) await routeCall('inventory.createAdjustment', inventoryService, 'createAdjustment', [{
       productId,
       warehouseId: row.warehouseId,
       type: 'OPENING_BALANCE',
       quantity: round(row.meters, 3),
       reason: 'رصيد افتتاحي عند تعريف الصنف',
-    }));
+    } as any]);
     return rows.length;
   };
 
-  const saveNewProductDetails = (productId: string): number => {
-    saveNewProductImages(productId);
+  const saveNewProductDetails = async (productId: string): Promise<number> => {
+    await saveNewProductImages(productId);
     return saveOpeningStock(productId);
   };
 
@@ -595,7 +596,7 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
     }
   };
 
-  const handleSaveProduct = (e: React.FormEvent) => {
+  const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isProductFormValid()) return;
     setIsSaving(true);
@@ -605,30 +606,29 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
 
       let productId = editingProduct?.id || '';
       if (editingProduct) {
-        productService.updateProduct(editingProduct.id, payload);
+        await routeCall('products.updateProduct', productService, 'updateProduct', [editingProduct.id, payload]);
       } else {
-        const created = productService.createProduct({ ...payload, isActive: true });
+        const created = await routeCall('products.createProduct', productService, 'createProduct', [{ ...payload, isActive: true }]);
         productId = created.id;
       }
 
       if (productId) {
-        syncVariants(productId);
+        await syncVariants(productId);
         const applicableAttributeIds = new Set(
           attributes
             .filter((attribute) => !attribute.appliesToCategoryId || attribute.appliesToCategoryId === formData.categoryId)
             .map((attribute) => attribute.id),
         );
-        extraService.setAttributeValues(productId, Object.fromEntries(
+        await routeCall('productExtras.setAttributeValues', extraService, 'setAttributeValues', [productId, Object.fromEntries(
           Object.entries(attributeValues).filter(([attributeId]) => applicableAttributeIds.has(attributeId)),
-        ));
-        operationalFieldService.setRecordValues(
-          'products', productId, operationalFieldValues, editingProduct ? 'update' : 'create',
-        );
+        )]);
+        await routeCall('operationalFields.setRecordValues', operationalFieldService, 'setRecordValues',
+          ['products', productId, operationalFieldValues, editingProduct ? 'update' : 'create'] as any);
 
-        removedImageIds.forEach((id) => {
-          try { extraService.deleteImage(id); } catch (err) { console.error(err); }
-        });
-        if (!editingProduct) openingStockRequests = saveNewProductDetails(productId);
+        for (const id of removedImageIds) {
+          try { await routeCall('productExtras.deleteImage', extraService, 'deleteImage', [id]); } catch (err) { console.error(err); }
+        }
+        if (!editingProduct) openingStockRequests = await saveNewProductDetails(productId);
       }
 
       setIsModalOpen(false);

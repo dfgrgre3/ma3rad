@@ -135,19 +135,19 @@ export const LinesMonitorTab: React.FC<TabProps> = ({ service, data, reload, can
     return { groups, unassigned };
   }, [data.workCenters, data.productionLines]);
 
-  const submitModal = () => {
+  const submitModal = async () => {
     if (!modal || busy) return;
     setBusy(true);
     try {
       if (modal.kind === 'downtime') {
-        service.recordDowntime({
+        await service.recordDowntime({
           workCenterId: modal.workCenter.id,
           minutes: Number(minutes) || 0,
           reason: reason || undefined,
         });
         toast.success('تم تسجيل التوقف.');
       } else {
-        service.createMaintenance({
+        await service.createMaintenance({
           workCenterId: modal.workCenter.id,
           equipmentName: modal.workCenter.name,
           maintenanceType: 'CORRECTIVE',

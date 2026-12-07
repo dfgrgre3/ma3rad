@@ -20,7 +20,7 @@ import type {
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
-import { processPendingSyncUpdates } from '../../../services/domains/restaurant/delivery/DeliverySyncWorker';
+import { processPendingSyncUpdates, getUnsupportedDeliveryPlatforms } from '../../../services/domains/restaurant/delivery/DeliverySyncWorker';
 // Import adapters to register them
 import '../../../services/domains/restaurant/delivery';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
@@ -261,6 +261,12 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
 
   return (
     <div className="space-y-4 p-4" dir="rtl">
+      {getUnsupportedDeliveryPlatforms().length > 0 && (
+        <div className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs font-bold text-warning">
+          تحديث حالة الطلب إلى المنصة غير مدعوم بعد لـ: {getUnsupportedDeliveryPlatforms().join('، ')}.
+          الطلبات تُستورد وتُدار داخل النظام فقط، ولا تُرسل الحالة إلى هذه المنصات. محوّل طلبات (Talabat) قالب أولي ولم يُتحقق منه مع وثائق التاجر.
+        </div>
+      )}
       <PageHeader
         title="طلبات التوصيل الخارجية"
         description="داشبورد تكامل Talabat / HungerStation — استيراد ومزامنة الحالات"

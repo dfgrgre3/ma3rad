@@ -1,9 +1,9 @@
 import type { Product } from '../../../types';
-import type { ProductService } from '../../../services/domains/products/ProductService';
+import { ProductService } from '../../../services/domains/products/ProductService';
 import type { OperationalFieldService, OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
-import type { CategoryService } from '../../../services/domains/products/CategoryService';
-import type { BrandService } from '../../../services/domains/products/BrandService';
-import type { InventoryService } from '../../../services/domains/inventory/InventoryService';
+import { CategoryService } from '../../../services/domains/products/CategoryService';
+import { BrandService } from '../../../services/domains/products/BrandService';
+import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import type { CategoryWithCount } from '../../../services/domains/products/CategoryService';
 import type { BrandWithCount } from '../../../services/domains/products/BrandService';
 import type { Warehouse } from '../../../types';
@@ -318,4 +318,22 @@ export function importProductsFromRows(
   }
 
   return { created, errors };
+}
+
+/** Plain (serialisable) lookups a client sends so the Host can run the import. */
+export type ProductImportData = Omit<ProductImportContext,
+  'categoryService' | 'brandService' | 'productService' | 'inventoryService'>;
+
+/** Runs the whole import with the real services; used on the Host for LAN clients. */
+export function importProductsWithServices(
+  rawRows: Record<string, unknown>[],
+  data: ProductImportData,
+): { created: number; errors: string[] } {
+  return importProductsFromRows(rawRows, {
+    ...data,
+    categoryService: new CategoryService(),
+    brandService: new BrandService(),
+    productService: new ProductService(),
+    inventoryService: new InventoryService(),
+  });
 }

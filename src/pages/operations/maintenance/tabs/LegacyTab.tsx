@@ -9,6 +9,7 @@ import {
   type MaintenanceType,
 } from '../../../../services/domains/operations/MaintenanceHubService';
 import { ManufacturingService } from '../../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../../services/domains/manufacturing/manufacturingLanOps';
 
 const CAT_LABEL: Record<EquipmentCategory, string> = {
   FACTORY_MACHINE: 'ماكينة مصنع',
@@ -45,7 +46,7 @@ export const LegacyTab: React.FC = () => {
       setOrders([]);
     }
     try {
-      const mfg = new ManufacturingService();
+      const mfg = createRoutedManufacturingService();
       setMfgRecords(mfg.getMaintenanceRecords());
       setMfgAlerts(mfg.getMaintenanceAlerts(14));
     } catch {

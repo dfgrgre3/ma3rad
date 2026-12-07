@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { DataTable } from '../../../components/ui/DataTable';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -112,17 +113,17 @@ export const SupplierQuotationsPage: React.FC = () => {
     })();
   };
 
-  const handleCreateRfq = (e: React.FormEvent) => {
+  const handleCreateRfq = async (e: React.FormEvent) => {
     e.preventDefault();
     const validLines = rfqLines.filter((l) => l.productId && Number(l.quantityM2) > 0);
     if (!validLines.length) return toast.error(p.rfqToastAddItem);
 
     try {
-      const created = service.createRfq({
+      const created = await routeCall('procurement.createRfq', service, 'createRfq', [{
         dueDate: rfqDueDate || undefined,
         notes: rfqNotes || undefined,
         items: validLines.map((l) => ({ productId: l.productId, quantityM2: Number(l.quantityM2), notes: l.notes || undefined })),
-      });
+      }]);
       toast.success(purchasingTpl(p.rfqToastCreatedTemplate, { number: created.rfqNumber }));
       setNewRfqModal(false);
       loadData();
@@ -164,12 +165,12 @@ export const SupplierQuotationsPage: React.FC = () => {
     })();
   };
 
-  const handleSubmitQuote = (e: React.FormEvent) => {
+  const handleSubmitQuote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedRfq || !selectedSupplierId) return;
 
     try {
-      service.addSupplierQuotation({
+      await routeCall('procurement.addSupplierQuotation', service, 'addSupplierQuotation', [{
         rfqId: selectedRfq.id,
         supplierId: selectedSupplierId,
         quotationNumber: quoteNumber,
@@ -184,7 +185,7 @@ export const SupplierQuotationsPage: React.FC = () => {
           quantityM2: Number(qi.quantityM2),
           unitCost: Number(qi.unitCost),
         })),
-      });
+      }]);
       toast.success(p.rfqToastQuoteSaved);
       setQuoteModal(false);
       loadData();
@@ -194,14 +195,14 @@ export const SupplierQuotationsPage: React.FC = () => {
     }
   };
 
-  const handleAwardQuotation = (quotation: SupplierQuotationRow) => {
+  const handleAwardQuotation = async (quotation: SupplierQuotationRow) => {
     if (!canApprove) return toast.error(p.rfqToastNoPermission);
     if (!confirm(purchasingTpl(p.rfqAwardConfirmTemplate, { number: quotation.quotationNumber || '—', supplier: quotation.supplierName || '—' }))) return;
 
     try {
       const warehouses = new OperationsService().getWarehouses();
       const defaultWh = warehouses[0]?.id || 'wh_main';
-      service.awardQuotation(quotation.id, true, defaultWh);
+      await routeCall('procurement.awardQuotation', service, 'awardQuotation', [quotation.id, true, defaultWh]);
       toast.success(p.rfqToastAwarded);
       loadData();
       if (selectedRfq) openRfqDetails(selectedRfq.id);

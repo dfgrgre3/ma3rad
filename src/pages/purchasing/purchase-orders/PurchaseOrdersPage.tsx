@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { useNavigate } from 'react-router-dom';
 import { ClipboardCheck, Plus, Search, X, Loader2, Trash2, Eye, RefreshCw, Truck, Send, Ban, CheckCircle2, Printer, Pencil } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -140,7 +141,7 @@ export const PurchaseOrdersPage: React.FC = () => {
     } catch (e: any) { toast.error(e?.message || p.toastPrintError); }
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supplierId) return toast.error(p.toastSelectSupplier);
     if (!warehouseId) return toast.error(p.toastSelectWarehouse);
@@ -160,8 +161,10 @@ export const PurchaseOrdersPage: React.FC = () => {
           unitCost: Number(line.unitCost),
         })),
       };
-      const created = editingId ? service.updateOrder(editingId, payload) : service.createOrder(payload);
-      fieldService.setRecordValues('purchase_orders', created.id, values, editingId ? 'update' : 'create');
+      const created = editingId
+        ? await routeCall('purchaseOrders.updateOrder', service, 'updateOrder', [editingId, payload])
+        : await routeCall('purchaseOrders.createOrder', service, 'createOrder', [payload]);
+      await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['purchase_orders', created.id, values, editingId ? 'update' : 'create'] as any);
       setValues({});
       toast.success(editingId ? p.toastUpdated : p.toastCreated);
       setModalOpen(false);
@@ -173,15 +176,15 @@ export const PurchaseOrdersPage: React.FC = () => {
     }
   };
 
-  const changeStatus = (row: PurchaseOrderRow, status: PurchaseOrderStatus) => {
-    try { service.updateStatus(row.id, status); load(); toast.success(p.toastStatusUpdated); }
+  const changeStatus = async (row: PurchaseOrderRow, status: PurchaseOrderStatus) => {
+    try { await routeCall('purchaseOrders.updateStatus', service, 'updateStatus', [row.id, status]); load(); toast.success(p.toastStatusUpdated); }
     catch (e: any) { toast.error(e?.message); }
   };
 
-  const receive = (row: PurchaseOrderRow) => {
+  const receive = async (row: PurchaseOrderRow) => {
     if (!confirm(purchasingTpl(p.receiveConfirmTemplate, { order: row.orderNumber, invoice: p.purchaseInvoiceNoun, amount: fmt(row.totalAmount), supplier: row.supplierName || p.supplierObj }))) return;
     try {
-      const invoice = service.receiveOrder(row.id);
+      const invoice = await routeCall('purchaseOrders.receiveOrder', service, 'receiveOrder', [row.id]);
       toast.success(purchasingTpl(p.toastReceivedTemplate, { invoice: invoice.invoiceNumber }));
       load();
     } catch (e: any) { toast.error(e?.message); }

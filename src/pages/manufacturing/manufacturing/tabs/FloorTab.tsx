@@ -65,9 +65,9 @@ export const FloorTab: React.FC<TabProps> = ({ service, data, reload, canManage,
     reload();
   }, [reload]);
 
-  const run = (action: () => void, success: string) => {
+  const run = async (action: () => unknown, success: string) => {
     try {
-      action();
+      await action();
       toast.success(success);
       refresh();
     } catch (error: any) {
@@ -81,18 +81,18 @@ export const FloorTab: React.FC<TabProps> = ({ service, data, reload, canManage,
     setModalReason('');
   };
 
-  const submitModal = () => {
+  const submitModal = async () => {
     if (!modal || busy) return;
     setBusy(true);
     try {
       if (modal.kind === 'completeOp') {
-        service.completeOperation(modal.operation.id, Number(modalQty));
+        await service.completeOperation(modal.operation.id, Number(modalQty));
         toast.success('تم إكمال العملية.');
       } else if (modal.kind === 'skipOp') {
-        service.skipOperation(modal.operation.id, modalReason || undefined);
+        await service.skipOperation(modal.operation.id, modalReason || undefined);
         toast.success('تم تخطي العملية.');
       } else if (modal.kind === 'downtime') {
-        service.recordDowntime({
+        await service.recordDowntime({
           operationId: modal.operation?.id,
           workCenterId: modal.operation?.workCenterId,
           productionOrderId: modal.order.id,
@@ -101,13 +101,13 @@ export const FloorTab: React.FC<TabProps> = ({ service, data, reload, canManage,
         });
         toast.success('تم تسجيل التوقف.');
       } else if (modal.kind === 'issue') {
-        service.consumeMaterial(modal.material.id, Number(modalQty));
+        await service.consumeMaterial(modal.material.id, Number(modalQty));
         toast.success('تم تسجيل صرف المواد.');
       } else if (modal.kind === 'receive') {
         const produced = Number(modal.order.producedQty || 0);
         const remaining = Number(modal.order.quantity) - produced;
         const qty = modalQty === '' ? remaining : Number(modalQty);
-        service.completeOrder(modal.order.id, qty);
+        await service.completeOrder(modal.order.id, qty);
         toast.success('تم استلام الإنتاج.');
       }
       setModal(null);
