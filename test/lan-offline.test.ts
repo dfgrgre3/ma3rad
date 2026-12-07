@@ -67,28 +67,25 @@ test('LAN offline mode: sell with device numbers while the Host is down, replay 
   // Guard is on: a plain local write is blocked...
   assert.throws(() => svc.createSale(sale(1)), /الجهاز الفرعي/);
 
-  // ...but a routed sale falls back to offline mode with this device's number range.
-  const inv = await lan.routeWrite('sales.createInvoice', sale(2), () => svc.createSale(sale(2)), 'off-1') as any;
-  assert.match(inv.invoiceNumber, /^INV-D2-\d{4}-\d{6}$/);
-  assert.equal(stock(), 3);
+  // Host down: a routed sale is REFUSED at the execution layer, nothing is recorded locally.
+  const invoicesBefore = q(`SELECT COUNT(*) AS c FROM sales_invoices`)[0].c;
+  await assert.rejects(() => lan.routeWrite('sales.createInvoice', sale(2), () => svc.createSale(sale(2)), 'off-1'), /متوقفة مؤقتاً/);
+  assert.equal(stock(), 5);
+  assert.equal(q(`SELECT COUNT(*) AS c FROM sales_invoices`)[0].c, invoicesBefore);
+  assert.equal(lan.pendingOfflineCount(), 0);
+  assert.equal(lan.getOutbox().length, 0);
+
+  // Every other operation is refused as well.
+  await assert.rejects(() => lan.routeWrite('sales.voidInvoice', { invoiceId: 'x', reason: 'r' }, () => ({ id: 'x', invoiceNumber: 'x' }), 'v1'), /متوقفة مؤقتاً/);
+
+  // Legacy queue (from older versions) still drains with the same key and number.
+  const inv = { invoiceNumber: 'INV-D2-2026-000001' };
+  store.set('ceramisys_lan_outbox', JSON.stringify([{ key: 'off-1', op: 'sales.createInvoice', dto: sale(2), offlineNumber: inv.invoiceNumber, localInvoiceId: 'x', createdAt: new Date().toISOString(), status: 'PENDING' }]));
   assert.equal(lan.pendingOfflineCount(), 1);
-
-  // Stock is capped by what the replica knows: selling more than remains is refused locally.
-  await assert.rejects(() => lan.routeWrite('sales.createInvoice', sale(4), () => svc.createSale(sale(4)), 'off-2'), /غير كافٍ/);
-  assert.equal(lan.pendingOfflineCount(), 1);
-
-  // Double click with the same key does not create a second sale.
-  const again = await lan.routeWrite('sales.createInvoice', sale(2), () => svc.createSale(sale(2)), 'off-1') as any;
-  assert.equal(again.invoiceNumber, inv.invoiceNumber);
-  assert.equal(stock(), 3);
-
-  // Non-sale operations are refused while offline.
-  await assert.rejects(() => lan.routeWrite('sales.voidInvoice', { invoiceId: 'x', reason: 'r' }, () => ({ id: 'x', invoiceNumber: 'x' }), 'v1'), /تتطلب الاتصال/);
 
   // Unsent sales must survive: a sync attempt must not wipe them.
   await lan.syncFromHost();
   assert.equal(lan.getLanClientSnapshot().state, 'error');
-  assert.ok(q(`SELECT id FROM sales_invoices WHERE invoice_number = ?`, [inv.invoiceNumber])[0], 'offline invoice still in replica');
 
   // Host returns: queue flushes with the SAME key and the number the customer holds.
   hostUp = true;
@@ -99,16 +96,23 @@ test('LAN offline mode: sell with device numbers while the Host is down, replay 
   assert.equal(lan.pendingOfflineCount(), 0);
   assert.equal(lan.getOutbox().length, 0);
 
-  // A business rejection at replay time (e.g. stock gone) is kept for review, not lost.
-  hostUp = false;
-  const inv2 = await lan.routeWrite('sales.createInvoice', sale(1), () => svc.createSale(sale(1)), 'off-3') as any;
-  hostUp = true; hostFailure = 'المخزون غير كافٍ على الجهاز الرئيسي';
+  // A business rejection at replay time is kept for review, not lost.
+  store.set('ceramisys_lan_outbox', JSON.stringify([{ key: 'off-3', op: 'sales.createInvoice', dto: sale(1), offlineNumber: 'INV-D2-2026-000002', localInvoiceId: 'y', createdAt: new Date().toISOString(), status: 'PENDING' }]));
+  hostFailure = 'المخزون غير كافٍ على الجهاز الرئيسي';
   await lan.flushOutbox();
-  const conflict = lan.getOutbox().find((i) => i.offlineNumber === inv2.invoiceNumber)!;
+  const conflict = lan.getOutbox().find((i) => i.offlineNumber === 'INV-D2-2026-000002')!;
   assert.equal(conflict.status, 'CONFLICT');
   assert.match(conflict.message!, /غير كافٍ/);
   lan.dismissOutboxConflict(conflict.key);
   assert.equal(lan.getOutbox().length, 0);
+
+  // A corrupt / unreadable queue must block the snapshot import (never look "empty").
+  store.set('ceramisys_lan_outbox', '{not json');
+  hostUp = true;
+  await lan.syncFromHost();
+  assert.equal(lan.getLanClientSnapshot().state, 'error');
+  assert.match(String(lan.getLanClientSnapshot().lastError), /تالفة/);
+  store.delete('ceramisys_lan_outbox');
 
   DatabaseManager.setReplicaGuard(false);
 });

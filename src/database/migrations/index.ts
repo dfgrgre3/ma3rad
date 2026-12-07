@@ -767,6 +767,20 @@ function schemaMigrationsComplete(db: Database): boolean {
   }
 }
 
+/**
+ * True when an existing database still has migrations to apply (or has no
+ * migration ledger at all). Used to take a restore point BEFORE any schema or
+ * data change, so a faulty migration can always be rolled back.
+ */
+export function hasPendingMigrations(db: Database): boolean {
+  try {
+    const applied = appliedIds(db);
+    return MIGRATIONS.some((migration) => !applied.has(migration.id));
+  } catch {
+    return true; // no schema_migrations table yet
+  }
+}
+
 /** Cheap steady-state check: marker matches AND every migration is recorded. */
 export function isSchemaBundleCurrent(db: Database): boolean {
   return readSchemaBundleMarker(db) === schemaBundleFingerprint()

@@ -40,6 +40,10 @@ const REPLICA_PROTECTED_TABLES = [
   'sales_invoices', 'sales_invoice_items', 'sales_invoice_payments', 'sales_returns', 'sales_return_items',
   'warehouse_stock', 'inventory_movements', 'inventory_cost_layers', 'journal_entries', 'journal_entry_lines',
   'cash_transactions', 'cash_shifts', 'sequence_counters', 'customers', 'products',
+  // Restaurant order cycle: orders live on the Host; a local write would be wiped
+  // by the next snapshot and billing would then target an order the Host never saw.
+  'restaurant_orders', 'restaurant_order_items', 'restaurant_order_item_modifiers',
+  'restaurant_order_item_components', 'restaurant_kitchen_events', 'restaurant_tables',
 ];
 const REPLICA_WRITE_RE = new RegExp(
   String.raw`^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+["\[]?(${REPLICA_PROTECTED_TABLES.join('|')})["\]]?(?=[\s(]|$)`,

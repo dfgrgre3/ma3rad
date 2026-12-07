@@ -303,11 +303,16 @@ function getStatus() {
  * app ready; `getWebContentsFn` should return the renderer webContents that
  * owns the live database.
  */
-function register({ ipcMain, getWebContents: getWebContentsFn }) {
+function register({ ipcMain, getWebContents: getWebContentsFn, validateIpcSender }) {
   if (typeof getWebContentsFn === 'function') getWebContents = getWebContentsFn;
   if (ipcMain && !ipcMain.__qrMenuRegistered) {
     ipcMain.__qrMenuRegistered = true;
-    ipcMain.handle('qrMenu:configure', (_event, payload) => {
+    // Fail closed: without the shared sender validator no channel is usable.
+    const guard = typeof validateIpcSender === 'function'
+      ? validateIpcSender
+      : () => { throw new Error('Unauthorized IPC caller'); };
+    ipcMain.handle('qrMenu:configure', (event, payload) => {
+      guard(event);
       const enabled = payload?.enabled === true;
       const port = Number(payload?.port);
       config = {
@@ -318,8 +323,11 @@ function register({ ipcMain, getWebContents: getWebContentsFn }) {
       if (enabled) start();
       return getStatus();
     });
-    ipcMain.handle('qrMenu:info', () => getStatus());
-    ipcMain.on('qr-menu:response', handleRendererResponse);
+    ipcMain.handle('qrMenu:info', (event) => { guard(event); return getStatus(); });
+    ipcMain.on('qr-menu:response', (event, ...args) => {
+      try { guard(event); } catch { return; }
+      handleRendererResponse(event, ...args);
+    });
   }
 }
 

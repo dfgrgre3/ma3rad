@@ -315,5 +315,5 @@ export function createSalesInvoice(ctx: SalesContext, dto: CreateSaleDTO): Sales
     });
 
     return ctx.getInvoiceById(invoiceId)!;
-  }, { immediatePersist: true });
+  }, { immediatePersist: true, durableSync: true });
 }

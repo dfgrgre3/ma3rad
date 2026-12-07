@@ -399,7 +399,7 @@ export function voidSalesInvoice(
       gate.consume(resolvedApprovalId, 'INVOICE_VOID', invoiceId, sqliteDb);
     }
     return ctx.getInvoiceById(invoiceId)!;
-  }, { immediatePersist: true });
+  }, { immediatePersist: true, durableSync: true });
 
   return result;
 }

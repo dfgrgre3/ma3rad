@@ -291,7 +291,7 @@ export class CashierService {
       `, [`aud_${uuidv4().substring(0, 8)}`, userId, shiftId]);
 
       return this.getActiveShift(userId)!;
-    }, { immediatePersist: true });
+    }, { immediatePersist: true, durableSync: true });
   }
 
   private validateOperationShiftLink(operationShiftId: string, branchId: string): string {
@@ -497,7 +497,7 @@ export class CashierService {
           direction === 'IN' ? 'إيداع نقدي في الوردية' : 'سحب نقدي من الوردية',
           shiftId, JSON.stringify({ direction, amount, notes })]
       );
-    }, { immediatePersist: true });
+    }, { immediatePersist: true, durableSync: true });
     return { id, direction, amount: round2(amount) };
   }
 
@@ -562,6 +562,19 @@ export class CashierService {
       `, [expected, actualEndingCash, diff, closingNotes, autoClosed ? 1 : 0,
         denominations ? JSON.stringify(denominations) : null, managerName, differenceReason ?? null, approvalId ?? null, shiftId]);
 
+      // Shift reconciliation: restaurant bills of this shift whose ingredient
+      // deduction FAILED leave stock overstated; surface them in the close record.
+      let pendingRecipeDeductions = 0;
+      try {
+        pendingRecipeDeductions = Number(this.db.query<{ c: number }>(
+          `SELECT COUNT(*) AS c FROM restaurant_recipe_consumptions c
+           JOIN warehouses w ON w.id = c.warehouse_id
+           JOIN cash_registers cr ON cr.id = ? AND cr.branch_id = w.branch_id
+           WHERE c.status = 'FAILED' AND c.created_at >= ?`,
+          [shift.registerId, shift.openedAt]
+        )[0]?.c ?? 0);
+      } catch { /* restaurant tables not present */ }
+
       sqliteDb.run(`
         INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
         VALUES (?, ?, ?, ?, 'CASHIER', ?, ?)
@@ -571,11 +584,11 @@ export class CashierService {
         autoClosed ? 'النظام - إغلاق تلقائي' : 'الكاشير',
         autoClosed ? 'إغلاق وردية تلقائي' : 'إغلاق وردية الكاشير',
         shiftId,
-        JSON.stringify({ expected, actualEndingCash, diff, autoClosed }),
+        JSON.stringify({ expected, actualEndingCash, diff, autoClosed, pendingRecipeDeductions }),
       ]);
 
       return this.db.query<CashShift>(`SELECT * FROM cash_shifts WHERE id = ?`, [shiftId]).map((row) => unscaleMoneyRow(row, CASH_SHIFT_MONEY_FIELDS))[0];
-    }, { immediatePersist: true });
+    }, { immediatePersist: true, durableSync: true });
   }
 
   public getExpenseCategories(): ExpenseCategory[] {
@@ -763,7 +776,7 @@ export class CashierService {
         performedBy,
         createdAt: new Date().toISOString()
       };
-    }, { immediatePersist: true });
+    }, { immediatePersist: true, durableSync: true });
   }
 
   public updateExpense(
@@ -838,7 +851,7 @@ export class CashierService {
         ]
       );
       new BusinessRecordSyncService(db).capture(db, 'expense', id, 'UPDATE');
-    }, { immediatePersist: true });
+    }, { immediatePersist: true, durableSync: true });
   }
 
   public deleteExpense(id: string): void {
@@ -888,6 +901,6 @@ export class CashierService {
           JSON.stringify({ category: expense.category, amount: expense.amount, description: expense.description }),
         ]
       );
-    }, { immediatePersist: true });
+    }, { immediatePersist: true, durableSync: true });
   }
 }

@@ -56,6 +56,7 @@ export async function initializeDatabase(host: DatabaseManager): Promise<Databas
   }));
   selectStorageBackend(host, fileApi);
   await backupBeforeGrossProfitMigration(host, savedBytes, loadedFromFile, isFreshDatabase, fileApi);
+  await backupBeforePendingMigrations(host, savedBytes, loadedFromFile, isFreshDatabase, fileApi);
   // sql.js has copied the database into WASM memory; don't retain the raw
   // IPC snapshot while migrations and later exports allocate more memory.
   savedBytes = null;
@@ -212,6 +213,39 @@ async function backupBeforeGrossProfitMigration(
       h.db = null;
       throw new Error(`توقف الترحيل المالي قبل تعديل البيانات لعدم إنشاء نسخة احتياطية: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+}
+
+/**
+ * Restore point before ANY pending migration touches an existing database
+ * (app updates, restored old backups). If a backup is attempted and fails,
+ * startup stops before data is modified; with no storage medium at all there
+ * is nothing to protect or restore, so migrations proceed.
+ */
+async function backupBeforePendingMigrations(
+  host: DatabaseManager,
+  savedBytes: Uint8Array | null,
+  loadedFromFile: boolean,
+  isFreshDatabase: boolean,
+  fileApi: DatabaseFileApi | undefined
+): Promise<void> {
+  const h = host as unknown as DatabaseManagerInternals;
+  if (isFreshDatabase || !savedBytes || !h.db) return;
+  const { hasPendingMigrations } = await import('../../migrations');
+  if (!hasPendingMigrations(h.db)) return;
+  try {
+    if (loadedFromFile && fileApi?.backup) {
+      const backup = await fileApi.backup('before-migrations');
+      if (!backup?.ok || !backup.path) throw new Error(backup?.error || 'لم يتم إنشاء نسخة احتياطية.');
+    } else if (typeof indexedDB !== 'undefined' || typeof localStorage !== 'undefined') {
+      await writeBrowserSnapshot(savedBytes, `before_migrations_${Date.now()}`);
+    } else {
+      console.warn('[database] No storage medium for a pre-migration backup; continuing.');
+    }
+  } catch (error) {
+    h.db?.close();
+    h.db = null;
+    throw new Error(`توقف ترقية قاعدة البيانات قبل تعديل أي بيانات لعدم إنشاء نسخة احتياطية: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 

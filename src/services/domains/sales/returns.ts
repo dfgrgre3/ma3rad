@@ -176,7 +176,7 @@ export function createSaleReturn(
       actor,
       trackInventory,
     }, requestedByProduct);
-  }, { immediatePersist: true });
+  }, { immediatePersist: true, durableSync: true });
 }
 
 function validateReturnShift(

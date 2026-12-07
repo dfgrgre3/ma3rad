@@ -23,6 +23,7 @@ import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { processPendingSyncUpdates } from '../../../services/domains/restaurant/delivery/DeliverySyncWorker';
 // Import adapters to register them
 import '../../../services/domains/restaurant/delivery';
+import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 
 const STATUS_LABEL: Record<RestaurantExternalStatus, string> = {
   NEW: 'جديد', ACCEPTED: 'مقبول', REJECTED: 'مرفوض', PREPARING: 'قيد التحضير',
@@ -103,9 +104,9 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل التحديث.'); }
   };
 
-  const acceptOrder = (o: RestaurantExternalOrder) => {
+  const acceptOrder = async (o: RestaurantExternalOrder) => {
     try {
-      const created = restaurantService.acceptExternalOrder(o.id);
+      const created = await routeRestaurant(restaurantService, 'acceptExternalOrder', o.id);
       toast.success(`تم تحويل الطلب إلى طلب مطعم ${created.orderNumber}.`);
       load();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل تحويل الطلب.'); }

@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { listLanOperations } from '../src/services/domains/lan/LanHostBridge.ts';
+import { registerSalesLanOperations } from '../src/services/domains/lan/lanOperations.ts';
+import { RESTAURANT_LAN_OPS } from '../src/services/domains/restaurant/restaurantLanOps.ts';
 import { assertReplicaWriteAllowed, getDatabaseManagerState } from '../src/database/repositories/databaseManager/constants.ts';
 
 test('replica guard blocks local writes to Host-owned tables only when enabled', () => {
@@ -11,6 +14,11 @@ test('replica guard blocks local writes to Host-owned tables only when enabled',
     'DELETE FROM journal_entries WHERE id = 1',
     'UPDATE "customers" SET name = ?',
     'REPLACE INTO products (id) VALUES (1)',
+    'INSERT INTO restaurant_orders (id) VALUES (1)',
+    'UPDATE restaurant_order_items SET quantity = 2',
+    'DELETE FROM restaurant_order_items WHERE id = 1',
+    'INSERT INTO restaurant_order_item_modifiers (id) VALUES (1)',
+    'UPDATE restaurant_tables SET waiter_name = ?',
   ];
   state.replicaGuard = false;
   for (const sql of writes) assert.doesNotThrow(() => assertReplicaWriteAllowed(sql));
@@ -28,4 +36,12 @@ test('replica guard blocks local writes to Host-owned tables only when enabled',
   } finally {
     state.replicaGuard = false;
   }
+});
+
+test('every restaurant order-cycle write the POS routes is served by the Host', () => {
+  registerSalesLanOperations();
+  const ops = new Set(listLanOperations());
+  for (const method of RESTAURANT_LAN_OPS) assert.ok(ops.has(`restaurant.${method}`), `restaurant.${method} not registered on the Host`);
+  assert.ok(ops.has('restaurant.billOrder'));
+  assert.ok(ops.has('restaurant.ensureDeliveryOrder'));
 });

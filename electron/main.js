@@ -992,6 +992,7 @@ app.whenReady().then(async () => {
   // Disabled until the renderer pushes qrMenu:configure after DB init/login.
   qrMenuServer.register({
     ipcMain,
+    validateIpcSender,
     getWebContents: () => {
       const win = BrowserWindow.getAllWindows()[0];
       return win && !win.isDestroyed() ? win.webContents : null;
@@ -1001,6 +1002,7 @@ app.whenReady().then(async () => {
   // renderer pushes lanHost:configure (device role = host).
   lanHostServer.register({
     ipcMain,
+    validateIpcSender,
     userDataDir: app.getPath('userData'),
     safeStorage,
     getWebContents: () => {
@@ -1010,6 +1012,7 @@ app.whenReady().then(async () => {
   });
   lanClient.register({
     ipcMain,
+    validateIpcSender,
     userDataDir: app.getPath('userData'),
     safeStorage,
     getWebContents: () => {

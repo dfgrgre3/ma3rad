@@ -9,6 +9,8 @@ import { CustomerService } from '../customers/CustomerService';
 import { SupplierService } from '../suppliers/SupplierService';
 import { ProcurementService } from '../procurement/ProcurementService';
 import { RestaurantService } from '../restaurant/RestaurantService';
+import { RestaurantDeliveryService } from '../restaurant/RestaurantDeliveryService';
+import { RESTAURANT_LAN_OPS } from '../restaurant/restaurantLanOps';
 import type { CreateSaleDTO, ReturnRequestItem } from '../../../types/sales/serviceTypes';
 import { registerLanOperation, notifyLanClients, type LanCallContext } from './LanHostBridge';
 import { runAsActor } from './lanActor';
@@ -139,6 +141,10 @@ export function registerSalesLanOperations(): void {
   forward('quotations.convertToInvoice', 'sales_invoice', () => new QuotationService(), 'convertToInvoice');
   forward('operations.convertDeliveryToInvoice', 'sales_invoice', () => new OperationsService(), 'convertDeliveryToInvoice');
   forward('restaurant.billOrder', 'sales_invoice', () => new RestaurantService(), 'billOrder');
+  for (const method of RESTAURANT_LAN_OPS) {
+    forward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
+  }
+  forward('restaurant.ensureDeliveryOrder', 'restaurant_order', () => new RestaurantDeliveryService(), 'ensureDeliveryOrder');
   forward('sales.recordInvoicePayment', 'sales_invoice', () => new SalesService(), 'recordInvoicePayment');
   forward('sales.deleteInvoicePayment', 'sales_invoice', () => new SalesService(), 'deleteInvoicePayment');
   forward('sales.recordCustomerPaymentAllocations', 'sales_invoice', () => new SalesService(), 'recordCustomerPaymentAllocations');

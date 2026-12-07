@@ -16,6 +16,7 @@ import { localDateString } from '../../../utils/shared/date';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 
 type Filter = 'ALL' | 'FREE' | 'OCCUPIED' | 'CLEANING' | 'BILL' | 'CLOSED' | 'MANAGER';
 
@@ -200,8 +201,8 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
 
   const openPos = (t: RestaurantTable) => navigate(`/restaurant/pos?mode=DINE_IN&table=${t.id}`);
 
-  const markClean = (t: RestaurantTable) => {
-    try { service.setTableCleaning(t.id, false); toast.success(`تم تعليم الطاولة ${t.tableNumber} نظيفة`); load(); }
+  const markClean = async (t: RestaurantTable) => {
+    try { await routeRestaurant(service, 'setTableCleaning', t.id, false); toast.success(`تم تعليم الطاولة ${t.tableNumber} نظيفة`); load(); }
     catch (e: any) { toast.error('تعذر التحديث', e?.message); }
   };
 
@@ -226,25 +227,25 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
 
   const canAssignWaiter = can('restaurant.orders.update');
 
-  const saveWaiter = (t: RestaurantTable) => {
+  const saveWaiter = async (t: RestaurantTable) => {
     try {
-      service.setTableWaiter(t.id, waiterDraft.trim() || null);
+      await routeRestaurant(service, 'setTableWaiter', t.id, waiterDraft.trim() || null);
       toast.success('تم تحديث النادل المسؤول');
       load();
     } catch (e: any) { toast.error('تعذر تحديث النادل', e?.message); }
   };
   const mergeTargets = tables.filter((t) => t.id !== mergeFrom?.id && orderByTable.has(t.id));
 
-  const requestBill = (t: RestaurantTable) => {
+  const requestBill = async (t: RestaurantTable) => {
     const o = orderByTable.get(t.id);
     if (!o) return;
-    try { service.requestBill(o.id); toast.success('تم تسجيل طلب الحساب'); load(); setDetail(null); }
+    try { await routeRestaurant(service, 'requestBill', o.id); toast.success('تم تسجيل طلب الحساب'); load(); setDetail(null); }
     catch (e: any) { toast.error('تعذر طلب الحساب', e?.message); }
   };
 
-  const closeTable = (t: RestaurantTable) => {
+  const closeTable = async (t: RestaurantTable) => {
     if (orderByTable.has(t.id)) { toast.error('لا يمكن إغلاق طاولة عليها طلب مفتوح — حصّل الطلب أو ألغِه أولًا.'); return; }
-    try { service.setTableCleaning(t.id, true); toast.success('تم إغلاق الطاولة وتحويلها للتنظيف'); load(); setDetail(null); }
+    try { await routeRestaurant(service, 'setTableCleaning', t.id, true); toast.success('تم إغلاق الطاولة وتحويلها للتنظيف'); load(); setDetail(null); }
     catch (e: any) { toast.error('تعذر إغلاق الطاولة', e?.message); }
   };
 
@@ -252,29 +253,29 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
   const [newState, setNewState] = useState<'NORMAL' | 'CLOSED' | 'MANAGER'>('NORMAL');
   const [stateReason, setStateReason] = useState('');
 
-  const changeState = (t: RestaurantTable, st: 'NORMAL' | 'CLOSED' | 'MANAGER', reason?: string) => {
-    try { service.setTableState(t.id, st, reason); toast.success('تم تغيير حالة الطاولة'); setStateTarget(null); setDetail(null); load(); }
+  const changeState = async (t: RestaurantTable, st: 'NORMAL' | 'CLOSED' | 'MANAGER', reason?: string) => {
+    try { await routeRestaurant(service, 'setTableState', t.id, st, reason); toast.success('تم تغيير حالة الطاولة'); setStateTarget(null); setDetail(null); load(); }
     catch (e: any) { toast.error('تعذر تغيير الحالة', e?.message); }
   };
 
-  const splitTable = (t: RestaurantTable) => {
-    try { const n = service.splitTable(t.id); toast.success(`تم تقسيم الطاولة — أُنشئت ${n.label ?? `طاولة ${n.tableNumber}`}`); setDetail(null); load(); }
+  const splitTable = async (t: RestaurantTable) => {
+    try { const n = await routeRestaurant(service, 'splitTable', t.id); toast.success(`تم تقسيم الطاولة — أُنشئت ${n.label ?? `طاولة ${n.tableNumber}`}`); setDetail(null); load(); }
     catch (e: any) { toast.error('تعذر تقسيم الطاولة', e?.message); }
   };
 
-  const unsplit = (t: RestaurantTable) => {
-    try { service.mergeSplitTableBack(t.id); toast.success('تم إلغاء الطاولة المقسومة'); setDetail(null); load(); }
+  const unsplit = async (t: RestaurantTable) => {
+    try { await routeRestaurant(service, 'mergeSplitTableBack', t.id); toast.success('تم إلغاء الطاولة المقسومة'); setDetail(null); load(); }
     catch (e: any) { toast.error('تعذر إلغاء التقسيم', e?.message); }
   };
 
-  const doMerge = () => {
+  const doMerge = async () => {
     if (!mergeFrom || !mergeWith) return;
     const source = orderByTable.get(mergeFrom.id);
     const target = orderByTable.get(mergeWith);
     if (!source || !target) return;
     try {
-      service.mergeOrders(target.id, source.id);
-      service.setTableCleaning(mergeFrom.id, true);
+      await routeRestaurant(service, 'mergeOrders', target.id, source.id);
+      await routeRestaurant(service, 'setTableCleaning', mergeFrom.id, true);
       toast.success('تم دمج الطاولتين');
       setMergeFrom(null); setMergeWith(''); setDetail(null); load();
     } catch (e: any) { toast.error('تعذر دمج الطاولات', e?.message); }
@@ -282,13 +283,13 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
 
   const freeTargets =tables.filter((t) => !t.occupied && !t.needsCleaning && t.id !== transferFrom?.id && t.branchId === transferFrom?.branchId);
 
-  const doTransfer = () => {
+  const doTransfer = async () => {
     if (!transferFrom || !transferTo) return;
     const order = orderByTable.get(transferFrom.id);
     if (!order) { toast.error('لا يوجد طلب مفتوح على هذه الطاولة.'); return; }
     try {
-      service.assignOrderToTable(order.id, transferTo);
-      service.setTableCleaning(transferFrom.id, true);
+      await routeRestaurant(service, 'assignOrderToTable', order.id, transferTo);
+      await routeRestaurant(service, 'setTableCleaning', transferFrom.id, true);
       toast.success('تم نقل الطلب إلى الطاولة الجديدة.');
       setTransferFrom(null);
       setTransferTo('');
@@ -480,8 +481,8 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
                 <Button variant="secondary" onClick={() => navigate(`/restaurant/pos?mode=DINE_IN&table=${detail.id}`)}>تقسيم الحساب</Button>
                 <Button variant="secondary" disabled={detail.billRequested} onClick={() => requestBill(detail)}>طلب الحساب</Button>
                 {detail.billRequested && detailOrder && (
-                  <Button variant="secondary" onClick={() => {
-                    try { service.clearBillRequest(detailOrder.id); toast.success('تم إلغاء طلب الحساب'); load(); setDetail(null); }
+                  <Button variant="secondary" onClick={async () => {
+                    try { await routeRestaurant(service, 'clearBillRequest', detailOrder.id); toast.success('تم إلغاء طلب الحساب'); load(); setDetail(null); }
                     catch (e: any) { toast.error('تعذر إلغاء طلب الحساب', e?.message); }
                   }}>إلغاء طلب الحساب</Button>
                 )}

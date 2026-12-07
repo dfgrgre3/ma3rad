@@ -216,7 +216,7 @@ export class TreasuryService {
         `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values) VALUES (?, ?, ?, ?, 'TREASURY', ?, ?)`,
         [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, `عملية خزينة ${input.type}`, id, JSON.stringify({ operationNumber, amount, adjustDelta })]
       );
-    }, { immediatePersist: true });
+    }, { immediatePersist: true, durableSync: true });
     return { id, operationNumber };
   }
 

@@ -3,6 +3,7 @@ import { ExpiryService } from '../inventory/ExpiryService';
 import { PurchaseRequestService } from '../purchases/PurchaseRequestService';
 import { MenuEngineeringService } from './MenuEngineeringService';
 import { RestaurantDashboardLiveService } from './RestaurantDashboardLiveService';
+import { RestaurantRecipeService } from './RestaurantRecipeService';
 import { RestaurantReportsService } from './RestaurantReportsService';
 import { RestaurantService } from './RestaurantService';
 import type { RestaurantReportFilters } from './reportFilters';
@@ -53,6 +54,7 @@ export class RestaurantAlertsService {
   private menu = new MenuEngineeringService();
   private expiry = new ExpiryService();
   private requests = new PurchaseRequestService();
+  private recipes = new RestaurantRecipeService();
 
   public scan(options: AlertScanOptions = {}): AlertScan {
     const unavailable: string[] = [];
@@ -74,6 +76,7 @@ export class RestaurantAlertsService {
     const pending = read('طلبات الشراء', () => this.requests.getRequests('', 'PENDING').length);
     const counts = read('الجرد', () => this.live.getCountVariances(dateFrom, dateTo));
     const cash = read('الخزينة', () => this.live.getCashVariances(dateFrom, dateTo));
+    const failedDeductions = read('خصم مكونات الوصفات', () => this.recipes.getFailedConsumptions());
 
     const list: DashboardAlert[] = [];
 
@@ -124,6 +127,16 @@ export class RestaurantAlertsService {
         id: 'pending-purchase-requests', severity: 'INFO', title: 'طلبات شراء تنتظر الاعتماد',
         detail: `${pending} طلب شراء معلق.`, owner: 'مدير المشتريات',
         actionLabel: 'مراجعة الطلبات', actionPath: '/purchases/requests',
+      });
+    }
+
+    // Billed orders whose ingredient deduction failed: stock is overstated until retried.
+    if ((failedDeductions ?? []).length > 0) {
+      const orders = [...new Set(failedDeductions!.map((f) => f.orderNumber))];
+      list.push({
+        id: 'failed-recipe-deductions', severity: 'CRITICAL', title: 'خصم مكونات معلّق (المخزون غير دقيق)',
+        detail: `${orders.length} طلب فُوتر دون خصم مكوناته: ${orders.slice(0, 3).join('، ')}${orders.length > 3 ? ` و${orders.length - 3} أخرى` : ''}.`,
+        owner: 'مسؤول المخزون', actionLabel: 'إعادة معالجة الخصم', actionPath: '/restaurant/recipes',
       });
     }
 

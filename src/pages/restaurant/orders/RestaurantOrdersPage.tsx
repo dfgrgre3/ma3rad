@@ -21,6 +21,7 @@ import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { ApprovalRetryModal, extractApprovalId, isApprovalRequiredError } from '../shared/ApprovalRetryModal';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
+import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const dateFmt = new Intl.DateTimeFormat('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
@@ -175,10 +176,10 @@ export const RestaurantOrdersPage: React.FC = () => {
     }
   };
 
-  const submitCancel = (reason?: string, approvalId?: string) => {
+  const submitCancel = async (reason?: string, approvalId?: string) => {
     if (!selected) return;
     try {
-      service.cancelOrder(selected.id, reason, { approvalId });
+      await routeRestaurant(service, 'cancelOrder', selected.id, reason, { approvalId });
       toast.success('تم إلغاء الطلب');
       setApprovalRetry(null);
       refreshSelected(selected.id);
@@ -212,15 +213,15 @@ export const RestaurantOrdersPage: React.FC = () => {
     } catch (e: any) { toast.error('تعذر رد المكونات', e?.message); }
   };
 
-  const printOrder = (kind: 'ORDER' | 'INVOICE') => {
+  const printOrder = async (kind: 'ORDER' | 'INVOICE') => {
     if (!selected) return;
-    try { service.logOrderReprint(selected.id, kind); } catch { /* audit is best-effort for print */ }
+    try { await routeRestaurant(service, 'logOrderReprint', selected.id, kind); } catch { /* audit is best-effort for print */ }
     window.print();
     refreshSelected(selected.id);
   };
 
-  const act = (fn: () => void, success: string) => {
-    try { fn(); toast.success(success); refreshSelected(); }
+  const act = async (fn: () => Promise<unknown>, success: string) => {
+    try { await fn(); toast.success(success); refreshSelected(); }
     catch (e: any) { toast.error('تعذر تنفيذ العملية', e?.message); }
   };
 
@@ -311,7 +312,7 @@ export const RestaurantOrdersPage: React.FC = () => {
       />
 
       <PromptModal open={noteOpen} onClose={() => setNoteOpen(false)} title="إضافة ملاحظة" label="الملاحظة" confirmLabel="حفظ"
-        onSubmit={(text) => { setNoteOpen(false); if (selected) act(() => service.addOrderNote(selected.id, text), 'تمت إضافة الملاحظة'); }} />
+        onSubmit={(text) => { setNoteOpen(false); if (selected) act(() => routeRestaurant(service, 'addOrderNote', selected.id, text), 'تمت إضافة الملاحظة'); }} />
 
       <Modal open={!!restoreRows} onClose={() => setRestoreRows(null)} title="ردّ مكونات الوصفات إلى المخزون" size="lg"
         footer={<>
@@ -345,7 +346,7 @@ export const RestaurantOrdersPage: React.FC = () => {
       <Modal open={customerOpen} onClose={() => setCustomerOpen(false)} title="تغيير العميل" size="sm"
         footer={<>
           <Button variant="secondary" onClick={() => setCustomerOpen(false)}>إلغاء</Button>
-          <Button variant="primary" onClick={() => { setCustomerOpen(false); if (selected) act(() => service.changeOrderCustomer(selected.id, customerId), 'تم تغيير العميل'); }}>حفظ</Button>
+          <Button variant="primary" onClick={() => { setCustomerOpen(false); if (selected) act(() => routeRestaurant(service, 'changeOrderCustomer', selected.id, customerId), 'تم تغيير العميل'); }}>حفظ</Button>
         </>}>
         <FormField label="العميل" required>
           <select className="w-full rounded-lg border px-2 py-1.5" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
@@ -421,7 +422,7 @@ export const RestaurantOrdersPage: React.FC = () => {
                     <td className="py-2"><span className={`rounded-full px-2 py-0.5 text-xs ${KITCHEN_COLOR[i.kitchenStatus]}`}>{KITCHEN_LABEL[i.kitchenStatus]}</span></td>
                     <td className="py-2">
                       {selected.status === 'OPEN' && i.kitchenStatus !== 'VOID' && i.kitchenStatus !== 'SERVED' && (
-                        <Button size="sm" variant="ghost" onClick={() => act(() => service.voidOrderItem(i.id, 'إلغاء من شاشة الطلبات'), 'تم إلغاء البند')}>إلغاء البند</Button>
+                        <Button size="sm" variant="ghost" onClick={() => act(() => routeRestaurant(service, 'voidOrderItem', i.id, 'إلغاء من شاشة الطلبات'), 'تم إلغاء البند')}>إلغاء البند</Button>
                       )}
                     </td>
                   </tr>

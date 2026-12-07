@@ -64,7 +64,7 @@ function signed(device, method, urlPath, body, over = {}) {
 
 test.before(async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lanhost-'));
-  lan.register({ ipcMain: fakeIpc(), getWebContents: () => fakeWc, userDataDir: dir });
+  lan.register({ ipcMain: fakeIpc(), getWebContents: () => fakeWc, validateIpcSender: () => true, userDataDir: dir });
   await ipcHandlers['lanHost:configure'](null, { enabled: true, port: PORT });
   await new Promise((r) => setTimeout(r, 100));
 });

@@ -36,6 +36,7 @@ import { RestaurantOperatingModelService } from '../src/services/domains/restaur
 import { RestaurantInsightsService } from '../src/services/domains/restaurant/RestaurantInsightsService.ts';
 import { RestaurantModelKpiService } from '../src/services/domains/restaurant/RestaurantModelKpiService.ts';
 import { restaurantSettingsService } from '../src/services/domains/restaurant/RestaurantSettingsService.ts';
+import { runMigrations } from '../src/database/migrations/index.ts';
 
 function q<T = any>(sql: string, params: any[] = []): T[] {
   return DatabaseManager.getInstance().query<T>(sql, params);
@@ -109,6 +110,56 @@ test('restaurant migration creates the full schema', async () => {
   const itemCol = q<{ name: string }>(`SELECT name FROM pragma_table_info('restaurant_order_items')`)
     .map((r) => r.name);
   assert.ok(itemCol.includes('billed_invoice_id'), 'restaurant_order_items.billed_invoice_id missing');
+});
+
+test('pending restaurant migrations preserve existing orders and invoice links', async () => {
+  const manager = await boot();
+  const orderId = 'rst_pending_migration_order';
+  const customerId = 'rst_pending_migration_customer';
+  const invoiceId = 'rst_pending_migration_invoice';
+  const actor = AuthService.getCurrentUser()!;
+  seedCustomer(customerId);
+
+  q(
+    `INSERT INTO restaurant_orders (
+       id, order_number, branch_id, service_mode, customer_id, warehouse_id, created_by
+     ) VALUES (?, ?, 'br_main', 'DINE_IN', ?, 'wh_main', ?)`,
+    [orderId, orderId, customerId, actor.id]
+  );
+  q(
+    `INSERT INTO sales_invoices (
+       id, invoice_number, date, customer_id, warehouse_id, subtotal, total_amount, created_by,
+       restaurant_order_id
+     ) VALUES (?, ?, '2026-01-01', ?, 'wh_main', 100, 100, ?, ?)`,
+    [invoiceId, invoiceId, customerId, actor.id, orderId]
+  );
+  q(
+    `DELETE FROM schema_migrations WHERE id IN ('275_restaurant_removal', '321_restaurant_system')`
+  );
+
+  try {
+    const report = runMigrations(manager.getDatabase());
+
+    assert.equal(report.failed.length, 1);
+    assert.equal(report.failed[0].id, '275_restaurant_removal');
+    assert.match(report.failed[0].error, /legacy restaurant records exist/);
+    assert.ok(!report.applied.includes('321_restaurant_system'));
+    assert.equal(q<{ id: string }>(
+      'SELECT id FROM restaurant_orders WHERE id = ?', [orderId]
+    )[0]?.id, orderId);
+    assert.equal(q<{ restaurant_order_id: string }>(
+      'SELECT restaurant_order_id FROM sales_invoices WHERE id = ?', [invoiceId]
+    )[0]?.restaurant_order_id, orderId);
+  } finally {
+    q('DELETE FROM sales_invoices WHERE id = ?', [invoiceId]);
+    q('DELETE FROM restaurant_orders WHERE id = ?', [orderId]);
+    q('DELETE FROM customers WHERE id = ?', [customerId]);
+    q(
+      `INSERT OR REPLACE INTO schema_migrations (id, description) VALUES
+         ('275_restaurant_removal', 'Remove only empty legacy restaurant tables; stop if restaurant data exists'),
+         ('321_restaurant_system', 'Create restaurant tables, orders, kitchen, menu, delivery, loyalty and feedback schema')`
+    );
+  }
 });
 
 test('restaurant task lifecycle requires evidence before manager review', async () => {

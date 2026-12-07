@@ -1,4 +1,5 @@
 import { routeCall } from '../../../services/domains/lan/LanClientService';
+import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseCoordinates, formatCoordinates } from '../../../utils/shared/geo';
 import { useToast } from '../../../components/ui/Toast';
@@ -630,9 +631,9 @@ export function useRestaurantPos() {
       const items = cartToItemInputs(lines);
       let updated: RestaurantOrder;
       if (order) {
-        updated = restaurant.addItemsToOrder(order.id, items);
+        updated = await routeRestaurant(restaurant, 'addItemsToOrder', order.id, items);
       } else {
-        updated = restaurant.createOrder({
+        updated = await routeRestaurant(restaurant, 'createOrder', {
           serviceMode: draft.mode,
           tableId: draft.tableId || undefined,
           customerId: draft.customerId,
@@ -650,7 +651,7 @@ export function useRestaurantPos() {
           items,
         });
         if (draft.mode === 'DELIVERY') {
-          try { deliveryService.ensureDeliveryOrder(updated.id); } catch { /* optional */ }
+          try { await routeCall('restaurant.ensureDeliveryOrder', deliveryService, 'ensureDeliveryOrder', [updated.id]); } catch { /* optional */ }
         }
       }
       setOrder(updated);
@@ -870,7 +871,6 @@ export function useRestaurantPos() {
       // Replace the order line: remove + re-add with new options (NEW items only).
       setProcessing(true);
       try {
-        restaurant.removeOrderItem(itemModal.editItem.id);
         const input = [{
           productId: itemModal.item.productId,
           menuItemId: itemModal.item.id,
@@ -881,7 +881,7 @@ export function useRestaurantPos() {
           seatNo: modalSeat === '' ? undefined : Number(modalSeat),
           modifiers,
         }];
-        const updated = restaurant.addItemsToOrder(order!.id, input);
+        const updated = await routeRestaurant(restaurant, 'replaceOrderItem', itemModal.editItem.id, input);
         setOrder(updated);
         setItemModal(null);
         toast.success('تم تعديل الصنف');
@@ -1084,12 +1084,12 @@ export function useRestaurantPos() {
     });
   }, [tables, menuService]);
 
-  const changeItemQty = useCallback((item: RestaurantOrderItem, delta: number) => {
+  const changeItemQty = useCallback(async (item: RestaurantOrderItem, delta: number) => {
     const next = round2(item.quantity + delta);
     if (next <= 0) { removeOrderItemNow(item); return; }
     const wasSent = item.kitchenStatus === 'PREPARING' || item.kitchenStatus === 'READY';
     try {
-      const updated = restaurant.updateItemQuantity(item.id, next);
+      const updated = await routeRestaurant(restaurant, 'updateItemQuantity', item.id, next);
       setOrder(updated);
       if (wasSent && order) {
         const fresh = updated.items.find((i) => i.id === item.id);
@@ -1099,11 +1099,11 @@ export function useRestaurantPos() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restaurant, toast, order, printItemModification]);
 
-  const setItemQty = useCallback((item: RestaurantOrderItem, qty: number) => {
+  const setItemQty = useCallback(async (item: RestaurantOrderItem, qty: number) => {
     if (!Number.isFinite(qty) || qty <= 0) return;
     const wasSent = item.kitchenStatus === 'PREPARING' || item.kitchenStatus === 'READY';
     try {
-      const updated = restaurant.updateItemQuantity(item.id, qty);
+      const updated = await routeRestaurant(restaurant, 'updateItemQuantity', item.id, qty);
       setOrder(updated);
       if (wasSent && order) {
         const fresh = updated.items.find((i) => i.id === item.id);
@@ -1119,9 +1119,9 @@ export function useRestaurantPos() {
       label: 'ملاحظة الصنف',
       placeholder: 'مثال: بدون بصل، صلصة على جنب',
       confirmLabel: 'حفظ وتحديث المطبخ',
-      onSubmit: (value) => {
+      onSubmit: async (value) => {
         try {
-          const updated = restaurant.updateItemNotes(item.id, value);
+          const updated = await routeRestaurant(restaurant, 'updateItemNotes', item.id, value);
           setOrder(updated);
           const fresh = updated.items.find((i) => i.id === item.id);
           if (fresh && order) printItemModification(updated, fresh, `الملاحظة: ${fresh.notes ?? '—'}`);
@@ -1131,18 +1131,18 @@ export function useRestaurantPos() {
     });
   }, [restaurant, order, printItemModification, toast]);
 
-  const removeOrderItemNow = useCallback((item: RestaurantOrderItem) => {
+  const removeOrderItemNow = useCallback(async (item: RestaurantOrderItem) => {
     try {
-      const updated = restaurant.removeOrderItem(item.id);
+      const updated = await routeRestaurant(restaurant, 'removeOrderItem', item.id);
       setOrder(updated ?? null);
       setOpenOrders(restaurant.getOpenOrders());
     } catch (e: any) { toast.error(e?.message); }
   }, [restaurant, toast]);
 
   const voidOrderItemNow = useCallback((item: RestaurantOrderItem, reason?: string) => {
-    const runVoid = (finalReason?: string) => {
+    const runVoid = async (finalReason?: string) => {
       try {
-        setOrder(restaurant.voidOrderItem(item.id, finalReason || undefined));
+        setOrder(await routeRestaurant(restaurant, 'voidOrderItem', item.id, finalReason || undefined));
       } catch (e: any) { toast.error(e?.message); }
     };
     if (reason !== undefined) { runVoid(reason); return; }
@@ -1177,19 +1177,19 @@ export function useRestaurantPos() {
     setPromptDialog(pinDialog);
   }, [restaurant, toast]);
 
-  const saveOrderNotes = useCallback(() => {
+  const saveOrderNotes = useCallback(async () => {
     if (!order) return;
     try {
-      setOrder(restaurant.updateOrderDetails(order.id, { notes: draft.orderNotes }));
+      setOrder(await routeRestaurant(restaurant, 'updateOrderDetails', order.id, { notes: draft.orderNotes }));
       toast.success('تم حفظ ملاحظة الطلب');
     } catch (e: any) { toast.error(e?.message); }
   }, [order, draft.orderNotes, restaurant, toast]);
 
   /** Push draft-level fields (guests, delivery, guest contact) onto the open order. */
-  const saveOrderDetails = useCallback(() => {
+  const saveOrderDetails = useCallback(async () => {
     if (!order) return;
     try {
-      setOrder(restaurant.updateOrderDetails(order.id, {
+      setOrder(await routeRestaurant(restaurant, 'updateOrderDetails', order.id, {
         guestCount: draft.guestCount,
         guestName: draft.guestName || undefined,
         guestPhone: draft.guestPhone || undefined,
@@ -1205,11 +1205,11 @@ export function useRestaurantPos() {
     } catch (e: any) { toast.error(e?.message); }
   }, [order, draft, restaurant, toast]);
 
-  const changeMode = useCallback((mode: RestaurantServiceMode) => {
+  const changeMode = useCallback(async (mode: RestaurantServiceMode) => {
     if (!enabledModes[mode]) return;
     if (order) {
       try {
-        setOrder(restaurant.updateOrderDetails(order.id, { serviceMode: mode }));
+        setOrder(await routeRestaurant(restaurant, 'updateOrderDetails', order.id, { serviceMode: mode }));
         patchDraft({ mode });
       } catch (e: any) { toast.error(e?.message); }
     } else {
@@ -1217,10 +1217,10 @@ export function useRestaurantPos() {
     }
   }, [enabledModes, order, restaurant, patchDraft, toast]);
 
-  const assignTable = useCallback((tableId: string | null) => {
+  const assignTable = useCallback(async (tableId: string | null) => {
     if (!order) { patchDraft({ tableId: tableId ?? '' }); setTablePickerOpen(false); return; }
     try {
-      setOrder(restaurant.assignOrderToTable(order.id, tableId));
+      setOrder(await routeRestaurant(restaurant, 'assignOrderToTable', order.id, tableId));
       patchDraft({ tableId: tableId ?? '' });
       setTablePickerOpen(false);
       toast.success(tableId ? 'تم نقل الطلب إلى الطاولة' : 'تم إلغاء ربط الطاولة');
@@ -1235,11 +1235,11 @@ export function useRestaurantPos() {
     return [...names];
   }, [tables, openOrders, order?.waiterName]);
 
-  const assignWaiter = useCallback((waiterName: string) => {
+  const assignWaiter = useCallback(async (waiterName: string) => {
     const tableId = order?.tableId ?? (draft.tableId || null);
     if (!tableId) { toast.error('اختر طاولة أولاً لتعيين النادل'); return; }
     try {
-      restaurant.setTableWaiter(tableId, waiterName.trim() || null);
+      await routeRestaurant(restaurant, 'setTableWaiter', tableId, waiterName.trim() || null);
       if (order) {
         const refreshed = restaurant.getOrder(order.id);
         if (refreshed) setOrder(refreshed);
@@ -1249,32 +1249,13 @@ export function useRestaurantPos() {
     } catch (e: any) { toast.error(e?.message); }
   }, [order, draft.tableId, restaurant, toast]);
 
-  const mergeWithTable = useCallback((targetTableId: string) => {
+  const mergeWithTable = useCallback(async (targetTableId: string) => {
     if (!order) { toast.error('لا يوجد طلب مفتوح لدمجه'); return; }
     const targetOrder = openOrders.find((o) => o.tableId === targetTableId && o.id !== order.id);
     if (!targetOrder) { toast.error('لا يوجد طلب مفتوح على الطاولة المستهدفة'); return; }
     try {
-      const sourceItems = (order.items ?? []).filter((i) => i.kitchenStatus !== 'VOID');
-      if (sourceItems.length > 0) {
-        restaurant.addItemsToOrder(
-          targetOrder.id,
-          sourceItems.map((i) => ({
-            productId: i.productId,
-            menuItemId: i.menuItemId ?? undefined,
-            quantity: i.quantity,
-            unitPrice: i.unitPrice,
-            discount: i.discountMinor ? i.discountMinor / 100 : undefined,
-            notes: i.notes ?? undefined,
-            seatNo: i.seatNo ?? undefined,
-            modifiers: i.modifiers.map((m) => ({
-              modifierId: m.modifierId ?? undefined,
-              name: m.name,
-              priceMinor: m.priceMinor,
-            })),
-          })),
-        );
-      }
-      restaurant.cancelOrder(order.id);
+      // One atomic Host operation: moves every line (with modifiers) and closes the source.
+      await routeRestaurant(restaurant, 'mergeOrders', targetOrder.id, order.id);
       const refreshedTarget = restaurant.getOrder(targetOrder.id);
       setOrder(refreshedTarget);
       patchDraft({ tableId: targetTableId });
@@ -1292,9 +1273,9 @@ export function useRestaurantPos() {
       message: 'سيتم إلغاء الطلب نهائياً.',
       confirmLabel: 'إلغاء الطلب',
       danger: true,
-      onConfirm: () => {
+      onConfirm: async () => {
         try {
-          restaurant.cancelOrder(target.id);
+          await routeRestaurant(restaurant, 'cancelOrder', target.id);
           setOrder(null);
           setOpenOrders(restaurant.getOpenOrders());
           toast.success('تم إلغاء الطلب');

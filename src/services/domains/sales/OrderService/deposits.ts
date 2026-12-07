@@ -112,7 +112,7 @@ export function recordDeposit(
     });
     new BusinessRecordSyncService(tx).capture(tx, 'sales_order', id, 'UPDATE');
     return getOrder(db, access, id)!;
-  }, { immediatePersist: true });
+  }, { immediatePersist: true, durableSync: true });
 }
 
 export function refundDeposit(db: DatabaseManager, access: BranchAccessService, depositId: string, reason: string): string {
@@ -210,5 +210,5 @@ export function refundDeposit(db: DatabaseManager, access: BranchAccessService, 
     );
     new BusinessRecordSyncService(tx).capture(tx, 'sales_order', deposit.orderId, 'UPDATE');
     return refundId;
-  }, { immediatePersist: true });
+  }, { immediatePersist: true, durableSync: true });
 }

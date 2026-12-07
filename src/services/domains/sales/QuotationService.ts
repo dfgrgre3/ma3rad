@@ -744,7 +744,7 @@ export class QuotationService {
       });
       new BusinessRecordSyncService(this.db).capture(this.db, 'sales_quotation', id, 'UPDATE');
       return invoice;
-    }, { immediatePersist: true });
+    }, { immediatePersist: true, durableSync: true });
   }
 
   public getDefaultWarehouseId(): string | undefined {

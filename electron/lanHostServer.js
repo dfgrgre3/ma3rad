@@ -463,7 +463,7 @@ function revokeDevice(deviceId) {
   return true;
 }
 
-function register({ ipcMain, getWebContents: getWebContentsFn, userDataDir, safeStorage }) {
+function register({ ipcMain, getWebContents: getWebContentsFn, userDataDir, safeStorage, validateIpcSender }) {
   if (safeStorage) lanSecrets.init(safeStorage);
   if (typeof getWebContentsFn === 'function') getWebContents = getWebContentsFn;
   if (userDataDir) {
@@ -473,7 +473,17 @@ function register({ ipcMain, getWebContents: getWebContentsFn, userDataDir, safe
   }
   if (!ipcMain || ipcMain.__lanHostRegistered) return;
   ipcMain.__lanHostRegistered = true;
-  ipcMain.handle('lanHost:configure', (_event, payload) => {
+  // Fail closed: without the shared sender validator no channel is usable.
+  const guard = typeof validateIpcSender === 'function'
+    ? validateIpcSender
+    : () => { throw new Error('Unauthorized IPC caller'); };
+  const guarded = (fn) => (event, ...args) => { guard(event); return fn(event, ...args); };
+  // Fire-and-forget channels cannot throw back to the sender: drop unauthorized messages.
+  const guardedOn = (fn) => (event, ...args) => {
+    try { guard(event); } catch { return; }
+    fn(event, ...args);
+  };
+  ipcMain.handle('lanHost:configure', guarded((_event, payload) => {
     const port = Number(payload?.port);
     config = {
       enabled: payload?.enabled === true,
@@ -482,12 +492,12 @@ function register({ ipcMain, getWebContents: getWebContentsFn, userDataDir, safe
     stop();
     if (config.enabled) start();
     return getStatus();
-  });
-  ipcMain.handle('lanHost:info', () => getStatus());
-  ipcMain.handle('lanHost:create-pairing-code', () => createPairingCode());
-  ipcMain.handle('lanHost:revoke-device', (_event, deviceId) => ({ ok: revokeDevice(String(deviceId || '')) }));
-  ipcMain.on('lan-host:response', handleRendererResponse);
-  ipcMain.on('lan-host:broadcast', (_event, payload) => broadcastChange(payload));
+  }));
+  ipcMain.handle('lanHost:info', guarded(() => getStatus()));
+  ipcMain.handle('lanHost:create-pairing-code', guarded(() => createPairingCode()));
+  ipcMain.handle('lanHost:revoke-device', guarded((_event, deviceId) => ({ ok: revokeDevice(String(deviceId || '')) })));
+  ipcMain.on('lan-host:response', guardedOn(handleRendererResponse));
+  ipcMain.on('lan-host:broadcast', guardedOn((_event, payload) => broadcastChange(payload)));
 }
 
 module.exports = {

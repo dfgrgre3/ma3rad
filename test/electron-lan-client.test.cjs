@@ -22,13 +22,13 @@ test('client pairs, calls the host, downloads a snapshot and receives change eve
       setImmediate(() => hostIpc.on['lan-host:response'](null, { id: req.id, ok: true, data }));
     },
   };
-  host.register({ ipcMain: hostIpc.api, getWebContents: () => fakeWc, userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'h-')) });
+  host.register({ ipcMain: hostIpc.api, getWebContents: () => fakeWc, validateIpcSender: () => true, userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'h-')) });
   await hostIpc.h['lanHost:configure'](null, { enabled: true, port: PORT });
   await new Promise((r) => setTimeout(r, 100));
 
   const clientIpc = ipc();
   const clientWc = { isDestroyed: () => false, send: (_c, e) => events.push(e) };
-  client.register({ ipcMain: clientIpc.api, getWebContents: () => clientWc, userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'c-')) });
+  client.register({ ipcMain: clientIpc.api, getWebContents: () => clientWc, validateIpcSender: () => true, userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'c-')) });
 
   const { code } = await hostIpc.h['lanHost:create-pairing-code']();
   const cfg = await clientIpc.h['lanClient:pair'](null, { hostUrl: `127.0.0.1:${PORT}`, code, name: 'كاشير 2' });

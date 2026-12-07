@@ -17,6 +17,7 @@ import {
 import type { RestaurantKdsHelpAlert } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { subscribeRestaurantKdsUpdates } from '../../../services/domains/restaurant/restaurantEvents';
 import type { RestaurantKitchenStatus, RestaurantOrder, RestaurantOrderItem, RestaurantStation } from '../../../services/domains/restaurant/types';
+import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 
 const MODE_LABEL: Record<string, string> = { DINE_IN: 'صالة', TAKEAWAY: 'سفري', DELIVERY: 'توصيل', COUNTER: 'كاونتر' };
 const NEXT_ACTION: Record<RestaurantKitchenStatus, { label: string; to: RestaurantKitchenStatus; icon: React.ReactNode } | null> = {
@@ -148,25 +149,25 @@ export const RestaurantKitchenPage: React.FC = () => {
     return result;
   }, [orders, stationFilter, modeFilter, postponed]);
 
-  const act = (itemId: string, to: RestaurantKitchenStatus, success: string) => {
-    try { restaurant.updateKitchenStatus(itemId, to); toast.success(success); load(true); }
+  const act = async (itemId: string, to: RestaurantKitchenStatus, success: string) => {
+    try { await routeRestaurant(restaurant, 'updateKitchenStatus', itemId, to); toast.success(success); load(true); }
     catch (e: any) { toast.error('تعذر تحديث الحالة', e?.message); }
   };
 
   /** Advance every item of the group one step (start whole order / complete whole order). */
-  const advanceGroup = (g: Group, label: string) => {
+  const advanceGroup = async (g: Group, label: string) => {
     try {
-      g.items.forEach((i) => {
+      for (const i of g.items) {
         const next = NEXT_ACTION[i.kitchenStatus];
-        if (next) restaurant.updateKitchenStatus(i.id, next.to);
-      });
+        if (next) await routeRestaurant(restaurant, 'updateKitchenStatus', i.id, next.to);
+      }
       toast.success(`${label} — ${g.order.orderNumber}`);
     } catch (e: any) { toast.error('تعذر تنفيذ العملية', e?.message); }
     load(true);
   };
 
-  const logEvent = (order: RestaurantOrder, event: 'HELP' | 'POSTPONE' | 'PRINT') => {
-    try { restaurant.logKitchenEvent(order.id, event, stations.find((s) => s.id === stationFilter)?.name); } catch { /* best effort */ }
+  const logEvent = async (order: RestaurantOrder, event: 'HELP' | 'POSTPONE' | 'PRINT') => {
+    try { await routeRestaurant(restaurant, 'logKitchenEvent', order.id, event, stations.find((s) => s.id === stationFilter)?.name); } catch { /* best effort */ }
   };
 
   const postpone = (g: Group) => {
@@ -222,11 +223,11 @@ export const RestaurantKitchenPage: React.FC = () => {
     w.document.close(); w.focus(); w.print(); w.close();
   };
 
-  const submitVoid = (reason: string) => {
+  const submitVoid = async (reason: string) => {
     const id = voidItemId;
     setVoidItemId(null);
     if (!id) return;
-    try { restaurant.voidOrderItem(id, reason || undefined); toast.success('تم إلغاء البند'); load(true); }
+    try { await routeRestaurant(restaurant, 'voidOrderItem', id, reason || undefined); toast.success('تم إلغاء البند'); load(true); }
     catch (e: any) { toast.error('تعذر الإلغاء', e?.message); }
   };
 
@@ -378,8 +379,8 @@ export const RestaurantKitchenPage: React.FC = () => {
                       variant="primary"
                       size="sm"
                       className="mt-3 w-full"
-                      onClick={() => {
-                        activeItems.filter((i) => i.kitchenStatus === 'READY').forEach((i) => restaurant.updateKitchenStatus(i.id, 'SERVED'));
+                      onClick={async () => {
+                        for (const i of activeItems.filter((x) => x.kitchenStatus === 'READY')) await routeRestaurant(restaurant, 'updateKitchenStatus', i.id, 'SERVED');
                         toast.success(`تم تسليم الطلب ${order.orderNumber} بالكامل`);
                         load(true);
                       }}

@@ -118,5 +118,5 @@ export function convertToInvoice(
     });
     new BusinessRecordSyncService(db).capture(db, 'sales_order', id, 'UPDATE');
     return sales.getInvoiceById(invoice.id)!;
-  }, { immediatePersist: true });
+  }, { immediatePersist: true, durableSync: true });
 }

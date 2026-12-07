@@ -198,19 +198,15 @@ export async function remoteCall<T>(op: string, args: unknown, idempotencyKey?: 
 /* ------------------------------ offline mode ------------------------------ */
 
 /**
- * When the Host cannot be reached at all (connection refused / no route), a
- * SALE is still recorded locally with this device's own number range
- * (INV-D2-…), against the stock the replica last saw minus earlier offline
- * sales, and queued here. It is replayed to the Host — keeping the number the
- * customer already holds — as soon as the Host is back. Everything else
- * (returns, voids, conversions, restaurant) is refused while offline.
+ * Offline invoicing is DISABLED. When the Host is unreachable, every write —
+ * including sales — is refused in routeWrite (the execution layer), so nothing
+ * is ever recorded on a Client without the Host's authoritative stock check.
  *
- * The queue lives in localStorage, NOT in the replica: a snapshot import would
- * otherwise wipe unsent sales.
+ * The outbox below exists only to drain invoices queued by older versions:
+ * flushOutbox() replays them (keeping their numbers) once the Host is back, and
+ * conflicts stay for manager review. Nothing enqueues new items.
  */
 const OUTBOX_KEY = 'ceramisys_lan_outbox';
-const OFFLINE_OP = 'sales.createInvoice';
-const MAX_OFFLINE_INVOICES = 200;
 
 export interface OutboxItem {
   key: string;
@@ -223,46 +219,48 @@ export interface OutboxItem {
   message?: string;
 }
 
+/**
+ * Fail closed: an unreadable or corrupt queue must NEVER look like an empty one,
+ * because an "empty" queue lets syncFromHost() replace the local database and
+ * silently destroy unsent invoices. A missing key is the only genuine "empty".
+ */
 function readOutbox(): OutboxItem[] {
-  try { return JSON.parse(globalThis.localStorage?.getItem(OUTBOX_KEY) || '[]') as OutboxItem[]; } catch { return []; }
+  let raw: string | null;
+  try {
+    raw = globalThis.localStorage?.getItem(OUTBOX_KEY) ?? null;
+  } catch (error) {
+    throw new Error(`تعذر قراءة قائمة الفواتير غير المرسلة (${error instanceof Error ? error.message : String(error)}) — لن تُستبدل البيانات المحلية.`);
+  }
+  if (raw === null || raw === '') return [];
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch {
+    throw new Error('قائمة الفواتير غير المرسلة تالفة — لن تُستبدل البيانات المحلية؛ راجع الدعم الفني.');
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error('قائمة الفواتير غير المرسلة بصيغة غير صالحة — لن تُستبدل البيانات المحلية.');
+  }
+  return parsed as OutboxItem[];
 }
+/** Throws when the queue cannot be persisted, so callers never assume it was saved. */
 function writeOutbox(items: OutboxItem[]): void {
-  try { globalThis.localStorage?.setItem(OUTBOX_KEY, JSON.stringify(items)); } catch { /* storage full/unavailable */ }
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) throw new Error('التخزين المحلي غير متاح');
+    storage.setItem(OUTBOX_KEY, JSON.stringify(items));
+  } catch (error) {
+    throw new Error(`تعذر حفظ قائمة الفواتير غير المرسلة: ${error instanceof Error ? error.message : String(error)}`);
+  }
   emit();
 }
 
-export function getOutbox(): OutboxItem[] { return readOutbox(); }
+/** For the UI only: an unreadable queue shows as empty here but still blocks sync (see readOutbox). */
+export function getOutbox(): OutboxItem[] { try { return readOutbox(); } catch { return []; } }
 export function pendingOfflineCount(): number { return readOutbox().filter((i) => i.status === 'PENDING').length; }
 
 /** True only for failures that prove the request never reached the Host. */
 export function isHostUnreachable(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_AGAIN/i.test(message);
-}
-
-/** Records a sale locally and queues it; returns the locally created invoice. */
-function recordOfflineSale<T extends { id: string; invoiceNumber: string }>(
-  op: string, args: unknown, local: () => T, key: string,
-): T {
-  if (op !== OFFLINE_OP) {
-    throw new Error('الجهاز الرئيسي غير متصل — هذه العملية تتطلب الاتصال به.');
-  }
-  const queue = readOutbox();
-  if (queue.length >= MAX_OFFLINE_INVOICES) {
-    throw new Error('تجاوزت الحد الأقصى للفواتير غير المتصلة — أعد الاتصال بالجهاز الرئيسي.');
-  }
-  if (queue.some((i) => i.key === key)) {
-    const existing = queue.find((i) => i.key === key)!;
-    return { id: existing.localInvoiceId, invoiceNumber: existing.offlineNumber } as T; // double-click safe
-  }
-  const invoice = DatabaseManager.withReplicaGuardLifted(local);
-  queue.push({
-    key, op, dto: args as Record<string, unknown>,
-    offlineNumber: invoice.invoiceNumber, localInvoiceId: invoice.id,
-    createdAt: new Date().toISOString(), status: 'PENDING',
-  });
-  writeOutbox(queue);
-  return invoice;
 }
 
 let flushing: Promise<void> | null = null;
@@ -313,7 +311,7 @@ export async function routeWrite<T>(
   } catch (error) {
     if (!isHostUnreachable(error)) throw error;
     connected = false;
-    return recordOfflineSale(op, args, local as () => T & { id: string; invoiceNumber: string }, key);
+    throw new Error('الجهاز الرئيسي غير متصل — إصدار الفواتير وكل العمليات متوقفة مؤقتاً حتى يعود الاتصال.');
   }
 }
 

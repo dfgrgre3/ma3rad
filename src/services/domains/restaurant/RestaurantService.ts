@@ -889,6 +889,24 @@ export class RestaurantService {
     return this.getOrder(item.orderId)!;
   }
 
+  /**
+   * Replace an order line with new options in ONE transaction (POS "edit item").
+   * The new line is added before the old one is removed so removing the only
+   * line can never auto-cancel the order, and a failure leaves the order intact.
+   */
+  public replaceOrderItem(itemId: string, input: RestaurantOrderItemInput[]): RestaurantOrder {
+    this.requirePermission('restaurant.orders.update');
+    const orderId = this.db.query<{ orderId: string }>(
+      `SELECT order_id AS orderId FROM restaurant_order_items WHERE id = ?`, [itemId]
+    )[0]?.orderId;
+    if (!orderId) throw new Error('صنف الطلب غير موجود.');
+    return this.db.executeTransaction(() => {
+      this.addItemsToOrder(orderId, input);
+      this.removeOrderItem(itemId);
+      return this.getOrder(orderId)!;
+    });
+  }
+
   /** Edit unit price, line discount, notes or seat of an order line from the POS. */
   public updateOrderItem(
     itemId: string,

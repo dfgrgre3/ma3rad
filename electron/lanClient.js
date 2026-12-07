@@ -253,21 +253,26 @@ function setRole(role) {
   return publicConfig();
 }
 
-function register({ ipcMain, getWebContents: getWebContentsFn, userDataDir, safeStorage }) {
+function register({ ipcMain, getWebContents: getWebContentsFn, userDataDir, safeStorage, validateIpcSender }) {
   if (safeStorage) lanSecrets.init(safeStorage);
   if (typeof getWebContentsFn === 'function') getWebContents = getWebContentsFn;
   if (userDataDir) { configPath = path.join(userDataDir, CONFIG_FILE); load(); }
   if (!ipcMain || ipcMain.__lanClientRegistered) return;
   ipcMain.__lanClientRegistered = true;
-  ipcMain.handle('lanClient:get-config', () => publicConfig());
-  ipcMain.handle('lanClient:set-role', (_e, role) => setRole(String(role)));
-  ipcMain.handle('lanClient:pair', (_e, payload) => pair(payload || {}));
-  ipcMain.handle('lanClient:unpair', () => unpair());
-  ipcMain.handle('lanClient:call', (_e, payload) => call(String(payload?.op || ''), payload?.payload));
-  ipcMain.handle('lanClient:snapshot', async () => {
+  // Fail closed: without the shared sender validator no channel is usable.
+  const guard = typeof validateIpcSender === 'function'
+    ? validateIpcSender
+    : () => { throw new Error('Unauthorized IPC caller'); };
+  const guarded = (fn) => (event, ...args) => { guard(event); return fn(event, ...args); };
+  ipcMain.handle('lanClient:get-config', guarded(() => publicConfig()));
+  ipcMain.handle('lanClient:set-role', guarded((_e, role) => setRole(String(role))));
+  ipcMain.handle('lanClient:pair', guarded((_e, payload) => pair(payload || {})));
+  ipcMain.handle('lanClient:unpair', guarded(() => unpair()));
+  ipcMain.handle('lanClient:call', guarded((_e, payload) => call(String(payload?.op || ''), payload?.payload)));
+  ipcMain.handle('lanClient:snapshot', guarded(async () => {
     const buf = await fetchSnapshot();
     return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-  });
+  }));
   if (config.role === 'client') startEvents();
 }
 
