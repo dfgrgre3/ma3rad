@@ -1,3 +1,4 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useDashboardRefresh } from "../../../contexts/DashboardRefreshContext";
 import { useDashboardEmbed } from "../../../contexts/DashboardEmbedContext";
@@ -186,7 +187,7 @@ export const DebtsDashboardPage: React.FC = () => {
     if (format === "excel") exportToExcel(options);
     else exportToPdf(options);
   };
-  const reverseCustomerPayment = (
+  const reverseCustomerPayment = async (
     customerId: string,
     payment: {
       id: string;
@@ -203,7 +204,7 @@ export const DebtsDashboardPage: React.FC = () => {
       return;
     try {
       if (payment.invoiceId)
-        new SalesService().deleteInvoicePayment(payment.id);
+        await routeCall('sales.deleteInvoicePayment', new SalesService(), 'deleteInvoicePayment', [payment.id]);
       else new CustomerService().deletePayment(payment.id);
       setCustomerDetails((prev) => {
         const next = { ...prev };
@@ -374,7 +375,7 @@ export const DebtsDashboardPage: React.FC = () => {
     } else setInvoiceOptions([]);
   };
 
-  const submitPayment = (e: React.FormEvent) => {
+  const submitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!target) return;
     const allocations = invoiceOptions
@@ -408,38 +409,11 @@ export const DebtsDashboardPage: React.FC = () => {
         registers.find((r) => (r as any).isDefault)?.id || registers[0]?.id;
       if (target.type === "CUSTOMER_RECEIVABLE") {
         if (invoiceOptions.length)
-          new SalesService().recordCustomerPaymentAllocations(
-            target.id,
-            allocations,
-            paymentType,
-            registerId,
-            paymentDate,
-            paymentReference,
-            "",
-            undefined,
-            paymentGroupKey,
-          );
+          await routeCall('sales.recordCustomerPaymentAllocations', new SalesService(), 'recordCustomerPaymentAllocations', [target.id, allocations, paymentType, registerId, paymentDate, paymentReference, "", undefined, paymentGroupKey]);
         else
-          new CustomerService().recordPayment(
-            target.id,
-            value,
-            paymentType,
-            registerId,
-            undefined,
-            paymentReference,
-            AuthService.getCurrentUser()?.id || "usr_admin",
-            paymentDate,
-            paymentGroupKey,
-          );
+          await routeCall('customers.recordPayment', new CustomerService(), 'recordPayment', [target.id, value, paymentType, registerId, undefined, paymentReference, AuthService.getCurrentUser()?.id || "usr_admin", paymentDate, paymentGroupKey]);
       } else {
-        new SupplierService().recordPayment(
-          target.id,
-          value,
-          paymentType,
-          registerId,
-          paymentReference,
-          paymentGroupKey,
-        );
+        await routeCall('suppliers.recordPayment', new SupplierService(), 'recordPayment', [target.id, value, paymentType, registerId, paymentReference, paymentGroupKey]);
       }
       setTarget(null);
       load();

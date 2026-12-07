@@ -7,12 +7,17 @@ import { formatProductQuantity, getProductUnitLabel } from '../../../utils/produ
 import { normalizeWhatsAppPhone, openWhatsAppChat } from '../../../utils/shared/externalLinks';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
+import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0);
 
 export const ReadyDeliveriesPage: React.FC = () => {
   const service = useMemo(() => new CustomerSupplyService(), []);
   const canView = usePermission()('sales.view');
+  const copy = useSalesActivityCopy();
+  const c = copy.common;
+  const productSingularLabel = useBusinessTerm('entities.products.singular');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState<CustomerSupplyRequest[]>([]);
@@ -74,7 +79,7 @@ export const ReadyDeliveriesPage: React.FC = () => {
         <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-line">
           <div>
             <div className="font-black text-ink">{request.customerName}</div>
-            <div className="text-xs text-muted mt-1">فاتورة {request.invoiceNumber || request.id} · {request.createdAt.slice(0,10)}</div>
+            <div className="text-xs text-muted mt-1">{c.invoiceNoun} {request.invoiceNumber || request.id} · {request.createdAt.slice(0,10)}</div>
           </div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-success-soft text-success text-xs font-bold"><CheckCircle2 className="w-4 h-4" />جاهزة</div>
         </div>
@@ -85,13 +90,13 @@ export const ReadyDeliveriesPage: React.FC = () => {
           dense
           tableClassName="text-sm"
           columns={[
-            { key: 'product', header: 'المنتج', render: (item: any) => <span className="font-semibold">{item.productName}</span> },
+            { key: 'product', header: productSingularLabel, render: (item: any) => <span className="font-semibold">{item.productName}</span> },
             { key: 'req', header: 'المطلوب', render: (item: any) => formatProductQuantity(item.quantityRequested, item) },
             { key: 'recv', header: 'الوارد', render: (item: any) => <span className="font-bold text-success">{formatProductQuantity(item.quantityReceived, item)}</span> },
             { key: 'price', header: 'السعر / الوحدة', render: (item: any) => `${fmt(item.unitPrice)} ج / ${getProductUnitLabel(item)}` },
           ]}
         /></div>
-        <div className="px-5 py-3 bg-surface-muted/70 flex flex-wrap justify-between items-center gap-3"><div className="text-xs text-ink-secondary">المخزن: <b>{request.warehouseName || '—'}</b></div><ActivityGate element="deliver"><button onClick={() => shareReadyDelivery(request)} disabled={!normalizeWhatsAppPhone(request.phone || '')} title={!normalizeWhatsAppPhone(request.phone || '') ? 'لا يوجد رقم هاتف صحيح للعميل' : 'فتح محادثة العميل على واتساب'} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-success hover:bg-success disabled:bg-surface-sunken text-white text-xs font-bold"><MessageCircle className="w-4 h-4"/>إرسال واتساب</button></ActivityGate></div>
+        <div className="px-5 py-3 bg-surface-muted/70 flex flex-wrap justify-between items-center gap-3"><div className="text-xs text-ink-secondary">المخزن: <b>{request.warehouseName || '—'}</b></div><ActivityGate element="deliver"><button onClick={() => shareReadyDelivery(request)} disabled={!normalizeWhatsAppPhone(request.phone || '')} title={!normalizeWhatsAppPhone(request.phone || '') ? `لا يوجد رقم هاتف صحيح لـ${c.customerSingular}` : `فتح محادثة ${c.customerSingular} على واتساب`} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-success hover:bg-success disabled:bg-surface-sunken text-white text-xs font-bold"><MessageCircle className="w-4 h-4"/>إرسال واتساب</button></ActivityGate></div>
       </article>)}
       {!loading && rows.length === 0 && <div className="bg-surface border border-dashed border-line-strong rounded-2xl p-12 text-center text-muted">لا توجد طلبات جاهزة للتسليم حاليًا</div>}
     </main>

@@ -23,6 +23,7 @@ import { DocumentPreviewModal } from '../../../components/documents/DocumentPrev
 import { formatProductQuantity } from '../../../utils/products/productUnits';
 import { exportToExcel, buildExportHtml } from '../../../utils/export/export';
 import { useToast } from '../../../components/ui/Toast';
+import { usePurchasingActivityCopy, purchasingTpl } from '../../../config/purchasingActivityCopy';
 
 const Info: React.FC<{ label: string; value: string; sub?: string }> = ({ label, value, sub }) => (
   <div className="bg-surface-muted border border-line rounded-xl p-3">
@@ -40,20 +41,11 @@ const Modal: React.FC<{ children: React.ReactNode; onClose: () => void }> = ({ c
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج.م';
 
-const STATUS: Record<PurchaseOrderStatus, { label: string }> = {
-  DRAFT: { label: 'مسودة' },
-  SENT: { label: 'مرسل للمورد' },
-  CONFIRMED: { label: 'مؤكد' },
-  PARTIAL: { label: 'استلام جزئي' },
-  RECEIVED: { label: 'مستلم' },
-  CANCELLED: { label: 'ملغي' },
-};
-
 const COMMENT_DOC_TYPE = 'PURCHASE_ORDER';
 
-const RELATED_KIND_META: Record<PurchaseOrderRelatedDocument['kind'], { label: string; to?: string }> = {
-  REQUEST: { label: 'طلب الشراء', to: '/purchases/requests' },
-  INVOICE: { label: 'فاتورة التوريد', to: '/purchases' },
+const RELATED_KIND_META: Record<PurchaseOrderRelatedDocument['kind'], { to?: string }> = {
+  REQUEST: { to: '/purchases/requests' },
+  INVOICE: { to: '/purchases' },
 };
 
 /**
@@ -73,6 +65,9 @@ export const PurchaseOrderDetailPage: React.FC = () => {
   const canViewReceipts = pageAccess.allows('ui.purchases.orders.section.receipts.view');
   const canViewItems = pageAccess.allows('ui.purchases.orders.section.items.view');
   const canLinkDocs = PermissionService.can(currentUser, 'ui.documents.documents.update');
+  const p = usePurchasingActivityCopy();
+  const orderStatusLabel = (s: PurchaseOrderStatus) =>
+    s === 'DRAFT' ? p.statusDraft : s === 'SENT' ? p.statusSent : s === 'CONFIRMED' ? p.statusConfirmed : s === 'PARTIAL' ? p.statusPartial : s === 'RECEIVED' ? p.statusReceived : p.statusCancelled;
 
   const [order, setOrder] = useState<ReturnType<PurchaseOrderService['getOrderById']>>(null);
   const [receipts, setReceipts] = useState<ReturnType<PurchaseOrderService['getReceiptHistory']>>([]);
@@ -94,7 +89,7 @@ export const PurchaseOrderDetailPage: React.FC = () => {
       const full = service.getOrderById(id);
       if (!full) {
         setOrder(null);
-        setError('أمر الشراء غير موجود.');
+        setError(p.podNotFound);
       } else {
         setOrder(full);
         setReceipts(service.getReceiptHistory(id));
@@ -103,7 +98,7 @@ export const PurchaseOrderDetailPage: React.FC = () => {
         setOperationalFieldValues(fieldService.getRecordValues('purchase_orders', id));
       }
     } catch (err: any) {
-      setError(err?.message || 'تعذر تحميل أمر الشراء.');
+      setError(err?.message || p.podLoadError);
     } finally {
       setLoading(false);
     }
@@ -122,7 +117,7 @@ export const PurchaseOrderDetailPage: React.FC = () => {
     try {
       service.updateStatus(order.id, status);
       load();
-      toast.success('تم تحديث حالة أمر الشراء.');
+      toast.success(p.podToastStatusUpdated);
     } catch (e: any) {
       toast.error(e?.message);
     }
@@ -134,7 +129,7 @@ export const PurchaseOrderDetailPage: React.FC = () => {
     try {
       const invoice = service.receiveOrder(order.id);
       load();
-      toast.success(`تم الاستلام وترحيل الفاتورة ${invoice.invoiceNumber}.`);
+      toast.success(purchasingTpl(p.podToastReceivedTemplate, { invoice: invoice.invoiceNumber }));
     } catch (e: any) {
       toast.error(e?.message);
     } finally {
@@ -150,9 +145,9 @@ export const PurchaseOrderDetailPage: React.FC = () => {
       service.updateFollowUp(order.id, followUpTarget.expectedDate || null, followUpTarget.notes || '');
       setFollowUpTarget(null);
       load();
-      toast.success('تم تحديث بيانات المتابعة.');
+      toast.success(p.podToastFollowUpUpdated);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تحديث المتابعة.');
+      toast.error(err?.message || p.podToastFollowUpError);
     } finally {
       setSaving(false);
     }
@@ -162,24 +157,24 @@ export const PurchaseOrderDetailPage: React.FC = () => {
     if (!order) return;
     try {
       const copy = service.duplicateOrder(order.id);
-      toast.success('تم إنشاء نسخة من الأمر.', copy.orderNumber);
+      toast.success(p.podToastDuplicated, copy.orderNumber);
       navigate(`/purchases/orders/${copy.id}`);
     } catch (e: any) {
-      toast.error(e?.message || 'تعذر نسخ الأمر.');
+      toast.error(e?.message || p.podToastDuplicateError);
     }
   };
 
   const exportOrder = () => {
     if (!order) return;
     const options = {
-      title: `أمر شراء ${order.orderNumber}`,
-      subtitle: `المورد: ${order.supplierName || '—'} — التاريخ: ${order.date}`,
+      title: purchasingTpl(p.podExportTitleTemplate, { number: order.orderNumber }),
+      subtitle: purchasingTpl(p.podExportSubtitleTemplate, { supplier: order.supplierName || '—', date: order.date }),
       columns: [
-        { key: 'product', label: 'الصنف' },
-        { key: 'qty', label: 'الكمية' },
-        { key: 'received', label: 'المستلم' },
-        { key: 'cost', label: 'التكلفة' },
-        { key: 'total', label: 'الإجمالي' },
+        { key: 'product', label: p.podColProduct },
+        { key: 'qty', label: p.podColQty },
+        { key: 'received', label: p.podColReceived },
+        { key: 'cost', label: p.podColCost },
+        { key: 'total', label: p.podColTotal },
       ],
       rows: (order.items || []).map((item: any) => ({
         product: item.productName,
@@ -192,7 +187,7 @@ export const PurchaseOrderDetailPage: React.FC = () => {
       permission: 'purchases.export',
     };
     setDocPreview({
-      title: `معاينة أمر الشراء ${order.orderNumber}`,
+      title: purchasingTpl(p.podPreviewTitleTemplate, { number: order.orderNumber }),
       subtitle: options.subtitle,
       fileName: options.fileName,
       html: buildExportHtml(options),
@@ -207,41 +202,41 @@ export const PurchaseOrderDetailPage: React.FC = () => {
     const s = order.status;
     return [
       {
-        id: 'export', label: 'تصدير', icon: FileSpreadsheet, tone: 'neutral',
+        id: 'export', label: p.podActionExport, icon: FileSpreadsheet, tone: 'neutral',
         visible: canExport, onClick: exportOrder,
       },
       {
-        id: 'send', label: 'إرسال للمورد', icon: Send, tone: 'primary',
+        id: 'send', label: p.podActionSend, icon: Send, tone: 'primary',
         visible: canUpdate && s === 'DRAFT', onClick: () => changeStatus('SENT'),
       },
       {
-        id: 'confirm', label: 'تأكيد الأمر', icon: CheckCircle2, tone: 'primary',
+        id: 'confirm', label: p.podActionConfirm, icon: CheckCircle2, tone: 'primary',
         visible: canUpdate && s === 'SENT', onClick: () => changeStatus('CONFIRMED'),
       },
       {
-        id: 'receive', label: 'استلام وترحيل فاتورة', icon: Truck, tone: 'success',
+        id: 'receive', label: p.podActionReceive, icon: Truck, tone: 'success',
         visible: canCreate && canViewReceipts && !['RECEIVED', 'CANCELLED'].includes(s),
-        confirmMessage: `سيتم استلام الكميات المتبقية في أمر الشراء ${order.orderNumber} وترحيل فاتورة توريد على حساب المورد. متابعة؟`,
+        confirmMessage: purchasingTpl(p.podReceiveConfirmTemplate, { number: order.orderNumber }),
         disabled: saving,
         onClick: receive,
       },
       {
-        id: 'print', label: 'طباعة', icon: Printer, tone: 'neutral',
+        id: 'print', label: p.podActionPrint, icon: Printer, tone: 'neutral',
         visible: true, onClick: () => printPurchaseOrder(order),
       },
       {
-        id: 'duplicate', label: 'نسخ الأمر', icon: Copy, tone: 'neutral',
+        id: 'duplicate', label: p.podActionDuplicate, icon: Copy, tone: 'neutral',
         visible: canCreate && s !== 'CANCELLED', onClick: duplicateOrder,
       },
       {
-        id: 'followup', label: 'تحديث المتابعة', icon: CalendarClock, tone: 'neutral',
+        id: 'followup', label: p.podActionFollowUp, icon: CalendarClock, tone: 'neutral',
         visible: canUpdate && !['RECEIVED', 'CANCELLED'].includes(s),
         onClick: () => setFollowUpTarget({ expectedDate: order.expectedDate || '', notes: order.notes || '' }),
       },
       {
-        id: 'cancel', label: 'إلغاء الأمر', icon: Ban, tone: 'danger',
+        id: 'cancel', label: p.podActionCancel, icon: Ban, tone: 'danger',
         visible: canUpdate && !['RECEIVED', 'CANCELLED'].includes(s),
-        confirmMessage: `إلغاء أمر الشراء ${order.orderNumber}؟`,
+        confirmMessage: purchasingTpl(p.podCancelConfirmTemplate, { number: order.orderNumber }),
         onClick: () => changeStatus('CANCELLED'),
       },
     ];
@@ -252,7 +247,7 @@ export const PurchaseOrderDetailPage: React.FC = () => {
 
   const itemsColumns = [
     {
-      key: 'product', header: 'الصنف',
+      key: 'product', header: p.podColProduct,
       render: (item: any) => (
         <span className="font-bold text-ink">
           {item.productName}
@@ -260,38 +255,38 @@ export const PurchaseOrderDetailPage: React.FC = () => {
         </span>
       ),
     },
-    { key: 'qty', header: 'الكمية', render: (item: any) => <span className="font-mono">{formatProductQuantity(Number(item.quantityM2), item)}</span> },
-    { key: 'received', header: 'المستلم', render: (item: any) => <span className="font-mono">{formatProductQuantity(Number(item.receivedM2 || 0), item)}</span> },
+    { key: 'qty', header: p.podColQty, render: (item: any) => <span className="font-mono">{formatProductQuantity(Number(item.quantityM2), item)}</span> },
+    { key: 'received', header: p.podColReceived, render: (item: any) => <span className="font-mono">{formatProductQuantity(Number(item.receivedM2 || 0), item)}</span> },
     {
-      key: 'remaining', header: 'المتبقي',
+      key: 'remaining', header: p.podColRemaining,
       render: (item: any) => {
         const remaining = Math.max(0, Number(item.quantityM2) - Number(item.receivedM2 || 0));
         return <span className={`font-mono ${remaining <= 0 ? 'text-success font-bold' : ''}`}>{formatProductQuantity(remaining, item)}</span>;
       },
     },
-    { key: 'boxes', header: 'الكراتين', render: (item: any) => <span className="font-mono">{item.boxesCount ?? '—'}</span> },
-    { key: 'cost', header: 'التكلفة', render: (item: any) => <span className="font-mono">{fmt(item.unitCost)}</span> },
-    { key: 'total', header: 'الإجمالي', render: (item: any) => <span className="font-bold">{fmt(item.totalCost)}</span> },
+    { key: 'boxes', header: p.podColBoxes, render: (item: any) => <span className="font-mono">{item.boxesCount ?? '—'}</span> },
+    { key: 'cost', header: p.podColCost, render: (item: any) => <span className="font-mono">{fmt(item.unitCost)}</span> },
+    { key: 'total', header: p.podColTotal, render: (item: any) => <span className="font-bold">{fmt(item.totalCost)}</span> },
   ];
 
   const overviewTab = order ? (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <Info label="المورد" value={order.supplierName || '—'} sub={order.supplierPhone || order.supplierAddress || ''} />
-        <Info label="المخزن" value={order.warehouseName || '—'} />
-        <Info label="التسليم المتوقع" value={order.expectedDate || '—'} sub={[order.createdByName ? `أنشأه: ${order.createdByName}` : '', order.paymentTerms ? `شروط الدفع: ${order.paymentTerms}` : ''].filter(Boolean).join(' — ') || undefined} />
-        <Info label="الإجمالي" value={fmt(order.totalAmount)} sub={`${order.items?.length || 0} بند`} />
+        <Info label={p.podInfoSupplier} value={order.supplierName || '—'} sub={order.supplierPhone || order.supplierAddress || ''} />
+        <Info label={p.podInfoWarehouse} value={order.warehouseName || '—'} />
+        <Info label={p.podInfoExpected} value={order.expectedDate || '—'} sub={[order.createdByName ? purchasingTpl(p.podCreatedByTemplate, { name: order.createdByName }) : '', order.paymentTerms ? purchasingTpl(p.podPaymentTermsTemplate, { terms: order.paymentTerms }) : ''].filter(Boolean).join(' — ') || undefined} />
+        <Info label={p.podInfoTotal} value={fmt(order.totalAmount)} sub={purchasingTpl(p.podItemsCountTemplate, { count: order.items?.length || 0 })} />
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-        <Info label="الإجمالي الفرعي" value={fmt(order.subtotal)} />
-        <Info label="الخصم" value={fmt(order.discountAmount)} />
-        <Info label="الضريبة" value={fmt(order.taxAmount)} />
-        <Info label="الشحن" value={fmt(order.shippingCost)} />
+        <Info label={p.podInfoSubtotal} value={fmt(order.subtotal)} />
+        <Info label={p.podInfoDiscount} value={fmt(order.discountAmount)} />
+        <Info label={p.podInfoTax} value={fmt(order.taxAmount)} />
+        <Info label={p.podInfoShipping} value={fmt(order.shippingCost)} />
       </div>
       {canViewItems !== false && (
         <div className="border border-line rounded-xl overflow-x-auto">
           <DataTable
-            ariaLabel="بنود أمر الشراء"
+            ariaLabel={p.podTableAria}
             rows={order.items || []}
             rowKey={(item: any) => String(item.id)}
             dense
@@ -301,13 +296,13 @@ export const PurchaseOrderDetailPage: React.FC = () => {
           />
         </div>
       )}
-      {order.notes && <Info label="ملاحظات" value={order.notes} />}
+      {order.notes && <Info label={p.podInfoNotes} value={order.notes} />}
       <OperationalFieldsSummary fields={operationalFields} values={operationalFieldValues} />
     </div>
   ) : null;
 
   const receiptsTab = receipts.length === 0 ? (
-    <div className="py-10 text-center text-muted text-xs">لا توجد سندات استلام بعد.</div>
+    <div className="py-10 text-center text-muted text-xs">{p.podReceiptsEmpty}</div>
   ) : (
     <div className="space-y-2">
       {receipts.map((r: any, idx: number) => (
@@ -326,7 +321,7 @@ export const PurchaseOrderDetailPage: React.FC = () => {
   );
 
   const relatedTab = related.length === 0 ? (
-    <div className="py-10 text-center text-muted text-xs">لا توجد مستندات مرتبطة بعد.</div>
+    <div className="py-10 text-center text-muted text-xs">{p.podRelatedEmpty}</div>
   ) : (
     <div className="space-y-2">
       {related.map((docItem) => {
@@ -339,7 +334,7 @@ export const PurchaseOrderDetailPage: React.FC = () => {
           >
             <div className="min-w-0">
               <div className="text-xs font-black text-ink">{docItem.label}</div>
-              <div className="text-[10px] text-muted mt-0.5">{meta.label}</div>
+              <div className="text-[10px] text-muted mt-0.5">{docItem.kind === 'REQUEST' ? p.podKindRequest : p.podKindInvoice}</div>
             </div>
             {docItem.status && <StatusBadge status={docItem.status} label={docItem.status} />}
           </button>
@@ -349,7 +344,7 @@ export const PurchaseOrderDetailPage: React.FC = () => {
   );
 
   const historyTab = auditTrail.length === 0 ? (
-    <div className="py-10 text-center text-muted text-xs">لا يوجد سجل حركة بعد.</div>
+    <div className="py-10 text-center text-muted text-xs">{p.podHistoryEmpty}</div>
   ) : (
     <div className="relative pr-6 space-y-4">
       <div className="absolute right-[7px] top-1 bottom-1 w-px bg-line" />
@@ -361,7 +356,7 @@ export const PurchaseOrderDetailPage: React.FC = () => {
               <div className="text-xs font-black text-ink">{entry.action}</div>
               <div className="text-[10px] text-muted font-mono">{entry.createdAt}</div>
             </div>
-            <div className="text-[10px] text-muted mt-1">{entry.userName || 'النظام'}</div>
+            <div className="text-[10px] text-muted mt-1">{entry.userName || p.podSystemUser}</div>
           </div>
         </div>
       ))}
@@ -371,8 +366,8 @@ export const PurchaseOrderDetailPage: React.FC = () => {
   if (!order && !loading) {
     return (
       <div className="h-full flex flex-col items-center justify-center bg-surface-muted gap-3">
-        <div className="text-sm font-bold text-muted">{error || 'أمر الشراء غير موجود.'}</div>
-        <button onClick={() => navigate('/purchases/orders')} className="px-4 py-2 bg-primary text-white rounded-xl text-xs font-bold">العودة لأوامر الشراء</button>
+        <div className="text-sm font-bold text-muted">{error || p.podNotFound}</div>
+        <button onClick={() => navigate('/purchases/orders')} className="px-4 py-2 bg-primary text-white rounded-xl text-xs font-bold">{p.podBackButton}</button>
       </div>
     );
   }
@@ -380,24 +375,24 @@ export const PurchaseOrderDetailPage: React.FC = () => {
   return (
     <>
       <DocumentDetailShell
-        title={order ? `أمر شراء ${order.orderNumber}` : 'أمر شراء'}
-        subtitle={order ? `${order.date} • ${order.supplierName || ''} • ${order.items?.length || 0} بند` : undefined}
+        title={order ? purchasingTpl(p.podTitleTemplate, { number: order.orderNumber }) : p.podTitleFallback}
+        subtitle={order ? purchasingTpl(p.podSubtitleTemplate, { date: order.date, supplier: order.supplierName || '', items: purchasingTpl(p.podItemsCountTemplate, { count: order.items?.length || 0 }) }) : undefined}
         status={order?.status}
-        statusLabel={order ? STATUS[order.status]?.label : undefined}
+        statusLabel={order ? orderStatusLabel(order.status) : undefined}
         actions={actions}
         onBack={() => navigate('/purchases/orders')}
-        backLabel="أوامر الشراء"
+        backLabel={p.podBackLabel}
         loading={loading}
         error={error}
         headerExtra={order ? <OperationalFieldsSummary fields={operationalFields} values={operationalFieldValues} /> : undefined}
         tabs={[
-          { key: 'overview', label: 'نظرة عامة', icon: ClipboardCheck, content: overviewTab },
-          { key: 'receipts', label: 'سندات الاستلام', icon: Truck, badge: receipts.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{receipts.length}</span> : undefined, content: receiptsTab },
-          { key: 'attachments', label: 'المرفقات', icon: Paperclip, content: <DocumentAttachmentsSection linkType="PURCHASE_ORDER" linkedId={id!} canLink={canLinkDocs} /> },
-          { key: 'approvals', label: 'الموافقات', icon: ShieldCheck, content: <DocumentApprovalsSection referenceId={id!} /> },
-          { key: 'related', label: 'المستندات المرتبطة', icon: Receipt, badge: related.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{related.length}</span> : undefined, content: relatedTab },
-          { key: 'history', label: 'سجل الحركة', icon: History, badge: auditTrail.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{auditTrail.length}</span> : undefined, content: historyTab },
-          { key: 'comments', label: 'التعليقات', icon: StickyNote, content: <DocumentCommentsSection documentType={COMMENT_DOC_TYPE} documentId={id!} /> },
+          { key: 'overview', label: p.podTabOverview, icon: ClipboardCheck, content: overviewTab },
+          { key: 'receipts', label: p.podTabReceipts, icon: Truck, badge: receipts.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{receipts.length}</span> : undefined, content: receiptsTab },
+          { key: 'attachments', label: p.podTabAttachments, icon: Paperclip, content: <DocumentAttachmentsSection linkType="PURCHASE_ORDER" linkedId={id!} canLink={canLinkDocs} /> },
+          { key: 'approvals', label: p.podTabApprovals, icon: ShieldCheck, content: <DocumentApprovalsSection referenceId={id!} /> },
+          { key: 'related', label: p.podTabRelated, icon: Receipt, badge: related.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{related.length}</span> : undefined, content: relatedTab },
+          { key: 'history', label: p.podTabHistory, icon: History, badge: auditTrail.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{auditTrail.length}</span> : undefined, content: historyTab },
+          { key: 'comments', label: p.podTabComments, icon: StickyNote, content: <DocumentCommentsSection documentType={COMMENT_DOC_TYPE} documentId={id!} /> },
         ]}
       />
 
@@ -405,18 +400,18 @@ export const PurchaseOrderDetailPage: React.FC = () => {
       {followUpTarget && order && (
         <Modal onClose={() => setFollowUpTarget(null)}>
           <form onSubmit={submitFollowUp} className="space-y-4">
-            <h3 className="text-base font-black text-ink">تحديث المتابعة — {order.orderNumber}</h3>
+            <h3 className="text-base font-black text-ink">{purchasingTpl(p.podFollowUpTitleTemplate, { number: order.orderNumber })}</h3>
             <div>
-              <label className="font-bold text-ink block mb-1 text-xs">تاريخ التسليم المتوقع</label>
+              <label className="font-bold text-ink block mb-1 text-xs">{p.podFollowUpDate}</label>
               <input type="date" value={followUpTarget.expectedDate} onChange={(e) => setFollowUpTarget({ ...followUpTarget, expectedDate: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line" />
             </div>
             <div>
-              <label className="font-bold text-ink block mb-1 text-xs">ملاحظات المتابعة</label>
+              <label className="font-bold text-ink block mb-1 text-xs">{p.podFollowUpNotes}</label>
               <textarea rows={3} value={followUpTarget.notes} onChange={(e) => setFollowUpTarget({ ...followUpTarget, notes: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line text-xs" />
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setFollowUpTarget(null)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl text-xs">إلغاء</button>
-              <button type="submit" disabled={saving} className="px-5 py-2 bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} حفظ</button>
+              <button type="button" onClick={() => setFollowUpTarget(null)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl text-xs">{p.podCancelLabel}</button>
+              <button type="submit" disabled={saving} className="px-5 py-2 bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} {p.podSaveLabel}</button>
             </div>
           </form>
         </Modal>

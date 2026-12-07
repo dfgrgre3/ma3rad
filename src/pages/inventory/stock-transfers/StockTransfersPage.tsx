@@ -10,8 +10,12 @@ import { useStockTransfers } from '../../../hooks/pages/inventory/stock-transfer
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { usePageAccess } from '../../../hooks/domains/licensing/usePageAccess';
+import { useProductsActivityCopy } from '../../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../../config/productsActivityCopy';
 
 export const StockTransfersPage: React.FC = () => {
+  const pc = useProductsActivityCopy();
+  const tpl = (t: string, vars: Record<string, string | number>) => prodTpl(t, vars);
   const actor = AuthService.getCurrentUser();
   // قيود أقسام التحويلات من المنصة المركزية — طبقة إضافية فوق صلاحيات الدور.
   const pageAccess = usePageAccess('/inventory/transfers');
@@ -93,7 +97,7 @@ export const StockTransfersPage: React.FC = () => {
       <div className="flex-1 overflow-auto p-6 space-y-6">
         {canViewSummary && (
           <section className="space-y-3">
-            <h2 className="text-sm font-bold text-ink">ملخص أرصدة المخازن</h2>
+            <h2 className="text-sm font-bold text-ink">{pc.trfSummaryTitle}</h2>
             <WarehouseSummaryGrid warehouseSummary={warehouseSummary} />
           </section>
         )}
@@ -102,16 +106,16 @@ export const StockTransfersPage: React.FC = () => {
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-sm font-bold text-ink">
-                طلبات التحويل قيد التنفيذ ({workflowTransfers.length})
+                {tpl(pc.trfWorkflowTitleTemplate, { count: workflowTransfers.length })}
               </h2>
               <div className="flex flex-wrap items-center gap-3">
                 <select
                   value={selectedWarehouse}
                   onChange={(e) => setSelectedWarehouse(e.target.value)}
                   className="ui-input h-8 text-xs"
-                  aria-label="تصفية حسب المخزن"
+                  aria-label={pc.trfFilterWarehouse}
                 >
-                  <option value="">كل المخازن</option>
+                  <option value="">{pc.trfAllWarehouses}</option>
                   {warehouses.map((w) => (
                     <option key={w.id} value={w.id}>{w.name}</option>
                   ))}
@@ -121,30 +125,30 @@ export const StockTransfersPage: React.FC = () => {
                   value={dateFrom}
                   onChange={(e) => setDateFrom(e.target.value)}
                   className="ui-input h-8 text-xs"
-                  aria-label="من تاريخ"
-                  title="من تاريخ"
+                  aria-label={pc.trfFromDate}
+                  title={pc.trfFromDate}
                 />
                 <input
                   type="date"
                   value={dateTo}
                   onChange={(e) => setDateTo(e.target.value)}
                   className="ui-input h-8 text-xs"
-                  aria-label="إلى تاريخ"
-                  title="إلى تاريخ"
+                  aria-label={pc.trfToDate}
+                  title={pc.trfToDate}
                 />
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
                   className="ui-input h-8 text-xs"
-                  aria-label="تصفية حسب الحالة"
+                  aria-label={pc.trfStatusFilterAria}
                 >
-                  <option value="">كل الحالات الجارية</option>
-                  <option value="DRAFT">مسودة</option>
-                  <option value="REQUESTED">طلب جديد (بانتظار الاعتماد)</option>
-                  <option value="APPROVED">معتمد</option>
-                  <option value="PREPARING">قيد التجهيز</option>
-                  <option value="IN_TRANSIT">في الطريق</option>
-                  <option value="RECEIVED_PARTIAL">استلام جزئي</option>
+                  <option value="">{pc.trfAllRunning}</option>
+                  <option value="DRAFT">{pc.trfStatusDraft}</option>
+                  <option value="REQUESTED">{pc.trfStatusRequested}</option>
+                  <option value="APPROVED">{pc.trfStatusApproved}</option>
+                  <option value="PREPARING">{pc.trfStatusPreparing}</option>
+                  <option value="IN_TRANSIT">{pc.trfStatusInTransit}</option>
+                  <option value="RECEIVED_PARTIAL">{pc.trfStatusReceivedPartial}</option>
                 </select>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-bold text-ink-secondary">
                   <input
@@ -153,7 +157,7 @@ export const StockTransfersPage: React.FC = () => {
                     onChange={(e) => setInterSiteOnly(e.target.checked)}
                     className="h-3.5 w-3.5 accent-primary"
                   />
-                  تحويلات بين المصانع فقط
+                  {pc.trfInterSiteOnly}
                 </label>
               </div>
             </div>
@@ -177,7 +181,7 @@ export const StockTransfersPage: React.FC = () => {
         {canViewTransferList && (
           <section className="space-y-3">
             <h2 className="text-sm font-bold text-ink">
-              سجل التحويلات المكتملة ({transfers.length})
+              {tpl(pc.trfHistoryTitleTemplate, { count: transfers.length })}
             </h2>
             <TransferHistoryTable transfers={transfers} />
           </section>

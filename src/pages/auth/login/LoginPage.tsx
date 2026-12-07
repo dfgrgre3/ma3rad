@@ -1,3 +1,4 @@
+import { establishLanSession, isLanClient } from '../../../services/domains/lan/LanClientService';
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -207,6 +208,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
     const normalizedUsername = username.trim();
 
     try {
+      if (isLanClient()) {
+        // Shop client: the Host is the authority. PIN / security-key logins are
+        // local-only and cannot mint a Host session, so they are refused here.
+        if (loginMethod !== 'password') {
+          throw new Error('على الجهاز الفرعي استخدم اسم المستخدم وكلمة المرور (الدخول بالرمز غير متاح).');
+        }
+        await establishLanSession(normalizedUsername, password, twoFactorRequired ? twoFactorCode : undefined);
+      }
       const user = loginMethod === 'pin'
         ? AuthService.loginByPin(pinCode.trim())
         : loginMethod === 'security-key'

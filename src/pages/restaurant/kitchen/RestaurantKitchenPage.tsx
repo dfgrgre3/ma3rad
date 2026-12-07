@@ -8,6 +8,7 @@ import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { PromptModal } from '../shared/PromptModal';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
+import { RestaurantKitchenMetricsService, type RestaurantStationMetrics } from '../../../services/domains/restaurant/RestaurantKitchenMetricsService';
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
 import {
   restaurantSettingsService,
@@ -52,10 +53,13 @@ export const RestaurantKitchenPage: React.FC = () => {
   const [params] = useSearchParams();
   const standalone = useLocation().pathname.endsWith('/kds');
   const restaurant = useMemo(() => new RestaurantService(), []);
+  const metricsService = useMemo(() => new RestaurantKitchenMetricsService(), []);
   const menuService = useMemo(() => new RestaurantMenuService(), []);
   const [loading, setLoading] = useState(true);
   const [orders, setOrders] = useState<RestaurantOrder[]>([]);
   const [stations, setStations] = useState<RestaurantStation[]>([]);
+  const [stationMetrics, setStationMetrics] = useState<RestaurantStationMetrics[]>([]);
+  const [metricsError, setMetricsError] = useState<string | null>(null);
   // ?station=<id> pins this screen to one station (barista screen, grill screen…)
   const [stationFilter, setStationFilter] = useState<string>(params.get('station') ?? 'ALL');
   const [soundOn, setSoundOn] = useState(true);
@@ -85,6 +89,13 @@ export const RestaurantKitchenPage: React.FC = () => {
       const open = restaurant.getOpenOrders();
       setOrders(open);
       setStations(menuService.getStations().filter((s) => s.isActive));
+      try {
+        const from = new Date(Date.now() - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        setStationMetrics(metricsService.getStationMetrics(from));
+        setMetricsError(null);
+      } catch (error) {
+        setMetricsError(error instanceof Error ? error.message : 'تعذر تحميل مؤشرات المحطات.');
+      }
       try { setPostponed(loadPostponed()); } catch { /* postponed flags are best-effort */ }
       const actionable = open.reduce((s, o) => s + o.items.filter((i) => i.kitchenStatus === 'NEW').length, 0);
       if (soundOnRef.current && actionable > lastCount.current && lastCount.current > 0) {
@@ -290,6 +301,34 @@ export const RestaurantKitchenPage: React.FC = () => {
           </div>
         );
       })()}
+
+      <Card className="p-3">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h3 className="text-sm font-bold">أداء محطات المطبخ — آخر 30 يومًا</h3>
+          <span className="text-[10px] text-muted">وقت التحضير من بدء التحضير إلى الجاهزية؛ الأخطاء محسوبة من أسباب الإلغاء التي تحتوي «خطأ».</span>
+        </div>
+        {metricsError ? (
+          <p className="text-xs text-danger">{metricsError}</p>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            {stationMetrics
+              .filter((metric) => stationFilter === 'ALL' || metric.stationId === stationFilter)
+              .map((metric) => (
+                <div key={metric.stationId} className="rounded-lg border border-line bg-surface-muted/30 p-2">
+                  <div className="mb-1 font-bold">{metric.stationName}</div>
+                  <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
+                    <span className="text-muted">أصناف</span><span>{metric.totalItems}</span>
+                    <span className="text-muted">متوسط التحضير</span><span>{metric.avgPrepMinutes == null ? '—' : `${metric.avgPrepMinutes} د`}</span>
+                    <span className="text-muted">متأخرة الآن</span><span className={metric.lateItems ? 'text-danger' : ''}>{metric.lateItems}</span>
+                    <span className="text-muted">ملغاة</span><span>{metric.voidItems}</span>
+                    <span className="text-muted">أخطاء مسجلة</span><span>{metric.recordedErrorItems} ({metric.recordedErrorRatePct}%)</span>
+                  </div>
+                </div>
+              ))}
+            {stationMetrics.length === 0 && <p className="text-xs text-muted">لا توجد محطات نشطة أو بيانات لهذه الفترة.</p>}
+          </div>
+        )}
+      </Card>
 
       {expoMode ? (
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">

@@ -788,6 +788,7 @@ const ROUTE_MANIFEST = [
   route('/api/v1/tenant/v1/entitlements', ['GET'], null),
   route('/api/v1/tenant/v1/sync/push', ['POST'], { POST: ['tenant.sync.push'] }),
   route('/api/v1/tenant/v1/sync/pull', ['GET'], { GET: ['tenant.sync.pull'] }),
+  route('/api/v1/tenant/v1/sync/snapshot', ['GET'], { GET: ['tenant.sync.pull'] }),
   route('/api/v1/tenant/v1/sync/events', ['GET'], { GET: ['tenant.sync.pull'] }),
   route('/api/v1/tenant/v1/sync/records', ['GET'], { GET: ['tenant.sync.pull'] }),
   route('/api/v1/tenant/v1/sync/summary', ['GET'], { GET: ['tenant.sync.pull'] }),
@@ -796,6 +797,13 @@ const ROUTE_MANIFEST = [
   route('/api/v1/tenant/v1/erp/:entityType', ['GET'], { GET: ['tenant.sync.pull'] }),
   route('/api/v1/tenant/v1/erp/:entityType/:entityId', ['GET'], { GET: ['tenant.sync.pull'] }),
   route('/api/v1/tenant/v1/erp/:entityType/:entityId/history', ['GET'], { GET: ['tenant.sync.pull'] }),
+  // Central PostgreSQL invoicing (API-key scope sales:write).
+  route('/api/v1/tenant/v1/sales/invoices', ['GET', 'POST'], { GET: ['tenant.sync.pull'], POST: ['tenant.sync.pull'] }),
+  route('/api/v1/tenant/v1/sales/stock/import', ['POST'], { POST: ['tenant.sync.pull'] }),
+  route('/api/v1/tenant/v1/sales/stock', ['GET'], { GET: ['tenant.sync.pull'] }),
+  route('/api/v1/tenant/v1/sales/treasury', ['GET'], { GET: ['tenant.sync.pull'] }),
+  route('/api/v1/tenant/v1/sales/journal', ['GET'], { GET: ['tenant.sync.pull'] }),
+  route('/api/v1/tenant/v1/sales/customers', ['GET'], { GET: ['tenant.sync.pull'] }),
 
   // ── Client-owned endpoints (device-authenticated, served by this server) ──
   route('/api/v1/licensing/activate', ['POST'], null),

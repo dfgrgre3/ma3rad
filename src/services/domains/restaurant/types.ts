@@ -74,6 +74,14 @@ export interface RestaurantModifier {
   priceMinor: number;
   sortOrder: number;
   isActive: boolean;
+  recipeItems?: Array<{
+    productId: string;
+    productName: string;
+    quantity: number;
+    unit: string | null;
+    wastePercent: number;
+    unitCost: number;
+  }>;
 }
 
 export interface RestaurantModifierGroup {
@@ -103,6 +111,7 @@ export interface RestaurantMenuSize {
   isAvailable: boolean;
   isDefault: boolean;
   sortOrder: number;
+  prepInstructions?: string | null;
 }
 
 export interface RestaurantBranchPrice {
@@ -124,6 +133,13 @@ export interface RestaurantMenuItem {
   id: string;
   branchId: string;
   productId: string;
+  foodType?: 'SANDWICH' | 'MEAL' | 'PIZZA' | 'DESSERT' | 'DRINK' | 'COMBO' | 'OTHER';
+  publicationStatus?: 'DRAFT' | 'PUBLISHED';
+  availableFrom?: string | null;
+  availableUntil?: string | null;
+  serviceModes?: RestaurantServiceMode[];
+  prepMinutes?: number | null;
+  prepInstructions?: string | null;
   productName: string;
   productSku: string | null;
   productBarcode: string | null;
@@ -168,6 +184,7 @@ export interface RestaurantOrderItem {
   stationName: string | null;
   kitchenStatus: RestaurantKitchenStatus;
   productionOrderId: string | null;
+  billedInvoiceId: string | null;
   modifiers: RestaurantOrderItemModifier[];
   lineTotal: number;
 }
@@ -467,6 +484,24 @@ export interface RestaurantFeedback {
   response: string | null;
   respondedAt: string | null;
   createdAt: string;
+  category: RestaurantComplaintCategory | null;
+  status: RestaurantComplaintStatus;
+  customerId: string | null;
+  compensationType: RestaurantCompensationType | null;
+  compensationValue: number | null;
+  compensationNote: string | null;
+  resolvedAt: string | null;
+  followUpRating: number | null;
+}
+
+export type RestaurantComplaintCategory = 'FOOD_QUALITY' | 'SERVICE' | 'DELAY' | 'CLEANLINESS' | 'WRONG_ORDER' | 'PRICE' | 'OTHER';
+export type RestaurantComplaintStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED';
+export type RestaurantCompensationType = 'POINTS' | 'COUPON' | 'REFUND' | 'COMP_ITEM';
+
+export interface RestaurantRecoveryStats {
+  open: number; resolved: number; avgResolutionHours: number;
+  followUps: number; recoveredPct: number;
+  byCategory: { category: string; count: number }[];
 }
 
 export interface RestaurantDashboardKpis {

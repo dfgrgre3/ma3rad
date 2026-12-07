@@ -51,6 +51,19 @@ function getDueDate(today: string, customerId: string, sqliteDb: any, remainingA
  *  - ledger.ts            — journal entry construction
  *  - approvals.ts         — discount/credit/price-override/promotion gates
  */
+/**
+ * An offline-issued number is accepted only if it carries a device code (so it
+ * can never collide with the Host's own sequence) and is not already used.
+ */
+function acceptOfflineNumber(db: { query: <T>(sql: string, params?: unknown[]) => T[] }, number: string): string {
+  if (!/^[A-Z]+-[A-Z0-9]{1,4}-/.test(number) || !number.startsWith('INV-')) {
+    throw new Error('رقم الفاتورة غير المتصلة غير صالح.');
+  }
+  const used = db.query<{ id: string }>('SELECT id FROM sales_invoices WHERE invoice_number = ? LIMIT 1', [number])[0];
+  if (used) throw new Error('رقم الفاتورة مستخدم مسبقاً على الجهاز الرئيسي.');
+  return number;
+}
+
 export function createSalesInvoice(ctx: SalesContext, dto: CreateSaleDTO): SalesInvoice {
   assertSaleHasItems(dto);
   validateSaleNumbers(dto);
@@ -135,7 +148,7 @@ export function createSalesInvoice(ctx: SalesContext, dto: CreateSaleDTO): Sales
       ? totals
       : { ...totals, totalCost: 0, grossProfit: round2(totals.subtotal - totals.discountAmount) };
 
-    const invoiceNumber = sqliteDb.nextNumber('INV');
+    const invoiceNumber = dto.offlineNumber ? acceptOfflineNumber(sqliteDb, dto.offlineNumber) : sqliteDb.nextNumber('INV');
     const today = localDateString();
 
     const payments = resolvePayments(dto);

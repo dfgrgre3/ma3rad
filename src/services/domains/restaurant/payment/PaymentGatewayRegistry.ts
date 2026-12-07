@@ -63,7 +63,8 @@ export async function createPaymentIntent(
  */
 export async function verifyPayment(
   gatewayId: string,
-  gatewayReference: string
+  gatewayReference: string,
+  context?: import('./PaymentGatewayAdapter').PaymentVerificationContext
 ): Promise<PaymentVerificationResult> {
   const adapter = getPaymentGateway(gatewayId);
   if (!adapter) {
@@ -77,7 +78,7 @@ export async function verifyPayment(
     throw new Error(`Payment gateway '${gatewayId}' is not configured or not enabled`);
   }
 
-  return adapter.verifyPayment(gatewayReference, config);
+  return adapter.verifyPayment(gatewayReference, config, context);
 }
 
 /**

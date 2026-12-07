@@ -112,6 +112,17 @@ export function groupsForItem(item: RestaurantMenuItem, groups: RestaurantModifi
   return groups.filter((g) => item.modifierGroupIds.includes(g.id) && g.isActive);
 }
 
+export function modifierSelectionError(group: RestaurantModifierGroup, selectedCount: number): string | null {
+  const minSelect = group.isRequired ? Math.max(1, group.minSelect) : group.minSelect;
+  if (selectedCount < minSelect) {
+    return `مجموعة «${group.name}» تتطلب اختيار ${minSelect} على الأقل`;
+  }
+  if (group.maxSelect > 0 && selectedCount > group.maxSelect) {
+    return `مجموعة «${group.name}» تسمح بحد أقصى ${group.maxSelect}`;
+  }
+  return null;
+}
+
 export function cartToItemInputs(lines: PosCartLine[]) {
   return lines.map((line) => ({
     productId: line.menuItem.productId,

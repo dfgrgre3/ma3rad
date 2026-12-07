@@ -4,7 +4,9 @@ import { Receipt, DollarSign, ArrowUpRight, RotateCcw } from 'lucide-react';
 import type { Order, OrderDeposit } from '../../../services/domains/sales/OrderService';
 import { fmtCurrency } from './helpers';
 import { orderStatusBadges, orderStatusLabels } from './constants';
+import { getOrderStatusLabel } from '../../../types/sales/ordersPage';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
 
 interface OrdersDepositsTableProps {
   orders: Order[];
@@ -27,18 +29,22 @@ export const OrdersDepositsTable: React.FC<OrdersDepositsTableProps> = ({
   onConvertToInvoice,
   onRefundDeposit,
 }) => {
+  const copy = useSalesActivityCopy();
+  const ord = copy.orders;
+  const inv = copy.invoices;
+  const c = copy.common;
   return (
     <div className="bg-surface rounded-2xl border border-line/80 dark:border-line-strong shadow-sm overflow-hidden">
       <div className="overflow-x-auto">
         <DataTable
-        ariaLabel="طلبات العربون"
+        ariaLabel={ord.exportTitle}
         rows={orders}
         rowKey={(o: any) => String(o.id)}
         tableClassName="text-sm"
         rowClassName={() => 'transition hover:bg-surface-muted/70 dark:hover:bg-primary/30'}
         columns={[
           {
-            key: 'num', header: 'رقم الطلب',
+            key: 'num', header: ord.colNumber,
             render: (o: any) => (
               <span className="flex items-center gap-2 font-bold text-ink dark:text-white">
                 <Receipt className="h-4 w-4 text-primary" />
@@ -46,9 +52,9 @@ export const OrdersDepositsTable: React.FC<OrdersDepositsTableProps> = ({
               </span>
             ),
           },
-          { key: 'customer', header: 'العميل', render: (o: any) => <span className="font-semibold text-ink ">{o.customerName || 'عميل نقدي'}</span> },
-          { key: 'warehouse', header: 'المخزن', render: (o: any) => <span className="text-ink-secondary ">{o.warehouseName || 'المخزن الرئيسي'}</span> },
-          { key: 'total', header: 'إجمالي الطلب', render: (o: any) => <span className="font-bold text-ink dark:text-white">{fmtCurrency(o.totalAmount)}</span> },
+          { key: 'customer', header: ord.colCustomer, render: (o: any) => <span className="font-semibold text-ink ">{o.customerName || `${c.customerSingular} نقدي`}</span> },
+          { key: 'warehouse', header: c.warehouseNoun, render: (o: any) => <span className="text-ink-secondary ">{o.warehouseName || c.warehouseNoun}</span> },
+          { key: 'total', header: `إجمالي ${c.orderNoun}`, render: (o: any) => <span className="font-bold text-ink dark:text-white">{fmtCurrency(o.totalAmount)}</span> },
           {
             key: 'deposits', header: 'العربون المدفوع',
             render: (o: any) => (
@@ -61,7 +67,7 @@ export const OrdersDepositsTable: React.FC<OrdersDepositsTableProps> = ({
                       {deposit.refundNumber ? (
                         <span className="text-danger ">مردود ({deposit.refundNumber})</span>
                       ) : deposit.invoiceId ? (
-                        <span>مسوّى بفاتورة</span>
+                        <span>{ord.billingInvoiced}</span>
                       ) : canRefund ? (
                         <ActivityGate element="deposit">
                           <button type="button" onClick={() => onRefundDeposit(deposit)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-danger hover:bg-danger-soft dark:hover:bg-danger/40" title="رد العربون">
@@ -75,7 +81,7 @@ export const OrdersDepositsTable: React.FC<OrdersDepositsTableProps> = ({
               </div>
             ),
           },
-          { key: 'remaining', header: 'المتبقي', render: (o: any) => <span className="font-bold text-danger ">{fmtCurrency(o.remainingAmount)}</span> },
+          { key: 'remaining', header: inv.colRemaining, render: (o: any) => <span className="font-bold text-danger ">{fmtCurrency(o.remainingAmount)}</span> },
           {
             key: 'percent', header: 'نسبة العربون',
             render: (o: any) => {
@@ -94,15 +100,15 @@ export const OrdersDepositsTable: React.FC<OrdersDepositsTableProps> = ({
             },
           },
           {
-            key: 'status', header: 'الحالة',
+            key: 'status', header: ord.colStatus,
             render: (o: any) => (
               <span className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${orderStatusBadges[o.status] || 'border-line bg-surface-muted text-ink-secondary'}`}>
-                {orderStatusLabels[o.status] || o.status}
+                {getOrderStatusLabel(o.status as any)?.label || orderStatusLabels[o.status] || o.status}
               </span>
             ),
           },
           {
-            key: 'actions', header: 'إجراءات', align: 'center',
+            key: 'actions', header: ord.colActions, align: 'center',
             render: (o: any) => (
               <div className="flex items-center justify-center gap-1.5">
                 {canCreate && o.status !== 'COMPLETED' && o.status !== 'CANCELLED' && (
@@ -126,7 +132,7 @@ export const OrdersDepositsTable: React.FC<OrdersDepositsTableProps> = ({
             ),
           },
         ]}
-        emptyTitle="لا توجد طلبات حجز مطابقة لخيارات البحث."
+        emptyTitle={ord.emptyTitle}
       />
       </div>
     </div>

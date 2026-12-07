@@ -16,6 +16,8 @@ import { DocumentPreviewModal } from '../../../components/documents/DocumentPrev
 import { exportToExcel } from '../../../utils/export/export';
 import { CustomerStatementWhatsAppOptions } from '../../../components/sales/CustomerStatementWhatsAppOptions';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
+import { usePosActivityCopy } from '../../../hooks/pages/sales/pos/usePosActivityCopy';
 
 const fmt = (n: number) =>
   new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج';
@@ -124,6 +126,7 @@ const StatementTable: React.FC<StatementTableProps> = ({
 );
 
 const StatementModal: React.FC<StatementModalProps> = ({ customer, canExport, onClose }) => {
+  const posCopy = usePosActivityCopy();
   const customerService = useMemo(() => new CustomerService(), []);
   const salesService = useMemo(() => new SalesService(), []);
   const _printService = useMemo(() => new PrintService(), []);
@@ -278,7 +281,7 @@ const StatementModal: React.FC<StatementModalProps> = ({ customer, canExport, on
                 <span className="text-sm font-semibold text-ink ">{customer.name}</span>
                 <span className="text-xs text-muted">•</span>
                 <span className="text-xs text-muted">{customer.code}</span>
-                <span className="text-xs px-2 py-0.5 rounded-md bg-surface-sunken text-ink-secondary ">{CUSTOMER_TYPES[customer.customerType]}</span>
+                <span className="text-xs px-2 py-0.5 rounded-md bg-surface-sunken text-ink-secondary ">{posCopy.customerTypeLabels?.[customer.customerType] || CUSTOMER_TYPES[customer.customerType]}</span>
               </div>
             </div>
             <button onClick={onClose} className="p-2 rounded-xl hover:bg-surface-sunken dark:hover:bg-primary transition-colors">
@@ -403,6 +406,10 @@ const StatementModal: React.FC<StatementModalProps> = ({ customer, canExport, on
 const PAGE_SIZE = 20;
 
 export const CustomerStatementPage: React.FC = () => {
+  const copy = useSalesActivityCopy();
+  const c = copy.common;
+  const posCopy = usePosActivityCopy();
+  const customerTypes = posCopy.customerTypeLabels || CUSTOMER_TYPES;
   const customerService = useMemo(() => new CustomerService(), []);
   const salesService = useMemo(() => new SalesService(), []);
   const user = AuthService.getCurrentUser();
@@ -474,7 +481,7 @@ export const CustomerStatementPage: React.FC = () => {
       <div className="bg-surface border-b border-line px-6 pt-4">
         <PageHeader
           icon={<FileText className="w-5 h-5" />}
-          title="كشوفات حسابات العملاء"
+          title={`كشوفات حسابات ${c.customerPlural}`}
           description="الرصيد الحالي — الفواتير المستحقة — المتأخرات"
           actions={
             <button onClick={load} className="p-2 rounded-xl text-muted hover:bg-surface-sunken dark:hover:bg-primary transition-colors" title="تحديث">
@@ -498,11 +505,8 @@ export const CustomerStatementPage: React.FC = () => {
               />
             </div>
             <select value={filterType} onChange={e => setFilterType(e.target.value)} className="px-3 py-2.5 rounded-xl border border-line bg-surface-muted text-sm text-ink focus:outline-none focus:ring-2 focus:ring-primary">
-              <option value="ALL">كل أنواع العملاء</option>
-              <option value="RETAIL">قطاعي</option>
-              <option value="CONTRACTOR">مقاول</option>
-              <option value="WHOLESALE">جملة</option>
-              <option value="ENGINEER">مهندس</option>
+              <option value="ALL">كل أنواع {c.customerPlural}</option>
+              {Object.entries(customerTypes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
             <select value={filterBalance} onChange={e => setFilterBalance(e.target.value)} className="px-3 py-2.5 rounded-xl border border-line bg-surface-muted text-sm text-ink focus:outline-none focus:ring-2 focus:ring-primary">
               <option value="ALL">كل الأرصدة</option>
@@ -529,7 +533,7 @@ export const CustomerStatementPage: React.FC = () => {
           ) : customers.length === 0 ? (
             <div className="py-20 text-center text-muted ">
               <Users className="w-14 h-14 mx-auto mb-3 opacity-30" />
-              <p className="font-semibold text-sm">لا يوجد عملاء يطابقون المعايير</p>
+              <p className="font-semibold text-sm">لا يوجد {c.customerPlural} يطابقون المعايير</p>
             </div>
           ) : (
             <>
@@ -552,7 +556,7 @@ export const CustomerStatementPage: React.FC = () => {
                                         key: 'type', header: 'النوع',
                                         render: (c) => (
                                           <span className="px-2.5 py-1 rounded-lg bg-surface-sunken text-xs font-semibold text-ink-secondary ">
-                                            {CUSTOMER_TYPES[c.customerType] || c.customerType}
+                                            {customerTypes[c.customerType] || c.customerType}
                                           </span>
                                         ),
                                       },
@@ -610,7 +614,7 @@ export const CustomerStatementPage: React.FC = () => {
 
               {/* Pagination */}
               <div className="px-4 py-3 border-t border-line flex items-center justify-between">
-                <p className="text-xs text-muted ">إجمالي {total} عميل</p>
+                <p className="text-xs text-muted ">إجمالي {total} {c.customerPlural}</p>
                 <div className="flex items-center gap-1">
                   <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1} className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-surface-sunken dark:hover:bg-primary disabled:opacity-40 transition-all">
                     <ChevronRight className="w-4 h-4" />

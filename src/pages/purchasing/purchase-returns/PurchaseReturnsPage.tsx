@@ -25,30 +25,11 @@ import { OperationalFieldsForm } from '../../../components/products/OperationalF
 import { OperationalFieldsSummary } from '../../../components/products/OperationalFieldsSummary';
 import { OperationalFieldsRecordEditor } from '../../../components/products/OperationalFieldsRecordEditor';
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
+import { usePurchasingActivityCopy, purchasingTpl } from '../../../config/purchasingActivityCopy';
 
 const PAGE_SIZE = 15;
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج';
-
-const REFUND_METHODS: { value: PurchaseRefundMethod; label: string }[] = [
-  { value: 'BALANCE', label: 'خصم من حساب المورد' },
-  { value: 'CASH', label: 'استرداد نقدي من الخزينة' },
-];
-
-const REFUND_LABEL: Record<string, string> = {
-  CASH: 'نقدي',
-  BALANCE: 'حساب المورد',
-};
-
-const RETURN_REASONS = [
-  'بضاعة تالفة',
-  'كسر أثناء النقل',
-  'عيب صناعة',
-  'صنف خاطئ',
-  'عدم مطابقة المواصفات',
-  'زيادة كمية',
-  'مقاس غير مطابق',
-];
 
 type ReturnLine = ReturnablePurchaseItem & { quantityM2: number };
 type ReturnDetail = PurchaseReturnRow & { items: any[] };
@@ -61,6 +42,9 @@ export const PurchaseReturnsPage: React.FC = () => {
   const fieldService = useMemo(() => new OperationalFieldService(), []);
   const toast = useToast();
   const canReturn = PermissionService.can(AuthService.getCurrentUser(), 'ui.purchases.returns.return');
+  const p = usePurchasingActivityCopy();
+  const refundLabel = (m: string) => (m === 'CASH' ? p.retRefundCash : m === 'BALANCE' ? p.retRefundBalance : p.retRefundNone);
+  const refundMethods = p.retRefundMethods.map((m) => ({ value: m.value as PurchaseRefundMethod, label: m.label }));
 
   const [rows, setRows] = useState<PurchaseReturnRow[]>([]);
   const [stats, setStats] = useState<PurchaseReturnStats | null>(null);
@@ -106,7 +90,7 @@ export const PurchaseReturnsPage: React.FC = () => {
         setTopReasons(reasons);
         setError(null);
       } catch (e: any) {
-        setError(e?.message || 'تعذر تحميل مرتجعات الشراء.');
+        setError(e?.message || p.retToastLoadError);
       } finally {
         setLoading(false);
       }
@@ -136,7 +120,7 @@ export const PurchaseReturnsPage: React.FC = () => {
         setRefundMethod('BALANCE');
         setOperationalFieldValues({});
         setModalOpen(true);
-      } catch (e: any) { toast.error(e?.message || 'تعذر تحميل فواتير الشراء.'); }
+      } catch (e: any) { toast.error(e?.message || p.retToastLoadPurchases); }
     })();
   };
 
@@ -151,7 +135,7 @@ export const PurchaseReturnsPage: React.FC = () => {
       );
     } catch (e: any) {
       setLines([]);
-      toast.error(e?.message || 'تعذر تحميل أصناف الفاتورة.');
+      toast.error(e?.message || p.retToastLoadItems);
     }
   };
 
@@ -163,11 +147,11 @@ export const PurchaseReturnsPage: React.FC = () => {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const selected = lines.filter((l) => l.quantityM2 > 0);
-    if (!purchaseId) return toast.error('اختر فاتورة الشراء أولًا.');
-    if (selected.length === 0) return toast.error('أدخل كمية مرتجعة لصنف واحد على الأقل.');
+    if (!purchaseId) return toast.error(p.retToastPickInvoice);
+    if (selected.length === 0) return toast.error(p.retToastPickQty);
     const over = selected.find((l) => l.quantityM2 > l.returnableM2 + 1e-6);
-    if (over) return toast.error(`الكمية المرتجعة من "${over.productName}" تتجاوز المتاح (${formatProductQuantity(over.returnableM2, over)}).`);
-    if (!reason.trim()) return toast.error('سبب المرتجع مطلوب.');
+    if (over) return toast.error(purchasingTpl(p.retToastOverQtyTemplate, { name: over.productName, qty: formatProductQuantity(over.returnableM2, over) }));
+    if (!reason.trim()) return toast.error(p.retToastReason);
     setSaving(true);
     try {
       fieldService.validateRecordValues('purchase_returns', operationalFieldValues, 'create');
@@ -180,12 +164,12 @@ export const PurchaseReturnsPage: React.FC = () => {
       });
       fieldService.setRecordValues('purchase_returns', created.id, operationalFieldValues, 'create');
       returnIdempotency.resetKey();
-      toast.success('تم تسجيل مرتجع الشراء وتحديث المخزون وحساب المورد.');
+      toast.success(p.retToastCreated);
       setModalOpen(false);
       setOperationalFieldValues({});
       load();
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تسجيل المرتجع.');
+      toast.error(err?.message || p.retToastCreateError);
     } finally {
       setSaving(false);
     }
@@ -193,18 +177,18 @@ export const PurchaseReturnsPage: React.FC = () => {
 
   const doExport = () => {
     const options = {
-      title: 'سجل مرتجعات الشراء',
-      subtitle: `عدد المرتجعات: ${rows.length} • إجمالي القيمة: ${fmt(stats?.totalAmount ?? 0)}`,
+      title: p.retExportTitle,
+      subtitle: purchasingTpl(p.retExportSubtitleTemplate, { count: rows.length, total: fmt(stats?.totalAmount ?? 0) }),
       columns: [
-        { key: 'returnNumber', label: 'رقم المرتجع' },
-        { key: 'originalInvoiceNumber', label: 'فاتورة الشراء' },
-        { key: 'supplierName', label: 'المورد' },
-        { key: 'date', label: 'التاريخ' },
-        { key: 'reason', label: 'السبب' },
-        { key: 'totalAmount', label: 'القيمة' },
-        { key: 'refundedAmount', label: 'نقدي' },
-        { key: 'remainingToBalance', label: 'على حساب المورد' },
-        { key: 'refundMethod', label: 'طريقة التسوية' },
+        { key: 'returnNumber', label: p.retExportColNumber },
+        { key: 'originalInvoiceNumber', label: p.retExportColInvoice },
+        { key: 'supplierName', label: p.retExportColSupplier },
+        { key: 'date', label: p.retExportColDate },
+        { key: 'reason', label: p.retExportColReason },
+        { key: 'totalAmount', label: p.retExportColTotal },
+        { key: 'refundedAmount', label: p.retExportColCash },
+        { key: 'remainingToBalance', label: p.retExportColBalance },
+        { key: 'refundMethod', label: p.retExportColMethod },
         ...operationalFields.map((field) => ({ key: field.name, label: field.name })),
       ],
       rows: rows.map((r) => ({
@@ -216,14 +200,14 @@ export const PurchaseReturnsPage: React.FC = () => {
         totalAmount: r.totalAmount,
         refundedAmount: r.refundedAmount,
         remainingToBalance: r.remainingToBalance,
-        refundMethod: REFUND_LABEL[r.refundMethod] || r.refundMethod,
+        refundMethod: refundLabel(r.refundMethod),
         ...(fieldService.getRecordValuesForExport('purchase_returns', [r.id])[r.id] || {}),
       })),
       fileName: 'purchase-returns',
       permission: 'purchases.export',
     };
     setDocPreview({
-      title: 'معاينة سجل مرتجعات الشراء',
+      title: p.retExportPreviewTitle,
       subtitle: options.subtitle,
       fileName: options.fileName,
       html: buildExportHtml(options),
@@ -236,17 +220,17 @@ export const PurchaseReturnsPage: React.FC = () => {
       <div className="bg-surface px-6 pt-4">
         <PageHeader
           icon={<RotateCcw className="w-5 h-5" />}
-          title="مرتجعات الشراء"
-          description="إرجاع أصناف للمورد مع عكس المخزون وتحديث حساب المورد أو الخزينة"
+          title={p.retPageTitle}
+          description={p.retPageDescription}
           actions={<>
-            <button onClick={doExport} className="flex items-center gap-1.5 px-3 py-2 bg-surface border border-line hover:bg-surface-muted text-ink rounded-xl text-xs font-bold"><FileSpreadsheet className="w-4 h-4 text-success" /> جدول بيانات</button>
-            <button onClick={doExport} className="flex items-center gap-1.5 px-3 py-2 bg-surface border border-line hover:bg-surface-muted text-ink rounded-xl text-xs font-bold"><FileDown className="w-4 h-4 text-danger" /> مستند</button>
-            <button onClick={load} className="p-2 rounded-xl border border-line bg-surface-muted text-ink-secondary hover:bg-surface-sunken" title="تحديث">
+            <button onClick={doExport} className="flex items-center gap-1.5 px-3 py-2 bg-surface border border-line hover:bg-surface-muted text-ink rounded-xl text-xs font-bold"><FileSpreadsheet className="w-4 h-4 text-success" /> {p.retExportExcel}</button>
+            <button onClick={doExport} className="flex items-center gap-1.5 px-3 py-2 bg-surface border border-line hover:bg-surface-muted text-ink rounded-xl text-xs font-bold"><FileDown className="w-4 h-4 text-danger" /> {p.retExportPdf}</button>
+            <button onClick={load} className="p-2 rounded-xl border border-line bg-surface-muted text-ink-secondary hover:bg-surface-sunken" title={p.retRefreshTitle}>
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
             {canReturn && (
               <ActivityGate element="new-return"><button onClick={openModal} className="flex items-center gap-2 px-4 py-2 bg-danger hover:bg-danger text-white rounded-xl text-sm font-bold transition">
-                <Plus className="w-4 h-4" /> تسجيل مرتجع
+                <Plus className="w-4 h-4" /> {p.retNewBtn}
               </button></ActivityGate>
             )}
           </>}
@@ -255,16 +239,16 @@ export const PurchaseReturnsPage: React.FC = () => {
 
       <div className="p-4 bg-surface border-b border-line space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          <Stat label="عدد المرتجعات" value={String(stats?.count ?? 0)} icon={RotateCcw} tone="text-ink bg-surface-muted border-line" />
-          <Stat label="إجمالي القيمة" value={fmt(stats?.totalAmount ?? 0)} icon={TrendingDown} tone="text-danger bg-danger-soft border-danger-border" />
-          <Stat label="مُسترد نقداً" value={fmt(stats?.cashRefunded ?? 0)} icon={Banknote} tone="text-warning bg-warning-soft border-warning-border" />
-          <Stat label="على حساب المورد" value={fmt(stats?.creditedToBalance ?? 0)} icon={Wallet} tone="text-primary bg-accent-soft border-accent-border" />
-          <Stat label="مرتجعات اليوم" value={`${stats?.todayCount ?? 0} • ${fmt(stats?.todayAmount ?? 0)}`} icon={CheckCircle2} tone="text-success bg-success-soft border-success-border" />
+          <Stat label={p.retStatCount} value={String(stats?.count ?? 0)} icon={RotateCcw} tone="text-ink bg-surface-muted border-line" />
+          <Stat label={p.retStatTotal} value={fmt(stats?.totalAmount ?? 0)} icon={TrendingDown} tone="text-danger bg-danger-soft border-danger-border" />
+          <Stat label={p.retStatCash} value={fmt(stats?.cashRefunded ?? 0)} icon={Banknote} tone="text-warning bg-warning-soft border-warning-border" />
+          <Stat label={p.retStatBalance} value={fmt(stats?.creditedToBalance ?? 0)} icon={Wallet} tone="text-primary bg-accent-soft border-accent-border" />
+          <Stat label={p.retStatToday} value={`${stats?.todayCount ?? 0} • ${fmt(stats?.todayAmount ?? 0)}`} icon={CheckCircle2} tone="text-success bg-success-soft border-success-border" />
         </div>
 
         {topReasons.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[10px] font-bold text-muted">أكثر أسباب الإرجاع:</span>
+            <span className="text-[10px] font-bold text-muted">{p.retTopReasonsLabel}</span>
             {topReasons.map((r) => (
               <span key={r.reason} className="text-[10px] font-bold px-2 py-1 rounded-lg bg-danger-soft border border-danger-border text-danger">
                 {r.reason} <span className="text-danger">×{r.count}</span> — {fmt(r.amount)}
@@ -276,7 +260,7 @@ export const PurchaseReturnsPage: React.FC = () => {
         <div className="flex flex-col xl:flex-row gap-2">
           <div className="relative flex-1">
             <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث برقم المرتجع أو الفاتورة أو المورد أو السبب..." className="w-full pl-4 pr-10 py-2.5 bg-surface-muted border border-line rounded-xl text-sm font-medium focus:outline-none focus:border-danger" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={p.retSearchPlaceholder} className="w-full pl-4 pr-10 py-2.5 bg-surface-muted border border-line rounded-xl text-sm font-medium focus:outline-none focus:border-danger" />
           </div>
           <OperationalFieldsFilter fields={operationalFields} values={fieldFilters} onChange={setFieldFilters} />
           <div className="flex flex-wrap items-center gap-2">
@@ -287,7 +271,7 @@ export const PurchaseReturnsPage: React.FC = () => {
               <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="bg-transparent text-[11px] font-bold outline-none" />
             </div>
             {(dateFrom || dateTo || search) && (
-              <button onClick={() => { setSearch(''); setDateFrom(''); setDateTo(''); }} className="px-3 py-2 bg-surface-muted border border-line rounded-xl text-ink-secondary hover:bg-surface-sunken text-xs font-bold">تفريغ</button>
+              <button onClick={() => { setSearch(''); setDateFrom(''); setDateTo(''); }} className="px-3 py-2 bg-surface-muted border border-line rounded-xl text-ink-secondary hover:bg-surface-sunken text-xs font-bold">{p.retClearFilters}</button>
             )}
           </div>
         </div>
@@ -301,27 +285,27 @@ export const PurchaseReturnsPage: React.FC = () => {
           <>
             <div className="bg-surface border border-line rounded-2xl overflow-x-auto shadow-sm">
               <DataTable
-                            ariaLabel="مرتجعات الشراء"
+                            ariaLabel={p.retPageTitle}
                             rows={pageItems}
                             rowKey={(row) => row.id}
                             minWidth={920}
                             columns={[
-                              { key: 'num', header: 'رقم المرتجع', render: (row) => <span className="font-mono font-bold text-danger">{row.returnNumber}</span> },
-                              { key: 'invoice', header: 'فاتورة الشراء', render: (row) => <span className="font-mono text-ink">{row.originalInvoiceNumber}</span> },
-                              { key: 'supplier', header: 'المورد', render: (row) => <span className="font-bold text-ink">{row.supplierName || '—'}</span> },
-                              { key: 'warehouse', header: 'المخزن', render: (row) => <span className="text-ink-secondary">{row.warehouseName || '—'}</span> },
-                              { key: 'date', header: 'التاريخ', render: (row) => <span className="inline-flex items-center gap-1 text-ink-secondary"><Calendar className="w-3 h-3" />{row.date || '—'}</span> },
-                              { key: 'items', header: 'الأصناف', render: (row) => <span className="font-mono">{row.itemsCount || 0}</span> },
-                              { key: 'total', header: 'القيمة', render: (row) => <span className="font-black text-danger">{fmt(row.totalAmount)}</span> },
+                              { key: 'num', header: p.retColNumber, render: (row) => <span className="font-mono font-bold text-danger">{row.returnNumber}</span> },
+                              { key: 'invoice', header: p.retColInvoice, render: (row) => <span className="font-mono text-ink">{row.originalInvoiceNumber}</span> },
+                              { key: 'supplier', header: p.retColSupplier, render: (row) => <span className="font-bold text-ink">{row.supplierName || '—'}</span> },
+                              { key: 'warehouse', header: p.retColWarehouse, render: (row) => <span className="text-ink-secondary">{row.warehouseName || '—'}</span> },
+                              { key: 'date', header: p.retColDate, render: (row) => <span className="inline-flex items-center gap-1 text-ink-secondary"><Calendar className="w-3 h-3" />{row.date || '—'}</span> },
+                              { key: 'items', header: p.retColItems, render: (row) => <span className="font-mono">{row.itemsCount || 0}</span> },
+                              { key: 'total', header: p.retColTotal, render: (row) => <span className="font-black text-danger">{fmt(row.totalAmount)}</span> },
                               {
-                                key: 'refund', header: 'نقدي / حساب المورد',
+                                key: 'refund', header: p.retColRefund,
                                 render: (row) => (
                                   <div className="text-[10px] text-muted">
                                     <div className="flex items-center gap-1">
                                       {row.refundMethod === 'CASH' ? <Banknote className="w-3.5 h-3.5 text-warning" /> : <Wallet className="w-3.5 h-3.5 text-primary" />}
-                                      <span className="font-bold text-ink">{REFUND_LABEL[row.refundMethod] || '—'}</span>
+                                      <span className="font-bold text-ink">{refundLabel(row.refundMethod)}</span>
                                     </div>
-                                    <div className="mt-0.5">نقدي: {fmt(row.refundedAmount)} • حساب: {fmt(row.remainingToBalance)}</div>
+                                    <div className="mt-0.5">{p.retRefundCash}: {fmt(row.refundedAmount)} • {p.retRefundBalance}: {fmt(row.remainingToBalance)}</div>
                                   </div>
                                 ),
                               },
@@ -330,16 +314,16 @@ export const PurchaseReturnsPage: React.FC = () => {
                                 render: (row: PurchaseReturnRow) => <span className="text-ink-secondary">{valuesByReturn[row.id]?.[field.name] || '—'}</span>,
                               })),
                               {
-                                key: 'actions', header: 'إجراءات', align: 'end',
+                                key: 'actions', header: p.retColActions, align: 'end',
                                 render: (row) => (
                                   <div className="flex items-center gap-1 justify-end">
-                                    <Btn onClick={() => setDetail(service.getReturnById(row.id) as ReturnDetail)} tone="slate"><Eye className="w-3.5 h-3.5" /> تفاصيل</Btn>
+                                    <Btn onClick={() => setDetail(service.getReturnById(row.id) as ReturnDetail)} tone="slate"><Eye className="w-3.5 h-3.5" /> {p.retDetailsBtn}</Btn>
                                     <Btn onClick={() => printService.printPurchaseReturn(service.getReturnById(row.id))} tone="slate"><Printer className="w-3.5 h-3.5" /></Btn>
                                   </div>
                                 ),
                               },
                             ]}
-                            emptyTitle="لا توجد مرتجعات شراء مسجلة"
+                            emptyTitle={p.retEmpty}
                           />
 
             </div>
@@ -361,42 +345,42 @@ export const PurchaseReturnsPage: React.FC = () => {
       {modalOpen && (
         <Modal onClose={() => setModalOpen(false)} wide>
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-base font-black text-ink flex items-center gap-2"><RotateCcw className="w-5 h-5 text-danger" /> تسجيل مرتجع شراء</h3>
+            <h3 className="text-base font-black text-ink flex items-center gap-2"><RotateCcw className="w-5 h-5 text-danger" /> {p.retModalTitle}</h3>
             <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken"><X className="w-4 h-4" /></button>
           </div>
           <form onSubmit={submit} className="space-y-3 text-xs">
             <div>
-              <label className="font-bold text-ink block mb-1">فاتورة الشراء *</label>
+              <label className="font-bold text-ink block mb-1">{p.retInvoiceLabel}</label>
               <select required value={purchaseId} onChange={(e) => pickPurchase(e.target.value)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl font-bold">
-                <option value="">— اختر فاتورة —</option>
+                <option value="">{p.retPickInvoice}</option>
                 {purchases.filter((p) => !presetSupplierId || p.supplierId === presetSupplierId).map((p) => <option key={p.id} value={p.id}>{p.invoiceNumber} — {p.supplierName} — {fmt(p.totalAmount)}</option>)}
               </select>
             </div>
 
             {purchaseId && lines.length === 0 && (
-              <div className="bg-warning-soft border border-warning-border rounded-xl p-3 text-[11px] text-warning flex items-center gap-2"><PackageX className="w-4 h-4" /> لا توجد كميات متاحة للإرجاع من هذه الفاتورة (تم إرجاع كل الكميات سابقاً).</div>
+              <div className="bg-warning-soft border border-warning-border rounded-xl p-3 text-[11px] text-warning flex items-center gap-2"><PackageX className="w-4 h-4" /> {p.retNoReturnable}</div>
             )}
 
             {lines.length > 0 && (
               <div className="border border-line rounded-xl overflow-hidden">
                 <DataTable
-                                ariaLabel="أصناف مرتجع الشراء"
+                                ariaLabel={p.retTableAria}
                                 rows={lines.map((l, i) => ({ ...l, _i: i }))}
                                 rowKey={(l) => l.productId}
                                 dense
                                 columns={[
-                                  { key: 'product', header: 'الصنف', render: (l) => <span className="font-semibold text-ink">{l.productName}<div className="text-[9px] text-muted font-normal">{l.grade}</div></span> },
-                                  { key: 'purchased', header: 'المشترى', render: (l) => <span className="font-mono">{formatProductQuantity(l.purchasedM2, l)}</span> },
-                                  { key: 'returned', header: 'مُرجع سابقاً', render: (l) => <span className="font-mono text-muted">{formatProductQuantity(l.returnedM2, l)}</span> },
-                                  { key: 'available', header: 'القابل للإرجاع', render: (l) => <span className="font-mono font-bold text-success">{formatProductQuantity(l.returnableM2, l)}</span> },
-                                  { key: 'cost', header: 'سعر التكلفة', render: (l) => <span className="font-mono">{fmt(l.unitCost)}</span> },
+                                  { key: 'product', header: p.retColProduct, render: (l) => <span className="font-semibold text-ink">{l.productName}<div className="text-[9px] text-muted font-normal">{l.grade}</div></span> },
+                                  { key: 'purchased', header: p.retColPurchased, render: (l) => <span className="font-mono">{formatProductQuantity(l.purchasedM2, l)}</span> },
+                                  { key: 'returned', header: p.retColReturned, render: (l) => <span className="font-mono text-muted">{formatProductQuantity(l.returnedM2, l)}</span> },
+                                  { key: 'available', header: p.retColAvailable, render: (l) => <span className="font-mono font-bold text-success">{formatProductQuantity(l.returnableM2, l)}</span> },
+                                  { key: 'cost', header: p.retColCost, render: (l) => <span className="font-mono">{fmt(l.unitCost)}</span> },
                                   {
-                                    key: 'qty', header: 'كمية الإرجاع',
+                                    key: 'qty', header: p.retColReturnQty,
                                     render: (l) => (
-                                      <input type="number" min={0} max={l.returnableM2} step={l.productType === 'GENERAL' && ['BOX', 'PIECE', 'SET'].includes(l.baseUnit || '') ? 1 : 0.01} value={l.quantityM2 || ''} onChange={(e) => setLine(l._i, { quantityM2: Math.min(Number(e.target.value) || 0, l.returnableM2) })} className="w-full px-2 py-1 bg-surface-muted border border-line rounded-lg font-mono" aria-label={`كمية الإرجاع ${getProductUnitLabel(l)}`} />
+                                      <input type="number" min={0} max={l.returnableM2} step={l.productType === 'GENERAL' && ['BOX', 'PIECE', 'SET'].includes(l.baseUnit || '') ? 1 : 0.01} value={l.quantityM2 || ''} onChange={(e) => setLine(l._i, { quantityM2: Math.min(Number(e.target.value) || 0, l.returnableM2) })} className="w-full px-2 py-1 bg-surface-muted border border-line rounded-lg font-mono" aria-label={purchasingTpl(p.retColReturnQtyAria, { unit: getProductUnitLabel(l) })} />
                                     ),
                                   },
-                                  { key: 'total', header: 'الإجمالي', render: (l) => <span className="font-bold text-danger">{fmt(l.quantityM2 * l.unitCost)}</span> },
+                                  { key: 'total', header: p.retColReturnTotal, render: (l) => <span className="font-bold text-danger">{fmt(l.quantityM2 * l.unitCost)}</span> },
                                 ]}
                               />
 
@@ -405,37 +389,35 @@ export const PurchaseReturnsPage: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
-                <label className="font-bold text-ink block mb-1">طريقة التسوية</label>
+                <label className="font-bold text-ink block mb-1">{p.retMethodLabel}</label>
                 <select value={refundMethod} onChange={(e) => setRefundMethod(e.target.value as PurchaseRefundMethod)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl font-bold">
-                  {REFUND_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                  {refundMethods.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                 </select>
               </div>
               <div className="bg-surface-muted border border-line rounded-xl px-3 py-2 text-[10px] text-muted self-end">
-                {refundMethod === 'CASH'
-                  ? 'يُضاف المبلغ إلى رصيد الخزينة ويُخصم من حساب المورد.'
-                  : 'يُخصم المبلغ من رصيد المورد المستحق دون حركة نقدية.'}
-                <div className="mt-0.5 text-[9px] text-muted">سيتم عكس الكميات من المخزن وتسجيل الحركة في دفتر المخزون.</div>
+                {refundMethod === 'CASH' ? p.retMethodCashDesc : p.retMethodBalanceDesc}
+                <div className="mt-0.5 text-[9px] text-muted">{p.retStockReversalNote}</div>
               </div>
             </div>
 
             <div>
-              <label className="font-bold text-ink block mb-1">سبب المرتجع *</label>
-              <input list="purchase-return-reasons" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="مثال: كسر، عيب صناعة، صنف خاطئ..." className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl" />
+              <label className="font-bold text-ink block mb-1">{p.retReasonLabel}</label>
+              <input list="purchase-return-reasons" value={reason} onChange={(e) => setReason(e.target.value)} placeholder={p.retReasonPlaceholder} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl" />
               <datalist id="purchase-return-reasons">
-                {RETURN_REASONS.map((r) => <option key={r} value={r} />)}
+                {p.retReasons.map((r) => <option key={r} value={r} />)}
               </datalist>
             </div>
-            <OperationalFieldsForm fields={operationalFields} values={operationalFieldValues} onChange={setOperationalFieldValues} title="بيانات إضافية للمرتجع" />
+            <OperationalFieldsForm fields={operationalFields} values={operationalFieldValues} onChange={setOperationalFieldValues} title={p.retExtraDataTitle} />
 
             <div className="flex items-center justify-between bg-danger-soft border border-danger-border rounded-xl px-4 py-3">
-              <span className="text-xs font-bold text-danger flex items-center gap-1"><AlertTriangle className="w-4 h-4" /> إجمالي قيمة المرتجع</span>
+              <span className="text-xs font-bold text-danger flex items-center gap-1"><AlertTriangle className="w-4 h-4" /> {p.retTotalWarning}</span>
               <span className="text-lg font-black text-danger">{fmt(total)}</span>
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-line">
-              <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl">إلغاء</button>
+              <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl">{p.retCancelLabel}</button>
               <button type="submit" disabled={saving} className="px-5 py-2 bg-danger hover:bg-danger text-white font-bold rounded-xl flex items-center gap-2">
-                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />} ترحيل المرتجع
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />} {p.retSubmitLabel}
               </button>
             </div>
           </form>
@@ -446,23 +428,23 @@ export const PurchaseReturnsPage: React.FC = () => {
         <Modal onClose={() => setDetail(null)} wide>
           <div className="flex items-start justify-between mb-4">
             <div>
-              <h3 className="text-base font-black text-ink">مرتجع {detail.returnNumber}</h3>
-              <p className="text-[11px] text-muted mt-1">فاتورة الشراء: {detail.originalInvoiceNumber} • {detail.date}</p>
+              <h3 className="text-base font-black text-ink">{purchasingTpl(p.retDetailTitleTemplate, { number: detail.returnNumber })}</h3>
+              <p className="text-[11px] text-muted mt-1">{purchasingTpl(p.retDetailInvoiceLine, { invoice: detail.originalInvoiceNumber, date: detail.date })}</p>
             </div>
             <button onClick={() => setDetail(null)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken"><X className="w-4 h-4" /></button>
           </div>
           <div className="grid grid-cols-1  sm:grid-cols-4 gap-3 mb-4">
-            <Info label="المورد" value={detail.supplierName || '—'} />
-            <Info label="المخزن" value={detail.warehouseName || '—'} />
-            <Info label="القيمة" value={fmt(detail.totalAmount)} />
-            <Info label="طريقة التسوية" value={REFUND_LABEL[detail.refundMethod] || '—'} />
+            <Info label={p.retInfoSupplier} value={detail.supplierName || '—'} />
+            <Info label={p.retInfoWarehouse} value={detail.warehouseName || '—'} />
+            <Info label={p.retInfoTotal} value={fmt(detail.totalAmount)} />
+            <Info label={p.retInfoMethod} value={refundLabel(detail.refundMethod)} />
           </div>
           <div className="grid grid-cols-1  sm:grid-cols-3 gap-3 mb-4">
-            <Info label="المُسترد نقداً" value={fmt(detail.refundedAmount)} />
-            <Info label="على حساب المورد" value={fmt(detail.remainingToBalance)} />
-            <Info label="بواسطة" value={detail.createdByName || '—'} />
+            <Info label={p.retInfoCashRefunded} value={fmt(detail.refundedAmount)} />
+            <Info label={p.retInfoBalance} value={fmt(detail.remainingToBalance)} />
+            <Info label={p.retInfoCreatedBy} value={detail.createdByName || '—'} />
           </div>
-          {detail.reason && <div className="bg-danger-soft border border-danger-border rounded-xl p-3 text-[11px] text-danger mb-4"><b>سبب الإرجاع:</b> {detail.reason}</div>}
+          {detail.reason && <div className="bg-danger-soft border border-danger-border rounded-xl p-3 text-[11px] text-danger mb-4"><b>{p.retReasonTitle}</b> {detail.reason}</div>}
           <OperationalFieldsSummary fields={operationalFields} values={fieldService.getRecordValues('purchase_returns', detail.id)} />
           <OperationalFieldsRecordEditor recordLabel={detail.returnNumber} fields={operationalFields} initialValues={fieldService.getRecordValues('purchase_returns', detail.id)} canEdit={canReturn} onSave={(values) => {
             fieldService.setRecordValues('purchase_returns', detail.id, values);
@@ -470,25 +452,25 @@ export const PurchaseReturnsPage: React.FC = () => {
           }} />
           <div className="border border-line rounded-xl overflow-x-auto mb-4">
             <DataTable
-                          ariaLabel="أصناف مرتجع الشراء"
+                          ariaLabel={p.retDetailTableAria}
                           rows={detail.items || []}
                           rowKey={(i: any) => i.id}
                           minWidth={560}
                           dense
                           columns={[
-                            { key: 'product', header: 'الصنف', render: (i: any) => <span className="font-bold text-ink">{i.productName}</span> },
-                            { key: 'grade', header: 'الفرز', render: (i: any) => i.grade },
-                            { key: 'qty', header: 'الكمية', render: (i: any) => <span className="font-mono">{formatProductQuantity(Number(i.quantityM2), i)}</span> },
-                            { key: 'boxes', header: 'الكراتين', render: (i: any) => <span className="font-mono">{i.boxesCount}</span> },
-                            { key: 'cost', header: 'سعر التكلفة', render: (i: any) => <span className="font-mono">{fmt(i.unitCost)}</span> },
-                            { key: 'total', header: 'قيمة الارتجاع', render: (i: any) => <span className="font-bold">{fmt(i.totalRefund)}</span> },
+                            { key: 'product', header: p.retColProduct, render: (i: any) => <span className="font-bold text-ink">{i.productName}</span> },
+                            { key: 'grade', header: p.retColGrade, render: (i: any) => i.grade },
+                            { key: 'qty', header: p.retColQty, render: (i: any) => <span className="font-mono">{formatProductQuantity(Number(i.quantityM2), i)}</span> },
+                            { key: 'boxes', header: p.retColBoxes, render: (i: any) => <span className="font-mono">{i.boxesCount}</span> },
+                            { key: 'cost', header: p.retColUnitCost, render: (i: any) => <span className="font-mono">{fmt(i.unitCost)}</span> },
+                            { key: 'total', header: p.retColRefundValue, render: (i: any) => <span className="font-bold">{fmt(i.totalRefund)}</span> },
                           ]}
-                          emptyTitle="لا توجد بنود"
+                          emptyTitle={p.retEmptyItems}
                         />
 
           </div>
           <div className="flex justify-end pt-3 border-t border-line">
-            <button onClick={() => printService.printPurchaseReturn(detail)} className="px-3 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink rounded-xl text-xs font-bold flex items-center gap-1.5"><Printer className="w-3.5 h-3.5" /> طباعة المرتجع</button>
+            <button onClick={() => printService.printPurchaseReturn(detail)} className="px-3 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink rounded-xl text-xs font-bold flex items-center gap-1.5"><Printer className="w-3.5 h-3.5" /> {p.retPrintLabel}</button>
           </div>
         </Modal>
       )}

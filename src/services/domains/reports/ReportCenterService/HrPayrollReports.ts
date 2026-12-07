@@ -149,7 +149,7 @@ export function HrPayrollReports<TBase extends Constructor<ReportCenterContext>>
     const scope = this.tableScope('lr.branch_id');
     const rows = await this.db.queryAsync<any>(`
       SELECT COALESCE(e.name, '—') AS employeeName, lr.leave_type AS leaveType,
-        lr.start_date AS startDate, lr.end_date AS endDate, lr.days, lr.status,
+        lr.start_date AS startDate, lr.end_date AS endDate, lr.days, lr.workflow_status AS status,
         lr.reason, lr.decision_note AS decisionNote
       FROM employee_leave_requests lr
       LEFT JOIN employees e ON e.id = lr.employee_id
@@ -161,7 +161,7 @@ export function HrPayrollReports<TBase extends Constructor<ReportCenterContext>>
       kpis: [
         { label: 'طلبات', value: result.length, tone: 'info' },
         { label: 'معتمدة', value: result.filter((r) => r.status === 'APPROVED').length, tone: 'success' },
-        { label: 'معلقة', value: result.filter((r) => r.status === 'PENDING').length, tone: 'warning' },
+        { label: 'معلقة', value: result.filter((r) => ['PENDING', 'RETURNED_FOR_EDIT', 'DOCUMENT_REQUESTED'].includes(r.status)).length, tone: 'warning' },
         { label: 'أيام إجازة', value: result.reduce((t, r) => t + (r.status === 'APPROVED' ? r.days : 0), 0), tone: 'info' },
       ],
       columns: [

@@ -30,6 +30,7 @@ export function assertNoOverlap(
     `SELECT COUNT(*) AS count FROM employee_leave_requests
      WHERE employee_id = ?
        AND status IN ('PENDING', 'APPROVED')
+       AND workflow_status != 'DRAFT'
        AND start_date <= ? AND end_date >= ?
        ${excludeId ? 'AND id != ?' : ''}`,
     excludeId
@@ -168,7 +169,9 @@ export function getYearlyRequests(
   excludeId?: string,
   status: 'PENDING' | 'APPROVED' | 'ALL' = 'ALL'
 ): Array<{ id: string; branchId: string; startDate: string; endDate: string }> {
-  const statusCondition = status === 'ALL' ? "status IN ('PENDING', 'APPROVED')" : 'status = ?';
+  const statusCondition = status === 'ALL'
+    ? "status IN ('PENDING', 'APPROVED') AND workflow_status != 'DRAFT'"
+    : 'status = ? AND workflow_status != \'DRAFT\'';
   const params: Array<string> = [employeeId, leaveType];
   if (status !== 'ALL') params.push(status);
   params.push(yearEnd(year), yearStart(year));
@@ -211,7 +214,9 @@ export async function getYearlyRequestsAsync(
   excludeId?: string,
   status: 'PENDING' | 'APPROVED' | 'ALL' = 'ALL'
 ): Promise<Array<{ id: string; branchId: string; startDate: string; endDate: string }>> {
-  const statusCondition = status === 'ALL' ? "status IN ('PENDING', 'APPROVED')" : 'status = ?';
+  const statusCondition = status === 'ALL'
+    ? "status IN ('PENDING', 'APPROVED') AND workflow_status != 'DRAFT'"
+    : 'status = ? AND workflow_status != \'DRAFT\'';
   const params: Array<string> = [employeeId, leaveType];
   if (status !== 'ALL') params.push(status);
   params.push(yearEnd(year), yearStart(year));
@@ -258,7 +263,7 @@ export function buildRequestFilterConditions(
   const params: Array<string | number> = [...scopeParams];
 
   if (filters.status && filters.status !== 'ALL') {
-    conditions.push('l.status = ?');
+    conditions.push('l.workflow_status = ?');
     params.push(filters.status);
   }
   if (filters.type && filters.type !== 'ALL') {

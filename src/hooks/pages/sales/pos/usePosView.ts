@@ -1,3 +1,4 @@
+import { routeWrite, isLanClient, establishLanSession } from '../../../../services/domains/lan/LanClientService';
 import { useState, useEffect, useRef, useMemo, useContext, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ProductService, type ProductFacets } from '../../../../services/domains/products/ProductService';
@@ -932,7 +933,7 @@ export function usePosView() {
   const doVoidInvoice = useCallback(async (invoice: any, reason: string) => {
     try {
       setIsProcessing(true);
-      salesService.voidInvoice(invoice.id, reason);
+      await routeWrite('sales.voidInvoice', { invoiceId: invoice.id, reason }, () => salesService.voidInvoice(invoice.id, reason), `void:${invoice.id}`);
       setSuccessInvoice(null);
       if (selectedWarehouseId) loadStock(selectedWarehouseId);
       setActiveShift(cashierService.getActiveShift());
@@ -961,6 +962,7 @@ export function usePosView() {
 
   const handlePinLogin = useCallback(async (pin: string): Promise<boolean> => {
     try {
+      if (isLanClient()) throw new Error('على الجهاز الفرعي بدّل المستخدم بتسجيل الدخول باسم المستخدم وكلمة المرور.');
       const u = AuthService.loginByPin(pin);
       setActingUser(u);
       notify(`تم التبديل إلى ${u.fullName}`, 'success');
@@ -973,6 +975,7 @@ export function usePosView() {
 
   const handleManagerOverride = useCallback(async (username: string, password: string): Promise<boolean> => {
     try {
+      if (isLanClient()) await establishLanSession(username, password);
       const u = AuthService.login(username, password);
       if (!PermissionService.can(u, 'ui.sales.pos.void')) {
         notify('المستخدم المحدد لا يملك صلاحية إلغاء الفاتورة', 'error');

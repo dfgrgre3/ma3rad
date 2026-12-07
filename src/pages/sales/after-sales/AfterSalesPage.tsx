@@ -18,6 +18,7 @@ import { useToast } from '../../../components/ui/Toast';
 import { usePageAccess } from '../../../hooks/domains/licensing/usePageAccess';
 import { formatProductQuantity } from '../../../utils/products/productUnits';
 import { WarrantyClaimsPanel } from './WarrantyClaimsPanel';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
 
 const fmtCurrency = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج';
 
@@ -53,6 +54,9 @@ const getTabButtonClass = (isActive: boolean, activeClass: string) =>
 
 export const AfterSalesPage: React.FC = () => {
   const toast = useToast();
+  const copy = useSalesActivityCopy();
+  const ret = copy.returns;
+  const c = copy.common;
   const salesService = useMemo(() => new SalesService(), []);
   const printService = useMemo(() => new PrintService(), []);
   const pageCopy = useActivityPageCopy('afterSales');
@@ -158,7 +162,7 @@ export const AfterSalesPage: React.FC = () => {
             <RotateCcw className="w-6 h-6" />
           </div>
           <div>
-            <div className="text-xs text-muted font-medium">إجمالي المرتجعات</div>
+            <div className="text-xs text-muted font-medium">{ret.statTotal}</div>
             <div className="text-2xl font-black text-ink dark:text-white mt-0.5">{stats?.count ?? 0} عملية</div>
             <div className="text-[11px] text-danger font-semibold mt-0.5">
               بقيمة {fmtCurrency(stats?.totalAmount || 0)}
@@ -171,7 +175,7 @@ export const AfterSalesPage: React.FC = () => {
             <ArrowRightLeft className="w-6 h-6" />
           </div>
           <div>
-            <div className="text-xs text-muted font-medium">إشعارات دائنة (أرصدة عملاء)</div>
+            <div className="text-xs text-muted font-medium">إشعارات دائنة (أرصدة {c.customerPlural})</div>
             <div className="text-2xl font-black text-ink dark:text-white mt-0.5">
               {fmtCurrency(stats?.creditedToBalance || 0)}
             </div>
@@ -256,7 +260,7 @@ export const AfterSalesPage: React.FC = () => {
             <Search className="w-4 h-4 text-muted absolute right-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="بحث بالرقم أو العميل أو الفاتورة..."
+              placeholder={ret.searchPlaceholder}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-3 pr-9 py-2 text-sm bg-surface-muted dark:bg-primary/50 border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-danger"
@@ -276,24 +280,24 @@ export const AfterSalesPage: React.FC = () => {
         <div className="bg-surface rounded-2xl border border-line/80 dark:border-line-strong shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <DataTable
-              ariaLabel="عمليات الإرجاع"
+              ariaLabel={ret.exportTitle}
               rows={returnsList}
               rowKey={(ret) => ret.id}
               tableClassName="text-sm"
               columns={[
                 {
-                  key: 'num', header: 'رقم الإشعار',
+                  key: 'num', header: ret.colNumber,
                   render: (ret) => <span className="font-bold font-mono text-danger flex items-center gap-1.5"><RotateCcw className="w-3.5 h-3.5" />{ret.returnNumber}</span>,
                 },
-                { key: 'invoice', header: 'الفاتورة الأصلية', render: (ret) => <span className="font-mono text-xs font-semibold text-ink ">{ret.invoiceNumber || '—'}</span> },
-                { key: 'customer', header: 'العميل', render: (ret) => <span className="font-semibold text-ink dark:text-white">{ret.customerName || 'عميل نقدي'}</span> },
-                { key: 'date', header: 'التاريخ', render: (ret) => <span className="text-xs text-muted font-mono">{ret.date ? ret.date.substring(0, 10) : '—'}</span> },
-                { key: 'reason', header: 'سبب الإرجاع', render: (ret) => <span className="text-ink max-w-xs truncate block">{ret.reason || 'إرجاع بضاعة'}</span> },
-                { key: 'total', header: 'إجمالي المرتجع', render: (ret) => <span className="font-bold text-ink dark:text-white">{fmtCurrency(ret.totalAmount)}</span> },
-                { key: 'cash', header: 'المسترد نقداً', render: (ret) => <span className="font-semibold text-success ">{fmtCurrency(ret.refundedAmount || 0)}</span> },
-                { key: 'balance', header: 'المضاف للرصيد', render: (ret) => <span className="font-semibold text-primary ">{fmtCurrency(ret.remainingToBalance || 0)}</span> },
+                { key: 'invoice', header: ret.colInvoice, render: (ret2) => <span className="font-mono text-xs font-semibold text-ink ">{ret2.invoiceNumber || '—'}</span> },
+                { key: 'customer', header: ret.colCustomer, render: (ret2) => <span className="font-semibold text-ink dark:text-white">{ret2.customerName || `${c.customerSingular} نقدي`}</span> },
+                { key: 'date', header: ret.colDate, render: (ret2) => <span className="text-xs text-muted font-mono">{ret2.date ? ret2.date.substring(0, 10) : '—'}</span> },
+                { key: 'reason', header: ret.colReason, render: (ret2) => <span className="text-ink max-w-xs truncate block">{ret2.reason || `${c.returnNoun} ${c.itemsNoun}`}</span> },
+                { key: 'total', header: ret.colNet, render: (ret2) => <span className="font-bold text-ink dark:text-white">{fmtCurrency(ret2.totalAmount)}</span> },
+                { key: 'cash', header: ret.cashLabel, render: (ret2) => <span className="font-semibold text-success ">{fmtCurrency(ret2.refundedAmount || 0)}</span> },
+                { key: 'balance', header: ret.balanceLabel, render: (ret2) => <span className="font-semibold text-primary ">{fmtCurrency(ret2.remainingToBalance || 0)}</span> },
                 {
-                  key: 'actions', header: 'إجراءات', align: 'center',
+                  key: 'actions', header: ret.colActions, align: 'center',
                   render: (ret) => (
                     <span className="flex items-center justify-center gap-1.5">
                       <button
@@ -314,7 +318,7 @@ export const AfterSalesPage: React.FC = () => {
                   ),
                 },
               ]}
-              emptyTitle="لا توجد عمليات إرجاع مطابقة لمعايير البحث."
+              emptyTitle={ret.emptyTitle}
             />
           </div>
         </div>
@@ -326,7 +330,7 @@ export const AfterSalesPage: React.FC = () => {
           <div className="bg-surface p-6 rounded-2xl border border-line/80 dark:border-line-strong shadow-sm">
             <h3 className="font-black text-ink dark:text-white text-base mb-4 flex items-center gap-2">
               <PieIcon className="w-5 h-5 text-primary" />
-              أكثر أسباب المرتجعات تكراراً
+              {ret.topReasonsLabel}
             </h3>
             <div className="space-y-4">
               {topReasons.length === 0 ? (
@@ -418,11 +422,11 @@ export const AfterSalesPage: React.FC = () => {
             <div className="space-y-4 mt-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 p-3 bg-surface-muted dark:bg-primary/50 rounded-xl">
                 <div>
-                  <span className="text-muted block">العميل:</span>
-                  <span className="font-bold text-ink dark:text-white">{selectedReturn.customerName || 'نقدي'}</span>
+                  <span className="text-muted block">{ret.colCustomer}:</span>
+                  <span className="font-bold text-ink dark:text-white">{selectedReturn.customerName || ret.cashLabel}</span>
                 </div>
                 <div>
-                  <span className="text-muted block">الفاتورة الأصلية:</span>
+                  <span className="text-muted block">{ret.colInvoice}:</span>
                   <span className="font-mono font-bold text-ink dark:text-white">{selectedReturn.invoiceNumber || '—'}</span>
                 </div>
                 <div>
@@ -430,13 +434,13 @@ export const AfterSalesPage: React.FC = () => {
                   <span className="font-bold text-danger">{fmtCurrency(selectedReturn.totalAmount)}</span>
                 </div>
                 <div>
-                  <span className="text-muted block">التاريخ:</span>
+                  <span className="text-muted block">{c.dateLabel}:</span>
                   <span className="font-mono text-ink ">{selectedReturn.date}</span>
                 </div>
               </div>
 
               <div>
-                <h4 className="font-bold text-ink dark:text-white mb-2">الأصناف المرتجعة إلى المخزن:</h4>
+                <h4 className="font-bold text-ink dark:text-white mb-2">{c.itemsNoun} {c.returnNoun} {c.warehouseNoun}:</h4>
                 {loadingReturnDetails ? (
                   <div className="p-8 text-center"><Loader2 className="w-5 h-5 animate-spin mx-auto text-muted" /></div>
                 ) : (

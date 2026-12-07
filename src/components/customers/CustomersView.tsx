@@ -1,3 +1,4 @@
+import { routeCall } from '../../services/domains/lan/LanClientService';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { DataTable } from '../ui/DataTable';
 import { Link } from 'react-router-dom';
@@ -16,6 +17,8 @@ import { FilterToolbar } from '../ui/FilterToolbar';
 import { Modal } from '../ui/Modal';
 import { useToast } from '../ui/Toast';
 import { useBusinessProfileMeta, useBusinessTerm, useActivityPageCopy } from '../../hooks/domains/config/useBusinessTerm';
+import { useSalesActivityCopy } from '../../hooks/pages/sales/useSalesActivityCopy';
+import { usePosActivityCopy } from '../../hooks/pages/sales/pos/usePosActivityCopy';
 import { useIdempotencyKey } from '../../hooks/shared/useIdempotencyKey';
 import { usePermission } from '../../hooks/domains/auth/usePermission';
 import { ConfiguredActionButton } from '../config/ConfiguredActionButton';
@@ -39,6 +42,12 @@ export const CustomersView: React.FC = () => {
   const customerSingularLabel = useBusinessTerm('entities.customers.singular');
   const { label: businessProfileLabel } = useBusinessProfileMeta();
   const pageCopy = useActivityPageCopy('customers');
+  const copy = useSalesActivityCopy();
+  const c = copy.common;
+  const posCopy = usePosActivityCopy();
+  const customerTypes = posCopy.customerTypeLabels || {
+    RETAIL: 'أفراد / قطاعي', CONTRACTOR: 'مقاول / مهندس ديكور', WHOLESALE: 'تاجر جملة', ENGINEER: 'مهندس',
+  };
   const can = usePermission();
   const canCreate = can('customers.create');
   const canUpdate = can('customers.update');
@@ -123,11 +132,11 @@ export const CustomersView: React.FC = () => {
     try { customerService.deleteCustomer(customer.id); loadCustomers(); }
     catch (e: any) { toast.error('تعذر حذف العميل', e?.message); }
   };
-  const handleToggleCustomerStatus = (customer: Customer) => {
+  const handleToggleCustomerStatus = async (customer: Customer) => {
     const isActivating = customer.isActive === 0;
     if (!window.confirm(`${isActivating ? 'تفعيل' : 'إيقاف'} العميل "${customer.name}"؟`)) return;
     try {
-      const updatedCustomer = customerService.updateCustomer(customer.id, { isActive: isActivating ? 1 : 0 });
+      const updatedCustomer = await routeCall('customers.updateCustomer', customerService, 'updateCustomer', [customer.id, { isActive: isActivating ? 1 : 0 }]);
       setSelectedCustomer(updatedCustomer);
       loadCustomers();
     } catch (error: any) {
@@ -150,11 +159,11 @@ export const CustomersView: React.FC = () => {
     setStatement(stmt);
   };
 
-  const handleSaveCustomer = (e: React.FormEvent) => {
+  const handleSaveCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       operationalFieldService.validateRecordValues('customers', operationalFieldValues, 'create');
-      const customer = customerService.createCustomer({
+      const customer = await routeCall('customers.createCustomer', customerService, 'createCustomer', [{
         name: formData.name,
         phone: formData.phone,
         phone2: formData.phone2,
@@ -169,7 +178,7 @@ export const CustomersView: React.FC = () => {
         paymentTermsDays: formData.paymentTermsDays,
         initialBalance: formData.initialBalance,
         notes: formData.notes
-      });
+      }]);
       operationalFieldService.setRecordValues('customers', customer.id, operationalFieldValues, 'create');
       setIsAddModalOpen(false);
       setOperationalFieldValues({});
@@ -179,22 +188,11 @@ export const CustomersView: React.FC = () => {
     }
   };
 
-  const handleRecordPayment = (e: React.FormEvent) => {
+  const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCustomer) return;
     try {
-      customerService.recordPayment(
-        selectedCustomer.id,
-        paymentData.amount,
-        paymentData.paymentType,
-        'cr_main',
-        undefined,
-        paymentData.notes,
-        AuthService.getCurrentUser()?.id || 'usr_admin',
-        undefined,
-        paymentIdempotency.getKey(),
-        paymentData.bankAccountId || undefined
-      );
+      await routeCall('customers.recordPayment', customerService, 'recordPayment', [selectedCustomer.id, paymentData.amount, paymentData.paymentType, 'cr_main', undefined, paymentData.notes, AuthService.getCurrentUser()?.id || 'usr_admin', undefined, paymentIdempotency.getKey(), paymentData.bankAccountId || undefined]);
       paymentIdempotency.resetKey();
       setIsPaymentModalOpen(false);
       loadCustomers();
@@ -248,14 +246,14 @@ export const CustomersView: React.FC = () => {
         }
       />
 
-      <FilterToolbar ariaLabel="بحث العملاء" className="flex flex-wrap items-center gap-3">
+      <FilterToolbar ariaLabel={`بحث ${c.customerPlural}`} className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[240px]">
           <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cerami-muted)]" />
           <label htmlFor="customer-search" className="sr-only">بحث بالاسم، رقم الهاتف، أو كود العميل</label>
           <input
             id="customer-search"
             type="text"
-            placeholder="بحث بالاسم، رقم الهاتف، أو كود العميل..."
+            placeholder={`بحث بالاسم، ${c.phoneLabel}، أو كود ${c.customerSingular}...`}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="ui-input w-full pe-9"
@@ -267,7 +265,7 @@ export const CustomersView: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 ui-table-scroll">
           <DataTable
-            ariaLabel="العملاء"
+            ariaLabel={c.customerPlural}
             rows={customers.filter((customer) => matchesOperationalFieldFilters(customer.id, customerFieldValuesById, fieldFilters))}
             rowKey={(c: any) => String(c.id)}
             onRowClick={canViewStatement ? (c: any) => handleOpenStatement(c) : undefined}
@@ -276,7 +274,7 @@ export const CustomersView: React.FC = () => {
               return `${isSelected ? 'bg-[var(--win-accent-soft)]' : ''}`;
             }}
             columns={[
-              { key: 'code', header: 'كود العميل', render: (c: any) => <span className="font-mono font-bold text-[var(--cerami-muted)]">{c.code}</span> },
+              { key: 'code', header: `كود ${c.customerSingular}`, render: (c2: any) => <span className="font-mono font-bold text-[var(--cerami-muted)]">{c2.code}</span> },
               {
                 key: 'name', header: 'الاسم والبيانات',
                 render: (c: any) => (
@@ -296,17 +294,17 @@ export const CustomersView: React.FC = () => {
                   </span>
                 ),
               },
-              { key: 'phone', header: 'الهاتف', render: (c: any) => <span className="font-mono">{c.phone}</span> },
+              { key: 'phone', header: c.phoneLabel, render: (c2: any) => <span className="font-mono">{c2.phone}</span> },
               {
-                key: 'type', header: 'النوع',
+                key: 'type', header: posCopy.customerTypeFilterLabel || 'النوع',
                 render: (c: any) => (
                   <span className="erp-badge">
-                    {c.customerType === 'CONTRACTOR' ? 'مقاول / مهندس' : 'قطاعي / أفراد'}
+                    {customerTypes[c.customerType] || (c.customerType === 'CONTRACTOR' ? 'مقاول / مهندس' : 'قطاعي / أفراد')}
                   </span>
                 ),
               },
               {
-                key: 'status', header: 'الحالة',
+                key: 'status', header: c.statusLabel,
                 render: (c: any) => (
                   <span className={`erp-badge ${c.isActive === 0 ? '' : 'erp-badge--success'}`}>
                     {c.isActive === 0 ? 'موقوف' : 'نشط'}
@@ -365,15 +363,15 @@ export const CustomersView: React.FC = () => {
                   >
                     سند قبض / تحصيل
                   </Button></ActivityGate>}
-                  <Link to={`/quotations?customerId=${encodeURIComponent(selectedCustomer.id)}`} className="erp-btn erp-btn--secondary erp-btn--sm">إنشاء عرض سعر</Link>
-                  <Link to={`/orders?customerId=${encodeURIComponent(selectedCustomer.id)}`} className="erp-btn erp-btn--secondary erp-btn--sm">إنشاء أمر بيع</Link>
+                  <Link to={`/quotations?customerId=${encodeURIComponent(selectedCustomer.id)}`} className="erp-btn erp-btn--secondary erp-btn--sm">{`إنشاء ${c.quotationNoun}`}</Link>
+                  <Link to={`/orders?customerId=${encodeURIComponent(selectedCustomer.id)}`} className="erp-btn erp-btn--secondary erp-btn--sm">{`إنشاء ${c.orderNoun}`}</Link>
                   <Link to={`/customers/${encodeURIComponent(selectedCustomer.id)}`} className="erp-btn erp-btn--secondary erp-btn--sm">كشف الحساب وسجل الشراء</Link>
                   {canUpdate && selectedCustomer && <Button
                     variant="secondary"
                     size="sm"
                     onClick={() => handleToggleCustomerStatus(selectedCustomer)}
                   >
-                    {selectedCustomer.isActive === 0 ? 'تفعيل العميل' : 'تعليق التعامل'}
+                    {selectedCustomer.isActive === 0 ? `تفعيل ${c.customerSingular}` : 'تعليق التعامل'}
                   </Button>}
                   {canDelete && selectedCustomer && (
                     <Button
@@ -450,8 +448,8 @@ export const CustomersView: React.FC = () => {
         size="md"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setIsAddModalOpen(false)}>إلغاء</Button>
-            <Button variant="primary" type="submit" form="customer-form">حفظ العميل</Button>
+            <Button variant="secondary" onClick={() => setIsAddModalOpen(false)}>{c.cancelLabel}</Button>
+            <Button variant="primary" type="submit" form="customer-form">{`${c.saveLabel} ${c.customerSingular}`}</Button>
           </>
         }
       >
@@ -470,7 +468,7 @@ export const CustomersView: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
-              <label htmlFor="customer-phone" className="font-bold block mb-1">رقم الهاتف *</label>
+              <label htmlFor="customer-phone" className="font-bold block mb-1">{c.phoneLabel} *</label>
               <input
                 id="customer-phone"
                 type="tel"
@@ -481,16 +479,14 @@ export const CustomersView: React.FC = () => {
               />
             </div>
             <div>
-              <label htmlFor="customer-type" className="font-bold block mb-1">نوع العميل</label>
+              <label htmlFor="customer-type" className="font-bold block mb-1">{posCopy.customerTypeFilterLabel || 'نوع العميل'}</label>
               <select
                 id="customer-type"
                 value={formData.customerType}
                 onChange={(e) => setFormData({ ...formData, customerType: e.target.value })}
                 className="ui-input w-full font-bold"
               >
-                <option value="RETAIL">أفراد / قطاعي</option>
-                <option value="CONTRACTOR">مقاول / مهندس ديكور</option>
-                <option value="WHOLESALE">تاجر جملة</option>
+                {Object.entries(customerTypes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </div>
           </div>
@@ -560,11 +556,11 @@ export const CustomersView: React.FC = () => {
         open={isPaymentModalOpen && selectedCustomer !== null && canCollect}
         onClose={() => setIsPaymentModalOpen(false)}
         title="سند قبض / تحصيل دفعة"
-        description={selectedCustomer ? `العميل: ${selectedCustomer.name}` : undefined}
+        description={selectedCustomer ? `${c.customerSingular}: ${selectedCustomer.name}` : undefined}
         size="sm"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setIsPaymentModalOpen(false)}>إلغاء</Button>
+            <Button variant="secondary" onClick={() => setIsPaymentModalOpen(false)}>{c.cancelLabel}</Button>
             <Button variant="primary" type="submit" form="payment-form">اعتماد السند</Button>
           </>
         }

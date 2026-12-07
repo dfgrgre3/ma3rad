@@ -1,11 +1,6 @@
-import type {
-  LeaveApprovalStep,
-  LeaveIntegrationImpact,
-  LeaveTypeConfig,
-} from '../../../types/hr/leave';
+import type { LeaveApprovalStep, LeaveTypeConfig } from '../../../types/hr/leave';
 
 const STORAGE_KEY_TYPES = 'ma3rad_hr_leave_types_v1';
-const STORAGE_KEY_META = 'ma3rad_hr_leave_request_meta_v1';
 
 export const DEFAULT_LEAVE_TYPES: LeaveTypeConfig[] = [
   {
@@ -195,31 +190,6 @@ export function saveLeaveTypes(types: LeaveTypeConfig[]): void {
   localStorage.setItem(STORAGE_KEY_TYPES, JSON.stringify(types));
 }
 
-export interface RequestExtraMeta {
-  leaveTypeCode?: string;
-  leaveTypeName?: string;
-  substituteEmployeeId?: string | null;
-  substituteEmployeeName?: string | null;
-  attachmentName?: string | null;
-  approvalSteps?: LeaveApprovalStep[];
-  integrationImpact?: LeaveIntegrationImpact | null;
-}
-
-export function loadAllRequestMeta(): Record<string, RequestExtraMeta> {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_META);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-export function saveRequestMeta(requestId: string, meta: RequestExtraMeta): void {
-  const all = loadAllRequestMeta();
-  all[requestId] = { ...(all[requestId] ?? {}), ...meta };
-  localStorage.setItem(STORAGE_KEY_META, JSON.stringify(all));
-}
-
 export function buildApprovalChain(days: number, typeConfig?: LeaveTypeConfig): LeaveApprovalStep[] {
   const steps: LeaveApprovalStep[] = [
     {
@@ -244,16 +214,4 @@ export function buildApprovalChain(days: number, typeConfig?: LeaveTypeConfig): 
     });
   }
   return steps;
-}
-
-export function buildIntegrationImpact(): LeaveIntegrationImpact {
-  return {
-    balanceDeducted: true,
-    scheduleUpdated: true,
-    attendanceMarked: true,
-    supervisorNotified: true,
-    shiftHeadcountUpdated: true,
-    payrollSynced: true,
-    syncedAt: new Date().toISOString(),
-  };
 }

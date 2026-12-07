@@ -10,17 +10,28 @@ import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import type { Product } from '../../../types';
 
 import { useToast } from '../../../components/ui/Toast';
-const CATEGORY_LABELS: Record<PriceList['customerType'], { label: string; color: string }> = {
-  RETAIL: { label: 'بيع قطاعي', color: 'bg-success-soft text-success border-success-border' },
-  WHOLESALE: { label: 'جملة الموزعين', color: 'bg-accent-soft text-primary border-accent-border' },
-  CONTRACTOR: { label: 'سعر المقاولين', color: 'bg-accent-soft text-primary border-accent-border' },
-  VIP: { label: 'عملاء VIP', color: 'bg-warning-soft text-warning border-warning-border' },
-  PROJECT: { label: 'مشاريع', color: 'bg-accent-soft text-primary border-accent-border' },
+import { useProductsActivityCopy } from '../../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../../config/productsActivityCopy';
+const CATEGORY_COLORS: Record<PriceList['customerType'], string> = {
+  RETAIL: 'bg-success-soft text-success border-success-border',
+  WHOLESALE: 'bg-accent-soft text-primary border-accent-border',
+  CONTRACTOR: 'bg-accent-soft text-primary border-accent-border',
+  VIP: 'bg-warning-soft text-warning border-warning-border',
+  PROJECT: 'bg-accent-soft text-primary border-accent-border',
 };
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG').format(Math.round(n)) + ' ج';
 
 export const PricingPage: React.FC = () => {
+  const pc = useProductsActivityCopy();
+  const tpl = (t: string, vars: Record<string, string | number>) => prodTpl(t, vars);
+  const typeLabels: Record<PriceList['customerType'], string> = {
+    RETAIL: pc.priceTypeRetail,
+    WHOLESALE: pc.priceTypeWholesale,
+    CONTRACTOR: pc.priceTypeContractor,
+    VIP: pc.priceTypeVip,
+    PROJECT: pc.priceTypeProject,
+  };
   const toast = useToast();
   const service = useMemo(() => new PricingService(), []);
   const canManage = usePermission()('pricing.update');
@@ -44,7 +55,7 @@ export const PricingPage: React.FC = () => {
       setProducts(await new ProductService().getAllProductsAsync());
       setError(null);
     } catch (e: any) {
-      setError(e?.message || 'تعذر تحميل قوائم الأسعار.');
+      setError(e?.message || pc.priceLoadError);
     } finally {
       setLoading(false);
     }
@@ -73,7 +84,7 @@ export const PricingPage: React.FC = () => {
       setForm({ name: '', customerType: 'RETAIL', validFrom: '', validTo: '', isDefault: false });
       load();
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر إنشاء القائمة.');
+      toast.error(err?.message || pc.priceCreateError);
     } finally {
       setSaving(false);
     }
@@ -100,7 +111,7 @@ export const PricingPage: React.FC = () => {
       loadItems(activeList);
       load();
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر إضافة الصنف.');
+      toast.error(err?.message || pc.priceAddItemError);
     }
   };
 
@@ -116,11 +127,11 @@ export const PricingPage: React.FC = () => {
       <div className="bg-surface border-b border-line px-6 pt-4">
         <PageHeader
           icon={<Percent className="w-5 h-5" />}
-          title="قوائم تسعير السيراميك والمواد"
-          description="إعداد الخصومات وقوائم الأسعار المخصصة للمقاولين والتجار وكبار العملاء"
+          title={pc.pricePageTitle}
+          description={pc.pricePageDesc}
           actions={canManage && (
             <ActivityGate element="new-price-list"><button onClick={() => setCreateOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-success hover:bg-success text-white rounded-xl text-sm font-semibold transition shrink-0">
-              <Plus className="w-4 h-4" /> إنشاء قائمة أسعار
+              <Plus className="w-4 h-4" /> {pc.priceNewBtn}
             </button></ActivityGate>
           )}
         />
@@ -129,7 +140,7 @@ export const PricingPage: React.FC = () => {
       <div className="p-4 bg-surface border-b border-line">
         <div className="relative">
           <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث باسم أو كود القائمة..." className="w-full pl-4 pr-10 py-2.5 bg-surface border border-line rounded-xl text-sm focus:outline-none focus:border-success" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={pc.priceSearchPlaceholder} className="w-full pl-4 pr-10 py-2.5 bg-surface border border-line rounded-xl text-sm focus:outline-none focus:border-success" />
         </div>
       </div>
 
@@ -140,35 +151,35 @@ export const PricingPage: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filtered.map((list) => {
-              const st = CATEGORY_LABELS[list.customerType] || CATEGORY_LABELS.RETAIL;
+              const stColor = CATEGORY_COLORS[list.customerType] || CATEGORY_COLORS.RETAIL;
               return (
                 <div key={list.id} className="bg-surface border border-line hover:border-line-strong rounded-xl p-5 transition flex flex-col justify-between group">
                   <div>
                     <div className="flex items-center justify-between mb-3">
-                      <span className={`text-[10px] px-2.5 py-1 rounded-full font-bold border ${st.color}`}>{st.label}</span>
+                      <span className={`text-[10px] px-2.5 py-1 rounded-full font-bold border ${stColor}`}>{typeLabels[list.customerType] || typeLabels.RETAIL}</span>
                       <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${list.isActive ? 'bg-success-soft text-success border-success-border' : 'bg-surface-sunken text-muted border-line'}`}>
-                        {list.isActive ? 'نشطة' : 'معطلة'}
+                        {list.isActive ? pc.priceStatusActive : pc.priceStatusInactive}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 mb-2">
                       <h3 className="font-extrabold text-ink group-hover:text-success transition">{list.name}</h3>
-                      {list.isDefault && <span className="text-[9px] bg-accent-soft text-primary px-1.5 py-0.5 rounded font-bold border border-accent-border">افتراضية</span>}
+                      {list.isDefault && <span className="text-[9px] bg-accent-soft text-primary px-1.5 py-0.5 rounded font-bold border border-accent-border">{pc.priceDefaultBadge}</span>}
                     </div>
                     <p className="text-[10px] font-mono text-muted mb-2">{list.code}</p>
-                    <div className="text-xs text-muted font-semibold">تضم {list.itemsCount} صنف بأسعار مخصصة.</div>
+                    <div className="text-xs text-muted font-semibold">{tpl(pc.priceItemsCountTemplate, { count: list.itemsCount })}</div>
                     {(list.validFrom || list.validTo) && (
-                      <div className="text-[10px] text-muted mt-1">الصلاحية: {list.validFrom || '—'} → {list.validTo || '—'}</div>
+                      <div className="text-[10px] text-muted mt-1">{tpl(pc.priceValidityTemplate, { from: list.validFrom || '—', to: list.validTo || '—' })}</div>
                     )}
                   </div>
 
                   <div className="mt-4 pt-3 border-t border-line flex justify-end gap-2">
                     {canManage && (
                       <button onClick={() => toggle(list)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition flex items-center gap-1 ${list.isActive ? 'bg-surface-muted text-ink-secondary border-line hover:bg-surface-sunken' : 'bg-success-soft text-success border-success-border hover:bg-success-soft'}`}>
-                        <Power className="w-3 h-3" /> {list.isActive ? 'تعطيل' : 'تفعيل'}
+                        <Power className="w-3 h-3" /> {list.isActive ? pc.priceDisableBtn : pc.priceEnableBtn}
                       </button>
                     )}
                     <button onClick={() => loadItems(list)} className="px-3 py-1.5 bg-success-soft hover:bg-success-soft text-success border border-success-border rounded-lg text-xs font-bold transition">
-                      عرض الأسعار
+                      {pc.priceViewPricesBtn}
                     </button>
                   </div>
                 </div>
@@ -177,7 +188,7 @@ export const PricingPage: React.FC = () => {
             {filtered.length === 0 && (
               <div className="col-span-full py-16 text-center text-muted border-2 border-dashed border-line rounded-2xl bg-surface">
                 <Percent className="w-12 h-12 text-muted mx-auto mb-3" />
-                <p className="text-sm">لا توجد قوائم أسعار مطابقة</p>
+                <p className="text-sm">{pc.priceEmpty}</p>
               </div>
             )}
           </div>
@@ -188,38 +199,38 @@ export const PricingPage: React.FC = () => {
         <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-surface rounded-2xl border border-line shadow-2xl max-w-md w-full p-6">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-extrabold text-ink">إنشاء قائمة أسعار</h3>
+              <h3 className="text-base font-extrabold text-ink">{pc.priceCreateModalTitle}</h3>
               <button onClick={() => setCreateOpen(false)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken"><X className="w-4 h-4" /></button>
             </div>
             <form onSubmit={handleCreate} className="space-y-3 text-xs">
               <div>
-                <label className="font-bold text-ink block mb-1">اسم القائمة *</label>
+                <label className="font-bold text-ink block mb-1">{pc.priceNameLabel}</label>
                 <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-semibold" />
               </div>
               <div>
-                <label className="font-bold text-ink block mb-1">نوع العملاء</label>
+                <label className="font-bold text-ink block mb-1">{pc.priceCustomerTypeLabel}</label>
                 <select value={form.customerType} onChange={(e) => setForm({ ...form, customerType: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold">
-                  {Object.entries(CATEGORY_LABELS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                  {Object.entries(typeLabels).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                 </select>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
-                  <label className="font-bold text-ink block mb-1">صالح من</label>
+                  <label className="font-bold text-ink block mb-1">{pc.priceValidFromLabel}</label>
                   <input type="date" value={form.validFrom} onChange={(e) => setForm({ ...form, validFrom: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                 </div>
                 <div>
-                  <label className="font-bold text-ink block mb-1">صالح إلى</label>
+                  <label className="font-bold text-ink block mb-1">{pc.priceValidToLabel}</label>
                   <input type="date" value={form.validTo} onChange={(e) => setForm({ ...form, validTo: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                 </div>
               </div>
               <label className="flex items-center gap-2 font-bold text-ink">
                 <input type="checkbox" checked={form.isDefault} onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} className="w-4 h-4 rounded" />
-                اجعلها القائمة الافتراضية
+                {pc.priceDefaultCheckbox}
               </label>
               <div className="flex justify-end gap-2 pt-3 border-t border-line">
-                <button type="button" onClick={() => setCreateOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl">إلغاء</button>
+                <button type="button" onClick={() => setCreateOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl">{pc.cancelLabel}</button>
                 <button type="submit" disabled={saving} className="px-5 py-2 bg-success hover:bg-success disabled:opacity-60 text-white font-bold rounded-xl flex items-center gap-2">
-                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} إنشاء
+                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} {pc.priceCreateBtn}
                 </button>
               </div>
             </form>
@@ -232,8 +243,8 @@ export const PricingPage: React.FC = () => {
           <div className="bg-surface rounded-2xl border border-line shadow-2xl max-w-3xl w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <div>
-                <h3 className="text-base font-extrabold text-ink">أسعار: {activeList.name}</h3>
-                <p className="text-[10px] text-muted font-mono">{activeList.code} • {activeList.itemsCount} صنف</p>
+                <h3 className="text-base font-extrabold text-ink">{tpl(pc.priceModalTitleTemplate, { name: activeList.name })}</h3>
+                <p className="text-[10px] text-muted font-mono">{tpl(pc.priceModalCodeTemplate, { code: activeList.code, count: activeList.itemsCount })}</p>
               </div>
               <button onClick={() => setActiveList(null)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken"><X className="w-4 h-4" /></button>
             </div>
@@ -244,33 +255,33 @@ export const PricingPage: React.FC = () => {
                   required
                   value={itemForm.productId}
                   selectedLabel={products.find((product) => product.id === itemForm.productId)?.name}
-                  ariaLabel="استعراض أصناف قائمة الأسعار"
+                  ariaLabel={pc.pricePickerAria}
                   onChange={(productId) => setItemForm({ ...itemForm, productId })}
                   className="col-span-2"
                 />
-                <input required type="number" min="0.01" step="0.01" placeholder="سعر المتر" value={itemForm.priceM2} onChange={(e) => setItemForm({ ...itemForm, priceM2: e.target.value })} className="px-2 py-2 bg-surface-muted rounded-lg border border-line font-mono" />
-                <input type="number" min="0" step="0.01" placeholder="سعر الكرتونة" value={itemForm.priceBox} onChange={(e) => setItemForm({ ...itemForm, priceBox: e.target.value })} className="px-2 py-2 bg-surface-muted rounded-lg border border-line font-mono" />
-                <input type="number" min="0" step="0.01" placeholder="الحد الأدنى للمتر" value={itemForm.minQuantityM2} onChange={(e) => setItemForm({ ...itemForm, minQuantityM2: e.target.value })} className="px-2 py-2 bg-surface-muted rounded-lg border border-line font-mono" />
+                <input required type="number" min="0.01" step="0.01" placeholder={pc.priceM2Placeholder} value={itemForm.priceM2} onChange={(e) => setItemForm({ ...itemForm, priceM2: e.target.value })} className="px-2 py-2 bg-surface-muted rounded-lg border border-line font-mono" />
+                <input type="number" min="0" step="0.01" placeholder={pc.priceBoxPlaceholder} value={itemForm.priceBox} onChange={(e) => setItemForm({ ...itemForm, priceBox: e.target.value })} className="px-2 py-2 bg-surface-muted rounded-lg border border-line font-mono" />
+                <input type="number" min="0" step="0.01" placeholder={pc.priceMinQtyPlaceholder} value={itemForm.minQuantityM2} onChange={(e) => setItemForm({ ...itemForm, minQuantityM2: e.target.value })} className="px-2 py-2 bg-surface-muted rounded-lg border border-line font-mono" />
                 <button type="submit" className="px-3 py-2 bg-success hover:bg-success text-white font-bold rounded-lg flex items-center justify-center gap-1">
-                  <Plus className="w-3.5 h-3.5" /> إضافة
+                  <Plus className="w-3.5 h-3.5" /> {pc.priceAddBtn}
                 </button>
               </form>
             )}
 
             <div className="border border-line rounded-xl overflow-hidden">
               <DataTable
-              ariaLabel="أسعار مخصصة"
+              ariaLabel={pc.priceTableAria}
               rows={items}
               rowKey={(item: any) => String(item.id)}
               dense
               tableClassName="text-xs"
               rowClassName={() => 'transition hover:bg-surface-muted'}
               columns={[
-                { key: 'product', header: 'الصنف', render: (item: any) => <span className="font-bold text-ink">{item.productName}</span> },
-                { key: 'sku', header: 'الكود', render: (item: any) => <span className="font-mono text-muted">{item.productSku}</span> },
-                { key: 'm2', header: 'سعر المتر', render: (item: any) => <span className="font-bold text-success">{fmt(item.priceM2)}</span> },
-                { key: 'box', header: 'سعر الكرتونة', render: (item: any) => <span className="font-mono text-ink-secondary">{item.priceBox ? fmt(item.priceBox) : '—'}</span> },
-                { key: 'min', header: 'الحد الأدنى', render: (item: any) => <span className="font-mono text-ink-secondary">{item.minQuantityM2 || 0}</span> },
+                { key: 'product', header: pc.priceColItem, render: (item: any) => <span className="font-bold text-ink">{item.productName}</span> },
+                { key: 'sku', header: pc.priceColSku, render: (item: any) => <span className="font-mono text-muted">{item.productSku}</span> },
+                { key: 'm2', header: pc.priceColPriceM2, render: (item: any) => <span className="font-bold text-success">{fmt(item.priceM2)}</span> },
+                { key: 'box', header: pc.priceColPriceBox, render: (item: any) => <span className="font-mono text-ink-secondary">{item.priceBox ? fmt(item.priceBox) : '—'}</span> },
+                { key: 'min', header: pc.priceColMin, render: (item: any) => <span className="font-mono text-ink-secondary">{item.minQuantityM2 || 0}</span> },
                 {
                   key: 'del', header: '',
                   render: (item: any) => canManage ? (
@@ -278,7 +289,7 @@ export const PricingPage: React.FC = () => {
                   ) : null,
                 },
               ]}
-              emptyTitle="لا توجد أسعار مخصصة — القائمة تستخدم السعر الأساسي للأصناف"
+              emptyTitle={pc.priceEmptyItems}
             />
             </div>
           </div>

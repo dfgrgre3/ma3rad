@@ -6,6 +6,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { NotificationService } from '../notifications/NotificationService';
 import { LeaveService } from './LeaveService';
 import type { LeaveBalanceSummary } from './LeaveService';
+import type { LeaveType } from '../../../types/hr/leave';
 import type { User } from '../../../types';
 import { nowIso } from '../../../utils/shared/date';
 
@@ -50,7 +51,7 @@ export interface MyPayslip {
 }
 
 export interface MyAttendanceRecord { id: string; date: string; status: string; notes: string | null; }
-export interface MyLeaveRequestRecord { id: string; leaveType: string; startDate: string; endDate: string; days: number; reason: string | null; status: string; decidedAt: string | null; decisionNote: string | null; }
+export interface MyLeaveRequestRecord { id: string; leaveType: LeaveType; startDate: string; endDate: string; days: number; reason: string | null; status: string; decidedAt: string | null; decisionNote: string | null; attachmentName: string | null; }
 export interface MyViolation { id: string; violationType: string; description: string | null; occurredAt: string; severity: string; status: string; }
 export interface MyWarning { id: string; warningType: string; issuedAt: string; notes: string | null; status: string; }
 export interface MyPenalty { id: string; penaltyType: string; amount: number; status: string; approvedAt: string | null; notes: string | null; }
@@ -247,13 +248,18 @@ export class EmployeeSelfServiceService {
     const { employeeId } = this.requirePortal();
     return this.db.query<any>(
       `SELECT id, leave_type AS leaveType, start_date AS startDate, end_date AS endDate,
-              days, reason, status, decided_at AS decidedAt, decision_note AS decisionNote
-       FROM employee_leave_requests WHERE employee_id = ? ORDER BY created_at DESC`,
+              days, reason, workflow_status AS status,
+              decided_at AS decidedAt, decision_note AS decisionNote,
+              d.attachment_name AS attachmentName
+       FROM employee_leave_requests l
+       LEFT JOIN employee_leave_request_details d ON d.request_id = l.id
+       WHERE l.employee_id = ? ORDER BY l.created_at DESC`,
       [employeeId]
     ).map((r) => ({
       id: r.id, leaveType: r.leaveType, startDate: r.startDate, endDate: r.endDate,
       days: Number(r.days) || 0, reason: r.reason || null, status: r.status,
       decidedAt: r.decidedAt || null, decisionNote: r.decisionNote || null,
+      attachmentName: r.attachmentName || null,
     }));
   }
 
@@ -411,22 +417,77 @@ export class EmployeeSelfServiceService {
   // ============ الطلبات (تخصّ الموظف المرتبط فقط) ============
 
   /** طلب إجازة لنفسي عبر دورة الطلبات القائمة (نفس التحققات والأرصدة). */
-  static submitLeaveRequest(input: { leaveType?: string; startDate: string; endDate: string; reason?: string | null }): MyLeaveRequestRecord {
+  static submitLeaveRequest(input: {
+    leaveType?: LeaveType;
+    startDate: string;
+    endDate: string;
+    reason?: string | null;
+    attachmentName?: string | null;
+    attachmentMimeType?: string | null;
+    attachmentDataUrl?: string | null;
+  }): MyLeaveRequestRecord {
     const ctx = this.requirePortalSubmit();
     PermissionService.require(ctx.actor, 'hr.leave.request');
     const created = new LeaveService().requestLeave({
       employeeId: ctx.employeeId,
-      leaveType: (input.leaveType as any) || 'ANNUAL',
+      leaveType: input.leaveType || 'ANNUAL',
       startDate: input.startDate,
       endDate: input.endDate,
       reason: input.reason ?? null,
+      attachmentName: input.attachmentName || null,
+      attachmentMimeType: input.attachmentMimeType || null,
+      attachmentDataUrl: input.attachmentDataUrl ?? undefined,
     });
-    this.audit('طلب إجازة من بوابة الموظف', ctx.actor, created.id, input);
+    this.audit('طلب إجازة من بوابة الموظف', ctx.actor, created.id, {
+      ...input,
+      attachmentDataUrl: input.attachmentDataUrl ? '[stored]' : undefined,
+    });
     this.notify('طلب إجازة جديد', `تقديم ${ctx.actor.fullName} طلب إجازة للفترة ${input.startDate} إلى ${input.endDate}.`, 'HR_LEAVE_REQUEST', created.id);
     return {
       id: created.id, leaveType: created.leaveType, startDate: created.startDate, endDate: created.endDate,
       days: created.days, reason: created.reason, status: created.status,
       decidedAt: created.decidedAt, decisionNote: created.decisionNote,
+      attachmentName: created.attachmentName ?? null,
+    };
+  }
+
+  /** إعادة إرسال طلب أعيد للتعديل أو طُلب استكمال مستنده. */
+  static resubmitMyLeaveRequest(id: string, input: {
+    leaveType?: LeaveType;
+    startDate: string;
+    endDate: string;
+    reason?: string | null;
+    attachmentName?: string | null;
+    attachmentMimeType?: string | null;
+    attachmentDataUrl?: string | null;
+  }): MyLeaveRequestRecord {
+    const ctx = this.requirePortalSubmit();
+    PermissionService.require(ctx.actor, 'hr.leave.request');
+    const updated = new LeaveService().resubmitRequest(id, {
+      employeeId: ctx.employeeId,
+      leaveType: input.leaveType || 'ANNUAL',
+      startDate: input.startDate,
+      endDate: input.endDate,
+      reason: input.reason ?? null,
+      attachmentName: input.attachmentName || null,
+      attachmentMimeType: input.attachmentMimeType || null,
+      attachmentDataUrl: input.attachmentDataUrl ?? undefined,
+    });
+    this.audit('إعادة إرسال طلب إجازة من بوابة الموظف', ctx.actor, updated.id, {
+      ...input,
+      attachmentDataUrl: input.attachmentDataUrl ? '[stored]' : undefined,
+    });
+    this.notify(
+      'إعادة إرسال طلب إجازة',
+      `أعاد ${ctx.actor.fullName} إرسال طلب الإجازة للفترة ${input.startDate} إلى ${input.endDate}.`,
+      'HR_LEAVE_REQUEST',
+      updated.id
+    );
+    return {
+      id: updated.id, leaveType: updated.leaveType, startDate: updated.startDate, endDate: updated.endDate,
+      days: updated.days, reason: updated.reason, status: updated.status,
+      decidedAt: updated.decidedAt, decisionNote: updated.decisionNote,
+      attachmentName: updated.attachmentName ?? null,
     };
   }
 

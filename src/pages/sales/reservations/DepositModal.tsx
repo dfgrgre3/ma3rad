@@ -4,6 +4,7 @@ import type { Order } from '../../../services/domains/sales/OrderService';
 import { fmtCurrency } from './helpers';
 import type { DepositPaymentType } from '../../../types/sales/reservationsPage';
 import type { BankAccount } from '../../../types/finance';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
 
 interface DepositModalProps {
   order: Order;
@@ -36,13 +37,16 @@ export const DepositModal: React.FC<DepositModalProps> = ({
   onSubmit,
   onClose,
 }) => {
+  const copy = useSalesActivityCopy();
+  const c = copy.common;
+  const inv = copy.invoices;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
       <div className="bg-surface rounded-2xl border border-line w-full max-w-md p-6 shadow-2xl animate-in fade-in zoom-in-95">
         <div className="flex justify-between items-center pb-4 border-b border-line ">
           <h3 className="text-lg font-black text-ink dark:text-white flex items-center gap-2">
             <DollarSign className="w-5 h-5 text-success" />
-            تسجيل عربون / دفعة مقدمة
+            {`تسجيل عربون / دفعة مقدمة — ${c.orderNoun}`}
           </h3>
           <button
             onClick={onClose}
@@ -55,15 +59,15 @@ export const DepositModal: React.FC<DepositModalProps> = ({
         <form onSubmit={onSubmit} className="space-y-4 mt-4">
           <div className="p-3 bg-surface-muted dark:bg-primary/50 rounded-xl space-y-1.5 text-xs">
             <div className="flex justify-between text-ink-secondary ">
-              <span>رقم الطلب:</span>
+              <span>{c.orderNoun}:</span>
               <span className="font-bold text-ink dark:text-white">{order.orderNumber}</span>
             </div>
             <div className="flex justify-between text-ink-secondary ">
-              <span>العميل:</span>
-              <span className="font-semibold text-ink dark:text-white">{order.customerName || 'نقدي'}</span>
+              <span>{c.customerSingular}:</span>
+              <span className="font-semibold text-ink dark:text-white">{order.customerName || `${c.customerSingular} نقدي`}</span>
             </div>
             <div className="flex justify-between text-ink-secondary ">
-              <span>إجمالي الطلب:</span>
+              <span>{`إجمالي ${c.orderNoun}`}:</span>
               <span className="font-bold text-ink dark:text-white">{fmtCurrency(order.totalAmount)}</span>
             </div>
             <div className="flex justify-between text-ink-secondary ">
@@ -71,7 +75,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
               <span className="font-semibold text-success">{fmtCurrency(order.paidAmount)}</span>
             </div>
             <div className="flex justify-between text-ink-secondary font-bold border-t border-line pt-1">
-              <span>المبلغ المتبقي:</span>
+              <span>{inv.colRemaining}:</span>
               <span className="text-danger">{fmtCurrency(order.remainingAmount)}</span>
             </div>
           </div>
@@ -138,7 +142,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
               onClick={onClose}
               className="flex-1 py-2.5 text-xs font-bold text-ink-secondary bg-surface-sunken hover:bg-surface-sunken dark:hover:bg-primary rounded-xl transition"
             >
-              إلغاء
+              {c.cancelLabel}
             </button>
             <button
               type="submit"

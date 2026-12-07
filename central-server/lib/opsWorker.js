@@ -23,6 +23,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { getDb } = require('./db');
 const { nowIso } = require('./time');
+const { compactSupersededEvents } = require('./tenantSyncStore');
 
 const TENANT_SCOPED_TABLES = [
   'platform_subscriptions',
@@ -444,6 +445,19 @@ async function cleanupAppBackups({ retentionDays } = {}) {
   return { deleted };
 }
 
+/**
+ * Optional retention for the tenant sync event log. Disabled unless
+ * CENTRAL_SYNC_COMPACT_DAYS > 0, because it discards intermediate history
+ * (the newest state of every entity, including deletions, is always kept).
+ */
+async function compactSyncEvents({ olderThanDays } = {}) {
+  const days = olderThanDays ?? Number(process.env.CENTRAL_SYNC_COMPACT_DAYS ?? 0);
+  if (!Number.isFinite(days) || days <= 0) return { deleted: 0 };
+  const result = await compactSupersededEvents(getDb(), { olderThanDays: days });
+  if (result.deleted) console.log(`[ops-worker] sync log compaction removed ${result.deleted} superseded event(s) (>${days}d)`);
+  return result;
+}
+
 function startOpsWorker({ intervalMs = 5000 } = {}) {
   if (workerTimer) return workerTimer;
   const tick = async () => {
@@ -451,6 +465,7 @@ function startOpsWorker({ intervalMs = 5000 } = {}) {
       if (Date.now() - lastAppBackupCleanup > APP_BACKUP_CLEANUP_INTERVAL_MS) {
         lastAppBackupCleanup = Date.now();
         await cleanupAppBackups();
+        await compactSyncEvents();
       }
       const outcomes = await processDueJobs();
       for (const o of outcomes) {
@@ -481,5 +496,6 @@ module.exports = {
   backupDir,
   appBackupDir,
   cleanupAppBackups,
+  compactSyncEvents,
   exportTenantData,
 };

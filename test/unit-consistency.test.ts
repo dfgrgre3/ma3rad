@@ -71,6 +71,26 @@ test('Unit consistency blocks mismatched dimensions across purchase/receipt/issu
   assert.equal(guard.factor('TON', 'M'), null);
 });
 
+test('unit validation does not require an authenticated product-view user', async () => {
+  await DatabaseManager.getInstance().initialize();
+  await PermissionService.seed();
+  const user = AuthService.login('admin', 'admin123');
+  user.mustChangePassword = false;
+  user.securityKeySetupRequired = false;
+  AuthService.setCurrentUser(user);
+  new UnitsService().getUnits();
+
+  const guard = new UnitConsistencyService();
+  AuthService.logout();
+  assert.doesNotThrow(() => guard.assertCompatible(
+    'صرف المخزون (البيع)',
+    { productType: 'GENERAL', baseUnit: 'KG' },
+    'G',
+    'مكون مخزون'
+  ));
+  assert.equal(guard.factor('G', 'KG'), 0.001);
+});
+
 test('Stock issue (sales invoice) refuses a unit from a different dimension', async () => {
   await DatabaseManager.getInstance().initialize();
   await PermissionService.seed();

@@ -9,8 +9,9 @@ import { Modal } from '../../../components/ui/Modal';
 import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
+import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { RestaurantCrmService, type LoyaltyReward, type LoyaltyTier } from '../../../services/domains/restaurant/RestaurantCrmService';
-import { RestaurantEngagementService } from '../../../services/domains/restaurant/RestaurantEngagementService';
+import { RestaurantEngagementService, type RestaurantOfferCandidate, type RestaurantPersonalizedOffer } from '../../../services/domains/restaurant/RestaurantEngagementService';
 import {
   restaurantSettingsService,
   RESTAURANT_SETTINGS_DEFAULTS,
@@ -40,6 +41,8 @@ export const RestaurantLoyaltyPage: React.FC = () => {
   const toast = useToast();
   const service = useMemo(() => new RestaurantEngagementService(), []);
   const crm = useMemo(() => new RestaurantCrmService(), []);
+  const hasPermission = usePermission();
+  const canManage = hasPermission('restaurant.loyalty.manage');
   const navigate = useNavigate();
   const [rewards, setRewards] = useState<LoyaltyReward[]>([]);
   const [tiers, setTiers] = useState<LoyaltyTier[]>([]);
@@ -51,6 +54,10 @@ export const RestaurantLoyaltyPage: React.FC = () => {
   const [policy, setPolicy] = useState<RestaurantPolicySettings>(RESTAURANT_SETTINGS_DEFAULTS);
   const [selected, setSelected] = useState<RestaurantLoyaltyAccount | null>(null);
   const [transactions, setTransactions] = useState<RestaurantLoyaltyTransaction[]>([]);
+  const [offerCandidates, setOfferCandidates] = useState<RestaurantOfferCandidate[]>([]);
+  const [personalOffers, setPersonalOffers] = useState<RestaurantPersonalizedOffer[]>([]);
+  const [offerDiscountPct, setOfferDiscountPct] = useState(10);
+  const [offerExpiryDays, setOfferExpiryDays] = useState(14);
   const [search, setSearch] = useState('');
   const [tierFilter, setTierFilter] = useState<'ALL' | Tier>('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
@@ -73,8 +80,39 @@ export const RestaurantLoyaltyPage: React.FC = () => {
 
   const openAccount = (a: RestaurantLoyaltyAccount) => {
     setSelected(a);
-    try { setTransactions(service.getLoyaltyTransactions(a.id)); }
-    catch { setTransactions([]); }
+    setTransactions([]);
+    setOfferCandidates([]);
+    setPersonalOffers([]);
+    try {
+      setTransactions(service.getLoyaltyTransactions(a.id));
+      if (canManage) {
+        setOfferCandidates(service.getPersonalizedOfferCandidates(a.customerId));
+        setPersonalOffers(service.getPersonalizedOffers(a.customerId));
+      } else {
+        setOfferCandidates([]);
+        setPersonalOffers([]);
+      }
+    }
+    catch (e) {
+      toast.error('تعذر تحميل بيانات العميل', e instanceof Error ? e.message : undefined);
+    }
+  };
+
+  const createPersonalOffer = (candidate: RestaurantOfferCandidate) => {
+    if (!selected) return;
+    try {
+      const expiresAt = new Date(Date.now() + offerExpiryDays * 24 * 60 * 60 * 1000).toISOString();
+      const offer = service.createPersonalizedOffer({
+        customerId: selected.customerId,
+        productId: candidate.productId,
+        discountPct: offerDiscountPct,
+        expiresAt,
+      });
+      setPersonalOffers((current) => [offer, ...current]);
+      toast.success(`تم إنشاء العرض الشخصي: ${offer.code}`);
+    } catch (e) {
+      toast.error('تعذر إنشاء العرض الشخصي', e instanceof Error ? e.message : undefined);
+    }
   };
 
   const applyPoints = () => {
@@ -272,6 +310,43 @@ export const RestaurantLoyaltyPage: React.FC = () => {
           <h3 className="mb-3 text-sm font-extrabold">{selected ? `سجل: ${selected.customerName}` : 'سجل المعاملات'}</h3>
           {selected ? (
             <>
+            {canManage && (
+              <div className="mb-3 rounded-lg border border-primary/20 bg-primary/5 p-3">
+                <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <h4 className="font-bold">عروض مبنية على مشتريات العميل</h4>
+                    <p className="text-xs text-muted">تظهر الأصناف الأكثر شراءً لهذا العميل فقط. الكود مرتبط بحسابه وبالصنف، ويُقبل مرة واحدة عند التحصيل.</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <FormField label="الخصم %"><input type="number" min={1} max={100} className="w-20 rounded border px-2 py-1 text-xs" value={offerDiscountPct} onChange={(e) => setOfferDiscountPct(Number(e.target.value))} /></FormField>
+                    <FormField label="الصلاحية بالأيام"><input type="number" min={1} max={90} className="w-24 rounded border px-2 py-1 text-xs" value={offerExpiryDays} onChange={(e) => setOfferExpiryDays(Number(e.target.value))} /></FormField>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  {offerCandidates.map((candidate) => (
+                    <div key={candidate.productId} className="flex items-center justify-between gap-2 rounded bg-surface px-2 py-1.5 text-xs">
+                      <span>{candidate.productName} — {candidate.quantity} مرة/وحدة عبر {candidate.orders} طلب</span>
+                      <Button size="sm" variant="secondary" onClick={() => createPersonalOffer(candidate)}>إنشاء عرض {offerDiscountPct}%</Button>
+                    </div>
+                  ))}
+                  {offerCandidates.length === 0 && <p className="text-xs text-muted">لا توجد أصناف مباعة مؤهلة لإنشاء عرض شخصي.</p>}
+                </div>
+                {personalOffers.length > 0 && (
+                  <div className="mt-3 border-t pt-2">
+                    <h5 className="mb-1 text-xs font-bold">العروض الصادرة</h5>
+                    <div className="space-y-1">
+                      {personalOffers.map((offer) => (
+                        <div key={offer.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span>{offer.productName} · {offer.discountPct}% · ينتهي {new Date(offer.expiresAt).toLocaleDateString('ar-EG')}</span>
+                          <span className="font-mono font-bold">{offer.code}</span>
+                          <span>{offer.status === 'OFFERED' ? 'متاح' : offer.status === 'REDEEMED' ? 'مستخدم' : offer.status === 'EXPIRED' ? 'منتهي' : 'ملغى'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="mb-3 flex flex-wrap gap-2">
               {rewards.filter((r) => r.isActive).map((r) => (
                 <Button key={r.id} size="sm" variant="secondary" disabled={selected.isFrozen || selected.pointsBalance < r.pointsCost} onClick={() => redeemFor(selected, r)}>استبدال: {r.name} ({r.pointsCost})</Button>

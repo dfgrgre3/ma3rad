@@ -2,6 +2,7 @@ import React from 'react';
 import { Field, ModalActions, ModalShell } from '../PartnersPage/PartnerUi';
 import { formatMoney, formatNumber } from '../PartnersPage/partnersModel';
 import type { PartnersPageVm } from '../../../../hooks/pages/customers/partners/usePartnersPage';
+import { usePartnersActivityCopy } from '../../../../config/partnersActivityCopy';
 
 export const PartnerProfitsModal: React.FC<{ vm: PartnersPageVm }> = ({ vm }) => {
   const {
@@ -9,9 +10,10 @@ export const PartnerProfitsModal: React.FC<{ vm: PartnersPageVm }> = ({ vm }) =>
     profitNotes, setProfitNotes, allocations, setProfitAmount,
     fillAutomaticShares, saveProfitDistribution, saving, setModal,
   } = vm;
+  const p = usePartnersActivityCopy();
 
   return (
-    <ModalShell title="توزيع أرباح على الشركاء" onClose={() => setModal(null)}>
+    <ModalShell title={`توزيع أرباح على ${p.partnerPlural}`} onClose={() => setModal(null)}>
       <form onSubmit={saveProfitDistribution} className="space-y-3">
         <p className="text-xs text-muted">يتم اقتراح التوزيع حسب نسب الملكية، ويمكن تعديل حصة أي شريك يدويًا. يجب أن يطابق مجموع الحصص إجمالي المبلغ.</p>
         <div className="grid gap-3 sm:grid-cols-2">

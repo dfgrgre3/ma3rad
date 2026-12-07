@@ -17,6 +17,12 @@ const { parseJsonArray } = require('../lib/entitlements');
 const {
   ensureTenantSyncTable,
   mapSyncEventRow,
+  EVENT_COLUMNS,
+  currentMaxSeq,
+  listSnapshotPage,
+  MAX_PUSH_BATCH,
+  normalizeIncomingEvent,
+  isSameStoredEvent,
 } = require('../lib/tenantSyncStore');
 
 const router = express.Router();
@@ -226,6 +232,9 @@ router.post('/sync/push', async (req, res, next) => {
     if (!events) {
       return res.status(400).json({ error: 'events array is required' });
     }
+    if (events.length > MAX_PUSH_BATCH) {
+      return res.status(413).json({ error: `At most ${MAX_PUSH_BATCH} events per push` });
+    }
 
     const db = getDb();
     await ensureTenantSyncTable(db);
@@ -236,49 +245,53 @@ router.post('/sync/push', async (req, res, next) => {
         operation_type, entity_version, schema_version, data_scope, payload_json, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
+    const existingStmt = await db.prepare(
+      `SELECT branch_id, device_id, entity_type, entity_id, operation_type, entity_version,
+              schema_version, data_scope, payload_json
+       FROM tenant_sync_events WHERE tenant_id = ? AND event_id = ?`
+    );
 
     const acknowledged = [];
     const failed = [];
+    const seen = new Set();
 
     await db.run('BEGIN');
     try {
       for (const ev of events) {
-        if (!ev || typeof ev.eventId !== 'string' || !ev.entityType || !ev.entityId) {
-          failed.push({
-            eventId: ev?.eventId ?? 'unknown',
-            error: 'Invalid sync event payload',
-          });
+        const normalized = normalizeIncomingEvent(ev, tenantId);
+        if (normalized.error) {
+          failed.push({ eventId: typeof ev?.eventId === 'string' ? ev.eventId : 'unknown', error: normalized.error });
           continue;
         }
-        if (ev.tenantId && ev.tenantId !== tenantId) {
-          failed.push({
-            eventId: ev.eventId,
-            error: 'Tenant scope mismatch',
-          });
+        const v = normalized.value;
+        if (seen.has(v.eventId)) {
+          failed.push({ eventId: v.eventId, error: 'Duplicate eventId in the same batch' });
           continue;
         }
-        await insertStmt.run(
-          ev.eventId,
-          tenantId,
-          String(ev.branchId ?? ''),
-          ev.deviceId ?? null,
-          String(ev.entityType),
-          String(ev.entityId),
-          String(ev.operationType || 'UPSERT'),
-          Number(ev.entityVersion ?? 1),
-          Number(ev.schemaVersion ?? 1),
-          ev.dataScope ?? null,
-          JSON.stringify(ev.payload ?? {}),
-          String(ev.createdAt || new Date().toISOString())
+        seen.add(v.eventId);
+        const result = await insertStmt.run(
+          v.eventId, tenantId, v.branchId, v.deviceId, v.entityType, v.entityId,
+          v.operationType, v.entityVersion, v.schemaVersion, v.dataScope, v.payloadJson, v.createdAt
         );
-        acknowledged.push(ev.eventId);
+        if (result && result.changes === 0) {
+          // Already stored: a harmless retry is acknowledged, an ID reused with
+          // different content is rejected (mirrors the client inbox check).
+          const existing = await existingStmt.get(tenantId, v.eventId);
+          if (!existing || !isSameStoredEvent(existing, v)) {
+            failed.push({ eventId: v.eventId, error: 'Event ID collision: reused with different content' });
+            continue;
+          }
+        }
+        acknowledged.push(v.eventId);
       }
       await db.run('COMMIT');
     } catch (err) {
       await db.run('ROLLBACK').catch(() => {});
       throw err;
+    } finally {
+      await insertStmt.finalize().catch(() => {});
+      await existingStmt.finalize().catch(() => {});
     }
-    await insertStmt.finalize().catch(() => {});
 
     res.json({ acknowledged, failed });
   } catch (err) {
@@ -299,34 +312,52 @@ router.get('/sync/pull', async (req, res, next) => {
     const sinceSeq = rawCursor ? Math.max(0, Number.parseInt(rawCursor, 10) || 0) : 0;
     const limit = Math.min(500, Math.max(1, Number.parseInt(String(req.query?.limit ?? '100'), 10) || 100));
 
+    const excludeDeviceId = typeof req.query?.excludeDeviceId === 'string' && req.query.excludeDeviceId
+      ? req.query.excludeDeviceId.slice(0, 256)
+      : null;
+
+    // Fetch one extra row to learn whether more events remain (drain signal).
     const stmt = await db.prepare(`
-      SELECT seq, event_id, tenant_id, branch_id, device_id, entity_type, entity_id,
-             operation_type, entity_version, schema_version, data_scope, payload_json, created_at
+      SELECT ${EVENT_COLUMNS}
       FROM tenant_sync_events
       WHERE tenant_id = ? AND seq > ?
       ORDER BY seq ASC
       LIMIT ?
     `);
-    const rows = await stmt.all(tenantId, sinceSeq, limit);
+    const fetched = await stmt.all(tenantId, sinceSeq, limit + 1);
     await stmt.finalize().catch(() => {});
 
-    const events = rows.map((row) => ({
-      eventId: row.event_id,
-      tenantId: row.tenant_id,
-      branchId: row.branch_id,
-      deviceId: row.device_id,
-      entityType: row.entity_type,
-      entityId: row.entity_id,
-      operationType: row.operation_type,
-      entityVersion: row.entity_version,
-      schemaVersion: row.schema_version,
-      dataScope: row.data_scope,
-      payload: JSON.parse(row.payload_json),
-      createdAt: row.created_at,
-    }));
+    const hasMore = fetched.length > limit;
+    const rows = hasMore ? fetched.slice(0, limit) : fetched;
+    // A device never needs its own events echoed back; the cursor still moves
+    // past them so they are not re-scanned on every pull.
+    const visible = excludeDeviceId ? rows.filter((row) => row.device_id !== excludeDeviceId) : rows;
+    const events = visible.map(mapSyncEventRow).map(({ seq, ...event }) => event);
 
     const nextCursor = rows.length > 0 ? String(rows[rows.length - 1].seq) : rawCursor;
-    res.json({ events, nextCursor });
+    res.json({ events, nextCursor, hasMore });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/v1/tenant/v1/sync/snapshot
+ * Bootstrap for a brand-new device: latest state of every entity as of a pinned
+ * high-water mark. Omit `pin` on the first page; send back the returned `pin`
+ * and `nextCursor` until hasMore is false, then continue /sync/pull from `pin`.
+ */
+router.get('/sync/snapshot', async (req, res, next) => {
+  try {
+    const db = getDb();
+    await ensureTenantSyncTable(db);
+    const tenantId = req.apiKey?.tenantId || req.tenantId;
+    const rawPin = Number.parseInt(String(req.query?.pin ?? ''), 10);
+    const pin = Number.isFinite(rawPin) && rawPin >= 0 ? rawPin : await currentMaxSeq(db, tenantId);
+    const afterSeq = Math.max(0, Number.parseInt(String(req.query?.cursor ?? '0'), 10) || 0);
+    const limit = Math.min(500, Math.max(1, Number.parseInt(String(req.query?.limit ?? '100'), 10) || 100));
+    const page = await listSnapshotPage(db, tenantId, { pin, afterSeq, limit });
+    res.json({ ...page, pin: String(pin) });
   } catch (err) {
     next(err);
   }
@@ -500,6 +531,59 @@ router.post('/delivery-events/:id/ack', async (req, res, next) => {
     const tenantId = req.apiKey?.tenantId || req.tenantId;
     const result = await db.run(
       `UPDATE delivery_webhook_events SET delivered_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL`,
+      [String(req.params.id || ''), tenantId]
+    );
+    res.json({ acknowledged: Boolean(result?.changes) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/v1/tenant/v1/payment-events?since=<iso>&limit=<n>
+ * Inbound payment-gateway callbacks (Paymob/STC Pay) queued for this tenant.
+ * Returns events not yet acknowledged, oldest first.
+ */
+router.get('/payment-events', async (req, res, next) => {
+  try {
+    const db = getDb();
+    const tenantId = req.apiKey?.tenantId || req.tenantId;
+    const since = typeof req.query?.since === 'string' && req.query.since ? req.query.since : null;
+    const limit = Math.min(200, Math.max(1, Number.parseInt(String(req.query?.limit ?? '50'), 10) || 50));
+    const clauses = ['tenant_id = ?', 'delivered_at IS NULL'];
+    const params = [tenantId];
+    if (since) { clauses.push('created_at > ?'); params.push(since); }
+    params.push(limit);
+    const rows = await db.all(
+      `SELECT id, gateway, transaction_ref AS transactionRef, payload_json AS payloadJson, created_at AS createdAt
+       FROM payment_webhook_events
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY created_at ASC
+       LIMIT ?`,
+      params
+    );
+    const events = rows.map((r) => {
+      let payload = null;
+      try { payload = r.payloadJson ? JSON.parse(r.payloadJson) : null; } catch { payload = null; }
+      return { id: r.id, gateway: r.gateway, transactionRef: r.transactionRef, createdAt: r.createdAt, payload };
+    });
+    res.json({ events, meta: { count: events.length } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/v1/tenant/v1/payment-events/:id/ack
+ * Marks a payment webhook event as delivered after the tenant verified it.
+ */
+router.post('/payment-events/:id/ack', async (req, res, next) => {
+  try {
+    const db = getDb();
+    const tenantId = req.apiKey?.tenantId || req.tenantId;
+    const result = await db.run(
+      `UPDATE payment_webhook_events SET delivered_at = CURRENT_TIMESTAMP
        WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL`,
       [String(req.params.id || ''), tenantId]
     );

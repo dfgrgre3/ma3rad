@@ -1,0 +1,434 @@
+import { v4 as uuidv4 } from 'uuid';
+import { DatabaseManager } from '../../../database/repositories/databaseManager';
+import { AuthService } from '../auth/AuthService';
+import { BranchAccessService } from '../auth/BranchAccessService';
+import { ModuleRegistryService } from '../config/ModuleRegistryService';
+import { PermissionService } from '../auth/PermissionService';
+import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
+
+export type LeakKind = 'CONSUMPTION_VARIANCE' | 'UNUSUAL_WASTE' | 'SUSPICIOUS_DISCOUNT' | 'SUSPICIOUS_RETURN' | 'MISSING_CONSUMPTION';
+export type LeakSeverity = 'INFO' | 'WARNING' | 'CRITICAL';
+export type LeakStatus = 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED' | 'DISMISSED';
+
+export interface LeakThresholds {
+  consumptionVariancePct: number;
+  wasteValuePct: number;
+  discountPct: number;
+  returnAfterHours: number;
+  minAlertAmount: number;
+}
+
+export interface ProfitLeakAlert {
+  id: string;
+  alertNumber: string;
+  branchId: string | null;
+  kind: LeakKind;
+  severity: LeakSeverity;
+  title: string;
+  details: string;
+  referenceId: string | null;
+  referenceType: string | null;
+  theoreticalValue: number;
+  actualValue: number;
+  varianceValue: number;
+  variancePct: number;
+  thresholdValue: number;
+  currencyAmount: number;
+  status: LeakStatus;
+  periodFrom: string | null;
+  periodTo: string | null;
+  auditId: string | null;
+  createdAt: string;
+}
+
+export interface LeakDetectionResult {
+  periodFrom: string | null;
+  periodTo: string | null;
+  scanned: number;
+  created: number;
+  thresholds: LeakThresholds;
+}
+
+export interface LeakSummary {
+  openCount: number;
+  criticalCount: number;
+  estimatedLoss: number;
+  byKind: Array<{ kind: LeakKind; count: number; value: number }>;
+}
+
+const KIND_LABEL: Record<LeakKind, string> = {
+  CONSUMPTION_VARIANCE: 'انحراف استهلاك المكونات',
+  UNUSUAL_WASTE: 'هالك غير معتاد',
+  SUSPICIOUS_DISCOUNT: 'خصم مشبوه',
+  SUSPICIOUS_RETURN: 'مرتجع مشبوه',
+  MISSING_CONSUMPTION: 'خصم وصفة مفقود',
+};
+
+const round2 = (value: number) => Math.round(value * 100) / 100;
+const major = (value: number | null | undefined) => Number(value || 0) / 100;
+
+/**
+ * Detects profit leakage in a restaurant by comparing theoretical ingredient
+ * consumption (recipe × sold quantity) with what was actually deducted from
+ * stock, and by flagging unusual waste, discounts and returns.
+ *
+ * Every detection is recorded in the tamper-evident audit trail.
+ */
+export class RestaurantProfitLeakService {
+  private db = DatabaseManager.getInstance();
+  private branchAccess = new BranchAccessService();
+  private audit = new RestaurantAuditIntegrityService();
+
+  private requirePermission(permission: string) {
+    ModuleRegistryService.assertModuleEnabled('restaurant');
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, permission);
+    return actor;
+  }
+
+  public getThresholds(): LeakThresholds {
+    this.requirePermission('restaurant.leaks.view');
+    const row = this.db.query<any>(
+      `SELECT consumption_variance_pct AS consumptionVariancePct, waste_value_pct AS wasteValuePct,
+              discount_pct AS discountPct, return_after_hours AS returnAfterHours,
+              min_alert_amount AS minAlertAmount
+       FROM restaurant_profit_leak_settings WHERE id = 'rpls_default'`
+    )[0];
+    return {
+      consumptionVariancePct: Number(row?.consumptionVariancePct ?? 10),
+      wasteValuePct: Number(row?.wasteValuePct ?? 3),
+      discountPct: Number(row?.discountPct ?? 20),
+      returnAfterHours: Number(row?.returnAfterHours ?? 48),
+      minAlertAmount: Number(row?.minAlertAmount ?? 0),
+    };
+  }
+
+  public setThresholds(input: Partial<LeakThresholds>): LeakThresholds {
+    const actor = this.requirePermission('restaurant.leaks.manage');
+    const current = this.getThresholds();
+    const next: LeakThresholds = {
+      consumptionVariancePct: Number.isFinite(input.consumptionVariancePct) ? Math.max(0, input.consumptionVariancePct!) : current.consumptionVariancePct,
+      wasteValuePct: Number.isFinite(input.wasteValuePct) ? Math.max(0, input.wasteValuePct!) : current.wasteValuePct,
+      discountPct: Number.isFinite(input.discountPct) ? Math.max(0, input.discountPct!) : current.discountPct,
+      returnAfterHours: Number.isFinite(input.returnAfterHours) ? Math.max(0, input.returnAfterHours!) : current.returnAfterHours,
+      minAlertAmount: Number.isFinite(input.minAlertAmount) ? Math.max(0, input.minAlertAmount!) : current.minAlertAmount,
+    };
+    this.db.run(
+      `UPDATE restaurant_profit_leak_settings SET consumption_variance_pct = ?, waste_value_pct = ?,
+         discount_pct = ?, return_after_hours = ?, min_alert_amount = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = 'rpls_default'`,
+      [next.consumptionVariancePct, next.wasteValuePct, next.discountPct, next.returnAfterHours, next.minAlertAmount, actor.id]
+    );
+    this.audit.record({
+      actor, action: 'تعديل عتبات كشف تسريب الأرباح', recordId: 'rpls_default',
+      oldValues: current as unknown as object, newValues: next as unknown as object,
+    });
+    return next;
+  }
+
+  /**
+   * Runs all detectors for a date range. Re-running the same range does not
+   * duplicate alerts (one alert per kind + reference + period).
+   */
+  public runDetection(dateFrom?: string, dateTo?: string): LeakDetectionResult {
+    const actor = this.requirePermission('restaurant.leaks.manage');
+    const thresholds = this.getThresholds();
+    const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    let created = 0;
+    let scanned = 0;
+    const periodFrom = dateFrom ?? null;
+    const periodTo = dateTo ?? null;
+
+    const push = (input: {
+      kind: LeakKind; severity: LeakSeverity; title: string; details: string;
+      referenceId: string | null; referenceType: string | null; branchId: string | null;
+      theoreticalValue?: number; actualValue?: number; thresholdValue?: number; currencyAmount?: number;
+    }) => {
+      const theoreticalValue = round2(input.theoreticalValue ?? 0);
+      const actualValue = round2(input.actualValue ?? 0);
+      const varianceValue = round2(actualValue - theoreticalValue);
+      const variancePct = theoreticalValue > 0 ? round2((varianceValue / theoreticalValue) * 100) : 0;
+      const currencyAmount = round2(Math.abs(input.currencyAmount ?? 0));
+      if (currencyAmount < thresholds.minAlertAmount) return;
+      const referenceId = input.referenceId ?? 'period';
+      const existing = this.db.query<{ id: string }>(
+        `SELECT id FROM restaurant_profit_leak_alerts
+         WHERE kind = ? AND reference_id = ? AND COALESCE(detection_period_from, '') = ? AND COALESCE(detection_period_to, '') = ?`,
+        [input.kind, referenceId, periodFrom ?? '', periodTo ?? '']
+      )[0];
+      if (existing) return;
+
+      const id = `rpl_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+      const alertNumber = `RPL-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${id.slice(-6).toUpperCase()}`;
+      this.db.run(
+        `INSERT INTO restaurant_profit_leak_alerts
+           (id, alert_number, branch_id, kind, severity, title, details, reference_id, reference_type,
+            theoretical_value, actual_value, variance_value, variance_pct, threshold_value, currency_amount,
+            status, detection_period_from, detection_period_to, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)`,
+        [id, alertNumber, input.branchId, input.kind, input.severity, input.title, input.details,
+         referenceId, input.referenceType, theoreticalValue, actualValue, varianceValue, variancePct,
+         round2(input.thresholdValue ?? 0), currencyAmount, periodFrom, periodTo, new Date().toISOString()]
+      );
+      this.audit.record({
+        actor,
+        action: `كشف تسريب أرباح: ${KIND_LABEL[input.kind]}`,
+        recordId: id,
+        newValues: { kind: input.kind, title: input.title, variancePct, currencyAmount, periodFrom, periodTo } as unknown as object,
+        reason: input.details,
+      });
+      created += 1;
+    };
+
+    // ── 1. Consumption variance: theoretical (recipe lines) vs actual stock issue ──
+    const consumptionRows = this.db.query<any>(
+      `SELECT c.id, c.order_id AS orderId, c.order_number AS orderNumber, c.issue_id AS issueId,
+              c.lines_json AS linesJson, c.warehouse_id AS warehouseId,
+              o.branch_id AS branchId, o.created_at AS createdAt
+       FROM restaurant_recipe_consumptions c
+       JOIN restaurant_orders o ON o.id = c.order_id
+       WHERE c.status = 'DONE' AND c.issue_id IS NOT NULL AND ${scope.clause}
+         ${dateFrom ? 'AND date(o.created_at) >= date(?)' : ''}
+         ${dateTo ? 'AND date(o.created_at) <= date(?)' : ''}`,
+      [...scope.params, ...(dateFrom ? [dateFrom] : []), ...(dateTo ? [dateTo] : [])]
+    );
+    for (const row of consumptionRows) {
+      scanned += 1;
+      const theoreticalByProduct = new Map<string, number>();
+      try {
+        const lines = JSON.parse(row.linesJson || '[]') as Array<{ productId: string; quantity: number }>;
+        for (const line of lines) {
+          if (!line.productId || !Number.isFinite(Number(line.quantity))) continue;
+          theoreticalByProduct.set(
+            line.productId,
+            (theoreticalByProduct.get(line.productId) ?? 0) + Math.max(0, Number(line.quantity))
+          );
+        }
+      } catch (error) {
+        console.error(`Invalid recipe consumption lines for ${row.id}`, error);
+        continue;
+      }
+      const actualRows = this.db.query<{ productId: string; quantity: number; unitCost: number; productName: string; baseUnit: string }>(
+        `SELECT m.product_id AS productId, COALESCE(SUM(m.quantity_m2), 0) AS quantity,
+                COALESCE(AVG(m.unit_cost), 0) AS unitCost, p.name AS productName,
+                COALESCE(p.base_unit, '') AS baseUnit
+         FROM material_issue_items m
+         LEFT JOIN products p ON p.id = m.product_id
+         WHERE m.issue_id = ?
+         GROUP BY m.product_id, p.name, p.base_unit`,
+        [row.issueId]
+      );
+      const actualByProduct = new Map(actualRows.map((item) => [item.productId, item]));
+      const productIds = new Set([...theoreticalByProduct.keys(), ...actualByProduct.keys()]);
+      for (const productId of productIds) {
+        const theoretical = theoreticalByProduct.get(productId) ?? 0;
+        const actual = actualByProduct.get(productId);
+        const actualValue = Number(actual?.quantity) || 0;
+        if (theoretical <= 0 && actualValue <= 0) continue;
+        const variancePct = theoretical > 0 ? ((actualValue - theoretical) / theoretical) * 100 : 100;
+        if (theoretical > 0 && Math.abs(variancePct) < thresholds.consumptionVariancePct) continue;
+        const unitCost = Number(actual?.unitCost) || 0;
+        push({
+          kind: 'CONSUMPTION_VARIANCE',
+          severity: Math.abs(variancePct) >= thresholds.consumptionVariancePct * 2 ? 'CRITICAL' : 'WARNING',
+          title: `انحراف استهلاك ${actual?.productName ?? productId} في طلب ${row.orderNumber}`,
+          details: `النظري ${round2(theoretical)} ${actual?.baseUnit ?? ''} مقابل الفعلي ${round2(actualValue)} ${actual?.baseUnit ?? ''} — انحراف ${round2(variancePct)}%`,
+          referenceId: `${row.id}:${productId}`, referenceType: 'recipe_consumption', branchId: row.branchId,
+          theoreticalValue: theoretical, actualValue, thresholdValue: thresholds.consumptionVariancePct,
+          currencyAmount: Math.abs(actualValue - theoretical) * major(unitCost),
+        });
+      }
+    }
+
+    // ── 2. Unusual waste: approved waste value as % of billed sales ──
+    const wasteScope = this.branchAccess.sqlScope('w.branch_id', undefined, actor);
+    const wasteRows = this.db.query<any>(
+      `SELECT w.branch_id AS branchId, COALESCE(SUM(w.total_value), 0) AS valueMinor
+       FROM restaurant_waste_records w
+       WHERE w.status = 'APPROVED' AND ${wasteScope.clause}
+         ${dateFrom ? 'AND w.date >= date(?)' : ''}
+         ${dateTo ? 'AND w.date <= date(?)' : ''}
+       GROUP BY w.branch_id`,
+      [...wasteScope.params, ...(dateFrom ? [dateFrom] : []), ...(dateTo ? [dateTo] : [])]
+    );
+    const wasteByBranch = new Map<string, number>(
+      wasteRows.map((r) => [String(r.branchId ?? ''), major(r.valueMinor)])
+    );
+    const salesRows = this.db.query<any>(
+      `SELECT o.branch_id AS branchId, COALESCE(SUM(si.total_amount), 0) AS total
+       FROM sales_invoices si JOIN restaurant_orders o ON o.id = si.restaurant_order_id
+       WHERE ${scope.clause} ${dateFrom ? 'AND date(o.created_at) >= date(?)' : ''} ${dateTo ? 'AND date(o.created_at) <= date(?)' : ''}
+       GROUP BY o.branch_id`,
+      [...scope.params, ...(dateFrom ? [dateFrom] : []), ...(dateTo ? [dateTo] : [])]
+    );
+    const salesByBranch = new Map<string, number>(
+      salesRows.map((r) => [String(r.branchId ?? ''), major(r.total)])
+    );
+    for (const branchId of new Set([...wasteByBranch.keys(), ...salesByBranch.keys()])) {
+      const wasteValue = wasteByBranch.get(branchId) ?? 0;
+      const salesValue = salesByBranch.get(branchId) ?? 0;
+      const wastePct = salesValue > 0 ? (wasteValue / salesValue) * 100 : 0;
+      if (wastePct < thresholds.wasteValuePct) continue;
+      push({
+        kind: 'UNUSUAL_WASTE',
+        severity: wastePct >= thresholds.wasteValuePct * 2 ? 'CRITICAL' : 'WARNING',
+        title: `هالك غير معتاد في الفترة${branchId ? ` — ${branchId}` : ''}`,
+        details: `قيمة الهالك ${round2(wasteValue)} تمثل ${round2(wastePct)}% من المبيعات (الحد ${thresholds.wasteValuePct}%)`,
+        referenceId: `period:${branchId || 'unassigned'}`, referenceType: 'period', branchId: branchId || null,
+        actualValue: wasteValue, thresholdValue: thresholds.wasteValuePct, currencyAmount: wasteValue,
+      });
+    }
+
+    // ── 3. Suspicious discounts ──
+    const discountRows = this.db.query<any>(
+      `SELECT o.id, o.order_number AS orderNumber, o.branch_id AS branchId,
+              o.discount_minor AS discountMinor,
+              (SELECT COALESCE(SUM(ii.quantity * ii.unit_price_minor), 0)
+               FROM restaurant_order_items ii WHERE ii.order_id = o.id AND ii.kitchen_status != 'VOID') AS grossMinor
+       FROM restaurant_orders o
+       WHERE o.status = 'BILLED' AND o.discount_minor > 0 AND ${scope.clause}
+         ${dateFrom ? 'AND date(o.created_at) >= date(?)' : ''}
+         ${dateTo ? 'AND date(o.created_at) <= date(?)' : ''}`,
+      [...scope.params, ...(dateFrom ? [dateFrom] : []), ...(dateTo ? [dateTo] : [])]
+    );
+    for (const row of discountRows) {
+      scanned += 1;
+      const gross = major(row.grossMinor);
+      const discount = major(row.discountMinor);
+      const discountPct = gross > 0 ? (discount / gross) * 100 : 0;
+      if (discountPct >= thresholds.discountPct) {
+        push({
+          kind: 'SUSPICIOUS_DISCOUNT',
+          severity: discountPct >= thresholds.discountPct * 2 ? 'CRITICAL' : 'WARNING',
+          title: `خصم مرتفع في طلب ${row.orderNumber}`,
+          details: `الخصم ${round2(discount)} يمثل ${round2(discountPct)}% من قيمة الطلب`,
+          referenceId: row.id, referenceType: 'restaurant_order', branchId: row.branchId,
+          theoreticalValue: gross, actualValue: discount, thresholdValue: thresholds.discountPct, currencyAmount: discount,
+        });
+      }
+    }
+
+    // ── 4. Suspicious returns (returned long after billing) ──
+    const returnRows = this.db.query<any>(
+      `SELECT sr.id, sr.original_invoice_id AS invoiceId, sr.date AS returnDate,
+              si.restaurant_order_id AS orderId, o.order_number AS orderNumber, o.branch_id AS branchId,
+              si.created_at AS invoiceDate, sr.total_amount AS refundMinor
+       FROM sales_returns sr
+       JOIN sales_invoices si ON si.id = sr.original_invoice_id
+       JOIN restaurant_orders o ON o.id = si.restaurant_order_id
+       WHERE ${scope.clause}
+         ${dateFrom ? 'AND date(si.created_at) >= date(?)' : ''}
+         ${dateTo ? 'AND date(si.created_at) <= date(?)' : ''}`,
+      [...scope.params, ...(dateFrom ? [dateFrom] : []), ...(dateTo ? [dateTo] : [])]
+    );
+    for (const row of returnRows) {
+      scanned += 1;
+      const hours = (new Date(row.returnDate).getTime() - new Date(row.invoiceDate).getTime()) / 3600000;
+      if (hours >= thresholds.returnAfterHours) {
+        push({
+          kind: 'SUSPICIOUS_RETURN',
+          severity: hours >= thresholds.returnAfterHours * 2 ? 'CRITICAL' : 'WARNING',
+          title: `مرتجع متأخر لطلب ${row.orderNumber}`,
+          details: `المرتجع بعد ${round2(hours)} ساعة من الفاتورة (الحد ${thresholds.returnAfterHours} ساعة)`,
+          referenceId: row.id, referenceType: 'sales_return', branchId: row.branchId,
+          actualValue: round2(hours), thresholdValue: thresholds.returnAfterHours, currencyAmount: major(row.refundMinor),
+        });
+      }
+    }
+
+    // ── 5. Missing recipe consumption on billed orders with recipe items ──
+    const missingRows = this.db.query<any>(
+      `SELECT o.id, o.order_number AS orderNumber, o.branch_id AS branchId,
+              (SELECT COUNT(*) FROM restaurant_order_items i
+               WHERE i.order_id = o.id AND i.kitchen_status != 'VOID'
+                 AND i.product_id IN (SELECT menu_item_id FROM restaurant_recipes WHERE is_active = 1 AND deduct_stock = 1)) AS recipeItems
+       FROM restaurant_orders o
+       WHERE o.status = 'BILLED' AND ${scope.clause}
+         ${dateFrom ? 'AND date(o.created_at) >= date(?)' : ''}
+         ${dateTo ? 'AND date(o.created_at) <= date(?)' : ''}
+         AND NOT EXISTS (SELECT 1 FROM restaurant_recipe_consumptions c WHERE c.order_id = o.id)`,
+      [...scope.params, ...(dateFrom ? [dateFrom] : []), ...(dateTo ? [dateTo] : [])]
+    );
+    for (const row of missingRows) {
+      if (Number(row.recipeItems) <= 0) continue;
+      scanned += 1;
+      push({
+        kind: 'MISSING_CONSUMPTION',
+        severity: 'WARNING',
+        title: `لم يُخصم مكونات الوصفة لطلب ${row.orderNumber}`,
+        details: `الطلب يحتوي ${row.recipeItems} أصناف بوصفات تخصم من المخزون دون سجل خصم`,
+        referenceId: row.id, referenceType: 'restaurant_order', branchId: row.branchId,
+        currencyAmount: 0,
+      });
+    }
+
+    return { periodFrom, periodTo, scanned, created, thresholds };
+  }
+
+  public getAlerts(filters: { kind?: LeakKind; status?: LeakStatus; dateFrom?: string; dateTo?: string; search?: string; limit?: number } = {}): ProfitLeakAlert[] {
+    this.requirePermission('restaurant.leaks.view');
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    if (filters.kind) { clauses.push('kind = ?'); params.push(filters.kind); }
+    if (filters.status) { clauses.push('status = ?'); params.push(filters.status); }
+    if (filters.search) {
+      clauses.push('(title LIKE ? OR details LIKE ? OR alert_number LIKE ?)');
+      params.push(`%${filters.search}%`, `%${filters.search}%`, `%${filters.search}%`);
+    }
+    if (filters.dateFrom) { clauses.push('date(created_at) >= date(?)'); params.push(filters.dateFrom); }
+    if (filters.dateTo) { clauses.push('date(created_at) <= date(?)'); params.push(filters.dateTo); }
+    const limit = Math.min(Math.max(Number(filters.limit) || 300, 1), 1000);
+    return this.db.query<any>(
+      `SELECT id, alert_number AS alertNumber, branch_id AS branchId, kind, severity, title, details,
+              reference_id AS referenceId, reference_type AS referenceType,
+              theoretical_value AS theoreticalValue, actual_value AS actualValue,
+              variance_value AS varianceValue, variance_pct AS variancePct,
+              threshold_value AS thresholdValue, currency_amount AS currencyAmount,
+              status, detection_period_from AS periodFrom, detection_period_to AS periodTo,
+              audit_id AS auditId, created_at AS createdAt
+       FROM restaurant_profit_leak_alerts
+       ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
+       ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'WARNING' THEN 1 ELSE 2 END, created_at DESC LIMIT ?`,
+      [...params, limit]
+    );
+  }
+
+  public getSummary(dateFrom?: string, dateTo?: string): LeakSummary {
+    this.requirePermission('restaurant.leaks.view');
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    if (dateFrom) { clauses.push('date(created_at) >= date(?)'); params.push(dateFrom); }
+    if (dateTo) { clauses.push('date(created_at) <= date(?)'); params.push(dateTo); }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = this.db.query<any>(`SELECT kind, status, severity, currency_amount AS value FROM restaurant_profit_leak_alerts ${where}`, params);
+    const byKind = new Map<LeakKind, { count: number; value: number }>();
+    for (const row of rows) {
+      const entry = byKind.get(row.kind as LeakKind) ?? { count: 0, value: 0 };
+      entry.count += 1;
+      entry.value += Number(row.value) || 0;
+      byKind.set(row.kind as LeakKind, entry);
+    }
+    return {
+      openCount: rows.filter((r) => r.status === 'OPEN').length,
+      criticalCount: rows.filter((r) => r.severity === 'CRITICAL' && r.status !== 'RESOLVED' && r.status !== 'DISMISSED').length,
+      estimatedLoss: round2(rows.filter((r) => r.status !== 'DISMISSED').reduce((sum, r) => sum + (Number(r.value) || 0), 0)),
+      byKind: [...byKind.entries()].map(([kind, value]) => ({ kind, count: value.count, value: round2(value.value) })),
+    };
+  }
+
+  public updateStatus(id: string, status: LeakStatus, notes?: string): ProfitLeakAlert {
+    const actor = this.requirePermission('restaurant.leaks.manage');
+    const before = this.getAlerts({ limit: 1000 }).find((a) => a.id === id);
+    if (!before) throw new Error('التنبيه غير موجود.');
+    this.db.run(
+      `UPDATE restaurant_profit_leak_alerts SET status = ?, resolution_notes = ?, resolved_by = ?, resolved_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [status, notes?.trim() || null, actor.id, id]
+    );
+    this.audit.record({
+      actor, action: 'تغيير حالة تنبيه تسريب الأرباح', recordId: id,
+      oldValues: { status: before.status } as unknown as object,
+      newValues: { status, notes: notes?.trim() || null } as unknown as object,
+    });
+    return this.getAlerts({ limit: 1000 }).find((a) => a.id === id)!;
+  }
+}

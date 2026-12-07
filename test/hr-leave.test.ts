@@ -62,6 +62,15 @@ function asLimited(): void {
   PermissionService.invalidate(limited);
 }
 
+function approveAll(service: LeaveService, requestId: string): ReturnType<LeaveService['getRequest']> {
+  let request = service.getRequest(requestId);
+  for (let step = 0; request.status === 'PENDING' && step < 3; step += 1) {
+    request = service.decide(requestId, 'APPROVED');
+  }
+  assert.equal(request.status, 'APPROVED', 'all leave approval stages should complete');
+  return request;
+}
+
 let employeeSequence = 0;
 
 function createEmployee(branchId?: string): string {
@@ -120,15 +129,62 @@ test('leave requests follow pending, approved and overlap rules', async () => {
     /بعد تاريخ البداية/
   );
 
-  const approved = service.decide(request.id, 'APPROVED', 'Approved by admin');
+  const firstStage = service.decide(request.id, 'APPROVED', 'Approved by admin');
+  assert.equal(firstStage.status, 'PENDING');
+  assert.equal(firstStage.approvalSteps?.[0].status, 'APPROVED');
+  const approved = service.decide(request.id, 'APPROVED', 'HR review complete');
   assert.equal(approved.status, 'APPROVED');
-  assert.equal(approved.decisionNote, 'Approved by admin');
+  assert.equal(approved.approvalSteps?.[1].status, 'APPROVED');
+  assert.equal(approved.decisionNote, 'HR review complete');
   assert.throws(() => service.decide(request.id, 'REJECTED'), /قيد الانتظار/);
 
   const summary = service.getSummary(2026);
   assert.equal(summary.approved, 1);
   assert.equal(summary.approvedDays, 3);
   assert.equal(summary.daysByType.ANNUAL, 3);
+});
+
+test('leave drafts, document requests, returned edits and attachments persist through resubmission', async () => {
+  await boot();
+  const service = new LeaveService();
+  const employeeId = createEmployee();
+  const dates = { employeeId, leaveType: 'SICK' as const, startDate: '2026-04-06', endDate: '2026-04-07' };
+  const draft = service.requestLeave({ ...dates, leaveType: 'ANNUAL', isDraft: true });
+  assert.equal(draft.status, 'DRAFT');
+  assert.equal(service.getSummary(2026).pending, 0);
+  assert.equal(service.getBalanceSummary(employeeId, 2026).pendingDays, 0);
+
+  const updatedDraft = service.saveDraft(draft.id, {
+    ...dates,
+    leaveType: 'ANNUAL',
+    reason: 'Draft details',
+  });
+  assert.equal(updatedDraft.status, 'DRAFT');
+  assert.equal(updatedDraft.reason, 'Draft details');
+
+  let request = service.requestLeave(dates);
+  request = service.requestDocuments(request.id, 'يرجى إرفاق التقرير الطبي.');
+  assert.equal(request.status, 'DOCUMENT_REQUESTED');
+  assert.equal(request.decisionNote, 'يرجى إرفاق التقرير الطبي.');
+
+  const dataUrl = 'data:application/pdf;base64,JVBERi0xLjQK';
+  request = service.resubmitRequest(request.id, {
+    ...dates,
+    attachmentName: 'medical-report.pdf',
+    attachmentMimeType: 'application/pdf',
+    attachmentDataUrl: dataUrl,
+  });
+  assert.equal(request.status, 'PENDING');
+  assert.equal(request.attachmentName, 'medical-report.pdf');
+  assert.equal(service.getRequestAttachment(request.id)?.dataUrl, dataUrl);
+
+  request = service.returnForEdit(request.id, 'يرجى تصحيح سبب الإجازة.');
+  assert.equal(request.status, 'RETURNED_FOR_EDIT');
+  request = service.resubmitRequest(request.id, { ...dates, reason: 'Corrected reason' });
+  assert.equal(request.status, 'PENDING');
+  assert.equal(request.reason, 'Corrected reason');
+  assert.equal(service.getRequestAttachment(request.id)?.dataUrl, dataUrl);
+  assert.equal(request.approvalSteps?.length, 2);
 });
 
 test('leave permissions separate viewing, requesting and approval', async () => {
@@ -247,7 +303,7 @@ test('leave dates are strict and annual balances reserve, approve and restore at
     /رصيد الإجازة السنوية غير كافٍ/
   );
 
-  service.decide(request.id, 'APPROVED');
+  approveAll(service, request.id);
   assert.equal(
     db.query<{ status: string }>("SELECT status FROM attendance WHERE employee_id = ? AND date = '2026-03-03'", [employeeId])[0]?.status,
     'LEAVE'
@@ -344,7 +400,7 @@ test('approved unpaid leave updates attendance and is deducted from the period p
     startDate: '2026-03-10',
     endDate: '2026-03-11',
   });
-  service.decide(request.id, 'APPROVED');
+  approveAll(service, request.id);
   const run = EmployeeService.calculatePayrollRun('2026-03');
   const item = run.items.find((row) => row.employeeId === employeeId);
   assert.equal(item?.unpaidLeaveDays, 2);
@@ -380,7 +436,7 @@ test('annual leave accrues monthly, prorates on service, and caps year-end carry
     startDate: '2024-04-15',
     endDate: '2024-04-16',
   });
-  service.decide(request.id, 'APPROVED');
+  approveAll(service, request.id);
 
   assert.equal(service.getBalanceSummary(employeeId, 2024, '2024-12-31').grantedDays, 24);
   assert.equal(
@@ -481,6 +537,6 @@ test('annual leave as-of date keeps pending leave reserved before approval', asy
     endDate: '2026-11-11',
   });
   assert.equal(service.getAnnualBalanceAsOf(employeeId, '2026-11-11'), 18);
-  service.decide(request.id, 'APPROVED');
+  approveAll(service, request.id);
   assert.equal(service.getAnnualBalanceAsOf(employeeId, '2026-11-11'), 18);
 });

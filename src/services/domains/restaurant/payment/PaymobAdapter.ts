@@ -208,12 +208,39 @@ export class PaymobAdapter extends BasePaymentGatewayAdapter {
 
   async verifyPayment(
     gatewayReference: string,
-    config: RestaurantExternalIntegrationConfig
+    config: RestaurantExternalIntegrationConfig,
+    context?: { intentId?: string; merchantOrderId?: string }
   ): Promise<PaymentVerificationResult> {
     try {
       const authToken = await this.authenticate(config);
 
-      // Get transaction by payment key (gatewayReference)
+      // Preferred path: inquire the Paymob order by its id (stored as
+      // intentId) — `/ecommerce/orders/{id}` returns the order with its
+      // transactions, which is the documented way to check payment state.
+      if (context?.intentId) {
+        const orderRes = await fetch(
+          `${this.API_BASE}/ecommerce/orders/${encodeURIComponent(context.intentId)}`,
+          { method: 'GET', headers: { Authorization: `Bearer ${authToken}` } }
+        );
+        if (orderRes.ok) {
+          const orderData = await orderRes.json();
+          const order = orderData?.data ?? orderData ?? {};
+          const txs: any[] = Array.isArray(order?.transactions) ? order.transactions : [];
+          const paidTx = txs.find((t) => t?.success === true);
+          const success = Boolean(paidTx) || order?.is_paid === true || order?.paid === true;
+          return {
+            success,
+            transactionId: paidTx?.id?.toString() ?? order?.last_transaction?.id?.toString(),
+            amount: paidTx?.amount_cents ?? order?.amount_cents,
+            currency: order?.currency,
+            gatewayResponse: orderData,
+            error: success ? undefined : 'Payment not completed yet',
+          };
+        }
+        // Order inquiry failed — fall through to the legacy lookup below.
+      }
+
+      // Fallback: look the payment up by the stored gateway reference.
       const response = await fetch(
         `${this.API_BASE}/acceptance/transactions/${gatewayReference}`,
         {
@@ -232,13 +259,14 @@ export class PaymobAdapter extends BasePaymentGatewayAdapter {
       const data = await response.json();
 
       // Check if transaction was successful
-      const isSuccess = data?.success === true && data?.data?.is_success === true;
+      const txn = data?.data ?? {};
+      const isSuccess = data?.success === true && (txn?.is_success === true || txn?.success === true);
 
       return {
         success: isSuccess,
-        transactionId: data?.data?.id?.toString(),
-        amount: data?.data?.amount_cents,
-        currency: data?.data?.currency,
+        transactionId: txn?.id?.toString(),
+        amount: txn?.amount_cents,
+        currency: txn?.currency,
         gatewayResponse: data,
         error: isSuccess ? undefined : 'Payment was not successful',
       };

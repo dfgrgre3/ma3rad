@@ -1,3 +1,4 @@
+import { routeCall } from '../../services/domains/lan/LanClientService';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { DataTable } from '../ui/DataTable';
 import {
@@ -32,6 +33,7 @@ import { PrintService } from '../../services/shared/PrintService';
 import { useSearchParams } from 'react-router-dom';
 import { ActivityGate } from '../ui/ActivityGate';
 import { useDocElements } from '../../hooks/domains/config/useActivityUi';
+import { usePurchasingActivityCopy, purchasingTpl } from '../../config/purchasingActivityCopy';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج.م';
 
@@ -44,6 +46,7 @@ export const PurchasesView: React.FC = () => {
   const purchaseDoc = useDocElements('/doc/purchase_invoice');
   const purchasingLabel = useBusinessTerm('modules.purchasing');
   const newPurchaseLabel = useBusinessTerm('actions.newPurchaseInvoice');
+  const p = usePurchasingActivityCopy();
   const { label: businessProfileLabel } = useBusinessProfileMeta();
   const purchaseService = useMemo(() => new PurchaseService(), []);
   const supplierService = useMemo(() => new SupplierService(), []);
@@ -184,16 +187,16 @@ export const PurchasesView: React.FC = () => {
   // Duplicate Check
   const duplicateCheck = procurementService.validateSupplierInvoiceNumber(dto.supplierId, dto.supplierInvoiceNumber);
 
-  const handleCreatePurchase = (e: React.FormEvent) => {
+  const handleCreatePurchase = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!dto.isNoNumberSupplier && duplicateCheck.isDuplicate) {
-      toast.error('فاتورة مورد مكررة', duplicateCheck.message);
+      toast.error(p.invToastDuplicateTitle, duplicateCheck.message);
       return;
     }
 
     try {
       fieldService.validateRecordValues('purchase_invoices', operationalFieldValues, 'create');
-      const created = purchaseService.createPurchase({
+      const created = await routeCall('purchases.createPurchase', purchaseService, 'createPurchase', [{
         supplierId: dto.supplierId,
         supplierInvoiceNumber: dto.supplierInvoiceNumber,
         warehouseId: dto.warehouseId,
@@ -213,15 +216,15 @@ export const PurchasesView: React.FC = () => {
         landedOther: dto.landedOther,
         landedAllocationMethod: dto.landedAllocationMethod,
         isNoNumberSupplier: dto.isNoNumberSupplier,
-      });
+      }]);
 
       fieldService.setRecordValues('purchase_invoices', created.id, operationalFieldValues, 'create');
       setIsModalOpen(false);
       setOperationalFieldValues({});
       loadData();
-      toast.success('تم تسجيل فاتورة الشراء', 'تم توزيع تكاليف الوصول وتحديث متوسطات التكلفة.');
+      toast.success(p.invToastSavedTitle, p.invToastSavedDesc);
     } catch (err: any) {
-      toast.error('تعذر تسجيل الفاتورة', err?.message || String(err));
+      toast.error(p.invToastSaveErrorTitle, err?.message || String(err));
     }
   };
 
@@ -254,7 +257,7 @@ export const PurchasesView: React.FC = () => {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث برقم الفاتورة، اسم المورد، أو رقم فاتورة المورد..."
+            placeholder={p.invSearchPlaceholder}
             className="ui-input w-full pe-9"
           />
         </div>
@@ -262,7 +265,7 @@ export const PurchasesView: React.FC = () => {
 
       <div className="ui-table-scroll">
         <DataTable
-          ariaLabel="فواتير المشتريات"
+          ariaLabel={`فواتير ${purchasingLabel}`}
           rows={purchases}
           rowKey={(inv: any) => String(inv.id)}
           isRowExpanded={(inv: any) => expandedId === inv.id && !!expandedDetails}
@@ -271,7 +274,7 @@ export const PurchasesView: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <h4 className="text-xs font-black flex items-center gap-1.5">
                   <Sparkles className="h-4 w-4 text-[var(--cerami-primary-readable)]" />
-                  أصناف الفاتورة وتوزيع تكلفة الوصول الحقيقية (Landed Cost):
+                  {p.invExpandedTitle}
                 </h4>
                 <ActivityGate element="print">
                 {purchaseDoc['print']?.visible !== false && (<Button
@@ -280,37 +283,37 @@ export const PurchasesView: React.FC = () => {
                   leadingIcon={<Printer className="h-3.5 w-3.5" />}
                   onClick={() => new PrintService().printPurchaseInvoice(expandedDetails)}
                 >
-                  طباعة الفاتورة
+                  {p.invPrintLabel}
                 </Button>)}
                 </ActivityGate>
               </div>
               <DataTable
-                ariaLabel="أصناف أمر الشراء وتكلفة الوصول"
+                ariaLabel={p.fieldItemsAria}
                 rows={expandedDetails?.items || []}
                 rowKey={(it: any) => String(it.id)}
                 dense
                 tableClassName="border rounded-lg text-[11px]"
                 columns={[
-                  { key: 'product', header: 'الصنف', render: (it: any) => <span className="font-bold">{it.productName || it.product_name}</span> },
-                  { key: 'qty', header: 'الكمية', render: (it: any) => <span className="font-mono">{formatProductQuantity(it.quantityM2, it)}</span> },
-                  { key: 'price', header: 'سعر شراء الصنف', render: (it: any) => <span className="font-mono">{fmt(it.unitCost)}</span> },
+                  { key: 'product', header: p.invColProduct, render: (it: any) => <span className="font-bold">{it.productName || it.product_name}</span> },
+                  { key: 'qty', header: p.invColQty, render: (it: any) => <span className="font-mono">{formatProductQuantity(it.quantityM2, it)}</span> },
+                  { key: 'price', header: p.invColUnitPrice, render: (it: any) => <span className="font-mono">{fmt(it.unitCost)}</span> },
                   {
-                    key: 'share', header: <span className="font-bold text-[var(--cerami-primary-readable)]">نصيب الوحدة من النقل والمصاريف</span>,
+                    key: 'share', header: <span className="font-bold text-[var(--cerami-primary-readable)]">{p.invColUnitShare}</span>,
                     render: (it: any) => {
                       const sharePerM2 = it.quantityM2 > 0 ? ((it.landedCostShare || 0) / it.quantityM2) : 0;
                       return <span className="font-mono font-bold text-[var(--cerami-primary-readable)]">+{sharePerM2.toFixed(2)} ج.م</span>;
                     },
                   },
                   {
-                    key: 'effective', header: <span className="font-black text-[var(--cerami-success)]">تكلفة الوصول الحقيقية للوحدة</span>,
+                    key: 'effective', header: <span className="font-black text-[var(--cerami-success)]">{p.invColEffectiveCost}</span>,
                     render: (it: any) => <span className="font-mono font-black text-[var(--cerami-success)]">{fmt(it.effectiveUnitCost || it.unitCost)}</span>,
                   },
-                  { key: 'total', header: 'الإجمالي', render: (it: any) => <span className="font-bold">{fmt(it.totalCost)}</span> },
+                  { key: 'total', header: p.colTotal, render: (it: any) => <span className="font-bold">{fmt(it.totalCost)}</span> },
                 ]}
               />
 
               {expandedDetails?.notes && (
-                <div className="text-[11px] text-[var(--cerami-muted)]"><strong>ملاحظات:</strong> {expandedDetails.notes}</div>
+                <div className="text-[11px] text-[var(--cerami-muted)]"><strong>{p.invNotesLabel}:</strong> {expandedDetails.notes}</div>
               )}
               <OperationalFieldsSummary fields={operationalFields} values={valuesByPurchase[inv.id] || {}} />
               <OperationalFieldsRecordEditor recordLabel={inv.invoice_number} fields={operationalFields} initialValues={valuesByPurchase[inv.id] || {}} canEdit={canUpdatePurchase} onSave={(next) => {
@@ -321,41 +324,41 @@ export const PurchasesView: React.FC = () => {
           )}
           expandedRowClassName="bg-[var(--cerami-surface-muted)]"
           columns={[
-            { key: 'num', header: 'رقم الفاتورة', render: (inv: any) => <span className="font-mono font-bold text-[var(--cerami-primary-readable)]">{inv.invoice_number}</span> },
-            { key: 'supplierNum', header: 'رقم فاتورة المورد', render: (inv: any) => <span className="font-bold">{inv.supplier_invoice_number || '—'}</span> },
-            { key: 'supplier', header: 'المورد / الشركة المصنعة', render: (inv: any) => <span className="font-bold">{inv.supplierName}</span> },
-            { key: 'warehouse', header: 'المخزن', render: (inv: any) => inv.warehouseName },
-            { key: 'date', header: 'التاريخ', render: (inv: any) => <span className="text-[var(--cerami-muted)]">{inv.date}</span> },
-            { key: 'subtotal', header: 'إجمالي البضاعة', render: (inv: any) => <span className="font-mono">{fmt(inv.subtotal)}</span> },
+            { key: 'num', header: p.invColNumber, render: (inv: any) => <span className="font-mono font-bold text-[var(--cerami-primary-readable)]">{inv.invoice_number}</span> },
+            { key: 'supplierNum', header: p.invColSupplierNum, render: (inv: any) => <span className="font-bold">{inv.supplier_invoice_number || '—'}</span> },
+            { key: 'supplier', header: p.invColSupplier, render: (inv: any) => <span className="font-bold">{inv.supplierName}</span> },
+            { key: 'warehouse', header: p.colWarehouse, render: (inv: any) => inv.warehouseName },
+            { key: 'date', header: p.colDate, render: (inv: any) => <span className="text-[var(--cerami-muted)]">{inv.date}</span> },
+            { key: 'subtotal', header: p.invColGoodsTotal, render: (inv: any) => <span className="font-mono">{fmt(inv.subtotal)}</span> },
             {
-              key: 'landed', header: 'تكاليف الوصول (Landed)',
+              key: 'landed', header: p.invColLanded,
               render: (inv: any) => {
                 const landedTotal = Number(inv.landed_freight || 0) + Number(inv.landed_loading || 0) + Number(inv.landed_customs_taxes || 0) + Number(inv.landed_insurance || 0) + Number(inv.landed_other || 0) || Number(inv.shipping_cost || 0);
                 return <span className="font-mono font-bold text-[var(--cerami-text-secondary)]">{landedTotal > 0 ? fmt(landedTotal) : '0 ج'}</span>;
               },
             },
-            { key: 'total', header: 'الإجمالي النهائي', render: (inv: any) => <span className="font-black">{fmt(inv.total_amount)}</span> },
+            { key: 'total', header: p.invColFinalTotal, render: (inv: any) => <span className="font-black">{fmt(inv.total_amount)}</span> },
             ...(operationalFields.length > 0 ? [{
               key: 'activityFields', header: 'بيانات النشاط',
               render: (inv: any) => <OperationalFieldsChips fields={operationalFields} values={valuesByPurchase[inv.id]} />,
             }] : []),
             {
-              key: 'paid', header: 'المسدد / المتبقي',
+              key: 'paid', header: p.invColPaidRemaining,
               render: (inv: any) => {
                 const isPaid = inv.remaining_amount <= 0.01;
-                return <span className={`erp-badge ${isPaid ? 'erp-badge--success' : 'erp-badge--danger'}`}>{isPaid ? 'مسدد' : `متبقي: ${fmt(inv.remaining_amount)}`}</span>;
+                return <span className={`erp-badge ${isPaid ? 'erp-badge--success' : 'erp-badge--danger'}`}>{isPaid ? p.invPaidBadge : purchasingTpl(p.invRemainingBadgeTemplate, { amount: fmt(inv.remaining_amount) })}</span>;
               },
             },
             {
-              key: 'matching', header: 'حالة المطابقة',
+              key: 'matching', header: p.invColMatching,
               render: (inv: any) => (
                 <span className={`erp-badge ${inv.matching_status === 'PRICE_VARIANCE' || inv.matching_status === 'QTY_VARIANCE' || inv.matching_status === 'BOTH_VARIANCE' ? 'erp-badge--warning' : 'erp-badge--success'}`}>
-                  {inv.matching_status === 'BOTH_VARIANCE' ? 'فروق سعر وكمية' : inv.matching_status === 'PRICE_VARIANCE' ? 'فرق سعر' : inv.matching_status === 'QTY_VARIANCE' ? 'فرق كمية' : 'مطابقة متوافقة'}
+                  {inv.matching_status === 'BOTH_VARIANCE' ? p.invMatchBoth : inv.matching_status === 'PRICE_VARIANCE' ? p.invMatchPrice : inv.matching_status === 'QTY_VARIANCE' ? p.invMatchQty : p.invMatchOk}
                 </span>
               ),
             },
             {
-              key: 'details', header: 'التفاصيل',
+              key: 'details', header: p.invColDetails,
               render: (inv: any) => {
                 const isExpanded = expandedId === inv.id;
                 return (
@@ -364,7 +367,7 @@ export const PurchasesView: React.FC = () => {
                     size="sm"
                     iconOnly
                     onClick={() => toggleDetails(inv.id)}
-                    aria-label="عرض التفاصيل"
+                    aria-label={p.invColDetails}
                     aria-expanded={isExpanded}
                   >
                     <ChevronDown className={`h-3.5 w-3.5 transition ${isExpanded ? 'rotate-180' : ''}`} />
@@ -373,7 +376,7 @@ export const PurchasesView: React.FC = () => {
               },
             },
           ]}
-          emptyTitle="لا توجد فواتير مشتريات مسجلة"
+          emptyTitle={p.invEmpty}
         />
       </div>
 

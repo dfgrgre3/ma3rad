@@ -1,3 +1,4 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -36,6 +37,8 @@ import { isWorkflowActionAllowed } from '../../../config/activityDocumentSpec';
 import { DOCUMENT_LINK_TYPE_LABEL } from '../../documents/documents/documentsShared_part01';
 import type { OrderRelatedDocument } from '../../../services/domains/sales/OrderService/queries';
 import type { PaymentType } from '../../../types';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
+import { salesTpl } from '../../../config/salesActivityCopy';
 
 const COMMENT_DOC_TYPE = 'SALES_ORDER';
 
@@ -72,6 +75,8 @@ export const OrderDetailPage: React.FC = () => {
   const operationalFieldService = useMemo(() => new OperationalFieldService(), []);
   const doc = useDocElements('/doc/sales_order');
   const docVisible = (key: string) => doc[key]?.visible !== false;
+  const copy = useSalesActivityCopy();
+  const ord = copy.orders;
 
   const user = AuthService.getCurrentUser();
   const canUpdate = PermissionService.can(user, 'ui.orders.orders.update');
@@ -124,7 +129,7 @@ export const OrderDetailPage: React.FC = () => {
       const full = service.getOrder(id);
       if (!full) {
         setOrder(null);
-        setError('الطلب غير موجود أو لا تملك صلاحية عرضه.');
+        setError(ord.errorNotFound);
       } else {
         setOrder(full);
         setHistory(service.getStatusHistory(id));
@@ -147,7 +152,7 @@ export const OrderDetailPage: React.FC = () => {
         setApprovals(null); // user lacks approvals inbox permission — hide tab content gracefully
       }
     } catch (err: any) {
-      setError(err?.message || 'تعذر تحميل الطلب.');
+      setError(err?.message || ord.loadError);
     } finally {
       setLoading(false);
     }
@@ -170,11 +175,13 @@ export const OrderDetailPage: React.FC = () => {
 
   const shareOnWhatsApp = () => {
     if (!order) return;
-    const text =
-      `مرحباً ${order.customerName || ''}\nطلبكم رقم ${order.orderNumber} بتاريخ ${order.date}\n` +
-      `الإجمالي: ${fmt(order.totalAmount)}\n` +
-      (order.expectedDeliveryDate ? `موعد التسليم المتوقع: ${order.expectedDeliveryDate}\n` : '') +
-      `شكراً لتعاملكم معنا.`;
+    const text = salesTpl(ord.whatsappTextTemplate, {
+      customer: order.customerName || '',
+      number: order.orderNumber,
+      date: order.date,
+      total: fmt(order.totalAmount),
+      delivery: order.expectedDeliveryDate ? `موعد التسليم المتوقع: ${order.expectedDeliveryDate}\n` : '',
+    });
     openWhatsAppChat(order.customerPhone || '', text);
   };
 
@@ -185,25 +192,25 @@ export const OrderDetailPage: React.FC = () => {
     };
     const target = next[order.status];
     if (!target) return;
-    try { service.updateStatus(order.id, target); refresh(); toast.success('تم تحديث حالة الطلب.'); }
+    try { service.updateStatus(order.id, target); refresh(); toast.success(ord.toastStatusUpdated); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
   const setStatus = (status: OrderStatus) => {
     if (!order) return;
-    try { service.updateStatus(order.id, status); refresh(); toast.success('تم تحديث حالة الطلب.'); }
+    try { service.updateStatus(order.id, status); refresh(); toast.success(ord.toastStatusUpdated); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
   const cancelOrder = () => {
     if (!order) return;
-    try { service.cancelOrder(order.id); refresh(); toast.success('تم إلغاء الطلب وتحرير الكميات المحجوزة.'); }
+    try { service.cancelOrder(order.id); refresh(); toast.success(ord.toastCancelledSuccess); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
   const removeCancelled = () => {
     if (!order) return;
-    try { service.deleteCancelledOrder(order.id); navigate('/orders'); toast.success('تم حذف الطلب الملغي نهائياً.'); }
+    try { service.deleteCancelledOrder(order.id); navigate('/orders'); toast.success(ord.toastDeletedCancelled); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
@@ -225,15 +232,15 @@ export const OrderDetailPage: React.FC = () => {
     const lines = Object.entries(deliveryLines)
       .map(([itemId, quantityM2]) => ({ itemId, quantityM2: Number(quantityM2) || 0 }))
       .filter((line) => line.quantityM2 > 0);
-    if (lines.length === 0) return toast.warning('أدخل كمية تسليم أكبر من صفر لبند واحد على الأقل.');
+    if (lines.length === 0) return toast.warning(ord.toastDeliveryQty);
     setSaving(true);
     try {
       service.recordDelivery(deliveryTarget.id, lines, deliveryNote || undefined);
       setDeliveryTarget(null);
       refresh();
-      toast.success('تم تسجيل التسليم وتحديث حالة الطلب بنجاح.');
+      toast.success(ord.toastDeliverySaved);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تسجيل التسليم.');
+      toast.error(err?.message || ord.toastDeliveryError);
     } finally {
       setSaving(false);
     }
@@ -247,21 +254,21 @@ export const OrderDetailPage: React.FC = () => {
     setConvertNotes('');
   };
 
-  const submitConvert = (e: React.FormEvent) => {
+  const submitConvert = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!convertTarget) return;
     setSaving(true);
     try {
-      const invoice = service.convertToInvoice(convertTarget.id, {
+      const invoice = await routeCall('orders.convertToInvoice', service, 'convertToInvoice', [convertTarget.id, {
         paymentType: convertPaymentType,
         paidAmount: Number(convertPaid) || 0,
         notes: convertNotes || undefined,
-      });
+      }]);
       setConvertTarget(null);
       refresh();
-      toast.success(`تم إصدار الفاتورة ${invoice.invoiceNumber} بنجاح وإتمام الطلب.`);
+      toast.success(salesTpl(ord.toastInvoiceIssuedTemplate, { number: invoice.invoiceNumber }));
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر إصدار الفاتورة.');
+      toast.error(err?.message || ord.toastInvoiceError);
     } finally {
       setSaving(false);
     }
@@ -282,9 +289,9 @@ export const OrderDetailPage: React.FC = () => {
       service.updateExpectedDeliveryDate(deliveryDateTarget.id, deliveryDateValue || null);
       setDeliveryDateTarget(null);
       refresh();
-      toast.success('تم تحديث موعد التسليم المتوقع.');
+      toast.success(ord.toastDeliveryDateSaved);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تحديث موعد التسليم.');
+      toast.error(err?.message || ord.toastDeliveryDateError);
     } finally {
       setSaving(false);
     }
@@ -304,9 +311,9 @@ export const OrderDetailPage: React.FC = () => {
       service.addOrderNote(noteTarget.id, noteText);
       setNoteTarget(null);
       refresh();
-      toast.success('تمت إضافة الملاحظة إلى سجل الطلب.');
+      toast.success(ord.toastNoteSaved);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر إضافة الملاحظة.');
+      toast.error(err?.message || ord.toastNoteError);
     } finally {
       setSaving(false);
     }
@@ -315,11 +322,11 @@ export const OrderDetailPage: React.FC = () => {
   const duplicateOrder = () => {
     if (!order) return;
     try {
-      const copy = service.duplicateOrder(order.id);
-      toast.success('تم إنشاء نسخة من الطلب.', copy.orderNumber);
-      navigate(`/orders/${copy.id}`);
+      const copyOrder = service.duplicateOrder(order.id);
+      toast.success(salesTpl(ord.toastDuplicatedTemplate, { number: copyOrder.orderNumber }));
+      navigate(`/orders/${copyOrder.id}`);
     } catch (e: any) {
-      toast.warning(e?.message || 'تعذر نسخ الطلب.');
+      toast.warning(e?.message || ord.toastDuplicateError);
     }
   };
 
@@ -341,10 +348,10 @@ export const OrderDetailPage: React.FC = () => {
       }
     }
     refresh();
-    if (created > 0) toast.success(`تم إنشاء ${created} أمر إنتاج من احتياجات الطلب.`);
-    if (skipped > 0) toast.warning(`${skipped} بند له أمر إنتاج قائم أو بلا قائمة مواد (BOM) — لم يُنشأ جديد.`);
-    if (failed > 0) toast.error(errors.slice(0, 3).join(' | ') || 'تعذر إرسال بعض البنود للتخطيط.');
-    if (created === 0 && skipped === 0 && failed === 0) toast.warning('لا توجد بنود في الطلب.');
+    if (created > 0) toast.success(salesTpl(ord.toastProductionCreatedTemplate, { count: created }));
+    if (skipped > 0) toast.warning(salesTpl(ord.toastProductionSkippedTemplate, { count: skipped }));
+    if (failed > 0) toast.error(errors.slice(0, 3).join(' | ') || ord.toastProductionFailed);
+    if (created === 0 && skipped === 0 && failed === 0) toast.warning(ord.toastNoLines);
   };
 
   const submitComment = () => {
@@ -353,9 +360,9 @@ export const OrderDetailPage: React.FC = () => {
       commentsService.add(COMMENT_DOC_TYPE, order.id, commentDraft);
       setCommentDraft('');
       setComments(commentsService.list(COMMENT_DOC_TYPE, order.id));
-      toast.success('تمت إضافة التعليق.');
+      toast.success(ord.toastCommentAdded);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر إضافة التعليق.');
+      toast.error(err?.message || ord.toastCommentEditError);
     }
   };
 
@@ -366,17 +373,17 @@ export const OrderDetailPage: React.FC = () => {
       setEditingBody('');
       setComments(commentsService.list(COMMENT_DOC_TYPE, order!.id));
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تعديل التعليق.');
+      toast.error(err?.message || ord.toastCommentEditError);
     }
   };
 
   const removeComment = (commentId: string) => {
-    if (!window.confirm('حذف هذا التعليق؟')) return;
+    if (!window.confirm(ord.commentDeleteConfirm)) return;
     try {
       commentsService.remove(commentId);
       setComments(commentsService.list(COMMENT_DOC_TYPE, order!.id));
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر حذف التعليق.');
+      toast.error(err?.message || ord.toastCommentDeleteError);
     }
   };
 
@@ -386,9 +393,9 @@ export const OrderDetailPage: React.FC = () => {
       documentService.linkDocument(linkPick, 'SALES_ORDER', order.id);
       setLinkPick('');
       setLinkedDocs(documentService.getDocumentsForLink('SALES_ORDER', order.id));
-      toast.success('تم ربط المستند بالطلب.');
+      toast.success(ord.toastLinkDocSuccess);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر ربط المستند.');
+      toast.error(err?.message || ord.toastLinkDocError);
     }
   };
 
@@ -396,24 +403,24 @@ export const OrderDetailPage: React.FC = () => {
     try {
       documentService.unlinkDocument(docId);
       setLinkedDocs(documentService.getDocumentsForLink('SALES_ORDER', order!.id));
-      toast.success('تم إلغاء ربط المستند.');
+      toast.success(ord.toastUnlinkDocSuccess);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر إلغاء الربط.');
+      toast.error(err?.message || ord.toastUnlinkDocError);
     }
   };
 
   const exportOrder = () => {
     if (!order) return;
     const options = {
-      title: `طلب بيع ${order.orderNumber}`,
-      subtitle: `العميل: ${order.customerName || '—'} — التاريخ: ${order.date}`,
+      title: salesTpl(ord.exportSingleTitleTemplate, { number: order.orderNumber }),
+      subtitle: salesTpl(ord.exportSingleSubtitleTemplate, { customer: order.customerName || '—', date: order.date }),
       columns: [
-        { key: 'product', label: 'الصنف' },
-        { key: 'qty', label: 'الكمية' },
-        { key: 'delivered', label: 'المسلّم' },
-        { key: 'price', label: 'السعر' },
-        { key: 'disc', label: 'الخصم' },
-        { key: 'total', label: 'الإجمالي' },
+        { key: 'product', label: ord.exportColProduct },
+        { key: 'qty', label: ord.exportColQty },
+        { key: 'delivered', label: ord.exportColDelivered },
+        { key: 'price', label: ord.exportColPrice },
+        { key: 'disc', label: ord.exportColDisc },
+        { key: 'total', label: ord.exportColTotal },
       ],
       rows: (order.items || []).map((item) => ({
         product: item.productName,
@@ -427,7 +434,7 @@ export const OrderDetailPage: React.FC = () => {
       permission: 'orders.export',
     };
     setDocPreview({
-      title: `معاينة الطلب ${order.orderNumber}`,
+      title: salesTpl(ord.exportPreviewTemplate, { number: order.orderNumber }),
       subtitle: options.subtitle,
       fileName: options.fileName,
       html: buildExportHtml(options),
@@ -443,7 +450,7 @@ export const OrderDetailPage: React.FC = () => {
     const s = order.status;
     return [
       {
-        id: 'print', label: 'طباعة', icon: Printer, tone: 'neutral',
+        id: 'print', label: ord.actPrintDoc, icon: Printer, tone: 'neutral',
         visible: docVisible('print'), onClick: printOrder,
       },
       {
@@ -451,11 +458,11 @@ export const OrderDetailPage: React.FC = () => {
         visible: PermissionService.can(user, 'orders.export'), onClick: exportOrder,
       },
       {
-        id: 'whatsapp', label: 'واتساب', icon: MessageCircle, tone: 'success',
+        id: 'whatsapp', label: ord.actShareDoc, icon: MessageCircle, tone: 'success',
         visible: docVisible('share'), onClick: shareOnWhatsApp,
       },
       {
-        id: 'delivery', label: 'تسجيل تسليم', icon: PackageCheck, tone: 'primary',
+        id: 'delivery', label: ord.actDeliverDoc, icon: PackageCheck, tone: 'primary',
         visible: canUpdate && docVisible('delivery') && ['CONFIRMED', 'PROCESSING', 'PARTIAL', 'READY'].includes(s),
         onClick: openDelivery,
       },
@@ -466,51 +473,51 @@ export const OrderDetailPage: React.FC = () => {
         onClick: advance,
       },
       {
-        id: 'hold', label: 'تعليق مؤقت', icon: Pause, tone: 'warning',
+        id: 'hold', label: ord.actHold, icon: Pause, tone: 'warning',
         visible: canApprove && docVisible('hold') && ['CONFIRMED', 'PROCESSING'].includes(s),
         onClick: () => setStatus('ON_HOLD'),
       },
       {
-        id: 'resume-confirmed', label: 'استئناف: تأكيد', icon: Play, tone: 'neutral',
+        id: 'resume-confirmed', label: ord.actResumeConfirmed, icon: Play, tone: 'neutral',
         visible: canApprove && docVisible('hold') && s === 'ON_HOLD',
         onClick: () => setStatus('CONFIRMED'),
       },
       {
-        id: 'resume-processing', label: 'استئناف: تجهيز', icon: Play, tone: 'primary',
+        id: 'resume-processing', label: ord.actResumeProcessing, icon: Play, tone: 'primary',
         visible: canApprove && docVisible('hold') && s === 'ON_HOLD',
         onClick: () => setStatus('PROCESSING'),
       },
       {
-        id: 'ready', label: 'تحديد كجاهز', icon: PackageCheck, tone: 'primary',
+        id: 'ready', label: ord.actReady, icon: PackageCheck, tone: 'primary',
         visible: canApprove && docVisible('ready') && s === 'PROCESSING',
         onClick: () => setStatus('READY'),
       },
       {
-        id: 'unready', label: 'إعادة للتجهيز', icon: ChevronLeft, tone: 'neutral',
+        id: 'unready', label: ord.actUnready, icon: ChevronLeft, tone: 'neutral',
         visible: canApprove && docVisible('ready') && s === 'READY',
         onClick: () => setStatus('PROCESSING'),
       },
       {
-        id: 'reschedule', label: 'تحديث موعد التسليم', icon: CalendarClock, tone: 'neutral',
+        id: 'reschedule', label: ord.actReschedule, icon: CalendarClock, tone: 'neutral',
         visible: canReschedule && docVisible('delivery') && !['COMPLETED', 'CANCELLED'].includes(s),
         onClick: openDeliveryDateEdit,
       },
       {
-        id: 'note', label: 'إضافة ملاحظة', icon: StickyNote, tone: 'neutral',
+        id: 'note', label: ord.actNote, icon: StickyNote, tone: 'neutral',
         visible: canUpdate && !!openNote, onClick: openNote,
       },
       {
-        id: 'duplicate', label: 'نسخ الطلب', icon: Copy, tone: 'neutral',
+        id: 'duplicate', label: ord.actDuplicate, icon: Copy, tone: 'neutral',
         visible: canCreate && !['CANCELLED'].includes(s),
         onClick: duplicateOrder,
       },
       {
-        id: 'production', label: 'إرسال لاحتياجات الإنتاج', icon: Factory, tone: 'primary',
+        id: 'production', label: ord.actProduction, icon: Factory, tone: 'primary',
         visible: canSendToProduction && !['CANCELLED', 'COMPLETED'].includes(s),
         onClick: sendNeedsToProduction,
       },
       {
-        id: 'convert', label: 'إصدار فاتورة وإتمام', icon: Receipt, tone: 'success',
+        id: 'convert', label: ord.actConvertDoc, icon: Receipt, tone: 'success',
         visible: docVisible('convert-to-invoice')
           && isWorkflowActionAllowed('/doc/sales_order', 'convert-to-invoice', s)
           && ['PENDING', 'CONFIRMED', 'PROCESSING', 'PARTIAL', 'READY'].includes(s)
@@ -518,15 +525,15 @@ export const OrderDetailPage: React.FC = () => {
         onClick: openConvert,
       },
       {
-        id: 'cancel', label: 'إلغاء الطلب', icon: Ban, tone: 'danger',
+        id: 'cancel', label: ord.actCancelOrder, icon: Ban, tone: 'danger',
         visible: canApprove && docVisible('cancel') && !['COMPLETED', 'CANCELLED'].includes(s),
-        confirmMessage: `إلغاء الطلب ${order.orderNumber}؟ سيتم تحرير الكميات المحجوزة من المخزن.`,
+        confirmMessage: salesTpl(ord.cancelConfirmTemplate, { number: order.orderNumber }),
         onClick: cancelOrder,
       },
       {
-        id: 'delete', label: 'حذف الطلب الملغي', icon: Trash2, tone: 'danger',
+        id: 'delete', label: ord.actDeleteCancelled, icon: Trash2, tone: 'danger',
         visible: canDelete && s === 'CANCELLED',
-        confirmMessage: `حذف الطلب الملغي ${order.orderNumber} نهائياً؟`,
+        confirmMessage: salesTpl(ord.deleteCancelledConfirmTemplate, { number: order.orderNumber }),
         onClick: removeCancelled,
       },
     ];
@@ -537,7 +544,7 @@ export const OrderDetailPage: React.FC = () => {
 
   const itemsColumns = [
     {
-      key: 'product', header: 'الصنف',
+      key: 'product', header: ord.colProduct,
       render: (item: any) => (
         <span className="font-bold text-ink">
           {item.productName}
@@ -545,9 +552,9 @@ export const OrderDetailPage: React.FC = () => {
         </span>
       ),
     },
-    { key: 'qty', header: 'الكمية', render: (item: any) => <span className="font-mono">{formatProductQuantity(Number(item.quantityM2), item)}</span> },
+    { key: 'qty', header: ord.colQty, render: (item: any) => <span className="font-mono">{formatProductQuantity(Number(item.quantityM2), item)}</span> },
     {
-      key: 'delivered', header: 'المسلّم',
+      key: 'delivered', header: ord.colDelivered,
       render: (item: any) => {
         const remaining = Math.max(0, Number(item.quantityM2) - Number(item.deliveredM2 || 0));
         return (
@@ -555,37 +562,37 @@ export const OrderDetailPage: React.FC = () => {
             <span className={remaining <= 0 ? 'font-bold text-success' : 'text-primary'}>
               {formatProductQuantity(Number(item.deliveredM2 || 0), item)}
             </span>
-            {remaining > 0 && <div className="text-[9px] text-muted">متبقي {remaining.toFixed(2)}</div>}
+            {remaining > 0 && <div className="text-[9px] text-muted">{salesTpl(ord.colRemainingShortTemplate, { qty: remaining.toFixed(2) })}</div>}
           </span>
         );
       },
     },
-    { key: 'boxes', header: 'الكراتين', render: (item: any) => <span className="font-mono">{item.boxesCount}</span> },
-    { key: 'price', header: 'السعر', render: (item: any) => <span className="font-mono">{fmt(item.unitPrice)}</span> },
-    { key: 'disc', header: 'الخصم', render: (item: any) => <span className="font-mono text-danger">{item.discountAmount ? `-${fmt(item.discountAmount)}` : '—'}</span> },
-    { key: 'total', header: 'الإجمالي', render: (item: any) => <span className="font-bold">{fmt(item.totalPrice)}</span> },
+    { key: 'boxes', header: ord.colBoxes, render: (item: any) => <span className="font-mono">{item.boxesCount}</span> },
+    { key: 'price', header: ord.colPrice, render: (item: any) => <span className="font-mono">{fmt(item.unitPrice)}</span> },
+    { key: 'disc', header: ord.colDiscount, render: (item: any) => <span className="font-mono text-danger">{item.discountAmount ? `-${fmt(item.discountAmount)}` : '—'}</span> },
+    { key: 'total', header: ord.colTotal, render: (item: any) => <span className="font-bold">{fmt(item.totalPrice)}</span> },
   ];
 
   const overviewTab = order ? (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <Info label="العميل" value={order.customerName || '—'} sub={order.customerPhone || ''} />
-        <Info label="التسليم المتوقع" value={order.expectedDeliveryDate || '—'} sub={order.invoiceNumber ? `الفاتورة: ${order.invoiceNumber}` : 'لم تُصدر فاتورة'} />
+        <Info label={ord.infoCustomer} value={order.customerName || '—'} sub={order.customerPhone || ''} />
+        <Info label={ord.infoExpectedDelivery} value={order.expectedDeliveryDate || '—'} sub={order.invoiceNumber ? salesTpl(ord.infoInvoiceSubTemplate, { number: order.invoiceNumber }) : ord.infoNoInvoice} />
         <Info
-          label="نسبة التسليم"
+          label={ord.infoDeliveryPct}
           value={`${Number(order.totalM2 || 0) > 0 ? Math.round((Number(order.deliveredM2 || 0) / Number(order.totalM2 || 1)) * 100) : 0}%`}
           sub={`${summarizeOrderQuantity(order.items || [], 'deliveredM2')} من ${summarizeOrderQuantity(order.items || [], 'quantityM2')}`}
         />
-        <Info label="القيمة" value={fmt(order.totalAmount)} sub={`${order.items?.length || 0} بند`} />
+        <Info label={ord.infoValue} value={fmt(order.totalAmount)} sub={salesTpl(ord.infoLinesCountTemplate, { count: order.items?.length || 0 })} />
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <Info label="المحصل" value={fmt(order.paidAmount)} sub={order.financialStatus === 'PAID' ? 'مسدد بالكامل' : order.financialStatus === 'PARTIAL' ? 'تحصيل جزئي' : 'لم يتم التحصيل'} />
-        <Info label="المتبقي" value={fmt(order.remainingAmount)} sub={order.financialStatus === 'PAID' ? 'الرصيد مسدد' : 'مستحق على العميل'} />
-        <Info label="حالة العملية" value={order.deliveryStatus === 'DELIVERED' ? 'التسليم كامل' : order.deliveryStatus === 'PARTIAL' ? 'تسليم جزئي' : 'لم يبدأ التسليم'} sub={order.billingStatus === 'INVOICED' ? `تمت الفوترة (${order.invoiceNumber || ''})` : 'لم تصدر فاتورة'} />
+        <Info label={ord.infoCollected} value={fmt(order.paidAmount)} sub={order.financialStatus === 'PAID' ? ord.finPaidFull : order.financialStatus === 'PARTIAL' ? ord.finPartial : ord.finNone} />
+        <Info label={ord.infoRemaining} value={fmt(order.remainingAmount)} sub={order.financialStatus === 'PAID' ? ord.finBalancePaid : ord.finOwed} />
+        <Info label={ord.infoOpsStatus} value={order.deliveryStatus === 'DELIVERED' ? ord.opsDeliveredFull : order.deliveryStatus === 'PARTIAL' ? ord.opsDeliveredPartial : ord.opsNotStarted} sub={order.billingStatus === 'INVOICED' ? salesTpl(ord.opsInvoicedTemplate, { number: order.invoiceNumber || '' }) : ord.opsNotInvoiced} />
       </div>
       <div className="border border-line rounded-xl overflow-x-auto">
         <DataTable
-          ariaLabel="بنود الطلب"
+          ariaLabel={ord.detailItemsAria}
           rows={order.items || []}
           rowKey={(item: any) => String(item.id)}
           dense
@@ -595,20 +602,26 @@ export const OrderDetailPage: React.FC = () => {
         />
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <Info label="الإجمالي الفرعي" value={fmt(order.subtotal)} />
-        <Info label="الخصم" value={fmt(order.discountAmount)} />
-        <Info label="الضريبة" value={fmt(order.taxAmount)} />
-        <Info label="الشحن" value={fmt(order.shippingCost)} />
+        <Info label={ord.infoSubtotal} value={fmt(order.subtotal)} />
+        <Info label={ord.colDiscount} value={fmt(order.discountAmount)} />
+        <Info label={ord.infoTax} value={fmt(order.taxAmount)} />
+        <Info label={ord.infoShipping} value={fmt(order.shippingCost)} />
       </div>
       {(order.notes || order.deliveryNotes) && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {order.notes && <Info label="ملاحظات الطلب" value={order.notes} />}
-          {order.deliveryNotes && <Info label="ملاحظات التسليم" value={order.deliveryNotes} />}
+          {order.notes && <Info label={ord.infoOrderNotes} value={order.notes} />}
+          {order.deliveryNotes && <Info label={ord.infoDeliveryNotes} value={order.deliveryNotes} />}
         </div>
       )}
       <OperationalFieldsSummary fields={operationalFields} values={operationalFieldValues} />
     </div>
   ) : null;
+
+  const relatedKindLabel = (kind: OrderRelatedDocument['kind']): string =>
+    kind === 'QUOTATION' ? ord.relatedKindQuotation
+      : kind === 'INVOICE' ? ord.relatedKindInvoice
+      : kind === 'DELIVERY' ? ord.relatedKindDelivery
+      : ord.relatedKindProduction;
 
   const attachmentsTab = (
     <div className="space-y-3">
@@ -619,7 +632,7 @@ export const OrderDetailPage: React.FC = () => {
             onChange={(e) => setLinkPick(e.target.value)}
             className="flex-1 px-3 py-2 bg-surface-muted rounded-xl border border-line text-xs"
           >
-            <option value="">— اختر مستنداً موجوداً لربطه —</option>
+            <option value="">{ord.linkDocPlaceholder}</option>
             {linkableDocs.map((d) => (
               <option key={d.id} value={d.id}>{d.documentNumber} — {d.title}</option>
             ))}
@@ -629,13 +642,14 @@ export const OrderDetailPage: React.FC = () => {
             disabled={!linkPick}
             className="px-4 py-2 bg-primary hover:bg-primary text-white rounded-xl text-xs font-bold disabled:opacity-50"
           >
-            ربط
+            {ord.linkDocButton}
           </button>
         </div>
       )}
       {linkedDocs.length === 0 ? (
         <div className="py-10 text-center text-muted text-xs">
-          لا توجد مرفقات مرتبطة — ارفع المستند من صفحة <button className="text-primary font-bold underline" onClick={() => navigate('/documents')}>المستندات</button> ثم اربطه بنوع «أمر بيع».
+          {salesTpl(ord.attachmentsEmptyTemplate, { kind: ord.pageTitleDocGeneric })}{' '}
+          <button className="text-primary font-bold underline" onClick={() => navigate('/documents')}>المستندات</button>
         </div>
       ) : (
         <div className="space-y-2">
@@ -652,7 +666,7 @@ export const OrderDetailPage: React.FC = () => {
                 onClick={() => unlinkDocument(d.id)}
                 className="px-3 py-1.5 rounded-lg bg-danger-soft text-danger border border-danger-border text-[11px] font-bold shrink-0"
               >
-                إلغاء الربط
+                {ord.unlinkDocButton}
               </button>
             </div>
           ))}
@@ -662,9 +676,9 @@ export const OrderDetailPage: React.FC = () => {
   );
 
   const approvalsTab = approvals === null ? (
-    <div className="py-10 text-center text-muted text-xs">لا تملك صلاحية عرض طلبات الاعتماد.</div>
+    <div className="py-10 text-center text-muted text-xs">{ord.approvalsDenied}</div>
   ) : approvals.length === 0 ? (
-    <div className="py-10 text-center text-muted text-xs">لا توجد طلبات اعتماد مرتبطة بهذا الطلب.</div>
+    <div className="py-10 text-center text-muted text-xs">{ord.approvalsEmpty}</div>
   ) : (
     <div className="space-y-2">
       {approvals.map((a) => (
@@ -674,19 +688,19 @@ export const OrderDetailPage: React.FC = () => {
               <div className="text-xs font-black text-ink">{a.requestNumber} — {a.title}</div>
               <div className="text-[10px] text-muted mt-0.5">
                 {a.requestedByName || '—'} • {a.createdAt}
-                {a.requestedValue != null && ` • قيمة ${fmt(a.requestedValue)}`}
+                {a.requestedValue != null && ` • ${salesTpl(ord.approvalValueTemplate, { amount: fmt(a.requestedValue) })}`}
               </div>
             </div>
             <span className="text-[11px] font-bold text-primary shrink-0">{APPROVAL_STATUS_LABEL[a.status] || a.status}</span>
           </div>
-          {a.decisionNotes && <div className="text-[10px] text-muted mt-1">ملاحظة القرار: {a.decisionNotes}</div>}
+          {a.decisionNotes && <div className="text-[10px] text-muted mt-1">{ord.approvalNotePrefix}: {a.decisionNotes}</div>}
         </div>
       ))}
     </div>
   );
 
   const relatedTab = related.length === 0 ? (
-    <div className="py-10 text-center text-muted text-xs">لا توجد مستندات مرتبطة بعد.</div>
+    <div className="py-10 text-center text-muted text-xs">{ord.relatedEmpty}</div>
   ) : (
     <div className="space-y-2">
       {related.map((docItem) => {
@@ -699,7 +713,7 @@ export const OrderDetailPage: React.FC = () => {
           >
             <div className="min-w-0">
               <div className="text-xs font-black text-ink">{docItem.label}</div>
-              <div className="text-[10px] text-muted mt-0.5">{meta.label}{docItem.date ? ` • ${docItem.date}` : ''}</div>
+              <div className="text-[10px] text-muted mt-0.5">{relatedKindLabel(docItem.kind)}{docItem.date ? ` • ${docItem.date}` : ''}</div>
             </div>
             {docItem.status && (
               <StatusBadge
@@ -721,7 +735,7 @@ export const OrderDetailPage: React.FC = () => {
   );
 
   const historyTab = history.length === 0 ? (
-    <div className="py-10 text-center text-muted text-xs">لا يوجد سجل حالات بعد.</div>
+    <div className="py-10 text-center text-muted text-xs">{ord.historyEmpty}</div>
   ) : (
     <div className="relative pr-6 space-y-4">
       <div className="absolute right-[7px] top-1 bottom-1 w-px bg-line" />
@@ -736,7 +750,7 @@ export const OrderDetailPage: React.FC = () => {
               <div className="text-[10px] text-muted font-mono">{entry.createdAt}</div>
             </div>
             <div className="text-[10px] text-muted mt-1">
-              {entry.createdByName || 'النظام'}{entry.note ? ` — ${entry.note}` : ''}
+              {entry.createdByName || ord.systemUser}{entry.note ? ` — ${entry.note}` : ''}
             </div>
           </div>
         </div>
@@ -751,7 +765,7 @@ export const OrderDetailPage: React.FC = () => {
           value={commentDraft}
           onChange={(e) => setCommentDraft(e.target.value)}
           rows={2}
-          placeholder="اكتب تعليقاً على هذا الطلب..."
+          placeholder={ord.commentPlaceholder}
           className="flex-1 px-3 py-2 bg-surface-muted rounded-xl border border-line text-xs"
         />
         <button
@@ -759,11 +773,11 @@ export const OrderDetailPage: React.FC = () => {
           disabled={!commentDraft.trim()}
           className="px-4 py-2 bg-primary hover:bg-primary text-white rounded-xl text-xs font-bold self-end disabled:opacity-50"
         >
-          إضافة
+          {ord.commentAddButton}
         </button>
       </div>
       {comments.length === 0 ? (
-        <div className="py-8 text-center text-muted text-xs">لا توجد تعليقات بعد.</div>
+        <div className="py-8 text-center text-muted text-xs">{ord.commentsEmpty}</div>
       ) : (
         <div className="space-y-2">
           {comments.map((c) => {
@@ -772,13 +786,13 @@ export const OrderDetailPage: React.FC = () => {
             return (
               <div key={c.id} className="bg-surface border border-line rounded-xl px-4 py-3">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-[11px] font-black text-ink">{c.userName || 'مستخدم'}</div>
+                  <div className="text-[11px] font-black text-ink">{c.userName || ord.commentUserFallback}</div>
                   <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-muted font-mono">{c.createdAt}{c.editedAt ? ' (معدّل)' : ''}</span>
+                    <span className="text-[10px] text-muted font-mono">{c.createdAt}{c.editedAt ? ` ${ord.commentEditedSuffix}` : ''}</span>
                     {canEdit && editingCommentId !== c.id && (
                       <>
-                        <button onClick={() => { setEditingCommentId(c.id); setEditingBody(c.body); }} className="text-[10px] text-primary font-bold">تعديل</button>
-                        <button onClick={() => removeComment(c.id)} className="text-[10px] text-danger font-bold">حذف</button>
+                        <button onClick={() => { setEditingCommentId(c.id); setEditingBody(c.body); }} className="text-[10px] text-primary font-bold">{ord.commentEditButton}</button>
+                        <button onClick={() => removeComment(c.id)} className="text-[10px] text-danger font-bold">{ord.commentDeleteButton}</button>
                       </>
                     )}
                   </div>
@@ -786,8 +800,8 @@ export const OrderDetailPage: React.FC = () => {
                 {editingCommentId === c.id ? (
                   <div className="mt-2 flex gap-2">
                     <textarea value={editingBody} onChange={(e) => setEditingBody(e.target.value)} rows={2} className="flex-1 px-3 py-2 bg-surface-muted rounded-xl border border-line text-xs" />
-                    <button onClick={() => saveCommentEdit(c.id)} className="px-3 py-1.5 bg-primary text-white rounded-lg text-[11px] font-bold self-end">حفظ</button>
-                    <button onClick={() => setEditingCommentId(null)} className="px-3 py-1.5 bg-surface-sunken text-ink rounded-lg text-[11px] font-bold self-end">إلغاء</button>
+                    <button onClick={() => saveCommentEdit(c.id)} className="px-3 py-1.5 bg-primary text-white rounded-lg text-[11px] font-bold self-end">{ord.commentSaveButton}</button>
+                    <button onClick={() => setEditingCommentId(null)} className="px-3 py-1.5 bg-surface-sunken text-ink rounded-lg text-[11px] font-bold self-end">{ord.commentCancelButton}</button>
                   </div>
                 ) : (
                   <div className="text-xs text-ink mt-1 whitespace-pre-wrap">{c.body}</div>
@@ -805,8 +819,8 @@ export const OrderDetailPage: React.FC = () => {
   if (!order && !loading) {
     return (
       <div className="h-full flex flex-col items-center justify-center bg-surface-muted gap-3">
-        <div className="text-sm font-bold text-muted">{error || 'الطلب غير موجود.'}</div>
-        <button onClick={() => navigate('/orders')} className="px-4 py-2 bg-primary text-white rounded-xl text-xs font-bold">العودة للطلبات</button>
+        <div className="text-sm font-bold text-muted">{error || ord.errorNotFound}</div>
+        <button onClick={() => navigate('/orders')} className="px-4 py-2 bg-primary text-white rounded-xl text-xs font-bold">{ord.backToOrders}</button>
       </div>
     );
   }
@@ -816,23 +830,23 @@ export const OrderDetailPage: React.FC = () => {
   return (
     <>
       <DocumentDetailShell
-        title={order ? `طلب ${order.orderNumber}` : 'طلب بيع'}
-        subtitle={order ? `${order.date} • ${order.warehouseName || ''} • ${order.items?.length || 0} بند` : undefined}
+        title={order ? salesTpl(ord.pageTitleDoc, { number: order.orderNumber }) : ord.pageTitleDocGeneric}
+        subtitle={order ? `${order.date} • ${order.warehouseName || ''} • ${salesTpl(ord.infoLinesCountTemplate, { count: order.items?.length || 0 })}` : undefined}
         status={status}
         statusLabel={statusLabel}
         actions={actions}
         onBack={() => navigate('/orders')}
-        backLabel="الطلبات"
+        backLabel={ord.backToOrdersShort}
         loading={loading}
         error={error}
         headerExtra={order ? <OperationalFieldsSummary fields={operationalFields} values={operationalFieldValues} /> : undefined}
         tabs={[
-          { key: 'overview', label: 'نظرة عامة', icon: PackageCheck, content: overviewTab },
-          { key: 'attachments', label: 'المرفقات', icon: Paperclip, badge: linkedDocs.length ? <span className="text-[9px] bg-primary/10 text-primary px-1.5 rounded-full">{linkedDocs.length}</span> : undefined, content: attachmentsTab },
-          { key: 'approvals', label: 'الموافقات', icon: ShieldCheck, badge: approvals?.length ? <span className="text-[9px] bg-warning-soft text-warning px-1.5 rounded-full">{approvals.length}</span> : undefined, content: approvalsTab },
-          { key: 'related', label: 'المستندات المرتبطة', icon: Receipt, badge: related.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{related.length}</span> : undefined, content: relatedTab },
-          { key: 'history', label: 'سجل الحركة', icon: History, badge: history.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{history.length}</span> : undefined, content: historyTab },
-          { key: 'comments', label: 'التعليقات', icon: StickyNote, badge: comments.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{comments.length}</span> : undefined, content: commentsTab },
+          { key: 'overview', label: ord.tabOverview, icon: PackageCheck, content: overviewTab },
+          { key: 'attachments', label: ord.tabAttachments, icon: Paperclip, badge: linkedDocs.length ? <span className="text-[9px] bg-primary/10 text-primary px-1.5 rounded-full">{linkedDocs.length}</span> : undefined, content: attachmentsTab },
+          { key: 'approvals', label: ord.tabApprovals, icon: ShieldCheck, badge: approvals?.length ? <span className="text-[9px] bg-warning-soft text-warning px-1.5 rounded-full">{approvals.length}</span> : undefined, content: approvalsTab },
+          { key: 'related', label: ord.tabRelated, icon: Receipt, badge: related.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{related.length}</span> : undefined, content: relatedTab },
+          { key: 'history', label: ord.tabHistory, icon: History, badge: history.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{history.length}</span> : undefined, content: historyTab },
+          { key: 'comments', label: ord.tabComments, icon: StickyNote, badge: comments.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{comments.length}</span> : undefined, content: commentsTab },
         ]}
       />
 
@@ -871,13 +885,13 @@ export const OrderDetailPage: React.FC = () => {
       {deliveryDateTarget && (
         <form onSubmit={submitDeliveryDate} className="fixed inset-0 bg-primary/50 backdrop-blur-sm flex items-center justify-center z-50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setDeliveryDateTarget(null); }}>
           <div className="bg-surface rounded-2xl border border-line shadow-2xl w-full max-w-md p-6">
-            <h3 className="text-base font-black text-ink mb-1">تحديث موعد التسليم — {deliveryDateTarget.orderNumber}</h3>
-            <p className="text-[11px] text-muted mb-4">العميل: {deliveryDateTarget.customerName || '—'}</p>
-            <label className="font-bold text-ink block mb-1 text-xs">موعد التسليم المتوقع</label>
+            <h3 className="text-base font-black text-ink mb-1">{salesTpl(ord.deliveryDateTitleTemplate, { orderNumber: deliveryDateTarget.orderNumber })}</h3>
+            <p className="text-[11px] text-muted mb-4">{ord.infoCustomer}: {deliveryDateTarget.customerName || '—'}</p>
+            <label className="font-bold text-ink block mb-1 text-xs">{ord.deliveryDateLabel}</label>
             <input type="date" value={deliveryDateValue} onChange={(e) => setDeliveryDateValue(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line mb-4" />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setDeliveryDateTarget(null)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl text-xs">إلغاء</button>
-              <button type="submit" disabled={saving} className="px-5 py-2 bg-primary hover:bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} حفظ الموعد</button>
+              <button type="button" onClick={() => setDeliveryDateTarget(null)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl text-xs">{copy.common.cancelLabel}</button>
+              <button type="submit" disabled={saving} className="px-5 py-2 bg-primary hover:bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} {ord.saveDateLabel}</button>
             </div>
           </div>
         </form>
@@ -887,12 +901,12 @@ export const OrderDetailPage: React.FC = () => {
       {noteTarget && (
         <form onSubmit={submitNote} className="fixed inset-0 bg-primary/50 backdrop-blur-sm flex items-center justify-center z-50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setNoteTarget(null); }}>
           <div className="bg-surface rounded-2xl border border-line shadow-2xl w-full max-w-md p-6">
-            <h3 className="text-base font-black text-ink mb-1">إضافة ملاحظة — {noteTarget.orderNumber}</h3>
-            <p className="text-[11px] text-muted mb-4">تُسجَّل الملاحظة في سجل حالات الطلب.</p>
-            <textarea rows={3} value={noteText} onChange={(e) => setNoteText(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line mb-4 text-xs" placeholder="مثال: العميل طلب تأخير التسليم أسبوعاً..." />
+            <h3 className="text-base font-black text-ink mb-1">{salesTpl(ord.noteTitleTemplate, { orderNumber: noteTarget.orderNumber })}</h3>
+            <p className="text-[11px] text-muted mb-4">{ord.noteHint}</p>
+            <textarea rows={3} value={noteText} onChange={(e) => setNoteText(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line mb-4 text-xs" placeholder={ord.notePlaceholder} />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setNoteTarget(null)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl text-xs">إلغاء</button>
-              <button type="submit" disabled={saving || !noteText.trim()} className="px-5 py-2 bg-primary hover:bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} حفظ الملاحظة</button>
+              <button type="button" onClick={() => setNoteTarget(null)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl text-xs">{copy.common.cancelLabel}</button>
+              <button type="submit" disabled={saving || !noteText.trim()} className="px-5 py-2 bg-primary hover:bg-primary text-white font-bold rounded-xl text-xs flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} {ord.saveNoteLabel}</button>
             </div>
           </div>
         </form>

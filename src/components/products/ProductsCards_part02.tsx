@@ -4,12 +4,16 @@ import { CeramicMath } from '../../utils/products/ceramicMath';
 import { getProductUnitLabel } from '../../utils/products/productUnits';
 import { round, gradeLabel } from './productFormModel';
 import type { ProductsCardsProps } from './ProductsCards_part01';
+import { useProductsActivityCopy } from '../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../config/productsActivityCopy';
+import { ITEM_CLASS_LABELS } from './ProductsView/itemsMasterConstants';
 
 export const ProductsCards: React.FC<ProductsCardsProps> = ({
   products,
   operationalFields = [],
   operationalFieldValues = {},
   selectedProductIds,
+  showItemClass,
   canViewCosts,
   canViewPricing,
   canExportProducts,
@@ -26,7 +30,9 @@ export const ProductsCards: React.FC<ProductsCardsProps> = ({
   onDuplicate,
   onToggleActive,
   onDelete,
-}) => (
+}) => {
+  const pc = useProductsActivityCopy();
+  return (
           <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             {products.map((p) => {
               const stock = stockOf(p);
@@ -35,8 +41,8 @@ export const ProductsCards: React.FC<ProductsCardsProps> = ({
                   <div className="relative h-36 bg-surface-sunken">
                     {p.imagePath ? <img src={p.imagePath} alt={p.name} className="h-full w-full object-cover" /> : <div className="flex h-full w-full items-center justify-center text-muted"><Package className="h-10 w-10" /></div>}
                     <span className={`erp-badge absolute right-2 top-2 ${stockTone(p)}`}>{p.productType === 'GENERAL' ? `${round(stock.m2, 3)} ${getProductUnitLabel(p)}` : CeramicMath.formatM2(stock.m2)}</span>
-                    {(canExportProducts || canDeleteProduct) && <input aria-label={`تحديد ${p.name}`} type="checkbox" checked={selectedProductIds.includes(p.id)} onChange={() => onToggleProductSelection(p.id)} className="absolute left-2 top-2 h-4 w-4 rounded border-line-strong text-primary" />}
-                    {!p.isActive && <span className="absolute left-2 top-2 rounded-lg bg-danger px-2 py-1 text-[10px] font-black text-white">موقوف</span>}
+                    {(canExportProducts || canDeleteProduct) && <input aria-label={`${pc.actionDetails} ${p.name}`} type="checkbox" checked={selectedProductIds.includes(p.id)} onChange={() => onToggleProductSelection(p.id)} className="absolute left-2 top-2 h-4 w-4 rounded border-line-strong text-primary" />}
+                    {!p.isActive && <span className="absolute left-2 top-2 rounded-lg bg-danger px-2 py-1 text-[10px] font-black text-white">{pc.inactiveTag}</span>}
                   </div>
                   <div className="flex-1 space-y-2 p-3.5">
                     <div>
@@ -44,34 +50,35 @@ export const ProductsCards: React.FC<ProductsCardsProps> = ({
                       <p className="text-[10px] text-muted">{p.categoryName || '—'} | {p.brandName || '—'}</p>
                     </div>
                     <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
-                      {p.productType === 'GENERAL' ? <span className="rounded-md bg-accent-soft px-2 py-0.5 text-primary">وحدة الصنف: {getProductUnitLabel(p)}</span> : <>
+                      {showItemClass && p.itemClass && <span className="rounded-md bg-primary/10 px-2 py-0.5 text-primary">{ITEM_CLASS_LABELS[p.itemClass] || p.itemClass}</span>}
+                      {p.productType === 'GENERAL' ? <span className="rounded-md bg-accent-soft px-2 py-0.5 text-primary">{pc.stockUnitLabel}: {getProductUnitLabel(p)}</span> : <>
                         <span className="rounded-md bg-surface-sunken px-2 py-0.5 text-ink-secondary">{p.size}</span>
                         <span className="rounded-md bg-warning-soft px-2 py-0.5 text-warning">{gradeLabel(p.grade)}</span>
-                        <span className="rounded-md bg-accent-soft px-2 py-0.5 text-primary">{p.piecesPerBox} قطعة / {p.metersPerBox} م²</span>
+                        <span className="rounded-md bg-accent-soft px-2 py-0.5 text-primary">{prodTpl(pc.piecesPerBoxTemplate, { qty: p.piecesPerBox }).replace('/ كرتونة', '')} / {p.metersPerBox} م²</span>
                       </>}
                     </div>
                     <div className={`grid gap-2 text-center ${canViewCosts && canViewPricing ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
                       {canViewPricing && <div className="rounded-lg border border-line py-1.5">
-                        <div className="text-[9px] font-bold text-muted">سعر {getProductUnitLabel(p)}</div>
+                        <div className="text-[9px] font-bold text-muted">{prodTpl(pc.unitPriceLabelTemplate, { unit: getProductUnitLabel(p) })}</div>
                         <div className="text-xs font-black text-primary">{CeramicMath.formatCurrency(p.sellingPriceM2)}</div>
                       </div>}
                       {p.productType === 'GENERAL' ? (
                         canViewCosts && <div className="rounded-lg border border-line py-1.5">
-                          <div className="text-[9px] font-bold text-muted">التكلفة للوحدة</div>
+                          <div className="text-[9px] font-bold text-muted">{pc.costPerUnitLabel}</div>
                           <div className="text-xs font-black text-ink">{CeramicMath.formatCurrency(p.costPrice)}</div>
                         </div>
                       ) : canViewPricing && <div className="rounded-lg border border-line py-1.5">
-                        <div className="text-[9px] font-bold text-muted">سعر الكرتونة</div>
+                        <div className="text-[9px] font-bold text-muted">{pc.boxPriceLabel}</div>
                         <div className="text-xs font-black text-ink">{CeramicMath.formatCurrency(p.sellingPriceBox || p.sellingPriceM2 * p.metersPerBox)}</div>
                       </div>}
                     </div>
                     <div className="flex items-center justify-between text-[10px] font-bold text-muted">
                       {p.productType === 'GENERAL'
-                        ? <span>حد الطلب: {p.minStockLevel} {getProductUnitLabel(p)}</span>
+                        ? <span>{prodTpl(pc.minOrderTemplate, { qty: p.minStockLevel, unit: getProductUnitLabel(p) })}</span>
                         : <>
-                          <span>كراتين: {round(stock.boxes)}</span>
-                          <span>قطع: {Math.round(stock.pieces)}</span>
-                          <span>حد الطلب: {p.minStockLevel} م²</span>
+                          <span>{pc.boxesLabel}: {round(stock.boxes)}</span>
+                          <span>{pc.piecesLabel}: {Math.round(stock.pieces)}</span>
+                          <span>{prodTpl(pc.minOrderTemplate, { qty: p.minStockLevel, unit: 'م²' })}</span>
                         </>}
                     </div>
                     {operationalFields.length > 0 && <div className="space-y-1 border-t border-line pt-2 text-[10px] text-ink-secondary">
@@ -83,16 +90,17 @@ export const ProductsCards: React.FC<ProductsCardsProps> = ({
                   </div>
                   <div className="flex items-center justify-between border-t border-line bg-surface-muted/60 px-2 py-1.5">
                     <div className="flex items-center gap-0.5">
-                      <button onClick={() => onOpenDetails(p)} className="p-1.5 rounded-lg text-muted hover:bg-surface" title="تفاصيل"><Eye className="w-3.5 h-3.5" /></button>
-                      {canAdjustInventory && <button onClick={() => onOpenStock(p)} className="p-1.5 rounded-lg text-success hover:bg-surface" title="إضافة كمية"><PackagePlus className="w-3.5 h-3.5" /></button>}
-                      {canUpdateProduct && <button onClick={() => onOpenEdit(p)} className="p-1.5 rounded-lg text-muted hover:bg-surface" title="تعديل"><Edit className="w-3.5 h-3.5" /></button>}
-                      {canCreateProduct && <button onClick={() => onDuplicate(p)} className="p-1.5 rounded-lg text-primary hover:bg-surface" title="نسخ"><Copy className="w-3.5 h-3.5" /></button>}
-                      {canDeleteProduct && <button onClick={() => onToggleActive(p)} className="p-1.5 rounded-lg text-warning hover:bg-surface" title={p.isActive ? 'إيقاف' : 'تفعيل'}><Power className="w-3.5 h-3.5" /></button>}
+                      <button onClick={() => onOpenDetails(p)} className="p-1.5 rounded-lg text-muted hover:bg-surface" title={pc.actionDetails}><Eye className="w-3.5 h-3.5" /></button>
+                      {canAdjustInventory && <button onClick={() => onOpenStock(p)} className="p-1.5 rounded-lg text-success hover:bg-surface" title={pc.actionAddStock}><PackagePlus className="w-3.5 h-3.5" /></button>}
+                      {canUpdateProduct && <button onClick={() => onOpenEdit(p)} className="p-1.5 rounded-lg text-muted hover:bg-surface" title={pc.actionEdit}><Edit className="w-3.5 h-3.5" /></button>}
+                      {canCreateProduct && <button onClick={() => onDuplicate(p)} className="p-1.5 rounded-lg text-primary hover:bg-surface" title={pc.actionDuplicate}><Copy className="w-3.5 h-3.5" /></button>}
+                      {canDeleteProduct && <button onClick={() => onToggleActive(p)} className="p-1.5 rounded-lg text-warning hover:bg-surface" title={p.isActive ? pc.actionToggleOff : pc.actionToggleOn}><Power className="w-3.5 h-3.5" /></button>}
                     </div>
-                    {canDeleteProduct && <button onClick={() => onDelete(p.id)} className="p-1.5 rounded-lg text-danger hover:bg-surface" title="حذف"><Trash2 className="w-3.5 h-3.5" /></button>}
+                    {canDeleteProduct && <button onClick={() => onDelete(p.id)} className="p-1.5 rounded-lg text-danger hover:bg-surface" title={pc.actionDelete}><Trash2 className="w-3.5 h-3.5" /></button>}
                   </div>
                 </div>
               );
             })}
           </div>
-);
+  );
+};

@@ -1,3 +1,4 @@
+import { routeCall } from '../../../../services/domains/lan/LanClientService';
 import { useState } from 'react';
 import { InventoryService } from '../../../../services/domains/inventory/InventoryService';
 import { useToast } from '../../../../components/ui/Toast';
@@ -29,18 +30,18 @@ export function useTransferActions(onSuccess: () => void) {
     setShowCreateModal(true);
   };
 
-  const submitCreate = (asDraft: boolean) => {
+  const submitCreate = async (asDraft: boolean) => {
     if (fromWhId === toWhId) return toast.error('لا يمكن التحويل لنفس المخزن.');
     if (!requestItems.length) return toast.error('أضف صنفاً واحداً على الأقل.');
     try {
-      inventoryService.createTransferRequest({
+      await routeCall('inventory.createTransferRequest', inventoryService, 'createTransferRequest', [{
         fromWarehouseId: fromWhId,
         toWarehouseId: toWhId,
         items: requestItems,
         notes: requestNotes,
         date: transferDate,
         asDraft,
-      });
+      }]);
       toast.success(asDraft ? 'تم حفظ التحويل كمسودة.' : 'تم إنشاء طلب التحويل المخزني بنجاح وبانتظار الاعتماد.');
       setShowCreateModal(false);
       setRequestNotes('');
@@ -56,10 +57,10 @@ export function useTransferActions(onSuccess: () => void) {
   };
   const handleSaveDraft = () => submitCreate(true);
 
-  const runAction = (promptMsg: string | null, fn: () => void, successMsg: string) => {
+  const runAction = async (promptMsg: string | null, fn: () => unknown, successMsg: string) => {
     if (promptMsg && !confirm(promptMsg)) return;
     try {
-      fn();
+      await fn();
       toast.success(successMsg);
       onSuccess();
     } catch (err: any) {
@@ -83,7 +84,7 @@ export function useTransferActions(onSuccess: () => void) {
     }
   };
 
-  const handleReceiveSubmit = (e: React.FormEvent) => {
+  const handleReceiveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!receivingTransfer) return;
     try {
@@ -94,9 +95,9 @@ export function useTransferActions(onSuccess: () => void) {
         damagedM2: Number(val.damagedM2 || 0),
         notes: val.notes,
       }));
-      inventoryService.receiveTransfer(receivingTransfer.id, receipts, {
+      await routeCall('inventory.receiveTransfer', inventoryService, 'receiveTransfer', [receivingTransfer.id, receipts, {
         idempotencyKey: receivingKey,
-      });
+      }]);
       toast.success('تم تأكيد استلام الشحنة وإضافتها لمخزن الوجهة.');
       setReceivingTransfer(null);
       setReceivingKey('');
@@ -109,7 +110,7 @@ export function useTransferActions(onSuccess: () => void) {
   const handleReject = (id: string) => {
     const reason = prompt('أدخل سبب رفض أو إلغاء التحويل:');
     if (!reason?.trim()) return;
-    runAction(null, () => inventoryService.rejectTransfer(id, reason.trim()), 'تم رفض التحويل.');
+    runAction(null, () => routeCall('inventory.rejectTransfer', inventoryService, 'rejectTransfer', [id, reason.trim()]), 'تم رفض التحويل.');
   };
 
   return {
@@ -121,10 +122,10 @@ export function useTransferActions(onSuccess: () => void) {
     handleAddItemRow: (id: string) => setRequestItems((p) => [...p, { productId: id, quantityM2: 10, notes: '' }]),
     handleRemoveItemRow: (idx: number) => setRequestItems((p) => p.filter((_, i) => i !== idx)),
     handleCreateSubmit,
-    handleSubmitDraft: (id: string) => runAction('إرسال المسودة للاعتماد؟', () => inventoryService.submitTransferDraft(id), 'تم إرسال التحويل للاعتماد.'),
-    handleApprove: (id: string) => runAction('هل تريد اعتماد أمر التحويل؟', () => inventoryService.approveTransfer(id), 'تم اعتماد التحويل.'),
-    handlePrepare: (id: string) => runAction(null, () => inventoryService.prepareTransfer(id), 'تم بدء تجهيز البضاعة.'),
-    handleDispatch: (id: string) => runAction('هل تأكدت من خروج الشحنة؟', () => inventoryService.dispatchTransfer(id), 'تم إرسال الشحنة.'),
+    handleSubmitDraft: (id: string) => runAction('إرسال المسودة للاعتماد؟', () => routeCall('inventory.submitTransferDraft', inventoryService, 'submitTransferDraft', [id]), 'تم إرسال التحويل للاعتماد.'),
+    handleApprove: (id: string) => runAction('هل تريد اعتماد أمر التحويل؟', () => routeCall('inventory.approveTransfer', inventoryService, 'approveTransfer', [id]), 'تم اعتماد التحويل.'),
+    handlePrepare: (id: string) => runAction(null, () => routeCall('inventory.prepareTransfer', inventoryService, 'prepareTransfer', [id]), 'تم بدء تجهيز البضاعة.'),
+    handleDispatch: (id: string) => runAction('هل تأكدت من خروج الشحنة؟', () => routeCall('inventory.dispatchTransfer', inventoryService, 'dispatchTransfer', [id]), 'تم إرسال الشحنة.'),
     handleOpenReceive, handleReceiveSubmit, handleReject,
     handleViewDetails: (trf: any) => {
       setDetailTransfer(trf);

@@ -1,3 +1,4 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { RecordVersion } from '../../../services/shared/optimisticLock';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -343,17 +344,17 @@ export const QuotationsPage: React.FC = () => {
     setConvertNotes('');
   };
 
-  const submitConvert = (e: React.FormEvent) => {
+  const submitConvert = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!convertTarget) return;
     setSaving(true);
     try {
-      const invoice = service.convertToInvoice(convertTarget.id, {
+      const invoice = await routeCall('quotations.convertToInvoice', service, 'convertToInvoice', [convertTarget.id, {
         warehouseId: convertWarehouse || undefined,
         paymentType: convertPaymentType,
         paidAmount: Number(convertPaid) || 0,
         notes: convertNotes || undefined,
-      });
+      }]);
       setConvertTarget(null);
       load();
       toast.success(tpl('toast-converted', 'تم تحويل عرض السعر إلى الفاتورة {number} بنجاح.', { number: invoice.invoiceNumber }));

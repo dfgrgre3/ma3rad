@@ -3,6 +3,7 @@ import { Field, ModalActions, ModalShell } from '../PartnersPage/PartnerUi';
 import { formatMoney, formatNumber, today, type InitialPaymentStatus } from '../PartnersPage/partnersModel';
 import type { PartnerDraft, PartnerPaymentType } from '../../../../services/domains/customers/PartnerService';
 import type { PartnersPageVm } from '../../../../hooks/pages/customers/partners/usePartnersPage';
+import { usePartnersActivityCopy } from '../../../../config/partnersActivityCopy';
 
 export const PartnerFormModal: React.FC<{ vm: PartnersPageVm }> = ({ vm }) => {
   const {
@@ -11,11 +12,12 @@ export const PartnerFormModal: React.FC<{ vm: PartnersPageVm }> = ({ vm }) => {
     registers, bankAccounts, canTransact, activeOwnership, ownershipPreview,
     saving, savePartner, setModal,
   } = vm;
+  const p = usePartnersActivityCopy();
 
   return (
-    <ModalShell title={editingPartner ? 'تعديل بيانات الشريك' : 'إضافة شريك جديد'} onClose={() => setModal(null)}>
+    <ModalShell title={editingPartner ? `تعديل بيانات ${p.partnerObj}` : `إضافة ${p.partnerSingular} جديد`} onClose={() => setModal(null)}>
       <form onSubmit={savePartner} className="space-y-3">
-        <Field label="اسم الشريك" required><input required value={partnerDraft.name} onChange={(event) => setPartnerDraft({ ...partnerDraft, name: event.target.value })} /></Field>
+        <Field label={`اسم ${p.partnerSingular}`} required><input required value={partnerDraft.name} onChange={(event) => setPartnerDraft({ ...partnerDraft, name: event.target.value })} /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="رقم الهاتف"><input value={partnerDraft.phone || ''} onChange={(event) => setPartnerDraft({ ...partnerDraft, phone: event.target.value })} /></Field>
           <Field label="البريد الإلكتروني"><input type="email" value={partnerDraft.email || ''} onChange={(event) => setPartnerDraft({ ...partnerDraft, email: event.target.value })} /></Field>
@@ -169,7 +171,7 @@ export const PartnerFormModal: React.FC<{ vm: PartnersPageVm }> = ({ vm }) => {
         {editingPartner && (
           <label className="flex items-center gap-2 text-sm font-bold text-ink ">
             <input type="checkbox" checked={partnerDraft.isActive !== false} onChange={(event) => setPartnerDraft({ ...partnerDraft, isActive: event.target.checked })} />
-            شريك نشط
+            {p.partnerSingular} نشط
           </label>
         )}
         <p className="text-xs text-muted">
@@ -177,7 +179,7 @@ export const PartnerFormModal: React.FC<{ vm: PartnersPageVm }> = ({ vm }) => {
           {' '}المدفوع من هذا الشريك: {formatMoney(editingPartner?.capitalContributions || 0)}.
           {editingPartner && Math.abs(editingPartner.netBalance) > 0.005 && ' لا يمكن إيقاف الشريك قبل تسوية رصيده.'}
         </p>
-        <ModalActions onCancel={() => setModal(null)} saving={saving} submitLabel={editingPartner ? 'حفظ التعديلات' : 'إضافة الشريك'} />
+        <ModalActions onCancel={() => setModal(null)} saving={saving} submitLabel={editingPartner ? 'حفظ التعديلات' : `إضافة ${p.partnerObj}`} />
       </form>
     </ModalShell>
   );

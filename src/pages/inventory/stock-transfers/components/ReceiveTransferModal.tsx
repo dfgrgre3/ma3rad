@@ -3,6 +3,8 @@ import { PackageCheck } from 'lucide-react';
 import { formatProductQuantity, getProductUnitLabel } from '../../../../utils/products/productUnits';
 import { Modal } from '../../../../components/ui/Modal';
 import type { ReceiveTransferModalProps } from '../../../../types/inventory/stockTransfers';
+import { useProductsActivityCopy } from '../../../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../../../config/productsActivityCopy';
 
 export const ReceiveTransferModal: React.FC<ReceiveTransferModalProps> = ({
   transfer,
@@ -11,12 +13,15 @@ export const ReceiveTransferModal: React.FC<ReceiveTransferModalProps> = ({
   onReceiptInputsChange,
   onSubmit,
   onClose,
-}) => (
+}) => {
+  const pc = useProductsActivityCopy();
+  const tpl = (t: string, vars: Record<string, string | number>) => prodTpl(t, vars);
+  return (
   <Modal
     open
     onClose={onClose}
-    title={`استلام شحنة التحويل (${transfer.transferNumber})`}
-    description={`من: ${transfer.fromWarehouseName} ← إلى: ${transfer.toWarehouseName}`}
+    title={tpl(pc.trfReceiveTitleTemplate, { number: transfer.transferNumber })}
+    description={tpl(pc.trfReceiveDescTemplate, { from: transfer.fromWarehouseName, to: transfer.toWarehouseName })}
     icon={<PackageCheck className="h-4 w-4" />}
     size="xl"
   >
@@ -29,13 +34,13 @@ export const ReceiveTransferModal: React.FC<ReceiveTransferModalProps> = ({
               <div className="flex justify-between items-center mb-2">
                 <span className="font-black text-ink text-xs">{item.productName} ({item.sku})</span>
                 <span className="font-mono text-xs text-muted font-bold">
-                  المشحون: {formatProductQuantity(Number(item.shippedM2 || item.quantityM2), item)}
+                  {tpl(pc.trfShippedLabel, { value: formatProductQuantity(Number(item.shippedM2 || item.quantityM2), item) })}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[10px] font-bold text-success mb-1">المستلم صالح ({getProductUnitLabel(item)})</label>
+                  <label className="block text-[10px] font-bold text-success mb-1">{tpl(pc.trfReceivedValidLabel, { unit: getProductUnitLabel(item) })}</label>
                   <input
                     type="number"
                     min="0"
@@ -53,7 +58,7 @@ export const ReceiveTransferModal: React.FC<ReceiveTransferModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-danger mb-1">فقد وعجز ({getProductUnitLabel(item)})</label>
+                  <label className="block text-[10px] font-bold text-danger mb-1">{tpl(pc.trfLostInputLabel, { unit: getProductUnitLabel(item) })}</label>
                   <input
                     type="number"
                     min="0"
@@ -70,7 +75,7 @@ export const ReceiveTransferModal: React.FC<ReceiveTransferModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-warning mb-1">كسر وتالف ({getProductUnitLabel(item)})</label>
+                  <label className="block text-[10px] font-bold text-warning mb-1">{tpl(pc.trfDamagedInputLabel, { unit: getProductUnitLabel(item) })}</label>
                   <input
                     type="number"
                     min="0"
@@ -97,15 +102,16 @@ export const ReceiveTransferModal: React.FC<ReceiveTransferModalProps> = ({
           onClick={onClose}
           className="px-4 py-2 rounded-xl border border-line text-xs font-bold text-ink-secondary hover:bg-surface-muted"
         >
-          إلغاء
+          {pc.cancelLabel}
         </button>
         <button
           type="submit"
           className="px-5 py-2 rounded-xl bg-success hover:bg-success text-white text-xs font-black shadow-md shadow-success/20"
         >
-          تأكيد الاستلام وإضافة الرصيد
+          {pc.trfConfirmReceive}
         </button>
       </div>
     </form>
   </Modal>
-);
+  );
+};

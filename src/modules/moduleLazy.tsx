@@ -16,6 +16,24 @@ const ModuleUnavailable: React.FC<{ moduleId: string; reason: string }> = ({ mod
   </div>
 );
 
+export async function retryModuleImport<T>(
+  importer: () => Promise<{ default: T }>,
+  attempts = 3,
+): Promise<{ default: T }> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await importer();
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 250));
+      }
+    }
+  }
+  throw lastError;
+}
+
 /**
  * `React.lazy` for a page owned by a feature module.
  *
@@ -39,8 +57,8 @@ export function moduleLazy<T extends AnyComponent>(
         const Unavailable: React.FC = () => <ModuleUnavailable moduleId={moduleId} reason={result.reason} />;
         return { default: Unavailable as unknown as T };
       }
-      return importer();
+      return retryModuleImport(importer);
     });
   }
-  return lazy(importer);
+  return lazy(() => retryModuleImport(importer));
 }

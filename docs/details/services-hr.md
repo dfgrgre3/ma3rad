@@ -160,7 +160,7 @@
 - **الغرض:** بوابة الخدمة الذاتية للموظف — كل الموظف يرى بياناته فقط ويقدّم طلباته.
 - **الأعضاء الرئيسية:**
   - `SELF_SERVICE_REQUEST_TYPES` ونوع `SelfServiceRequestType`؛ واجهات `My*` الكثيرة: `MyProfile`، `MyPayslip`، `MyAttendanceRecord`، `MyLeaveRequestRecord`، `MyDiscipline` (مع `MyViolation`/`MyWarning`/`MyPenalty`/`MyComplaint`/`MyAppeal`)، `MyDocument`، `MyEnrollment`، `MyPerformance` (مع `MyEvaluation`/`MyGoal`)، `MyBenefits` (مع `MyAllowance`/`MyBenefit`/`MyLoan`)، و`MySelfServiceRequest`.
-  - `class EmployeeSelfServiceService` (static): قراءات `getMyProfile`، `getMyPayslips`، `getMyPayslipDetail`، `getMyAttendance`، `getMyLeaveRequests`، `getMyLeaveBalances`، `getMyDiscipline`، `getMyDocuments`، `getMyTraining`، `getMyPerformance`، `getMyBenefits`، `getMyRequests`؛ وتقديمات `submitLeaveRequest`، `submitComplaint`، `submitAppeal`، `submitRequest`، `requestPersonalDataUpdate`، `requestSalaryCertificate`، `requestExperienceCertificate`، `requestAdvance`، `submitAttendanceObjection`، `requestApprovedDocument`.
+  - `class EmployeeSelfServiceService` (static): قراءات `getMyProfile`، `getMyPayslips`، `getMyPayslipDetail`، `getMyAttendance`، `getMyLeaveRequests`، `getMyLeaveBalances`، `getMyDiscipline`، `getMyDocuments`، `getMyTraining`، `getMyPerformance`، `getMyBenefits`، `getMyRequests`؛ وتقديمات `submitLeaveRequest`، `resubmitMyLeaveRequest`، `submitComplaint`، `submitAppeal`، `submitRequest`، `requestPersonalDataUpdate`، `requestSalaryCertificate`، `requestExperienceCertificate`، `requestAdvance`، `submitAttendanceObjection`، `requestApprovedDocument`.
 - **ملاحظات:** يربط كل عملية بالموظف المرتبط بـ `employees.user_id` للحساب الحالي، ويستدعي `LeaveService` لطلبات الإجازات وأرصدتها، و`NotificationService` للإشعارات.
 
 ### `src/services/domains/hr/LeaveService.ts`
@@ -168,7 +168,7 @@
 - **الغرض:** واجهة `static` شاملة للإجازات — تفوّض المنطق للوحدات الفرعية في `LeaveService/`.
 - **الأعضاء الرئيسية:**
   - `export type` يعيد تصدير أنواع `LeaveService/types` (LeaveBalanceSummary، LeaveTypePolicy، AnnualLeaveAccrualPolicy، LeaveCalendarEntry، إلخ).
-  - `class LeaveService` (instance فوق `deps`): الأرصدة (`getBalanceSummary`، `getAnnualBalanceAsOf`، `getBalanceTransactions`، `adjustAnnualBalance`)؛ السياسات (`getAnnualAccrualPolicyState`، `saveAnnualAccrualPolicy`، `getTypePolicies`/`getTypePoliciesAsync`، `saveTypePolicy`)؛ التقويم والتقارير (`getCalendar`/`getCalendarAsync`، `getSummary`/`getSummaryAsync`)؛ الطلبات (`getRequests`/`getRequestsAsync`، `getRequest`، `requestLeave`، `decide`، `cancel`).
+  - `class LeaveService` (instance فوق `deps`): الأرصدة (`getBalanceSummary`، `getAnnualBalanceAsOf`، `getBalanceTransactions`، `adjustAnnualBalance`)؛ السياسات (`getAnnualAccrualPolicyState`، `saveAnnualAccrualPolicy`، `getTypePolicies`/`getTypePoliciesAsync`، `saveTypePolicy`)؛ التقويم والتقارير (`getCalendar`/`getCalendarAsync`، `getSummary`/`getSummaryAsync`)؛ الطلبات (`getRequests`/`getRequestsAsync`، `getRequest`، `requestLeave`، `saveDraft`، `resubmitRequest`، `decide`، `requestDocuments`، `returnForEdit`، `getRequestAttachment`، `cancel`).
 - **ملاحظات:** يبني `deps` من `db` + `BranchAccessService` + `EmployeeDepartmentAccessService` ويمررها للوحدات `policies`/`balance`/`reports`/`requests`. يُستدعى من `ContractService` و`EmployeeSelfServiceService`.
 
 ### `src/services/domains/hr/PerformanceService.ts`
@@ -398,9 +398,9 @@
 
 ### `src/services/domains/hr/LeaveService/requests.ts`
 
-- **الغرض:** عمليات طلبات الإجازات — الاستعلام، التقديم، القرار، والإلغاء.
-- **الأعضاء الرئيسية:** `queryRequest`، `requireRequestExists`، `requestLeave`، `decide`، `cancel`.
-- **ملاحظات:** يستدعي `requestQueries` للتحققات و`attendanceBridge` لتحديث الحضور عند الاعتماد.
+- **الغرض:** دورة طلبات الإجازات — حفظ المسودة والإرسال وإعادة التقديم ومراحل الاعتماد وطلب المستند/التعديل والإلغاء.
+- **الأعضاء الرئيسية:** `queryRequest`، `requireRequestExists`، `requestLeave`، `saveDraft`، `resubmitRequest`، `requestDocuments`، `returnForEdit`، `getRequestAttachment`، `decide`، `cancel`.
+- **ملاحظات:** حالات الطلب ومراحله وبيانات البديل والمرفق تحفظ في قاعدة البيانات؛ المسودات لا تحجز الرصيد ولا تدخل في فحوص التداخل. يستدعي `requestQueries` للتحققات و`attendanceBridge` لتحديث الحضور بعد اكتمال الاعتماد.
 
 ---
 

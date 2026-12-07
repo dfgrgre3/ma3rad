@@ -424,10 +424,15 @@ export class QrMenuService {
     const gatewayId = gatewayMap[provider] || 'paymob';
 
     try {
+      // Gateways expect the amount in minor units (piastres/cents).
+      const decimals: Record<string, number> = { JOD: 3, KWD: 3, BHD: 3, OMR: 3 };
+      const factor = 10 ** (decimals[(order.currency || 'EGP').toUpperCase()] ?? 2);
+      const amountMinor = Math.round(order.total * factor);
+
       // Create payment intent with the gateway
       const intent = await createPaymentIntent(
         gatewayId,
-        order.total,
+        amountMinor,
         order.currency || 'EGP',
         `Restaurant Order ${num}`,
         {
@@ -478,5 +483,70 @@ export class QrMenuService {
         message: 'تعذر إنشاء رابط الدفع الإلكتروني. سيقوم الكاشير بتأكيد الفاتورة.',
       };
     }
+  }
+
+  /**
+   * Guest-side payment status check. Verifies a pending online payment
+   * transaction against the gateway (Paymob/STC Pay) and reports whether the
+   * order has been paid. Called by the QR menu page while the guest waits
+   * after being redirected back from the payment page.
+   */
+  public async checkOnlinePayment(
+    token: string,
+    orderNumber: string,
+  ): Promise<{
+    ok: true;
+    orderNumber: string;
+    paid: boolean;
+    status: string;
+    paymentUrl?: string;
+    message: string;
+  }> {
+    this.guard();
+    const table = this.resolveTable(token);
+    const num = String(orderNumber ?? '').trim();
+    if (!num) throw new Error('رقم الطلب مطلوب.');
+
+    const order = this.db.query<{ id: string; orderNumber: string; paid: number }>(
+      `SELECT id, order_number AS orderNumber, paid FROM restaurant_orders
+       WHERE table_id = ? AND order_number = ? LIMIT 1`,
+      [table.id, num],
+    )[0];
+    if (!order) throw new Error('الطلب غير موجود.');
+
+    const tx = paymentTransactionService.getTransactionByOrderId(order.id);
+    if (!tx) {
+      return {
+        ok: true,
+        orderNumber: order.orderNumber,
+        paid: order.paid === 1,
+        status: order.paid === 1 ? 'PAID' : 'NO_PAYMENT',
+        message: order.paid === 1 ? 'تم الدفع.' : 'لا يوجد دفع إلكتروني لهذا الطلب.',
+      };
+    }
+
+    if (!['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(tx.status)) {
+      try {
+        await paymentTransactionService.verifyTransaction(tx.id);
+      } catch {
+        // Gateway unreachable — report the last known status.
+      }
+    }
+
+    const fresh = paymentTransactionService.getTransaction(tx.id);
+    const status = fresh?.status ?? tx.status;
+    const paid = status === 'SUCCEEDED' || order.paid === 1;
+    return {
+      ok: true,
+      orderNumber: order.orderNumber,
+      paid,
+      status,
+      paymentUrl: fresh?.paymentUrl ?? tx.paymentUrl,
+      message: paid
+        ? 'تم استلام الدفع بنجاح — شكراً لك.'
+        : status === 'FAILED'
+          ? 'فشلت عملية الدفع. حاول مرة أخرى أو راجع الكاشير.'
+          : 'بانتظار اكتمال الدفع…',
+    };
   }
 }

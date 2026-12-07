@@ -110,7 +110,7 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
         },
         { key: 'invoice', header: ord.colInvoice, render: (o: any) => <span className="font-mono text-[10px] text-success">{o.invoiceNumber || '—'}</span> },
         ...(operationalFields.length > 0 ? [{
-          key: 'activityFields', header: 'بيانات النشاط',
+          key: 'activityFields', header: ord.fieldsColumnHeader,
           render: (o: any) => <OperationalFieldsChips fields={operationalFields} values={valuesByOrder[o.id]} />,
         }] : []),
         {
@@ -143,7 +143,7 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
 
     {orders.length > pageSize && (
       <div className="flex items-center justify-between mt-3 text-xs text-muted">
-        <span>{(page - 1) * pageSize + 1} — {Math.min(page * pageSize, orders.length)} من {orders.length}</span>
+        <span>{salesTpl(ord.paginationTemplate, { from: (page - 1) * pageSize + 1, to: Math.min(page * pageSize, orders.length), total: orders.length })}</span>
         <div className="flex items-center gap-1">
           <button disabled={page <= 1} onClick={onPrevPage} className="p-1.5 rounded-lg border border-line bg-surface disabled:opacity-40"><ChevronRight className="w-4 h-4" /></button>
           <span className="px-3 font-bold">{page} / {totalPages}</span>

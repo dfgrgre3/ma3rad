@@ -23,6 +23,7 @@ import { parseSpreadsheetBuffer } from '../../services/infrastructure/data/Sprea
 import { AuthService } from '../../services/domains/auth/AuthService';
 import { PermissionService } from '../../services/domains/auth/PermissionService';
 import { parseBusinessConfiguration } from '../../config/businessProfiles';
+import { resolveProductCatalogActivity } from '../../config/productCatalogActivity';
 import { useBusinessProfileMeta, useBusinessTerm } from '../../hooks/domains/config/useBusinessTerm';
 import { useToast } from '../ui/Toast';
 import { CentralLimitGuard } from '../ui/CentralLimitGuard';
@@ -42,11 +43,14 @@ import { PRODUCT_FORM_DEFAULT_FIELDS, PRODUCT_FORM_FIELD_LABELS } from './Produc
 import { exportProductsToExcel, downloadProductImportTemplate, importProductsFromRows } from './ProductsView/productImportExport';
 import { useProductFormEditor } from './ProductsView/useProductFormEditor';
 import { ProductsViewFilters } from './ProductsView/ProductsViewFilters';
+import { useProductsActivityCopy } from '../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../config/productsActivityCopy';
 import { ProductStockModal, ProductImportModal, type StockRow, type ProductImportResult } from './ProductsView/ProductsViewModals';
 
 export const ProductsView: React.FC = () => {
   const productsLabel = useBusinessTerm('entities.products.plural');
   const productSingularLabel = useBusinessTerm('entities.products.singular');
+  const pc = useProductsActivityCopy();
   const { label: businessProfileLabel } = useBusinessProfileMeta();
   const [products, setProducts] = useState<Product[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
@@ -61,6 +65,7 @@ export const ProductsView: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedCategory, setSelectedCategory] = useState(searchParams.get('category') || '');
   const [selectedBrand, setSelectedBrand] = useState('');
+  const [selectedItemClass, setSelectedItemClass] = useState('');
   const [selectedGrade, setSelectedGrade] = useState('');
   const [selectedCustomField, setSelectedCustomField] = useState('');
   const [selectedCustomFieldValue, setSelectedCustomFieldValue] = useState('');
@@ -80,13 +85,13 @@ export const ProductsView: React.FC = () => {
   const [totalItems, setTotalItems] = useState(0);
   const [gradeOptions, setGradeOptions] = useState<ProductGradeOption[]>([]);
 
-  const [businessConfig] = useState(() => {
-    const type = getEffectiveBusinessType();
-    return parseBusinessConfiguration(SettingsService.getValue('businessProfileConfig'), type);
-  });
+  const businessType = getEffectiveBusinessType();
+  const productCatalogActivity = useMemo(() => resolveProductCatalogActivity(businessType), [businessType]);
+  const businessConfig = useMemo(() =>
+    parseBusinessConfiguration(SettingsService.getValue('businessProfileConfig'), businessType), [businessType]);
 
   const [stockProduct, setStockProduct] = useState<Product | null>(null);
-  const [stockReason, setStockReason] = useState('إضافة كمية للمخزون');
+  const [stockReason, setStockReason] = useState('');
   const [stockRows, setStockRows] = useState<StockRow[]>([]);
   const [stockSaving, setStockSaving] = useState(false);
 
@@ -173,6 +178,7 @@ export const ProductsView: React.FC = () => {
         pageSize,
         {
           grade: selectedGrade || undefined,
+          itemClass: selectedItemClass || undefined,
           customFieldFilters: selectedCustomField && selectedCustomFieldValue
             ? { [selectedCustomField]: selectedCustomFieldValue }
             : undefined,
@@ -196,11 +202,11 @@ export const ProductsView: React.FC = () => {
     } catch (e: any) {
       if (seq !== productsLoadSeq.current) return;
       console.error(e);
-      setLoadError(e?.message || 'تعذر تحميل الأصناف');
+      setLoadError(e?.message || pc.loadErrorTitle);
     } finally {
       if (seq === productsLoadSeq.current) setIsLoading(false);
     }
-  }, [search, selectedCategory, selectedBrand, page, pageSize, selectedGrade, selectedCustomField, selectedCustomFieldValue, selectedAttribute, selectedAttributeValue, stockStatus, sortBy, productStatus, operationalFieldService, productService]);
+  }, [search, selectedCategory, selectedBrand, selectedItemClass, page, pageSize, selectedGrade, selectedCustomField, selectedCustomFieldValue, selectedAttribute, selectedAttributeValue, stockStatus, sortBy, productStatus, operationalFieldService, productService, pc.loadErrorTitle]);
 
   const reloadAll = () => {
     loadProducts();
@@ -223,6 +229,7 @@ export const ProductsView: React.FC = () => {
     attributes,
     operationalFields,
     gradeOptions,
+    productCatalogActivity,
     tracksInventory,
     toast,
     reload: reloadAll,
@@ -281,9 +288,10 @@ export const ProductsView: React.FC = () => {
     loadProducts();
   }, [search, selectedCategory, selectedBrand, selectedGrade, selectedCustomField, selectedCustomFieldValue, selectedAttribute, selectedAttributeValue, stockStatus, sortBy, productStatus, page, pageSize, loadProducts]);
 
-  useEffect(() => { setSelectedProductIds([]); }, [search, selectedCategory, selectedBrand, selectedGrade, selectedCustomField, selectedCustomFieldValue, selectedAttribute, selectedAttributeValue, stockStatus, sortBy, productStatus, page, pageSize]);
+  useEffect(() => { setSelectedProductIds([]); }, [search, selectedCategory, selectedBrand, selectedItemClass, selectedGrade, selectedCustomField, selectedCustomFieldValue, selectedAttribute, selectedAttributeValue, stockStatus, sortBy, productStatus, page, pageSize]);
 
-  useEffect(() => { setPage(1); }, [search, selectedCategory, selectedBrand, selectedGrade, selectedCustomField, selectedCustomFieldValue, selectedAttribute, selectedAttributeValue, stockStatus, sortBy, productStatus]);
+  useEffect(() => { setPage(1); }, [search, selectedCategory, selectedBrand, selectedItemClass, selectedGrade, selectedCustomField, selectedCustomFieldValue, selectedAttribute, selectedAttributeValue, stockStatus, sortBy, productStatus]);
+  useEffect(() => { setSelectedItemClass(''); }, [businessType]);
 
   useEffect(() => { localStorage.setItem('products_view_mode', viewMode); }, [viewMode]);
 
@@ -329,14 +337,14 @@ export const ProductsView: React.FC = () => {
 
   const handleBulkStatus = (active: boolean) => {
     const label = active ? 'تفعيل' : 'إيقاف';
-    if (selectedProductIds.length === 0 || !confirm(`${label} ${selectedProductIds.length} صنف؟`)) return;
+    if (selectedProductIds.length === 0 || !confirm(prodTpl(pc.confirmBulkTemplate, { action: label, count: selectedProductIds.length }))) return;
     try {
       selectedProductIds.forEach((id) => productService.setProductActive(id, active));
       setSelectedProductIds([]);
       loadProducts();
       loadStats();
     } catch (err: any) {
-      toast.error(`تعذر ${label} الأصناف المحددة: ${err?.message || err}`);
+      toast.error(prodTpl(pc.toastBulkErrorTemplate, { action: label, error: err?.message || err }));
       loadProducts();
       loadStats();
     }
@@ -344,7 +352,7 @@ export const ProductsView: React.FC = () => {
 
   const openStockModal = (product: Product) => {
     setStockProduct(product);
-    setStockReason('إضافة كمية للمخزون');
+    setStockReason(pc.stockAddReason);
     setStockRows(warehouses.map((w) => {
       const stock = inventoryService.getProductStock(product.id, w.id);
       return { warehouseId: w.id, warehouseName: w.name, currentM2: stock?.quantityM2 || 0, addBoxes: 0 };
@@ -355,7 +363,7 @@ export const ProductsView: React.FC = () => {
     if (!stockProduct) return;
     const rows = stockRows.filter((r) => r.addBoxes > 0);
     if (rows.length === 0) {
-      toast.warning('أدخل كمية أكبر من صفر في أحد المخازن.');
+      toast.warning(pc.stockQtyWarning);
       return;
     }
     setStockSaving(true);
@@ -370,30 +378,30 @@ export const ProductsView: React.FC = () => {
           warehouseId: row.warehouseId,
           type: 'ADD',
           quantity: round(quantity, 3),
-          reason: stockReason || 'إضافة كمية للمخزون',
+          reason: stockReason || pc.stockAddReason,
         });
       });
       setStockProduct(null);
       loadProducts();
       loadStats();
-      toast.success(`تم إنشاء ${rows.length} طلب إضافة`, 'لن يتغير الرصيد حتى الاعتماد والترحيل.');
+      toast.success(prodTpl(pc.stockCreatedTemplate, { count: rows.length }), pc.stockCreatedHint);
       navigate(`/inventory/adjustments?adjustmentId=${encodeURIComponent(adjustmentIds[0])}`);
     } catch (err: any) {
-      toast.error('تعذر إضافة الكمية', err?.message || String(err));
+      toast.error(pc.stockError, err?.message || String(err));
     } finally {
       setStockSaving(false);
     }
   };
 
   const handleDeleteProduct = (id: string) => {
-    if (confirm('هل أنت متأكد من حذف/تعطيل هذا الصنف؟')) {
+    if (confirm(pc.confirmDelete)) {
       try {
         productService.deleteProduct(id);
         loadProducts();
         loadStats();
         loadLookups();
       } catch (err: any) {
-        toast.error(`تعذر الحذف: ${err?.message || err}`);
+        toast.error(prodTpl(pc.toastDeleteErrorTemplate, { error: err?.message || err }));
       }
     }
   };
@@ -405,7 +413,7 @@ export const ProductsView: React.FC = () => {
       loadStats();
       loadLookups();
     } catch (err: any) {
-      toast.error(`تعذر نسخ الصنف: ${err?.message || err}`);
+      toast.error(prodTpl(pc.toastDuplicateErrorTemplate, { error: err?.message || err }));
     }
   };
 
@@ -415,7 +423,7 @@ export const ProductsView: React.FC = () => {
       loadProducts();
       loadStats();
     } catch (err: any) {
-      toast.error(`تعذر تغيير حالة الصنف: ${err?.message || err}`);
+      toast.error(prodTpl(pc.toastToggleErrorTemplate, { error: err?.message || err }));
     }
   };
 
@@ -439,7 +447,7 @@ export const ProductsView: React.FC = () => {
         productStatus,
       });
     } catch (err: any) {
-      toast.error(`تعذر التصدير: ${err?.message || err}`);
+      toast.error(prodTpl(pc.toastExportErrorTemplate, { error: err?.message || err }));
     }
   };
 
@@ -473,7 +481,7 @@ export const ProductsView: React.FC = () => {
       loadProducts();
       loadStats();
     } catch (err: any) {
-      setImportResult({ created, errors: [...errors, `تعذر قراءة الملف: ${err?.message || err}`] });
+      setImportResult({ created, errors: [...errors, prodTpl(pc.toastFileReadErrorTemplate, { error: err?.message || err })] });
     } finally {
       setIsImporting(false);
     }
@@ -498,36 +506,36 @@ export const ProductsView: React.FC = () => {
   }, [businessConfig, formData.baseUnit, formData.customUnit]);
 
   const tabs = useMemo(() => ([
-    { id: 'basic' as TabId, label: 'البيانات الأساسية', icon: <Package className="w-4 h-4" /> },
-    { id: 'units' as TabId, label: 'المقاس والوحدات', icon: <Ruler className="w-4 h-4" /> },
-    ...(canManagePricing ? [{ id: 'pricing' as TabId, label: 'التسعير', icon: <Banknote className="w-4 h-4" /> }] : []),
-    ...(tracksInventory && canAdjustInventory ? [{ id: 'stock' as TabId, label: 'المخزون', icon: <Boxes className="w-4 h-4" /> }] : []),
-    { id: 'itemsMaster' as TabId, label: 'بيانات الصنف المتكاملة', icon: <ClipboardList className="w-4 h-4" /> },
-    { id: 'extras' as TabId, label: 'المتغيرات والصور', icon: <GitBranch className="w-4 h-4" /> },
-  ]), [tracksInventory, canAdjustInventory, canManagePricing]);
+    { id: 'basic' as TabId, label: pc.tabBasic, icon: <Package className="w-4 h-4" /> },
+    { id: 'units' as TabId, label: pc.tabUnits, icon: <Ruler className="w-4 h-4" /> },
+    ...(canManagePricing ? [{ id: 'pricing' as TabId, label: pc.tabPricing, icon: <Banknote className="w-4 h-4" /> }] : []),
+    ...(tracksInventory && canAdjustInventory ? [{ id: 'stock' as TabId, label: pc.tabStock, icon: <Boxes className="w-4 h-4" /> }] : []),
+    { id: 'itemsMaster' as TabId, label: pc.tabItemsMaster, icon: <ClipboardList className="w-4 h-4" /> },
+    { id: 'extras' as TabId, label: pc.tabExtras, icon: <GitBranch className="w-4 h-4" /> },
+  ]), [tracksInventory, canAdjustInventory, canManagePricing, pc]);
 
   return (
     <div className="erp-page">
       <PageHeader
-        title={`إدارة ${productsLabel} المتكاملة`}
-        description={`الأنواع والماركات والمقاسات والعدد والكمية والمترات والتسعير والمخزون والصور والمتغيرات · ${businessProfileLabel}`}
+        title={prodTpl(pc.pageTitleTemplate, { products: productsLabel })}
+        description={prodTpl(pc.pageDescription, { profile: businessProfileLabel })}
         icon={<Package className="h-5 w-5" />}
         actions={
           <>
-            {canImportProducts && <ActivityGate element="import"><Button variant="secondary" size="sm" leadingIcon={<Upload className="h-4 w-4" />} onClick={() => setIsImportOpen(true)}>استيراد جدول بيانات</Button></ActivityGate>}
-            {canExportProducts && <ActivityGate element="export"><Button variant="secondary" size="sm" leadingIcon={<Download className="h-4 w-4" />} onClick={handleExport}>تصدير جدول بيانات</Button></ActivityGate>}
-            {canCreateProduct && <ActivityGate element="new-product"><CentralLimitGuard metric="maxProducts"><Button variant="primary" leadingIcon={<Plus className="h-4 w-4" />} onClick={handleOpenAddModal}>إضافة {productSingularLabel} جديد</Button></CentralLimitGuard></ActivityGate>}
+            {canImportProducts && <ActivityGate element="import"><Button variant="secondary" size="sm" leadingIcon={<Upload className="h-4 w-4" />} onClick={() => setIsImportOpen(true)}>{pc.importLabel}</Button></ActivityGate>}
+            {canExportProducts && <ActivityGate element="export"><Button variant="secondary" size="sm" leadingIcon={<Download className="h-4 w-4" />} onClick={handleExport}>{pc.exportLabel}</Button></ActivityGate>}
+            {canCreateProduct && <ActivityGate element="new-product"><CentralLimitGuard metric="maxProducts"><Button variant="primary" leadingIcon={<Plus className="h-4 w-4" />} onClick={handleOpenAddModal}>{prodTpl(pc.newItemTemplate, { item: productSingularLabel })}</Button></CentralLimitGuard></ActivityGate>}
           </>
         }
       />
 
       <div className="erp-stat-grid">
-        <ErpStatCard label="إجمالي الأصناف" value={String(stats?.totalProducts ?? totalItems)} hint={`نشط: ${stats?.activeProducts ?? 0} | موقوف: ${stats?.inactiveProducts ?? 0}`} icon={<Package className="h-4 w-4" />} />
-        <ErpStatCard label="إجمالي الكميات" value={String(stats?.totalStockM2 ?? 0)} icon={<Boxes className="h-4 w-4" />} />
-        {canViewCosts && <ErpStatCard label="قيمة المخزون" value={CeramicMath.formatCurrency(stats?.totalStockValue ?? 0)} icon={<Banknote className="h-4 w-4" />} />}
-        <ErpStatCard label="أصناف قاربت على النفاذ" value={String(stats?.lowStock ?? 0)} icon={<AlertTriangle className="h-4 w-4" />} tone="warning" />
-        <ErpStatCard label="أصناف نافدة" value={String(stats?.outOfStock ?? 0)} icon={<XCircle className="h-4 w-4" />} tone="danger" />
-        <ErpStatCard label="الأنواع / الماركات" value={`${categories.length} / ${brands.length}`} hint={`${attributes.length} خصائص`} icon={<Layers className="h-4 w-4" />} />
+        <ErpStatCard label={pc.statTotalLabel} value={String(stats?.totalProducts ?? totalItems)} hint={prodTpl(pc.statActiveHintTemplate, { active: stats?.activeProducts ?? 0, inactive: stats?.inactiveProducts ?? 0 })} icon={<Package className="h-4 w-4" />} />
+        <ErpStatCard label={pc.statQtyLabel} value={String(stats?.totalStockM2 ?? 0)} icon={<Boxes className="h-4 w-4" />} />
+        {canViewCosts && <ErpStatCard label={pc.statStockValueLabel} value={CeramicMath.formatCurrency(stats?.totalStockValue ?? 0)} icon={<Banknote className="h-4 w-4" />} />}
+        <ErpStatCard label={pc.statLowLabel} value={String(stats?.lowStock ?? 0)} icon={<AlertTriangle className="h-4 w-4" />} tone="warning" />
+        <ErpStatCard label={pc.statOutLabel} value={String(stats?.outOfStock ?? 0)} icon={<XCircle className="h-4 w-4" />} tone="danger" />
+        <ErpStatCard label={pc.statCategoriesLabel} value={`${categories.length} / ${brands.length}`} hint={prodTpl(pc.statAttributesHintTemplate, { count: attributes.length })} icon={<Layers className="h-4 w-4" />} />
       </div>
 
       <ProductsViewFilters
@@ -539,7 +547,7 @@ export const ProductsView: React.FC = () => {
         setViewMode={setViewMode}
         onRefresh={reloadAll}
         onCategoryFilterChange={(value) => { setSelectedCategory(value); setSearchParams(value ? { category: value } : {}, { replace: true }); }}
-        onClearFilters={() => { setSearch(''); setSelectedCategory(''); setSearchParams({}, { replace: true }); setSelectedBrand(''); setSelectedGrade(''); setSelectedCustomField(''); setSelectedCustomFieldValue(''); setSelectedAttribute(''); setSelectedAttributeValue(''); setStockStatus('all'); setSortBy('name'); setProductStatus('active'); }}
+        onClearFilters={() => { setSearch(''); setSelectedCategory(''); setSearchParams({}, { replace: true }); setSelectedBrand(''); setSelectedItemClass(''); setSelectedGrade(''); setSelectedCustomField(''); setSelectedCustomFieldValue(''); setSelectedAttribute(''); setSelectedAttributeValue(''); setStockStatus('all'); setSortBy('name'); setProductStatus('active'); }}
         categories={categories}
         brands={brands}
         businessConfig={businessConfig}
@@ -549,6 +557,9 @@ export const ProductsView: React.FC = () => {
         selectedCategory={selectedCategory}
         selectedBrand={selectedBrand}
         setSelectedBrand={setSelectedBrand}
+        selectedItemClass={selectedItemClass}
+        setSelectedItemClass={setSelectedItemClass}
+        productCatalogActivity={productCatalogActivity}
         selectedGrade={selectedGrade}
         setSelectedGrade={setSelectedGrade}
         selectedCustomField={selectedCustomField}
@@ -569,23 +580,23 @@ export const ProductsView: React.FC = () => {
 
       {selectedProductIds.length > 0 && (canExportProducts || canDeleteProduct) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--ui-radius-md)] border border-[var(--win-accent-border)] bg-[var(--win-accent-soft)] px-4 py-3">
-          <div className="text-xs font-bold text-[var(--win-accent-soft-text)]">تم تحديد {selectedProductIds.length} صنف من الصفحة الحالية</div>
+          <div className="text-xs font-bold text-[var(--win-accent-soft-text)]">{prodTpl(pc.selectedTemplate, { count: selectedProductIds.length })}</div>
           <div className="flex items-center gap-2">
-            {canExportProducts && <button onClick={handleExport} className="erp-btn erp-btn--secondary erp-btn--sm">تصدير المحدد</button>}
-            {canDeleteProduct && <button onClick={() => handleBulkStatus(true)} className="erp-btn erp-btn--success erp-btn--sm">تفعيل المحدد</button>}
-            {canDeleteProduct && <button onClick={() => handleBulkStatus(false)} className="erp-btn erp-btn--secondary erp-btn--sm">إيقاف المحدد</button>}
-            <button onClick={() => setSelectedProductIds([])} className="erp-btn erp-btn--secondary erp-btn--sm">مسح التحديد</button>
+            {canExportProducts && <button onClick={handleExport} className="erp-btn erp-btn--secondary erp-btn--sm">{pc.exportSelectedLabel}</button>}
+            {canDeleteProduct && <button onClick={() => handleBulkStatus(true)} className="erp-btn erp-btn--success erp-btn--sm">{pc.activateSelectedLabel}</button>}
+            {canDeleteProduct && <button onClick={() => handleBulkStatus(false)} className="erp-btn erp-btn--secondary erp-btn--sm">{pc.deactivateSelectedLabel}</button>}
+            <button onClick={() => setSelectedProductIds([])} className="erp-btn erp-btn--secondary erp-btn--sm">{pc.clearSelectionLabel}</button>
           </div>
         </div>
       )}
 
       <div>
         {isLoading ? (
-          <div className="flex flex-col items-center justify-center gap-3 px-6 py-20 text-[var(--cerami-muted)]"><Loader2 className="h-8 w-8 animate-spin text-[var(--cerami-primary-readable)]" /><span className="text-sm">جاري تحميل دليل الأصناف...</span></div>
+          <div className="flex flex-col items-center justify-center gap-3 px-6 py-20 text-[var(--cerami-muted)]"><Loader2 className="h-8 w-8 animate-spin text-[var(--cerami-primary-readable)]" /><span className="text-sm">{pc.loadingText}</span></div>
         ) : loadError ? (
-          <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center"><AlertTriangle className="h-8 w-8 text-[var(--win-warning)]" /><p className="text-sm font-bold text-[var(--win-text)]">تعذر تحميل البيانات</p><p className="text-xs text-[var(--cerami-muted)]">{loadError}</p><button onClick={loadProducts} className="erp-btn erp-btn--primary erp-btn--sm">إعادة المحاولة</button></div>
+          <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center"><AlertTriangle className="h-8 w-8 text-[var(--win-warning)]" /><p className="text-sm font-bold text-[var(--win-text)]">{pc.loadErrorTitle}</p><p className="text-xs text-[var(--cerami-muted)]">{loadError}</p><button onClick={loadProducts} className="erp-btn erp-btn--primary erp-btn--sm">{pc.retryLabel}</button></div>
         ) : products.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center"><Package className="h-9 w-9 text-[var(--cerami-muted)] opacity-40" /><p className="text-sm font-bold text-[var(--win-text)]">لا توجد أصناف مطابقة</p><p className="text-xs text-[var(--cerami-muted)]">جرّب تعديل البحث أو أضف صنفًا جديدًا إلى الدليل.</p></div>
+          <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center"><Package className="h-9 w-9 text-[var(--cerami-muted)] opacity-40" /><p className="text-sm font-bold text-[var(--win-text)]">{pc.emptyTitle}</p><p className="text-xs text-[var(--cerami-muted)]">{pc.emptyHint}</p></div>
         ) : viewMode === 'table' ? (
           <ProductsTable
             products={products}
@@ -593,6 +604,7 @@ export const ProductsView: React.FC = () => {
             operationalFieldValues={operationalValuesByProduct}
             selectedProductIds={selectedProductIds}
             hasCeramicRows={hasCeramicRows}
+            showItemClass={productCatalogActivity.showItemClassColumn}
             canViewCosts={canViewCosts}
             canViewPricing={canViewPricing}
             canExportProducts={canExportProducts}
@@ -615,6 +627,7 @@ export const ProductsView: React.FC = () => {
         ) : (
           <ProductsCards
             products={products}
+            showItemClass={productCatalogActivity.showItemClassColumn}
             operationalFields={operationalFields}
             operationalFieldValues={operationalValuesByProduct}
             selectedProductIds={selectedProductIds}
@@ -660,6 +673,7 @@ export const ProductsView: React.FC = () => {
         onAddTone={handleAddTone}
         onDeleteTone={handleDeleteTone}
         productSingularLabel={productSingularLabel}
+        productCatalogActivity={productCatalogActivity}
         onClose={() => setIsModalOpen(false)}
         tabs={tabs}
         activeTab={activeTab}

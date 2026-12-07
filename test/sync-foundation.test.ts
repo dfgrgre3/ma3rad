@@ -1367,3 +1367,119 @@ test('sync engine: enqueue and status reflect pending count', async () => {
   const st = engine.status();
   assert.ok(st.pendingCount >= 1);
 });
+
+test('sync engine: local outbox is still pushed when an incoming event cannot be applied', async () => {
+  await boot();
+  const bad = {
+    eventId: uuidv4(), branchId: 'br_main', entityType: 'no_handler_type', entityId: 'x1',
+    operationType: 'CREATE' as const, entityVersion: 1, schemaVersion: 1,
+    payload: { v: 1 }, createdAt: new Date().toISOString(),
+  };
+  const pushed: string[] = [];
+  const scope = `push-despite-pull-${bad.eventId}`;
+  const engine = new SyncEngine({
+    scope,
+    transport: {
+      pushEvents: async (events) => { pushed.push(...events.map((e) => e.eventId)); return { acknowledged: events.map((e) => e.eventId), failed: [] }; },
+      pullEvents: async () => ({ events: [bad], nextCursor: 'c1' }),
+    },
+  });
+  const id = engine.enqueueChange({
+    branchId: 'br_main', entityType: 'customer', entityId: `c-${bad.eventId}`,
+    operationType: 'CREATE', payload: { name: 'Offline' },
+  });
+  await engine.runCycle();
+  assert.ok(pushed.includes(id), 'outbox event must be pushed even though pull failed');
+  assert.equal(engine.cursor.getCursor(scope), null);
+  assert.equal(engine.status().connected, false);
+});
+
+test('sync engine: drains every remote page in one cycle', async () => {
+  await boot();
+  const scope = `drain-${uuidv4()}`;
+  const mk = (n: number) => ({
+    eventId: uuidv4(), branchId: 'br_main', entityType: 'drain_test', entityId: `d${n}`,
+    operationType: 'CREATE' as const, entityVersion: 1, schemaVersion: 1,
+    payload: { n }, createdAt: new Date().toISOString(),
+  });
+  const pages: Record<string, { events: ReturnType<typeof mk>[]; nextCursor: string; hasMore: boolean }> = {
+    start: { events: [mk(1)], nextCursor: '1', hasMore: true },
+    '1': { events: [mk(2)], nextCursor: '2', hasMore: true },
+    '2': { events: [mk(3)], nextCursor: '3', hasMore: false },
+  };
+  const engine = new SyncEngine({
+    scope,
+    transport: {
+      pushEvents: async () => ({ acknowledged: [], failed: [] }),
+      pullEvents: async (_s, cursor) => pages[cursor ?? 'start'],
+    },
+  });
+  let applied = 0;
+  engine.dispatcher.register('drain_test', () => { applied++; });
+  await engine.runCycle();
+  assert.equal(applied, 3);
+  assert.equal(engine.cursor.getCursor(scope), '3');
+});
+
+test('inbox: a permanently unappliable event is quarantined and stops blocking the cursor', async () => {
+  await boot();
+  const poison = {
+    eventId: uuidv4(), branchId: 'br_main', entityType: 'poison_unknown_type', entityId: 'p1',
+    operationType: 'CREATE' as const, entityVersion: 1, schemaVersion: 1,
+    payload: { v: 1 }, createdAt: new Date().toISOString(),
+  };
+  const scope = `poison-${poison.eventId}`;
+  const engine = new SyncEngine({
+    scope,
+    transport: {
+      pushEvents: async () => ({ acknowledged: [], failed: [] }),
+      pullEvents: async () => ({ events: [poison], nextCursor: 'after-poison' }),
+    },
+  });
+  for (let i = 0; i < 4; i++) {
+    await engine.runCycle();
+    assert.equal(engine.cursor.getCursor(scope), null, `attempt ${i + 1} must not advance the cursor`);
+  }
+  await engine.runCycle(); // 5th failure -> quarantined
+  assert.equal(engine.cursor.getCursor(scope), 'after-poison');
+  assert.equal(engine.inbox.getStatus(poison.eventId), 'REJECTED');
+  assert.equal(engine.status().connected, true);
+  await engine.runCycle(); // stays quarantined, does not block
+  assert.equal(engine.inbox.getStatus(poison.eventId), 'REJECTED');
+});
+
+test('sync engine: a brand-new device bootstraps from a snapshot then continues incrementally', async () => {
+  await boot();
+  const scope = `snap-${uuidv4()}`;
+  const mk = (n: number) => ({
+    eventId: uuidv4(), branchId: 'br_main', entityType: 'snap_test', entityId: `s${n}`,
+    operationType: 'UPSERT' as const, entityVersion: 1, schemaVersion: 1,
+    payload: { n }, createdAt: new Date().toISOString(),
+  });
+  const log: string[] = [];
+  const snapshotPages = [
+    { events: [mk(1)], nextCursor: '5', hasMore: true, pin: '9' },
+    { events: [mk(2)], nextCursor: '8', hasMore: false, pin: '9' },
+  ];
+  let snapCalls = 0;
+  const engine = new SyncEngine({
+    scope,
+    transport: {
+      pushEvents: async () => ({ acknowledged: [], failed: [] }),
+      pullSnapshot: async (_s, cursor, pin) => {
+        log.push(`snap:${cursor}:${pin}`);
+        return snapshotPages[snapCalls++];
+      },
+      pullEvents: async (_s, cursor) => { log.push(`pull:${cursor}`); return { events: [], nextCursor: cursor ?? '0', hasMore: false }; },
+    },
+  });
+  let applied = 0;
+  engine.dispatcher.register('snap_test', () => { applied++; });
+  await engine.runCycle();
+  assert.equal(applied, 2);
+  assert.equal(engine.cursor.getCursor(scope), '9');
+  assert.deepEqual(log, ['snap:null:null', 'snap:5:9', 'pull:9']);
+  // Already synced device never asks for a snapshot again.
+  await engine.runCycle();
+  assert.equal(snapCalls, 2);
+});

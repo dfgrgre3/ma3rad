@@ -220,3 +220,98 @@ test('tenant sync read API exposes pushed events, records projection and summary
   const foreignRecordList = foreignRecords.body.records ?? foreignRecords.body.data?.records ?? [];
   assert.equal(foreignRecordList.length, 0);
 });
+
+test('sync push validates events, detects ID collisions and pull reports hasMore / skips own device', async () => {
+  const base = { tenantId: tenantA, branchId: 'BR9', deviceId: 'dev-9', schemaVersion: 1, dataScope: 'TENANT', createdAt: '2025-02-01T00:00:00.000Z' };
+  const good = { ...base, eventId: 'v-1', entityType: 'product', entityId: 'p-1', operationType: 'UPSERT', entityVersion: 1, payload: { row: { id: 'p-1', name: 'A' } } };
+  const push = (events) => api(server.base, '/api/v1/tenant/v1/sync/push', { method: 'POST', headers: { Authorization: `Bearer ${keyA}` }, body: { events } });
+
+  const first = await push([
+    good,
+    { ...good, eventId: 'v-bad-type', entityType: 'bad type!' },
+    { ...good, eventId: 'v-bad-op', operationType: 'EXPLODE' },
+    { ...good, eventId: 'v-bad-ver', entityVersion: 0 },
+    { ...good, eventId: 'v-other-dev', deviceId: 'dev-10', entityId: 'p-2' },
+  ]);
+  assert.equal(first.status, 200, first.text);
+  const ack = first.body.acknowledged ?? first.body.data?.acknowledged;
+  const failed = first.body.failed ?? first.body.data?.failed;
+  assert.deepEqual(ack.sort(), ['v-1', 'v-other-dev']);
+  assert.deepEqual(failed.map((f) => f.eventId).sort(), ['v-bad-op', 'v-bad-type', 'v-bad-ver']);
+
+  // Identical retry is acknowledged; same ID with different content is rejected.
+  const retry = await push([good, { ...good, payload: { row: { id: 'p-1', name: 'CHANGED' } } }]);
+  const retryBody = retry.body.data ?? retry.body;
+  assert.equal(retryBody.acknowledged.length, 1);
+  assert.equal(retryBody.failed.length, 1);
+  assert.match(retryBody.failed[0].error, /collision|Duplicate/i);
+
+  const tooMany = await push(Array.from({ length: 501 }, (_, i) => ({ ...good, eventId: `m-${i}` })));
+  assert.equal(tooMany.status, 413);
+
+  const page = await tenantApi('/api/v1/tenant/v1/sync/pull?limit=1', keyA);
+  const pageBody = page.body.data ?? page.body;
+  assert.equal(pageBody.hasMore, true);
+  assert.equal(pageBody.events.length, 1);
+
+  const all = await tenantApi('/api/v1/tenant/v1/sync/pull?limit=500&excludeDeviceId=dev-9', keyA);
+  const allBody = all.body.data ?? all.body;
+  assert.ok(allBody.events.every((e) => e.deviceId !== 'dev-9'));
+  assert.ok(allBody.events.some((e) => e.eventId === 'v-other-dev'));
+  assert.equal(allBody.hasMore, false);
+});
+
+test('sync snapshot returns only the latest non-deleted state, pinned and paginated', async () => {
+  const push = (events) => api(server.base, '/api/v1/tenant/v1/sync/push', { method: 'POST', headers: { Authorization: `Bearer ${keyA}` }, body: { events } });
+  const mk = (id, entityId, op, version, extra = {}) => ({
+    eventId: id, tenantId: tenantA, branchId: 'BRS', deviceId: 'dev-s', entityType: 'snapshot_item', entityId,
+    operationType: op, entityVersion: version, schemaVersion: 1, dataScope: 'TENANT',
+    payload: { row: { id: entityId, v: version } }, createdAt: '2025-03-01T00:00:00.000Z', ...extra,
+  });
+  await push([
+    mk('s-a1', 'a', 'CREATE', 1), mk('s-a2', 'a', 'UPDATE', 2),
+    mk('s-b1', 'b', 'CREATE', 1), mk('s-b2', 'b', 'DELETE', 2),
+    mk('s-c1', 'c', 'CREATE', 1),
+  ]);
+  const first = await tenantApi('/api/v1/tenant/v1/sync/snapshot?limit=1', keyA);
+  const f = first.body.data ?? first.body;
+  assert.equal(f.hasMore, true);
+  assert.ok(Number(f.pin) > 0);
+
+  const ids = [...f.events.map((e) => e.eventId)];
+  let cursor = f.nextCursor; let more = f.hasMore;
+  while (more) {
+    const next = await tenantApi(`/api/v1/tenant/v1/sync/snapshot?limit=1&pin=${f.pin}&cursor=${cursor}`, keyA);
+    const n = next.body.data ?? next.body;
+    ids.push(...n.events.map((e) => e.eventId)); cursor = n.nextCursor; more = n.hasMore;
+  }
+  const mine = ids.filter((id) => id.startsWith('s-'));
+  assert.deepEqual(mine.sort(), ['s-a2', 's-c1']); // superseded and deleted entities are skipped
+  // Events after the pin are not part of the snapshot.
+  await push([mk('s-d1', 'd', 'CREATE', 1)]);
+  const after = await tenantApi(`/api/v1/tenant/v1/sync/snapshot?limit=500&pin=${f.pin}`, keyA);
+  assert.ok(!(after.body.data ?? after.body).events.some((e) => e.eventId === 's-d1'));
+});
+
+test('sync log compaction drops old superseded events but keeps every latest state and tombstone', async () => {
+  const { compactSupersededEvents } = require('../lib/tenantSyncStore');
+  const { getDb } = require('../lib/db');
+  const push = (events) => api(server.base, '/api/v1/tenant/v1/sync/push', { method: 'POST', headers: { Authorization: `Bearer ${keyA}` }, body: { events } });
+  const old = '2020-01-01T00:00:00.000Z';
+  const mk = (id, entityId, op, version, createdAt = old) => ({
+    eventId: id, tenantId: tenantA, branchId: 'BRC', deviceId: 'dev-c', entityType: 'compact_item', entityId,
+    operationType: op, entityVersion: version, schemaVersion: 1, dataScope: 'TENANT',
+    payload: { row: { id: entityId, v: version } }, createdAt,
+  });
+  await push([
+    mk('k-a1', 'a', 'CREATE', 1), mk('k-a2', 'a', 'UPDATE', 2),
+    mk('k-b1', 'b', 'CREATE', 1), mk('k-b2', 'b', 'DELETE', 2),
+    mk('k-c1', 'c', 'CREATE', 1, new Date().toISOString()),
+    mk('k-c2', 'c', 'UPDATE', 2, new Date().toISOString()),
+  ]);
+  assert.deepEqual(await compactSupersededEvents(getDb(), { olderThanDays: 0 }), { deleted: 0 }); // disabled
+  const { deleted } = await compactSupersededEvents(getDb(), { olderThanDays: 30, tenantId: tenantA });
+  assert.ok(deleted >= 2); // at least k-a1 and k-b1 (earlier tests' old superseded events may go too)
+  const rows = await getDb().all(`SELECT event_id FROM tenant_sync_events WHERE entity_type = 'compact_item' ORDER BY seq`);
+  assert.deepEqual(rows.map((r) => r.event_id), ['k-a2', 'k-b2', 'k-c1', 'k-c2']);
+});

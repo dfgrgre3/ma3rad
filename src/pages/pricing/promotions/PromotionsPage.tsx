@@ -8,23 +8,25 @@ import { useToast } from '../../../components/ui/Toast';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
-const TYPE_LABELS: Record<Promotion['promotionType'], string> = {
-  PERCENTAGE: 'نسبة خصم %',
-  FIXED_AMOUNT: 'خصم مبلغ ثابت',
-  BUY_X_GET_Y: 'اشترِ X واحصل على Y',
-  BUNDLE_PRICE: 'سعر حزمة',
-};
-
-const APPLIES_LABELS: Record<Promotion['appliesTo'], string> = {
-  ALL: 'كل الأصناف',
-  PRODUCTS: 'أصناف محددة',
-  CATEGORIES: 'تصنيفات',
-  BRANDS: 'ماركات',
-};
-
+import { useProductsActivityCopy } from '../../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../../config/productsActivityCopy';
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG').format(n) + ' ج';
 
 export const PromotionsPage: React.FC = () => {
+  const pc = useProductsActivityCopy();
+  const tpl = (t: string, vars: Record<string, string | number>) => prodTpl(t, vars);
+  const TYPE_LABELS: Record<Promotion['promotionType'], string> = {
+    PERCENTAGE: pc.promoTypePercentage,
+    FIXED_AMOUNT: pc.promoTypeFixedAmount,
+    BUY_X_GET_Y: pc.promoTypeBuyXGetY,
+    BUNDLE_PRICE: pc.promoTypeBundlePrice,
+  };
+  const APPLIES_LABELS: Record<Promotion['appliesTo'], string> = {
+    ALL: pc.promoAppliesAll,
+    PRODUCTS: pc.promoAppliesProducts,
+    CATEGORIES: pc.promoAppliesCategories,
+    BRANDS: pc.promoAppliesBrands,
+  };
   const toast = useToast();
   const newPromotionLabel = useBusinessTerm('actions.newPromotion');
   const service = new PricingService();
@@ -48,7 +50,7 @@ export const PromotionsPage: React.FC = () => {
       setPromotions(service.getPromotions(search));
       setError(null);
     } catch (e: any) {
-      setError(e?.message || 'تعذر تحميل العروض.');
+      setError(e?.message || pc.promoLoadError);
     } finally {
       setLoading(false);
     }
@@ -84,7 +86,7 @@ export const PromotionsPage: React.FC = () => {
       setForm({ name: '', promotionType: 'PERCENTAGE', discountPercentage: '', discountAmount: '', bundlePrice: '', buyQuantity: '', getQuantity: '', minOrderAmount: '', appliesTo: 'ALL', targetIds: '', couponCode: '', startsAt: today, endsAt: today, usageLimit: '', notes: '' });
       load();
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر إنشاء العرض.');
+      toast.error(err?.message || pc.promoCreateError);
     } finally {
       setSaving(false);
     }
@@ -97,16 +99,16 @@ export const PromotionsPage: React.FC = () => {
 
   const remove = (p: Promotion) => {
     if (!canManage) return;
-    if (!confirm(`حذف العرض "${p.name}"؟`)) return;
+    if (!confirm(tpl(pc.promoDeleteConfirmTemplate, { name: p.name }))) return;
     try { service.deletePromotion(p.id); load(); } catch (e: any) { toast.warning(e?.message); }
   };
 
   const describe = (p: Promotion) => {
     switch (p.promotionType) {
-      case 'PERCENTAGE': return `خصم ${p.discountPercentage}%`;
-      case 'FIXED_AMOUNT': return `خصم ${fmt(p.discountAmount)}`;
-      case 'BUY_X_GET_Y': return `اشترِ ${p.buyQuantity} واحصل على ${p.getQuantity}`;
-      case 'BUNDLE_PRICE': return 'سعر حزمة خاص';
+      case 'PERCENTAGE': return tpl(pc.promoDescribePercentage, { pct: p.discountPercentage });
+      case 'FIXED_AMOUNT': return tpl(pc.promoDescribeFixed, { amount: fmt(p.discountAmount) });
+      case 'BUY_X_GET_Y': return tpl(pc.promoDescribeBuyX, { buy: p.buyQuantity, get: p.getQuantity });
+      case 'BUNDLE_PRICE': return pc.promoDescribeBundle;
       default: return '';
     }
   };
@@ -116,8 +118,8 @@ export const PromotionsPage: React.FC = () => {
       <div className="bg-surface border-b border-line px-6 pt-4">
         <PageHeader
           icon={<Star className="w-5 h-5" />}
-          title="العروض الترويجية والخصومات"
-          description="إنشاء وجدولة الحملات الترويجية والخصومات الموسمية للمعارض"
+          title={pc.promoPageTitle}
+          description={pc.promoPageDesc}
           actions={canManage && (
             <ActivityGate element="new-promotion"><button onClick={() => setModalOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-warning hover:bg-warning text-white rounded-xl text-sm font-semibold transition shrink-0">
               <Plus className="w-4 h-4" /> {newPromotionLabel}
@@ -129,7 +131,7 @@ export const PromotionsPage: React.FC = () => {
       <div className="p-4 bg-surface border-b border-line">
         <form onSubmit={(e) => { e.preventDefault(); load(); }} className="relative">
           <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث بالعروض الترويجية ثم اضغط إدخال..." className="w-full pl-4 pr-10 py-2.5 bg-surface border border-line rounded-xl text-sm focus:outline-none focus:border-warning" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={pc.promoSearchPlaceholder} className="w-full pl-4 pr-10 py-2.5 bg-surface border border-line rounded-xl text-sm focus:outline-none focus:border-warning" />
         </form>
       </div>
 
@@ -147,7 +149,7 @@ export const PromotionsPage: React.FC = () => {
                       <Tag className="w-3 h-3" /> {describe(p)}
                     </span>
                     <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${p.currentlyRunning ? 'bg-success-soft text-success border-success-border' : p.isActive ? 'bg-accent-soft text-primary border-accent-border' : 'bg-surface-sunken text-muted border-line'}`}>
-                      {p.currentlyRunning ? 'نشط حالياً' : p.isActive ? 'مفعّل' : 'معطّل'}
+                      {p.currentlyRunning ? pc.promoStatusRunning : p.isActive ? pc.promoStatusEnabled : pc.promoStatusDisabled}
                     </span>
                   </div>
                   <h3 className="font-extrabold text-ink group-hover:text-warning transition mb-1">{p.name}</h3>
@@ -156,23 +158,23 @@ export const PromotionsPage: React.FC = () => {
                   <div className="space-y-1.5 text-xs text-muted">
                     <div className="flex items-center gap-1.5">
                       <Calendar className="w-3.5 h-3.5" />
-                      <span>من: {p.startsAt} — إلى: {p.endsAt}</span>
+                      <span>{tpl(pc.promoPeriodTemplate, { from: p.startsAt, to: p.endsAt })}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <Star className="w-3.5 h-3.5" />
-                      <span>يطبق على: {APPLIES_LABELS[p.appliesTo]}</span>
+                      <span>{tpl(pc.promoAppliesTemplate, { applies: APPLIES_LABELS[p.appliesTo] })}</span>
                     </div>
-                    {p.minOrderAmount > 0 && <div className="text-[10px]">الحد الأدنى للطلب: {fmt(p.minOrderAmount)}</div>}
+                    {p.minOrderAmount > 0 && <div className="text-[10px]">{tpl(pc.promoMinOrderTemplate, { amount: fmt(p.minOrderAmount) })}</div>}
                   </div>
                 </div>
 
                 {canManage && (
                   <div className="mt-4 pt-3 border-t border-line flex justify-end gap-2">
                     <button onClick={() => toggle(p)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition flex items-center gap-1 ${p.isActive ? 'bg-surface-muted text-ink-secondary border-line hover:bg-surface-sunken' : 'bg-success-soft text-success border-success-border hover:bg-success-soft'}`}>
-                      <Power className="w-3 h-3" /> {p.isActive ? 'تعطيل' : 'تفعيل'}
+                      <Power className="w-3 h-3" /> {p.isActive ? pc.priceDisableBtn : pc.priceEnableBtn}
                     </button>
                     <button onClick={() => remove(p)} className="px-3 py-1.5 bg-danger-soft hover:bg-danger-soft text-danger border border-danger-border rounded-lg text-xs font-bold transition flex items-center gap-1">
-                      <Trash2 className="w-3 h-3" /> حذف
+                      <Trash2 className="w-3 h-3" /> {pc.actionDelete}
                     </button>
                   </div>
                 )}
@@ -181,7 +183,7 @@ export const PromotionsPage: React.FC = () => {
             {promotions.length === 0 && (
               <div className="col-span-full py-16 text-center text-muted border-2 border-dashed border-line rounded-2xl bg-surface">
                 <Star className="w-12 h-12 text-muted mx-auto mb-3" />
-                <p className="text-sm">لا توجد عروض ترويجية حالياً</p>
+                <p className="text-sm">{pc.promoEmpty}</p>
               </div>
             )}
           </div>
@@ -192,47 +194,47 @@ export const PromotionsPage: React.FC = () => {
         <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-surface rounded-2xl border border-line shadow-2xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-extrabold text-ink">إنشاء عرض ترويجي</h3>
+              <h3 className="text-base font-extrabold text-ink">{pc.promoCreateModalTitle}</h3>
               <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken"><X className="w-4 h-4" /></button>
             </div>
             <form onSubmit={handleCreate} className="space-y-3 text-xs">
               <div>
-                <label className="font-bold text-ink block mb-1">اسم العرض *</label>
+                <label className="font-bold text-ink block mb-1">{pc.promoNameLabel}</label>
                 <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-semibold" />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
-                  <label className="font-bold text-ink block mb-1">نوع العرض</label>
+                  <label className="font-bold text-ink block mb-1">{pc.promoTypeLabel}</label>
                   <select value={form.promotionType} onChange={(e) => setForm({ ...form, promotionType: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold">
                     {Object.entries(TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="font-bold text-ink block mb-1">يطبق على</label>
+                  <label className="font-bold text-ink block mb-1">{pc.promoAppliesLabel}</label>
                   <select value={form.appliesTo} onChange={(e) => setForm({ ...form, appliesTo: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold">
                     {Object.entries(APPLIES_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
                 </div>
                 {form.promotionType === 'PERCENTAGE' && (
                   <div>
-                    <label className="font-bold text-ink block mb-1">نسبة الخصم %</label>
+                    <label className="font-bold text-ink block mb-1">{pc.promoPctLabel}</label>
                     <input type="number" min="0" max="100" step="0.01" value={form.discountPercentage} onChange={(e) => setForm({ ...form, discountPercentage: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                   </div>
                 )}
                 {form.promotionType === 'FIXED_AMOUNT' && (
                   <div>
-                    <label className="font-bold text-ink block mb-1">مبلغ الخصم (ج)</label>
+                    <label className="font-bold text-ink block mb-1">{pc.promoAmountLabel}</label>
                     <input type="number" min="0" step="0.01" value={form.discountAmount} onChange={(e) => setForm({ ...form, discountAmount: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                   </div>
                 )}
                 {form.promotionType === 'BUNDLE_PRICE' && (
                   <>
                     <div>
-                      <label className="font-bold text-ink block mb-1">سعر إجمالي الحزمة (ج)</label>
+                      <label className="font-bold text-ink block mb-1">{pc.promoBundlePriceLabel}</label>
                       <input type="number" min="0.01" step="0.01" value={form.bundlePrice} onChange={(e) => setForm({ ...form, bundlePrice: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                     </div>
                     <div>
-                      <label className="font-bold text-ink block mb-1">عدد الوحدات المؤهلة لكل حزمة</label>
+                      <label className="font-bold text-ink block mb-1">{pc.promoBundleUnitsLabel}</label>
                       <input type="number" min="1" step="1" value={form.buyQuantity} onChange={(e) => setForm({ ...form, buyQuantity: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                     </div>
                   </>
@@ -240,50 +242,50 @@ export const PromotionsPage: React.FC = () => {
                 {form.promotionType === 'BUY_X_GET_Y' && (
                   <>
                     <div>
-                      <label className="font-bold text-ink block mb-1">اشترِ (كمية)</label>
+                      <label className="font-bold text-ink block mb-1">{pc.promoBuyLabel}</label>
                       <input type="number" min="0" value={form.buyQuantity} onChange={(e) => setForm({ ...form, buyQuantity: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                     </div>
                     <div>
-                      <label className="font-bold text-ink block mb-1">احصل على (كمية)</label>
+                      <label className="font-bold text-ink block mb-1">{pc.promoGetLabel}</label>
                       <input type="number" min="0" value={form.getQuantity} onChange={(e) => setForm({ ...form, getQuantity: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                     </div>
                   </>
                 )}
                 {form.appliesTo !== 'ALL' && (
                   <div className="sm:col-span-2">
-                    <label className="font-bold text-ink block mb-1">معرّفات المنتجات أو التصنيفات أو الماركات (افصل بينها بفاصلة)</label>
+                    <label className="font-bold text-ink block mb-1">{pc.promoTargetIdsLabel}</label>
                     <input required value={form.targetIds} onChange={(e) => setForm({ ...form, targetIds: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                   </div>
                 )}
                 <div className="sm:col-span-2">
-                  <label className="font-bold text-ink block mb-1">كود قسيمة اختياري</label>
+                  <label className="font-bold text-ink block mb-1">{pc.promoCouponLabel}</label>
                   <input value={form.couponCode} onChange={(e) => setForm({ ...form, couponCode: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                 </div>
                 <div>
-                  <label className="font-bold text-ink block mb-1">حد أدنى للطلب (ج)</label>
+                  <label className="font-bold text-ink block mb-1">{pc.promoMinOrderLabel}</label>
                   <input type="number" min="0" step="0.01" value={form.minOrderAmount} onChange={(e) => setForm({ ...form, minOrderAmount: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                 </div>
                 <div>
-                  <label className="font-bold text-ink block mb-1">حد الاستخدام</label>
+                  <label className="font-bold text-ink block mb-1">{pc.promoUsageLimitLabel}</label>
                   <input type="number" min="0" value={form.usageLimit} onChange={(e) => setForm({ ...form, usageLimit: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                 </div>
                 <div>
-                  <label className="font-bold text-ink block mb-1">من تاريخ *</label>
+                  <label className="font-bold text-ink block mb-1">{pc.promoFromLabel}</label>
                   <input required type="date" value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                 </div>
                 <div>
-                  <label className="font-bold text-ink block mb-1">إلى تاريخ *</label>
+                  <label className="font-bold text-ink block mb-1">{pc.promoToLabel}</label>
                   <input required type="date" value={form.endsAt} onChange={(e) => setForm({ ...form, endsAt: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" />
                 </div>
               </div>
               <div>
-                <label className="font-bold text-ink block mb-1">ملاحظات</label>
+                <label className="font-bold text-ink block mb-1">{pc.promoNotesLabel}</label>
                 <textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line" />
               </div>
               <div className="flex justify-end gap-2 pt-3 border-t border-line">
-                <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl">إلغاء</button>
+                <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl">{pc.cancelLabel}</button>
                 <button type="submit" disabled={saving} className="px-5 py-2 bg-warning hover:bg-warning disabled:opacity-60 text-white font-bold rounded-xl flex items-center gap-2">
-                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} إنشاء
+                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} {pc.priceCreateBtn}
                 </button>
               </div>
             </form>

@@ -119,12 +119,13 @@ export const SyncStatusPanel: React.FC<{ refreshToken?: number }> = ({ refreshTo
       )}
 
       {/* Counters */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StatCard label="عمليات بانتظار الإرسال" value={overview.pendingCount} icon={<Cloud className="h-4 w-4" />} tone="border-accent-border bg-accent-soft text-primary" />
         <StatCard label="فشل الإرسال" value={overview.failedCount} icon={<AlertTriangle className="h-4 w-4" />} tone="border-warning-border bg-warning-soft text-warning" />
         <StatCard label="تعارضات مفتوحة" value={overview.conflictCount} icon={<ShieldAlert className="h-4 w-4" />} tone="border-danger-border bg-danger-soft text-danger" />
         <StatCard label="تعديلات تحتاج اعتمادك" value={overview.pendingApprovalCount} icon={<CheckCircle2 className="h-4 w-4" />} tone="border-accent-border bg-accent-soft text-primary" />
         <StatCard label="وارد بانتظار التطبيق" value={overview.inboxPendingCount} icon={<Inbox className="h-4 w-4" />} tone="border-accent-border bg-accent-soft text-primary" />
+        <StatCard label="واردة معزولة (فشل تطبيقها)" value={overview.inboxQuarantinedCount} icon={<AlertTriangle className="h-4 w-4" />} tone={overview.inboxQuarantinedCount > 0 ? 'border-danger-border bg-danger-soft text-danger' : 'border-accent-border bg-accent-soft text-primary'} />
       </div>
 
       {/* Branches */}

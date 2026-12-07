@@ -50,7 +50,7 @@ export interface LeaveCalendarEntry {
   employeeId: string;
   employeeName: string;
   leaveType: LeaveType | null;
-  status: 'PENDING' | 'APPROVED' | 'ABSENT';
+  status: 'PENDING' | 'RETURNED_FOR_EDIT' | 'DOCUMENT_REQUESTED' | 'APPROVED' | 'ABSENT';
 }
 
 export interface AnnualLeavePolicyRow {

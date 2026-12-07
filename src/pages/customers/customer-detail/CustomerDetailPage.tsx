@@ -22,6 +22,8 @@ import { OperationalFieldService, type OperationalFieldDefinition } from '../../
 import { OperationalFieldsForm } from '../../../components/products/OperationalFieldsForm';
 import { CustomerRelationsPanel } from './CustomerRelationsPanel';
 import { DataTable as UiDataTable } from '../../../components/ui/DataTable';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
+import { usePosActivityCopy } from '../../../hooks/pages/sales/pos/usePosActivityCopy';
 
 type Tab = 'overview' | 'sales' | 'quotations' | 'orders' | 'needs' | 'payments' | 'returns' | 'debts' | 'projects' | 'activities' | 'timeline' | 'prices' | 'relations';
 
@@ -75,7 +77,6 @@ const TAB_PERMISSIONS: Partial<Record<Tab, string>> = {
 };
 
 const PAY_STATUS: Record<string, string> = { PAID: 'bg-success-soft text-success', PARTIAL: 'bg-warning-soft text-warning', UNPAID: 'bg-danger-soft text-danger' };
-const PAY_LABEL: Record<string, string> = { PAID: 'مدفوع', PARTIAL: 'جزئي', UNPAID: 'آجل' };
 
 const DataTable: React.FC<{ headers: string[]; rows: React.ReactNode[][]; empty: string }> = ({ headers, rows, empty }) => {
   const hasActions = (rows[0]?.length ?? 0) > headers.length;
@@ -127,6 +128,26 @@ export const CustomerDetailPage: React.FC = () => {
   const [operationalFields, setOperationalFields] = useState<OperationalFieldDefinition[]>([]);
   const [operationalFieldValues, setOperationalFieldValues] = useState<Record<string, string>>({});
   const toast = useToast();
+  const copy = useSalesActivityCopy();
+  const c = copy.common;
+  const posCopy = usePosActivityCopy();
+  const customerTypes = posCopy.customerTypeLabels || {};
+  const payLabel = (status?: string | null) => {
+    if (status === 'PAID') return copy.invoices.paymentPaid;
+    if (status === 'PARTIAL') return copy.invoices.paymentPartial;
+    if (status === 'UNPAID') return copy.invoices.paymentUnpaid;
+    return status || '';
+  };
+  const tabLabel = (t: Tab): string => {
+    switch (t) {
+      case 'sales': return salesLabel;
+      case 'quotations': return `سجل ${c.quotationNoun}`;
+      case 'orders': return `سجل ${c.orderNoun}`;
+      case 'returns': return `سجل ${c.returnNoun}`;
+      case 'projects': return projectsLabel;
+      default: return TABS.find((x) => x.id === t)?.label || t;
+    }
+  };
 
   const reloadOverrides = useCallback((customerId: string) => {
     if (!can('pricing.view')) {
@@ -358,7 +379,7 @@ export const CustomerDetailPage: React.FC = () => {
             </div>
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-surface-sunken text-muted">{customer.customerType}</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-surface-sunken text-muted">{customerTypes[customer.customerType] || customer.customerType}</span>
                 {can('finance.debts.view') && customer.currentBalance > 0 && <span className="text-[10px] px-2 py-0.5 rounded-full bg-danger-soft text-danger font-bold">مديون {fmt(customer.currentBalance)}</span>}
               </div>
               <h1 className="text-lg font-black text-ink">{customer.name}</h1>
@@ -386,11 +407,7 @@ export const CustomerDetailPage: React.FC = () => {
         <div className="flex gap-1 mt-4 overflow-x-auto">
           {TABS.filter((t) => !TAB_PERMISSIONS[t.id] || can(TAB_PERMISSIONS[t.id]!)).map((t) => {
             const Icon = t.icon;
-            const label = t.id === 'sales'
-              ? salesLabel
-              : t.id === 'projects'
-                ? projectsLabel
-                : t.label;
+            const label = tabLabel(t.id);
             return (
               <button key={t.id} onClick={() => setTab(t.id)} className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${tab === t.id ? 'bg-primary text-white' : 'text-muted hover:bg-surface-sunken hover:text-ink'}`}>
                 <Icon className="w-3.5 h-3.5" />{label}
@@ -409,8 +426,8 @@ export const CustomerDetailPage: React.FC = () => {
                 {[
                   { label: 'الاسم', value: customer.name },
                   { label: 'كود الحساب', value: customer.code },
-                  { label: 'نوع العميل', value: customer.customerType },
-                  { label: 'الهاتف', value: customer.phone },
+                  { label: posCopy.customerTypeFilterLabel || 'نوع العميل', value: customerTypes[customer.customerType] || customer.customerType },
+                  { label: c.phoneLabel, value: customer.phone },
                   { label: 'هاتف إضافي', value: customer.phone2 },
                   { label: 'العنوان', value: customer.address },
                   { label: 'المدينة', value: customer.city },
@@ -434,7 +451,7 @@ export const CustomerDetailPage: React.FC = () => {
                 {[
                   ...(can('sales.view') ? [
                     { label: 'إجمالي المشتريات', value: fmt(customer.totalPurchases), color: 'text-primary' },
-                    { label: 'عدد الفواتير', value: String(L('sales').length), color: 'text-ink' },
+                    { label: copy.invoices.statCount, value: String(L('sales').length), color: 'text-ink' },
                   ] : []),
                   ...(can('finance.debts.view') ? [
                     { label: 'الرصيد الحالي', value: fmt(customer.currentBalance), color: customer.currentBalance > 0 ? 'text-danger' : 'text-success' },
@@ -467,13 +484,13 @@ export const CustomerDetailPage: React.FC = () => {
         {tab === 'sales' && can('sales.view') && (
           <DataTable
             headers={[
-              'رقم الفاتورة',
-              'التاريخ',
-              'الإجمالي',
-              ...(can('finance.debts.view') ? ['المدفوع', 'المتبقي', 'الحالة'] : []),
+              `رقم ${c.invoiceNoun}`,
+              c.dateLabel,
+              c.totalLabel,
+              ...(can('finance.debts.view') ? ['المدفوع', 'المتبقي', c.statusLabel] : []),
               `متابعة ${productsLabel}`,
             ]}
-            empty="لا توجد فواتير"
+            empty={copy.invoices.emptyTitle}
             rows={L('sales').map((r) => [
               <span className="font-mono text-primary">{r.n1}</span>,
               date(r.date),
@@ -481,7 +498,7 @@ export const CustomerDetailPage: React.FC = () => {
               ...(can('finance.debts.view') ? [
                 <span className="text-success">{fmt(r.paid)}</span>,
                 <span className="text-danger">{Number(r.remaining) > 0 ? fmt(r.remaining) : '—'}</span>,
-                <span className={`text-[10px] px-2 py-1 rounded-full font-bold ${PAY_STATUS[r.status || ''] || 'bg-surface-sunken text-ink-secondary'}`}>{PAY_LABEL[r.status || ''] || r.status}</span>,
+                <span className={`text-[10px] px-2 py-1 rounded-full font-bold ${PAY_STATUS[r.status || ''] || 'bg-surface-sunken text-ink-secondary'}`}>{payLabel(r.status) || r.status}</span>,
               ] : []),
               ...(importedProductsHidden ? [] : [<button key="imp" onClick={() => r.id && navigate(`/customers/${id}/imported-products?invoiceId=${encodeURIComponent(r.id)}`)} disabled={!r.id} className="px-2.5 py-1.5 rounded-lg bg-success-soft text-success hover:bg-success-soft text-[11px] font-bold whitespace-nowrap disabled:opacity-50">متابعة {productsLabel} الخارجية</button>]),
             ])}
@@ -489,12 +506,12 @@ export const CustomerDetailPage: React.FC = () => {
         )}
 
         {tab === 'quotations' && can('quotations.view') && (
-          <DataTable headers={['رقم العرض', 'التاريخ', 'الإجمالي', 'صالح حتى', 'الحالة']} empty="لا توجد عروض أسعار"
+          <DataTable headers={[`رقم ${c.quotationNoun}`, c.dateLabel, c.totalLabel, 'صالح حتى', c.statusLabel]} empty={copy.quotations.emptyTitle}
             rows={L('quotations').map((r) => [<span className="font-mono text-primary">{r.n1}</span>, date(r.date), <b>{fmt(r.amount)}</b>, date(r.extra), r.status])} />
         )}
 
         {tab === 'orders' && can('orders.view') && (
-          <DataTable headers={['رقم الطلب', 'التاريخ', 'الإجمالي', 'التسليم المتوقع', 'الحالة']} empty="لا توجد طلبات"
+          <DataTable headers={[`رقم ${c.orderNoun}`, c.dateLabel, c.totalLabel, 'التسليم المتوقع', c.statusLabel]} empty={copy.orders.emptyTitle}
             rows={L('orders').map((r) => [<span className="font-mono text-primary">{r.n1}</span>, date(r.date), <b>{fmt(r.amount)}</b>, date(r.extra), r.status])} />
         )}
 
@@ -521,7 +538,7 @@ export const CustomerDetailPage: React.FC = () => {
                   </span>
                 </header>
                 <DataTable
-                  headers={['المنتج المطلوب', 'المقاس', 'الكمية المطلوبة', 'المتوفر', 'المتبقي', 'سعر الوحدة', 'الإجمالي', 'الحالة']}
+                  headers={[`${productSingularLabel} المطلوب`, 'المقاس', 'الكمية المطلوبة', 'المتوفر', 'المتبقي', 'سعر الوحدة', 'الإجمالي', 'الحالة']}
                   empty="لا توجد منتجات ضمن هذا الطلب"
                   rows={request.items.map((item) => [
                     <div className="font-semibold">{item.productName}<div className="text-[10px] text-muted">{item.productSku || ''}</div></div>,
@@ -541,12 +558,12 @@ export const CustomerDetailPage: React.FC = () => {
         )}
 
         {tab === 'payments' && can('finance.debts.view') && (
-          <DataTable headers={['رقم الإيصال', 'التاريخ', 'المبلغ', 'طريقة الدفع', 'ملاحظات']} empty="لا توجد مدفوعات"
+          <DataTable headers={['رقم الإيصال', c.dateLabel, 'المبلغ', 'طريقة الدفع', 'ملاحظات']} empty="لا توجد مدفوعات"
             rows={L('payments').map((r) => [<span className="font-mono text-primary">{r.n1}</span>, date(r.date), <b className="text-success">{fmt(r.amount)}</b>, r.kind, r.notes || '—'])} />
         )}
 
         {tab === 'returns' && can('returns.view') && (
-          <DataTable headers={['رقم المرتجع', 'التاريخ', 'صافي قبل الضريبة', 'الضريبة', 'الإجمالي شامل الضريبة', 'السبب']} empty="لا توجد مرتجعات"
+          <DataTable headers={[`رقم ${c.returnNoun}`, c.dateLabel, 'صافي قبل الضريبة', 'الضريبة', 'الإجمالي شامل الضريبة', c.reasonLabel]} empty={copy.returns.emptyTitle}
             rows={L('returns').map((r) => [
               <span className="font-mono text-danger">{r.n1}</span>, date(r.date),
               <b className="text-danger">{fmt(r.amount)}</b>,
@@ -557,8 +574,8 @@ export const CustomerDetailPage: React.FC = () => {
         )}
 
         {tab === 'debts' && can('finance.debts.view') && (
-          <DataTable headers={['رقم الفاتورة', 'التاريخ', 'الإجمالي', 'المدفوع', 'المتبقي', 'الحالة']} empty="لا توجد مديونيات"
-            rows={L('debts').map((r) => [<span className="font-mono">{r.n1}</span>, date(r.date), fmt(r.amount), fmt(r.paid), <b className="text-danger">{fmt(r.remaining)}</b>, PAY_LABEL[r.status || ''] || r.status])} />
+          <DataTable headers={[`رقم ${c.invoiceNoun}`, c.dateLabel, c.totalLabel, 'المدفوع', 'المتبقي', c.statusLabel]} empty="لا توجد مديونيات"
+            rows={L('debts').map((r) => [<span className="font-mono">{r.n1}</span>, date(r.date), fmt(r.amount), fmt(r.paid), <b className="text-danger">{fmt(r.remaining)}</b>, payLabel(r.status) || r.status])} />
         )}
 
         {tab === 'projects' && can('projects.view') && (

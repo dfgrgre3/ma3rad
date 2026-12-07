@@ -2,14 +2,16 @@ import React from 'react';
 import { Field, ModalActions, ModalShell } from '../PartnersPage/PartnerUi';
 import { TRANSACTION_LABELS, formatDate, formatMoney } from '../PartnersPage/partnersModel';
 import type { PartnersPageVm } from '../../../../hooks/pages/customers/partners/usePartnersPage';
+import { usePartnersActivityCopy } from '../../../../config/partnersActivityCopy';
 
 export const PartnerReversalModal: React.FC<{ vm: PartnersPageVm }> = ({ vm }) => {
   const { reversalTarget, reversalReason, setReversalReason, saving, saveReversal, setModal } = vm;
+  const p = usePartnersActivityCopy();
 
   if (!reversalTarget) return null;
 
   return (
-    <ModalShell title="عكس حركة شريك" onClose={() => setModal(null)}>
+    <ModalShell title={`عكس حركة ${p.partnerSingular}`} onClose={() => setModal(null)}>
       <form onSubmit={saveReversal} className="space-y-3">
         <div className="rounded-lg bg-surface-muted px-3 py-2 text-sm ">
           <p className="font-bold text-ink ">{TRANSACTION_LABELS[reversalTarget.transactionType]} — {formatMoney(reversalTarget.amount)}</p>

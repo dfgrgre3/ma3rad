@@ -1,6 +1,7 @@
 import type { Database, SqlValue } from 'sql.js';
 import { v4 as uuidv4 } from 'uuid';
 import { toPiastres, roundMoney } from '../../utils/money';
+import { withDeviceCode } from './databaseManager/databaseAccess';
 
 export interface LedgerPostingLine {
   accountCode: string;
@@ -365,7 +366,7 @@ export function postLedgerEntry(db: Database, posting: LedgerPosting): string {
   const current = queryLedgerRows<{ value: number }>(db, 'SELECT value FROM sequence_counters WHERE name = ?', ['JV'])[0]?.value ?? 0;
   const next = Number(current) + 1;
   db.run('UPDATE sequence_counters SET value = ? WHERE name = ?', [next, 'JV']);
-  const entryNumber = `JV-${new Date().getFullYear()}-${String(next).padStart(6, '0')}`;
+  const entryNumber = withDeviceCode(`JV-${new Date().getFullYear()}-${String(next).padStart(6, '0')}`);
   const entryId = `jv_${uuidv4().slice(0, 8)}`;
 
   // Store money columns as INTEGER piastres.

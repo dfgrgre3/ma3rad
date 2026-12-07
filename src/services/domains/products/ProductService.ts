@@ -80,6 +80,7 @@ function stableHash(value: string): string {
 
 export interface ProductQueryOptions {
   brandId?: string;
+  itemClass?: string;
   grade?: string;
   stockStatus?: 'all' | 'in' | 'low' | 'out';
   sortBy?: 'name' | 'newest' | 'price_asc' | 'price_desc' | 'stock_asc' | 'stock_desc';
@@ -254,6 +255,7 @@ export class ProductService {
     }
     if (categoryId) { filters.push('p.category_id = ?'); params.push(categoryId); }
     if (brandId || options.brandId) { filters.push('p.brand_id = ?'); params.push(brandId || options.brandId); }
+    if (options.itemClass) { filters.push('p.item_class = ?'); params.push(options.itemClass); }
     if (options.size) { filters.push('p.size = ?'); params.push(options.size); }
     if (options.color) { filters.push("COALESCE(p.color, '') = ?"); params.push(options.color); }
     if (options.minPrice != null) { filters.push('p.selling_price_m2 >= ?'); params.push(toPiastres(options.minPrice)); }

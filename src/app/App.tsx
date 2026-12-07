@@ -321,6 +321,17 @@ export const App: React.FC = () => {
       .catch(() => { /* QR menu unavailable in this build */ });
   }, [dbReady, currentUser?.id]);
 
+  // LAN Host bridge: lets paired shop devices run commands on this device's DB.
+  useEffect(() => {
+    if (!dbReady || !currentUser) return;
+    void import('../services/domains/lan/LanHostBridge')
+      .then((m) => m.initLanHostBridge())
+      .catch(() => { /* LAN host unavailable in this build */ });
+    void import('../services/domains/lan/LanClientService')
+      .then((m) => m.initLanClient())
+      .catch(() => { /* LAN client unavailable in this build */ });
+  }, [dbReady, currentUser?.id]);
+
   useEffect(() => {
     if (!currentUser) return;
     let cancelled = false;

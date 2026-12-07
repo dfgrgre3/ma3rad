@@ -42,6 +42,9 @@ export class SyncStatusService {
     const inboxPending = count(
       this.db, `SELECT COUNT(*) AS count FROM sync_inbox WHERE status = 'RECEIVED'`
     );
+    const inboxQuarantined = count(
+      this.db, `SELECT COUNT(*) AS count FROM sync_inbox WHERE status = 'REJECTED'`
+    );
     const conflicts = count(
       this.db, `SELECT COUNT(*) AS count FROM sync_conflicts WHERE status = 'OPEN'`
     );
@@ -73,6 +76,7 @@ export class SyncStatusService {
       failedCount: byStatus('FAILED'),
       deadLetterCount: byStatus('DEAD_LETTER'),
       inboxPendingCount: inboxPending,
+      inboxQuarantinedCount: inboxQuarantined,
       conflictCount: conflicts,
       pendingApprovalCount: this.pending.countPending(),
       branches: this.branches(),

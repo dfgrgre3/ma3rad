@@ -3,6 +3,7 @@ import { CustomerRelationsService, type ComplaintSeverity, type ComplaintStatus,
 import { PricingService } from '../../../services/domains/sales/PricingService';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { useToast } from '../../../components/ui/Toast';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
 
 const STATUS_LABEL: Record<ComplaintStatus, string> = { OPEN: 'مفتوحة', IN_PROGRESS: 'قيد المعالجة', RESOLVED: 'تم الحل', CLOSED: 'مغلقة' };
 const SEVERITY_LABEL: Record<ComplaintSeverity, string> = { LOW: 'منخفضة', MEDIUM: 'متوسطة', HIGH: 'عالية' };
@@ -12,6 +13,7 @@ interface Props { customerId: string; canEdit: boolean; }
 
 export const CustomerRelationsPanel: React.FC<Props> = ({ customerId, canEdit }) => {
   const toast = useToast();
+  const c = useSalesActivityCopy().common;
   const [service] = useState(() => new CustomerRelationsService());
   const [contacts, setContacts] = useState<CustomerContact[]>([]);
   const [complaints, setComplaints] = useState<CustomerComplaint[]>([]);
@@ -56,7 +58,7 @@ export const CustomerRelationsPanel: React.FC<Props> = ({ customerId, canEdit })
           {canEdit && (
             <button className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white"
               onClick={() => run(() => service.setAssignment(customerId, { salesRepId: salesRepId || null, priceListId: priceListId || null }), 'تم حفظ التعيين.')}>
-              حفظ
+              {c.saveLabel}
             </button>
           )}
         </div>
@@ -84,7 +86,7 @@ export const CustomerRelationsPanel: React.FC<Props> = ({ customerId, canEdit })
           }}>
             <input required placeholder="الاسم" value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className={inputCls} />
             <input placeholder="الوظيفة" value={contactForm.jobTitle} onChange={(e) => setContactForm({ ...contactForm, jobTitle: e.target.value })} className={inputCls} />
-            <input placeholder="الهاتف" value={contactForm.phone} onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })} className={inputCls} />
+            <input placeholder={c.phoneLabel} value={contactForm.phone} onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })} className={inputCls} />
             <input type="email" placeholder="البريد" value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} className={inputCls} />
             <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={contactForm.isPrimary} onChange={(e) => setContactForm({ ...contactForm, isPrimary: e.target.checked })} /> رئيسية</label>
             <button type="submit" className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white sm:col-span-5">إضافة جهة اتصال</button>

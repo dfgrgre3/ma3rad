@@ -4,15 +4,36 @@ import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
-import type { RestaurantCoupon, RestaurantFeedback, RestaurantLoyaltyAccount, RestaurantLoyaltyTransaction } from './types';
+import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
+import type { RestaurantComplaintCategory, RestaurantComplaintStatus, RestaurantCompensationType, RestaurantRecoveryStats, RestaurantCoupon, RestaurantFeedback, RestaurantLoyaltyAccount, RestaurantLoyaltyTransaction } from './types';
 
 const minor = (value: number) => Math.round(value * 100);
 const major = (value: number | null | undefined) => Number(value || 0) / 100;
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
+export interface RestaurantPersonalizedOffer {
+  id: string;
+  code: string;
+  customerId: string;
+  productId: string;
+  productName: string;
+  discountPct: number;
+  expiresAt: string;
+  status: 'OFFERED' | 'REDEEMED' | 'EXPIRED' | 'CANCELLED';
+  createdAt: string;
+}
+
+export interface RestaurantOfferCandidate {
+  productId: string;
+  productName: string;
+  quantity: number;
+  orders: number;
+}
+
 export class RestaurantEngagementService {
   private db = DatabaseManager.getInstance();
   private branchAccess = new BranchAccessService();
+  private audit = new RestaurantAuditIntegrityService();
 
   private requirePermission(permission: string) {
     ModuleRegistryService.assertModuleEnabled('restaurant');
@@ -204,6 +225,89 @@ export class RestaurantEngagementService {
           multiplier !== 1 ? `نقاط طلب ${orderId} (×${multiplier})` : `نقاط طلب ${orderId}`]
       );
     });
+  }
+
+  public getPersonalizedOfferCandidates(customerId: string): RestaurantOfferCandidate[] {
+    const actor = this.requirePermission('restaurant.loyalty.manage');
+    if (!this.getLoyaltyAccounts().some((account) => account.customerId === customerId)) {
+      throw new Error('العميل غير موجود أو خارج نطاق الفروع المسموح بها.');
+    }
+    const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    return this.db.query<any>(
+      `SELECT i.product_id AS productId, p.name AS productName,
+              SUM(i.quantity) AS quantity, COUNT(DISTINCT o.id) AS orders
+       FROM restaurant_order_items i
+       JOIN restaurant_orders o ON o.id = i.order_id
+       JOIN products p ON p.id = i.product_id
+       JOIN restaurant_menu_items m ON m.product_id = i.product_id AND m.is_available = 1
+       WHERE o.customer_id = ? AND o.status = 'BILLED' AND i.kitchen_status <> 'VOID'
+         AND ${scope.clause}
+       GROUP BY i.product_id, p.name
+       ORDER BY quantity DESC, orders DESC LIMIT 5`,
+      [customerId, ...scope.params]
+    ).map((row): RestaurantOfferCandidate => ({
+      productId: row.productId,
+      productName: row.productName,
+      quantity: Number(row.quantity) || 0,
+      orders: Number(row.orders) || 0,
+    }));
+  }
+
+  public getPersonalizedOffers(customerId: string): RestaurantPersonalizedOffer[] {
+    this.requirePermission('restaurant.loyalty.manage');
+    if (!this.getLoyaltyAccounts().some((account) => account.customerId === customerId)) {
+      throw new Error('العميل غير موجود أو خارج نطاق الفروع المسموح بها.');
+    }
+    return this.db.query<any>(
+      `SELECT o.id, o.code, o.customer_id AS customerId, o.product_id AS productId,
+              p.name AS productName, o.discount_pct AS discountPct, o.expires_at AS expiresAt,
+              CASE WHEN o.status = 'OFFERED' AND datetime(o.expires_at) <= datetime('now')
+                   THEN 'EXPIRED' ELSE o.status END AS status,
+              o.created_at AS createdAt
+       FROM restaurant_loyalty_personalized_offers o
+       JOIN products p ON p.id = o.product_id
+       WHERE o.customer_id = ?
+       ORDER BY o.created_at DESC LIMIT 50`,
+      [customerId]
+    );
+  }
+
+  public createPersonalizedOffer(input: {
+    customerId: string;
+    productId: string;
+    discountPct: number;
+    expiresAt: string;
+  }): RestaurantPersonalizedOffer {
+    const actor = this.requirePermission('restaurant.loyalty.manage');
+    if (!Number.isFinite(input.discountPct) || input.discountPct <= 0 || input.discountPct > 100) {
+      throw new Error('نسبة الخصم يجب أن تكون أكبر من صفر ولا تتجاوز 100%.');
+    }
+    if (!Number.isFinite(Date.parse(input.expiresAt)) || Date.parse(input.expiresAt) <= Date.now()) {
+      throw new Error('يجب أن يكون تاريخ انتهاء العرض في المستقبل.');
+    }
+    if (!this.getPersonalizedOfferCandidates(input.customerId).some((item) => item.productId === input.productId)) {
+      throw new Error('الصنف غير موجود ضمن مشتريات العميل المؤهلة لعروضه الشخصية.');
+    }
+    const offerId = `rlo_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    const code = `LOY-${uuidv4().replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+    this.db.run(
+      `INSERT INTO restaurant_loyalty_personalized_offers
+         (id, code, customer_id, product_id, discount_pct, expires_at, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [offerId, code, input.customerId, input.productId, input.discountPct, input.expiresAt, actor.id]
+    );
+    const offer = this.getPersonalizedOffers(input.customerId).find((item) => item.id === offerId);
+    if (!offer) throw new Error('تم إنشاء العرض لكن تعذر تحميله.');
+    this.audit.record({
+      actor,
+      action: 'إنشاء عرض ولاء شخصي',
+      recordId: offerId,
+      newValues: {
+        code, customerId: input.customerId, productId: input.productId,
+        discountPct: input.discountPct, expiresAt: input.expiresAt,
+      },
+    });
+    return offer;
   }
 
   // ── Loyalty redemption at the till ──────────────────────────────────────
@@ -461,11 +565,32 @@ export class RestaurantEngagementService {
     context: {
       channel?: 'POS' | 'QR' | 'DELIVERY';
       customerId?: string;
-      items?: Array<{ menuItemId?: string | null; categoryId?: string | null; unitPrice: number; quantity: number }>;
+      items?: Array<{ productId?: string | null; menuItemId?: string | null; categoryId?: string | null; unitPrice: number; quantity: number }>;
     } = {},
   ): { couponId: string; discount: number } {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'restaurant.view');
+    const personal = this.db.query<any>(
+      `SELECT id, customer_id AS customerId, product_id AS productId, discount_pct AS discountPct,
+              expires_at AS expiresAt, status
+       FROM restaurant_loyalty_personalized_offers WHERE code = ?`,
+      [code.trim().toUpperCase()]
+    )[0];
+    if (personal) {
+      if (personal.status !== 'OFFERED' || Date.parse(personal.expiresAt) <= Date.now()) {
+        throw new Error('العرض الشخصي منتهي أو سبق استخدامه.');
+      }
+      if (!context.customerId || context.customerId !== personal.customerId) {
+        throw new Error('هذا العرض مرتبط بحساب عميل آخر.');
+      }
+      const eligibleItems = (context.items ?? []).filter((item) => item.productId === personal.productId);
+      if (!eligibleItems.length) throw new Error('العرض لا ينطبق على أصناف هذا الطلب.');
+      const eligible = Math.min(orderTotal, round2(eligibleItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)));
+      const discount = round2(eligible * Number(personal.discountPct) / 100);
+      if (discount <= 0) throw new Error('قيمة العرض الشخصي غير صالحة.');
+      return { couponId: personal.id, discount };
+    }
+
     const row = this.db.query<any>(
       `SELECT cp.id, cp.type, cp.percent_value AS percentValue, cp.value_minor AS valueMinor,
               cp.min_order_minor AS minOrderMinor, cp.max_uses AS maxUses, cp.used_count AS usedCount,
@@ -513,12 +638,24 @@ export class RestaurantEngagementService {
     const scopedCategoryIds = new Set(this.db.query<{ id: string }>(
       `SELECT menu_category_id AS id FROM restaurant_coupon_categories WHERE coupon_id = ?`, [row.id]
     ).map((r) => r.id));
+    const categoryByMenuItem = new Map<string, string>();
+    if (row.appliesTo === 'CATEGORIES' && context.items?.length) {
+      const menuItemIds = [...new Set(context.items.map((item) => item.menuItemId).filter((id): id is string => Boolean(id)))];
+      if (menuItemIds.length) {
+        this.db.query<{ menuItemId: string; categoryId: string }>(
+          `SELECT id AS menuItemId, menu_category_id AS categoryId
+           FROM restaurant_menu_items WHERE id IN (${menuItemIds.map(() => '?').join(',')})`,
+          menuItemIds
+        ).forEach((item) => categoryByMenuItem.set(item.menuItemId, item.categoryId));
+      }
+    }
+    const matchesScope = (item: NonNullable<typeof context.items>[number]) =>
+      (item.menuItemId && scopedItemIds.has(item.menuItemId))
+      || ((item.categoryId ?? (item.menuItemId ? categoryByMenuItem.get(item.menuItemId) : undefined))
+        && scopedCategoryIds.has(item.categoryId ?? categoryByMenuItem.get(item.menuItemId!)!));
     if (row.appliesTo !== 'ALL') {
       if (!context.items?.length) throw new Error('هذا الكوبون ينطبق على أصناف محددة ولا يمكن حسابه على إجمالي الطلب.');
-      const matching = context.items.filter((item) =>
-        (item.menuItemId && scopedItemIds.has(item.menuItemId))
-        || (item.categoryId && scopedCategoryIds.has(item.categoryId))
-      );
+      const matching = context.items.filter(matchesScope);
       if (!matching.length) throw new Error('لا توجد أصناف في الطلب ينطبق عليها هذا الكوبون.');
       eligible = round2(matching.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0));
     }
@@ -533,8 +670,7 @@ export class RestaurantEngagementService {
     const getQty = Number(row.getQty ?? 0);
     if (buyQty > 0 && getQty > 0 && context.items?.length) {
       const scoped = row.appliesTo === 'ALL' ? context.items : context.items.filter((item) =>
-        (item.menuItemId && scopedItemIds.has(item.menuItemId))
-        || (item.categoryId && scopedCategoryIds.has(item.categoryId))
+        matchesScope(item)
       );
       const units: number[] = [];
       for (const item of scoped) {
@@ -564,6 +700,39 @@ export class RestaurantEngagementService {
     discountMinor: number,
     context: { customerId?: string; channel?: string } = {},
   ): void {
+    const personal = this.db.query<{ id: string; customerId: string; status: string }>(
+      `SELECT id, customer_id AS customerId, status
+       FROM restaurant_loyalty_personalized_offers WHERE id = ?`,
+      [couponId]
+    )[0];
+    if (personal) {
+      if (personal.status !== 'OFFERED' || !context.customerId || context.customerId !== personal.customerId) {
+        throw new Error('لا يمكن استهلاك العرض الشخصي في هذه الحالة.');
+      }
+      const actor = AuthService.requireAuth();
+      PermissionService.require(actor, 'restaurant.orders.update');
+      this.db.run(
+        `UPDATE restaurant_loyalty_personalized_offers SET status = 'REDEEMED', redeemed_order_id = ?,
+           updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'OFFERED'`,
+        [orderId, couponId]
+      );
+      const redeemed = this.db.query<{ status: string; orderId: string | null }>(
+        `SELECT status, redeemed_order_id AS orderId
+         FROM restaurant_loyalty_personalized_offers WHERE id = ?`,
+        [couponId]
+      )[0];
+      if (redeemed?.status !== 'REDEEMED' || redeemed.orderId !== orderId) {
+        throw new Error('تعذر تسجيل استهلاك العرض الشخصي للطلب.');
+      }
+      this.audit.record({
+        actor,
+        action: 'استرداد عرض ولاء شخصي',
+        recordId: couponId,
+        oldValues: { status: 'OFFERED' },
+        newValues: { status: 'REDEEMED', orderId, customerId: personal.customerId, discountMinor },
+      });
+      return;
+    }
     this.db.executeTransaction((db) => {
       db.run(
         `UPDATE restaurant_coupons SET used_count = used_count + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
@@ -587,7 +756,11 @@ export class RestaurantEngagementService {
       `SELECT f.id, f.branch_id AS branchId, f.order_id AS orderId,
               o.order_number AS orderNumber, f.customer_name AS customerName,
               f.rating, f.comment, f.is_complaint AS isComplaintFlag,
-              f.response, f.responded_at AS respondedAt, f.created_at AS createdAt
+              f.response, f.responded_at AS respondedAt, f.created_at AS createdAt,
+              f.category, COALESCE(f.status, 'OPEN') AS status, f.customer_id AS customerId,
+              f.compensation_type AS compensationType, f.compensation_value AS compensationValue,
+              f.compensation_note AS compensationNote, f.resolved_at AS resolvedAt,
+              f.follow_up_rating AS followUpRating
        FROM restaurant_feedback f
        LEFT JOIN restaurant_orders o ON o.id = f.order_id
        WHERE (f.branch_id IS NULL OR ${scope.clause})
@@ -601,6 +774,7 @@ export class RestaurantEngagementService {
   public saveFeedback(input: {
     id?: string; orderId?: string; customerName?: string; rating: number;
     comment?: string; isComplaint?: boolean; branchId?: string;
+    category?: RestaurantComplaintCategory; customerId?: string;
   }): RestaurantFeedback {
     const actor = this.requirePermission('restaurant.feedback.manage');
     if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) {
@@ -620,10 +794,11 @@ export class RestaurantEngagementService {
       );
     } else {
       this.db.run(
-        `INSERT INTO restaurant_feedback (id, branch_id, order_id, customer_name, rating, comment, is_complaint)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO restaurant_feedback (id, branch_id, order_id, customer_name, rating, comment, is_complaint, category, customer_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, branchId, input.orderId || null, input.customerName?.trim() || null,
-          input.rating, input.comment?.trim() || null, input.isComplaint ? 1 : 0]
+          input.rating, input.comment?.trim() || null, input.isComplaint ? 1 : 0,
+          input.category ?? null, this.resolveCustomerId(input.customerId, input.orderId)]
       );
     }
     return this.getFeedback().find((f) => f.id === id)!;
@@ -639,5 +814,104 @@ export class RestaurantEngagementService {
       `UPDATE restaurant_feedback SET response = ?, responded_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [response.trim(), id]
     );
+  }
+
+  // ── Complaint recovery ─────────────────────────────────────────────────
+
+  /** Identified customer only: the shared cash / QR guest accounts are never rewarded. */
+  private resolveCustomerId(explicit?: string, orderId?: string): string | null {
+    const id = explicit
+      ?? this.db.query<{ c: string }>(`SELECT customer_id AS c FROM restaurant_orders WHERE id = ?`, [orderId ?? ''])[0]?.c;
+    if (!id) return null;
+    const customer = this.db.query<{ code: string }>(`SELECT code FROM customers WHERE id = ?`, [id])[0];
+    if (!customer || id === 'cust_cash' || customer.code === 'QR-GUEST') return null;
+    return id;
+  }
+
+  private requireComplaint(id: string) {
+    const row = this.db.query<any>(
+      `SELECT id, is_complaint AS isComplaint, COALESCE(status, 'OPEN') AS status, customer_id AS customerId,
+              compensation_type AS compensationType, branch_id AS branchId
+         FROM restaurant_feedback WHERE id = ?`, [id]
+    )[0];
+    if (!row) throw new Error('التقييم غير موجود.');
+    if (row.isComplaint !== 1) throw new Error('هذا التقييم غير مسجل كشكوى.');
+    return row;
+  }
+
+  public updateComplaint(id: string, input: { status?: RestaurantComplaintStatus; category?: RestaurantComplaintCategory }): void {
+    const actor = this.requirePermission('restaurant.feedback.manage');
+    const row = this.requireComplaint(id);
+    if (input.status) {
+      const closing = input.status === 'RESOLVED' || input.status === 'CLOSED';
+      this.db.run(
+        `UPDATE restaurant_feedback SET status = ?, resolved_at = ${closing ? 'COALESCE(resolved_at, CURRENT_TIMESTAMP)' : 'NULL'},
+                resolved_by = ${closing ? '?' : 'NULL'} WHERE id = ?`,
+        closing ? [input.status, actor.id, id] : [input.status, id]
+      );
+      this.audit.record({ actor, action: 'تغيير حالة شكوى عميل', recordId: id,
+        oldValues: { status: row.status } as unknown as object, newValues: { status: input.status } as unknown as object });
+    }
+    if (input.category) this.db.run(`UPDATE restaurant_feedback SET category = ? WHERE id = ?`, [input.category, id]);
+  }
+
+  /** One compensation per complaint; points and coupons are issued, refunds / free items are recorded. */
+  public grantCompensation(id: string, input: { type: RestaurantCompensationType; value: number; note?: string }): string | null {
+    const actor = this.requirePermission('restaurant.feedback.manage');
+    const row = this.requireComplaint(id);
+    if (row.compensationType) throw new Error('تم صرف تعويض لهذه الشكوى مسبقاً.');
+    if (row.status === 'CLOSED') throw new Error('الشكوى مغلقة.');
+    if (!Number.isFinite(input.value) || input.value <= 0) throw new Error('قيمة التعويض يجب أن تكون أكبر من صفر.');
+    let note = input.note?.trim() || '';
+    if (input.type === 'POINTS') {
+      if (!row.customerId) throw new Error('لا يمكن منح نقاط: الشكوى غير مرتبطة بعميل محدد.');
+      this.adjustPoints(row.customerId, Math.round(input.value), 'ADJUST', `تعويض شكوى ${id}`);
+    } else if (input.type === 'COUPON') {
+      const code = `SORRY-${id.replace(/^rfb_/, '').slice(0, 8).toUpperCase()}`;
+      const ends = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      this.saveCoupon({ code, type: 'FIXED', value: input.value, maxUses: 1, endsAt: ends,
+        perCustomerLimit: 1, branchId: row.branchId ?? null });
+      note = `${note} كوبون ${code}`.trim();
+    }
+    this.db.run(
+      `UPDATE restaurant_feedback SET compensation_type = ?, compensation_value = ?, compensation_note = ?,
+              status = CASE WHEN status = 'OPEN' THEN 'IN_PROGRESS' ELSE status END WHERE id = ?`,
+      [input.type, input.value, note || null, id]
+    );
+    this.audit.record({ actor, action: 'صرف تعويض لشكوى عميل', recordId: id,
+      newValues: { type: input.type, value: input.value, note } as unknown as object });
+    return input.type === 'COUPON' ? note : null;
+  }
+
+  /** Customer's rating after the recovery attempt; drives the recovery rate. */
+  public recordFollowUp(id: string, rating: number): void {
+    this.requirePermission('restaurant.feedback.manage');
+    this.requireComplaint(id);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new Error('التقييم يجب أن يكون بين 1 و 5.');
+    this.db.run(`UPDATE restaurant_feedback SET follow_up_rating = ? WHERE id = ?`, [rating, id]);
+  }
+
+  public getRecoveryStats(): RestaurantRecoveryStats {
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('f.branch_id', undefined, actor);
+    const rows = this.db.query<any>(
+      `SELECT COALESCE(f.status, 'OPEN') AS status, f.category, f.follow_up_rating AS fu,
+              f.rating, (julianday(f.resolved_at) - julianday(f.created_at)) * 24 AS hrs
+         FROM restaurant_feedback f WHERE f.is_complaint = 1 AND (f.branch_id IS NULL OR ${scope.clause})`,
+      scope.params
+    );
+    const resolved = rows.filter((r) => r.status === 'RESOLVED' || r.status === 'CLOSED');
+    const hours = resolved.map((r) => Number(r.hrs)).filter((h) => Number.isFinite(h) && h >= 0);
+    const withFu = rows.filter((r) => r.fu != null);
+    const recovered = withFu.filter((r) => Number(r.fu) >= 4 || Number(r.fu) > Number(r.rating)).length;
+    const cats = new Map<string, number>();
+    for (const r of rows) cats.set(r.category ?? 'UNSPECIFIED', (cats.get(r.category ?? 'UNSPECIFIED') ?? 0) + 1);
+    const round = (v: number) => Math.round(v * 10) / 10;
+    return {
+      open: rows.length - resolved.length, resolved: resolved.length,
+      avgResolutionHours: hours.length ? round(hours.reduce((a, b) => a + b, 0) / hours.length) : 0,
+      followUps: withFu.length, recoveredPct: withFu.length ? round((recovered / withFu.length) * 100) : 0,
+      byCategory: [...cats.entries()].map(([category, count]) => ({ category, count })).sort((a, b) => b.count - a.count),
+    };
   }
 }

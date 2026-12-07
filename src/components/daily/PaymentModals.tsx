@@ -1,3 +1,4 @@
+import { routeWrite, routeCall } from '../../services/domains/lan/LanClientService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DataTable } from '../ui/DataTable';
 import { Trash2, Loader2, Save, AlertTriangle } from 'lucide-react';
@@ -51,7 +52,7 @@ export const PaymentModal: React.FC<{ target: PaymentTarget; onClose: () => void
     setRegisterId(defaultRegister?.id || '');
   }, [availableRegisters, registerId]);
 
-  const save = () => {
+  const save = async () => {
     const value = Number(amount);
     if (saving) return;
     if (!Number.isFinite(value) || value <= 0) { toast.error('أدخل مبلغًا صحيحًا'); return; }
@@ -60,11 +61,11 @@ export const PaymentModal: React.FC<{ target: PaymentTarget; onClose: () => void
     setSaving(true);
     try {
       if (target.kind === 'sale') {
-        new SalesService().recordInvoicePayment(target.id, value, paymentType, registerId, undefined, notes, paymentKey.getKey(), undefined, bankAccountId || undefined);
+        await routeCall('sales.recordInvoicePayment', new SalesService(), 'recordInvoicePayment', [target.id, value, paymentType, registerId, undefined, notes, paymentKey.getKey(), undefined, bankAccountId || undefined]);
       } else if (target.kind === 'purchase') {
-        new PurchaseService().recordPayment(target.id, value, paymentType, registerId, notes, paymentKey.getKey());
+        await routeCall('purchases.recordPayment', new PurchaseService(), 'recordPayment', [target.id, value, paymentType, registerId, notes, paymentKey.getKey()]);
       } else {
-        new CustomerService().recordPayment(target.id, value, paymentType, registerId, undefined, notes, AuthService.getCurrentUser()?.id || 'usr_admin', undefined, paymentKey.getKey(), bankAccountId || undefined);
+        await routeCall('customers.recordPayment', new CustomerService(), 'recordPayment', [target.id, value, paymentType, registerId, undefined, notes, AuthService.getCurrentUser()?.id || 'usr_admin', undefined, paymentKey.getKey(), bankAccountId || undefined]);
       }
       paymentKey.resetKey();
       toast.success('تم تسجيل الدفعة');
@@ -166,10 +167,10 @@ export const DetailsModal: React.FC<{ kind: 'sale' | 'purchase'; id: string; onC
   }, [id, kind, toast]);
   useEffect(() => { load(); }, [load]);
 
-  const removePayment = (paymentId: string) => {
+  const removePayment = async (paymentId: string) => {
     if (!window.confirm('حذف سند التحصيل وعكس أثره على الفاتورة والخزينة؟')) return;
     try {
-      new SalesService().deleteInvoicePayment(paymentId);
+      await routeCall('sales.deleteInvoicePayment', new SalesService(), 'deleteInvoicePayment', [paymentId]);
       toast.success('تم حذف سند التحصيل');
       load();
       onChanged();
@@ -249,13 +250,13 @@ export const VoidModal: React.FC<{ target: { kind: 'sale' | 'purchase'; id: stri
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const save = () => {
+  const save = async () => {
     if (saving) return;
     if (!reason.trim()) { toast.error('سبب الإلغاء/الحذف مطلوب'); return; }
     setSaving(true);
     try {
-      if (target.kind === 'sale') new SalesService().voidInvoice(target.id, reason);
-      else new PurchaseService().deletePurchase(target.id, reason);
+      if (target.kind === 'sale') await routeWrite('sales.voidInvoice', { invoiceId: target.id, reason }, () => new SalesService().voidInvoice(target.id, reason), `void:${target.id}`);
+      else await routeCall('purchases.deletePurchase', new PurchaseService(), 'deletePurchase', [target.id, reason]);
       toast.success(target.kind === 'sale' ? 'تم إلغاء الفاتورة' : 'تم حذف فاتورة التوريد');
       onDeleted();
       onClose();

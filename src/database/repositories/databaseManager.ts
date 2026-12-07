@@ -1,5 +1,5 @@
 import type { Database } from 'sql.js';
-import { getDatabaseManagerState, LEGACY_X86_BUILD } from './databaseManager/constants';
+import { DEVICE_CODE_STORAGE_KEY, getDatabaseManagerState, getDeviceCode, LEGACY_X86_BUILD, normalizeDeviceCode } from './databaseManager/constants';
 import { applyPerformancePragmas, initializeSqlEngine } from './databaseManager/engine';
 import { createFreshAfterRecovery, initializeDatabase } from './databaseManager/initialization';
 import {
@@ -12,6 +12,7 @@ import {
 import {
   exportDatabaseBinary,
   exportDatabaseBytes,
+  exportReplicaSnapshotBytes,
   importDatabaseBinary,
   importDatabaseBytes,
   inspectDatabaseBinary,
@@ -148,6 +149,36 @@ export class DatabaseManager {
     getDatabaseManagerState().numberFormatter = formatter;
   }
 
+  /** Sets this device's document-number code (e.g. 'D2'); '' for the host. */
+  public static setDeviceCode(code: string): void {
+    const normalized = normalizeDeviceCode(code);
+    getDatabaseManagerState().deviceCode = normalized;
+    try {
+      if (normalized) globalThis.localStorage?.setItem(DEVICE_CODE_STORAGE_KEY, normalized);
+      else globalThis.localStorage?.removeItem(DEVICE_CODE_STORAGE_KEY);
+    } catch { /* storage unavailable */ }
+  }
+
+  /** Enables/disables the client-replica write guard (see assertReplicaWriteAllowed). */
+  public static setReplicaGuard(enabled: boolean): void {
+    getDatabaseManagerState().replicaGuard = enabled;
+  }
+
+  /**
+   * Runs `fn` with the client-replica write guard lifted. Only for LAN offline
+   * mode, where a sale must be recorded locally because the Host is unreachable.
+   */
+  public static withReplicaGuardLifted<T>(fn: () => T): T {
+    const state = getDatabaseManagerState();
+    const previous = state.replicaGuard;
+    state.replicaGuard = false;
+    try { return fn(); } finally { state.replicaGuard = previous; }
+  }
+
+  public static getDeviceCode(): string {
+    return getDeviceCode();
+  }
+
   /**
    * Initializes only the sql.js engine with an empty in-memory database.
    * Used inside the database Web Worker, which must NOT read the persisted
@@ -228,6 +259,11 @@ export class DatabaseManager {
    */
   public exportDatabaseBytes(): Uint8Array {
     return exportDatabaseBytes(this);
+  }
+
+  /** Credential-free copy for LAN client replicas. */
+  public exportReplicaSnapshot(): Uint8Array {
+    return exportReplicaSnapshotBytes(this);
   }
 
   /**

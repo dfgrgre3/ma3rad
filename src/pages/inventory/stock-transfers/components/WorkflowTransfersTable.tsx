@@ -2,6 +2,8 @@ import React from 'react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { TransferStatusBadge } from './TransferStatusBadge';
 import type { WorkflowTransfersTableProps } from '../../../../types/inventory/stockTransfers';
+import { useProductsActivityCopy } from '../../../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../../../config/productsActivityCopy';
 
 export const WorkflowTransfersTable: React.FC<WorkflowTransfersTableProps> = ({
   transfers,
@@ -16,17 +18,20 @@ export const WorkflowTransfersTable: React.FC<WorkflowTransfersTableProps> = ({
   onPrepare,
   onDispatch,
   onOpenReceive,
-}) => (
+}) => {
+  const pc = useProductsActivityCopy();
+  const tpl = (t: string, vars: Record<string, string | number>) => prodTpl(t, vars);
+  return (
   <div className="bg-surface rounded-2xl border border-line shadow-sm overflow-hidden">
     <DataTable
-      ariaLabel="أوامر تحويل المخزون"
+      ariaLabel={pc.trfWfAria}
       rows={transfers}
       rowKey={(t: any) => String(t.id)}
       dense
       tableClassName="text-xs"
       columns={[
         {
-          key: 'num', header: 'رقم التحويل / التاريخ',
+          key: 'num', header: pc.trfColNumDate,
           render: (t: any) => (
             <span className="block">
               <span className="block font-mono font-black text-ink">{t.transferNumber}</span>
@@ -35,7 +40,7 @@ export const WorkflowTransfersTable: React.FC<WorkflowTransfersTableProps> = ({
           ),
         },
         {
-          key: 'from', header: 'من مخزن',
+          key: 'from', header: pc.trfColFromWh,
           render: (t: any) => (
             <span className="block">
               <span className="block font-bold text-ink">{t.fromWarehouseName}</span>
@@ -44,77 +49,77 @@ export const WorkflowTransfersTable: React.FC<WorkflowTransfersTableProps> = ({
           ),
         },
         {
-          key: 'to', header: 'إلى مخزن',
+          key: 'to', header: pc.trfColToWh,
           render: (t: any) => (
             <span className="block">
               <span className="block font-bold text-primary">{t.toWarehouseName}</span>
               {t.toSiteName && <span className="block text-[10px] text-muted">{t.toSiteName}</span>}
               {t.isInterSite && (
-                <span className="mt-0.5 inline-block rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-primary">بين المصانع</span>
+                <span className="mt-0.5 inline-block rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-primary">{pc.trfInterSiteTag}</span>
               )}
             </span>
           ),
         },
-        { key: 'items', header: 'عدد الأصناف', align: 'center', render: (t: any) => <span className="font-bold text-ink-secondary">{t.itemsCount} صنف</span> },
-        { key: 'qty', header: 'الكمية المطلوبة', align: 'center', render: (t: any) => <span className="font-mono font-black text-ink">{t.quantitySummary}</span> },
+        { key: 'items', header: pc.trfColItems, align: 'center', render: (t: any) => <span className="font-bold text-ink-secondary">{tpl(pc.trfItemsCountTemplate, { count: t.itemsCount })}</span> },
+        { key: 'qty', header: pc.trfColQtyReq, align: 'center', render: (t: any) => <span className="font-mono font-black text-ink">{t.quantitySummary}</span> },
         {
-          key: 'ship', header: 'المشحون / المستلم', align: 'center',
+          key: 'ship', header: pc.trfColShipRecv, align: 'center',
           render: (t: any) => (
             <span className="block font-mono">
-              <span className="block">مشحون: {t.shippedSummary}</span>
-              <span className="block font-bold text-success">مستلم: {t.receivedSummary}</span>
-              {t.totalLostM2 > 0 && <span className="block text-[10px] font-bold text-danger">فقد: {t.lostSummary}</span>}
+              <span className="block">{tpl(pc.trfShippedLabel, { value: t.shippedSummary })}</span>
+              <span className="block font-bold text-success">{tpl(pc.trfReceivedLabel, { value: t.receivedSummary })}</span>
+              {t.totalLostM2 > 0 && <span className="block text-[10px] font-bold text-danger">{tpl(pc.trfLostLabel, { value: t.lostSummary })}</span>}
             </span>
           ),
         },
-        { key: 'status', header: 'الحالة', align: 'center', render: (t: any) => <TransferStatusBadge status={t.status} /> },
+        { key: 'status', header: pc.trfColStatus, align: 'center', render: (t: any) => <TransferStatusBadge status={t.status} /> },
         {
-          key: 'actions', header: 'الإجراءات والمراحل', align: 'center',
+          key: 'actions', header: pc.trfColActions, align: 'center',
           render: (t: any) => (
             <span className="flex flex-wrap items-center justify-center gap-1.5">
               <button onClick={() => onViewDetails(t)} className="rounded-lg border border-line px-2.5 py-1 text-xs font-bold text-ink-secondary hover:bg-surface-sunken">
-                التفاصيل
+                {pc.trfActDetails}
               </button>
               {t.status === 'DRAFT' && canCreate && onSubmitDraft && (
                 <button onClick={() => onSubmitDraft(t.id)} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-bold text-white hover:bg-primary">
-                  إرسال للاعتماد
+                  {pc.trfActSubmit}
                 </button>
               )}
               {t.status === 'DRAFT' && canApprove && (
                 <button onClick={() => onReject(t.id)} className="rounded-lg bg-danger-soft px-2.5 py-1 text-xs font-bold text-danger">
-                  إلغاء
+                  {pc.cancelLabel}
                 </button>
               )}
               {t.status === 'REQUESTED' && canApprove && (
                 <>
                   <button onClick={() => onApprove(t.id)} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-bold text-white hover:bg-primary">
-                    اعتماد
+                    {pc.trfActApprove}
                   </button>
                   <button onClick={() => onReject(t.id)} className="rounded-lg bg-danger-soft px-2.5 py-1 text-xs font-bold text-danger hover:bg-danger-soft">
-                    رفض
+                    {pc.trfActReject}
                   </button>
                 </>
               )}
               {t.status === 'APPROVED' && canExecute && (
                 <button onClick={() => onPrepare(t.id)} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-bold text-white hover:bg-primary">
-                  بدء التجهيز
+                  {pc.trfActPrepare}
                 </button>
               )}
               {t.status === 'PREPARING' && canExecute && (
                 <button onClick={() => onDispatch(t.id)} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-bold text-white hover:bg-primary">
-                  إرسال وشحن
+                  {pc.trfActDispatch}
                 </button>
               )}
               {t.status === 'IN_TRANSIT' && (
                 <>
                   {canReceive && (
                     <button onClick={() => onOpenReceive(t)} className="rounded-lg bg-success px-3 py-1 text-xs font-bold text-white hover:bg-success">
-                      استلام البضاعة
+                      {pc.trfActReceive}
                     </button>
                   )}
                   {canApprove && (
-                    <button onClick={() => onReject(t.id)} className="rounded-lg bg-danger-soft px-2.5 py-1 text-xs font-bold text-danger" title="رفض وإرجاع للمصدر">
-                      رفض
+                    <button onClick={() => onReject(t.id)} className="rounded-lg bg-danger-soft px-2.5 py-1 text-xs font-bold text-danger" title={pc.trfRejectTitle}>
+                      {pc.trfActReject}
                     </button>
                   )}
                 </>
@@ -123,7 +128,8 @@ export const WorkflowTransfersTable: React.FC<WorkflowTransfersTableProps> = ({
           ),
         },
       ]}
-      emptyTitle="لا توجد أوامر تحويل في هذه الحالة"
+      emptyTitle={pc.trfWfEmpty}
     />
   </div>
-);
+  );
+};

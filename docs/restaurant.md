@@ -21,7 +21,7 @@
 ## 2. البنية التقنية
 
 ```
-src/pages/restaurant/            ← 19 صفحة React (واجهة المستخدم)
+src/pages/restaurant/            ← صفحات React للموديول (تفصيل المسارات في القسم 3)
 src/services/domains/restaurant/ ← 6 خدمات دومين + types.ts
 src/database/migrations/         ← جداول restaurant_* (part164–part321 وغيرها)
 src/config/moduleRegistry.ts     ← تعريف الموديول
@@ -38,9 +38,14 @@ test/restaurant.test.ts          ← اختبارات
 | `RestaurantService` | `RestaurantService.ts` (~1140 سطر) | الأقسام، الطاولات، الطلبات، عناصرها، المطبخ (KDS)، الفوترة، الحجوزات، قائمة الانتظار، KPIs لوحة التحكم |
 | `RestaurantMenuService` | `RestaurantMenuService.ts` | فئات المنيو، محطات التحضير، أصناف المنيو، مجموعات الإضافات والمعدّلات |
 | `RestaurantDeliveryService` | `RestaurantDeliveryService.ts` | مناطق التوصيل، طلبات التوصيل الداخلي، تعيين السائقين، تسويات السائقين، طلبات المنصات الخارجية |
-| `RestaurantEngagementService` | `RestaurantEngagementService.ts` | نقاط الولاء، الكوبونات، التقييمات/الشكاوى |
+| `RestaurantEngagementService` | `RestaurantEngagementService.ts` | نقاط الولاء، العروض الشخصية بحسب مشتريات العميل، الكوبونات، التقييمات/الشكاوى |
 | `RestaurantRecipeService` | `RestaurantRecipeService.ts` | الوصفات (BOM) وربطها بأصناف المنيو وحساب التكلفة |
 | `RestaurantReportsService` | `RestaurantReportsService.ts` | `getDashboard()` (نظرة عامة شاملة للوحة التحكم) + تقارير: مبيعات بالساعة، أكثر الأصناف، أوقات تحضير المطبخ، مبيعات بالفروع، مرتجعات/إلغاءات، مبيعات بالنادل |
+| `RestaurantDashboardLiveService` | `RestaurantDashboardLiveService.ts` | تجميعات لوحة التحكم: خط المطبخ اللحظي، إحصاءات الفترة (ملغاة، خصومات، متوسط زمن الطلب، العملاء جدد/عائدون)، مبيعات وتقييمات الموظفين، المخزون الراكد، فروق الجرد، فروق إغلاق الخزينة، ملخص التقييمات |
+| `RestaurantTaskService` | `RestaurantTaskService.ts` | إسناد مهام الموظفين، مواعيدها، أدلة التنفيذ، ومراجعة المدير |
+| `RestaurantKitchenMetricsService` | `RestaurantKitchenMetricsService.ts` | أزمنة التحضير والتأخير والإلغاء ومؤشرات محطات المطبخ |
+| `RestaurantProfitLeakService` | `RestaurantProfitLeakService.ts` | كشف الانحرافات بين استهلاك الوصفات الفعلي والنظري، والهالك والخصومات والمرتجعات |
+| `RestaurantBranchComparisonService` | `RestaurantBranchComparisonService.ts` | مقارنة مؤشرات المبيعات والتكلفة والخدمة والهالك بين الفروع |
 
 كل خدمة تتبع نفس النمط: `requirePermission()` يتحقق من تفعيل الموديول + `AuthService.requireAuth()` + `PermissionService.require()`، وتقييد الفروع عبر `BranchAccessService`، وتسجيل العمليات في سجل التدقيق (audit).
 
@@ -57,11 +62,13 @@ test/restaurant.test.ts          ← اختبارات
 | `/restaurant/pos` | `RestaurantPosPage` | نقطة البيع — اختيار الأصناف والإضافات، إرسال للمطبخ أو التحصيل (500 سطر، أكبر صفحة) |
 | `/restaurant/orders` | `RestaurantOrdersPage` | الطلبات النشطة والسجل الكامل مع التفاصيل والإجراءات |
 | `/restaurant/kitchen` | `RestaurantKitchenPage` | شاشة المطبخ KDS — تتبع التحضير حسب محطات العمل، تحديث تلقائي كل 15 ثانية |
+| `/restaurant/tasks` | `RestaurantTasksPage` | دورة المهمة من الإسناد والموعد إلى رفع الدليل ومراجعة المدير |
 | `/restaurant/tables` | `RestaurantTablesPage` | إدارة أقسام الصالة والطاولات |
-| `/restaurant/menu` | `RestaurantMenuPage` | إدارة المنيو — الأصناف والفئات والتوفر اليومي |
+| `/restaurant/menu` | `RestaurantMenuPage` | إدارة المنيو — الأصناف والفئات، مع منشئ موحد لإنشاء/ربط المنتجات والأسعار والوصفات والإضافات والنشر |
 | `/restaurant/modifiers` | `RestaurantModifiersPage` | مجموعات الإضافات (Modifiers) وخياراتها — تظهر عند اختيار الصنف في POS |
 | `/restaurant/recipes` | `RestaurantRecipesPage` | الوصفات (BOM) — مكونات كل صنف وحساب التكلفة والهامش تلقائياً |
 | `/restaurant/shifts` | `RestaurantShiftsPage` | ورديات الكاشير — فتح/إغلاق ورديات الصناديق وعدّ النقدية (عبر `CashierService`) |
+| `/restaurant/staff` | `RestaurantStaffPage` | طاقم المطعم — حضور الموظفين وربطه بجدول الورديات المنشور واحتياجات العمالة حسب الفرع والمسمى |
 | `/restaurant/reservations` | `RestaurantReservationsPage` | الحجوزات وقائمة الانتظار |
 | `/restaurant/delivery` | `RestaurantDeliveryPage` | طلبات التوصيل الداخلي ومناطق التوصيل |
 | `/restaurant/delivery/dispatch` | `RestaurantDispatchPage` | السائقون النشطون وأحمالهم اليومية وتسويات المستحقات |
@@ -71,6 +78,19 @@ test/restaurant.test.ts          ← اختبارات
 | `/restaurant/feedback` | `RestaurantFeedbackPage` | تقييمات العملاء — متوسط التقييم والملاحظات والشكاوى والردود |
 | `/restaurant/reports` | `RestaurantReportsPage` | تقارير المطعم الشاملة |
 | `/restaurant/settings` | `RestaurantSettingsPage` | إعدادات المطعم ومحطات التحضير |
+
+### منشئ منتجات المطعم
+
+يُفتح محرر المنتج من صفحة `/restaurant/menu` للإضافة والتعديل، مع بقاء جدول المنيو وصفحات الإدارة الجماعية مستقلة. يتكون من سبعة تبويبات: البيانات الأساسية، الأسعار والأحجام، الوصفة والمكونات، الإضافات، التحضير، المخزون والتكلفة، والفروع والتوفر.
+
+- يمكن إنشاء منتج كتالوج جديد عبر `ProductService` أو ربط منتج موجود دون تعديل بياناته الأساسية.
+- تنسيق `RestaurantProductBuilderService` يحفظ المنتج والمنيو والأحجام والمجموعات والوصفات والفروع داخل معاملة واحدة.
+- الوصفة تدعم التحويل لوحدة المنتج الأساسية، نسبة الهالك، وخطط الأحجام؛ وتُحسب التكلفة والهامش بعد تحويل الكميات للوحدة الأساسية.
+- وصفات خيارات الإضافة تحفظ مكوناتها وهالكها وتكلفتها، وتُضمّن كمياتها الفعلية في استهلاك المخزون عند الفوترة.
+- تبويب المخزون يعرض الرصيد المتاح بعد المحجوزات في مخازن الفرع، ونقص المكونات وإمكانية الإنتاج من الوصفة الحالية.
+- يمكن تعيين أسعار قوائم البيع الموجودة للمنتج داخل تبويب الأسعار؛ الحفظ الموحد ينشئ أو يحدّث هذه الأسعار مع بقية بيانات الصنف.
+- حالة المسودة لا تظهر في POS. النشر يتحقق من البيانات، وتُطبق قنوات البيع وأوقات التوفر على قائمة POS.
+- صفحات الوصفات والإضافات الحالية ما زالت متاحة للإدارة المستقلة.
 
 ---
 
@@ -92,26 +112,29 @@ test/restaurant.test.ts          ← اختبارات
 | `restaurant_order_item_modifiers` | إضافات كل صنف في الطلب |
 | `restaurant_order_item_components` | مكونات الكومبو (combo items) |
 | `restaurant_kitchen_stations` | محطات التحضير (مطبخ ساخن، بار، حلويات…) مع وجهة طباعة `printer_target` |
+| `restaurant_kitchen_events` | سجل انتقالات حالات أصناف المطبخ مع المحطة والسبب وهوية المنفذ والتوقيت |
 
 ### المنيو
 
 | الجدول | الوصف |
 |---|---|
 | `restaurant_menu_categories` | فئات المنيو (اسم عربي/إنجليزي، صورة، أيقونة، ساعات توفر `available_from/until`) |
-| `restaurant_menu_items` | أصناف المنيو — مرتبطة بمنتجات المخزون: سعر، صورة، مستوى حدة، مسببات حساسية، مميز، متوفر/مخفي، محطة |
+| `restaurant_menu_items` | أصناف المنيو المرتبطة بالكتالوج: الأسعار والصورة والحدة والحساسية والمحطة والتوفر وحالة النشر |
+| `restaurant_menu_item_service_modes` | قنوات البيع المسموحة للصنف (داخل المطعم، سفري، توصيل، كاونتر) |
 | `restaurant_menu_item_details` | تفاصيل إضافية للصنف |
 | `restaurant_menu_item_groups` | مجموعات الأصناف داخل المنيو |
 | `restaurant_menu_branch_available` | توفر المنيو حسب الفرع |
 | `restaurant_modifier_groups` / `restaurant_modifiers` | مجموعات الإضافات (مطلوبة؟ min/max اختيار) والخيارات بأسعار |
 | `restaurant_item_modifier_map` / `restaurant_menu_item_groups` | ربط الأصناف بمجموعات الإضافات |
 | `restaurant_combo_items` | مكونات الكومبو بوكس |
-| `restaurant_price_lists` / `restaurant_price_list_items` / `restaurant_price_lists_branch` | قوائم أسعار (مخططة/جاهزة في المخطط) |
+| `restaurant_price_lists` / `restaurant_price_list_items` | قوائم أسعار حسب الفرع والقناة؛ تتضمن فترة تفعيل اختيارية وسعرًا بديلًا لكل منتج |
 
 ### الوصفات والتصنيع
 
 | الجدول | الوصف |
 |---|---|
-| `restaurant_recipes` / `restaurant_recipe_items` | الوصفات (BOM): مكونات كل صنف منيو بكميات — تُستخدم لحساب تكلفة الهامش وتوليد أوامر إنتاج |
+| `restaurant_recipes` / `restaurant_recipe_items` | الوصفات (BOM): مكونات الصنف وكمياتها ووحداتها وهالكها — لحساب التكلفة واستهلاك المخزون والتصنيع |
+| `restaurant_modifier_recipe_items` | مكونات وهالك وصفة كل خيار إضافة؛ تُخصم عند اختيار الإضافة في الطلب |
 
 ### الحجوزات والتشغيل
 
@@ -136,8 +159,16 @@ test/restaurant.test.ts          ← اختبارات
 |---|---|
 | `restaurant_loyalty_accounts` | حسابات نقاط الولاء لكل عميل (رصيد، تجميد) |
 | `restaurant_loyalty_transactions` | حركات النقاط: EARN/REDEEM/ADJUST مع الرصيد بعد الحركة |
+| `restaurant_loyalty_personalized_offers` | عروض مرتبطة بعميل وصنف من مشترياته، بكود وانتهاء وصرف لمرة واحدة |
 | `restaurant_coupons` / `restaurant_coupon_redemptions` | الكوبونات (PERCENT/FIXED، حد أدنى، حد استخدام، فترة سريان) وسجل الاستخدام |
 | `restaurant_feedback` | تقييمات العملاء: تقييم، تعليق، شكوى، رد مع ردّ حقيقي `responded_at` |
+
+### المهام والأدلة
+
+| الجدول | الوصف |
+|---|---|
+| `restaurant_tasks` | عنوان المهمة وتفاصيلها والفرع والموظف المسند إليه والموعد والحالة والمراجع |
+| `restaurant_task_evidence` | أدلة التنفيذ (JPEG/PNG/WebP/PDF بحد أقصى 2 ميجابايت)، مع اسم الرافع والتوقيت |
 
 ### أعلام تشغيلية
 
@@ -191,6 +222,7 @@ test/restaurant.test.ts          ← اختبارات
 6. يحدّث حالة الطاولة: `needs_cleaning = 1` وإخلاء النادل.
 7. يدعم خصماً يدوياً، رسوم خدمة، ضريبة، وكوبون (`couponCode`) — مع استدعاء الكوبونات من `RestaurantEngagementService`.
 8. عند النجاح: الطلب `BILLED`، والفاتورة تدخل دورة المبيعات/المحاسبة/المخزون.
+9. في الفوترة الجزئية، يرتبط كل صنف بالفاتورة التي حُصّل عليها ويبقى محفوظاً مع أحداث المطبخ؛ ويظهر في الطلب المفتوح فقط ما لم تتم فوترته بعد.
 
 ### 5.4 الوصفات والتصنيع
 
@@ -201,7 +233,7 @@ test/restaurant.test.ts          ← اختبارات
 ### 5.5 التوصيل
 
 - **داخلي:** `restaurant_delivery_zones` (مناطق برسوم) → الطلب بحالة `DELIVERY` ينشئ سجل `restaurant_delivery_orders` عبر `ensureDeliveryOrder` → تعيين سائق (`assignDriver`) → تتبع الحالات → إثبات تسليم (`proofNote`) → تسويات السائقين (`restaurant_driver_settlements`) بمبالغ مستحقة وفترات دفع.
-- **خارجي:** صفحة `external-delivery` لاستيراد طلبات Talabat / HungerStation يدوياً عبر `importExternalOrder` ومزامنة حالاتها، مع ربطها بطلب داخلي `restaurantOrderId`.
+- **خارجي:** صفحة `external-delivery` لاستيراد طلبات Talabat / HungerStation يدوياً عبر `importExternalOrder` ومزامنة حالاتها؛ عند قبول طلب خارجي يُنشأ سجل التوصيل الداخلي ويرتبط بالطلب عبر `restaurantOrderId` ليصل إلى شاشة التوزيع.
 
 ### 5.6 الولاء والكوبونات والتقييمات
 
@@ -217,32 +249,100 @@ test/restaurant.test.ts          ← اختبارات
 
 ---
 
-## 6. الصلاحيات (Permissions)
+## 6. الصلاحيات والأدوار والموافقات (RBAC & Approvals)
 
-الموديول `RESTAURANT` في `src/services/domains/auth/permissions/catalog/businessPermissions.ts` — 16 صلاحية:
+الصلاحيات مُعرَّفة في الموديول `RESTAURANT` داخل `src/services/domains/auth/permissions/catalog/businessPermissions.ts`.
 
-| الصلاحية | الوصف |
+### 6.1 مستويات الصلاحية
+
+كل نطاق تشغيلي يحمل لاحقة المستوى المطلوبة، بدل صلاحية عامة واحدة:
+
+| المستوى | مثال |
 |---|---|
-| `restaurant.view` | عرض المطعم والطلبات |
-| `restaurant.manage` | إدارة المطعم والطاولات |
-| `restaurant.orders.create` | إنشاء طلب مطعم |
-| `restaurant.orders.update` | تعديل طلب مطعم |
-| `restaurant.menu.view` / `restaurant.menu.manage` | عرض / إدارة المنيو والفئات |
-| `restaurant.recipes.manage` | إدارة الوصفات |
-| `restaurant.kitchen.manage` | إدارة شاشة المطبخ وحالات التحضير |
-| `restaurant.reservations.manage` | إدارة الحجوزات وقائمة الانتظار |
-| `restaurant.delivery.manage` | إدارة التوصيل والسائقين |
-| `restaurant.loyalty.manage` | إدارة نقاط الولاء |
-| `restaurant.coupons.manage` | إدارة الكوبونات |
-| `restaurant.feedback.manage` | إدارة تقييمات العملاء |
-| `restaurant.reports.view` | عرض التقارير |
-| `restaurant.reports.export` | تصدير تقارير المطعم |
-| `restaurant.settings.manage` | إدارة الإعدادات |
+| مشاهدة | `restaurant.orders.view` |
+| إضافة | `restaurant.orders.create` |
+| تعديل | `restaurant.orders.update` |
+| حذف | `restaurant.orders.delete` |
+| اعتماد | `restaurant.orders.approve` / `restaurant.waste.approve` |
+| إلغاء | `restaurant.orders.cancel` / `restaurant.invoices.cancel` |
+| استرجاع | `restaurant.orders.reverse` / `restaurant.invoices.refund` |
+| تصدير | `restaurant.orders.export` / `restaurant.reports.export` |
+| التقارير | `restaurant.reports.view` |
+| إدارة المستخدمين | `restaurant.staff.manage` / `restaurant.staff.permissions` |
+| إعدادات الفرع | `restaurant.settings.branch` |
 
-- الأدوار الافتراضية في `roleDefaults.ts` تمنح النادل: `view` + `orders.create` + `orders.update` + `menu.view`.
-- صلاحيات المسارات في `routePermissions.ts` تتحكم في الوصول لكل صفحة.
-- **تعدد الفروع:** `BranchAccessService` يقيّد كل استعلام بنطاق الفروع المسموح للمستخدم (`sqlScope`).
-- **التدقيق:** كل عملية حفظ/إلغاء/تحصيل تُسجَّل في سجل التدقيق مع المستخدم والقيم.
+النطاقات المغطاة: الطلبات، الفواتير، الخصومات، المنيو، الوصفات، المطبخ، الصالة والطاولات، الحجوزات، الهالك، التوصيل والسائقون، الولاء والكوبونات والتقييمات، الموظفون، المخزون والمشتريات، المالية، التقارير، الإعدادات، وسجل التدقيق.
+
+### 6.2 الأدوار
+
+`src/config/business-profiles/restaurant.json` يعرّف 18 دوراً قابلاً للتخصيص:
+
+`SAAS_OWNER` (مالك النظام)، `RESTAURANT_OWNER` (مالك المطعم)، `RESTAURANT_GENERAL_MANAGER` (المدير العام)، `RESTAURANT_BRANCH_MANAGER` (مدير الفرع)، `RESTAURANT_OPERATIONS_MANAGER` (مدير التشغيل)، `RESTAURANT_ACCOUNTANT` (المحاسب)، `RESTAURANT_WAREHOUSE_MANAGER` (مدير المخازن)، `RESTAURANT_PURCHASING` (المشتريات)، `RESTAURANT_CASHIER` (الكاشير)، `RESTAURANT_WAITER` (الكابتن/النادل)، `RESTAURANT_CHEF` (الشيف)، `RESTAURANT_KITCHEN_MANAGER` (مدير المطبخ)، `RESTAURANT_DELIVERY_OFFICER` (مسؤول التوصيل)، `RESTAURANT_DRIVER` (السائق)، `RESTAURANT_HR` (الموارد البشرية)، `RESTAURANT_CUSTOMER_SERVICE` (خدمة العملاء)، `RESTAURANT_AUDITOR` (المراجع)، و`RESTAURANT_MANAGER` (مدير مطعم).
+
+- **نفس المسمى ≠ نفس الصلاحيات:** يمكن تخصيص صلاحيات كل مستخدم على حدة عبر `UserPermissionService` (منح/منع) مع نطاقات (فرع/مخزن/شركة)، دون تغيير الدور نفسه.
+- تُطبَّق اقتراحات أدوار الملف التجاري عبر `BusinessProfileService.applyPermissionsFromSettings()` بشكل غير هدّام (يضيف فقط).
+- صلاحيات المسارات في `routePermissions.ts` تتحكم في الوصول لكل صفحة، و`BranchAccessService` يقيّد الاستعلامات بنطاق الفروع.
+
+### 6.3 الموافقات متعددة المستويات
+
+العمليات الحساسة تمرّ عبر `OperationApprovalGate` وسياسات `approval_policies`:
+
+1. المنفّذ (مثل موظف المخزن) يطلب العملية → تُنشأ `approval_request` بحالة `PENDING`.
+2. المراجع الأول (مدير المخزن) يعتمد.
+3. المعتمد النهائي (مدير الفرع) يعتمد حسب `minApprovals` وسلسلة القسم.
+4. بعد الاعتماد تُنفَّذ الحركة تلقائياً (مثلاً خصم/تحويل المخزون) ويُستهلك الاعتماد داخل نفس المعاملة.
+
+عمليات المطعم المتاحة في إعدادات السياسات: `restaurant.order.cancel` و`restaurant.invoice.discount` (مربوطتان بالتنفيذ الفعلي)، إضافةً إلى `restaurant.invoice.void`، `restaurant.waste.writeoff`، `restaurant.stock.transfer`، `restaurant.purchase.request`، `restaurant.purchase.approve`، `restaurant.staff.permissions`.
+
+> تحويل المخزون بين المخازن/الفروع يستخدم سياسة `inventory.transfer.create` الجاهزة والمتكاملة بالفعل: موظف المخزن ينشئ الطلب، ثم يعتمده مدير المخزن ومدير الفرع حسب `approverRoles` و`minApprovals`، وبعد الاعتماد تُرحَّل الحركة تلقائياً.
+
+كل سياسة تحدد: الوضع (`DIRECT` / `APPROVAL` / `DISABLED`)، أدوار المنفّذ والمعتمد، الحد المالي (`maxValue`)، عدد الاعتمادات، ومنع اعتماد الطالب لنفسه. الوضع الافتراضي `DIRECT` حتى لا تتأثر العمليات القائمة قبل ضبط السياسة.
+
+- **التدقيق:** كل عملية حفظ/إلغاء/تحصيل/اعتماد تُسجَّل في سجل التدقيق مع المستخدم والقيم.
+
+### 6.4 نماذج التشغيل والطبقات الثلاث (Operating Models)
+
+`src/config/restaurantOperatingModels.ts` يعرّف ثلاثة مساحات عمل وثمانية نماذج تشغيل، ويطبّقها `RestaurantOperatingModelService` (إعداد `restaurant.operating_model`):
+
+| الطبقة | الغرض |
+|---|---|
+| `OPERATIONS` | شاشات الموظف اليومية: POS، الصالة، المطبخ، التوصيل، الورديات |
+| `MANAGEMENT` | المتابعة والاعتماد: الطلبات، الهالك، المخزون، المستخدمون، الإعدادات، التدقيق |
+| `INTELLIGENCE` | التحليل: التقارير والمبيعات والأصناف والفروع والولاء والتقييمات |
+
+النماذج: `QSR` (وجبات سريعة)، `FULL_SERVICE` (خدمة كاملة — الافتراضي)، `CAFE` (كافيه)، `HYBRID` (مطعم وكافيه)، `CLOUD_KITCHEN` (مطبخ سحابي)، `CHAIN` (سلسلة فروع)، `DELIVERY_FIRST` (توصيل أولاً)، `RESERVATION_FIRST` (حجوزات وطاولات).
+
+كل نموذج يحدد: الموديولات المفعلة، أنماط الخدمة (`DINE_IN/TAKEAWAY/DELIVERY/COUNTER`)، القدرات الإضافية (طاولات، حجوزات، توصيل، ولاء…)، مسارات كل طبقة، الـ KPIs، والأدوار المقترحة. التطبيق **يخفي ولا يحذف**: أي شاشة يمكن إظهارها لاحقاً بتغيير النموذج أو إضافة قدرة.
+
+- `resolveRestaurantLayer(modelId, path)` يحدد طبقة أي مسار (مع توريث الصفحات الفرعية الحقيقية مثل `/restaurant/settings/stock-policy`).
+- اختيار النموذج يتطلب `restaurant.settings.manage`، ويتم من صفحة إعدادات المطعم (بطاقة «نموذج التشغيل»).
+- `NavigationService` يفلتر عناصر القائمة الجانبية حسب النموذج المختار، مع إبقاء المسارات المباشرة متاحة حسب الصلاحيات (إخفاء لا حذف). تغيير النموذج يبث حدث `restaurant:operating-model-changed` لتحديث التنقل فوراً.
+- **مبدّل مساحات العمل** (`RestaurantWorkspaceSwitcher`): يظهر في غلاف التطبيق بكل صفحات المطعم. اختيار «الكل / تشغيل / إدارة / ذكاء» يُحفظ لكل جهاز في `localStorage` (`restaurant.workspace.layer`) ويضيّق التنقل عبر `isRestaurantPathVisible`، ثم يفتح الصفحة الرئيسية المناسبة للطبقة أو أول وجهة مسموح بها للمستخدم. تتضمن الوجهات التشغيلية حسب الدور شاشة التوصيل للسائق ولوحة التوزيع لمسؤول التوصيل. الوجهات البديلة تُحسب مع تجاهل مرشح الطبقة الحالي، لذلك يمكن الانتقال بين الطبقات دون فقدان روابطها. الافتراضي «الكل».
+- **سلوك النموذج** (`getRestaurantBehavior`): يشتق من قدرات النموذج نمط الخدمة الافتراضي للطلب الجديد، وإظهار الطاولة/النادل، وأهمية التوصيل والحجوزات، وسِمَة الخدمة السريعة. POS يستخدمه لضبط نمط الطلب الجديد وإخفاء عناصر الطاولة/النادل في نماذج مثل QSR والمطبخ السحابي.
+- لوحة تحكم المطعم تعرض شريط «مؤشرات النموذج» عبر `RestaurantModelKpiService`: يحوّل `kpis` إلى قيم فعلية من التقارير وقاعدة البيانات (طلبات/ساعة، زمن التحضير، متوسط الفاتورة، الإلغاءات، الإشغال/دوران الطاولات، مبيعات النُدُل، أصناف/فاتورة، ساعة الذروة، استبدال الولاء، زمن/تكلفة التوصيل، استحقاق واستغلال السائقين، مزيج الخدمة، مقارنة الفروع، المبيعات الموحدة، نسبة الهالك، طلبات الاعتماد المعلقة، نسبة عدم الحضور، عرابين الحجوزات). كل مؤشر معزول بـ try/catch فلا يُخفي فشل مؤشر واحد بقية المؤشرات.
+- زر «تطبيق الأدوار المقترحة» يستدعي `BusinessProfileService.applyPermissionsFromSettings({ roles: model.defaultRoles })` بشكل غير هدّام: ينشئ أدوار النموذج المختار وصلاحياتها الناقصة فقط، ولا يحذف تخصيصات المدير ولا يمس أدوار النماذج الأخرى. ربط المستخدمين بهذه الأدوار يبقى قراراً إدارياً صريحاً (لم يُؤتمت).
+- زر «تطبيق إعدادات النموذج» (`applySelectedModelDefaults`) يضبط أنماط الخدمة الأربعة على النموذج المختار، ويفعّل موديولاته المقترحة عبر `ModuleRegistryService`. الموديولات الأخرى لا تُعطَّل إلا بخيار `deactivateOthers` الصريح، والتفعيل يتطلب `ui.modules.registry.manage` (وإلا يُطبَّق أنماط الخدمة فقط مع تنبيه).
+
+#### طبقة الذكاء: `RestaurantInsightsService`
+
+خدمة استنتاجات حتمية وقابلة للتفسير (`getInsights`) تبني من بيانات التقارير قائمة ملاحظات مرتبة بالخطورة (`CRITICAL` / `WARNING` / `OPPORTUNITY` / `INFO`)، وكل ملاحظة تحمل رقماً ومساراً للتنفيذ. القواعد الحالية:
+
+- اتجاه المبيعات مقارنة بالفترة السابقة (هبوط/نمو).
+- ساعة الذروة (تجهيز الطاقم والمخزون).
+- أكبر نمط خدمة ونسبته.
+- أصناف تحت حد إعادة الطلب.
+- فواتير غير محصّلة وقيمتها.
+- عدم وجود وردية مفتوحة.
+- نسبة إلغاء الطلبات والأصناف الملغاة.
+- أبطأ الأصناف في المطبخ.
+- تركّز الإيراد على صنف واحد.
+- نسبة الهالك المعتمد إلى المبيعات (لمن يملك `restaurant.waste.view`).
+- مهام المطعم المتأخرة أو المرسلة بانتظار مراجعة المدير (لمن يملك `restaurant.tasks.manage`).
+- طلبات التوصيل الجاهزة التي لم يُعيّن لها سائق (لمن يملك `restaurant.delivery.manage`، مع احترام نطاق الفرع).
+- طلبات التوصيل التي خرجت مع السائق وتجاوزت موعد الوصول المتوقع.
+- طلبات اعتماد عمليات المطعم المعلقة (لمن يملك `approvals.view` أو `approvals.approve`).
+
+تُعرض داخل لوحة التحكم في بطاقة «الذكاء والتحليل».
 
 ---
 
@@ -320,12 +420,14 @@ test/restaurant.test.ts          ← اختبارات
 
 | التقرير | الدالة | المحتوى |
 |---|---|---|
-| المبيعات بالساعة | `salesByHour` | توزيع المبيعات على ساعات اليوم |
-| أكثر الأصناف مبيعاً | `topItems` | Top N أصناف بفلترة تاريخية |
-| أوقات تحضير المطبخ | `kitchenPrepTimes` | الأصناف الأبطأ تحضيراً ( lateKitchenItems في KPI) |
-| المبيعات بالفروع | `salesByBranch` | مقارنة فروع |
+| المبيعات بالساعة | `salesByHour` | توزيع صافي المبيعات وعدد الطلبات على ساعات اليوم، من فواتير المبيعات المرتبطة |
+| أكثر الأصناف مبيعاً | `topItems` | Top N أصناف حسب تفاصيل الفواتير، بما فيها الإضافات والخصومات على السطر |
+| أوقات تحضير المطبخ | `kitchenPrepTimes` | الأصناف الأبطأ تحضيراً، من وقت انتقال أحداث المطبخ بين PREPARING و READY |
+| المبيعات بالفروع | `salesByBranch` | مقارنة صافي مبيعات الفروع من الفواتير المرحلة، بما فيها الفوترة الجزئية |
 | المرتجعات والإلغاءات | `voidAndCancellation` | إحصائيات VOID والإلغاء |
 | مبيعات بالنادل | `salesByWaiter` | أداء Waiters |
+
+تستخدم لوحة المؤشرات إجماليات الفواتير المرتبطة بالطلب بدلاً من إعادة جمع عناصر الطلب المفتوحة؛ لذلك تظل المبيعات صحيحة بعد تقسيم الفاتورة أو حذف الأصناف المفوترة من الطلب، وتُستبعد الفواتير الملغاة وتُخصم المرتجعات من صافي المبيعات.
 
 ---
 
@@ -339,6 +441,28 @@ test/restaurant.test.ts          ← اختبارات
 - `occupiedTables` / `totalTables` — إشغال الصالة
 - `avgTicket` — متوسط قيمة الفاتورة
 - `lateKitchenItems` — أصناف مطبخ متأخرة عن وقت التحضير الافتراضي
+
+
+### أقسام الصفحة الرئيسية (`/restaurant`)
+
+تُعرض الأقسام كـ Widgets مستقلة، ولكل قسم صلاحية عرض (`dashboardLayout.ts`)؛ القسم الذي لا يملك المستخدم صلاحيته لا يظهر ولا يظهر في شاشة التخصيص. الفترات: اليوم، أمس، آخر 7 أيام، هذا الأسبوع، آخر 30 يومًا، هذا الشهر، فترة مخصصة.
+
+| القسم | المحتوى | الصلاحية |
+|---|---|---|
+| إجراءات سريعة | 9 أزرار، يظهر كل زر لمن يملك صلاحية العملية فقط | حسب الزر |
+| التنبيهات | تنبيهات بالخطورة والفرع والوقت والجهة المسؤولة والإجراء (طلبات متأخرة، نفاد/حد الطلب، دفعات منتهية/قريبة الانتهاء، فروق جرد بالنقص، طلبات شراء معلقة، ورديات لم تُغلق، فرق إغلاق الخزينة، ارتفاع الإلغاء، أصناف بخسارة) | `restaurant.view` |
+| مؤشرات الأداء | 8 مؤشرات رئيسية + 4 إضافية. صافي الربح وتكلفة المواد والهامش تتطلب `restaurant.finance.view` | `restaurant.reports.view` |
+| التشغيل المباشر | جديدة/قيد التحضير/جاهزة/متأخرة (20 دقيقة)، طاولات مشغولة ومتاحة، حجوزات قادمة؛ تحديث كل 30 ثانية | `restaurant.view` |
+| تحليل المبيعات | رسم مساحة/أعمدة/خط، مقارنة بفترة سابقة بنفس الطول، إجمالي/خصومات/مرتجعات/صافي، تصدير Excel وPDF | `restaurant.reports.view` |
+| أفضل الأصناف | مبيعات وتكلفة وربح وهامش ومساهمة وصورة، وتصنيف نجم/حصان عمل/لغز/ضعيف من `MenuEngineeringService` | `restaurant.reports.view` |
+| المخزون | نفد، حد الطلب، منتهية/قريبة الانتهاء، راكدة 30 يومًا+، جرد به فروق، طلبات شراء معلقة | `restaurant.inventory.view` أو `restaurant.reports.view` |
+| الموظفون | حاضرون/متأخرون/غائبون، مبيعات وزمن تنفيذ وتقييم وإلغاءات وخصومات لكل موظف (أرقام خام تُقرأ مع حجم العمل) | `restaurant.staff.view` أو `restaurant.reports.view` |
+
+**منشئ لوحة التحكم:** إظهار/إخفاء وترتيب الأقسام، عدة تخطيطات وتخطيط افتراضي، وحفظ تخطيط كقالب لدور المستخدم (يتطلب `restaurant.settings.manage`). يُحفظ في `localStorage` على الجهاز، ولا يتزامن بين الأجهزة.
+
+**تعريفات:** إجمالي المبيعات قبل المرتجعات وليس الإيراد المحصّل؛ تكلفة المواد من وصفات الأصناف المباعة فقط (تُعرض نسبة التغطية)؛ المخزون الراكد = رصيد متاح دون حركة صرف 30 يومًا (`STAGNANT_DAYS`).
+
+**غير متوفر بعد:** تنبيه الأجهزة غير المتصلة (يحتاج نبضة اتصال وجدولًا لها).
 
 ---
 
@@ -357,4 +481,57 @@ test/restaurant.test.ts          ← اختبارات
 - **تكامل المنصات الخارجية** (Talabat/HungerStation) يعمل حالياً بالاستيراد/المزامنة اليدوي — لا يوجد webhook تلقائي في `central-server`.
 - **شاشة العميل (Customer Display):** زر «شاشة العميل» في POS يفتح نافذة `about:blank` ثانية (`restaurantCustomerDisplay.ts`) تعرض السلة/الطلب المرسل/إيصال الدفع للعميل — نفس نمط شاشة البيع الرئيسي، بدون وصول لقاعدة البيانات.
 - **الطباعة:** المحطات تحمل `printer_target` كوجهة منطقية؛ التنفيذ الفعلي للطباعة يعتمد على بنية الطباعة في النظام.
+- **طاقم المطعم:** صفحة `/restaurant/staff` تعرض موظفي الفرع وسجل الحضور والوردية المنشورة من سجلات HR نفسها، وتدير احتياج العمالة على مستوى المنطقة والوردية. تُحفظ الاحتياجات في `hr_shift_labor_requirements` بمعرّف منطقة `restaurant:*` لتجنب خلطها باحتياجات التصنيع؛ وتبقى جدولة الموظفين وتعديل الحضور عبر أدوات HR القائمة.
 - الوثائق القديمة في `docs/details/services-*.md` قد تغطي جزءاً من هذه الخدمات ضمن ملفات مجمعة.
+
+---
+
+## 13. رقابة سجل المطعم (Tamper-Evident Audit)
+
+- **الهجرة:** `src/database/migrations/part346.ts` — تضيف إلى `audit_logs` الأعمدة `prev_hash`، `record_hash`، `source`، `status`، `reason`، `page`، `session_id`، مع trigger يمنع التعديل والحذف المباشرين (append-only)، وفهارس للفحص.
+- **الكاتب المركزي:** `src/services/domains/security/auditWriter.ts` يربط كل عملية بسابقتها عبر SHA-256 (المساعد `src/services/domains/security/auditHash.ts`)، ويملأ `old_values` و`new_values` وهوية المستخدم والزمن.
+- **خدمة الفحص:** `src/services/domains/restaurant/RestaurantAuditIntegrityService.ts` — `verifyChain()` يعيد حساب كل بصمة ويكشف أي تلاعب (BROKEN_LINK / HASH_MISMATCH / MISSING_HASH)، و`getEntries()` يعرض القيم قبل/بعد، و`isAppendOnlyEnforced()` يتحقق من الـ triggers.
+- **الصفحة:** `/restaurant/audit` — `src/pages/restaurant/audit/RestaurantAuditIntegrityPage.tsx`.
+- **الصلاحيات:** `restaurant.audit.view`، `restaurant.audit.verify`.
+- **الاختبارات:** `test/restaurant-audit-integrity.test.ts` (4 اختبارات: الهجرة، السلسلة، كشف التلاعب، منع التعديل/الحذف).
+
+---
+
+## 14. كاشف تسريب الأرباح (Profit Leak Detection)
+
+- **الهجرة:** `src/database/migrations/part347.ts` — جدول `restaurant_profit_leak_alerts` وجدول `restaurant_profit_leak_settings` (عتبات قابلة للضبط).
+- **الخدمة:** `src/services/domains/restaurant/RestaurantProfitLeakService.ts` — `runDetection(from, to)` تفحص خمسة أنواع:
+  1. `CONSUMPTION_VARIANCE` — مقارنة الاستهلاك النظري والفعلي لكل منتج بوحدة قياسه، بما فيها المواد المصروفة دون استهلاك نظري.
+  2. `UNUSUAL_WASTE` — قيمة الهالك المعتمد كنسبة من مبيعات الفرع نفسه.
+  3. `SUSPICIOUS_DISCOUNT` — خصم يتجاوز نسبة من قيمة الطلب.
+  4. `SUSPICIOUS_RETURN` — مرتجع بعد ساعات تتجاوز العتبة.
+  5. `MISSING_CONSUMPTION` — طلب مفوتر بوصفات تخصم من المخزون دون سجل خصم.
+  الفحص idempotent لنفس الفترة؛ كل كشف يُكتب في `audit_logs` عبر `RestaurantAuditIntegrityService`.
+- **الصفحة:** `/restaurant/profit-leaks` — `src/pages/restaurant/profit-leaks/RestaurantProfitLeaksPage.tsx`.
+- **الصلاحيات:** `restaurant.leaks.view`، `restaurant.leaks.manage`.
+- **الاختبارات:** `test/restaurant-profit-leaks.test.ts` تشمل الهجرة والعتبات والخصومات والمرتجعات ومقارنة الهالك حسب الفرع والتدقيق.
+
+---
+
+## 15. مقارنة أداء الفروع تلقائياً (Branch Comparison)
+
+- **الخدمة:** `src/services/domains/restaurant/RestaurantBranchComparisonService.ts` — `compare(from, to)` تجلب لكل فرع (ضمن صلاحية المستخدم لكل الفروع لا الفرع الحالي فقط):
+  المبيعات، عدد الطلبات، متوسط التذكرة، الربح الإجمالي، هامش الربح، التكلفة، متوسط زمن الخدمة (NEW→SERVED)، قيمة ونسبة الهالك، الخصومات، ونسبة الإلغاء.
+- **تحليل الأسباب:** لكل فرع تُحسب أسباب الاختلاف عن المتوسط بأرقامها (هالك أعلى، زمن تحضير أطول، هامش أقل، إلغاءات أكثر، مبيعات أقل)، إضافة إلى درجة أداء مركّبة وتصنيف أفضل/أقل فرع.
+- **الصفحة:** `/restaurant/branch-comparison` — `src/pages/restaurant/branch-comparison/RestaurantBranchComparisonPage.tsx`.
+- **الصلاحية:** `restaurant.comparison.view`.
+- **التدقيق:** كل مقارنة تُنشأ تُكتب في `audit_logs` عبر `RestaurantAuditIntegrityService`.
+- **الاختبار:** `test/restaurant-branch-comparison.test.ts`.
+
+---
+
+## 16. المهام والأداء التشغيلي
+
+- **الهجرة:** `src/database/migrations/part348.ts` — جداول المهام والأدلة، والعروض الشخصية، وأحداث انتقالات المطبخ.
+- **دورة المهمة:** المدير ينشئ مهمة لموظف نشط مرتبط بحساب مستخدم ويحدد موعدها؛ الموظف يرفق صورة أو PDF ثم يرسلها للمراجعة؛ المدير يعتمدها أو يرفضها مع سبب لإعادة التنفيذ.
+- **الواجهة والصلاحيات:** `/restaurant/tasks`، مع `restaurant.tasks.view` و`restaurant.tasks.submit` و`restaurant.tasks.manage`. تُقيد المهام بنطاق الفروع.
+- **الأدلة:** JPEG/PNG/WebP/PDF فقط وبحد أقصى 2 ميجابايت؛ لا تُنسخ بيانات المرفق إلى سجل التدقيق.
+- **العروض الشخصية:** من صفحة الولاء، يقترح النظام الأصناف الأعلى شراءً للعميل؛ ينشئ المدير خصماً بكود مرتبط بالعميل والصنف وتاريخ انتهاء، ويُتحقق من العميل والصنف عند التحصيل ويُستهلك العرض بعد إصدار الفاتورة.
+- **مؤشرات المطبخ:** شاشة المطبخ تعرض أعداد الأصناف المكتملة والمتأخرة والملغاة، معدل أسباب الأخطاء المسجلة، ومتوسط وقت التحضير من بدء التحضير إلى الجاهزية. تصنيف الخطأ الحالي يعتمد على احتواء سبب الإلغاء على «خطأ» أو `error`.
+- **التدقيق:** إنشاء المهام وإرفاق الأدلة وإرسالها ومراجعتها وإصدار العروض الشخصية تُسجل عبر الكاتب المركزي مع القيم المناسبة قبل/بعد التغيير.
+- **الاختبارات:** `test/restaurant.test.ts` يغطي دورة المهمة، عرض الولاء الشخصي عند الفوترة، وتسجيل مؤشرات المطبخ.

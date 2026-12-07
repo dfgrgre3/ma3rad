@@ -8,6 +8,7 @@ import { Button } from '../../../components/ui/Button';
 import { useToast } from '../../../components/ui/Toast';
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
+import { RestaurantDeliveryService } from '../../../services/domains/restaurant/RestaurantDeliveryService';
 import {
   restaurantSettingsService,
   type RestaurantExternalIntegrationConfig,
@@ -27,6 +28,16 @@ const DEFAULT_INTEGRATIONS: IntegrationConfig[] = [
   { id: 'stcpay', name: 'STC Pay / محفظة', category: 'PAYMENT', enabled: false, apiKey: '', merchantId: '', autoAccept: true },
   { id: 'whatsapp', name: 'WhatsApp Business API', category: 'MESSAGING', enabled: false, apiKey: '', merchantId: '', autoAccept: true },
 ];
+
+/** Tenant id used to route payment callbacks back to this installation. */
+const tenantQuery = () => {
+  try {
+    const t = localStorage.getItem('central_tenant_id');
+    return t ? `?tenant=${encodeURIComponent(t)}` : '';
+  } catch {
+    return '';
+  }
+};
 
 /** Per-integration hints for the credential fields. */
 const FIELD_HINTS: Record<string, { merchant: string; key: string }> = {
@@ -93,21 +104,60 @@ export const RestaurantIntegrationsPage: React.FC = () => {
     }
   };
 
-  const syncMenuNow = async (cfg: IntegrationConfig) => {
-    const items = menuService.getMenuItems().filter((i) => i.isAvailable);
-    const now = new Date().toISOString();
-    const next = configs.map((c) => (
-      c.id === cfg.id ? { ...c, lastSyncAt: now, syncedItemsCount: items.length } : c
-    ));
+  /**
+   * Exports the live menu as a normalized JSON file for manual upload to the
+   * delivery platform's merchant portal (Talabat/Jahez don't expose a public
+   * menu-push API for self-serve restaurants).
+   */
+  const exportMenuJson = (cfg: IntegrationConfig) => {
+    const items = menuService.getMenuItems({ availableOnly: true, includeHidden: false })
+      .filter((i) => i.isAvailable);
+    const categories = menuService.getCategories().filter((c) => c.isActive !== false);
+    const toExport = (i: (typeof items)[number]) => ({
+      id: i.id,
+      name: i.productName,
+      sku: i.productSku,
+      description: i.description,
+      price: i.unitPrice,
+      image: i.imagePath,
+      available: i.isAvailable,
+      ...(i.sizes?.length
+        ? { sizes: i.sizes.filter((s) => s.isAvailable).map((s) => ({ id: s.id, name: s.name, price: s.price, sku: s.sku })) }
+        : {}),
+    });
+    const payload = {
+      platform: cfg.id,
+      restaurant: cfg.name,
+      exportedAt: new Date().toISOString(),
+      currency: 'EGP',
+      categories: categories.map((c) => ({
+        id: c.id,
+        name: c.name,
+        nameEn: c.nameEn,
+        image: c.imagePath,
+        items: items.filter((i) => i.menuCategoryId === c.id).map(toExport),
+      })),
+      uncategorized: items.filter((i) => !i.menuCategoryId).map(toExport),
+    };
     try {
-      await restaurantSettingsService.saveIntegrations(next);
-      setConfigs(next);
-      toast.success(`تمت مزامنة ${items.length} صنف متاح مع ${cfg.name}`);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `menu-${cfg.id}-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(`تم تصدير ${items.length} صنف — ارفعه يدوياً من بوابة ${cfg.name}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'تعذر حفظ إعدادات التكامل');
+      toast.error(err instanceof Error ? err.message : 'تعذر تصدير المنيو');
     }
   };
 
+  /**
+   * Exercises the real external-order pipeline locally: imports a synthetic
+   * platform order through `importExternalOrder` (same path webhook events
+   * take) then accepts it into the kitchen.
+   */
   const simulateIncomingOrder = (cfg: IntegrationConfig) => {
     const items = menuService.getMenuItems().filter((i) => i.isAvailable);
     if (items.length === 0) {
@@ -116,22 +166,23 @@ export const RestaurantIntegrationsPage: React.FC = () => {
     }
     const sample = items[0];
     try {
-      const order = restaurantService.createOrder({
-        serviceMode: 'DELIVERY',
-        customerId: '',
-        warehouseId: '',
-        guestName: `عميل ${cfg.name}`,
-        guestPhone: '0500000000',
-        deliveryZone: cfg.name,
-        notes: `طلب وارد تلقائياً من ${cfg.name}`,
+      const delivery = new RestaurantDeliveryService();
+      const external = delivery.importExternalOrder({
+        platform: cfg.id.toUpperCase(),
+        externalRef: `TEST-${Date.now().toString(36).toUpperCase()}`,
+        customerName: `عميل تجريبي — ${cfg.name}`,
+        phone: '0500000000',
+        address: 'عنوان تجريبي',
         items: [{
-          productId: sample.productId,
-          menuItemId: sample.id,
+          name: sample.productName,
           quantity: 1,
           unitPrice: sample.unitPrice,
         }],
+        total: sample.unitPrice,
+        raw: { test: true, source: 'integrations-page' },
       });
-      toast.success(`تم استقبال طلب #${order.orderNumber} من ${cfg.name} وإرساله للمطبخ`);
+      const created = restaurantService.acceptExternalOrder(external.id);
+      toast.success(`طلب تجريبي ${external.externalRef} — تحوّل إلى طلب مطعم ${created.orderNumber}`);
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : 'تعذر إنشاء الطلب التجريبي');
     }
@@ -217,10 +268,12 @@ export const RestaurantIntegrationsPage: React.FC = () => {
               </Button>
               {cfg.category === 'DELIVERY' && (
                 <>
-                  <Button size="sm" variant="ghost" leadingIcon={<RefreshCw size={13} />} onClick={() => syncMenuNow(cfg)}>
-                    مزامنة المنيو
+                  <Button size="sm" variant="ghost" leadingIcon={<RefreshCw size={13} />} onClick={() => exportMenuJson(cfg)}
+                    title="تصدير المنيو كملف JSON للرفع اليدوي على بوابة المنصة">
+                    تصدير المنيو
                   </Button>
-                  <Button size="sm" variant="ghost" leadingIcon={<Send size={13} />} onClick={() => simulateIncomingOrder(cfg)}>
+                  <Button size="sm" variant="ghost" leadingIcon={<Send size={13} />} onClick={() => simulateIncomingOrder(cfg)}
+                    title="إنشاء طلب تجريبي عبر مسار الاستيراد الحقيقي">
                     اختبار طلب
                   </Button>
                 </>
@@ -261,9 +314,11 @@ export const RestaurantIntegrationsPage: React.FC = () => {
                 placeholder={FIELD_HINTS[editing.id]?.key ?? (storedKey ? '•••••••••••• (اتركه فارغاً للإبقاء)' : '••••••••••••')}
               />
             </label>
-            {editing.category === 'DELIVERY' && (
+            {(editing.category === 'DELIVERY' || editing.category === 'PAYMENT') && (
               <label className="block text-xs">
-                <span className="mb-1 block font-medium">رابط Central Server (لاستقبال طلبات المنصة)</span>
+                <span className="mb-1 block font-medium">
+                  {editing.category === 'DELIVERY' ? 'رابط Central Server (لاستقبال طلبات المنصة)' : 'رابط Central Server (لاستقبال إشعارات الدفع)'}
+                </span>
                 <input
                   className="w-full rounded-lg border px-3 py-1.5"
                   dir="ltr"
@@ -272,6 +327,12 @@ export const RestaurantIntegrationsPage: React.FC = () => {
                   placeholder="https://central.example.com"
                 />
               </label>
+            )}
+            {editing.category === 'PAYMENT' && editing.webhookBaseUrl?.trim() && (
+              <p className="rounded-lg bg-surface-sunken p-2 text-[11px] text-[var(--cerami-muted)]" dir="ltr">
+                Callback URL:{' '}
+                {`${editing.webhookBaseUrl.trim().replace(/\/+$/, '')}/api/v1/integrations/restaurant/payment-webhook/${editing.id}${tenantQuery()}`}
+              </p>
             )}
             {editing.category === 'DELIVERY' && (
               <label className="flex items-center gap-2 text-xs">

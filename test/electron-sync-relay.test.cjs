@@ -672,3 +672,76 @@ test('sync relay reloads its durable journal and safely recovers an incomplete f
     await fs.rm(context.directory, { recursive: true, force: true });
   }
 });
+
+test('sync relay snapshot returns latest non-deleted visible state, pinned and paginated', async () => {
+  const context = await setup();
+  try {
+    await context.a.pushEvents([
+      event('c1-v1', { entityId: 'c1', entityVersion: 1 }),
+      event('c1-v2', { entityId: 'c1', operationType: 'UPDATE', entityVersion: 2 }),
+      event('c2-v1', { entityId: 'c2', entityVersion: 1 }),
+      event('c2-del', { entityId: 'c2', operationType: 'DELETE', entityVersion: 2 }),
+      event('c3-private', { entityId: 'c3', dataScope: 'BRANCH' }),
+    ]);
+
+    const collect = async (client) => {
+      const ids = [];
+      let cursor = null;
+      let pin = null;
+      for (let guard = 0; guard < 20; guard++) {
+        const page = await client.pullSnapshot('tenant-1', cursor, pin, 2);
+        ids.push(...page.events.map((item) => item.eventId));
+        cursor = page.nextCursor;
+        pin = page.pin;
+        if (!page.hasMore) return { ids, pin };
+      }
+      throw new Error('snapshot did not terminate');
+    };
+
+    const branchB = await collect(context.b);
+    const visibleB = branchB.ids.filter((id) => id.startsWith('c'));
+    assert.deepEqual(visibleB.sort(), ['c1-v2']); // superseded, deleted and other-branch private events are skipped
+    assert.equal(branchB.ids.filter((id) => id.startsWith('initial-policy')).length, 5);
+
+    const sameBranch = await collect(context.a2);
+    assert.ok(sameBranch.ids.includes('c3-private'));
+
+    // After the snapshot, incremental pull from the pin only returns newer events.
+    await context.a.pushEvents([event('c4', { entityId: 'c4' })]);
+    const next = await context.b.pullEvents('tenant-1', branchB.pin, 100);
+    assert.deepEqual(next.events.map((item) => item.eventId), ['c4']);
+
+    await assert.rejects(context.b.pullSnapshot('other-tenant', null, null, 10), /scope/i);
+  } finally {
+    await context.relay.close();
+    await fs.rm(context.directory, { recursive: true, force: true });
+  }
+});
+
+test('sync relay snapshot survives a restart (index rebuilt from the journal)', async () => {
+  const context = await setup();
+  try {
+    await context.a.pushEvents([event('r1', { entityId: 'r1' })]);
+    await context.relay.close();
+    const restarted = createSyncRelay({
+      journalPath: path.join(context.directory, 'sync', 'events.jsonl'),
+      encryptionKey: context.encryptionKey,
+      host: '127.0.0.1',
+      port: 0,
+      clients: [{ token: TOKEN_B, tenantId: 'tenant-1', branchId: 'branch-b', deviceId: 'device-b1' }],
+    });
+    const address = await restarted.start();
+    try {
+      const client = createHttpSyncClient({
+        url: `http://127.0.0.1:${address.port}/`, token: TOKEN_B,
+        tenantId: 'tenant-1', branchId: 'branch-b', deviceId: 'device-b1',
+      });
+      const page = await client.pullSnapshot('tenant-1', null, null, 100);
+      assert.ok(page.events.some((item) => item.eventId === 'r1'));
+    } finally {
+      await restarted.close();
+    }
+  } finally {
+    await fs.rm(context.directory, { recursive: true, force: true });
+  }
+});

@@ -181,20 +181,26 @@ export class BusinessProfileService {
   }
 
   /** Apply the suggested permissions declared by the currently saved business profile.
-   *  Non-destructive: only adds missing roles/permissions, never removes. */
-  public static applyPermissionsFromSettings(): { rolesCreated: number; permissionsAdded: number } {
+   *  Non-destructive: only adds missing roles/permissions, never removes.
+   *  `filter.roles` restricts the application to the given role codes (e.g. one
+   *  restaurant operating model) without touching the others. */
+  public static applyPermissionsFromSettings(
+    filter: { roles?: string[] } = {}
+  ): { rolesCreated: number; permissionsAdded: number } {
     const businessType = getEffectiveBusinessType();
     const profile = getBusinessProfile(businessType);
     const suggestions = profile.permissions;
     if (!suggestions || !Array.isArray(suggestions.roles) || suggestions.roles.length === 0) {
       return { rolesCreated: 0, permissionsAdded: 0 };
     }
+    const wantedRoles = filter.roles ? new Set(filter.roles.map((role) => role.trim()).filter(Boolean)) : null;
     const db = DatabaseManager.getInstance();
     let rolesCreated = 0;
     let permissionsAdded = 0;
     db.executeTransaction((tx) => {
       for (const suggestion of suggestions.roles) {
         const roleCode = suggestion.role.trim();
+        if (wantedRoles && !wantedRoles.has(roleCode)) continue;
         if (!roleCode) continue;
         const existingRole = tx.query<{ code: string }>(
           `SELECT code FROM roles WHERE code = ?`, [roleCode]

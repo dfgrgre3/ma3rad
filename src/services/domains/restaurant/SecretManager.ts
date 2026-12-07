@@ -270,7 +270,7 @@ export class SecretManager {
    * Get all secrets (masked) for a user with appropriate permissions.
    */
   public getAllSecrets(): Array<{ id: string; type: string; maskedValue: string; updatedAt: string }> {
-    const rows = this.db.query<{ id: string; type: string; value: string; updated_at: string }>(
+    const rows = this.db.query<{ id: string; type: string; value: string; updatedAt: string }>(
       `SELECT id, type, value, updated_at AS updatedAt
        FROM integration_secrets
        ORDER BY updated_at DESC`

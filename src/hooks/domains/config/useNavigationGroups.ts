@@ -6,6 +6,10 @@ import { NavigationService } from '../../../services/domains/config/NavigationSe
 import { SettingsService } from '../../../services/domains/config/SettingsService';
 import type { NavGroupDef } from '../../../types/config/navigation';
 import type { User } from '../../../types';
+import {
+  RESTAURANT_OPERATING_MODEL_CHANGED_EVENT,
+  RESTAURANT_WORKSPACE_LAYER_CHANGED_EVENT,
+} from '../../../config/restaurantOperatingModels';
 
 const NavigationGroupsContext = createContext<NavGroupDef[] | null>(null);
 
@@ -29,14 +33,21 @@ export function useNavigationGroups(user: User | null): NavGroupDef[] {
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
-    const refresh = () => setRevision((value) => value + 1);
+    const refresh = () => {
+      NavigationService.clearNavigationCache();
+      setRevision((value) => value + 1);
+    };
     const unsubscribeSettings = SettingsService.subscribe(refresh);
     const unsubscribeAppConfig = AppConfigService.subscribe(refresh);
     window.addEventListener(CENTRAL_CONFIG_CHANGED_EVENT, refresh);
+    window.addEventListener(RESTAURANT_OPERATING_MODEL_CHANGED_EVENT, refresh);
+    window.addEventListener(RESTAURANT_WORKSPACE_LAYER_CHANGED_EVENT, refresh);
     return () => {
       unsubscribeSettings();
       unsubscribeAppConfig();
       window.removeEventListener(CENTRAL_CONFIG_CHANGED_EVENT, refresh);
+      window.removeEventListener(RESTAURANT_OPERATING_MODEL_CHANGED_EVENT, refresh);
+      window.removeEventListener(RESTAURANT_WORKSPACE_LAYER_CHANGED_EVENT, refresh);
     };
   }, []);
 

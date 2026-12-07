@@ -338,6 +338,111 @@ router.post('/restaurant/delivery-webhook/:platform', async (req, res, next) => 
   } catch (e) { next(e); }
 });
 
+/**
+ * POST/GET /restaurant/payment-webhook/:gateway
+ * Inbound payment-gateway callbacks (Paymob transaction callback, STC Pay).
+ * Gateways cannot authenticate as a tenant, so the callback URL configured in
+ * the gateway dashboard should carry `?tenant=<tenantId>`; the event is queued
+ * in payment_webhook_events for that tenant's devices to pull and verify.
+ */
+router.all('/restaurant/payment-webhook/:gateway', async (req, res, next) => {
+  try {
+    const gateway = String(req.params.gateway || '').trim().toLowerCase();
+    const supported = ['paymob', 'stcpay'];
+    if (!supported.includes(gateway)) {
+      return res.status(400).json({
+        success: false, data: null, error: 'unsupported payment gateway',
+        message: 'بوابة الدفع غير مدعومة', code: 'VALIDATION_ERROR',
+        requestId: req.requestId, meta: {},
+      });
+    }
+
+    const expectedSecret = process.env.RESTAURANT_PAYMENT_WEBHOOK_SECRET;
+    if (expectedSecret) {
+      const provided = req.headers['x-webhook-secret'] || req.headers['x-api-key'] || req.query.secret;
+      if (provided !== expectedSecret) {
+        return res.status(401).json({
+          success: false, data: null, error: 'invalid webhook secret',
+          message: 'مفتاح التحقق غير صالح', code: 'UNAUTHORIZED',
+          requestId: req.requestId, meta: {},
+        });
+      }
+    }
+
+    const query = req.query || {};
+    const body = (req.body && typeof req.body === 'object') ? req.body : {};
+    const pick = (...keys) => {
+      for (const k of keys) {
+        const v = query[k] ?? body[k] ?? (body.data && body.data[k]);
+        if (v !== undefined && v !== null && v !== '') return v;
+      }
+      return null;
+    };
+
+    // Candidate gateway-side references, most specific first.
+    const refs = [
+      pick('id', 'transaction_id', 'transactionId'),
+      pick('order', 'order_id', 'orderId'),
+      pick('merchant_order_id', 'merchantOrderId'),
+      pick('payment_id', 'paymentId'),
+    ].filter((v) => v !== null && v !== '').map(String);
+
+    const transactionRef = refs[0] || `hash_${require('crypto').createHash('sha256').update(JSON.stringify({ q: query, b: body })).digest('hex').slice(0, 24)}`;
+    const tenantId = pick('tenant', 'tenant_id', 'tenantId') ? String(pick('tenant', 'tenant_id', 'tenantId')) : null;
+
+    const normalized = {
+      id: `paywh_${uuidv4().replace(/-/g, '').slice(0, 12)}`,
+      gateway: gateway.toUpperCase(),
+      transactionRef,
+      refs,
+      tenantId,
+      // Paymob sends success/pending as query flags; STC Pay uses JSON fields.
+      success: pick('success', 'is_success', 'isSuccess', 'paid', 'status'),
+      pending: pick('pending', 'is_pending'),
+      amount: pick('amount_cents', 'amountCents', 'amount', 'total'),
+      currency: pick('currency'),
+      orderRef: pick('merchant_order_id', 'merchantOrderId', 'order_number', 'orderNumber'),
+      receivedAt: new Date().toISOString(),
+    };
+
+    await recordAuditEvent({
+      actorId: null,
+      actorName: `webhook:${gateway}`,
+      action: 'RESTAURANT_PAYMENT_WEBHOOK_RECEIVED',
+      resourceType: 'restaurant_payment_transactions',
+      resourceId: transactionRef,
+      afterData: normalized,
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+
+    try {
+      const db = getDb();
+      await db.run(
+        `INSERT OR IGNORE INTO payment_webhook_events
+          (id, tenant_id, gateway, transaction_ref, payload_json)
+         VALUES (?, ?, ?, ?, ?)`,
+        [
+          normalized.id,
+          tenantId,
+          normalized.gateway,
+          transactionRef,
+          JSON.stringify({ normalized, query, body }),
+        ]
+      );
+    } catch (storeErr) {
+      console.error('payment webhook store failed:', storeErr?.message || storeErr);
+    }
+
+    res.status(202).json({
+      success: true,
+      data: normalized,
+      message: 'تم استلام إشعار الدفع',
+      meta: {},
+    });
+  } catch (e) { next(e); }
+});
+
 router.get('/restaurant/delivery-webhook/events', authenticatePlatformUser, requirePlatformPermission(['platform.integrations.view']), async (req, res, next) => {
   try {
     const db = getDb();

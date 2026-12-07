@@ -34,6 +34,8 @@ const tailscaleService = require('./tailscaleService');
 const { registerLicenseHandlers } = require('./licenseGuard');
 const { registerNotificationHandlers } = require('./notificationHandlers');
 const qrMenuServer = require('./qrMenuServer');
+const lanHostServer = require('./lanHostServer');
+const lanClient = require('./lanClient');
 const { configureAutoUpdater, createRollbackBackup } = require('./autoUpdater');
 const { registerPlatformCommandHandlers } = require('./platformCommands');
 const { startPlatformLiveSocket } = require('./platformLiveSocket');
@@ -534,7 +536,7 @@ const licenseGuard = registerLicenseHandlers({
 
 const { FileIntegrityChecker } = require('./security/fileIntegrity');
 const integrityChecker = new FileIntegrityChecker(path.join(__dirname, '..'));
-const PRELOAD_INTEGRITY_SHA256 = 'a91cf7df7c7ae76a46d904fd3725b8cb921c3525261fd6f530bcafb9626ef22d';
+const PRELOAD_INTEGRITY_SHA256 = 'a2d63ec067e203752ec7a30ded51b913e10c5b68c4052125a3fc089b6ecda41b';
 const ENTRY_SOURCE_INTEGRITY_SHA256 = '3b1873352455d5a2d2132b3d677fb41df810410c9467a7e0b5477023148b134e';
 const SECURITY_SOURCE_INTEGRITY_SHA256 = '0010fb4c0e6c72bc45ab67fd8a9e10254720794afcd624643608757bdd795f0b';
 const SECURITY_PACKAGED_LOADER_INTEGRITY_SHA256 = 'a9c3529f826ef81f74b6f8638af4ca9595f18d3663c3c03999e68ad13605c463';
@@ -686,6 +688,13 @@ ipcMain.handle('sync:pull', async (event, scope, cursor, limit) => {
   validateIpcSender(event);
   if (!syncClient) throw new Error('Branch synchronization is not configured.');
   return syncClient.pullEvents(scope, cursor, limit);
+});
+
+ipcMain.handle('sync:pull-snapshot', async (event, scope, cursor, pin, limit) => {
+  validateIpcSender(event);
+  if (!syncClient) throw new Error('Branch synchronization is not configured.');
+  if (typeof syncClient.pullSnapshot !== 'function') return null;
+  return syncClient.pullSnapshot(scope, cursor, pin, limit);
 });
 
 ipcMain.handle('tailscale:status', async (event) => {
@@ -983,6 +992,26 @@ app.whenReady().then(async () => {
   // Disabled until the renderer pushes qrMenu:configure after DB init/login.
   qrMenuServer.register({
     ipcMain,
+    getWebContents: () => {
+      const win = BrowserWindow.getAllWindows()[0];
+      return win && !win.isDestroyed() ? win.webContents : null;
+    },
+  });
+  // LAN Host: authoritative node for multi-device shops. Disabled until the
+  // renderer pushes lanHost:configure (device role = host).
+  lanHostServer.register({
+    ipcMain,
+    userDataDir: app.getPath('userData'),
+    safeStorage,
+    getWebContents: () => {
+      const win = BrowserWindow.getAllWindows()[0];
+      return win && !win.isDestroyed() ? win.webContents : null;
+    },
+  });
+  lanClient.register({
+    ipcMain,
+    userDataDir: app.getPath('userData'),
+    safeStorage,
     getWebContents: () => {
       const win = BrowserWindow.getAllWindows()[0];
       return win && !win.isDestroyed() ? win.webContents : null;

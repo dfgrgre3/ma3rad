@@ -184,6 +184,7 @@ const FAMILY_HIDDEN_PATHS: Record<string, string[]> = {
     '/education',
     '/time-billing',
     '/manufacturing',
+    '/cashboxes',
     '/construction-estimate',
     '/fleet/dashboard',
     '/vehicles',

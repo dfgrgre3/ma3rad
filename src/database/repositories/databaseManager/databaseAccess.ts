@@ -1,6 +1,6 @@
 import type { Database } from 'sql.js';
 import type { DatabaseManager } from '../databaseManager';
-import { getDatabaseManagerState } from './constants';
+import { getDatabaseManagerState, getDeviceCode } from './constants';
 import type { DatabaseManagerInternals } from './internals';
 import { forwardMutation, markDirty } from './mutationSync';
 import {
@@ -100,6 +100,18 @@ export function nextNumber(host: DatabaseManager, prefix: string): string {
   host.run('UPDATE sequence_counters SET value = ? WHERE name = ?', [next, prefix]);
   const year = new Date().getFullYear();
   const custom = getDatabaseManagerState().numberFormatter?.(prefix, next, new Date());
-  if (custom) return custom;
-  return `${prefix}-${year}-${String(next).padStart(6, '0')}`;
+  return withDeviceCode(custom || `${prefix}-${year}-${String(next).padStart(6, '0')}`);
+}
+
+/**
+ * Two devices with independent counters can both issue sequence 151. Embedding
+ * a device code after the first segment (INV-2026-000151 -> INV-D2-2026-000151)
+ * keeps numbers globally unique. The host/primary device has no code, so its
+ * numbering is unchanged.
+ */
+export function withDeviceCode(number: string): string {
+  const code = getDeviceCode();
+  if (!code) return number;
+  const i = number.indexOf('-');
+  return i < 0 ? `${number}-${code}` : `${number.slice(0, i)}-${code}${number.slice(i)}`;
 }

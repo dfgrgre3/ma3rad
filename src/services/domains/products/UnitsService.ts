@@ -119,6 +119,15 @@ export class UnitsService {
   /** الوحدات مع البذر الافتراضي عند أول استخدام. */
   public getUnits(includeInactive = true): UnitOfMeasure[] {
     this.requireView();
+    return this.loadUnits(includeInactive);
+  }
+
+  /** @internal Used by domain validation; unlike UI reads, this does not require a user permission. */
+  public getUnitsForValidation(): UnitOfMeasure[] {
+    return this.loadUnits(true);
+  }
+
+  private loadUnits(includeInactive: boolean): UnitOfMeasure[] {
     let units = this.readAll();
     if (units.length === 0) {
       const now = new Date().toISOString();

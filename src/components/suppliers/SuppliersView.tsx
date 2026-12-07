@@ -1,3 +1,4 @@
+import { routeCall } from '../../services/domains/lan/LanClientService';
 import { RecordVersion } from '../../services/shared/optimisticLock';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { DataTable } from '../ui/DataTable';
@@ -143,23 +144,23 @@ export const SuppliersView: React.FC = () => {
     return () => { cancelled = true; };
   }, [selectedSupplier, statementFrom, statementTo, canViewFinancials, supplierService]);
 
-  const handleOpenStatement = (sup: Supplier) => {
+  const handleOpenStatement = async (sup: Supplier) => {
     setSelectedSupplier(sup);
     setOperationalFieldValues(operationalFieldService.getRecordValues('suppliers', sup.id));
     setStatement(canViewFinancials ? supplierService.getSupplierStatement(sup.id, statementFrom, statementTo) : null);
   };
 
-  const handleSaveSupplier = (e: React.FormEvent) => {
+  const handleSaveSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       operationalFieldService.validateRecordValues('suppliers', operationalFieldValues, editingSupplier ? 'update' : 'create', editingSupplier?.id);
       if (editingSupplier) {
-        const updated = supplierService.updateSupplier(editingSupplier.id, { ...formData, expectedVersion: editingVersion });
+        const updated = await routeCall('suppliers.updateSupplier', supplierService, 'updateSupplier', [editingSupplier.id, { ...formData, expectedVersion: editingVersion }]);
         operationalFieldService.setRecordValues('suppliers', updated.id, operationalFieldValues, 'update');
         setSelectedSupplier(updated);
         if (canViewFinancials) setStatement(supplierService.getSupplierStatement(updated.id, statementFrom, statementTo));
       } else {
-        const created = supplierService.createSupplier({
+        const created = await routeCall('suppliers.createSupplier', supplierService, 'createSupplier', [{
           code: `SUP-${Date.now().toString().slice(-4)}`,
           name: formData.name,
           companyName: formData.companyName,
@@ -180,7 +181,7 @@ export const SuppliersView: React.FC = () => {
           initialBalance: formData.initialBalance,
           paymentTermsDays: formData.paymentTermsDays,
           notes: formData.notes
-        });
+        }]);
         operationalFieldService.setRecordValues('suppliers', created.id, operationalFieldValues, 'create');
       }
       setIsAddModalOpen(false);
@@ -193,21 +194,14 @@ export const SuppliersView: React.FC = () => {
     }
   };
 
-  const handleRecordPayment = (e: React.FormEvent) => {
+  const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSupplier) return;
     try {
       if (!Number.isFinite(paymentData.amount) || paymentData.amount <= 0) {
         throw new Error('أدخل مبلغاً صحيحاً أكبر من الصفر.');
       }
-      supplierService.recordPayment(
-        selectedSupplier.id,
-        paymentData.amount,
-        paymentData.paymentType,
-        'cr_main',
-        paymentData.notes,
-        paymentIdempotency.getKey()
-      );
+      await routeCall('suppliers.recordPayment', supplierService, 'recordPayment', [selectedSupplier.id, paymentData.amount, paymentData.paymentType, 'cr_main', paymentData.notes, paymentIdempotency.getKey()]);
       paymentIdempotency.resetKey();
       setIsPaymentModalOpen(false);
       loadSuppliers();
@@ -248,10 +242,10 @@ export const SuppliersView: React.FC = () => {
     setIsAddModalOpen(true);
   };
 
-  const toggleSupplierStatus = (supplier: Supplier) => {
+  const toggleSupplierStatus = async (supplier: Supplier) => {
     if (!canDelete || !canUpdate) return;
     try {
-      const updated = supplierService.updateSupplier(supplier.id, { isActive: supplier.isActive === 0 ? 1 : 0 });
+      const updated = await routeCall('suppliers.updateSupplier', supplierService, 'updateSupplier', [supplier.id, { isActive: supplier.isActive === 0 ? 1 : 0 }]);
       if (selectedSupplier?.id === supplier.id) {
         setSelectedSupplier(updated);
         if (canViewFinancials) setStatement(supplierService.getSupplierStatement(updated.id, statementFrom, statementTo));

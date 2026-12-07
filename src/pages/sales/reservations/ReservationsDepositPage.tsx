@@ -1,3 +1,4 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { BookmarkPlus, Loader2, Clock, Plus } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -29,11 +30,14 @@ import { DepositModal } from './DepositModal';
 import { NewReservationModal } from './NewReservationModal';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { useIdempotencyKey } from '../../../hooks/shared/useIdempotencyKey';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
 
 export type ReservationPageMode = 'sales' | 'inventory';
 interface ReservationsDepositPageProps { mode?: ReservationPageMode; }
 
 export const ReservationsDepositPage: React.FC<ReservationsDepositPageProps> = ({ mode = 'sales' }) => {
+  const copy = useSalesActivityCopy();
+  const c = copy.common;
   const toast = useToast();
   const can = usePermission();
   const canViewOrdersDeposits = can('sales.orders_deposits.view');
@@ -242,7 +246,7 @@ export const ReservationsDepositPage: React.FC<ReservationsDepositPageProps> = (
   };
 
   // Handle Convert Order to Invoice
-  const handleConvertToInvoice = (order: Order) => {
+  const handleConvertToInvoice = async (order: Order) => {
     if (!canConvertOrder) return;
     if (order.status === 'COMPLETED') {
       toast.info('هذا الطلب تم إصدار فاتورة له مسبقاً.');
@@ -250,13 +254,13 @@ export const ReservationsDepositPage: React.FC<ReservationsDepositPageProps> = (
     }
     if (!window.confirm(`هل تريد تحويل الطلب رقم "${order.orderNumber}" إلى فاتورة مبيعات معتمدة وصرف البضاعة؟`)) return;
     try {
-      const inv = orderService.convertToInvoice(order.id, {
+      const inv = await routeCall('orders.convertToInvoice', orderService, 'convertToInvoice', [order.id, {
         // Existing deposits are settled by OrderService during conversion.
         // This screen collects no new money, so pass only the additional payment.
         paidAmount: 0,
         paymentType: 'CREDIT',
         notes: `تحويل طلب حجز رقم ${order.orderNumber}`,
-      });
+      }]);
       toast.success(`تم إنشاء الفاتورة بنجاح برقم: ${inv.invoiceNumber}`);
       loadData();
     } catch (e: any) {
@@ -279,8 +283,8 @@ export const ReservationsDepositPage: React.FC<ReservationsDepositPageProps> = (
       {/* Page Header */}
       <PageHeader
         icon={<BookmarkPlus className="w-5 h-5" />}
-        title="إدارة الحجوزات والعربونات (Sales Reservations & Deposits)"
-        description="حجز كميات البضاعة، إدارة العربونات والمقدمات للطلبات الكبيرة، ومنع بيع البضاعة المحجوزة"
+        title="إدارة الحجوزات والعربونات"
+        description={`حجز كميات ${c.itemsNoun}، إدارة العربونات والمقدمات للطلبات الكبيرة، ومنع بيع ${c.itemsNoun} المحجوزة`}
         actions={<>
           {mode === 'inventory' && canAdjustInventory && <button
             onClick={() => {

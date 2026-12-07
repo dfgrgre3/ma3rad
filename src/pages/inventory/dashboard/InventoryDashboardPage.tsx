@@ -12,10 +12,14 @@ import { InventoryValuationService } from '../../../services/domains/inventory/I
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
+import { useProductsActivityCopy } from '../../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../../config/productsActivityCopy';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 
 export const InventoryDashboardPage: React.FC = () => {
+  const pc = useProductsActivityCopy();
+  const tpl = (t: string, vars: Record<string, string | number>) => prodTpl(t, vars);
   const navigate = useNavigate();
   const toast = useToast();
   const can = usePermission();
@@ -53,7 +57,7 @@ export const InventoryDashboardPage: React.FC = () => {
       next.totalSkus = kpi.totalSkus || 0;
       next.zeroStockItems = kpi.zeroStockCount || 0;
     } catch (e: any) {
-      problems.push(`التقييم: ${e?.message || 'غير متاح'}`);
+      problems.push(`${pc.invDashSecValuation}: ${e?.message || pc.invDashUnavailable}`);
     }
 
     try {
@@ -98,7 +102,7 @@ export const InventoryDashboardPage: React.FC = () => {
       next.reservedStock = reservedStock;
       setWarehouseBreakdown(breakdown);
     } catch (e: any) {
-      problems.push(`الأرصدة: ${e?.message || 'غير متاح'}`);
+      problems.push(`${pc.invDashSecBalances}: ${e?.message || pc.invDashUnavailable}`);
     }
 
     try {
@@ -106,7 +110,7 @@ export const InventoryDashboardPage: React.FC = () => {
       next.underInspection = specialStocks.filter(s => s.category === 'QUARANTINE_INSPECTION').length;
       next.damagedItems = specialStocks.filter(s => s.category === 'DAMAGED' || s.category === 'BROKEN').length;
     } catch (e: any) {
-      problems.push(`المخزون الخاص: ${e?.message || 'غير متاح'}`);
+      problems.push(`${pc.invDashSecSpecial}: ${e?.message || pc.invDashUnavailable}`);
     }
 
     try {
@@ -114,12 +118,12 @@ export const InventoryDashboardPage: React.FC = () => {
       next.expiringSoonItems = expiryStats.expiringCount || 0;
       next.expiredItems = expiryStats.expiredCount || 0;
     } catch (e: any) {
-      problems.push(`الصلاحية: ${e?.message || 'غير متاح'}`);
+      problems.push(`${pc.invDashSecExpiry}: ${e?.message || pc.invDashUnavailable}`);
     }
 
     setStats(next);
     if (problems.length) {
-      toast.error('بعض مؤشرات المخزون غير متاحة', problems.join(' — '));
+      toast.error(pc.invDashProblemTitle, problems.join(' — '));
     }
     setLoading(false);
   };
@@ -132,11 +136,11 @@ export const InventoryDashboardPage: React.FC = () => {
     <div className="erp-page">
       <PageHeader
         title={`لوحة ${inventoryLabel}`}
-        description="نظرة شاملة على حالة المخزون والمؤشرات الرئيسية"
+        description={pc.invDashDesc}
         icon={<Package className="w-6 h-6" />}
         actions={
           <Button variant="secondary" size="sm" onClick={loadStats} leadingIcon={<TrendingDown className="w-4 h-4" />}>
-            تحديث
+            {pc.invDashRefresh}
           </Button>
         }
       />
@@ -148,19 +152,19 @@ export const InventoryDashboardPage: React.FC = () => {
           {/* Summary KPIs */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <StatCard
-              label="إجمالي الأصناف"
+              label={pc.invDashStatSkus}
               value={stats.totalSkus}
               tone="default"
               icon={<Package className="w-5 h-5" />}
             />
             <StatCard
-              label="الأصناف النافدة"
+              label={pc.invDashStatZeroStock}
               value={stats.zeroStockItems}
               tone={stats.zeroStockItems > 0 ? 'danger' : 'success'}
               icon={<AlertTriangle className="w-5 h-5" />}
             />
             <StatCard
-              label="حركات المخزون اليوم"
+              label={pc.invDashStatMovements}
               value={stats.movementsToday}
               tone="default"
               icon={<Clock className="w-5 h-5" />}
@@ -170,25 +174,25 @@ export const InventoryDashboardPage: React.FC = () => {
           {/* Main Stats */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard
-              label="إجمالي قيمة المخزون"
+              label={pc.invDashStatValue}
               value={currency.format(stats.totalValue)}
               tone="default"
               icon={<DollarSign className="w-5 h-5" />}
             />
             <StatCard
-              label="المخزون المتاح"
+              label={pc.invDashStatAvailable}
               value={stats.availableStock.toFixed(2)}
               tone="success"
               icon={<Package className="w-5 h-5" />}
             />
             <StatCard
-              label="المحجوز للإنتاج"
+              label={pc.invDashStatReserved}
               value={stats.reservedStock.toFixed(2)}
               tone="warning"
               icon={<Clock className="w-5 h-5" />}
             />
             <StatCard
-              label="تحت الفحص"
+              label={pc.invDashStatInspection}
               value={stats.underInspection}
               tone="warning"
               icon={<ShieldAlert className="w-5 h-5" />}
@@ -198,47 +202,47 @@ export const InventoryDashboardPage: React.FC = () => {
           {/* Alerts & Warnings */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard
-              label="أصناف منخفضة الرصيد"
+              label={pc.invDashStatLowStock}
               value={stats.lowStockItems}
               tone={stats.lowStockItems > 0 ? 'danger' : 'success'}
               icon={<AlertTriangle className="w-5 h-5" />}
-              hint={stats.lowStockItems > 0 ? 'تحتاج إعادة طلب' : 'جميع الأصناف متوفرة'}
+              hint={stats.lowStockItems > 0 ? pc.invDashLowNeed : pc.invDashAllAvailable}
             />
             <StatCard
-              label="خامات قاربت على الانتهاء"
+              label={pc.invDashStatExpiring}
               value={stats.expiringSoonItems}
               tone={stats.expiringSoonItems > 0 ? 'warning' : 'success'}
               icon={<Clock className="w-5 h-5" />}
-              hint={stats.expiringSoonItems > 0 ? 'تحتاج متابعة' : 'لا توجد تشغيلات قريبة من الانتهاء'}
+              hint={stats.expiringSoonItems > 0 ? pc.invDashExpiringNeed : pc.invDashNoExpiring}
             />
             <StatCard
-              label="خامات منتهية الصلاحية"
+              label={pc.invDashStatExpired}
               value={stats.expiredItems}
               tone={stats.expiredItems > 0 ? 'danger' : 'success'}
               icon={<AlertTriangle className="w-5 h-5" />}
-              hint={stats.expiredItems > 0 ? 'محظورة للبيع' : 'لا توجد تشغيلات منتهية'}
+              hint={stats.expiredItems > 0 ? pc.invDashExpiredHintWarn : pc.invDashNoExpired}
             />
             <StatCard
-              label="بضاعة تالفة"
+              label={pc.invDashStatDamaged}
               value={stats.damagedItems}
               tone={stats.damagedItems > 0 ? 'danger' : 'success'}
               icon={<ShieldAlert className="w-5 h-5" />}
-              hint={stats.damagedItems > 0 ? 'تحتاج معالجة' : 'لا توجد بضاعة تالفة'}
+              hint={stats.damagedItems > 0 ? pc.invDashDamagedHint : pc.invDashNoDamaged}
             />
           </div>
 
           {/* Quick Actions — تُعرض فقط الإجراءات التي يملك المستخدم صلاحية وجهتها */}
-          <Card title="إجراءات سريعة" padding="md">
+          <Card title={pc.invDashQuickActions} padding="md">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               {([
-                { label: 'تحويل مخزني', path: '/inventory/transfers', perms: ['inventory.transfer', 'inventory.view'] },
-                { label: 'استلام بضاعة', path: '/inventory/receiving', perms: ['inventory.receiving', 'inventory.view'] },
-                { label: 'إذن صرف جديد', path: '/inventory/material-issues', perms: ['inventory.issue', 'inventory.view'] },
-                { label: 'جرد جديد', path: '/inventory/counts', perms: ['inventory.count', 'inventory.view'] },
-                { label: 'تسوية مخزون', path: '/inventory/adjustments', perms: ['inventory.adjust', 'inventory.view'] },
-                { label: 'التشغيلات والصلاحية', path: '/inventory/lots', perms: ['inventory.view'] },
-                { label: 'إعادة الطلب', path: '/inventory/reorder-planning', perms: ['inventory.reorder.view', 'inventory.view'] },
-                { label: 'إدارة المخازن', path: '/warehouses', perms: ['warehouses.manage', 'inventory.view'] },
+                { label: pc.invDashActTransfer, path: '/inventory/transfers', perms: ['inventory.transfer', 'inventory.view'] },
+                { label: pc.invDashActReceiving, path: '/inventory/receiving', perms: ['inventory.receiving', 'inventory.view'] },
+                { label: pc.invDashActIssue, path: '/inventory/material-issues', perms: ['inventory.issue', 'inventory.view'] },
+                { label: pc.invDashActCount, path: '/inventory/counts', perms: ['inventory.count', 'inventory.view'] },
+                { label: pc.invDashActAdjust, path: '/inventory/adjustments', perms: ['inventory.adjust', 'inventory.view'] },
+                { label: pc.invDashActLots, path: '/inventory/lots', perms: ['inventory.view'] },
+                { label: pc.invDashActReorder, path: '/inventory/reorder-planning', perms: ['inventory.reorder.view', 'inventory.view'] },
+                { label: pc.invDashActWarehouses, path: '/warehouses', perms: ['warehouses.manage', 'inventory.view'] },
               ] as const)
                 .filter((action) => action.perms.some((perm) => can(perm)))
                 .map((action) => (
@@ -251,10 +255,10 @@ export const InventoryDashboardPage: React.FC = () => {
 
           {/* Detailed Breakdown */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <Card title="توزيع المخزون" padding="md">
+            <Card title={pc.invDashDistTitle} padding="md">
               <div className="space-y-3">
                 <div className="flex justify-between items-center">
-                  <span className="text-sm text-muted">المتاح للصرف</span>
+                  <span className="text-sm text-muted">{pc.invDashAvailForIssue}</span>
                   <span className="font-bold text-success">{stats.availableStock.toFixed(2)}</span>
                 </div>
                 <div className="w-full bg-surface-muted rounded-full h-2">
@@ -264,7 +268,7 @@ export const InventoryDashboardPage: React.FC = () => {
                   />
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-sm text-muted">محجوز للإنتاج</span>
+                  <span className="text-sm text-muted">{pc.invDashReservedForProd}</span>
                   <span className="font-bold text-warning">{stats.reservedStock.toFixed(2)}</span>
                 </div>
                 <div className="w-full bg-surface-muted rounded-full h-2">
@@ -276,7 +280,7 @@ export const InventoryDashboardPage: React.FC = () => {
               </div>
             </Card>
 
-            <Card title="تنبيهات تتطلب إجراء" padding="md">
+            <Card title={pc.invDashAlertsTitle} padding="md">
               <div className="space-y-3">
                 {stats.lowStockItems > 0 && (
                   <button
@@ -287,11 +291,11 @@ export const InventoryDashboardPage: React.FC = () => {
                     <div className="flex items-center gap-3">
                       <AlertTriangle className="w-5 h-5 text-danger shrink-0" />
                       <div>
-                        <div className="font-bold text-danger">{stats.lowStockItems} صنف منخفض الرصيد</div>
-                        <div className="text-xs text-muted">يحتاج إنشاء طلبات شراء</div>
+                        <div className="font-bold text-danger">{tpl(pc.invDashLowAlertTemplate, { count: stats.lowStockItems })}</div>
+                        <div className="text-xs text-muted">{pc.invDashLowAlertDesc}</div>
                       </div>
                     </div>
-                    <span className="text-xs font-semibold text-danger">عرض ←</span>
+                    <span className="text-xs font-semibold text-danger">{pc.invDashViewLink}</span>
                   </button>
                 )}
                 {stats.expiringSoonItems > 0 && (
@@ -303,11 +307,11 @@ export const InventoryDashboardPage: React.FC = () => {
                     <div className="flex items-center gap-3">
                       <Clock className="w-5 h-5 text-warning shrink-0" />
                       <div>
-                        <div className="font-bold text-warning">{stats.expiringSoonItems} تشغيلة قاربت على الانتهاء</div>
-                        <div className="text-xs text-muted">تحتاج بيع أو استخدام سريع</div>
+                        <div className="font-bold text-warning">{tpl(pc.invDashExpiringAlertTemplate, { count: stats.expiringSoonItems })}</div>
+                        <div className="text-xs text-muted">{pc.invDashExpiringAlertDesc}</div>
                       </div>
                     </div>
-                    <span className="text-xs font-semibold text-warning">عرض ←</span>
+                    <span className="text-xs font-semibold text-warning">{pc.invDashViewLink}</span>
                   </button>
                 )}
                 {stats.expiredItems > 0 && (
@@ -319,11 +323,11 @@ export const InventoryDashboardPage: React.FC = () => {
                     <div className="flex items-center gap-3">
                       <AlertTriangle className="w-5 h-5 text-danger shrink-0" />
                       <div>
-                        <div className="font-bold text-danger">{stats.expiredItems} تشغيلة منتهية الصلاحية</div>
-                        <div className="text-xs text-muted">محظورة للبيع - تحتاج إعدام أو إرجاع</div>
+                        <div className="font-bold text-danger">{tpl(pc.invDashExpiredAlertTemplate, { count: stats.expiredItems })}</div>
+                        <div className="text-xs text-muted">{pc.invDashExpiredAlertDesc}</div>
                       </div>
                     </div>
-                    <span className="text-xs font-semibold text-danger">عرض ←</span>
+                    <span className="text-xs font-semibold text-danger">{pc.invDashViewLink}</span>
                   </button>
                 )}
                 {stats.damagedItems > 0 && (
@@ -335,19 +339,19 @@ export const InventoryDashboardPage: React.FC = () => {
                     <div className="flex items-center gap-3">
                       <ShieldAlert className="w-5 h-5 text-danger shrink-0" />
                       <div>
-                        <div className="font-bold text-danger">{stats.damagedItems} صنف تالف</div>
-                        <div className="text-xs text-muted">تحتاج معالجة أو إعدام</div>
+                        <div className="font-bold text-danger">{tpl(pc.invDashDamagedAlertTemplate, { count: stats.damagedItems })}</div>
+                        <div className="text-xs text-muted">{pc.invDashDamagedAlertDesc}</div>
                       </div>
                     </div>
-                    <span className="text-xs font-semibold text-danger">عرض ←</span>
+                    <span className="text-xs font-semibold text-danger">{pc.invDashViewLink}</span>
                   </button>
                 )}
                 {stats.lowStockItems === 0 && stats.expiringSoonItems === 0 && stats.expiredItems === 0 && stats.damagedItems === 0 && (
                   <div className="flex items-center gap-3 p-3 bg-success-soft rounded-lg">
                     <Package className="w-5 h-5 text-success" />
                     <div>
-                      <div className="font-bold text-success">لا توجد تنبيهات</div>
-                      <div className="text-xs text-muted">جميع مؤشرات المخزون في حالة جيدة</div>
+                      <div className="font-bold text-success">{pc.invDashNoAlerts}</div>
+                      <div className="text-xs text-muted">{pc.invDashAllGood}</div>
                     </div>
                   </div>
                 )}
@@ -356,7 +360,7 @@ export const InventoryDashboardPage: React.FC = () => {
           </div>
 
           {warehouseBreakdown.length > 0 && (
-            <Card title="توزيع الأرصدة حسب المستودع" padding="md">
+            <Card title={pc.invDashWhDistTitle} padding="md">
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 {warehouseBreakdown.map((wh) => {
                   const total = wh.available + wh.reserved;
@@ -365,11 +369,11 @@ export const InventoryDashboardPage: React.FC = () => {
                     <div key={wh.id} className="p-3 rounded-xl border border-line bg-surface-muted/40 space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-sm">{wh.name}</span>
-                        <span className="text-xs text-muted">{wh.itemCount} صنف</span>
+                        <span className="text-xs text-muted">{tpl(pc.invDashItemsCountTemplate, { count: wh.itemCount })}</span>
                       </div>
                       <div className="flex justify-between text-xs">
-                        <span className="text-success font-semibold">متاح: {wh.available.toFixed(2)}</span>
-                        <span className="text-warning font-semibold">محجوز: {wh.reserved.toFixed(2)}</span>
+                        <span className="text-success font-semibold">{tpl(pc.invDashAvailableLabel, { value: wh.available.toFixed(2) })}</span>
+                        <span className="text-warning font-semibold">{tpl(pc.invDashReservedLabel, { value: wh.reserved.toFixed(2) })}</span>
                       </div>
                       <div className="w-full bg-surface-muted rounded-full h-1.5">
                         <div className="bg-success h-1.5 rounded-full" style={{ width: `${availPct}%` }} />

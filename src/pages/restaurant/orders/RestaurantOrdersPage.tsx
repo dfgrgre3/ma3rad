@@ -1,3 +1,4 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ClipboardList, Eye, Ban, Banknote, Printer, Bike, UserRound, StickyNote } from 'lucide-react';
@@ -18,6 +19,8 @@ import { PromptModal } from '../shared/PromptModal';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { ApprovalRetryModal, extractApprovalId, isApprovalRequiredError } from '../shared/ApprovalRetryModal';
+import { usePermission } from '../../../hooks/domains/auth/usePermission';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const dateFmt = new Intl.DateTimeFormat('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
@@ -49,6 +52,12 @@ export const RestaurantOrdersPage: React.FC = () => {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const toast = useToast();
+  const can = usePermission();
+  const canCreate = can('restaurant.orders.create');
+  const canUpdate = can('restaurant.orders.update');
+  const canCancel = can('restaurant.orders.cancel');
+  const canCollect = can('restaurant.invoices.create');
+  const canRestore = can('restaurant.inventory.approve');
   const service = useMemo(() => new RestaurantService(), []);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<TabKey>('OPEN');
@@ -60,6 +69,9 @@ export const RestaurantOrdersPage: React.FC = () => {
   const [paymentType, setPaymentType] = useState<PaymentType>('CASH');
   const [busy, setBusy] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [approvalRetry, setApprovalRetry] = useState<{
+    kind: 'cancel' | 'bill'; approvalId: string; message: string; reason?: string;
+  } | null>(null);
   const recipeService = useMemo(() => new RestaurantRecipeService(), []);
   const [restoreRows, setRestoreRows] = useState<RestorableConsumption[] | null>(null);
   const [restoreSel, setRestoreSel] = useState<Record<string, boolean>>({});
@@ -143,18 +155,39 @@ export const RestaurantOrdersPage: React.FC = () => {
     },
   ];
 
-  const bill = () => {
+  const bill = async (approvalId?: string) => {
     if (!selected) return;
     setBusy(true);
     try {
-      const invoice = service.billOrder(selected.id, paymentType, {});
+      const invoice = await routeCall('restaurant.billOrder', service, 'billOrder', [selected.id, paymentType, { approvalId }]);
       toast.success(`تم التحصيل — فاتورة ${invoice.invoiceNumber}`);
       setPayOpen(false);
+      setApprovalRetry(null);
       refreshSelected(selected.id);
     } catch (e: any) {
-      toast.error('تعذر التحصيل', e?.message);
+      if (isApprovalRequiredError(e?.message)) {
+        setApprovalRetry({ kind: 'bill', approvalId: extractApprovalId(e.message), message: e.message });
+      } else {
+        toast.error('تعذر التحصيل', e?.message);
+      }
     } finally {
       setBusy(false);
+    }
+  };
+
+  const submitCancel = (reason?: string, approvalId?: string) => {
+    if (!selected) return;
+    try {
+      service.cancelOrder(selected.id, reason, { approvalId });
+      toast.success('تم إلغاء الطلب');
+      setApprovalRetry(null);
+      refreshSelected(selected.id);
+    } catch (e: any) {
+      if (isApprovalRequiredError(e?.message)) {
+        setApprovalRetry({ kind: 'cancel', approvalId: extractApprovalId(e.message), message: e.message, reason });
+      } else {
+        toast.error('تعذر إلغاء الطلب', e?.message);
+      }
     }
   };
 
@@ -210,7 +243,7 @@ export const RestaurantOrdersPage: React.FC = () => {
                 items: o.items.filter((i) => i.kitchenStatus !== 'VOID').length, total: o.total, status: STATUS_LABEL[o.status], time: dateFmt.format(new Date(o.createdAt)),
               }))}
             />
-            <Button variant="primary" leadingIcon={<ClipboardList size={16} />} onClick={() => navigate('/restaurant/pos')}>طلب جديد</Button>
+            {canCreate && <Button variant="primary" leadingIcon={<ClipboardList size={16} />} onClick={() => navigate('/restaurant/pos')}>طلب جديد</Button>}
           </div>
         )}
       />
@@ -261,7 +294,21 @@ export const RestaurantOrdersPage: React.FC = () => {
       </Card>
 
       <PromptModal open={cancelOpen} onClose={() => setCancelOpen(false)} title="إلغاء الطلب" label="سبب الإلغاء (اختياري)" confirmLabel="إلغاء الطلب" danger
-        onSubmit={(reason) => { setCancelOpen(false); if (selected) act(() => service.cancelOrder(selected.id, reason || undefined), 'تم إلغاء الطلب'); }} />
+        onSubmit={(reason) => { setCancelOpen(false); submitCancel(reason || undefined); }} />
+
+      <ApprovalRetryModal
+        open={!!approvalRetry}
+        onClose={() => setApprovalRetry(null)}
+        message={approvalRetry?.message}
+        approvalId={approvalRetry?.approvalId ?? ''}
+        onApprovalIdChange={(value) => setApprovalRetry((prev) => prev ? { ...prev, approvalId: value } : prev)}
+        onRetry={() => {
+          if (!approvalRetry) return;
+          if (approvalRetry.kind === 'cancel') submitCancel(approvalRetry.reason, approvalRetry.approvalId || undefined);
+          else bill(approvalRetry.approvalId || undefined);
+        }}
+        busy={busy}
+      />
 
       <PromptModal open={noteOpen} onClose={() => setNoteOpen(false)} title="إضافة ملاحظة" label="الملاحظة" confirmLabel="حفظ"
         onSubmit={(text) => { setNoteOpen(false); if (selected) act(() => service.addOrderNote(selected.id, text), 'تمت إضافة الملاحظة'); }} />
@@ -311,23 +358,23 @@ export const RestaurantOrdersPage: React.FC = () => {
         footer={selected?.status === 'OPEN' ? (
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" leadingIcon={<Printer size={14} />} onClick={() => printOrder('ORDER')}>طباعة</Button>
-            <Button variant="secondary" leadingIcon={<UserRound size={14} />} onClick={() => { setCustomerId(selected.customerId); setCustomerOpen(true); }}>تغيير العميل</Button>
-            <Button variant="secondary" leadingIcon={<StickyNote size={14} />} onClick={() => setNoteOpen(true)}>إضافة ملاحظة</Button>
-            <Button variant="danger" leadingIcon={<Ban size={14} />} onClick={() => setCancelOpen(true)}>إلغاء الطلب</Button>
-            <Button variant="primary" leadingIcon={<Banknote size={14} />} onClick={() => setPayOpen(true)}>تحصيل</Button>
+            {canUpdate && <Button variant="secondary" leadingIcon={<UserRound size={14} />} onClick={() => { setCustomerId(selected.customerId); setCustomerOpen(true); }}>تغيير العميل</Button>}
+            {canUpdate && <Button variant="secondary" leadingIcon={<StickyNote size={14} />} onClick={() => setNoteOpen(true)}>إضافة ملاحظة</Button>}
+            {canCancel && <Button variant="danger" leadingIcon={<Ban size={14} />} onClick={() => setCancelOpen(true)}>إلغاء الطلب</Button>}
+            {canCollect && <Button variant="primary" leadingIcon={<Banknote size={14} />} onClick={() => setPayOpen(true)}>تحصيل</Button>}
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
             {selected?.status === 'BILLED' && <Button variant="secondary" leadingIcon={<Printer size={14} />} onClick={() => printOrder('INVOICE')}>إعادة طباعة الفاتورة</Button>}
-            {selected?.status === 'BILLED' && <Button variant="secondary" onClick={openRestore}>ردّ المكونات للمخزون</Button>}
-            <Button variant="secondary" leadingIcon={<StickyNote size={14} />} onClick={() => setNoteOpen(true)}>إضافة ملاحظة</Button>
+            {selected?.status === 'BILLED' && canRestore && <Button variant="secondary" onClick={openRestore}>ردّ المكونات للمخزون</Button>}
+            {canUpdate && <Button variant="secondary" leadingIcon={<StickyNote size={14} />} onClick={() => setNoteOpen(true)}>إضافة ملاحظة</Button>}
           </div>
         )}>
         {selected && selected.status === 'OPEN' && (
           <Modal open={payOpen} onClose={() => setPayOpen(false)} title={`تحصيل الطلب ${selected.orderNumber}`} size="sm"
             footer={<>
               <Button variant="secondary" onClick={() => setPayOpen(false)}>إلغاء</Button>
-              <Button variant="primary" loading={busy} onClick={bill}>تحصيل — {currency.format(selected.total)}</Button>
+              <Button variant="primary" loading={busy} onClick={() => bill()}>تحصيل — {currency.format(selected.total)}</Button>
             </>}>
             <FormField label="وسيلة الدفع" required>
               <select className="w-full rounded-lg border px-2 py-1.5" value={paymentType} onChange={(e) => setPaymentType(e.target.value as PaymentType)}>

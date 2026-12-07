@@ -1,3 +1,4 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -155,13 +156,13 @@ export const DeliveryDetailPage: React.FC = () => {
     setStatus('FAILED', reason.trim());
   };
 
-  const submitInvoice = () => {
+  const submitInvoice = async () => {
     if (!delivery) return;
     try {
-      const invoice = service.convertDeliveryToInvoice(delivery.id, {
+      const invoice = await routeCall('operations.convertDeliveryToInvoice', service, 'convertDeliveryToInvoice', [delivery.id, {
         paymentType: invoiceForm.paymentType,
         paidAmount: invoiceForm.paidAmount === '' ? undefined : Number(invoiceForm.paidAmount),
-      });
+      }]);
       setInvoiceOpen(false);
       toast.success(`تم إصدار الفاتورة ${invoice.invoiceNumber}`);
       load();

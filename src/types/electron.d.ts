@@ -21,6 +21,30 @@ export interface CentralAppBackupInfo {
   completedAt?: string | null;
 }
 
+export interface LanClientConfig {
+  role: 'standalone' | 'host' | 'client';
+  hostUrl: string;
+  deviceId: string;
+  deviceCode: string;
+  hostName: string;
+  hostFingerprint: string;
+  paired: boolean;
+}
+
+export interface LanHostStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  addresses: string[];
+  error: string | null;
+  queueLength: number;
+  fingerprint: string;
+  devices: Array<{
+    id: string; name: string; deviceCode: string;
+    createdAt: string; lastSeenAt: string | null; revoked: boolean; online: boolean;
+  }>;
+}
+
 declare global {
   type AppUpdatePolicy = {
     channel?: 'STABLE' | 'BETA' | 'ALPHA' | 'PINNED' | null;
@@ -183,6 +207,12 @@ declare global {
           cursor: string | null,
           limit: number
         ) => Promise<import('./sync').SyncPullResult>;
+        pullSnapshot?: (
+          scope: string,
+          cursor: string | null,
+          pin: string | null,
+          limit: number
+        ) => Promise<import('./sync').SyncSnapshotResult | null>;
       };
       tailscale?: {
         status?: () => Promise<{
@@ -322,6 +352,27 @@ declare global {
         }>;
         onRequest?: (callback: (request: { id: number; op: string; payload?: Record<string, unknown> }) => void) => () => void;
         respond?: (payload: { id: number; ok: boolean; data?: unknown; error?: string }) => void;
+      };
+      lanClient?: {
+        getConfig?: () => Promise<LanClientConfig>;
+        setRole?: (role: 'standalone' | 'host' | 'client') => Promise<LanClientConfig>;
+        pair?: (payload: { hostUrl: string; code: string; name?: string }) => Promise<LanClientConfig>;
+        unpair?: () => Promise<LanClientConfig>;
+        call?: (op: string, payload?: unknown) => Promise<unknown>;
+        snapshot?: () => Promise<Uint8Array>;
+        onEvent?: (callback: (event: { type: string; [key: string]: unknown }) => void) => () => void;
+      };
+      lanHost?: {
+        configure?: (config: { enabled: boolean; port?: number }) => Promise<LanHostStatus>;
+        getInfo?: () => Promise<LanHostStatus>;
+        createPairingCode?: () => Promise<{ code: string; expiresInMs: number }>;
+        revokeDevice?: (deviceId: string) => Promise<{ ok: boolean }>;
+        onRequest?: (callback: (request: {
+          id: number; op: string; payload?: unknown;
+          device: { id: string; name: string; deviceCode: string };
+        }) => void) => () => void;
+        respond?: (payload: { id: number; ok: boolean; data?: unknown; error?: string }) => void;
+        broadcast?: (payload: Record<string, unknown>) => void;
       };
       devices?: {
         hubStart?: (payload: {

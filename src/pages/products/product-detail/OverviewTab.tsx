@@ -4,6 +4,7 @@ import { getProductUnitLabel } from '../../../utils/products/productUnits';
 import { SURFACE_LABELS } from './constants';
 import { money } from './format';
 import { ITEM_CLASS_LABELS, VALUATION_METHOD_LABELS } from '../../../components/products/ProductsView/itemsMasterConstants';
+import { useProductsActivityCopy } from '../../../hooks/pages/products/useProductsActivityCopy';
 
 interface OverviewTabProps {
   product: Product;
@@ -13,10 +14,11 @@ interface OverviewTabProps {
 }
 
 export const OverviewTab: React.FC<OverviewTabProps> = ({ product, margin, canViewCosts, canViewPricing }) => {
+  const pc = useProductsActivityCopy();
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
       <div className="bg-surface rounded-xl border border-line p-5">
-        <h3 className="text-sm font-bold text-ink mb-4">البيانات الأساسية</h3>
+        <h3 className="text-sm font-bold text-ink mb-4">{pc.overviewBasicTitle}</h3>
         <dl className="space-y-3">
           {[
             { label: 'المقاس', value: product.size },
@@ -37,7 +39,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ product, margin, canVi
         </dl>
       </div>
       <div className="bg-surface rounded-xl border border-line p-5">
-        <h3 className="text-sm font-bold text-ink mb-4">بيانات الصنف المتكاملة (Items Master)</h3>
+        <h3 className="text-sm font-bold text-ink mb-4">{pc.overviewItemsTitle}</h3>
         <dl className="space-y-3">
           {[
             { label: 'كود الصنف (SKU)', value: product.sku },
@@ -61,7 +63,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ product, margin, canVi
         </dl>
       </div>
       {(canViewCosts || canViewPricing) && <div className="bg-surface rounded-xl border border-line p-5">
-        <h3 className="text-sm font-bold text-ink mb-4">الأسعار</h3>
+        <h3 className="text-sm font-bold text-ink mb-4">{pc.overviewPricingTitle}</h3>
         <div className="space-y-3">
           {[
             ...(canViewCosts ? [{ label: 'سعر التكلفة', value: product.costPrice, color: 'text-danger' }] : []),

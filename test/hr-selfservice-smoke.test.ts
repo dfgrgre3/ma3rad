@@ -160,7 +160,35 @@ test('self-service portal shows only the linked employee own data and hides draf
   const balancesA = EmployeeSelfServiceService.getMyLeaveBalances(2021);
   assert.ok(balancesA, 'balances summary loads for the linked employee');
 
-  // التقديم باسم أ: شكوى/تظلم/طلب عام تعمل؛ طلب الإجازة يحتاج صلاحية hr.leave.request
+  db.run(
+    `INSERT OR REPLACE INTO user_permissions (user_id, permission_code, effect)
+     VALUES (?, 'hr.leave.request', 'ALLOW')`,
+    [userA.id]
+  );
+  PermissionService.invalidate(userA);
+  const leaveForDocuments = EmployeeSelfServiceService.submitLeaveRequest({
+    leaveType: 'SICK',
+    startDate: '2021-09-06',
+    endDate: '2021-09-07',
+  });
+  asUser(admin);
+  new LeaveService().requestDocuments(leaveForDocuments.id, 'يرجى إرفاق التقرير الطبي.');
+  asUser(userA);
+  const resubmittedLeave = EmployeeSelfServiceService.resubmitMyLeaveRequest(leaveForDocuments.id, {
+    leaveType: 'SICK',
+    startDate: '2021-09-06',
+    endDate: '2021-09-07',
+    attachmentName: 'medical-report.pdf',
+    attachmentMimeType: 'application/pdf',
+    attachmentDataUrl: 'data:application/pdf;base64,JVBERi0xLjQK',
+  });
+  assert.equal(resubmittedLeave.status, 'PENDING');
+  assert.equal(
+    EmployeeSelfServiceService.getMyLeaveRequests().find((row) => row.id === leaveForDocuments.id)?.attachmentName,
+    'medical-report.pdf'
+  );
+
+  // التقديم باسم أ: شكوى/تظلم/طلب عام وإعادة طلب الإجازة تعمل ضمن صلاحيات الموظف
   const complaintA = EmployeeSelfServiceService.submitComplaint({ subject: 'بيئة العمل', description: 'مقترح تحسين' });
   assert.equal(complaintA.status, 'OPEN');
   assert.equal(q('SELECT employee_id AS employeeId FROM hr_complaints WHERE id = ?', [complaintA.id])[0].employeeId, employeeAId);
@@ -181,12 +209,6 @@ test('self-service portal shows only the linked employee own data and hides draf
     /لا يخصّك|غير موجود/,
     'cannot appeal a DRAFT penalty'
   );
-  assert.throws(
-    () => EmployeeSelfServiceService.submitLeaveRequest({ leaveType: 'ANNUAL', startDate: '2021-07-01', endDate: '2021-07-02' }),
-    /صلاحية/,
-    'CASHIER lacks hr.leave.request'
-  );
-
   // ===== مستخدم ب (SALES): لا يرى بيانات أ ويستطيع طلب إجازة لنفسه =====
   asUser(userB);
   const profileB = EmployeeSelfServiceService.getMyProfile();

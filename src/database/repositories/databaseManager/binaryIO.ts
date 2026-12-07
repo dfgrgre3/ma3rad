@@ -22,6 +22,38 @@ export function exportDatabaseBytes(host: DatabaseManager): Uint8Array {
 }
 
 /**
+ * Snapshot for a LAN client replica: a COPY of the live database with every
+ * credential removed, so a paired device never receives password hashes, PINs,
+ * security keys or 2FA secrets. The live database is not touched.
+ */
+const REPLICA_SANITIZE_SQL = [
+  "UPDATE users SET password_hash = '!', pin_code = NULL, pin_ciphertext = NULL, security_key_hash = NULL",
+  'DELETE FROM user_2fa',
+  'DELETE FROM integration_secrets',
+  'DELETE FROM integration_secrets_archive',
+  'DELETE FROM platform_api_keys',
+  "UPDATE payment_gateways SET config_json = '{}'",
+];
+
+export function exportReplicaSnapshotBytes(host: DatabaseManager): Uint8Array {
+  const h = host as unknown as DatabaseManagerInternals;
+  if (!h.SQL) throw new Error('SQL engine not loaded');
+  const copy = new h.SQL.Database(exportDatabaseBytes(host));
+  try {
+    for (const statement of REPLICA_SANITIZE_SQL) {
+      try { copy.run(statement); } catch (error) {
+        // A missing optional column/table means there is nothing to strip there;
+        // anything else must fail closed rather than leak credentials.
+        if (!/no such (table|column)/i.test(String((error as Error)?.message))) throw error;
+      }
+    }
+    return copy.export();
+  } finally {
+    copy.close();
+  }
+}
+
+/**
  * Sostituisce il database in memoria con i bytes forniti (es. ricevuti da un Web Worker).
  * Dopo questa chiamata tutte le query successive lavoreranno sul nuovo stato.
  */

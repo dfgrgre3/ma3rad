@@ -103,6 +103,22 @@ test('5.3: Procurement Lifecycle - Reorder, RFQ, GRN, Landed Cost, 3-Way Matchin
   // 180 m2 accepted (shade: T42, caliber: 8, grade: GRADE_1)
   // 15 m2 defective (broken corners)
   // 5 m2 shortage
+  assert.throws(() => procurement.createGoodsReceipt({
+    purchaseOrderId: po.id,
+    supplierId: supAId,
+    warehouseId: 'wh_main',
+    items: [{
+      purchaseOrderItemId: po.items[0].id,
+      productId: prodId,
+      orderedQuantityM2: 200,
+      receivedQuantityM2: 195,
+      acceptedQuantityM2: 175,
+      damagedQuantityM2: 15,
+      shortageQuantityM2: 5,
+      rejectionReason: 'اختبار تحقق الكميات',
+    }],
+  }), /الكمية السليمة يجب أن تساوي/);
+
   const grnResult = procurement.createGoodsReceipt({
     purchaseOrderId: po.id,
     supplierId: supAId,
@@ -118,6 +134,7 @@ test('5.3: Procurement Lifecycle - Reorder, RFQ, GRN, Landed Cost, 3-Way Matchin
       acceptedQuantityM2: 180,
       damagedQuantityM2: 15,
       shortageQuantityM2: 5,
+      rejectionReason: 'كسر أطراف ونقص شحنة',
       toneShade: 'T42',
       caliber: '8',
       batchNumber: 'LOT-2026-T42',

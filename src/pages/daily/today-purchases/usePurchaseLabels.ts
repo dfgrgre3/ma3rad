@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
 
 /**
@@ -7,8 +8,11 @@ import { useActivityElements } from '../../../hooks/domains/config/useActivityUi
  */
 export function usePurchaseLabels() {
   const el = useActivityElements('/daily/purchases');
-  const L = (id: string, fallback: string) => el[id]?.label ?? fallback;
-  const tpl = (id: string, fallback: string, vars: Record<string, string>) =>
-    (el[id]?.label ?? fallback).replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m);
+  const L = useCallback((id: string, fallback: string) => el[id]?.label ?? fallback, [el]);
+  const tpl = useCallback(
+    (id: string, fallback: string, vars: Record<string, string>) =>
+      (el[id]?.label ?? fallback).replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m),
+    [el],
+  );
   return { L, tpl };
 }

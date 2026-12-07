@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { useToast } from '../ui/Toast';
+import { InboundQuarantineService, type QuarantinedEvent } from '../../sync/InboundQuarantineService';
 import {
   MAX_MANUAL_RETRIES, SyncDeadLetterService, type DeadLetterDetail, type DeadLetterRow, type DeadLetterStats,
 } from '../../sync/SyncDeadLetterService';
@@ -27,13 +28,16 @@ export const DeadLetterPanel: React.FC<Props> = ({ canManage, refreshToken = 0, 
   const [detail, setDetail] = useState<DeadLetterDetail | null>(null);
   const [reason, setReason] = useState('');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const quarantine = useMemo(() => new InboundQuarantineService(), []);
+  const [quarantined, setQuarantined] = useState<QuarantinedEvent[]>([]);
 
   const refresh = useCallback(() => {
     try {
       setStats(service.stats());
       setRows(service.list({ status: status || undefined, search }));
+      setQuarantined(quarantine.list());
     } catch (e: any) { toast.error(e?.message || 'تعذر تحميل الأحداث المتعثرة'); }
-  }, [service, toast, status, search]);
+  }, [service, quarantine, toast, status, search]);
   useEffect(() => { refresh(); }, [refresh, refreshToken]);
 
   const open = (id: string) => {
@@ -94,6 +98,40 @@ export const DeadLetterPanel: React.FC<Props> = ({ canManage, refreshToken = 0, 
             ))}
           </tbody>
         </table>
+      </section>
+
+      <section className="space-y-2 rounded-[2px] border border-line bg-surface p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-sm font-bold">أحداث واردة معزولة ({quarantined.length})</h3>
+          <span className="text-[11px] text-muted">فشل تطبيقها 5 مرات فعُزلت حتى لا توقف استلام باقي البيانات. عالج السبب ثم أعد المحاولة.</span>
+          {canManage && quarantined.length > 0 && (
+            <button onClick={() => {
+              try {
+                const r = quarantine.retry();
+                toast.success(`أُعيد ${r.requeued} حدث للتطبيق في الدورة القادمة`);
+                refresh(); onChanged?.();
+              } catch (e: any) { toast.error(e?.message || 'تعذر التنفيذ'); }
+            }} className="mr-auto inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-bold text-white"><RotateCcw className="h-3.5 w-3.5" />إعادة محاولة الكل</button>
+          )}
+        </div>
+        {quarantined.length === 0 ? <p className="py-3 text-center text-xs text-muted">لا توجد أحداث واردة معزولة.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-xs">
+              <thead className="border-b border-line bg-surface-muted text-[11px] text-ink-secondary"><tr><th className="px-3 py-2">الكيان</th><th className="px-3 py-2">العملية</th><th className="px-3 py-2">المصدر</th><th className="px-3 py-2">السبب</th><th className="px-3 py-2"></th></tr></thead>
+              <tbody className="divide-y divide-line">
+                {quarantined.map((q) => (
+                  <tr key={q.eventId}>
+                    <td className="px-3 py-2"><div className="font-bold">{ENTITY_LABEL[q.entityType] || q.entityType}</div><div className="font-mono text-[10px] text-muted">{q.entityId}</div></td>
+                    <td className="px-3 py-2">{q.operation} v{q.entityVersion}</td>
+                    <td className="px-3 py-2">{q.sourceBranchId || '—'}</td>
+                    <td className="max-w-[320px] truncate px-3 py-2 text-danger" title={q.error}>{q.error || '—'}</td>
+                    <td className="px-3 py-2">{canManage && <button onClick={() => { try { quarantine.retry([q.eventId]); toast.success('أُعيد الحدث للتطبيق'); refresh(); onChanged?.(); } catch (e: any) { toast.error(e?.message || 'تعذر التنفيذ'); } }} className="rounded bg-primary px-2 py-1 text-[10px] font-bold text-white">إعادة</button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {detail && (

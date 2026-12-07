@@ -4,6 +4,8 @@ import {
   HistoricalReturnReconciliationService,
   type HistoricalReturnCandidate,
 } from '../../../services/domains/sales/HistoricalReturnReconciliationService';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
+import { salesTpl } from '../../../config/salesActivityCopy';
 
 type ApprovalForm = {
   cash: string;
@@ -17,6 +19,7 @@ const money = (value: number) =>
 
 export const HistoricalReturnReconciliationPanel: React.FC = () => {
   const service = useMemo(() => new HistoricalReturnReconciliationService(), []);
+  const ret = useSalesActivityCopy().returns;
   const [rows, setRows] = useState<HistoricalReturnCandidate[]>([]);
   const [forms, setForms] = useState<Record<string, ApprovalForm>>({});
   const [loading, setLoading] = useState(true);
@@ -52,12 +55,12 @@ export const HistoricalReturnReconciliationPanel: React.FC = () => {
 
   const approve = (candidate: HistoricalReturnCandidate) => {
     if (!reportReviewId) {
-      setError('احفظ تقرير الفروقات وراجعه قبل اعتماد أي تسوية.');
+      setError(ret.histReviewFirstError);
       return;
     }
     const form = forms[candidate.id] || { cash: '', balance: '', taxPreviouslyIncluded: '', notes: '' };
     if (!form.cash || !form.balance || !form.taxPreviouslyIncluded) {
-      setError('أدخل المبلغين المؤكدين وحدد هل خُصمت الضريبة سابقًا من مشتريات العميل بعد مراجعة المستندات.');
+      setError(ret.histFormIncompleteError);
       return;
     }
     setSavingId(candidate.id);
@@ -72,7 +75,7 @@ export const HistoricalReturnReconciliationPanel: React.FC = () => {
         taxAlreadyIncludedInCustomerPurchases: form.taxPreviouslyIncluded === 'yes',
         notes: form.notes,
       });
-      setNotice(`تم اعتماد تسوية ${candidate.returnNumber}. لم تُعدّل حركة النقد التاريخية.`);
+      setNotice(salesTpl(ret.histApprovedTemplate, { number: candidate.returnNumber }));
       setForms((current) => {
         const next = { ...current };
         delete next[candidate.id];
@@ -94,7 +97,7 @@ export const HistoricalReturnReconciliationPanel: React.FC = () => {
       setRows(service.listPending());
       setForms({});
       setReportReviewId(reviewId);
-      setNotice('تم حفظ تقرير الفروقات في سجل التدقيق. راجعه قبل اعتماد أي تسوية.');
+      setNotice(ret.histReviewSaved);
     } catch (reviewError) {
       setError(reviewError instanceof Error ? reviewError.message : String(reviewError));
     }
@@ -104,18 +107,17 @@ export const HistoricalReturnReconciliationPanel: React.FC = () => {
     <section className="mb-5 rounded-2xl border border-warning bg-surface p-4 shadow-sm">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-sm font-black text-ink">مراجعة المرتجعات التاريخية قبل التسوية</h2>
+          <h2 className="text-sm font-black text-ink">{ret.histTitle}</h2>
           <p className="mt-1 max-w-4xl text-[11px] leading-relaxed text-ink-secondary">
-            الضريبة محسوبة تناسبيًا من الفاتورة الأصلية للعرض فقط. لا تُعدّل الخزينة أو الوردية أو القيد التاريخي تلقائيًا؛
-            أثبت النقد والرصيد وحدد من مستندات الإصدار السابق هل خُصمت الضريبة من مشتريات العميل، ثم يُسجل أي قيد تصحيح بتاريخ اليوم.
+            {ret.histDesc}
           </p>
         </div>
         <div className="flex gap-2">
           <button type="button" onClick={() => load()} disabled={loading} className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-xs font-bold text-ink hover:bg-surface-muted disabled:opacity-50">
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> تحديث
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> {ret.histRefresh}
           </button>
           <button type="button" onClick={saveReportReview} disabled={loading} className="rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary disabled:opacity-50">
-            حفظ تقرير الفروقات للمراجعة
+            {ret.histSaveReview}
           </button>
         </div>
       </div>
@@ -125,7 +127,7 @@ export const HistoricalReturnReconciliationPanel: React.FC = () => {
       {loading ? (
         <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-warning" /></div>
       ) : rows.length === 0 ? (
-        <p className="rounded-xl bg-success-soft p-4 text-center text-xs font-semibold text-success">لا توجد مرتجعات تاريخية بانتظار المراجعة.</p>
+        <p className="rounded-xl bg-success-soft p-4 text-center text-xs font-semibold text-success">{ret.histEmpty}</p>
       ) : (
         <div className="space-y-3">
           {rows.map((row) => {
@@ -136,18 +138,18 @@ export const HistoricalReturnReconciliationPanel: React.FC = () => {
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-black text-ink">{row.returnNumber} · {row.customerName}</h3>
-                    <p className="mt-0.5 text-[10px] text-muted">الفاتورة {row.invoiceNumber} · {row.returnDate}</p>
+                    <p className="mt-0.5 text-[10px] text-muted">{ret.detailOriginalInvoiceLabel} {row.invoiceNumber} · {row.returnDate}</p>
                   </div>
-                  <span className="rounded-full bg-warning-soft px-2.5 py-1 text-[10px] font-bold text-warning">الضريبة غير مسجلة</span>
+                  <span className="rounded-full bg-warning-soft px-2.5 py-1 text-[10px] font-bold text-warning">{ret.histTaxBadge}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-[10px] sm:grid-cols-4 lg:grid-cols-7">
-                  <div><span className="text-muted">صافي المرتجع</span><b className="block text-ink">{money(row.netAmount)}</b></div>
-                  <div><span className="text-muted">الضريبة المحسوبة للعرض</span><b className="block text-warning">{money(row.calculatedTax)}</b></div>
-                  <div><span className="text-muted">الإجمالي المتوقع</span><b className="block text-danger">{money(row.grossAmount)}</b></div>
-                  <div><span className="text-muted">النقد المسجل / القيد</span><b className="block">{money(row.storedCashAmount)} / {money(row.ledgerCashAmount)}</b></div>
-                  <div><span className="text-muted">الرصيد المسجل</span><b className="block">{money(row.storedBalanceAmount)}</b></div>
-                  <div><span className="text-muted">إجمالي المرتجع بالفاتورة</span><b className="block">{money(row.invoiceReturnedAmount)}</b></div>
-                  <div><span className="text-muted">قيد موجود</span><b className="block">{row.ledgerEntryCount ? row.ledgerEntryIds : 'لا يوجد'}</b></div>
+                  <div><span className="text-muted">{ret.histNetLabel}</span><b className="block text-ink">{money(row.netAmount)}</b></div>
+                  <div><span className="text-muted">{ret.histTaxLabel}</span><b className="block text-warning">{money(row.calculatedTax)}</b></div>
+                  <div><span className="text-muted">{ret.histGrossLabel}</span><b className="block text-danger">{money(row.grossAmount)}</b></div>
+                  <div><span className="text-muted">{ret.histCashLabel}</span><b className="block">{money(row.storedCashAmount)} / {money(row.ledgerCashAmount)}</b></div>
+                  <div><span className="text-muted">{ret.histBalanceLabel}</span><b className="block">{money(row.storedBalanceAmount)}</b></div>
+                  <div><span className="text-muted">{ret.histInvoiceTotalLabel}</span><b className="block">{money(row.invoiceReturnedAmount)}</b></div>
+                  <div><span className="text-muted">{ret.histLedgerLabel}</span><b className="block">{row.ledgerEntryCount ? row.ledgerEntryIds : ret.histNoEntry}</b></div>
                 </div>
 
                 <div className="mt-3 rounded-lg bg-surface-muted p-2 text-[10px] text-ink-secondary">
@@ -156,33 +158,33 @@ export const HistoricalReturnReconciliationPanel: React.FC = () => {
                   {' · '}رقم القيد: {row.ledgerEntryNumbers || 'غير موجود'}
                 </div>
                 <div className="mt-2 grid grid-cols-2 gap-2 rounded-lg border border-line p-2 text-[10px] text-ink-secondary sm:grid-cols-4">
-                  <div>رصيد العميل الحالي<b className="block text-ink">{money(row.customerBalance)}</b></div>
-                  <div>المتبقي الحالي على الفاتورة<b className="block text-ink">{money(row.invoiceRemainingAmount)}</b></div>
-                  <div>رصيد الخزينة الحالي (للمراجعة فقط)<b className="block text-ink">{row.cashRegisterBalance == null ? 'غير متاح' : money(row.cashRegisterBalance)}</b></div>
-                  <div>إجمالي مردودات الوردية (للمراجعة فقط)<b className="block text-ink">{row.shiftTotalRefunds == null ? 'غير متاح' : money(row.shiftTotalRefunds)}</b></div>
+                  <div>{ret.histCurrentBalanceLabel}<b className="block text-ink">{money(row.customerBalance)}</b></div>
+                  <div>{ret.histInvoiceRemainingLabel}<b className="block text-ink">{money(row.invoiceRemainingAmount)}</b></div>
+                  <div>{ret.histCashBalanceLabel}<b className="block text-ink">{row.cashRegisterBalance == null ? 'غير متاح' : money(row.cashRegisterBalance)}</b></div>
+                  <div>{ret.histShiftRefundsLabel}<b className="block text-ink">{row.shiftTotalRefunds == null ? 'غير متاح' : money(row.shiftTotalRefunds)}</b></div>
                 </div>
                 {row.ledgerLinesSummary && (
                   <p className="mt-2 break-words rounded-lg bg-surface-muted p-2 text-[10px] text-ink-secondary">
-                    تفاصيل أسطر القيد: {row.ledgerLinesSummary}
+                    {ret.histLedgerLinesLabel}: {row.ledgerLinesSummary}
                   </p>
                 )}
                 {ledgerMismatch && (
                   <p className="mt-2 text-[10px] font-bold text-danger">
-                    اختلاف بين النقد المسجل والقيد؛ لا يمكن اعتمادها آليًا قبل تسوية هذا الاختلاف ومراجعة الخزينة.
+                    {ret.histMismatchWarning}
                   </p>
                 )}
 
                 <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-4">
                   <label className="text-[10px] font-bold text-ink-secondary">
-                    النقد المؤكد فعليًا
+                    {ret.histCashInput}
                     <input type="number" min="0" step="0.01" value={form.cash} onChange={(event) => updateForm(row.id, { cash: event.target.value })} className="mt-1 w-full rounded-lg border border-line-strong px-2.5 py-2 text-xs" />
                   </label>
                   <label className="text-[10px] font-bold text-ink-secondary">
-                    الرصيد المؤكد بعد مراجعة الحساب
+                    {ret.histBalanceInput}
                     <input type="number" min="0" step="0.01" value={form.balance} onChange={(event) => updateForm(row.id, { balance: event.target.value })} className="mt-1 w-full rounded-lg border border-line-strong px-2.5 py-2 text-xs" />
                   </label>
                   <label className="text-[10px] font-bold text-ink-secondary">
-                    هل خُصمت الضريبة مسبقًا من مشتريات العميل؟
+                    {ret.histTaxQuestion}
                     <select
                       value={form.taxPreviouslyIncluded}
                       onChange={(event) => {
@@ -193,13 +195,13 @@ export const HistoricalReturnReconciliationPanel: React.FC = () => {
                       }}
                       className="mt-1 w-full rounded-lg border border-line-strong px-2.5 py-2 text-xs"
                     >
-                      <option value="">حدد من مستندات الإصدار السابق</option>
-                      <option value="yes">نعم، خُصمت بالفعل (لا تخصمها مجددًا)</option>
-                      <option value="no">لا، لم تُخصم (اخصمها الآن)</option>
+                      <option value="">{ret.histTaxPlaceholder}</option>
+                      <option value="yes">{ret.histTaxYes}</option>
+                      <option value="no">{ret.histTaxNo}</option>
                     </select>
                   </label>
                   <label className="text-[10px] font-bold text-ink-secondary">
-                    ملاحظة التدقيق / مرجع المستند
+                    {ret.histNotesLabel}
                     <input type="text" value={form.notes} onChange={(event) => updateForm(row.id, { notes: event.target.value })} className="mt-1 w-full rounded-lg border border-line-strong px-2.5 py-2 text-xs" />
                   </label>
                 </div>
@@ -209,7 +211,7 @@ export const HistoricalReturnReconciliationPanel: React.FC = () => {
                   disabled={savingId === row.id || !reportReviewId}
                   className="mt-3 rounded-lg bg-warning px-4 py-2 text-[11px] font-bold text-white hover:bg-warning disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {savingId === row.id ? 'جارٍ اعتماد التسوية...' : 'اعتماد القيم وإنشاء قيد التصحيح'}
+                  {savingId === row.id ? ret.histApproving : ret.histApproveButton}
                 </button>
               </article>
             );

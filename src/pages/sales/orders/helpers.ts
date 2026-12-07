@@ -1,6 +1,6 @@
 import { Order } from '../../../services/domains/sales/OrderService';
 import { formatProductQuantity, getProductUnitLabel } from '../../../utils/products/productUnits';
-import { STATUS_LABELS } from '../../../types/sales/ordersPage';
+import { getOrderStatusLabel } from '../../../types/sales/ordersPage';
 
 export const summarizeOrderQuantity = (items: any[], field: 'quantityM2' | 'deliveredM2') => {
   const totals = new Map<string, { product: any; quantity: number }>();
@@ -24,6 +24,6 @@ export const buildOrderExportRows = (orders: Order[]) => orders.map((o) => ({
   delivery: o.expectedDeliveryDate || '',
   items: o.itemsCount || 0,
   total: o.totalAmount,
-  status: STATUS_LABELS[o.status].label,
+  status: getOrderStatusLabel(o.status).label,
   invoice: o.invoiceNumber || '',
 }));

@@ -147,6 +147,14 @@ async function handleApi(req, res, urlPath, ip) {
   const wantsPay = match[4] === '/pay';
 
   if (action === 'orders' && wantsPay) {
+    if (req.method === 'GET') {
+      try {
+        const data = await callRenderer('paymentStatus', { token, orderNumber });
+        return sendJson(res, 200, data);
+      } catch (error) {
+        return sendJson(res, 404, { error: error.message || 'الطلب غير موجود.' });
+      }
+    }
     if (req.method !== 'POST') return sendJson(res, 404, { error: 'not-found' });
     if (rateLimited(`${ip}:pay`, ORDER_RATE_LIMIT_PER_MINUTE)) {
       return sendJson(res, 429, { error: 'محاولات كثيرة، يرجى الانتظار قليلاً.' });

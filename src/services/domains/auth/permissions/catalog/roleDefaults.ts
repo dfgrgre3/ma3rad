@@ -47,7 +47,7 @@ export const ROLE_DEFAULTS: Record<string, string[]> = {
   SUPER_ADMIN: ['*'],
   // المدير يحصل افتراضياً على الصلاحيات الأساسية فقط، ثم تُشتق له الصلاحيات
   // الدقيقة من الصلاحيات الأساسية عبر backfillGranularPermissions.
-  MANAGER: [...new Set([...BASE_PERMISSIONS.map((p) => p.code).filter((code) => !MANAGER_RESTRICTED.has(code)), 'admin.data', 'admin.data.export'])],
+  MANAGER: [...new Set([...BASE_PERMISSIONS.map((p) => p.code).filter((code) => !MANAGER_RESTRICTED.has(code)), 'restaurant.tasks.view', 'restaurant.tasks.manage', 'admin.data', 'admin.data.export'])],
   ACCOUNTANT: [
     'dashboard.view', 'dashboard.export',
     'products.view', 'categories.view', 'brands.view',
@@ -101,6 +101,7 @@ export const ROLE_DEFAULTS: Record<string, string[]> = {
     'customers.view', 'customers.create', 'customers.payment',
     'cashier.view', 'cashier.expense', 'cashier.shift', 'cashier.shift.open', 'cashier.shift.close',
     'restaurant.view', 'restaurant.orders.create', 'restaurant.orders.update', 'restaurant.menu.view',
+    'restaurant.tasks.view', 'restaurant.tasks.submit',
     'approvals.create', 'crm.view', 'notifications.view',
     'documents.view', 'hr.leave.view', 'loyalty.view',
     'hr.selfservice.view', 'hr.selfservice.request',

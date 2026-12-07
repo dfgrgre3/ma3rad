@@ -37,6 +37,14 @@ export interface PaymentVerificationResult {
   error?: string;
 }
 
+/** Extra identifiers that help a gateway locate the payment during verification. */
+export interface PaymentVerificationContext {
+  /** Gateway-side intent/order id stored when the intent was created. */
+  intentId?: string;
+  /** Our internal order id (sent to the gateway as merchant order id). */
+  merchantOrderId?: string;
+}
+
 export interface PaymentGatewayAdapter {
   /**
    * Gateway identifier (e.g., 'paymob', 'stcpay').
@@ -75,7 +83,8 @@ export interface PaymentGatewayAdapter {
    */
   verifyPayment(
     gatewayReference: string,
-    config: RestaurantExternalIntegrationConfig
+    config: RestaurantExternalIntegrationConfig,
+    context?: PaymentVerificationContext
   ): Promise<PaymentVerificationResult>;
 
   /**
@@ -118,7 +127,8 @@ export abstract class BasePaymentGatewayAdapter implements PaymentGatewayAdapter
 
   abstract verifyPayment(
     gatewayReference: string,
-    config: RestaurantExternalIntegrationConfig
+    config: RestaurantExternalIntegrationConfig,
+    context?: PaymentVerificationContext
   ): Promise<PaymentVerificationResult>;
 
   validateConfig(config: RestaurantExternalIntegrationConfig): boolean {

@@ -6,6 +6,7 @@ export interface ProductsCardsProps {
   operationalFields?: OperationalFieldDefinition[];
   operationalFieldValues?: Record<string, Record<string, string>>;
   selectedProductIds: string[];
+  showItemClass: boolean;
   canViewCosts: boolean;
   canViewPricing: boolean;
   canExportProducts: boolean;

@@ -296,7 +296,32 @@
           payBtn.onclick = function () {
             payBtn.disabled = true;
             api('/orders/' + encodeURIComponent(res.orderNumber) + '/pay', { method: 'POST', body: JSON.stringify({ provider: 'CARD' }) })
-              .then(function (r) { payBtn.textContent = r.message || 'تم إرسال طلب الدفع'; })
+              .then(function (r) {
+                if (r.paymentUrl) {
+                  var wrap = document.createElement('div');
+                  wrap.style.marginTop = '.6rem';
+                  wrap.innerHTML = '<a class="btn primary" style="display:block;text-align:center;text-decoration:none" href="' + esc(r.paymentUrl) + '" target="_blank" rel="noopener">ادفع الآن</a>' +
+                    '<div id="paywait" style="color:var(--muted);font-size:.8rem;margin-top:.5rem">بعد إتمام الدفع، ستظهر حالة «مدفوع» هنا تلقائياً…</div>';
+                  payBtn.parentNode.replaceChild(wrap, payBtn);
+                  var tries = 0;
+                  var wait = setInterval(function () {
+                    tries += 1;
+                    api('/orders/' + encodeURIComponent(res.orderNumber) + '/pay').then(function (s) {
+                      if (s.paid) {
+                        clearInterval(wait);
+                        var w = document.getElementById('paywait');
+                        if (w) w.innerHTML = '<b style="color:#1a7f37">' + esc(s.message || 'تم استلام الدفع بنجاح') + '</b>';
+                      } else if (tries >= 60 || s.status === 'FAILED') {
+                        clearInterval(wait);
+                        var w2 = document.getElementById('paywait');
+                        if (w2 && s.status === 'FAILED') w2.innerHTML = '<span style="color:#b3261e">' + esc(s.message || 'فشل الدفع') + '</span>';
+                      }
+                    }).catch(function () {});
+                  }, 10000);
+                } else {
+                  payBtn.textContent = r.message || 'تم إرسال طلب الدفع';
+                }
+              })
               .catch(function () { payBtn.disabled = false; toast('تعذر إرسال طلب الدفع'); });
           };
         }

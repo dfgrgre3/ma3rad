@@ -17,6 +17,12 @@ import {
   type RestaurantMultiMenuConfig,
 } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { ProductService } from '../../../services/domains/products/ProductService';
+import { UnitsService, type UnitOfMeasure } from '../../../services/domains/products/UnitsService';
+import { InventoryService } from '../../../services/domains/inventory/InventoryService';
+import { CategoryService, type CategoryWithCount } from '../../../services/domains/products/CategoryService';
+import { BrandService, type BrandWithCount } from '../../../services/domains/products/BrandService';
+import { RestaurantRecipeService, type RestaurantRecipe } from '../../../services/domains/restaurant/RestaurantRecipeService';
+import { RestaurantProductBuilderService, type RestaurantProductBuilderInput } from '../../../services/domains/restaurant/RestaurantProductBuilderService';
 import type { RestaurantMenuCategory, RestaurantMenuItem, RestaurantModifierGroup, RestaurantStation } from '../../../services/domains/restaurant/types';
 import type { Product } from '../../../types/products';
 import { MenuImportModal } from './MenuImportModal';
@@ -25,6 +31,7 @@ import { ConfirmModal } from '../shared/ConfirmModal';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { RestaurantProductBuilderModal } from './RestaurantProductBuilderModal';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 
@@ -57,6 +64,12 @@ export const RestaurantMenuPage: React.FC = () => {
   const toast = useToast();
   const service = useMemo(() => new RestaurantMenuService(), []);
   const productsService = useMemo(() => new ProductService(), []);
+  const recipeService = useMemo(() => new RestaurantRecipeService(), []);
+  const unitsService = useMemo(() => new UnitsService(), []);
+  const inventoryService = useMemo(() => new InventoryService(), []);
+  const productBuilderService = useMemo(() => new RestaurantProductBuilderService(), []);
+  const categoryService = useMemo(() => new CategoryService(), []);
+  const brandService = useMemo(() => new BrandService(), []);
   const [tab, setTab] = useState<'items' | 'categories'>('items');
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<RestaurantMenuItem[]>([]);
@@ -64,6 +77,22 @@ export const RestaurantMenuPage: React.FC = () => {
   const [stations, setStations] = useState<RestaurantStation[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [itemForm, setItemForm] = useState<ItemForm | null>(null);
+  const [builder, setBuilder] = useState<{
+    key: string;
+    item: RestaurantMenuItem | null;
+    product: Product | null;
+    recipe: RestaurantRecipe | null;
+    units: UnitOfMeasure[];
+    productCategories: CategoryWithCount[];
+    brands: BrandWithCount[];
+    warehouses: Array<{ id: string; name: string; isDefault: boolean }>;
+    stockRows: Array<{
+      warehouseId: string; warehouseName: string; productId: string;
+      quantity: number; reserved: number; available: number; baseUnit: string; customUnit: string;
+    }>;
+    priceLists: ReturnType<RestaurantMenuService['listPriceLists']>;
+    priceListPrices: Record<string, string>;
+  } | null>(null);
   const [catForm, setCatForm] = useState<CategoryForm | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<{ title: string; message: string; run: () => void } | null>(null);
@@ -95,7 +124,7 @@ export const RestaurantMenuPage: React.FC = () => {
       setItems(service.getMenuItems({ includeHidden: true }));
       setCategories(service.getCategories());
       setStations(service.getStations());
-      setGroups(service.getModifierGroups().filter((g) => g.isActive));
+      setGroups(service.getModifierGroups());
       setBranches(service.getBranchOptions());
       setProducts(productsService.getAllProducts());
     } catch (e: any) {
@@ -123,6 +152,55 @@ export const RestaurantMenuPage: React.FC = () => {
     return ids.map((id) => branches.find((b) => b.id === id)?.name ?? '—').join('، ') || '—';
   };
   const itemCount = (catId: string) => items.filter((i) => i.menuCategoryId === catId).length;
+
+  const openBuilder = (item: RestaurantMenuItem | null = null) => {
+    try {
+      const product = item ? productsService.getProductById(item.productId) : null;
+      if (item && !product) throw new Error('المنتج المرتبط بالصنف غير موجود أو لا يمكن الوصول إليه.');
+      const ownerBranchId = item?.branchId ?? currentBranchId;
+      const priceLists = service.listPriceLists(ownerBranchId);
+      const priceListPrices: Record<string, string> = {};
+      if (product) {
+        for (const list of priceLists) {
+          const row = service.listPriceListItems(list.id).find((entry) => entry.productId === product.id);
+          if (row) priceListPrices[list.id] = String(row.price);
+        }
+      }
+      setBuilder({
+        key: `${item?.id ?? 'new'}-${Date.now()}`,
+        item,
+        product,
+        recipe: item ? recipeService.getRecipeForMenuItem(item.id) : null,
+        units: unitsService.getUnits(false),
+        productCategories: categoryService.getAllCategories(),
+        brands: brandService.getAllBrands(),
+        warehouses: inventoryService.getAllWarehouses().map(({ id, name, isDefault }) => ({ id, name, isDefault })),
+        stockRows: inventoryService.getWarehouseStock().map((row) => ({
+          warehouseId: row.warehouseId,
+          warehouseName: row.warehouseName ?? '',
+          productId: row.productId,
+          quantity: row.quantityM2,
+          reserved: row.reservedM2,
+          available: row.availableM2,
+          baseUnit: row.baseUnit,
+          customUnit: row.customUnit,
+        })),
+        priceLists,
+        priceListPrices,
+      });
+    } catch (error) {
+      toast.error('تعذر فتح منشئ المنتج', error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const saveBuilder = async (input: RestaurantProductBuilderInput) => {
+    productBuilderService.save(input);
+    toast.success(input.menu.publicationStatus === 'DRAFT'
+      ? 'تم حفظ مسودة المنتج'
+      : 'تم حفظ المنتج والمنيو والوصفة والإضافات ونشرها');
+    setBuilder(null);
+    load();
+  };
 
   const saveItem = (andNew = false) => {
     if (!itemForm) return;
@@ -228,25 +306,18 @@ export const RestaurantMenuPage: React.FC = () => {
     } },
     { key: 'flags', header: 'الحالة', render: (i) => (
       <div className="flex gap-1">
-        {!i.isAvailable && <span className="rounded bg-danger-soft px-1.5 text-xs text-danger">86'd</span>}
+        {i.publicationStatus === 'DRAFT' && <span className="rounded bg-warning-soft px-1.5 text-xs text-warning">مسودة</span>}
+        {!i.isAvailable && <span className="rounded bg-danger-soft px-1.5 text-xs text-danger">غير متاح</span>}
         {i.isHidden && <span className="rounded bg-surface-muted px-1.5 text-xs">مخفي</span>}
         {i.isFeatured && <span className="rounded bg-warning-soft px-1.5 text-xs text-warning">مميز</span>}
-        {i.isAvailable && !i.isHidden && <span className="rounded bg-success-soft px-1.5 text-xs text-success">متاح</span>}
+        {i.publicationStatus !== 'DRAFT' && i.isAvailable && !i.isHidden && <span className="rounded bg-success-soft px-1.5 text-xs text-success">متاح</span>}
     </div>
     )},
     {
       key: 'actions', header: '', render: (i) => (
         <div className="flex gap-1">
           <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<Pencil size={14} />}
-            onClick={() => setItemForm({
-              id: i.id, productId: i.productId, menuCategoryId: i.menuCategoryId ?? '', unitPrice: i.basePrice,
-              description: i.description ?? '', spiceLevel: i.spiceLevel ?? '', isFeatured: i.isFeatured,
-              isAvailable: i.isAvailable, isHidden: i.isHidden, stationId: i.stationId ?? '',
-              imagePath: i.imagePath ?? '', allergens: i.allergens ?? '', sortOrder: i.sortOrder, modifierGroupIds: i.modifierGroupIds,
-              ownerBranchId: i.branchId, branchIds: i.visibleBranchIds,
-              branchPrices: Object.fromEntries(i.branchPrices.map((b) => [`${b.sizeId ? i.sizes.findIndex((z) => z.id === b.sizeId) : 'base'}|${b.branchId}`, String(b.price)])),
-              sizes: i.sizes.map((z) => ({ id: z.id, name: z.name, price: z.basePrice, sku: z.sku ?? '', volumeMl: z.volumeMl ?? '', isAvailable: z.isAvailable, isDefault: z.isDefault })),
-            })} />
+            onClick={() => openBuilder(i)} />
           <Button size="sm" variant="ghost" iconOnly title="نسخ الصنف" leadingIcon={<Copy size={14} />}
             onClick={() => { try { service.duplicateMenuItem(i.id); toast.success('تم النسخ (الصنف الجديد مخفي)'); load(); } catch (e: any) { toast.error(e?.message); } }} />
           <Button size="sm" variant="ghost" iconOnly title={i.isAvailable ? 'تعطيل (86)' : 'تفعيل'}
@@ -307,7 +378,7 @@ export const RestaurantMenuPage: React.FC = () => {
                 <Button variant="secondary" onClick={() => setPriceListsOpen(true)}>قوائم الأسعار</Button>
                 <Button variant="secondary" leadingIcon={<Percent size={16} />} onClick={() => setBulkOpen(true)}>تعديل الأسعار الجماعي</Button>
                 <Button variant="secondary" onClick={() => setPricingRulesOpen(true)}>القوائم والتسعير الزمني</Button>
-                <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setItemForm({ ...emptyItem, ownerBranchId: currentBranchId, branchIds: [currentBranchId] })}>صنف جديد</Button>
+                <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => openBuilder()}>صنف جديد</Button>
               </>
               : <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setCatForm({ ...emptyCategory, ownerBranchId: currentBranchId, branchIds: [currentBranchId] })}>فئة جديدة</Button>}
     </div>
@@ -358,6 +429,30 @@ export const RestaurantMenuPage: React.FC = () => {
       <ConfirmModal open={!!pendingConfirm} title={pendingConfirm?.title ?? ''} message={pendingConfirm?.message ?? ''} confirmLabel="حذف"
         onConfirm={() => { const c = pendingConfirm; setPendingConfirm(null); c?.run(); }} onClose={() => setPendingConfirm(null)} />
 
+      {builder && (
+        <RestaurantProductBuilderModal
+          key={builder.key}
+          open
+          onClose={() => setBuilder(null)}
+          onSave={saveBuilder}
+          item={builder.item}
+          product={builder.product}
+          recipe={builder.recipe}
+          units={builder.units}
+          groups={groups}
+          products={products}
+          categories={builder.productCategories}
+          brands={builder.brands}
+          menuCategories={categories}
+          stations={stations}
+          branches={branches}
+          currentBranchId={currentBranchId}
+          warehouses={builder.warehouses}
+          stockRows={builder.stockRows}
+          priceLists={builder.priceLists}
+          priceListPrices={builder.priceListPrices}
+        />
+      )}
 
       <div className="flex gap-2">
         {([['items', 'الأصناف'], ['categories', 'الفئات']] as const).map(([k, l]) => (

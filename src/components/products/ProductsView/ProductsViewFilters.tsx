@@ -5,8 +5,11 @@ import type { BrandWithCount } from '../../../services/domains/products/BrandSer
 import type { AttributeCategory } from '../../../services/domains/products/AttributeService';
 import type { OperationalFieldDefinition, ProductGradeOption } from '../../../services/domains/products/OperationalFieldService';
 import type { BusinessConfiguration } from '../../../config/businessProfiles';
+import type { ProductCatalogActivityConfig } from '../../../config/productCatalogActivity';
 import { FilterToolbar } from '../../ui/FilterToolbar';
 import { FormField } from '../../ui/FormField';
+import { useProductsActivityCopy } from '../../../hooks/pages/products/useProductsActivityCopy';
+import { ITEM_CLASSES } from './itemsMasterConstants';
 
 type ViewMode = 'table' | 'cards';
 type StockStatus = 'all' | 'in' | 'low' | 'out';
@@ -32,6 +35,9 @@ export interface ProductsViewFiltersProps {
   selectedCategory: string;
   selectedBrand: string;
   setSelectedBrand: (value: string) => void;
+  selectedItemClass: string;
+  setSelectedItemClass: (value: string) => void;
+  productCatalogActivity: ProductCatalogActivityConfig;
   selectedGrade: string;
   setSelectedGrade: (value: string) => void;
   selectedCustomField: string;
@@ -55,26 +61,29 @@ export const ProductsViewFilters: React.FC<ProductsViewFiltersProps> = ({
   onCategoryFilterChange, onClearFilters,
   categories, brands, businessConfig, gradeOptions, operationalFields, attributes,
   selectedCategory, selectedBrand, setSelectedBrand,
+  selectedItemClass, setSelectedItemClass, productCatalogActivity,
   selectedGrade, setSelectedGrade,
   selectedCustomField, setSelectedCustomField, selectedCustomFieldValue, setSelectedCustomFieldValue,
   selectedAttribute, setSelectedAttribute, selectedAttributeValue, setSelectedAttributeValue,
   stockStatus, setStockStatus, sortBy, setSortBy, productStatus, setProductStatus,
-}) => (
-  <FilterToolbar ariaLabel="بحث وتصفية الأصناف" className="space-y-3">
+}) => {
+  const pc = useProductsActivityCopy();
+  return (
+  <FilterToolbar ariaLabel={pc.searchPlaceholder} className="space-y-3">
     <div className="flex flex-wrap items-center gap-2">
       <div className="flex-1 min-w-[240px] relative">
         <Search className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 text-[var(--cerami-muted)]" />
         <input
           type="text"
-          aria-label="بحث الأصناف"
-          placeholder="بحث بالاسم، الباركود، الكود، المقاس، النوع، الماركة..."
+          aria-label={pc.searchPlaceholder}
+          placeholder={pc.searchPlaceholder}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="ui-input w-full ps-9 pe-3 text-xs font-medium"
         />
       </div>
       <button onClick={() => setShowFilters((v) => !v)} aria-expanded={showFilters} aria-controls="product-advanced-filters" className={`erp-btn erp-btn--sm ${showFilters ? 'erp-btn--primary' : ''}`}>
-        <Filter className="w-4 h-4" /> فلاتر متقدمة
+        <Filter className="w-4 h-4" /> {pc.advancedFiltersLabel}
       </button>
     <div className="flex items-center overflow-hidden rounded-[var(--ui-radius-sm)] border border-[var(--win-border)]">
         <button onClick={() => setViewMode('table')} className={`px-2.5 py-2 ${viewMode === 'table' ? 'bg-[var(--win-accent)] text-[var(--win-accent-text,#fff)]' : 'text-[var(--cerami-muted)]'}`} title="عرض جدول"><List className="w-4 h-4" /></button>
@@ -87,18 +96,34 @@ export const ProductsViewFilters: React.FC<ProductsViewFiltersProps> = ({
       <div id="product-advanced-filters" className="grid grid-cols-1 sm:grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
         <FormField label="نوع المنتج" visuallyHidden>
         <select value={selectedCategory} onChange={(e) => onCategoryFilterChange(e.target.value)} className="ui-input w-full text-xs font-bold">
-          <option value="">جميع الأنواع</option>
+          <option value="">{pc.allTypesOption}</option>
           {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
         </select>
         </FormField>
         <FormField label="الماركة" visuallyHidden>
         <select value={selectedBrand} onChange={(e) => setSelectedBrand(e.target.value)} className="ui-input w-full text-xs font-bold">
-          <option value="">جميع الماركات</option>
+          <option value="">{pc.allBrandsOption}</option>
           {brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
         </select>
         </FormField>
+        {productCatalogActivity.showItemClassFilter && (
+          <FormField label={productCatalogActivity.itemClassLabel} visuallyHidden>
+            <select
+              value={selectedItemClass}
+              onChange={(event) => setSelectedItemClass(event.target.value)}
+              className="ui-input w-full text-xs font-bold"
+            >
+              <option value="">كل التصنيفات</option>
+              {ITEM_CLASSES
+                .filter((itemClass) => productCatalogActivity.itemClasses.includes(itemClass.value))
+                .map((itemClass) => (
+                  <option key={itemClass.value} value={itemClass.value}>{itemClass.label}</option>
+                ))}
+            </select>
+          </FormField>
+        )}
         {businessConfig.businessType === 'ceramics' && (<FormField label="الفرز" visuallyHidden><select value={selectedGrade} onChange={(e) => setSelectedGrade(e.target.value)} className="ui-input w-full text-xs font-bold">
-          <option value="">جميع الفرزات</option>
+          <option value="">{pc.allGradesOption}</option>
           {gradeOptions.filter((option) => option.isActive).map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
         </select></FormField>)}
         {operationalFields.filter((field) => field.isFilterable).map((field) => (
@@ -158,31 +183,32 @@ export const ProductsViewFilters: React.FC<ProductsViewFiltersProps> = ({
           ))}
         <FormField label="حالة المخزون" visuallyHidden>
         <select value={stockStatus} onChange={(e) => setStockStatus(e.target.value as StockStatus)} className="ui-input w-full text-xs font-bold">
-          <option value="all">حالة المخزون: الكل</option>
-          <option value="in">متوفر</option>
-          <option value="low">قارب على النفاذ</option>
-          <option value="out">نافد</option>
+          <option value="all">{pc.stockStatusAll}</option>
+          <option value="in">{pc.stockStatusIn}</option>
+          <option value="low">{pc.stockStatusLow}</option>
+          <option value="out">{pc.stockStatusOut}</option>
         </select>
         </FormField>
         <FormField label="ترتيب الأصناف" visuallyHidden>
         <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortBy)} className="ui-input w-full text-xs font-bold">
-          <option value="name">ترتيب: الاسم</option>
-          <option value="newest">الأحدث إضافة</option>
-          <option value="price_asc">السعر: الأقل</option>
-          <option value="price_desc">السعر: الأعلى</option>
-          <option value="stock_asc">المخزون: الأقل</option>
-          <option value="stock_desc">المخزون: الأكثر</option>
+          <option value="name">{pc.sortName}</option>
+          <option value="newest">{pc.sortNewest}</option>
+          <option value="price_asc">{pc.sortPriceAsc}</option>
+          <option value="price_desc">{pc.sortPriceDesc}</option>
+          <option value="stock_asc">{pc.sortStockAsc}</option>
+          <option value="stock_desc">{pc.sortStockHigh}</option>
         </select>
         </FormField>
         <FormField label="حالة الصنف" visuallyHidden>
         <select aria-label="حالة الصنف" value={productStatus} onChange={(e) => setProductStatus(e.target.value as ProductStatus)} className="ui-input text-xs font-bold">
-          <option value="active">الأصناف النشطة</option>
-          <option value="inactive">الأصناف غير النشطة</option>
-          <option value="all">كل الأصناف</option>
+          <option value="active">{pc.statusActive}</option>
+          <option value="inactive">{pc.statusInactive}</option>
+          <option value="all">{pc.statusAll}</option>
         </select>
         </FormField>
-        <button onClick={onClearFilters} className="erp-btn erp-btn--secondary erp-btn--sm">مسح عوامل التصفية</button>
+        <button onClick={onClearFilters} className="erp-btn erp-btn--secondary erp-btn--sm">{pc.clearFiltersLabel}</button>
       </div>
     )}
   </FilterToolbar>
-);
+  );
+};

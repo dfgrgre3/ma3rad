@@ -247,76 +247,228 @@
   "permissions": {
     "roles": [
       {
+        "role": "SAAS_OWNER",
+        "name": "مالك النظام SaaS",
+        "permissions": [
+          "restaurant.view", "restaurant.manage",
+          "restaurant.orders.view", "restaurant.orders.create", "restaurant.orders.update", "restaurant.orders.delete", "restaurant.orders.approve", "restaurant.orders.cancel", "restaurant.orders.reverse", "restaurant.orders.export",
+          "restaurant.invoices.view", "restaurant.invoices.create", "restaurant.invoices.update", "restaurant.invoices.cancel", "restaurant.invoices.void", "restaurant.invoices.refund", "restaurant.invoices.approve", "restaurant.invoices.export",
+          "restaurant.discounts.apply", "restaurant.discounts.approve",
+          "restaurant.menu.view", "restaurant.menu.create", "restaurant.menu.update", "restaurant.menu.delete", "restaurant.menu.manage", "restaurant.recipes.view", "restaurant.recipes.manage", "restaurant.kitchen.view", "restaurant.kitchen.manage",
+          "restaurant.tables.view", "restaurant.tables.manage", "restaurant.reservations.view", "restaurant.reservations.manage",
+          "restaurant.waste.view", "restaurant.waste.create", "restaurant.waste.manage", "restaurant.waste.delete", "restaurant.waste.approve", "restaurant.waste.post",
+          "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.assign", "restaurant.delivery.settle", "restaurant.drivers.manage",
+          "restaurant.loyalty.view", "restaurant.loyalty.manage", "restaurant.coupons.view", "restaurant.coupons.manage", "restaurant.coupons.approve", "restaurant.feedback.view", "restaurant.feedback.manage",
+          "restaurant.staff.view", "restaurant.staff.manage", "restaurant.staff.permissions",
+          "employees.attendance.view", "employees.attendance.manage",
+          "restaurant.inventory.view", "restaurant.inventory.transfer", "restaurant.inventory.approve", "restaurant.purchasing.view", "restaurant.purchasing.request", "restaurant.purchasing.approve",
+          "restaurant.finance.view", "restaurant.finance.approve", "restaurant.finance.close", "restaurant.reports.view", "restaurant.reports.export",
+          "restaurant.settings.view", "restaurant.settings.manage", "restaurant.settings.branch", "restaurant.audit.view", "restaurant.audit.export",
+          "reports.view", "reports.export", "finance.view", "users.view", "users.permissions", "roles.manage", "settings.update", "branches.view", "branches.manage", "approvals.settings.manage", "audit.view"
+        ]
+      },
+      {
+        "role": "RESTAURANT_OWNER",
+        "name": "مالك المطعم",
+        "permissions": [
+          "restaurant.view", "restaurant.manage",
+          "restaurant.orders.view", "restaurant.orders.create", "restaurant.orders.update", "restaurant.orders.delete", "restaurant.orders.approve", "restaurant.orders.cancel", "restaurant.orders.reverse", "restaurant.orders.export",
+          "restaurant.invoices.view", "restaurant.invoices.create", "restaurant.invoices.update", "restaurant.invoices.cancel", "restaurant.invoices.void", "restaurant.invoices.refund", "restaurant.invoices.approve", "restaurant.invoices.export",
+          "restaurant.discounts.apply", "restaurant.discounts.approve",
+          "restaurant.menu.view", "restaurant.menu.create", "restaurant.menu.update", "restaurant.menu.delete", "restaurant.menu.manage", "restaurant.recipes.view", "restaurant.recipes.manage", "restaurant.kitchen.view", "restaurant.kitchen.manage",
+          "restaurant.tables.view", "restaurant.tables.manage", "restaurant.reservations.view", "restaurant.reservations.manage",
+          "restaurant.waste.view", "restaurant.waste.create", "restaurant.waste.manage", "restaurant.waste.delete", "restaurant.waste.approve", "restaurant.waste.post",
+          "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.assign", "restaurant.delivery.settle", "restaurant.drivers.manage",
+          "restaurant.loyalty.view", "restaurant.loyalty.manage", "restaurant.coupons.view", "restaurant.coupons.manage", "restaurant.coupons.approve", "restaurant.feedback.view", "restaurant.feedback.manage",
+          "restaurant.staff.view", "restaurant.staff.manage", "restaurant.staff.permissions",
+          "employees.attendance.view", "employees.attendance.manage",
+          "restaurant.inventory.view", "restaurant.inventory.transfer", "restaurant.inventory.approve", "restaurant.purchasing.view", "restaurant.purchasing.request", "restaurant.purchasing.approve",
+          "restaurant.finance.view", "restaurant.finance.approve", "restaurant.finance.close", "restaurant.reports.view", "restaurant.reports.export",
+          "restaurant.settings.view", "restaurant.settings.manage", "restaurant.settings.branch", "restaurant.audit.view", "restaurant.audit.export",
+          "reports.view", "reports.export", "finance.view", "users.view", "users.create", "users.update", "roles.manage", "branches.view", "branches.manage", "approvals.view", "approvals.create", "approvals.approve", "approvals.reject", "approvals.settings.manage", "audit.view"
+        ]
+      },
+      {
+        "role": "RESTAURANT_GENERAL_MANAGER",
+        "name": "المدير العام",
+        "permissions": [
+          "restaurant.view", "restaurant.manage",
+          "restaurant.orders.view", "restaurant.orders.create", "restaurant.orders.update", "restaurant.orders.approve", "restaurant.orders.cancel", "restaurant.orders.reverse", "restaurant.orders.export",
+          "restaurant.invoices.view", "restaurant.invoices.create", "restaurant.invoices.update", "restaurant.invoices.cancel", "restaurant.invoices.void", "restaurant.invoices.refund", "restaurant.invoices.approve", "restaurant.invoices.export",
+          "restaurant.discounts.apply", "restaurant.discounts.approve",
+          "restaurant.menu.view", "restaurant.menu.create", "restaurant.menu.update", "restaurant.menu.delete", "restaurant.menu.manage", "restaurant.recipes.view", "restaurant.recipes.manage", "restaurant.kitchen.view", "restaurant.kitchen.manage",
+          "restaurant.tables.view", "restaurant.tables.manage", "restaurant.reservations.view", "restaurant.reservations.manage",
+          "restaurant.waste.view", "restaurant.waste.create", "restaurant.waste.manage", "restaurant.waste.approve", "restaurant.waste.post",
+          "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.assign", "restaurant.delivery.settle", "restaurant.drivers.manage",
+          "restaurant.loyalty.view", "restaurant.loyalty.manage", "restaurant.coupons.view", "restaurant.coupons.manage", "restaurant.coupons.approve", "restaurant.feedback.view", "restaurant.feedback.manage",
+          "restaurant.staff.view", "restaurant.staff.manage", "restaurant.staff.permissions",
+          "employees.attendance.view", "employees.attendance.manage",
+          "restaurant.inventory.view", "restaurant.inventory.transfer", "restaurant.inventory.approve", "restaurant.purchasing.view", "restaurant.purchasing.request", "restaurant.purchasing.approve",
+          "restaurant.finance.view", "restaurant.finance.approve", "restaurant.reports.view", "restaurant.reports.export",
+          "restaurant.settings.view", "restaurant.settings.branch", "restaurant.audit.view", "restaurant.audit.export",
+          "reports.view", "reports.export", "finance.view", "branches.view", "approvals.view", "approvals.create", "approvals.approve", "approvals.reject", "audit.view"
+        ]
+      },
+      {
+        "role": "RESTAURANT_BRANCH_MANAGER",
+        "name": "مدير الفرع",
+        "permissions": [
+          "restaurant.view", "restaurant.manage",
+          "restaurant.orders.view", "restaurant.orders.create", "restaurant.orders.update", "restaurant.orders.approve", "restaurant.orders.cancel", "restaurant.orders.export",
+          "restaurant.invoices.view", "restaurant.invoices.update", "restaurant.invoices.approve", "restaurant.invoices.export",
+          "restaurant.discounts.apply", "restaurant.discounts.approve",
+          "restaurant.menu.view", "restaurant.menu.update", "restaurant.recipes.view", "restaurant.kitchen.view", "restaurant.kitchen.manage",
+          "restaurant.tables.view", "restaurant.tables.manage", "restaurant.reservations.view", "restaurant.reservations.manage",
+          "restaurant.waste.view", "restaurant.waste.create", "restaurant.waste.manage", "restaurant.waste.approve",
+          "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.assign",
+          "restaurant.loyalty.view", "restaurant.coupons.view", "restaurant.feedback.view", "restaurant.feedback.manage",
+          "restaurant.staff.view", "restaurant.staff.manage",
+          "employees.attendance.view", "employees.attendance.manage",
+          "restaurant.inventory.view", "restaurant.inventory.transfer", "restaurant.purchasing.view", "restaurant.purchasing.request",
+          "restaurant.finance.view", "restaurant.reports.view", "restaurant.reports.export",
+          "restaurant.settings.view", "restaurant.settings.branch", "restaurant.audit.view",
+          "reports.view", "branches.view", "approvals.view", "approvals.create", "approvals.approve"
+        ]
+      },
+      {
+        "role": "RESTAURANT_OPERATIONS_MANAGER",
+        "name": "مدير التشغيل",
+        "permissions": [
+          "restaurant.view",
+          "restaurant.orders.view", "restaurant.orders.create", "restaurant.orders.update", "restaurant.orders.approve", "restaurant.orders.cancel",
+          "restaurant.kitchen.view", "restaurant.kitchen.manage", "restaurant.tables.view", "restaurant.tables.manage",
+          "restaurant.reservations.view", "restaurant.reservations.manage", "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.assign",
+          "restaurant.waste.view", "restaurant.waste.create", "restaurant.waste.manage",
+          "restaurant.menu.view", "restaurant.recipes.view", "restaurant.staff.view", "restaurant.inventory.view",
+          "restaurant.reports.view", "restaurant.settings.view", "restaurant.audit.view", "reports.view", "approvals.create"
+        ]
+      },
+      {
+        "role": "RESTAURANT_ACCOUNTANT",
+        "name": "المحاسب",
+        "permissions": [
+          "restaurant.view", "restaurant.orders.view", "restaurant.invoices.view", "restaurant.invoices.approve", "restaurant.invoices.export",
+          "restaurant.discounts.approve", "restaurant.finance.view", "restaurant.finance.approve", "restaurant.finance.close",
+          "restaurant.reports.view", "restaurant.reports.export", "restaurant.audit.view", "restaurant.audit.export",
+          "restaurant.purchasing.view", "restaurant.inventory.view", "restaurant.settings.view",
+          "finance.view", "finance.approve", "reports.view", "reports.export", "approvals.view", "approvals.approve", "audit.view"
+        ]
+      },
+      {
+        "role": "RESTAURANT_WAREHOUSE_MANAGER",
+        "name": "مدير المخازن",
+        "permissions": [
+          "restaurant.view", "restaurant.orders.view", "restaurant.inventory.view", "restaurant.inventory.transfer", "restaurant.inventory.approve",
+          "restaurant.waste.view", "restaurant.waste.create", "restaurant.waste.manage", "restaurant.waste.approve", "restaurant.waste.post",
+          "restaurant.purchasing.view", "restaurant.purchasing.request", "restaurant.reports.view", "restaurant.reports.export",
+          "restaurant.settings.view", "restaurant.audit.view", "inventory.view", "approvals.create"
+        ]
+      },
+      {
+        "role": "RESTAURANT_PURCHASING",
+        "name": "مسؤول المشتريات",
+        "permissions": [
+          "restaurant.view", "restaurant.purchasing.view", "restaurant.purchasing.request", "restaurant.purchasing.approve",
+          "restaurant.inventory.view", "restaurant.waste.view", "restaurant.reports.view", "restaurant.settings.view",
+          "suppliers.view", "purchases.view", "approvals.create"
+        ]
+      },
+      {
         "role": "RESTAURANT_CASHIER",
         "name": "كاشير مطعم",
         "permissions": [
-          "restaurant.view",
-          "restaurant.orders.create",
-          "restaurant.orders.update",
-          "restaurant.menu.view",
-          "sales.create",
-          "sales.view",
-          "sales.invoice.print",
-          "customers.view",
-          "cashier.view",
-          "cashier.shift",
-          "cashier.shift.open",
-          "cashier.shift.close"
+          "restaurant.view", "restaurant.orders.view", "restaurant.orders.create", "restaurant.orders.update",
+          "restaurant.invoices.view", "restaurant.invoices.create", "restaurant.discounts.apply",
+          "restaurant.menu.view", "restaurant.tables.view",
+          "sales.create", "sales.view", "sales.invoice.print", "customers.view",
+          "cashier.view", "cashier.shift", "cashier.shift.open", "cashier.shift.close", "approvals.create"
         ]
       },
       {
         "role": "RESTAURANT_WAITER",
-        "name": "نادل",
+        "name": "كابتن / نادل",
         "permissions": [
-          "restaurant.view",
-          "restaurant.orders.create",
-          "restaurant.orders.update",
-          "restaurant.reservations.manage",
-          "customers.view"
+          "restaurant.view", "restaurant.orders.view", "restaurant.orders.create", "restaurant.orders.update",
+          "restaurant.tables.view", "restaurant.reservations.view", "restaurant.reservations.manage",
+          "restaurant.menu.view", "customers.view"
         ]
       },
       {
         "role": "RESTAURANT_CHEF",
-        "name": "طباخ / محضر",
+        "name": "الشيف",
         "permissions": [
-          "restaurant.view",
-          "restaurant.kitchen.manage",
-          "restaurant.menu.view"
+          "restaurant.view", "restaurant.orders.view", "restaurant.kitchen.view", "restaurant.kitchen.manage",
+          "restaurant.menu.view", "restaurant.recipes.view"
+        ]
+      },
+      {
+        "role": "RESTAURANT_KITCHEN_MANAGER",
+        "name": "مدير المطبخ",
+        "permissions": [
+          "restaurant.view", "restaurant.orders.view", "restaurant.orders.update",
+          "restaurant.kitchen.view", "restaurant.kitchen.manage", "restaurant.tables.view",
+          "restaurant.menu.view", "restaurant.recipes.view", "restaurant.waste.create",
+          "restaurant.staff.view", "restaurant.reports.view", "restaurant.settings.view", "reports.view"
+        ]
+      },
+      {
+        "role": "RESTAURANT_DELIVERY_OFFICER",
+        "name": "مسؤول التوصيل",
+        "permissions": [
+          "restaurant.view", "restaurant.orders.view", "restaurant.delivery.view", "restaurant.delivery.manage",
+          "restaurant.delivery.assign", "restaurant.delivery.settle", "restaurant.drivers.manage",
+          "restaurant.reports.view", "customers.view"
+        ]
+      },
+      {
+        "role": "RESTAURANT_DRIVER",
+        "name": "السائق",
+        "permissions": [
+          "restaurant.view", "restaurant.orders.view", "restaurant.delivery.view", "restaurant.delivery.manage"
+        ]
+      },
+      {
+        "role": "RESTAURANT_HR",
+        "name": "مسؤول الموارد البشرية",
+        "permissions": [
+          "restaurant.view", "restaurant.staff.view", "restaurant.staff.manage", "restaurant.reports.view", "restaurant.audit.view",
+          "employees.attendance.view", "employees.attendance.manage",
+          "employees.view", "employees.create", "employees.update", "hr.leave.view", "hr.contracts.view", "hr.documents.view"
+        ]
+      },
+      {
+        "role": "RESTAURANT_CUSTOMER_SERVICE",
+        "name": "مسؤول خدمة العملاء",
+        "permissions": [
+          "restaurant.view", "restaurant.orders.view", "restaurant.feedback.view", "restaurant.feedback.manage",
+          "restaurant.loyalty.view", "restaurant.coupons.view", "restaurant.reports.view",
+          "customers.view", "customers.create", "customers.update", "crm.view"
+        ]
+      },
+      {
+        "role": "RESTAURANT_AUDITOR",
+        "name": "المراجع",
+        "permissions": [
+          "restaurant.view", "restaurant.orders.view", "restaurant.orders.export", "restaurant.invoices.view", "restaurant.invoices.export",
+          "restaurant.menu.view", "restaurant.recipes.view", "restaurant.kitchen.view", "restaurant.tables.view", "restaurant.reservations.view",
+          "restaurant.waste.view", "restaurant.delivery.view", "restaurant.loyalty.view", "restaurant.coupons.view", "restaurant.feedback.view",
+          "restaurant.staff.view", "restaurant.inventory.view", "restaurant.purchasing.view", "restaurant.finance.view",
+          "restaurant.reports.view", "restaurant.reports.export", "restaurant.settings.view", "restaurant.audit.view", "restaurant.audit.export",
+          "reports.view", "reports.export", "audit.view", "audit.export"
         ]
       },
       {
         "role": "RESTAURANT_MANAGER",
         "name": "مدير مطعم",
         "permissions": [
-          "restaurant.view",
-          "restaurant.manage",
-          "restaurant.orders.create",
-          "restaurant.orders.update",
-          "restaurant.waste.manage",
-          "restaurant.waste.approve",
-          "restaurant.menu.manage",
-          "restaurant.recipes.manage",
-          "restaurant.kitchen.manage",
-          "restaurant.reservations.manage",
-          "restaurant.delivery.manage",
-          "restaurant.loyalty.manage",
-          "restaurant.coupons.manage",
-          "restaurant.feedback.manage",
-          "restaurant.reports.view",
-          "restaurant.settings.manage",
-          "sales.create",
-          "sales.view",
-          "inventory.view",
-          "reports.view",
-          "finance.view"
-        ]
-      },
-      {
-        "role": "RESTAURANT_DRIVER",
-        "name": "سائق توصيل",
-        "permissions": [
-          "restaurant.view",
-          "restaurant.delivery.manage"
+          "restaurant.view", "restaurant.manage",
+          "restaurant.orders.view", "restaurant.orders.create", "restaurant.orders.update", "restaurant.orders.approve", "restaurant.orders.cancel",
+          "restaurant.invoices.view", "restaurant.invoices.update", "restaurant.invoices.approve", "restaurant.discounts.apply", "restaurant.discounts.approve",
+          "restaurant.waste.view", "restaurant.waste.manage", "restaurant.waste.approve", "restaurant.menu.manage", "restaurant.recipes.manage",
+          "restaurant.kitchen.manage", "restaurant.reservations.manage", "restaurant.delivery.manage", "restaurant.loyalty.manage",
+          "employees.attendance.view", "employees.attendance.manage",
+          "restaurant.coupons.manage", "restaurant.feedback.manage", "restaurant.reports.view", "restaurant.settings.manage",
+          "sales.create", "sales.view", "inventory.view", "reports.view", "finance.view", "approvals.create", "approvals.approve"
         ]
       }
     ]
@@ -352,23 +504,35 @@
           { "path": "/restaurant/pos", "order": 3 },
           { "path": "/restaurant/kitchen", "order": 4 },
           { "path": "/restaurant/orders", "order": 5 },
-          { "path": "/restaurant/menu", "order": 6 },
-          { "path": "/restaurant/modifiers", "order": 7 },
-          { "path": "/restaurant/recipes", "order": 8 },
-          { "path": "/restaurant/shifts", "order": 9 },
-          { "path": "/restaurant/tables", "order": 10 },
-          { "path": "/restaurant/reservations", "order": 11 },
-          { "path": "/restaurant/delivery", "order": 12 },
-          { "path": "/restaurant/delivery/dispatch", "order": 13 },
-          { "path": "/restaurant/external-delivery", "order": 14 },
-          { "path": "/restaurant/integrations", "order": 15 },
-          { "path": "/restaurant/customers", "order": 16 },
-          { "path": "/restaurant/waste", "order": 17 },
-          { "path": "/restaurant/loyalty", "order": 18 },
-          { "path": "/restaurant/coupons", "order": 19 },
-          { "path": "/restaurant/feedback", "order": 20 },
-          { "path": "/restaurant/reports", "order": 21 },
-          { "path": "/restaurant/settings", "order": 22 }
+          { "path": "/restaurant/tasks", "order": 6 },
+          { "path": "/restaurant/menu", "order": 7 },
+          { "path": "/restaurant/modifiers", "order": 8 },
+          { "path": "/restaurant/recipes", "order": 9 },
+          { "path": "/restaurant/shifts", "order": 10 },
+          { "path": "/restaurant/staff", "order": 11 },
+          { "path": "/restaurant/tables", "order": 12 },
+          { "path": "/restaurant/reservations", "order": 13 },
+          { "path": "/restaurant/delivery", "order": 14 },
+          { "path": "/restaurant/delivery/dispatch", "order": 15 },
+          { "path": "/restaurant/external-delivery", "order": 16 },
+          { "path": "/restaurant/integrations", "order": 17 },
+          { "path": "/restaurant/customers", "order": 18 },
+          { "path": "/restaurant/waste", "order": 19 },
+          { "path": "/restaurant/loyalty", "order": 20 },
+          { "path": "/restaurant/coupons", "order": 21 },
+          { "path": "/restaurant/feedback", "order": 22 },
+          { "path": "/restaurant/reports", "order": 23 },
+          { "path": "/restaurant/settings", "order": 24 },
+          { "path": "/restaurant/settings/stock-policy", "order": 25 },
+          { "path": "/restaurant/audit", "order": 26 },
+          { "path": "/restaurant/profit-leaks", "order": 27 },
+          { "path": "/restaurant/branch-comparison", "order": 28 },
+          { "path": "/restaurant/alerts", "order": 28.5 },
+          { "path": "/restaurant/orders-analysis", "order": 28.6 },
+          { "path": "/restaurant/menu-engineering", "order": 29 },
+          { "path": "/restaurant/intelligence", "order": 30 },
+          { "path": "/restaurant/maintenance", "order": 31 },
+          { "path": "/restaurant/supplier-contracts", "order": 32 }
         ]
       }
     ]

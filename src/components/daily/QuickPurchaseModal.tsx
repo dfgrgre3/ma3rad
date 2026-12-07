@@ -1,3 +1,4 @@
+import { routeCall } from '../../services/domains/lan/LanClientService';
 import React, { useEffect, useMemo, useState } from 'react';
 import { PurchaseService } from '../../services/domains/purchases/PurchaseService';
 import { useToast } from '../ui/Toast';
@@ -44,7 +45,7 @@ export const QuickPurchaseModal: React.FC<{ onClose: () => void; onSaved: () => 
     setLine(index, { productId, unitCost: product ? String(product.costPrice) : '' });
   };
 
-  const save = () => {
+  const save = async () => {
     if (saving) return;
     if (!supplierId || !warehouseId) { toast.error('اختر المورد والمخزن'); return; }
     const entered = lines.filter((line) => line.productId || line.quantityM2.trim() || line.unitCost.trim());
@@ -66,7 +67,7 @@ export const QuickPurchaseModal: React.FC<{ onClose: () => void; onSaved: () => 
     const valid = entered;
     setSaving(true);
     try {
-      new PurchaseService().createPurchase({
+      await routeCall('purchases.createPurchase', new PurchaseService(), 'createPurchase', [{
         supplierId,
         supplierInvoiceNumber: supplierInvoice || undefined,
         warehouseId,
@@ -81,7 +82,7 @@ export const QuickPurchaseModal: React.FC<{ onClose: () => void; onSaved: () => 
         paidAmount: effectivePaid,
         paymentType,
         notes: notes || undefined,
-      });
+      }]);
       toast.success('تم تسجيل فاتورة التوريد');
       onSaved();
       onClose();

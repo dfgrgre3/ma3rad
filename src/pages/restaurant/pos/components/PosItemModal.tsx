@@ -185,34 +185,37 @@ export const PosItemModal: React.FC<PosItemModalProps> = (props) => {
       {/* Modifier groups: size / temperature / milk / sugar / extras… */}
       {props.groups.length > 0 && (
         <div className="mt-4 space-y-3">
-          {props.groups.map((g) => (
-            <div key={g.id}>
-              <div className="mb-1.5 text-sm font-bold">
-                {g.name}
-                {g.isRequired && <span className="text-danger"> *</span>}
-                <span className="ms-2 text-[11px] font-normal text-[var(--cerami-muted)]">
-                  (اختر {g.minSelect}{g.maxSelect > 0 ? `–${g.maxSelect}` : '+'})
-                  {(g.freeSelectCount ?? 0) > 0 && ` — أول ${g.freeSelectCount} مجانًا`}
-                </span>
+          {props.groups.map((g) => {
+            const minSelect = g.isRequired ? Math.max(1, g.minSelect) : g.minSelect;
+            return (
+              <div key={g.id}>
+                <div className="mb-1.5 text-sm font-bold">
+                  {g.name}
+                  {g.isRequired && <span className="text-danger"> *</span>}
+                  <span className="ms-2 text-[11px] font-normal text-[var(--cerami-muted)]">
+                    (اختر {minSelect}{g.maxSelect > 0 ? `–${g.maxSelect}` : '+'})
+                    {(g.freeSelectCount ?? 0) > 0 && ` — أول ${g.freeSelectCount} مجانًا`}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {g.modifiers.filter((m) => m.isActive).map((m) => {
+                    const selected = (props.selectedMods[g.id] ?? []).includes(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => props.onToggleMod(g, m.id)}
+                        aria-pressed={selected}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${selected ? 'border-primary bg-primary text-white' : 'border-line bg-surface text-ink hover:border-primary'}`}
+                      >
+                        {m.name}{m.priceMinor > 0 ? ` (+${fmt(m.priceMinor / 100)})` : ''}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {g.modifiers.filter((m) => m.isActive).map((m) => {
-                  const selected = (props.selectedMods[g.id] ?? []).includes(m.id);
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => props.onToggleMod(g, m.id)}
-                      aria-pressed={selected}
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${selected ? 'border-primary bg-primary text-white' : 'border-line bg-surface text-ink hover:border-primary'}`}
-                    >
-                      {m.name}{m.priceMinor > 0 ? ` (+${fmt(m.priceMinor / 100)})` : ''}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
       {props.groups.length === 0 && (

@@ -1,3 +1,4 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -18,16 +19,9 @@ import { exportToExcel } from '../../../utils/export/export';
 import { formatProductQuantity } from '../../../utils/products/productUnits';
 import { useToast } from '../../../components/ui/Toast';
 import type { PaymentType, PurchaseInvoice, PurchaseInvoiceItem } from '../../../types';
+import { usePurchasingActivityCopy, purchasingTpl } from '../../../config/purchasingActivityCopy';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج';
-
-const PAY_LABEL: Record<string, string> = {
-  CASH: 'نقدي', CREDIT: 'آجل', CARD: 'بطاقة', BANK_TRANSFER: 'تحويل بنكي',
-};
-
-const STATUS_LABEL: Record<string, string> = {
-  UNPAID: 'غير مسددة', PARTIAL: 'مسددة جزئياً', PAID: 'مسددة بالكامل',
-};
 
 const Info: React.FC<{ label: string; value: React.ReactNode; sub?: React.ReactNode }> = ({ label, value, sub }) => (
   <div className="bg-surface-muted border border-line rounded-xl p-3">
@@ -64,6 +58,11 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
   const canDelete = PermissionService.can(user, 'ui.purchases.invoices.delete');
   const canExport = PermissionService.can(user, 'ui.purchases.invoices.export') || PermissionService.can(user, 'purchasing.export');
   const canLinkDocs = PermissionService.can(user, 'ui.documents.documents.update');
+  const p = usePurchasingActivityCopy();
+  const payLabel = (t: string) =>
+    t === 'CASH' ? p.pidPayCash : t === 'CREDIT' ? p.pidPayCredit : t === 'CARD' ? p.pidPayCard : t === 'BANK_TRANSFER' ? p.pidPayBank : t;
+  const payStatusLabel = (s: string) =>
+    s === 'UNPAID' ? p.pidStatusUnpaid : s === 'PARTIAL' ? p.pidStatusPartial : s === 'PAID' ? p.pidStatusPaid : s;
 
   const [invoice, setInvoice] = useState<(PurchaseInvoice & { items: PurchaseInvoiceItem[] }) | null>(null);
   const [payments, setPayments] = useState<PurchasePayment[]>([]);
@@ -87,14 +86,14 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
       const full = service.getPurchaseById(id);
       if (!full) {
         setInvoice(null);
-        setError('فاتورة الشراء غير موجودة.');
+        setError(p.pidNotFound);
       } else {
         setInvoice(full);
         try { setPayments(service.getPurchasePayments(id)); } catch { setPayments([]); }
         try { setAuditTrail(service.getPurchaseAuditTrail(id)); } catch { setAuditTrail([]); }
       }
     } catch (err: any) {
-      setError(err?.message || 'تعذر تحميل فاتورة الشراء.');
+      setError(err?.message || p.pidLoadError);
     } finally {
       setLoading(false);
     }
@@ -104,34 +103,34 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
 
   /* ---------------- Actions ---------------- */
 
-  const submitPayment = (e: React.FormEvent) => {
+  const submitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!invoice) return;
     setSaving(true);
     try {
-      const res = service.recordPayment(invoice.id, Number(payAmount) || 0, payType, 'cr_main', payNotes);
+      const res = await routeCall('purchases.recordPayment', service, 'recordPayment', [invoice.id, Number(payAmount) || 0, payType, 'cr_main', payNotes]);
       setPayOpen(false);
       setPayAmount(''); setPayNotes('');
       load();
-      toast.success(`تم تسجيل سند الصرف ${res.receiptNumber} بمبلغ ${fmt(res.amount)}.`);
+      toast.success(purchasingTpl(p.pidToastPaymentTemplate, { receipt: res.receiptNumber, amount: fmt(res.amount) }));
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تسجيل الدفعة.');
+      toast.error(err?.message || p.pidToastPaymentError);
     } finally {
       setSaving(false);
     }
   };
 
-  const submitVoid = (e: React.FormEvent) => {
+  const submitVoid = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!invoice) return;
     setSaving(true);
     try {
-      service.deletePurchase(invoice.id, voidReason);
+      await routeCall('purchases.deletePurchase', service, 'deletePurchase', [invoice.id, voidReason]);
       setVoidOpen(false);
-      toast.success('تم حذف فاتورة الشراء وعكس قيودها.');
+      toast.success(p.pidToastVoided);
       navigate('/daily/purchases');
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر حذف الفاتورة.');
+      toast.error(err?.message || p.pidToastVoidError);
     } finally {
       setSaving(false);
     }
@@ -140,14 +139,14 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
   const exportInvoice = () => {
     if (!invoice) return;
     exportToExcel({
-      title: `فاتورة شراء ${invoice.invoiceNumber}`,
+      title: purchasingTpl(p.pidExportTitleTemplate, { number: invoice.invoiceNumber }),
       subtitle: `${invoice.supplierName || '—'} • ${invoice.date} • ${invoice.warehouseName || ''}`,
       columns: [
-        { key: 'product', label: 'الصنف' },
-        { key: 'qty', label: 'الكمية' },
-        { key: 'boxes', label: 'الكراتين' },
-        { key: 'cost', label: 'تكلفة الوحدة' },
-        { key: 'total', label: 'الإجمالي' },
+        { key: 'product', label: p.pidColProduct },
+        { key: 'qty', label: p.pidColQty },
+        { key: 'boxes', label: p.pidColBoxes },
+        { key: 'cost', label: p.pidColUnitCost },
+        { key: 'total', label: p.pidColTotal },
       ],
       rows: (invoice.items || []).map((it) => ({
         product: it.productName,
@@ -167,22 +166,22 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
     if (!invoice) return [];
     return [
       {
-        id: 'print', label: 'طباعة', icon: Printer, tone: 'neutral',
+        id: 'print', label: p.pidActionPrint, icon: Printer, tone: 'neutral',
         visible: true, onClick: () => printService.printPurchaseInvoice(invoice),
       },
       {
-        id: 'export', label: 'تصدير', icon: FileSpreadsheet, tone: 'neutral',
+        id: 'export', label: p.pidActionExport, icon: FileSpreadsheet, tone: 'neutral',
         visible: canExport, onClick: exportInvoice,
       },
       {
-        id: 'pay', label: 'تسجيل دفعة', icon: HandCoins, tone: 'success',
+        id: 'pay', label: p.pidActionPay, icon: HandCoins, tone: 'success',
         visible: canPay && invoice.remainingAmount > 0,
         onClick: () => { setPayAmount(String(invoice.remainingAmount)); setPayNotes(''); setPayOpen(true); },
       },
       {
-        id: 'void', label: 'حذف الفاتورة', icon: Ban, tone: 'danger',
+        id: 'void', label: p.pidActionVoid, icon: Ban, tone: 'danger',
         visible: canDelete,
-        confirmMessage: `حذف فاتورة الشراء ${invoice.invoiceNumber}؟ سيتم عكس المخزون والقيود المحاسبية.`,
+        confirmMessage: purchasingTpl(p.pidVoidConfirmTemplate, { number: invoice.invoiceNumber }),
         onClick: () => setVoidOpen(true),
       },
     ];
@@ -194,17 +193,17 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
   const overviewTab = invoice ? (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <Info label="المورد" value={invoice.supplierName || '—'} sub={invoice.supplierInvoiceNumber ? `فاتورة المورد: ${invoice.supplierInvoiceNumber}` : undefined} />
-        <Info label="المخزن" value={invoice.warehouseName || '—'} sub={`أُنشئت: ${invoice.createdAt ? new Date(invoice.createdAt).toLocaleString('ar-EG') : '—'}`} />
-        <Info label="طريقة السداد" value={PAY_LABEL[invoice.paymentType] || invoice.paymentType} />
-        <Info label="حالة السداد" value={STATUS_LABEL[invoice.paymentStatus] || invoice.paymentStatus} />
-        <Info label="أمر الشراء" value={invoice.purchaseOrderId ? 'مرتبط' : 'شراء مباشر'} sub={invoice.createdByName ? `بواسطة ${invoice.createdByName}` : undefined} />
-        <Info label="الضريبة" value={fmt(invoice.taxAmount)} sub={`الشحن: ${fmt(invoice.shippingCost)}`} />
-        <Info label="الخصم" value={fmt(invoice.discountAmount)} sub={`المجموع الفرعي: ${fmt(invoice.subtotal)}`} />
+        <Info label={p.pidInfoSupplier} value={invoice.supplierName || '—'} sub={invoice.supplierInvoiceNumber ? purchasingTpl(p.pidSupplierInvoiceTemplate, { number: invoice.supplierInvoiceNumber }) : undefined} />
+        <Info label={p.pidInfoWarehouse} value={invoice.warehouseName || '—'} sub={purchasingTpl(p.pidCreatedAtTemplate, { date: invoice.createdAt ? new Date(invoice.createdAt).toLocaleString('ar-EG') : '—' })} />
+        <Info label={p.pidInfoPaymentType} value={payLabel(invoice.paymentType)} />
+        <Info label={p.pidInfoPaymentStatus} value={payStatusLabel(invoice.paymentStatus)} />
+        <Info label={p.pidInfoOrder} value={invoice.purchaseOrderId ? p.pidLinkedToOrder : p.pidDirectPurchase} sub={invoice.createdByName ? purchasingTpl(p.pidCreatedByTemplate, { name: invoice.createdByName }) : undefined} />
+        <Info label={p.pidInfoTax} value={fmt(invoice.taxAmount)} sub={purchasingTpl(p.pidShippingTemplate, { amount: fmt(invoice.shippingCost) })} />
+        <Info label={p.pidInfoDiscount} value={fmt(invoice.discountAmount)} sub={purchasingTpl(p.pidSubtotalTemplate, { amount: fmt(invoice.subtotal) })} />
       </div>
       {invoice.notes && (
         <div className="bg-warning-soft border border-warning-border rounded-xl p-3 text-[11px] text-warning">
-          <b>ملاحظات:</b> {invoice.notes}
+          <b>{p.pidNotesLabel}</b> {invoice.notes}
         </div>
       )}
     </div>
@@ -213,29 +212,29 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
   const itemsTab = invoice ? (
     <div className="border border-line rounded-xl overflow-x-auto">
       <DataTable
-        ariaLabel="أصناف فاتورة الشراء"
+        ariaLabel={p.pidTableAria}
         rows={invoice.items || []}
         rowKey={(it: PurchaseInvoiceItem) => String(it.id)}
         minWidth={800}
         dense
         tableClassName="text-[11px]"
         columns={[
-          { key: 'product', header: 'الصنف', render: (it: PurchaseInvoiceItem) => <span className="font-bold text-ink">{it.productName}</span> },
-          { key: 'grade', header: 'الفرز', render: (it: PurchaseInvoiceItem) => <span className="text-muted">{it.grade || '—'}</span> },
-          { key: 'qty', header: 'الكمية', render: (it: PurchaseInvoiceItem) => <span className="font-mono">{formatProductQuantity(Number(it.quantityM2), it)}</span> },
-          { key: 'boxes', header: 'الكراتين', render: (it: PurchaseInvoiceItem) => <span className="font-mono">{it.boxesCount || '—'}</span> },
-          { key: 'cost', header: 'تكلفة الوحدة', render: (it: PurchaseInvoiceItem) => <span className="font-mono">{fmt(it.unitCost)}</span> },
-          { key: 'total', header: 'الإجمالي', render: (it: PurchaseInvoiceItem) => <span className="font-bold">{fmt(it.totalCost)}</span> },
+          { key: 'product', header: p.pidColProduct, render: (it: PurchaseInvoiceItem) => <span className="font-bold text-ink">{it.productName}</span> },
+          { key: 'grade', header: p.pidColGrade, render: (it: PurchaseInvoiceItem) => <span className="text-muted">{it.grade || '—'}</span> },
+          { key: 'qty', header: p.pidColQty, render: (it: PurchaseInvoiceItem) => <span className="font-mono">{formatProductQuantity(Number(it.quantityM2), it)}</span> },
+          { key: 'boxes', header: p.pidColBoxes, render: (it: PurchaseInvoiceItem) => <span className="font-mono">{it.boxesCount || '—'}</span> },
+          { key: 'cost', header: p.pidColCost, render: (it: PurchaseInvoiceItem) => <span className="font-mono">{fmt(it.unitCost)}</span> },
+          { key: 'total', header: p.pidColTotal, render: (it: PurchaseInvoiceItem) => <span className="font-bold">{fmt(it.totalCost)}</span> },
         ]}
       />
       <div className="p-4 border-t border-line space-y-1 text-xs">
-        <div className="flex justify-between"><span className="text-muted">المجموع الفرعي</span><span className="font-mono">{fmt(invoice.subtotal)}</span></div>
-        <div className="flex justify-between"><span className="text-muted">الخصم</span><span className="font-mono text-danger">{invoice.discountAmount ? `-${fmt(invoice.discountAmount)}` : '—'}</span></div>
-        <div className="flex justify-between"><span className="text-muted">الضريبة</span><span className="font-mono">{fmt(invoice.taxAmount)}</span></div>
-        <div className="flex justify-between"><span className="text-muted">الشحن</span><span className="font-mono">{fmt(invoice.shippingCost)}</span></div>
-        <div className="border-t border-line pt-1 flex justify-between font-black text-ink"><span>الإجمالي</span><span className="font-mono">{fmt(invoice.totalAmount)}</span></div>
-        <div className="flex justify-between"><span className="text-muted">المدفوع</span><span className="font-mono text-success">{fmt(invoice.paidAmount)}</span></div>
-        <div className="flex justify-between font-bold"><span className="text-muted">المتبقي</span><span className={`font-mono ${invoice.remainingAmount > 0 ? 'text-danger' : 'text-success'}`}>{fmt(invoice.remainingAmount)}</span></div>
+        <div className="flex justify-between"><span className="text-muted">{p.pidSumSubtotal}</span><span className="font-mono">{fmt(invoice.subtotal)}</span></div>
+        <div className="flex justify-between"><span className="text-muted">{p.pidSumDiscount}</span><span className="font-mono text-danger">{invoice.discountAmount ? `-${fmt(invoice.discountAmount)}` : '—'}</span></div>
+        <div className="flex justify-between"><span className="text-muted">{p.pidSumTax}</span><span className="font-mono">{fmt(invoice.taxAmount)}</span></div>
+        <div className="flex justify-between"><span className="text-muted">{p.pidSumShipping}</span><span className="font-mono">{fmt(invoice.shippingCost)}</span></div>
+        <div className="border-t border-line pt-1 flex justify-between font-black text-ink"><span>{p.pidSumTotal}</span><span className="font-mono">{fmt(invoice.totalAmount)}</span></div>
+        <div className="flex justify-between"><span className="text-muted">{p.pidSumPaid}</span><span className="font-mono text-success">{fmt(invoice.paidAmount)}</span></div>
+        <div className="flex justify-between font-bold"><span className="text-muted">{p.pidSumRemaining}</span><span className={`font-mono ${invoice.remainingAmount > 0 ? 'text-danger' : 'text-success'}`}>{fmt(invoice.remainingAmount)}</span></div>
       </div>
     </div>
   ) : null;
@@ -244,27 +243,27 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
     <div className="space-y-3">
       <div className="border border-line rounded-xl overflow-x-auto">
         <DataTable
-          ariaLabel="مدفوعات فاتورة الشراء"
+          ariaLabel={p.pidPaymentsAria}
           rows={payments}
           rowKey={(p: PurchasePayment) => p.id}
           minWidth={600}
           dense
           tableClassName="text-[11px]"
           columns={[
-            { key: 'receipt', header: 'سند الصرف', render: (p: PurchasePayment) => <span className="font-mono font-bold">{p.receiptNumber}</span> },
-            { key: 'date', header: 'التاريخ', render: (p: PurchasePayment) => <span className="font-mono">{p.date}</span> },
-            { key: 'type', header: 'الطريقة', render: (p: PurchasePayment) => <span>{PAY_LABEL[p.paymentType] || p.paymentType}</span> },
-            { key: 'amount', header: 'المبلغ', render: (p: PurchasePayment) => <span className="font-bold text-success">{fmt(p.amount)}</span> },
-            { key: 'by', header: 'بواسطة', render: (p: PurchasePayment) => <span className="text-muted">{p.performedByName || '—'}</span> },
-            { key: 'notes', header: 'ملاحظات', render: (p: PurchasePayment) => <span className="text-muted">{p.notes || '—'}</span> },
+            { key: 'receipt', header: p.pidColReceipt, render: (p: PurchasePayment) => <span className="font-mono font-bold">{p.receiptNumber}</span> },
+            { key: 'date', header: p.pidColDate, render: (p: PurchasePayment) => <span className="font-mono">{p.date}</span> },
+            { key: 'type', header: p.pidColType, render: (p: PurchasePayment) => <span>{payLabel(p.paymentType)}</span> },
+            { key: 'amount', header: p.pidColAmount, render: (p: PurchasePayment) => <span className="font-bold text-success">{fmt(p.amount)}</span> },
+            { key: 'by', header: p.pidColBy, render: (p: PurchasePayment) => <span className="text-muted">{p.performedByName || '—'}</span> },
+            { key: 'notes', header: p.pidColNotes, render: (p: PurchasePayment) => <span className="text-muted">{p.notes || '—'}</span> },
           ]}
-          emptyTitle="لا توجد دفعات مسجلة على هذه الفاتورة."
+          emptyTitle={p.pidPaymentsEmpty}
         />
       </div>
       {invoice && invoice.remainingAmount > 0 && canPay && (
         <div className="bg-accent-soft border border-accent-border rounded-xl p-3 text-[11px] text-primary flex items-center justify-between">
-          <span>المتبقي على الفاتورة: <b>{fmt(invoice.remainingAmount)}</b></span>
-          <button onClick={() => { setPayAmount(String(invoice.remainingAmount)); setPayNotes(''); setPayOpen(true); }} className="px-3 py-1.5 bg-primary text-white rounded-lg text-[11px] font-bold">تسجيل دفعة</button>
+          <span>{p.pidRemainingBannerText} <b>{fmt(invoice.remainingAmount)}</b></span>
+          <button onClick={() => { setPayAmount(String(invoice.remainingAmount)); setPayNotes(''); setPayOpen(true); }} className="px-3 py-1.5 bg-primary text-white rounded-lg text-[11px] font-bold">{p.pidPayButton}</button>
         </div>
       )}
     </div>
@@ -274,7 +273,7 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
     if (!invoice) return null;
     const docs = service.getPurchaseRelatedDocuments(invoice.id);
     if (docs.length === 0) {
-      return <div className="py-10 text-center text-muted text-xs">لا توجد مستندات مرتبطة.</div>;
+      return <div className="py-10 text-center text-muted text-xs">{p.pidRelatedEmpty}</div>;
     }
     return (
       <div className="space-y-2">
@@ -286,7 +285,7 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
           >
             <div className="min-w-0">
               <div className="text-xs font-black text-ink">{docItem.label}</div>
-              <div className="text-[10px] text-muted mt-0.5">{docItem.kind === 'order' ? 'أمر شراء' : 'مرتجع شراء'}</div>
+              <div className="text-[10px] text-muted mt-0.5">{docItem.kind === 'order' ? p.pidKindOrder : p.pidKindReturn}</div>
             </div>
             <Receipt className="w-4 h-4 text-muted shrink-0" />
           </button>
@@ -296,7 +295,7 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
   })();
 
   const historyTab = auditTrail.length === 0 ? (
-    <div className="py-10 text-center text-muted text-xs">لا يوجد سجل حركة بعد.</div>
+    <div className="py-10 text-center text-muted text-xs">{p.pidHistoryEmpty}</div>
   ) : (
     <div className="relative pr-6 space-y-4">
       <div className="absolute right-[7px] top-1 bottom-1 w-px bg-line" />
@@ -308,7 +307,7 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
               <div className="text-xs font-black text-ink">{entry.action}</div>
               <div className="text-[10px] text-muted font-mono">{entry.createdAt}</div>
             </div>
-            <div className="text-[10px] text-muted mt-1">{entry.userName || 'النظام'}</div>
+            <div className="text-[10px] text-muted mt-1">{entry.userName || p.pidSystemUser}</div>
           </div>
         </div>
       ))}
@@ -318,8 +317,8 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
   if (!invoice && !loading) {
     return (
       <div className="h-full flex flex-col items-center justify-center bg-surface-muted gap-3">
-        <div className="text-sm font-bold text-muted">{error || 'فاتورة الشراء غير موجودة.'}</div>
-        <button onClick={() => navigate('/daily/purchases')} className="px-4 py-2 bg-primary text-white rounded-xl text-xs font-bold">العودة للمشتريات</button>
+        <div className="text-sm font-bold text-muted">{error || p.pidNotFound}</div>
+        <button onClick={() => navigate('/daily/purchases')} className="px-4 py-2 bg-primary text-white rounded-xl text-xs font-bold">{p.pidBackButton}</button>
       </div>
     );
   }
@@ -327,46 +326,46 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
   return (
     <>
       <DocumentDetailShell
-        title={invoice ? `فاتورة شراء ${invoice.invoiceNumber}` : 'فاتورة شراء'}
-        subtitle={invoice ? `${invoice.supplierName || '—'} • ${invoice.date} • ${invoice.warehouseName || ''}` : undefined}
+        title={invoice ? purchasingTpl(p.pidTitleTemplate, { number: invoice.invoiceNumber }) : p.pidTitleFallback}
+        subtitle={invoice ? purchasingTpl(p.pidSubtitleTemplate, { supplier: invoice.supplierName || '—', date: invoice.date, warehouse: invoice.warehouseName || '' }) : undefined}
         status={invoice?.paymentStatus}
-        statusLabel={invoice ? (STATUS_LABEL[invoice.paymentStatus] || invoice.paymentStatus) : undefined}
+        statusLabel={invoice ? payStatusLabel(invoice.paymentStatus) : undefined}
         actions={actions}
         onBack={() => navigate('/daily/purchases')}
-        backLabel="المشتريات اليومية"
+        backLabel={p.pidBackLabel}
         loading={loading}
         error={error}
         headerExtra={invoice ? (
           <div className="text-left">
-            <div className="text-[10px] font-bold text-muted">الإجمالي</div>
+            <div className="text-[10px] font-bold text-muted">{p.pidHeaderTotal}</div>
             <div className="text-lg font-black text-ink">{fmt(invoice.totalAmount)}</div>
-            <div className="text-[10px] font-bold text-muted">متبقي {fmt(invoice.remainingAmount)}</div>
+            <div className="text-[10px] font-bold text-muted">{purchasingTpl(p.pidHeaderRemainingTemplate, { amount: fmt(invoice.remainingAmount) })}</div>
           </div>
         ) : undefined}
         tabs={[
-          { key: 'overview', label: 'نظرة عامة', icon: FileText, content: overviewTab },
+          { key: 'overview', label: p.pidTabOverview, icon: FileText, content: overviewTab },
           {
-            key: 'items', label: 'الأصناف والإجماليات', icon: Receipt,
+            key: 'items', label: p.pidTabItems, icon: Receipt,
             badge: invoice ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{invoice.items?.length || 0}</span> : undefined,
             content: itemsTab,
           },
           {
-            key: 'payments', label: 'المدفوعات', icon: HandCoins,
+            key: 'payments', label: p.pidTabPayments, icon: HandCoins,
             badge: payments.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{payments.length}</span> : undefined,
             content: paymentsTab,
           },
-          { key: 'attachments', label: 'المرفقات', icon: Paperclip, content: <DocumentAttachmentsSection linkType="PURCHASE_INVOICE" linkedId={id!} canLink={canLinkDocs} /> },
-          { key: 'approvals', label: 'الموافقات', icon: ShieldCheck, content: <DocumentApprovalsSection referenceId={id!} /> },
+          { key: 'attachments', label: p.pidTabAttachments, icon: Paperclip, content: <DocumentAttachmentsSection linkType="PURCHASE_INVOICE" linkedId={id!} canLink={canLinkDocs} /> },
+          { key: 'approvals', label: p.pidTabApprovals, icon: ShieldCheck, content: <DocumentApprovalsSection referenceId={id!} /> },
           {
-            key: 'related', label: 'المستندات المرتبطة', icon: ShoppingCart,
+            key: 'related', label: p.pidTabRelated, icon: ShoppingCart,
             content: relatedTab,
           },
           {
-            key: 'history', label: 'سجل الحركة', icon: History,
+            key: 'history', label: p.pidTabHistory, icon: History,
             badge: auditTrail.length ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{auditTrail.length}</span> : undefined,
             content: historyTab,
           },
-          { key: 'comments', label: 'التعليقات', icon: StickyNote, content: <DocumentCommentsSection documentType="PURCHASE_INVOICE" documentId={id!} /> },
+          { key: 'comments', label: p.pidTabComments, icon: StickyNote, content: <DocumentCommentsSection documentType="PURCHASE_INVOICE" documentId={id!} /> },
         ]}
       />
 
@@ -374,32 +373,32 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
       {payOpen && invoice && (
         <Modal onClose={() => setPayOpen(false)}>
           <form onSubmit={submitPayment} className="space-y-4">
-            <h3 className="text-base font-black text-ink flex items-center gap-2"><HandCoins className="w-5 h-5 text-success" /> تسجيل دفعة للمورد — {invoice.invoiceNumber}</h3>
+            <h3 className="text-base font-black text-ink flex items-center gap-2"><HandCoins className="w-5 h-5 text-success" /> {purchasingTpl(p.pidPayTitleTemplate, { number: invoice.invoiceNumber })}</h3>
             <div className="bg-surface-muted border border-line rounded-xl p-3 text-xs flex items-center justify-between">
-              <span className="text-muted">المتبقي</span><span className="font-black text-danger">{fmt(invoice.remainingAmount)}</span>
+              <span className="text-muted">{p.pidPayRemaining}</span><span className="font-black text-danger">{fmt(invoice.remainingAmount)}</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">المبلغ *</label>
+                <label className="block text-xs font-bold text-ink mb-1">{p.pidPayAmount}</label>
                 <input type="number" min={0} step="0.01" max={invoice.remainingAmount} required value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs font-mono" />
               </div>
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">طريقة الدفع</label>
+                <label className="block text-xs font-bold text-ink mb-1">{p.pidPayType}</label>
                 <select value={payType} onChange={(e) => setPayType(e.target.value as PaymentType)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs font-bold">
-                  <option value="CASH">نقدي</option>
-                  <option value="BANK_TRANSFER">تحويل بنكي</option>
-                  <option value="CARD">بطاقة</option>
+                  <option value="CASH">{p.pidPayCash}</option>
+                  <option value="BANK_TRANSFER">{p.pidPayBank}</option>
+                  <option value="CARD">{p.pidPayCard}</option>
                 </select>
               </div>
             </div>
             <div>
-              <label className="block text-xs font-bold text-ink mb-1">ملاحظات</label>
-              <input value={payNotes} onChange={(e) => setPayNotes(e.target.value)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs" placeholder="اختياري" />
+              <label className="block text-xs font-bold text-ink mb-1">{p.pidPayNotes}</label>
+              <input value={payNotes} onChange={(e) => setPayNotes(e.target.value)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs" placeholder={p.pidPayOptional} />
             </div>
-            <div className="bg-warning-soft border border-warning-border rounded-xl p-3 text-[11px] text-warning">سيتم إنشاء سند صرف وترحيل القيد المحاسبي وتحديث رصيد المورد.</div>
+            <div className="bg-warning-soft border border-warning-border rounded-xl p-3 text-[11px] text-warning">{p.pidPayDesc}</div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setPayOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink rounded-xl text-xs font-bold">إلغاء</button>
-              <button type="submit" disabled={saving} className="px-4 py-2 bg-success hover:bg-success text-white rounded-xl text-xs font-bold flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} تسجيل الدفعة</button>
+              <button type="button" onClick={() => setPayOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink rounded-xl text-xs font-bold">{p.pidPayCancel}</button>
+              <button type="submit" disabled={saving} className="px-4 py-2 bg-success hover:bg-success text-white rounded-xl text-xs font-bold flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} {p.pidPaySubmit}</button>
             </div>
           </form>
         </Modal>
@@ -409,17 +408,17 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
       {voidOpen && invoice && (
         <Modal onClose={() => setVoidOpen(false)}>
           <form onSubmit={submitVoid} className="space-y-4">
-            <h3 className="text-base font-black text-danger flex items-center gap-2"><Ban className="w-5 h-5" /> حذف فاتورة الشراء {invoice.invoiceNumber}</h3>
+            <h3 className="text-base font-black text-danger flex items-center gap-2"><Ban className="w-5 h-5" /> {purchasingTpl(p.pidVoidTitleTemplate, { number: invoice.invoiceNumber })}</h3>
             <div className="bg-danger-soft border border-danger-border rounded-xl p-3 text-[11px] text-danger">
-              سيؤدي الحذف إلى عكس إدخال المخزون وإلغاء المدفوعات المرتبطة وترحيل قيود عكسية — لا يمكن التراجع.
+              {p.pidVoidDesc}
             </div>
             <div>
-              <label className="block text-xs font-bold text-ink mb-1">سبب الحذف *</label>
-              <textarea required rows={3} value={voidReason} onChange={(e) => setVoidReason(e.target.value)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs" placeholder="اذكر سبب حذف الفاتورة..." />
+              <label className="block text-xs font-bold text-ink mb-1">{p.pidVoidReason}</label>
+              <textarea required rows={3} value={voidReason} onChange={(e) => setVoidReason(e.target.value)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs" placeholder={p.pidVoidReasonPlaceholder} />
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setVoidOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink rounded-xl text-xs font-bold">إلغاء</button>
-              <button type="submit" disabled={saving || !voidReason.trim()} className="px-4 py-2 bg-danger hover:bg-danger text-white rounded-xl text-xs font-bold flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} حذف نهائي</button>
+              <button type="button" onClick={() => setVoidOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink rounded-xl text-xs font-bold">{p.pidVoidCancel}</button>
+              <button type="submit" disabled={saving || !voidReason.trim()} className="px-4 py-2 bg-danger hover:bg-danger text-white rounded-xl text-xs font-bold flex items-center gap-2">{saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} {p.pidVoidSubmit}</button>
             </div>
           </form>
         </Modal>

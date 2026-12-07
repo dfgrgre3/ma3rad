@@ -1,3 +1,5 @@
+import { routeWrite } from '../../../../services/domains/lan/LanClientService';
+import type { CreateSaleDTO } from '../../../../types/sales/serviceTypes';
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { BatchService } from '../../../../services/domains/inventory/BatchService';
 import { ExpiryService } from '../../../../services/domains/inventory/ExpiryService';
@@ -386,7 +388,8 @@ export const usePosCheckout = ({
     return true;
   }, [cart, selectedWarehouseId, batchService, setToneConflicts, setIsToneWarningOpen]);
 
-  const handleCheckout = useCallback((skipToneCheck = false) => {
+  const checkoutKeyRef = useRef<string | null>(null);
+  const handleCheckout = useCallback(async (skipToneCheck = false) => {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     if (isProcessing || !validateCheckoutDetails() || !selectedCustomer) {
@@ -410,7 +413,7 @@ export const usePosCheckout = ({
         inFlightRef.current = false;
         return;
       }
-      const invoice = salesService.createSale({
+      const saleDto: CreateSaleDTO = {
         customerId: selectedCustomer.id,
         warehouseId: selectedWarehouseId,
         shiftId: activeShift?.id,
@@ -451,7 +454,12 @@ export const usePosCheckout = ({
           && Math.abs(discountApprovalRef.current.amount - round2(discountAmount + lineDiscountTotal)) <= 0.01
           ? discountApprovalRef.current.id
           : undefined,
-      });
+      };
+      // One key per checkout attempt: a retry after a lost reply must not
+      // create a second invoice on the Host.
+      const checkoutKey = (checkoutKeyRef.current ??= (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`));
+      const invoice: any = await routeWrite('sales.createInvoice', saleDto, () => salesService.createSale(saleDto), checkoutKey);
+      checkoutKeyRef.current = null;
 
       discountApprovalRef.current = null;
 
@@ -504,14 +512,18 @@ export const usePosCheckout = ({
       setSplitCheque(0);
       setSplitCredit(0);
       // جدول المنتجات لم يتغير — نُعيد تحميل الأرصدة من المخزن فقط (تحديث البيانات المتأثرة فقط)
-      if (selectedWarehouseId) loadStock(selectedWarehouseId);
+      if (selectedWarehouseId) {
+        loadStock(selectedWarehouseId);
+      }
       setActiveShift(cashierService.getActiveShift());
       notify(
         `تم إصدار الفاتورة ${invoice.invoiceNumber} بنجاح`,
         'success'
       );
     } catch (error: any) {
-      notify(error.message || 'خطأ أثناء حفظ الفاتورة', 'error');
+      if (error?.kind === 'INSUFFICIENT_STOCK' || error?.kind === 'REJECTED') checkoutKeyRef.current = null;
+      const retryHint = error?.retryable ? ' (اضغط إتمام البيع مرة أخرى — لن تتكرر الفاتورة)' : '';
+      notify((error.message || 'خطأ أثناء حفظ الفاتورة') + retryHint, 'error');
     } finally {
       inFlightRef.current = false;
       setIsProcessing(false);

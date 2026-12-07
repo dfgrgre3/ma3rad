@@ -11,6 +11,7 @@ import type { AttributeCategory } from '../../services/domains/products/Attribut
 import type { CategoryWithCount } from '../../services/domains/products/CategoryService';
 import type { BrandWithCount } from '../../services/domains/products/BrandService';
 import type { BusinessConfiguration } from '../../config/businessProfiles';
+import type { ProductCatalogActivityConfig } from '../../config/productCatalogActivity';
 import { CeramicMath } from '../../utils/products/ceramicMath';
 import { Field } from './ProductUi';
 import { useActivityPathHidden } from '../../hooks/domains/config/useActivityUi';
@@ -67,6 +68,7 @@ export interface ProductFormModalProps {
   brands: BrandWithCount[];
   profileUnitOptions: { value: string; label: string }[];
   businessConfig: BusinessConfiguration;
+  productCatalogActivity: ProductCatalogActivityConfig;
   unitLabel: string;
   autoMeters: number | null;
   onUpdateSizeDimension: (dimension: 0 | 1, value: string) => void;
@@ -144,6 +146,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   brands,
   profileUnitOptions,
   businessConfig,
+  productCatalogActivity,
   unitLabel,
   autoMeters,
   onUpdateSizeDimension,
@@ -180,6 +183,9 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const [newTone, setNewTone] = React.useState('');
   const [showFieldPreferences, setShowFieldPreferences] = React.useState(false);
   const [selectedFieldKeys, setSelectedFieldKeys] = React.useState<string[]>([]);
+  const itemClassOptions = React.useMemo(() => ITEM_CLASSES.filter((itemClass) =>
+    productCatalogActivity.itemClasses.includes(itemClass.value)
+    || itemClass.value === formData.itemClass), [productCatalogActivity.itemClasses, formData.itemClass]);
 
   React.useEffect(() => {
     if (!open || editingProduct) {
@@ -233,13 +239,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
                     <div className="md:col-span-3 space-y-3">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <Field label="نوع الصنف">
+                        {productCatalogActivity.showProductTypeSelector && <Field label={`نوع ${productSingularLabel}`}>
                           <select required value={formData.productType} onChange={(e) => setFormData({ ...formData, productType: e.target.value as ProductEntryFormState['productType'] })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold">
-                            <option value="">— اختر نوع الصنف —</option>
-                            <option value="CERAMIC">سيراميك / بورسلين</option>
-                            <option value="GENERAL">صنف عام (مواد تشطيب وغيرها)</option>
+                            <option value="">— اختر النوع —</option>
+                            {productCatalogActivity.productTypeOptions.map((option) => (
+                              <option key={option.value} value={option.value}>{option.label}</option>
+                            ))}
                           </select>
-                        </Field>
+                        </Field>}
                         <Field label={`اسم ${productSingularLabel}`} required>
                           <input required value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold focus:outline-none focus:ring-2 focus:ring-primary" />
                         </Field>
@@ -278,6 +285,19 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                             </div>
                           )}
                         </Field>
+                        {productCatalogActivity.showItemClassInBasic && <Field label={productCatalogActivity.itemClassLabel} required={productCatalogActivity.requireItemClass}>
+                          <select
+                            required={productCatalogActivity.requireItemClass}
+                            value={formData.itemClass}
+                            onChange={(e) => setFormData({ ...formData, itemClass: e.target.value as ItemClass | '' })}
+                            className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold"
+                          >
+                            <option value="">— اختر التصنيف —</option>
+                            {itemClassOptions.map((itemClass) => (
+                              <option key={itemClass.value} value={itemClass.value}>{itemClass.label}</option>
+                            ))}
+                          </select>
+                        </Field>}
                         <Field label="الماركة / المصنع" required={formData.productType === 'CERAMIC'}>
                           {showNewBrand ? (
                             <div className="flex gap-2">
@@ -563,12 +583,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                       <Field label="اسم الصنف (إنجليزي)">
                         <input dir="ltr" value={formData.nameEn} onChange={(e) => setFormData({ ...formData, nameEn: e.target.value })} placeholder="English name" className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
                       </Field>
-                      <Field label="نوع الصنف (Items Master)">
+                      {!productCatalogActivity.showItemClassInBasic && <Field label={productCatalogActivity.itemClassLabel}>
                         <select value={formData.itemClass} onChange={(e) => setFormData({ ...formData, itemClass: e.target.value as ItemClass | '' })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold">
                           <option value="">— اختر —</option>
-                          {ITEM_CLASSES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                          {itemClassOptions.map((itemClass) => <option key={itemClass.value} value={itemClass.value}>{itemClass.label}</option>)}
                         </select>
-                      </Field>
+                      </Field>}
                     </div>
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                       <Field label="رمز QR">

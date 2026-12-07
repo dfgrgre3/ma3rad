@@ -4,6 +4,7 @@ import type { StockReservation } from '../../../services/domains/sales/Reservati
 import { formatProductQuantity } from '../../../utils/products/productUnits';
 import { reservationStatusLabels, reservationStatusStyles } from './constants';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
 
 interface StockReservationsTableProps {
   reservations: StockReservation[];
@@ -18,19 +19,20 @@ export const StockReservationsTable: React.FC<StockReservationsTableProps> = ({
   onConsume,
   onRelease,
 }) => {
+  const c = useSalesActivityCopy().common;
   return (
     <div className="bg-surface rounded-2xl border border-line/80 dark:border-line-strong shadow-sm overflow-hidden">
       <div className="overflow-x-auto">
         <DataTable
-        ariaLabel="سجلات الحجز"
+        ariaLabel={`سجلات حجز ${c.itemsNoun}`}
         rows={reservations}
         rowKey={(r: any) => String(r.id)}
         tableClassName="text-sm"
         rowClassName={() => 'transition hover:bg-surface-muted/70 dark:hover:bg-primary/30'}
         columns={[
-          { key: 'id', header: 'رقم الحجز', render: (r: any) => <span className="font-mono text-xs font-bold text-ink dark:text-white">{r.id}</span> },
+          { key: 'id', header: `رقم حجز ${c.itemsNoun}`, render: (r: any) => <span className="font-mono text-xs font-bold text-ink dark:text-white">{r.id}</span> },
           {
-            key: 'product', header: 'الصنف',
+            key: 'product', header: c.itemsNoun,
             render: (r: any) => (
               <div>
                 <div className="font-bold text-ink dark:text-white">{r.productName}</div>
@@ -38,8 +40,8 @@ export const StockReservationsTable: React.FC<StockReservationsTableProps> = ({
               </div>
             ),
           },
-          { key: 'warehouse', header: 'المخزن', render: (r: any) => <span className="text-ink-secondary ">{r.warehouseName}</span> },
-          { key: 'qty', header: 'الكمية المحجوزة', render: (r: any) => <span className="font-bold text-primary ">{formatProductQuantity(r.quantityM2, r)}</span> },
+          { key: 'warehouse', header: c.warehouseNoun, render: (r: any) => <span className="text-ink-secondary ">{r.warehouseName}</span> },
+          { key: 'qty', header: `الكمية المحجوزة`, render: (r: any) => <span className="font-bold text-primary ">{formatProductQuantity(r.quantityM2, r)}</span> },
           {
             key: 'ref', header: 'المرجع',
             render: (r: any) => (
@@ -49,7 +51,7 @@ export const StockReservationsTable: React.FC<StockReservationsTableProps> = ({
               </span>
             ),
           },
-          { key: 'created', header: 'تاريخ الحجز', render: (r: any) => <span className="font-mono text-xs text-muted">{r.createdAt ? r.createdAt.substring(0, 10) : '—'}</span> },
+          { key: 'created', header: `تاريخ الحجز`, render: (r: any) => <span className="font-mono text-xs text-muted">{r.createdAt ? r.createdAt.substring(0, 10) : '—'}</span> },
           {
             key: 'expires', header: 'تاريخ الانتهاء',
             render: (r: any) => {
@@ -62,7 +64,7 @@ export const StockReservationsTable: React.FC<StockReservationsTableProps> = ({
             },
           },
           {
-            key: 'status', header: 'الحالة',
+            key: 'status', header: c.statusLabel,
             render: (r: any) => (
               <span className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${reservationStatusStyles[r.status] || 'border-line bg-surface-muted text-ink-secondary'}`}>
                 {reservationStatusLabels[r.status] || r.status}
@@ -70,7 +72,7 @@ export const StockReservationsTable: React.FC<StockReservationsTableProps> = ({
             ),
           },
           {
-            key: 'actions', header: 'إجراءات', align: 'center',
+            key: 'actions', header: c.actionsLabel, align: 'center',
             render: (r: any) => (
               <div className="flex items-center justify-center gap-1.5">
                 {canAdjust && r.status === 'ACTIVE' && (
@@ -85,7 +87,7 @@ export const StockReservationsTable: React.FC<StockReservationsTableProps> = ({
             ),
           },
         ]}
-        emptyTitle="لا توجد سجلات حجز مطابقة لخيارات البحث."
+        emptyTitle={`لا توجد سجلات حجز ${c.itemsNoun} مطابقة لخيارات البحث.`}
       />
       </div>
     </div>

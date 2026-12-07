@@ -12,11 +12,14 @@ import { CountSessionsTable } from './CountSessionsTable';
 import { StartCountSessionModal } from './StartCountSessionModal';
 import { SessionCountModal } from './SessionCountModal';
 import type { CountItem, CountProductOption, CountSession, CountType, WarehouseOption } from '../../../types/inventory/countSessions';
+import { useProductsActivityCopy } from '../../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../../config/productsActivityCopy';
 
 import { useToast } from '../../../components/ui/Toast';
 export { loadBranchCountSessions } from '../../../services/domains/inventory-count/countSessionData';
 
 export const InventoryCountPage: React.FC = () => {
+  const pc = useProductsActivityCopy();
   const toast = useToast();
   // قيود أقسام الجرد من المنصة المركزية — جلسات/أصناف/فروقات.
   const pageAccess = usePageAccess('/inventory/counts');
@@ -88,24 +91,24 @@ export const InventoryCountPage: React.FC = () => {
     try {
       PermissionService.require(AuthService.requireAuth(), 'ui.inventory.counts.count');
     } catch (error: any) {
-      setErrorMsg(error?.message || 'ليس لديك صلاحية بدء جلسة جرد.');
+      setErrorMsg(error?.message || pc.cntErrNoPerm);
       return;
     }
 
     if (!selectedWarehouseId) {
-      setErrorMsg('الرجاء اختيار مستودع الجرد.');
+      setErrorMsg(pc.cntErrSelectWarehouse);
       return;
     }
 
     try {
       branchAccess.requireWarehouseAccess(selectedWarehouseId);
     } catch (error: any) {
-      setErrorMsg(error?.message || 'ليس لديك صلاحية الوصول إلى المخزن المحدد.');
+      setErrorMsg(error?.message || pc.cntErrWarehouseAccess);
       return;
     }
 
     if (countType !== 'FULL' && selectedProductIds.length === 0) {
-      setErrorMsg('اختر صنفًا واحدًا على الأقل للجرد الجزئي أو المفاجئ.');
+      setErrorMsg(pc.cntErrSelectItem);
       return;
     }
 
@@ -123,13 +126,13 @@ export const InventoryCountPage: React.FC = () => {
       loadSessions();
     } catch (err: any) {
       console.error(err);
-      setErrorMsg('حدث خطأ أثناء بدء جلسة الجرد: ' + err.message);
+      setErrorMsg(prodTpl(pc.cntErrStartTemplate, { error: err.message }));
     }
   };
 
   const handleOpenSession = (session: CountSession) => {
     if (!canViewItems) {
-      toast.warning('عرض أصناف الجرد معطل من إعدادات المنصة.');
+      toast.warning(pc.cntToastViewDisabled);
       return;
     }
     try {
@@ -140,7 +143,7 @@ export const InventoryCountPage: React.FC = () => {
       setShowSessionModal(true);
     } catch (e) {
       console.error(e);
-      toast.error(e instanceof Error ? e.message : 'تعذر فتح جلسة الجرد.');
+      toast.error(e instanceof Error ? e.message : pc.cntToastOpenError);
     }
   };
 
@@ -177,10 +180,10 @@ export const InventoryCountPage: React.FC = () => {
     if (!activeSession) return;
     try {
       saveCountDraft(activeSession, sessionItems);
-      toast.success('تم حفظ المسودة بنجاح.');
+      toast.success(pc.cntToastDraftSaved);
     } catch (e) {
       console.error(e);
-      toast.error(e instanceof Error ? `فشل حفظ المسودة: ${e.message}` : 'فشل حفظ المسودة.');
+      toast.error(e instanceof Error ? prodTpl(pc.cntToastDraftFailTemplate, { error: e.message }) : pc.cntToastDraftFailFallback);
     }
   };
 
@@ -192,7 +195,7 @@ export const InventoryCountPage: React.FC = () => {
       loadSessions();
     } catch (e: any) {
       console.error(e);
-      toast.error('فشل ترحيل الجرد: ' + e.message);
+      toast.error(prodTpl(pc.cntToastSubmitFailTemplate, { error: e.message }));
     }
   };
 
@@ -202,28 +205,28 @@ export const InventoryCountPage: React.FC = () => {
       approveCountSession(activeSession);
       setShowSessionModal(false);
       loadSessions();
-    } catch (error: any) { toast.error(error?.message || 'تعذر اعتماد الجرد.'); }
+    } catch (error: any) { toast.error(error?.message || pc.cntToastApproveFail); }
   };
 
   const handleRejectSession = () => {
     if (!activeSession) return;
-    const reason = prompt('اكتب سبب رفض الجرد وإعادته للعد:');
+    const reason = prompt(pc.cntRejectPrompt);
     if (!reason) return;
     try {
       rejectCountSession(activeSession, reason);
       setShowSessionModal(false);
       loadSessions();
-    } catch (error: any) { toast.error(error?.message || 'تعذر رفض الجرد.'); }
+    } catch (error: any) { toast.error(error?.message || pc.cntToastRejectFail); }
   };
 
   const handleCancelSession = () => {
-    if (!activeSession || !confirm('هل تريد إلغاء جلسة الجرد؟ لن يتم تعديل أرصدة المخزون.')) return;
+    if (!activeSession || !confirm(pc.cntCancelConfirm)) return;
     try {
       cancelCountSession(activeSession);
       setShowSessionModal(false);
       loadSessions();
     } catch (error: any) {
-      toast.error(error?.message || 'تعذر إلغاء جلسة الجرد.');
+      toast.error(error?.message || pc.cntToastCancelFail);
     }
   };
 
@@ -248,6 +251,7 @@ export const InventoryCountPage: React.FC = () => {
     <div className="h-full flex flex-col bg-surface-muted text-ink overflow-hidden">
       {/* Header */}
       <InventoryCountHeader
+        pc={pc}
         canCreate={canViewSessions}
         onCreateSession={() => { setErrorMsg(''); setSelectedProductIds([]); setProductSearch(''); loadProducts(); setShowCreateModal(true); }}
       />
@@ -255,6 +259,7 @@ export const InventoryCountPage: React.FC = () => {
       {/* Toolbar */}
       {canViewSessions && (
       <CountSessionsToolbar
+        pc={pc}
         search={search}
         onSearchChange={setSearch}
         statusFilter={statusFilter}
@@ -266,6 +271,7 @@ export const InventoryCountPage: React.FC = () => {
       {canViewSessions && (
       <div className="flex-1 overflow-auto p-6">
         <CountSessionsTable
+          pc={pc}
           loading={loading}
           sessions={filtered}
           onOpenSession={handleOpenSession}
@@ -276,6 +282,7 @@ export const InventoryCountPage: React.FC = () => {
       {/* Start Session Modal */}
       {showCreateModal && (
         <StartCountSessionModal
+          pc={pc}
           errorMsg={errorMsg}
           warehouses={warehouses}
           selectedWarehouseId={selectedWarehouseId}
@@ -299,6 +306,7 @@ export const InventoryCountPage: React.FC = () => {
       {/* Session Counting & View Modal */}
       {showSessionModal && activeSession && (
         <SessionCountModal
+          pc={pc}
           session={activeSession}
           items={sessionItems}
           visibleItems={visibleSessionItems}

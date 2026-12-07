@@ -247,7 +247,7 @@ test('permissions: manager defaults exclude full-access privileges, including le
 
   db.run('DELETE FROM role_permissions WHERE role_code = ?', ['MANAGER']);
   for (const permission of PermissionService.getCatalog().map((row) => row.code)) {
-    db.run('INSERT INTO role_permissions (role_code, permission_code) VALUES (?, ?)', ['MANAGER', permission]);
+    db.run('INSERT OR IGNORE INTO role_permissions (role_code, permission_code) VALUES (?, ?)', ['MANAGER', permission]);
   }
   PermissionService.seed();
   assert.deepEqual(

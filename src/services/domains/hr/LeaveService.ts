@@ -44,8 +44,13 @@ import {
 import {
   cancel,
   decide,
+  getRequestAttachment,
   requestLeave,
+  requestDocuments,
   requireRequestExists,
+  resubmitRequest,
+  returnForEdit,
+  saveDraft,
 } from './LeaveService/requests';
 
 export type {
@@ -173,6 +178,35 @@ export class LeaveService {
     this.guardWrites();
     const actor = this.require('hr.leave.request');
     return requestLeave(this.deps, actor, input);
+  }
+
+  public saveDraft(id: string, input: CreateLeaveRequestDTO): EmployeeLeaveRequest {
+    this.guardWrites();
+    const actor = this.require('hr.leave.request');
+    return saveDraft(this.deps, actor, id, input);
+  }
+
+  public resubmitRequest(id: string, input: CreateLeaveRequestDTO): EmployeeLeaveRequest {
+    this.guardWrites();
+    const actor = this.require('hr.leave.request');
+    return resubmitRequest(this.deps, actor, id, input);
+  }
+
+  public getRequestAttachment(id: string): { fileName: string; mimeType: string; dataUrl: string } | null {
+    const actor = this.require('hr.leave.view');
+    return getRequestAttachment(this.deps, actor, id);
+  }
+
+  public requestDocuments(id: string, note: string): EmployeeLeaveRequest {
+    this.guardWrites();
+    const actor = this.require('hr.leave.approve');
+    return requestDocuments(this.deps, actor, id, note);
+  }
+
+  public returnForEdit(id: string, note: string): EmployeeLeaveRequest {
+    this.guardWrites();
+    const actor = this.require('hr.leave.approve');
+    return returnForEdit(this.deps, actor, id, note);
   }
 
   public decide(id: string, decision: 'APPROVED' | 'REJECTED', note?: string): EmployeeLeaveRequest {

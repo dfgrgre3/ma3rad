@@ -1,3 +1,4 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Receipt, ShoppingBag, TrendingDown, Banknote, CalendarDays,
@@ -460,10 +461,10 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
     }
   };
 
-  const deleteCustomerPayment = (row: any) => {
+  const deleteCustomerPayment = async (row: any) => {
     if (!window.confirm(`حذف سند التحصيل ${row.receiptNumber} بمبلغ ${fmt(row.amount)}؟`)) return;
     try {
-      if (row.invoiceId) new SalesService().deleteInvoicePayment(row.id);
+      if (row.invoiceId) await routeCall('sales.deleteInvoicePayment', new SalesService(), 'deleteInvoicePayment', [row.id]);
       else new CustomerService().deletePayment(row.id);
       toast.success('تم حذف سند التحصيل');
       load();

@@ -33,13 +33,13 @@ export async function load(url, context, nextLoad) {
     const source = await readFile(fileURLToPath(url), 'utf8');
     return { format: 'module', source: `export default ${source};`, shortCircuit: true };
   }
-  if (url.endsWith('.tsx')) {
+  if (url.endsWith('.ts') || url.endsWith('.tsx')) {
     const source = await readFile(fileURLToPath(url), 'utf8');
     const output = ts.transpileModule(source, {
       compilerOptions: {
         module: ts.ModuleKind.ESNext,
         target: ts.ScriptTarget.ES2022,
-        jsx: ts.JsxEmit.ReactJSX,
+        jsx: url.endsWith('.tsx') ? ts.JsxEmit.ReactJSX : ts.JsxEmit.None,
       },
     });
     return { format: 'module', source: output.outputText, shortCircuit: true };

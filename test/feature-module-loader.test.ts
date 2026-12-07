@@ -67,6 +67,18 @@ test('a failed import is retried on the next request', async () => {
   assert.equal(attempts, 2);
 });
 
+test('module lazy imports retry transient chunk failures', async () => {
+  const { retryModuleImport } = await import('../src/modules/moduleLazy.tsx');
+  let attempts = 0;
+  const result = await retryModuleImport(async () => {
+    attempts += 1;
+    if (attempts < 3) throw new Error('Failed to fetch dynamically imported module');
+    return { default: 'ok' as never };
+  });
+  assert.equal(result.default, 'ok');
+  assert.equal(attempts, 3);
+});
+
 test('stripExcludedModuleImports removes only excluded modules\' imports', async () => {
   const { stripExcludedModuleImports } = await import('../src/modules/featureModuleLoader.ts');
   const code = [

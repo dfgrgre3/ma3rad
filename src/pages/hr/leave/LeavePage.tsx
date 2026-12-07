@@ -17,11 +17,8 @@ import { LeaveBalancesTab } from './LeaveBalancesTab';
 import { LeaveRequestModal, type LeaveRequestFormState } from './LeaveRequestModal';
 import {
   buildApprovalChain,
-  buildIntegrationImpact,
-  loadAllRequestMeta,
   loadLeaveTypes,
   saveLeaveTypes,
-  saveRequestMeta,
 } from './leaveConfigStore';
 import type {
   AnnualLeaveAccrualPolicyState,
@@ -74,6 +71,8 @@ const emptyForm: LeaveRequestFormState = {
   reason: '',
   substituteEmployeeId: '',
   attachmentName: '',
+  attachmentMimeType: '',
+  attachmentDataUrl: '',
 };
 
 const today = new Date();
@@ -108,6 +107,7 @@ export const LeavePage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyForm);
+  const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
   const [summary, setSummary] = useState({ pending: 0, approvedDays: 0 });
   const [calendarPeriod, setCalendarPeriod] = useState(currentMonth);
   const [calendar, setCalendar] = useState<LeaveCalendarEntry[]>([]);
@@ -147,6 +147,7 @@ export const LeavePage: React.FC = () => {
     if (!prefillEmployeeId || employees.length === 0) return;
     if (employees.some((e) => e.id === prefillEmployeeId)) {
       setForm({ ...emptyForm, employeeId: prefillEmployeeId });
+      setEditingRequestId(null);
       setShowForm(true);
     }
   }, [prefillEmployeeId, employees]);
@@ -161,9 +162,7 @@ export const LeavePage: React.FC = () => {
   const load = async () => {
     setLoading(true);
     try {
-      const metaMap = loadAllRequestMeta();
-      const rawRows = service.getRequests({ status: status === 'DRAFT' || status === 'RETURNED_FOR_EDIT' || status === 'DOCUMENT_REQUESTED' ? 'ALL' : status });
-      setRows(rawRows.map((r) => ({ ...r, ...(metaMap[r.id] ?? {}) })));
+      setRows(service.getRequests({ status }));
       const data = service.getSummary();
       setSummary({ pending: data.pending, approvedDays: data.approvedDays });
       setCalendar(service.getCalendar(calendarPeriod));
@@ -223,24 +222,30 @@ export const LeavePage: React.FC = () => {
     }
     setSaving(true);
     try {
-      const created = service.requestLeave({
+      const substituteEmployee = employees.find((employee) => employee.id === form.substituteEmployeeId);
+      const requestInput = {
         employeeId: form.employeeId,
         leaveType: form.leaveType,
+        leaveTypeCode: form.leaveTypeCode,
+        leaveTypeName: typeCfg?.name ?? null,
         startDate: form.startDate,
         endDate: form.endDate,
         reason: form.reason,
-      });
-      const subEmp = employees.find((e) => e.id === form.substituteEmployeeId);
-      saveRequestMeta(created.id, {
-        leaveTypeCode: typeCfg?.code ?? form.leaveTypeCode,
-        leaveTypeName: typeCfg?.name,
         substituteEmployeeId: form.substituteEmployeeId || null,
-        substituteEmployeeName: subEmp?.name ?? null,
+        substituteEmployeeName: substituteEmployee?.name ?? null,
         attachmentName: form.attachmentName || null,
-        approvalSteps: buildApprovalChain(created.days, typeCfg),
-      });
+        attachmentMimeType: form.attachmentMimeType || null,
+        attachmentDataUrl: form.attachmentDataUrl || undefined,
+      };
+      if (editingRequestId) {
+        if (isDraft) service.saveDraft(editingRequestId, requestInput);
+        else service.resubmitRequest(editingRequestId, requestInput);
+      } else {
+        service.requestLeave({ ...requestInput, isDraft });
+      }
       toast.success(isDraft ? 'تم حفظ الطلب كمسودة.' : 'تم إرسال طلب الإجازة للموافقة.');
       setForm(emptyForm);
+      setEditingRequestId(null);
       setShowForm(false);
       load();
     } catch (error: any) {
@@ -254,27 +259,72 @@ export const LeavePage: React.FC = () => {
     const label = decision === 'APPROVED' ? 'اعتماد' : 'رفض';
     const note = window.prompt(`${label} إجازة ${row.employeeName} — ملاحظة (اختياري):`) ?? '';
     try {
-      service.decide(row.id, decision, note);
-      if (decision === 'APPROVED') {
-        const steps = (row.approvalSteps ?? buildApprovalChain(row.days)).map((s) => ({
-          ...s,
-          status: 'APPROVED' as const,
-          actedAt: new Date().toISOString().slice(0, 10),
-        }));
-        saveRequestMeta(row.id, {
-          approvalSteps: steps,
-          integrationImpact: buildIntegrationImpact(),
-        });
-      }
+      const updated = service.decide(row.id, decision, note);
       toast.success(
-        decision === 'APPROVED'
-          ? 'تم اعتماد الإجازة وتحديث الرصيد والجدول والحضور وإشعار مشرف الإنتاج والرواتب.'
-          : 'تم رفض الطلب.'
+        decision === 'REJECTED'
+          ? 'تم رفض الطلب.'
+          : updated.status === 'APPROVED'
+            ? 'اكتملت الموافقات وتم تسجيل الإجازة في الحضور.'
+            : 'تم اعتماد المرحلة الحالية؛ ينتظر الطلب اعتماد المرحلة التالية.'
       );
       setWorkflowRow(null);
       load();
     } catch (error: any) {
       toast.error(error?.message || `تعذر ${label} الطلب.`);
+    }
+  };
+
+  const openEdit = (row: EmployeeLeaveRequest) => {
+    const typeConfig = leaveTypes.find((item) => item.code === row.leaveTypeCode)
+      ?? leaveTypes.find((item) => item.baseType === row.leaveType);
+    setEditingRequestId(row.id);
+    setForm({
+      employeeId: row.employeeId,
+      leaveTypeCode: typeConfig?.code ?? row.leaveTypeCode ?? row.leaveType,
+      leaveType: row.leaveType,
+      startDate: row.startDate,
+      endDate: row.endDate,
+      reason: row.reason ?? '',
+      substituteEmployeeId: row.substituteEmployeeId ?? '',
+      attachmentName: row.attachmentName ?? '',
+      attachmentMimeType: row.attachmentMimeType ?? '',
+      attachmentDataUrl: '',
+    });
+    setShowForm(true);
+  };
+
+  const requestWorkflowAction = (
+    row: EmployeeLeaveRequest,
+    action: 'DOCUMENT_REQUESTED' | 'RETURNED_FOR_EDIT'
+  ) => {
+    const label = action === 'DOCUMENT_REQUESTED' ? 'طلب مستند' : 'إعادة الطلب للتعديل';
+    const note = window.prompt(`${label} — اكتب المطلوب من الموظف:`) ?? '';
+    if (!note.trim()) return;
+    try {
+      if (action === 'DOCUMENT_REQUESTED') service.requestDocuments(row.id, note);
+      else service.returnForEdit(row.id, note);
+      toast.success(action === 'DOCUMENT_REQUESTED' ? 'تم تسجيل طلب المستند.' : 'تمت إعادة الطلب للتعديل.');
+      setWorkflowRow(null);
+      load();
+    } catch (error: any) {
+      toast.error(error?.message || `تعذر تنفيذ إجراء ${label}.`);
+    }
+  };
+
+  const downloadAttachment = (row: EmployeeLeaveRequest) => {
+    try {
+      const attachment = service.getRequestAttachment(row.id);
+      if (!attachment) {
+        toast.error('لا يوجد محتوى مرفق لهذا الطلب.');
+        return;
+      }
+      const anchor = document.createElement('a');
+      anchor.href = attachment.dataUrl;
+      anchor.download = attachment.fileName;
+      anchor.rel = 'noopener';
+      anchor.click();
+    } catch (error: any) {
+      toast.error(error?.message || 'تعذر تنزيل المرفق.');
     }
   };
 
@@ -414,7 +464,11 @@ export const LeavePage: React.FC = () => {
             {canRequest && (
               <ActivityGate element="new-request"><button
                 className="flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-sm"
-                onClick={() => setShowForm((value) => !value)}
+                onClick={() => {
+                  setEditingRequestId(null);
+                  setForm(emptyForm);
+                  setShowForm(true);
+                }}
               >
                 <Plus className="h-4 w-4" /> {newLeaveLabel}
               </button></ActivityGate>
@@ -517,7 +571,15 @@ export const LeavePage: React.FC = () => {
                         </button>
                       </>
                     )}
-                    {(row.status === 'PENDING' || row.status === 'APPROVED') && (canApprove || canRequest) && (
+                    {canRequest && ['DRAFT', 'RETURNED_FOR_EDIT', 'DOCUMENT_REQUESTED'].includes(row.status) && (
+                      <button
+                        className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-bold text-primary hover:bg-surface-muted"
+                        onClick={() => openEdit(row)}
+                      >
+                        {row.status === 'DRAFT' ? 'تعديل المسودة' : 'استكمال وإعادة الإرسال'}
+                      </button>
+                    )}
+                    {['DRAFT', 'PENDING', 'RETURNED_FOR_EDIT', 'DOCUMENT_REQUESTED', 'APPROVED'].includes(row.status) && (canApprove || canRequest) && (
                       <button className="rounded-lg bg-surface-sunken px-2.5 py-1 text-xs font-bold text-muted hover:text-ink" onClick={() => cancel(row)}>
                         إلغاء
                       </button>
@@ -728,15 +790,17 @@ export const LeavePage: React.FC = () => {
       {/* Add Leave Request Modal (10.3) */}
       <LeaveRequestModal
         open={showForm && canRequest}
-        onClose={() => setShowForm(false)}
+        onClose={() => { setShowForm(false); setEditingRequestId(null); }}
         form={form}
         setForm={setForm}
         employees={employees}
         leaveTypes={leaveTypes}
         requestBalance={requestBalance}
         saving={saving}
+        editing={Boolean(editingRequestId)}
         onSaveDraft={() => submit(true)}
         onSubmitForApproval={() => submit(false)}
+        onAttachmentError={(message) => toast.error(message)}
       />
 
       {/* Workflow & System Integration Modal (10.4 & 10.5) */}
@@ -751,11 +815,23 @@ export const LeavePage: React.FC = () => {
               <button onClick={() => setWorkflowRow(null)} className="p-1 rounded-lg hover:bg-surface-muted text-muted"><X className="w-4 h-4" /></button>
             </div>
 
-            {workflowRow.substituteEmployeeName && (
+            {(workflowRow.substituteEmployeeName || workflowRow.attachmentName) && (
               <div className="rounded-xl bg-surface-sunken border border-line p-3 text-xs">
-                <strong>الشخص البديل:</strong> {workflowRow.substituteEmployeeName}
-                {workflowRow.attachmentName && <span className="mr-3">· <strong>المرفق:</strong> {workflowRow.attachmentName}</span>}
+                {workflowRow.substituteEmployeeName && <span><strong>الشخص البديل:</strong> {workflowRow.substituteEmployeeName}</span>}
+                {workflowRow.attachmentName && (
+                  <button
+                    className="mr-3 text-primary underline"
+                    onClick={() => downloadAttachment(workflowRow)}
+                  >
+                    {workflowRow.substituteEmployeeName ? '· ' : ''}تنزيل المرفق: {workflowRow.attachmentName}
+                  </button>
+                )}
               </div>
+            )}
+            {workflowRow.decisionNote && ['RETURNED_FOR_EDIT', 'DOCUMENT_REQUESTED'].includes(workflowRow.status) && (
+              <p className="rounded-xl border border-warning-border bg-warning-soft p-3 text-xs text-ink">
+                <strong>ملاحظة المراجع:</strong> {workflowRow.decisionNote}
+              </p>
             )}
 
             <div className="space-y-2">
@@ -767,34 +843,52 @@ export const LeavePage: React.FC = () => {
                     <p className="text-[11px] text-muted">{step.label}</p>
                   </div>
                   <span className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] ${
-                    workflowRow.status === 'APPROVED' || step.status === 'APPROVED'
+                    step.status === 'APPROVED' || workflowRow.status === 'APPROVED'
                       ? 'bg-success-soft text-success'
-                      : workflowRow.status === 'REJECTED'
+                      : step.status === 'REJECTED' || (workflowRow.status === 'REJECTED' && !workflowRow.approvalSteps)
                         ? 'bg-danger-soft text-danger'
                         : 'bg-warning-soft text-warning'
                   }`}>
-                    {workflowRow.status === 'APPROVED' || step.status === 'APPROVED' ? 'معتمد' : workflowRow.status === 'REJECTED' ? 'مرفوض' : 'قيد المراجعة'}
+                    {step.status === 'APPROVED' || workflowRow.status === 'APPROVED'
+                      ? `معتمد${step.actorName ? ` — ${step.actorName}` : ''}`
+                      : step.status === 'REJECTED' || (workflowRow.status === 'REJECTED' && !workflowRow.approvalSteps)
+                        ? 'مرفوض'
+                        : step.status === 'SKIPPED' ? 'تم تجاوزه' : 'بانتظار الاعتماد'}
                   </span>
                 </div>
               ))}
             </div>
 
             <div className="space-y-2">
-              <p className="text-xs font-black text-ink">الربط مع بقية النظام (10.5)</p>
+              <p className="text-xs font-black text-ink">أثر الإجازة في الأنظمة المرتبطة</p>
               <div className="grid grid-cols-2 gap-2 text-[11px]">
                 {[
-                  'تحديث رصيد الإجازة وفق القاعدة',
-                  'تحديث جدول الموظف والوردية',
-                  'تسجيل إجازة في تقرير الحضور',
-                  'إشعار مشرف الإنتاج',
-                  'تحديث عدد العمالة المتاحة للوردية',
-                  'إرسال البيانات للرواتب للمعالجة',
+                  {
+                    label: 'الحضور',
+                    value: workflowRow.status === 'APPROVED' ? 'سُجلت الإجازة في الحضور' : 'يُحدّث عند اكتمال الاعتماد',
+                    complete: workflowRow.status === 'APPROVED',
+                  },
+                  {
+                    label: 'الرصيد السنوي',
+                    value: workflowRow.leaveType === 'ANNUAL' ? 'يُحتسب ضمن الأيام المعتمدة' : 'لا يخصم من السنوي',
+                    complete: workflowRow.status === 'APPROVED' && workflowRow.leaveType === 'ANNUAL',
+                  },
+                  {
+                    label: 'الرواتب',
+                    value: workflowRow.leaveType === 'UNPAID' ? 'يدخل في احتساب مسير الرواتب' : 'لا يوجد خصم لعدم الأجر',
+                    complete: workflowRow.status === 'APPROVED' && workflowRow.leaveType === 'UNPAID',
+                  },
+                  {
+                    label: 'الجدولة والإشعارات',
+                    value: 'لا يوجد ربط آلي حاليًا؛ يلزم تحديث يدوي',
+                    complete: false,
+                  },
                 ].map((label) => (
-                  <div key={label} className={`flex items-center gap-1.5 rounded-lg border p-2 ${
-                    workflowRow.status === 'APPROVED' ? 'border-success/30 bg-success/5 text-success' : 'border-line text-muted'
+                  <div key={label.label} className={`flex items-start gap-1.5 rounded-lg border p-2 ${
+                    label.complete ? 'border-success/30 bg-success/5 text-success' : 'border-line text-muted'
                   }`}>
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>{label}</span>
+                    <span><strong>{label.label}:</strong> {label.value}</span>
                   </div>
                 ))}
               </div>
@@ -803,13 +897,13 @@ export const LeavePage: React.FC = () => {
             {canApprove && workflowRow.status === 'PENDING' && (
               <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-line">
                 <button
-                  onClick={() => { toast.info('تم إرسال طلب مستند إضافي للموظف.'); setWorkflowRow(null); }}
+                  onClick={() => requestWorkflowAction(workflowRow, 'DOCUMENT_REQUESTED')}
                   className="flex items-center gap-1 rounded-xl border border-line px-3 py-2 text-xs font-bold text-warning"
                 >
                   <FileWarning className="w-3.5 h-3.5" /> طلب مستند
                 </button>
                 <button
-                  onClick={() => { toast.info('تمت إعادة الطلب للموظف للتعديل.'); setWorkflowRow(null); }}
+                  onClick={() => requestWorkflowAction(workflowRow, 'RETURNED_FOR_EDIT')}
                   className="flex items-center gap-1 rounded-xl border border-line px-3 py-2 text-xs font-bold text-ink-secondary"
                 >
                   <RotateCcw className="w-3.5 h-3.5" /> إعادة للتعديل
@@ -824,7 +918,7 @@ export const LeavePage: React.FC = () => {
                   onClick={() => decide(workflowRow, 'APPROVED')}
                   className="rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white"
                 >
-                  اعتماد وتفعيل الربط
+                  اعتماد المرحلة
                 </button>
               </div>
             )}

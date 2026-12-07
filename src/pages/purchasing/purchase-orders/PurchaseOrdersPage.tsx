@@ -19,6 +19,8 @@ import { OperationalFieldsForm } from '../../../components/products/OperationalF
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
 import { ProductPicker } from '../../../components/products/ProductPicker';
 import { printPurchaseOrder } from '../../../utils/purchases/printPurchaseOrder';
+import { usePurchasingActivityCopy, purchasingTpl } from '../../../config/purchasingActivityCopy';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج.م';
 
@@ -37,6 +39,11 @@ export const PurchaseOrdersPage: React.FC = () => {
   const navigate = useNavigate();
   const pageCopy = useActivityPageCopy('purchaseOrders');
   const newPurchaseOrderLabel = useBusinessTerm('actions.newPurchaseOrder');
+  const p = usePurchasingActivityCopy();
+  const c = useSalesActivityCopy().common;
+  const statusLabel = (s: PurchaseOrderStatus) =>
+    s === 'DRAFT' ? p.statusDraft : s === 'SENT' ? p.statusSent : s === 'CONFIRMED' ? p.statusConfirmed
+    : s === 'PARTIAL' ? p.statusPartial : s === 'RECEIVED' ? p.statusReceived : p.statusCancelled;
   const service = useMemo(() => new PurchaseOrderService(), []);
   const fieldService = useMemo(() => new OperationalFieldService(), []);
   const toast = useToast();
@@ -82,7 +89,7 @@ export const PurchaseOrdersPage: React.FC = () => {
         const fieldValues = fieldService.getRecordValuesForRecords('purchase_orders', currentRows.map((row) => row.id));
         setRows(currentRows.filter((row) => matchesOperationalFieldFilters(row.id, fieldValues, fieldFilters)));
       }
-      catch (e: any) { toast.error(e?.message || 'تعذر تحميل أوامر الشراء.'); }
+      catch (e: any) { toast.error(e?.message || p.toastLoadError); }
       finally { setLoading(false); }
     })();
   }, [service, fieldService, search, statusFilter, setLoading, setFields, setRows, fieldFilters, toast]);
@@ -91,7 +98,7 @@ export const PurchaseOrdersPage: React.FC = () => {
 
   // Document detail spec: orders open a dedicated detail page, not inline expansion.
   const openDetails = (row: PurchaseOrderRow) => {
-    if (!canViewItems) { toast.warning('عرض بنود أمر الشراء معطل من إعدادات المنصة.'); return; }
+    if (!canViewItems) { toast.warning(p.itemsDisabledWarning); return; }
     navigate(`/purchases/orders/${row.id}`);
   };
 
@@ -101,7 +108,7 @@ export const PurchaseOrdersPage: React.FC = () => {
       setWarehouses(new OperationsService().getWarehouses().map((w) => ({ id: w.id, name: w.name })));
       setProducts(new ProductService().getAllProducts());
       const full = editRow ? service.getOrderById(editRow.id) : null;
-      if (editRow && !full) throw new Error('أمر الشراء غير موجود.');
+      if (editRow && !full) throw new Error(p.orderNotFound);
       setEditingId(full ? full.id : null);
       setSupplierId(full?.supplierId || ''); setWarehouseId(full?.warehouseId || '');
       setExpectedDate(full?.expectedDate || ''); setNotes(full?.notes || '');
@@ -128,17 +135,17 @@ export const PurchaseOrdersPage: React.FC = () => {
   const printRow = (row: PurchaseOrderRow) => {
     try {
       const full = service.getOrderById(row.id);
-      if (!full) throw new Error('أمر الشراء غير موجود.');
+      if (!full) throw new Error(p.orderNotFound);
       printPurchaseOrder(full);
-    } catch (e: any) { toast.error(e?.message || 'تعذرت الطباعة.'); }
+    } catch (e: any) { toast.error(e?.message || p.toastPrintError); }
   };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supplierId) return toast.error('اختر المورد.');
-    if (!warehouseId) return toast.error('اختر المخزن.');
+    if (!supplierId) return toast.error(p.toastSelectSupplier);
+    if (!warehouseId) return toast.error(p.toastSelectWarehouse);
     const items = lines.filter((line) => line.productId && Number(line.quantityM2) > 0);
-    if (items.length === 0) return toast.error('أضف صنفًا واحدًا على الأقل.');
+    if (items.length === 0) return toast.error(p.toastAddItem);
     setSaving(true);
     try {
       fieldService.validateRecordValues('purchase_orders', values, editingId ? 'update' : 'create');
@@ -156,26 +163,26 @@ export const PurchaseOrdersPage: React.FC = () => {
       const created = editingId ? service.updateOrder(editingId, payload) : service.createOrder(payload);
       fieldService.setRecordValues('purchase_orders', created.id, values, editingId ? 'update' : 'create');
       setValues({});
-      toast.success(editingId ? 'تم تعديل أمر الشراء.' : 'تم إنشاء أمر الشراء كمسودة.');
+      toast.success(editingId ? p.toastUpdated : p.toastCreated);
       setModalOpen(false);
       load();
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر إنشاء أمر الشراء.');
+      toast.error(err?.message || p.toastSaveError);
     } finally {
       setSaving(false);
     }
   };
 
   const changeStatus = (row: PurchaseOrderRow, status: PurchaseOrderStatus) => {
-    try { service.updateStatus(row.id, status); load(); toast.success('تم تحديث حالة أمر الشراء.'); }
+    try { service.updateStatus(row.id, status); load(); toast.success(p.toastStatusUpdated); }
     catch (e: any) { toast.error(e?.message); }
   };
 
   const receive = (row: PurchaseOrderRow) => {
-    if (!confirm(`سيتم استلام أمر الشراء ${row.orderNumber} وترحيل فاتورة توريد بقيمة ${fmt(row.totalAmount)} على حساب المورد. متابعة؟`)) return;
+    if (!confirm(purchasingTpl(p.receiveConfirmTemplate, { order: row.orderNumber, invoice: p.purchaseInvoiceNoun, amount: fmt(row.totalAmount), supplier: row.supplierName || p.supplierObj }))) return;
     try {
       const invoice = service.receiveOrder(row.id);
-      toast.success(`تم الاستلام وترحيل الفاتورة ${invoice.invoiceNumber}.`);
+      toast.success(purchasingTpl(p.toastReceivedTemplate, { invoice: invoice.invoiceNumber }));
       load();
     } catch (e: any) { toast.error(e?.message); }
   };
@@ -188,7 +195,7 @@ export const PurchaseOrdersPage: React.FC = () => {
           title={pageCopy?.title || 'أوامر الشراء'}
           description={pageCopy?.description || 'من أمر الشراء إلى فاتورة التوريد واستلام المخزون'}
           actions={<>
-            <button onClick={load} className="p-2 rounded-xl border border-line bg-surface-muted text-ink-secondary hover:bg-surface-sunken" title="تحديث">
+            <button onClick={load} className="p-2 rounded-xl border border-line bg-surface-muted text-ink-secondary hover:bg-surface-sunken" title={p.refreshLabel}>
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
             {canCreate && canManageItems && (
@@ -204,11 +211,11 @@ export const PurchaseOrdersPage: React.FC = () => {
       <div className="p-4 bg-surface border-b border-line flex flex-col sm:flex-row gap-3">
         <form onSubmit={(e) => { e.preventDefault(); load(); }} className="relative flex-1">
           <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث برقم الأمر أو المورد..." className="w-full pr-10 pl-4 py-2.5 bg-surface border border-line rounded-xl text-sm focus:outline-none focus:border-warning" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={p.searchPlaceholder} className="w-full pr-10 pl-4 py-2.5 bg-surface border border-line rounded-xl text-sm focus:outline-none focus:border-warning" />
         </form>
         <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as any)} className="px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs font-bold">
-          <option value="ALL">كل الحالات</option>
-          {Object.entries(STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
+          <option value="ALL">{p.allStatuses}</option>
+          {Object.keys(STATUS).map((key) => <option key={key} value={key}>{statusLabel(key as PurchaseOrderStatus)}</option>)}
         </select>
         <OperationalFieldsFilter fields={fields} values={fieldFilters} onChange={setFieldFilters} />
       </div>
@@ -222,34 +229,34 @@ export const PurchaseOrdersPage: React.FC = () => {
           <div className="bg-surface border border-line rounded-xl overflow-hidden">
             <>
                         <DataTable
-                          ariaLabel="أوامر الشراء"
+                          ariaLabel={p.purchaseOrderNoun + 'ات'}
                           rows={rows}
                           rowKey={(row) => row.id}
                           columns={[
-                            { key: 'num', header: 'رقم الأمر', render: (row) => <span className="font-mono font-bold text-warning">{row.orderNumber}</span> },
-                            { key: 'date', header: 'التاريخ', render: (row) => <span className="text-muted">{row.date}</span> },
-                            { key: 'supplier', header: 'المورد', render: (row) => <span className="font-semibold">{row.supplierName || '—'}</span> },
-                            { key: 'warehouse', header: 'المخزن', render: (row) => <span className="text-ink-secondary">{row.warehouseName || '—'}</span> },
-                            { key: 'expected', header: 'التوريد المتوقع', render: (row) => <span className="text-muted">{row.expectedDate || '—'}</span> },
-                            { key: 'items', header: 'الأصناف', render: (row) => row.itemsCount || 0 },
-                            { key: 'total', header: 'الإجمالي', render: (row) => <span className="font-mono font-bold">{fmt(row.totalAmount)}</span> },
-                            { key: 'status', header: 'الحالة', render: (row) => <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${STATUS[row.status].color}`}>{STATUS[row.status].label}</span> },
+                            { key: 'num', header: p.colNumber, render: (row) => <span className="font-mono font-bold text-warning">{row.orderNumber}</span> },
+                            { key: 'date', header: p.colDate, render: (row) => <span className="text-muted">{row.date}</span> },
+                            { key: 'supplier', header: p.colSupplier, render: (row) => <span className="font-semibold">{row.supplierName || '—'}</span> },
+                            { key: 'warehouse', header: p.colWarehouse, render: (row) => <span className="text-ink-secondary">{row.warehouseName || '—'}</span> },
+                            { key: 'expected', header: p.colExpected, render: (row) => <span className="text-muted">{row.expectedDate || '—'}</span> },
+                            { key: 'items', header: p.colItems, render: (row) => row.itemsCount || 0 },
+                            { key: 'total', header: p.colTotal, render: (row) => <span className="font-mono font-bold">{fmt(row.totalAmount)}</span> },
+                            { key: 'status', header: p.colStatus, render: (row) => <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${STATUS[row.status].color}`}>{statusLabel(row.status)}</span> },
                             {
-                              key: 'actions', header: 'إجراءات',
+                              key: 'actions', header: p.colActions,
                               render: (row) => (
                                 <div className="flex flex-wrap items-center gap-1">
-                                  <button onClick={() => openDetails(row)} className="p-1.5 rounded-lg bg-surface-muted border border-line text-ink-secondary" title="تفاصيل"><Eye className="w-3.5 h-3.5" /></button>
-                                  <button onClick={() => printRow(row)} className="p-1.5 rounded-lg bg-surface-muted border border-line text-ink-secondary" title="طباعة أمر الشراء"><Printer className="w-3.5 h-3.5" /></button>
-                                  {canUpdate && row.status === 'DRAFT' && <button onClick={() => openModal(row)} className="p-1.5 rounded-lg bg-surface-muted border border-line text-ink-secondary" title="تعديل أمر الشراء"><Pencil className="w-3.5 h-3.5" /></button>}
-                                  {canUpdate && row.status === 'DRAFT' && <button onClick={() => changeStatus(row, 'SENT')} className="p-1.5 rounded-lg bg-accent-soft border border-accent-border text-primary" title="إرسال للمورد"><Send className="w-3.5 h-3.5" /></button>}
-                                  {canUpdate && row.status === 'SENT' && <button onClick={() => changeStatus(row, 'CONFIRMED')} className="p-1.5 rounded-lg bg-accent-soft border border-accent-border text-primary" title="اعتماد الأمر"><CheckCircle2 className="w-3.5 h-3.5" /></button>}
-                                  {canCreate && canViewReceipts && !['RECEIVED', 'CANCELLED'].includes(row.status) && <button onClick={() => receive(row)} className="p-1.5 rounded-lg bg-success-soft border border-success-border text-success" title="استلام وترحيل فاتورة"><Truck className="w-3.5 h-3.5" /></button>}
-                                  {canUpdate && !['RECEIVED', 'CANCELLED'].includes(row.status) && <button onClick={() => { if (confirm('إلغاء أمر الشراء؟')) changeStatus(row, 'CANCELLED'); }} className="p-1.5 rounded-lg bg-danger-soft border border-danger-border text-danger" title="إلغاء"><Ban className="w-3.5 h-3.5" /></button>}
+                                  <button onClick={() => openDetails(row)} className="p-1.5 rounded-lg bg-surface-muted border border-line text-ink-secondary" title={p.actionDetails}><Eye className="w-3.5 h-3.5" /></button>
+                                  <button onClick={() => printRow(row)} className="p-1.5 rounded-lg bg-surface-muted border border-line text-ink-secondary" title={p.actionPrint}><Printer className="w-3.5 h-3.5" /></button>
+                                  {canUpdate && row.status === 'DRAFT' && <button onClick={() => openModal(row)} className="p-1.5 rounded-lg bg-surface-muted border border-line text-ink-secondary" title={p.actionEdit}><Pencil className="w-3.5 h-3.5" /></button>}
+                                  {canUpdate && row.status === 'DRAFT' && <button onClick={() => changeStatus(row, 'SENT')} className="p-1.5 rounded-lg bg-accent-soft border border-accent-border text-primary" title={p.actionSend}><Send className="w-3.5 h-3.5" /></button>}
+                                  {canUpdate && row.status === 'SENT' && <button onClick={() => changeStatus(row, 'CONFIRMED')} className="p-1.5 rounded-lg bg-accent-soft border border-accent-border text-primary" title={p.actionConfirm}><CheckCircle2 className="w-3.5 h-3.5" /></button>}
+                                  {canCreate && canViewReceipts && !['RECEIVED', 'CANCELLED'].includes(row.status) && <button onClick={() => receive(row)} className="p-1.5 rounded-lg bg-success-soft border border-success-border text-success" title={p.actionReceive}><Truck className="w-3.5 h-3.5" /></button>}
+                                  {canUpdate && !['RECEIVED', 'CANCELLED'].includes(row.status) && <button onClick={() => { if (confirm(`${p.actionCancel}؟`)) changeStatus(row, 'CANCELLED'); }} className="p-1.5 rounded-lg bg-danger-soft border border-danger-border text-danger" title={p.actionCancel}><Ban className="w-3.5 h-3.5" /></button>}
                                 </div>
                               ),
                             },
                           ]}
-                          emptyTitle="لا توجد أوامر شراء"
+                          emptyTitle={p.emptyOrders}
                         />
                       </>
 
@@ -262,49 +269,49 @@ export const PurchaseOrdersPage: React.FC = () => {
         <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-surface rounded-2xl border border-line shadow-2xl max-w-3xl w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-extrabold">{editingId ? 'تعديل أمر شراء' : 'أمر شراء جديد'}</h3>
+              <h3 className="text-base font-extrabold">{editingId ? p.modalEdit : p.modalNew}</h3>
               <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken"><X className="w-4 h-4" /></button>
             </div>
             <form onSubmit={submit} className="space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
-                  <label className="font-bold text-ink block mb-1">المورد *</label>
+                  <label className="font-bold text-ink block mb-1">{p.fieldSupplier} *</label>
                   <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold">
-                    <option value="">— اختر المورد —</option>
+                    <option value="">{p.selectSupplier}</option>
                     {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="font-bold text-ink block mb-1">المخزن *</label>
+                  <label className="font-bold text-ink block mb-1">{p.fieldWarehouse} *</label>
                   <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold">
-                    <option value="">— اختر المخزن —</option>
+                    <option value="">{p.selectWarehouse}</option>
                     {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="font-bold text-ink block mb-1">تاريخ التوريد المتوقع</label>
+                  <label className="font-bold text-ink block mb-1">{p.fieldExpectedDate}</label>
                   <input type="date" value={expectedDate} onChange={(e) => setExpectedDate(e.target.value)} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line" />
                 </div>
                 <div className="sm:col-span-3">
-                  <label className="font-bold text-ink block mb-1">شروط الدفع</label>
+                  <label className="font-bold text-ink block mb-1">{p.fieldPaymentTerms}</label>
                   <input type="text" value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} placeholder="مثال: آجل 30 يوماً من الاستلام" className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line" />
                 </div>
               </div>
 
               <div className="border border-line rounded-xl overflow-hidden">
                 <DataTable
-                                  ariaLabel="أصناف أمر الشراء"
+                                  ariaLabel={p.fieldItemsAria}
                                   rows={lines.map((line, i) => ({ ...line, _i: i }))}
                                   rowKey={(line) => String(line._i)}
                                   dense
                                   columns={[
                                     {
-                                      key: 'product', header: 'الصنف',
+                                      key: 'product', header: p.colProduct,
                                       render: (line) => (
                                         <ProductPicker
                                           value={line.productId}
                                           selectedLabel={products.find((product) => product.id === line.productId)?.name}
-                                          ariaLabel={`استعراض أصناف أمر الشراء للسطر ${line._i + 1}`}
+                                          ariaLabel={`استعراض ${p.itemsNoun} ${p.purchaseOrderNoun} للسطر ${line._i + 1}`}
                                           onChange={(productId) => pickProduct(line._i, productId)}
                                         />
                                       ),
@@ -312,7 +319,7 @@ export const PurchaseOrdersPage: React.FC = () => {
                                     { key: 'qty', header: 'الكمية / الوحدة', render: (line) => <input type="number" min={0} step="0.01" value={line.quantityM2 || ''} onChange={(e) => setLine(line._i, { quantityM2: Number(e.target.value) || 0 })} placeholder={products.find((product) => product.id === line.productId) ? getProductUnitLabel(products.find((product) => product.id === line.productId)!) : 'الوحدة'} className="w-full px-2 py-1.5 bg-surface-muted border border-line rounded-lg font-mono" /> },
                                     { key: 'cost', header: 'تكلفة الوحدة', render: (line) => <input type="number" min={0} step="0.01" value={line.unitCost || ''} onChange={(e) => setLine(line._i, { unitCost: Number(e.target.value) || 0 })} className="w-full px-2 py-1.5 bg-surface-muted border border-line rounded-lg font-mono" /> },
                                     { key: 'boxes', header: 'الكراتين', render: (line) => <input type="number" min={0} step="0.01" disabled={products.find((product) => product.id === line.productId)?.productType === 'GENERAL'} value={line.boxesCount || ''} onChange={(e) => setLine(line._i, { boxesCount: Number(e.target.value) || 0 })} className="w-full px-2 py-1.5 bg-surface-muted border border-line rounded-lg font-mono disabled:bg-surface-sunken" /> },
-                                    { key: 'total', header: 'الإجمالي', render: (line) => <span className="font-bold">{fmt((Number(line.quantityM2) || 0) * (Number(line.unitCost) || 0))}</span> },
+                                    { key: 'total', header: p.colTotal, render: (line) => <span className="font-bold">{fmt((Number(line.quantityM2) || 0) * (Number(line.unitCost) || 0))}</span> },
                                     { key: 'actions', header: '', render: (line) => <button type="button" onClick={() => setLines((prev) => prev.length > 1 ? prev.filter((_, i) => i !== line._i) : prev)} className="p-1 text-muted hover:text-danger"><Trash2 className="w-3.5 h-3.5" /></button> },
                                   ]}
                                 />
@@ -337,9 +344,9 @@ export const PurchaseOrdersPage: React.FC = () => {
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-line">
-                <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl">إلغاء</button>
+                <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl">{c.cancelLabel}</button>
                 <button type="submit" disabled={saving} className="px-5 py-2 bg-warning hover:bg-warning text-white font-bold rounded-xl flex items-center gap-2">
-                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} حفظ الأمر
+                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} {c.saveLabel} {p.purchaseOrderNoun}
                 </button>
               </div>
             </form>

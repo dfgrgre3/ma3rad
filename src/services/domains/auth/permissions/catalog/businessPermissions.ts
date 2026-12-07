@@ -151,24 +151,100 @@ export const BUSINESS_PERMISSIONS: PermissionDef[] = [
   { code: 'crm.delete', name: 'حذف عميل محتمل', module: 'CRM' },
 
   // Restaurant & café
+  // Core (kept for backwards compatibility with existing services/screens).
   { code: 'restaurant.view', name: 'عرض المطعم والطلبات', module: 'RESTAURANT' },
   { code: 'restaurant.manage', name: 'إدارة المطعم والطاولات', module: 'RESTAURANT' },
+  // Orders
+  { code: 'restaurant.orders.view', name: 'عرض طلبات المطعم', module: 'RESTAURANT' },
   { code: 'restaurant.orders.create', name: 'إنشاء طلب مطعم', module: 'RESTAURANT' },
   { code: 'restaurant.orders.update', name: 'تعديل طلب مطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.orders.delete', name: 'حذف طلب مطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.orders.approve', name: 'اعتماد طلبات المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.orders.cancel', name: 'إلغاء طلب مطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.orders.reverse', name: 'استرجاع طلب مطعم ملغى', module: 'RESTAURANT' },
+  { code: 'restaurant.orders.export', name: 'تصدير طلبات المطعم', module: 'RESTAURANT' },
+  // Invoices & payments
+  { code: 'restaurant.invoices.view', name: 'عرض فواتير المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.invoices.create', name: 'إصدار فاتورة مطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.invoices.update', name: 'تعديل فاتورة مطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.invoices.cancel', name: 'إلغاء فاتورة مطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.invoices.void', name: 'إبطال فاتورة مطعم (Void)', module: 'RESTAURANT' },
+  { code: 'restaurant.invoices.refund', name: 'استرداد فاتورة مطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.invoices.approve', name: 'اعتماد فواتير المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.invoices.export', name: 'تصدير فواتير المطعم', module: 'RESTAURANT' },
+  // Discounts
+  { code: 'restaurant.discounts.apply', name: 'تطبيق خصم على طلب مطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.discounts.approve', name: 'اعتماد خصومات المطعم الكبيرة', module: 'RESTAURANT' },
+  // Menu, recipes & kitchen
   { code: 'restaurant.menu.view', name: 'عرض منيو المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.menu.create', name: 'إضافة أصناف وفئات المنيو', module: 'RESTAURANT' },
+  { code: 'restaurant.menu.update', name: 'تعديل منيو المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.menu.delete', name: 'حذف أصناف وفئات المنيو', module: 'RESTAURANT' },
   { code: 'restaurant.menu.manage', name: 'إدارة منيو وفئات المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.recipes.view', name: 'عرض وصفات المطعم', module: 'RESTAURANT' },
   { code: 'restaurant.recipes.manage', name: 'إدارة وصفات المطعم', module: 'RESTAURANT' },
-  { code: 'restaurant.waste.manage', name: 'تسجيل وإدارة هالك المطعم', module: 'RESTAURANT' },
-  { code: 'restaurant.waste.approve', name: 'اعتماد هالك المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.kitchen.view', name: 'عرض شاشة المطبخ KDS', module: 'RESTAURANT' },
   { code: 'restaurant.kitchen.manage', name: 'إدارة شاشة المطبخ وحالات التحضير', module: 'RESTAURANT' },
+  { code: 'restaurant.tasks.view', name: 'عرض مهام المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.tasks.submit', name: 'تنفيذ المهام وإرفاق الأدلة', module: 'RESTAURANT' },
+  { code: 'restaurant.tasks.manage', name: 'إنشاء ومراجعة مهام المطعم', module: 'RESTAURANT' },
+  // Floor, tables & reservations
+  { code: 'restaurant.tables.view', name: 'عرض الصالة والطاولات', module: 'RESTAURANT' },
+  { code: 'restaurant.tables.manage', name: 'إدارة الصالة والطاولات', module: 'RESTAURANT' },
+  { code: 'restaurant.reservations.view', name: 'عرض الحجوزات وقائمة الانتظار', module: 'RESTAURANT' },
   { code: 'restaurant.reservations.manage', name: 'إدارة حجوزات وقائمة انتظار المطعم', module: 'RESTAURANT' },
+  // Waste
+  { code: 'restaurant.waste.view', name: 'عرض سجلات هالك المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.waste.create', name: 'تسجيل هالك المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.waste.manage', name: 'تسجيل وإدارة هالك المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.waste.delete', name: 'حذف مسودات الهالك', module: 'RESTAURANT' },
+  { code: 'restaurant.waste.approve', name: 'اعتماد هالك المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.waste.post', name: 'ترحيل هالك المطعم للمخزون', module: 'RESTAURANT' },
+  // Tamper-evident audit trail
+  { code: 'restaurant.audit.view', name: 'عرض سجل رقابة المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.audit.verify', name: 'التحقق من سلامة سجل رقابة المطعم', module: 'RESTAURANT' },
+  // Profit leak detection
+  { code: 'restaurant.leaks.view', name: 'عرض تنبيهات تسريب الأرباح', module: 'RESTAURANT' },
+  { code: 'restaurant.leaks.manage', name: 'فحص ومعالجة تنبيهات تسريب الأرباح', module: 'RESTAURANT' },
+  // Branch comparison
+  { code: 'restaurant.comparison.view', name: 'عرض مقارنة أداء الفروع', module: 'RESTAURANT' },
+  // Delivery & drivers
+  { code: 'restaurant.delivery.view', name: 'عرض طلبات التوصيل', module: 'RESTAURANT' },
   { code: 'restaurant.delivery.manage', name: 'إدارة توصيل المطعم والسائقين', module: 'RESTAURANT' },
+  { code: 'restaurant.delivery.assign', name: 'إسناد الطلبات للسائقين', module: 'RESTAURANT' },
+  { code: 'restaurant.delivery.settle', name: 'تسوية مستحقات السائقين', module: 'RESTAURANT' },
+  { code: 'restaurant.drivers.manage', name: 'إدارة سائقي التوصيل', module: 'RESTAURANT' },
+  // Loyalty, coupons & feedback
+  { code: 'restaurant.loyalty.view', name: 'عرض نقاط الولاء', module: 'RESTAURANT' },
   { code: 'restaurant.loyalty.manage', name: 'إدارة نقاط الولاء', module: 'RESTAURANT' },
+  { code: 'restaurant.coupons.view', name: 'عرض كوبونات المطعم', module: 'RESTAURANT' },
   { code: 'restaurant.coupons.manage', name: 'إدارة كوبونات المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.coupons.approve', name: 'اعتماد كوبونات المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.feedback.view', name: 'عرض تقييمات وشكاوى العملاء', module: 'RESTAURANT' },
   { code: 'restaurant.feedback.manage', name: 'إدارة تقييمات العملاء', module: 'RESTAURANT' },
+  // Staff & permissions
+  { code: 'restaurant.staff.view', name: 'عرض موظفي المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.staff.manage', name: 'إدارة موظفي المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.staff.permissions', name: 'تخصيص صلاحيات موظفي المطعم', module: 'RESTAURANT' },
+  // Inventory & purchasing
+  { code: 'restaurant.inventory.view', name: 'عرض مخزون المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.inventory.transfer', name: 'طلب تحويل مخزون المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.inventory.approve', name: 'اعتماد تحويل مخزون المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.purchasing.view', name: 'عرض مشتريات المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.purchasing.request', name: 'إنشاء طلب شراء للمطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.purchasing.approve', name: 'اعتماد مشتريات المطعم', module: 'RESTAURANT' },
+  // Finance & reports
+  { code: 'restaurant.finance.view', name: 'عرض مالية المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.finance.approve', name: 'اعتماد العمليات المالية للمطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.finance.close', name: 'إقفال ورديات وفترات المطعم', module: 'RESTAURANT' },
   { code: 'restaurant.reports.view', name: 'عرض تقارير المطعم', module: 'RESTAURANT' },
   { code: 'restaurant.reports.export', name: 'تصدير تقارير المطعم', module: 'RESTAURANT' },
+  // Settings & audit
+  { code: 'restaurant.settings.view', name: 'عرض إعدادات المطعم', module: 'RESTAURANT' },
   { code: 'restaurant.settings.manage', name: 'إدارة إعدادات المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.settings.branch', name: 'التحكم في إعدادات الفرع', module: 'RESTAURANT' },
+  { code: 'restaurant.audit.view', name: 'عرض سجل تدقيق المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.audit.export', name: 'تصدير سجل تدقيق المطعم', module: 'RESTAURANT' },
 
   // Manufacturing
   { code: 'manufacturing.view', name: 'عرض التصنيع وأوامر الإنتاج', module: 'MANUFACTURING' },

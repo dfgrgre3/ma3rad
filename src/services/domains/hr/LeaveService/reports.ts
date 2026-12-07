@@ -2,6 +2,7 @@ import type { User } from '../../../../types/auth/identity';
 import type { LeaveFilters, LeaveStatus, LeaveSummary, LeaveType } from '../../../../types/hr/leave';
 import type { EmployeeLeaveRequest } from '../../../../types/hr/leave';
 import type { LeaveCalendarEntry, LeaveServiceDeps } from './types';
+import { PermissionService } from '../../auth/PermissionService';
 import { employeeDataScope } from './access';
 import {
   buildRequestFilterConditions,
@@ -11,6 +12,7 @@ import {
   getChargeableDaysAsync,
 } from './requestQueries';
 import { yearEnd, yearStart } from './utils';
+import { hydrateRequests } from './requests';
 
 export function getCalendar(
   deps: LeaveServiceDeps,
@@ -26,13 +28,15 @@ export function getCalendar(
   const scope = employeeDataScope(deps, actor);
   const requests = db.query<{
     employeeId: string; employeeName: string; branchId: string; leaveType: LeaveType;
-    status: 'PENDING' | 'APPROVED'; startDate: string; endDate: string;
+    status: 'PENDING' | 'RETURNED_FOR_EDIT' | 'DOCUMENT_REQUESTED' | 'APPROVED';
+    startDate: string; endDate: string;
   }>(
     `SELECT l.employee_id AS employeeId, e.name AS employeeName,
-            l.branch_id AS branchId, l.leave_type AS leaveType, l.status,
+            l.branch_id AS branchId, l.leave_type AS leaveType, l.workflow_status AS status,
             l.start_date AS startDate, l.end_date AS endDate
      FROM employee_leave_requests l JOIN employees e ON e.id = l.employee_id
-     WHERE l.status IN ('PENDING', 'APPROVED') AND l.start_date <= ? AND l.end_date >= ?
+     WHERE l.workflow_status IN ('PENDING', 'RETURNED_FOR_EDIT', 'DOCUMENT_REQUESTED', 'APPROVED')
+       AND l.start_date <= ? AND l.end_date >= ?
        AND ${scope.clause}
      ORDER BY l.start_date, e.name`,
     [end, start, ...scope.params]
@@ -66,19 +70,32 @@ export function getRequests(
   const { db } = deps;
   const scope = employeeDataScope(deps, actor);
   const { conditions, params } = buildRequestFilterConditions(filters, scope.clause, scope.params);
+  const draftCondition = PermissionService.can(actor, 'hr.leave.approve')
+    ? ''
+    : 'AND (l.workflow_status != \'DRAFT\' OR l.requested_by = ?)';
+  if (draftCondition) params.push(actor.id);
 
-  return db.query<EmployeeLeaveRequest>(
-    `SELECT l.*, e.name AS employee_name, b.name AS branch_name,
+  const rows = db.query<any>(
+    `SELECT l.*, l.workflow_status AS workflowStatus,
+            d.leave_type_code AS leaveTypeCode, d.leave_type_name AS leaveTypeName,
+            d.substitute_employee_id AS substituteEmployeeId,
+            d.substitute_employee_name AS substituteEmployeeName,
+            d.attachment_name AS attachmentName, d.attachment_mime_type AS attachmentMimeType,
+            d.approval_steps_json AS approvalStepsJson,
+            e.name AS employee_name, b.name AS branch_name,
             ru.full_name AS requester_name, du.full_name AS decider_name
      FROM employee_leave_requests l
      JOIN employees e ON e.id = l.employee_id
+     LEFT JOIN employee_leave_request_details d ON d.request_id = l.id
      LEFT JOIN branches b ON b.id = l.branch_id
      LEFT JOIN users ru ON ru.id = l.requested_by
      LEFT JOIN users du ON du.id = l.decided_by
      WHERE ${conditions.join(' AND ')}
+       ${draftCondition}
      ORDER BY l.start_date DESC, l.created_at DESC`,
     params
   );
+  return hydrateRequests(rows);
 }
 
 export async function getRequestsAsync(
@@ -89,19 +106,32 @@ export async function getRequestsAsync(
   const { db } = deps;
   const scope = employeeDataScope(deps, actor);
   const { conditions, params } = buildRequestFilterConditions(filters, scope.clause, scope.params);
+  const draftCondition = PermissionService.can(actor, 'hr.leave.approve')
+    ? ''
+    : 'AND (l.workflow_status != \'DRAFT\' OR l.requested_by = ?)';
+  if (draftCondition) params.push(actor.id);
 
-  return db.queryAsync<EmployeeLeaveRequest>(
-    `SELECT l.*, e.name AS employee_name, b.name AS branch_name,
+  const rows = await db.queryAsync<any>(
+    `SELECT l.*, l.workflow_status AS workflowStatus,
+            d.leave_type_code AS leaveTypeCode, d.leave_type_name AS leaveTypeName,
+            d.substitute_employee_id AS substituteEmployeeId,
+            d.substitute_employee_name AS substituteEmployeeName,
+            d.attachment_name AS attachmentName, d.attachment_mime_type AS attachmentMimeType,
+            d.approval_steps_json AS approvalStepsJson,
+            e.name AS employee_name, b.name AS branch_name,
             ru.full_name AS requester_name, du.full_name AS decider_name
      FROM employee_leave_requests l
      JOIN employees e ON e.id = l.employee_id
+     LEFT JOIN employee_leave_request_details d ON d.request_id = l.id
      LEFT JOIN branches b ON b.id = l.branch_id
      LEFT JOIN users ru ON ru.id = l.requested_by
      LEFT JOIN users du ON du.id = l.decided_by
      WHERE ${conditions.join(' AND ')}
+       ${draftCondition}
      ORDER BY l.start_date DESC, l.created_at DESC`,
     params
   );
+  return hydrateRequests(rows);
 }
 
 export function getSummary(
@@ -120,7 +150,7 @@ export function getSummary(
     startDate: string; endDate: string; days: number;
   }>(
     `SELECT l.id, l.employee_id AS employeeId, l.branch_id AS branchId,
-            l.status, l.leave_type AS leaveType, l.start_date AS startDate,
+            l.workflow_status AS status, l.leave_type AS leaveType, l.start_date AS startDate,
             l.end_date AS endDate, l.days
      FROM employee_leave_requests l
      JOIN employees e ON e.id = l.employee_id
@@ -136,7 +166,7 @@ export function getSummary(
     daysByType: { ANNUAL: 0, SICK: 0, UNPAID: 0, OTHER: 0 },
   };
   for (const row of rows) {
-    if (row.status === 'PENDING') summary.pending += 1;
+    if (row.status === 'PENDING' || row.status === 'RETURNED_FOR_EDIT' || row.status === 'DOCUMENT_REQUESTED') summary.pending += 1;
     if (row.status === 'APPROVED') {
       summary.approved += 1;
       const start = row.startDate > yearStart(targetYear) ? row.startDate : yearStart(targetYear);
@@ -166,13 +196,15 @@ export async function getCalendarAsync(
   const [requests, absences] = await Promise.all([
     db.queryAsync<{
       employeeId: string; employeeName: string; branchId: string; leaveType: LeaveType;
-      status: 'PENDING' | 'APPROVED'; startDate: string; endDate: string;
+      status: 'PENDING' | 'RETURNED_FOR_EDIT' | 'DOCUMENT_REQUESTED' | 'APPROVED';
+      startDate: string; endDate: string;
     }>(
       `SELECT l.employee_id AS employeeId, e.name AS employeeName,
-              l.branch_id AS branchId, l.leave_type AS leaveType, l.status,
+              l.branch_id AS branchId, l.leave_type AS leaveType, l.workflow_status AS status,
               l.start_date AS startDate, l.end_date AS endDate
        FROM employee_leave_requests l JOIN employees e ON e.id = l.employee_id
-       WHERE l.status IN ('PENDING', 'APPROVED') AND l.start_date <= ? AND l.end_date >= ?
+       WHERE l.workflow_status IN ('PENDING', 'RETURNED_FOR_EDIT', 'DOCUMENT_REQUESTED', 'APPROVED')
+         AND l.start_date <= ? AND l.end_date >= ?
          AND ${scope.clause}
        ORDER BY l.start_date, e.name`,
       [end, start, ...scope.params]
@@ -220,7 +252,7 @@ export async function getSummaryAsync(
     startDate: string; endDate: string; days: number;
   }>(
     `SELECT l.id, l.employee_id AS employeeId, l.branch_id AS branchId,
-            l.status, l.leave_type AS leaveType, l.start_date AS startDate,
+            l.workflow_status AS status, l.leave_type AS leaveType, l.start_date AS startDate,
             l.end_date AS endDate, l.days
      FROM employee_leave_requests l
      JOIN employees e ON e.id = l.employee_id
@@ -236,7 +268,7 @@ export async function getSummaryAsync(
     daysByType: { ANNUAL: 0, SICK: 0, UNPAID: 0, OTHER: 0 },
   };
   for (const row of rows) {
-    if (row.status === 'PENDING') summary.pending += 1;
+    if (row.status === 'PENDING' || row.status === 'RETURNED_FOR_EDIT' || row.status === 'DOCUMENT_REQUESTED') summary.pending += 1;
     if (row.status === 'APPROVED') {
       summary.approved += 1;
       const start = row.startDate > yearStart(targetYear) ? row.startDate : yearStart(targetYear);

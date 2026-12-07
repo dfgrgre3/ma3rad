@@ -12,6 +12,8 @@ export interface LeaveRequestFormState {
   reason: string;
   substituteEmployeeId: string;
   attachmentName: string;
+  attachmentMimeType: string;
+  attachmentDataUrl: string;
 }
 
 interface LeaveRequestModalProps {
@@ -23,8 +25,10 @@ interface LeaveRequestModalProps {
   leaveTypes: LeaveTypeConfig[];
   requestBalance: LeaveBalanceSummary | null;
   saving: boolean;
+  editing: boolean;
   onSaveDraft: () => void;
   onSubmitForApproval: () => void;
+  onAttachmentError: (message: string) => void;
 }
 
 export const LeaveRequestModal: React.FC<LeaveRequestModalProps> = ({
@@ -36,8 +40,10 @@ export const LeaveRequestModal: React.FC<LeaveRequestModalProps> = ({
   leaveTypes,
   requestBalance,
   saving,
+  editing,
   onSaveDraft,
   onSubmitForApproval,
+  onAttachmentError,
 }) => {
   const activeTypes = useMemo(() => leaveTypes.filter((t) => t.isActive), [leaveTypes]);
   const selectedType = activeTypes.find((t) => t.code === form.leaveTypeCode) ?? activeTypes[0];
@@ -64,7 +70,7 @@ export const LeaveRequestModal: React.FC<LeaveRequestModalProps> = ({
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="bg-surface border border-line rounded-2xl w-full max-w-xl shadow-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between p-5 border-b border-line">
-          <h3 className="font-black text-ink">طلب إجازة جديد (10.3)</h3>
+          <h3 className="font-black text-ink">{editing ? 'تعديل طلب الإجازة' : 'طلب إجازة جديد (10.3)'}</h3>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-surface-muted text-muted">
             <X className="w-5 h-5" />
           </button>
@@ -171,9 +177,35 @@ export const LeaveRequestModal: React.FC<LeaveRequestModalProps> = ({
                   <input
                     type="file"
                     className="hidden"
+                    accept="application/pdf,image/png,image/jpeg"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
-                      if (file) setForm({ ...form, attachmentName: file.name });
+                      e.target.value = '';
+                      if (!file) return;
+                      if (file.size > 5 * 1024 * 1024) {
+                        onAttachmentError('حجم المرفق يتجاوز الحد الأقصى (5 ميجابايت).');
+                        return;
+                      }
+                      if (!['application/pdf', 'image/png', 'image/jpeg'].includes(file.type)) {
+                        onAttachmentError('نوع المرفق غير مدعوم؛ استخدم PDF أو صورة PNG/JPEG.');
+                        return;
+                      }
+                      const reader = new FileReader();
+                      reader.onerror = () => onAttachmentError('تعذر قراءة الملف المرفق.');
+                      reader.onload = () => {
+                        const dataUrl = reader.result;
+                        if (typeof dataUrl !== 'string') {
+                          onAttachmentError('تعذر قراءة الملف المرفق.');
+                          return;
+                        }
+                        setForm((current) => ({
+                          ...current,
+                          attachmentName: file.name,
+                          attachmentMimeType: file.type,
+                          attachmentDataUrl: dataUrl,
+                        }));
+                      };
+                      reader.readAsDataURL(file);
                     }}
                   />
                 </label>

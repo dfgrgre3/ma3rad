@@ -5,6 +5,7 @@ import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ManufacturingService, type ProductionOrder } from '../manufacturing/ManufacturingService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
+import { SettingsService } from '../config/SettingsService';
 import { PermissionService } from '../auth/PermissionService';
 import { SalesService } from '../sales/SalesService';
 import { round2 } from '../finance/financials';
@@ -12,6 +13,9 @@ import { RestaurantEngagementService } from './RestaurantEngagementService';
 import { RestaurantRecipeService } from './RestaurantRecipeService';
 import { restaurantSettingsService } from './RestaurantSettingsService';
 import { roundingAdjustment } from './billAdjustments';
+import { OperationApprovalGate } from '../approvals/OperationApprovalGate';
+import { ApprovalPolicyService } from '../approvals/ApprovalPolicyService';
+import { writeAuditLog } from '../security/auditWriter';
 import { isServiceProduct } from '../../../utils/products/productUnits';
 import type { PaymentType, SalesInvoice } from '../../../types';
 import type {
@@ -373,11 +377,13 @@ export class RestaurantService {
               i.notes, i.seat_no AS seatNo, i.station_id AS stationId,
               st.name AS stationName,
               i.kitchen_status AS kitchenStatus,
-              i.production_order_id AS productionOrderId
+              i.production_order_id AS productionOrderId,
+              i.billed_invoice_id AS billedInvoiceId
        FROM restaurant_order_items i
        JOIN products p ON p.id = i.product_id
+       JOIN restaurant_orders o ON o.id = i.order_id
        LEFT JOIN restaurant_kitchen_stations st ON st.id = i.station_id
-       WHERE i.order_id = ?
+       WHERE i.order_id = ? AND (o.status != 'OPEN' OR i.billed_invoice_id IS NULL)
        ORDER BY i.seat_no, i.created_at, i.id`,
       [orderId]
     );
@@ -417,6 +423,7 @@ export class RestaurantService {
         stationName: row.stationName,
         kitchenStatus: row.kitchenStatus,
         productionOrderId: row.productionOrderId,
+        billedInvoiceId: row.billedInvoiceId ?? null,
         modifiers,
         lineTotal,
       };
@@ -793,6 +800,8 @@ export class RestaurantService {
       items,
     });
 
+    const deliveryService = new RestaurantDeliveryService();
+    deliveryService.ensureDeliveryOrder(order.id);
     this.db.run(
       `UPDATE restaurant_external_delivery_orders
        SET status = 'ACCEPTED', restaurant_order_id = ?, accepted_at = COALESCE(accepted_at, CURRENT_TIMESTAMP),
@@ -801,7 +810,7 @@ export class RestaurantService {
       [order.id, externalOrderId]
     );
     try {
-      new RestaurantDeliveryService().queueExternalStatusUpdate(externalOrderId, 'ACCEPTED');
+       deliveryService.queueExternalStatusUpdate(externalOrderId, 'ACCEPTED');
     } catch { /* outbound status push is retried from the sync log */ }
     this.audit(actor.id, actor.fullName, 'تحويل طلب توصيل خارجي إلى طلب مطعم', order.id, {
       platform: row.platform, externalRef: row.externalRef, externalOrderId,
@@ -871,7 +880,8 @@ export class RestaurantService {
     }
     this.db.run(`DELETE FROM restaurant_order_items WHERE id = ?`, [itemId]);
     const remaining = this.db.query<{ c: number }>(
-      `SELECT COUNT(*) AS c FROM restaurant_order_items WHERE order_id = ?`, [item.orderId]
+      `SELECT COUNT(*) AS c FROM restaurant_order_items
+       WHERE order_id = ? AND billed_invoice_id IS NULL`, [item.orderId]
     )[0]?.c ?? 0;
     if (remaining === 0) {
       this.cancelOrderInternal(item.orderId, actor, 'أُلغي تلقائياً لعدم وجود أصناف');
@@ -1046,15 +1056,32 @@ export class RestaurantService {
     );
   }
 
-  public cancelOrder(orderId: string, reason?: string): void {
-    const actor = this.requirePermission('restaurant.orders.update');
+  public cancelOrder(orderId: string, reason?: string, options: { approvalId?: string } = {}): void {
+    const actor = this.requirePermission('restaurant.orders.cancel');
     const order = this.getOrder(orderId);
     if (!order) throw new Error('طلب المطعم غير موجود.');
     if (order.status !== 'OPEN') throw new Error('لا يمكن إلغاء طلب مغلق.');
-    this.cancelOrderInternal(orderId, actor, reason);
+    const approvalId = this.resolveOperationApproval({
+      operationCode: 'restaurant.order.cancel',
+      permission: 'restaurant.orders.cancel',
+      requestType: 'OTHER',
+      approvalId: options.approvalId,
+      requestedValue: order.total,
+      title: `إلغاء طلب مطعم ${order.orderNumber}`,
+      description: reason?.trim() ? `سبب الإلغاء: ${reason.trim()}` : undefined,
+      branchId: order.branchId,
+      matchDetails: { orderId, orderNumber: order.orderNumber, total: order.total },
+      dedupeKey: `restaurant-cancel:${orderId}`,
+    });
+    this.cancelOrderInternal(orderId, actor, reason, approvalId);
   }
 
-  private cancelOrderInternal(orderId: string, actor: ReturnType<typeof AuthService.requireAuth>, reason?: string): void {
+  private cancelOrderInternal(
+    orderId: string,
+    actor: ReturnType<typeof AuthService.requireAuth>,
+    reason?: string,
+    approvalId?: string | null,
+  ): void {
     this.db.executeTransaction((db) => {
       db.run(
         `UPDATE restaurant_orders SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
@@ -1063,8 +1090,54 @@ export class RestaurantService {
       if (reason) {
         db.run(`UPDATE restaurant_orders SET notes = COALESCE(notes || ' | ', '') || ? WHERE id = ?`, [reason, orderId]);
       }
-      this.auditIn(db, actor.id, actor.fullName, 'إلغاء طلب مطعم', orderId, { reason: reason ?? null });
+      if (approvalId) new OperationApprovalGate(db).consume(approvalId, 'RESTAURANT_ORDER', orderId, db);
+      this.auditIn(db, actor.id, actor.fullName, 'إلغاء طلب مطعم', orderId, { reason: reason ?? null, approvalId: approvalId ?? null });
     });
+  }
+
+  /**
+   * Applies the configured approval policy for a sensitive restaurant operation.
+   * Returns the consumed approval id when one was required, otherwise null.
+   * When the policy is DIRECT with no threshold the gate is skipped entirely, so
+   * default behaviour (and existing roles) are unaffected.
+   */
+  private resolveOperationApproval(input: {
+    operationCode: string;
+    permission: string;
+    requestType: 'OTHER';
+    approvalId?: string;
+    requestedValue: number;
+    title: string;
+    description?: string;
+    branchId?: string | null;
+    matchDetails: Record<string, unknown>;
+    dedupeKey: string;
+  }): string | null {
+    const policy = new ApprovalPolicyService().getPolicy(input.operationCode);
+    if (policy.mode === 'DIRECT' && policy.maxValue == null) return null;
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, input.permission);
+    const gate = new OperationApprovalGate(this.db);
+    const { required } = gate.evaluate(input.operationCode, input.requestedValue);
+    if (!required) return null;
+    let approvalId = input.approvalId
+      ?? gate.findApproved(input.operationCode, input.requestType, input.matchDetails);
+    if (input.approvalId) {
+      gate.assertApproved(input.approvalId, input.operationCode, input.matchDetails);
+    }
+    if (!approvalId) {
+      const requestedId = gate.requestApproval({
+        operationCode: input.operationCode,
+        requestType: input.requestType,
+        title: input.title,
+        description: input.description,
+        branchId: input.branchId ?? null,
+        requestedValue: input.requestedValue,
+        details: { ...input.matchDetails, dedupeKey: input.dedupeKey, policy },
+      });
+      gate.throwRequested(requestedId);
+    }
+    return approvalId;
   }
 
   // ── Kitchen ─────────────────────────────────────────────────────────────
@@ -1078,10 +1151,13 @@ export class RestaurantService {
     }
     if (nextStatus === 'PREPARING') this.startRecipeProduction(item, actor);
     if (nextStatus === 'READY' && item.productionOrderId) this.completeRecipeProduction(item.productionOrderId);
-    this.db.run(
-      `UPDATE restaurant_order_items SET kitchen_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      [nextStatus, itemId]
-    );
+    this.db.executeTransaction((db) => {
+      db.run(
+        `UPDATE restaurant_order_items SET kitchen_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [nextStatus, itemId]
+      );
+      this.recordKitchenTransition(db, item, item.kitchenStatus, nextStatus, actor.id);
+    });
     this.audit(actor.id, actor.fullName, 'تحديث حالة صنف مطعم', itemId, { from: item.kitchenStatus, to: nextStatus });
     return this.getOrder(item.orderId)!;
   }
@@ -1092,11 +1168,14 @@ export class RestaurantService {
     if (item.kitchenStatus === 'SERVED' || item.kitchenStatus === 'VOID') {
       throw new Error('لا يمكن إلغاء صنف مُسلَّم أو ملغى بالفعل.');
     }
-    this.db.run(
-      `UPDATE restaurant_order_items SET kitchen_status = 'VOID', notes = COALESCE(notes || ' | ', '') || ?,
-         updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      [reason ? `ملغى: ${reason}` : 'ملغى', itemId]
-    );
+    this.db.executeTransaction((db) => {
+      db.run(
+        `UPDATE restaurant_order_items SET kitchen_status = 'VOID', notes = COALESCE(notes || ' | ', '') || ?,
+           updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [reason ? `ملغى: ${reason}` : 'ملغى', itemId]
+      );
+      this.recordKitchenTransition(db, item, item.kitchenStatus, 'VOID', actor.id, reason ?? null);
+    });
     this.audit(actor.id, actor.fullName, 'إلغاء صنف طلب مطعم', itemId, { from: item.kitchenStatus, reason: reason ?? null });
     return this.getOrder(item.orderId)!;
   }
@@ -1107,17 +1186,21 @@ export class RestaurantService {
       `SELECT i.id, i.order_id AS orderId, i.product_id AS productId,
               p.name AS productName, p.base_unit AS baseUnit, p.product_type AS productType,
               i.quantity, i.unit_price_minor AS unitPriceMinor, i.notes,
+              i.station_id AS stationId, st.name AS stationName,
               i.kitchen_status AS kitchenStatus, i.production_order_id AS productionOrderId,
+              i.billed_invoice_id AS billedInvoiceId,
               o.status AS orderStatus, o.warehouse_id AS warehouseId, o.branch_id AS branchId,
               p.base_unit AS baseUnit
        FROM restaurant_order_items i
        JOIN restaurant_orders o ON o.id = i.order_id
        JOIN products p ON p.id = i.product_id
+       LEFT JOIN restaurant_kitchen_stations st ON st.id = i.station_id
        WHERE i.id = ? AND ${scope.clause}`,
       [itemId, ...scope.params]
     )[0];
     if (!item) throw new Error('صنف الطلب غير موجود أو خارج نطاق الفرع.');
     if (item.orderStatus !== 'OPEN') throw new Error('طلب المطعم مغلق.');
+    if (item.billedInvoiceId) throw new Error('تمت فوترة هذا الصنف بالفعل.');
     return item;
   }
 
@@ -1180,7 +1263,7 @@ export class RestaurantService {
     orderId: string,
     paymentType: PaymentType = 'CASH',
     options: {
-      discountMinor?: number; serviceChargeMinor?: number; taxMinor?: number; taxPercentage?: number; couponCode?: string;
+      discountMinor?: number; serviceChargeMinor?: number; taxPercentage?: number; couponCode?: string;
       /** Cashier shift to book the invoice against; defaults to the current user's open shift. */
       shiftId?: string;
       /** Tip in major units (requires the tips setting). Booked with the service charge as an extra fee. */
@@ -1191,9 +1274,12 @@ export class RestaurantService {
       itemIds?: string[];
       /** Redeem loyalty points as a discount on this bill. */
       loyaltyRedemption?: { points: number; discountAmount?: number };
+      /** Approval id for a manual discount above the configured threshold. */
+      approvalId?: string;
     } = {},
   ): SalesInvoice {
     const actor = this.requirePermission('sales.create');
+    PermissionService.require(actor, 'restaurant.invoices.create');
     PermissionService.require(actor, 'restaurant.orders.update');
     PermissionService.require(actor, 'sales.view');
     if (!['CASH', 'CARD', 'BANK_TRANSFER', 'CHEQUE', 'WALLET', 'ONLINE', 'MIXED', 'CREDIT'].includes(paymentType)) {
@@ -1213,7 +1299,7 @@ export class RestaurantService {
       return this.sales.getInvoiceById(inv.invoiceId)!;
     }
 
-    const openItems = order.items.filter((i) => i.kitchenStatus !== 'VOID');
+    const openItems = order.items.filter((i) => i.kitchenStatus !== 'VOID' && !i.billedInvoiceId);
     if (openItems.length === 0) throw new Error('لا توجد أصناف صالحة في الطلب.');
     const billableItems = options.itemIds?.length
       ? openItems.filter((i) => options.itemIds!.includes(i.id))
@@ -1230,8 +1316,22 @@ export class RestaurantService {
 
     const itemsTotal = round2(billableItems.reduce((sum, i) => sum + i.lineTotal, 0));
     const manualDiscountMinor = options.discountMinor ?? order.discountMinor;
+    const manualDiscount = major(manualDiscountMinor);
+    const discountApprovalId = manualDiscount > 0
+      ? this.resolveOperationApproval({
+        operationCode: 'restaurant.invoice.discount',
+        permission: 'restaurant.discounts.apply',
+        requestType: 'OTHER',
+        approvalId: options.approvalId,
+        requestedValue: manualDiscount,
+        title: `خصم على طلب مطعم ${order.orderNumber} بقيمة ${manualDiscount}`,
+        description: `قيمة الخصم اليدوي: ${manualDiscount}`,
+        branchId: order.branchId,
+        matchDetails: { orderId, discount: manualDiscount },
+        dedupeKey: `restaurant-discount:${orderId}:${manualDiscount}`,
+      })
+      : null;
     const serviceChargeMinor = options.serviceChargeMinor ?? order.serviceChargeMinor;
-    const taxMinor = options.taxMinor ?? order.taxMinor;
     // A coupon is validated against the items total and stacked on top of the manual
     // discount. It is redeemed only after the bill is committed (see below).
     const couponCode = (options.couponCode ?? order.couponCode ?? '').trim().toUpperCase();
@@ -1241,7 +1341,16 @@ export class RestaurantService {
     let couponId: string | null = null;
     let couponDiscountMinor = 0;
     if (couponCode) {
-      const validated = this.engagement.validateCoupon(couponCode, itemsTotal, order.branchId);
+      const validated = this.engagement.validateCoupon(couponCode, itemsTotal, order.branchId, {
+        channel: order.channel === 'EXTERNAL' ? 'DELIVERY' : order.channel,
+        customerId: order.customerId,
+        items: billableItems.map((item) => ({
+          productId: item.productId,
+          menuItemId: item.menuItemId,
+          unitPrice: item.unitPrice,
+          quantity: item.quantity,
+        })),
+      });
       couponId = validated.couponId;
       couponDiscountMinor = Math.round(validated.discount * 100);
     }
@@ -1260,7 +1369,8 @@ export class RestaurantService {
     );
     const discount = major(discountMinor);
     const serviceCharge = major(serviceChargeMinor);
-    const tax = major(taxMinor);
+    const taxPercentage = options.taxPercentage ?? SettingsService.getSettings().defaultTaxPercentage;
+    const tax = round2(Math.max(0, itemsTotal - discount) * taxPercentage / 100);
     // Delivery fee belongs to the whole order — charge it only on a full bill.
     const deliveryFee = isFullBill ? order.deliveryFee : 0;
     const policy = restaurantSettingsService.getOperationalSettings();
@@ -1313,7 +1423,7 @@ export class RestaurantService {
         }),
         discountAmount: discount,
         taxAmount: tax,
-        taxPercentage: options.taxPercentage,
+        taxPercentage,
         shippingCost: deliveryFee,
         extraFees: round2(serviceCharge + tip + rounding),
         paidAmount,
@@ -1331,6 +1441,7 @@ export class RestaurantService {
       return this.sales.getInvoiceById(committed.invoiceId)!;
     }
 
+    const invoiceTaxMinor = minor(invoice.taxAmount);
     this.db.executeTransaction((db) => {
       if (isFullBill) {
         db.run(
@@ -1338,7 +1449,7 @@ export class RestaurantService {
              discount_minor = ?, service_charge_minor = ?, tax_minor = ?,
              coupon_code = ?, updated_at = CURRENT_TIMESTAMP
            WHERE id = ?`,
-          [invoice.id, discountMinor, serviceChargeMinor, taxMinor,
+          [invoice.id, discountMinor, serviceChargeMinor, invoiceTaxMinor,
             couponCode || order.couponCode, orderId]
         );
         if (order.tableId) {
@@ -1348,29 +1459,41 @@ export class RestaurantService {
           );
         }
       } else {
-        // Split bill: billed lines leave the order; it stays OPEN for the rest.
-        // Order-level charges are not persisted so the next bill computes fresh.
-        for (const item of billableItems) {
-          db.run(`DELETE FROM restaurant_order_item_modifiers WHERE order_item_id = ?`, [item.id]);
-          db.run(`DELETE FROM restaurant_order_items WHERE id = ?`, [item.id]);
-        }
+        // Keep billed lines so their kitchen history remains available to reports.
         db.run(`UPDATE restaurant_orders SET updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [orderId]);
+      }
+      for (const item of billableItems) {
+        db.run(
+          `UPDATE restaurant_order_items SET billed_invoice_id = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND billed_invoice_id IS NULL`,
+          [invoice.id, item.id]
+        );
       }
       db.run(
         `UPDATE sales_invoices SET restaurant_order_id = ? WHERE id = ?`,
         [orderId, invoice.id]
       );
+      if (discountApprovalId) {
+        new OperationApprovalGate(db).consume(discountApprovalId, 'RESTAURANT_INVOICE', invoice.id, db);
+      }
       this.auditIn(db, actor.id, actor.fullName, 'تحصيل طلب مطعم', orderId, {
         orderNumber: order.orderNumber, invoiceNumber: invoice.invoiceNumber, total,
         partial: !isFullBill, itemCount: billableItems.length,
+        discountMinor, couponCode: couponCode || null, couponDiscountMinor, loyaltyDiscountMinor,
+        discountApprovalId: discountApprovalId ?? null,
       });
     });
     // The coupon is consumed once the bill is committed; a redemption failure must
     // never surface as a failed payment after the invoice was already issued.
     if (couponId) {
       try {
-        this.engagement.redeemCoupon(couponId, orderId, couponDiscountMinor);
-      } catch { /* usage counters are best-effort here; the discount is already on the invoice */ }
+        this.engagement.redeemCoupon(couponId, orderId, couponDiscountMinor, {
+          customerId: order.customerId,
+          channel: order.channel,
+        });
+      } catch (error) {
+        console.error(`Failed to redeem restaurant coupon ${couponId} after billing order ${orderId}`, error);
+      }
     }
     // Deduct recipe ingredients (opt-in per recipe). Never blocks or undoes a paid bill: failures are stored for retry.
     const consumption = this.recipes.consumeForBilledItems({
@@ -1378,6 +1501,7 @@ export class RestaurantService {
       items: billableItems.map((i) => ({
         id: i.id, menuItemId: i.menuItemId, productId: i.productId, quantity: i.quantity,
         modifierNames: i.modifiers.map((m) => m.name),
+        modifierIds: i.modifiers.flatMap((m) => m.modifierId ? [m.modifierId] : []),
       })),
     });
     if (consumption.failed > 0) {
@@ -1546,13 +1670,11 @@ export class RestaurantService {
     const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
     const today = new Date().toISOString().slice(0, 10);
     const billed = this.db.query<{ totalMinor: number; count: number }>(
-      `SELECT COALESCE(SUM(
-         (SELECT COALESCE(SUM(ii.quantity * ii.unit_price_minor), 0)
-          FROM restaurant_order_items ii WHERE ii.order_id = o.id AND ii.kitchen_status != 'VOID')
-         - o.discount_minor + o.service_charge_minor + o.tax_minor + o.delivery_fee_minor
-       ), 0) AS totalMinor, COUNT(*) AS count
-       FROM restaurant_orders o
-       WHERE o.status = 'BILLED' AND date(o.created_at) = date(?) AND ${scope.clause}`,
+      `SELECT COALESCE(SUM(si.total_amount - COALESCE(si.returned_amount, 0)), 0) AS totalMinor,
+              COUNT(DISTINCT o.id) AS count
+       FROM sales_invoices si
+       JOIN restaurant_orders o ON o.id = si.restaurant_order_id
+       WHERE si.invoice_status != 'VOID' AND date(o.created_at) = date(?) AND ${scope.clause}`,
       [today, ...scope.params]
     )[0];
     const open = this.db.query<{ c: number }>(
@@ -1595,7 +1717,11 @@ export class RestaurantService {
     if (target.status !== 'OPEN' || source.status !== 'OPEN') throw new Error('الدمج متاح للطلبات المفتوحة فقط.');
     if (target.branchId !== source.branchId) throw new Error('الطلبان يتبعان فرعين مختلفين.');
     this.branchAccess.requireBranchAccess(target.branchId, actor);
-    this.db.run(`UPDATE restaurant_order_items SET order_id = ?, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?`, [targetId, sourceId]);
+    this.db.run(
+      `UPDATE restaurant_order_items SET order_id = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE order_id = ? AND billed_invoice_id IS NULL`,
+      [targetId, sourceId]
+    );
     this.db.run(
       `UPDATE restaurant_orders SET status = 'CANCELLED', table_id = NULL, bill_requested = 0,
          notes = COALESCE(notes || ' | ', '') || ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
@@ -1670,19 +1796,44 @@ export class RestaurantService {
     });
   }
 
-  private audit(userId: string, userName: string, action: string, recordId: string, values: object): void {
-    this.db.run(
-      `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-       VALUES (?, ?, ?, ?, 'RESTAURANT', ?, ?)`,
-      [`aud_${uuidv4().substring(0, 8)}`, userId, userName, action, recordId, JSON.stringify(values)]
+  private recordKitchenTransition(
+    db: DatabaseManager,
+    item: RestaurantOrderItem,
+    fromStatus: string,
+    toStatus: string,
+    userId: string,
+    reason: string | null = null,
+  ): void {
+    db.run(
+      `INSERT INTO restaurant_kitchen_events
+         (id, order_id, item_id, station_id, from_status, to_status, reason, changed_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [`rke_${uuidv4().replace(/-/g, '').slice(0, 12)}`, item.orderId, item.id,
+        item.stationId, fromStatus, toStatus, reason, userId]
     );
   }
 
-  private auditIn(db: DatabaseManager, userId: string, userName: string, action: string, recordId: string, values: object): void {
-    db.run(
-      `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-       VALUES (?, ?, ?, ?, 'RESTAURANT', ?, ?)`,
-      [`aud_${uuidv4().substring(0, 8)}`, userId, userName, action, recordId, JSON.stringify(values)]
-    );
+  private audit(userId: string, userName: string, action: string, recordId: string, values: object): void {
+    writeAuditLog({
+      userId,
+      userName,
+      action,
+      module: 'RESTAURANT',
+      recordId,
+      newValues: JSON.stringify(values),
+      source: 'RESTAURANT',
+    });
+  }
+
+  private auditIn(_db: DatabaseManager, userId: string, userName: string, action: string, recordId: string, values: object): void {
+    writeAuditLog({
+      userId,
+      userName,
+      action,
+      module: 'RESTAURANT',
+      recordId,
+      newValues: JSON.stringify(values),
+      source: 'RESTAURANT',
+    });
   }
 }

@@ -1,12 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Calculator, NotebookPen, X } from 'lucide-react';
 import { Header } from '../components/shared/Header';
-import { Sidebar } from '../components/shared/Sidebar';
+const Sidebar = React.lazy(() => import('../components/shared/Sidebar').then(m => ({ default: m.Sidebar })));
 import { useUnreadNotificationCount } from '../hooks/domains/notifications/useUnreadNotificationCount';
 import { PermissionService } from '../services/domains/auth/PermissionService';
 import { NavigationService } from '../services/domains/config/NavigationService';
+import { SettingsService } from '../services/domains/config/SettingsService';
 import { NavigationGroupsProvider, useNavigationGroups } from '../hooks/domains/config/useNavigationGroups';
+import { RestaurantWorkspaceSwitcher } from '../pages/restaurant/shared/RestaurantWorkspaceSwitcher';
 import { CalculatorPanel } from '../components/products/CalculatorPanel';
 import { NotesPanel } from '../components/shared/NotesPanel';
 import { AppConfigRuntime } from '../components/config/AppConfigRuntime';
@@ -30,7 +32,7 @@ interface MainLayoutProps {
 }
 
 // ─── MainLayout ───────────────────────────────────────────────────────────────
-export const MainLayout: React.FC<MainLayoutProps> = ({
+export const MainLayout: React.FC<MainLayoutProps> = memo(({
   currentUser = null,
   onLogout,
   onSwitchUser,
@@ -41,6 +43,13 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     () => accessibleGroups.flatMap((group) => group.items.map((item) => item.to)),
     [accessibleGroups]
   );
+  const isRestaurantPath = location.pathname.startsWith('/restaurant');
+  const restaurantNavigationPaths = isRestaurantPath
+    ? NavigationService.getAccessibleRestaurantPaths(currentUser)
+    : [];
+  const restaurantModelId = isRestaurantPath
+    ? SettingsService.getValue('restaurant.operating_model') || 'FULL_SERVICE'
+    : 'FULL_SERVICE';
   const mainRef = useRef<HTMLElement>(null);
   const { settings } = useTheme();
   const navigationLayout = settings.navigationLayout === 'header' ? 'header' : 'sidebar';
@@ -187,18 +196,29 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           {/* ── Desktop sidebar (hidden when navigation lives in the header) ────── */}
           {navigationLayout === 'sidebar' && (
             <div className="hidden shrink-0 lg:block">
-              <NavigationGroupsProvider groups={accessibleGroups}>
-                <Sidebar
-                  collapsed={sidebarCollapsed}
-                  onToggleCollapsed={toggleSidebar}
-                  onOpenShortcuts={() => setShortcutsHelpOpen(true)}
-                />
-              </NavigationGroupsProvider>
+              <Suspense fallback={<div className="win-sidebar w-[232px] animate-pulse bg-[var(--win-surface)]" />}>
+                <NavigationGroupsProvider groups={accessibleGroups}>
+                  <Sidebar
+                    collapsed={sidebarCollapsed}
+                    onToggleCollapsed={toggleSidebar}
+                    onOpenShortcuts={() => setShortcutsHelpOpen(true)}
+                  />
+                </NavigationGroupsProvider>
+              </Suspense>
             </div>
           )}
 
           {/* ── Page content ────────────────────────────────────────────────────── */}
           <main ref={mainRef} data-app-config-scope className="app-main min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+            {isRestaurantPath && (
+              <div className="sticky top-0 z-30 flex justify-end border-b border-[var(--win-border)] bg-[var(--win-canvas)]/95 px-3 py-2 backdrop-blur">
+                <RestaurantWorkspaceSwitcher
+                  modelId={restaurantModelId}
+                  role={currentUser?.role ?? ''}
+                  availablePaths={restaurantNavigationPaths}
+                />
+              </div>
+            )}
             <Outlet />
           </main>
         </div>
@@ -265,13 +285,15 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 </button>
               </div>
               <div className="min-h-0 flex-1">
-                <NavigationGroupsProvider groups={accessibleGroups}>
-                  <Sidebar
-                    mobile
-                    onNavigate={() => setMobileSidebarOpen(false)}
-                    onOpenShortcuts={() => setShortcutsHelpOpen(true)}
-                  />
-                </NavigationGroupsProvider>
+                <Suspense fallback={<div className="h-full w-[280px] animate-pulse bg-[var(--win-surface)]" />}>
+                  <NavigationGroupsProvider groups={accessibleGroups}>
+                    <Sidebar
+                      mobile
+                      onNavigate={() => setMobileSidebarOpen(false)}
+                      onOpenShortcuts={() => setShortcutsHelpOpen(true)}
+                    />
+                  </NavigationGroupsProvider>
+                </Suspense>
               </div>
             </div>
           </div>
@@ -294,4 +316,6 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       </div>
     </LayoutContext.Provider>
   );
-};
+});
+
+MainLayout.displayName = 'MainLayout';

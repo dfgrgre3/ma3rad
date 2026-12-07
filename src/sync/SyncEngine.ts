@@ -25,6 +25,8 @@ export class SyncEngine {
   private transport?: SyncTransport;
   private scope: string;
   private activeCycle: Promise<void> | null = null;
+  private static readonly MAX_PULL_PAGES = 50;
+  private static readonly MAX_SNAPSHOT_PAGES = 200;
   private lastErrorLogAt = 0;
   constructor(opts?: { scope?: string; transport?: SyncTransport }) {
     this.outbox = new OutboxRepository();
@@ -57,19 +59,19 @@ export class SyncEngine {
   }
 
   private async executeCycle(): Promise<void> {
+    let pullError: unknown = null;
     try {
       this.outbox.recoverInFlight();
       if (!this.transport) throw new Error('No sync transport configured');
-      const queuedIncoming = await this.pull.applyIncoming(this.inbox.listPending(100));
-      if (queuedIncoming.failed > 0) {
-        throw new Error(`${queuedIncoming.failed} queued sync event(s) could not be applied`);
+      // Incoming problems must never hold local changes hostage: a bad remote
+      // event is reported, but the outbox is still pushed below.
+      try {
+        await this.pullAll();
+      } catch (error) {
+        pullError = error;
       }
-      const cursor = this.cursor.getCursor(this.scope);
-      const pulled = await this.transport.pullEvents(this.scope, cursor, 100);
-      const result = await this.pull.applyIncoming(pulled.events);
-      if (result.failed > 0) throw new Error(`${result.failed} incoming sync event(s) could not be applied`);
-      if (pulled.nextCursor !== null) this.cursor.setCursor(this.scope, pulled.nextCursor);
       await this.push.pushOnce();
+      if (pullError) throw pullError;
       this.health.setConnected(true);
       this.health.setLastSuccess(new Date().toISOString());
       this.health.setLastError(null);
@@ -90,6 +92,62 @@ export class SyncEngine {
       }
     }
   }
+
+  /**
+   * Drains the remote feed page by page (bounded) so a device that was offline
+   * or is brand new converges in one cycle instead of 100 events per interval.
+   * The cursor only moves after a page applied cleanly.
+   */
+  private async pullAll(): Promise<void> {
+    const transport = this.transport as SyncTransport;
+    const queuedIncoming = await this.pull.applyIncoming(this.inbox.listPending(100));
+    if (queuedIncoming.failed > 0) {
+      throw new Error(`${queuedIncoming.failed} queued sync event(s) could not be applied`);
+    }
+    const pageSize = 100;
+    if (this.cursor.getCursor(this.scope) === null && transport.pullSnapshot) {
+      if (!(await this.bootstrapFromSnapshot(transport))) return; // resume next cycle
+    }
+    for (let page = 0; page < SyncEngine.MAX_PULL_PAGES; page++) {
+      const cursor = this.cursor.getCursor(this.scope);
+      const pulled = await transport.pullEvents(this.scope, cursor, pageSize);
+      const result = await this.pull.applyIncoming(pulled.events);
+      if (result.failed > 0) throw new Error(`${result.failed} incoming sync event(s) could not be applied`);
+      if (pulled.nextCursor === null) return;
+      this.cursor.setCursor(this.scope, pulled.nextCursor);
+      const more = pulled.hasMore ?? pulled.events.length >= pageSize;
+      if (!more || pulled.nextCursor === cursor) return;
+    }
+  }
+  /**
+   * A device with no cursor has never synced: instead of replaying the whole
+   * event history it applies the latest state of every entity (pinned to a
+   * high-water mark), then resumes the incremental feed from that mark.
+   * Progress is persisted so an interrupted bootstrap resumes where it stopped.
+   */
+  private async bootstrapFromSnapshot(transport: SyncTransport): Promise<boolean> {
+    const stateScope = `${this.scope}::snapshot`;
+    let state: { pin: string | null; cursor: string | null } = { pin: null, cursor: null };
+    const saved = this.cursor.getCursor(stateScope);
+    if (saved) {
+      try { state = { ...state, ...JSON.parse(saved) }; } catch { /* restart the snapshot */ }
+    }
+    for (let page = 0; page < SyncEngine.MAX_SNAPSHOT_PAGES; page++) {
+      const result = await transport.pullSnapshot!(this.scope, state.cursor, state.pin, 100);
+      if (result === null) return true; // server has no snapshot support: replay the event log
+      const applied = await this.pull.applyIncoming(result.events);
+      if (applied.failed > 0) throw new Error(`${applied.failed} snapshot event(s) could not be applied`);
+      state = { pin: result.pin, cursor: result.nextCursor };
+      if (!result.hasMore) {
+        this.cursor.setCursor(this.scope, result.pin);
+        this.cursor.resetCursor(stateScope);
+        return true;
+      }
+      this.cursor.setCursor(stateScope, JSON.stringify(state));
+    }
+    return false;
+  }
+
   async pullOnceRemote(scope?: string): Promise<{ applied: number; duplicates: number; failed: number }> {
     if (!this.transport) throw new Error('No transport');
     const s = scope || this.scope;

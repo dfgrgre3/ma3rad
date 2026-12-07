@@ -68,6 +68,19 @@ export abstract class ProcurementServicePart03 extends ProcurementServicePart02 
     PermissionService.require(actor, 'ui.purchases.invoices.create');
     if (!dto.items || dto.items.length === 0) throw new Error('أدخل صنفاً واحداً على الأقل للاستلام.');
     for (const item of dto.items) {
+      const received = Number(item.receivedQuantityM2 || 0);
+      const accepted = Number(item.acceptedQuantityM2 || 0);
+      const damaged = Number(item.damagedQuantityM2 || 0);
+      const shortage = Number(item.shortageQuantityM2 || 0);
+      if (received < 0 || accepted < 0 || damaged < 0 || shortage < 0) {
+        throw new Error('لا يجوز استخدام كميات سالبة في إذن الاستلام.');
+      }
+      if (damaged > received) {
+        throw new Error('الكمية التالفة لا يمكن أن تتجاوز الكمية المستلمة فعلياً.');
+      }
+      if (Math.abs(round2(received - damaged - accepted)) > 0.001) {
+        throw new Error('الكمية السليمة يجب أن تساوي الكمية المستلمة مطروحاً منها الكمية التالفة.');
+      }
       const refused = Number(item.damagedQuantityM2 || 0) + Number(item.shortageQuantityM2 || 0);
       if (refused > 0 && !item.rejectionReason?.trim()) throw new Error('سجّل سبب الرفض للكميات التالفة أو الناقصة.');
       if (item.expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(item.expiryDate)) throw new Error('تاريخ الصلاحية غير صالح.');

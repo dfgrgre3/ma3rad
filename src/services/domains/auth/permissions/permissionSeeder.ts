@@ -118,6 +118,18 @@ export class PermissionSeeder {
     PermissionSeeder.backfillSensitivityViewPermissions(db, roleCode);
     PermissionSeeder.backfillPartnerPermissions(db, roleCode);
     PermissionSeeder.backfillGranularPermissions(db, roleCode);
+    if (roleCode === 'MANAGER') {
+      PermissionSeeder.stripManagerRestrictedPermissions(db);
+    }
+  }
+
+  private static stripManagerRestrictedPermissions(db: DatabaseManager): void {
+    for (const permission of MANAGER_RESTRICTED) {
+      db.run(
+        'DELETE FROM role_permissions WHERE role_code = ? AND permission_code = ?',
+        ['MANAGER', permission]
+      );
+    }
   }
 
   /**
@@ -347,9 +359,14 @@ export class PermissionSeeder {
     const legacyPermissions = ALL.filter((permission) =>
       permission !== 'admin.data.export' && permission !== 'admin.data.delete'
     );
+    const restrictedPresent = [...MANAGER_RESTRICTED].filter((permission) => current.includes(permission)).length;
+    const containsFullRestrictedGrant =
+      MANAGER_RESTRICTED.size > 0
+      && restrictedPresent >= Math.max(8, Math.ceil(MANAGER_RESTRICTED.size * 0.75));
     const retainsOriginalFullGrant =
       (current.length === ALL.length && ALL.every((permission) => current.includes(permission))) ||
-      (current.length === legacyPermissions.length && legacyPermissions.every((permission) => current.includes(permission)));
+      (current.length === legacyPermissions.length && legacyPermissions.every((permission) => current.includes(permission))) ||
+      containsFullRestrictedGrant;
     db.executeTransaction(() => {
       if (retainsOriginalFullGrant) {
         db.run('DELETE FROM role_permissions WHERE role_code = ?', [roleCode]);

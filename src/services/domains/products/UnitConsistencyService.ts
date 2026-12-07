@@ -83,9 +83,10 @@ export class UnitConsistencyService {
     const raw = (unit || '').trim();
     if (!raw) return null;
     const upper = raw.toUpperCase();
-    const byCode = this.units.getUnits().find((u) => u.code.toUpperCase() === upper && u.isActive);
+    const units = this.units.getUnitsForValidation();
+    const byCode = units.find((u) => u.code.toUpperCase() === upper && u.isActive);
     if (byCode) return byCode.dimension;
-    const byName = this.units.getUnits().find(
+    const byName = units.find(
       (u) => u.isActive && (u.nameAr.trim() === raw || u.nameEn.trim().toUpperCase() === upper)
     );
     if (byName) return byName.dimension;
@@ -154,12 +155,57 @@ export class UnitConsistencyService {
    * يعيد null إن تعذر التحويل — يستخدمه المستهلكون عند الحاجة للتصحيح.
    */
   public factor(from: string, to: string): number | null {
-    if (!this.isEnabled()) return null;
-    const units = this.units.getUnits();
-    const a = units.find((u) => u.code.toUpperCase() === from.trim().toUpperCase() && u.isActive);
-    const b = units.find((u) => u.code.toUpperCase() === to.trim().toUpperCase() && u.isActive);
+    const units = this.units.getUnitsForValidation();
+    const aliases: Record<string, string> = {
+      KILOGRAM: 'KG', KILOGRAMS: 'KG', GRAM: 'G', GRAMS: 'G',
+      MILLIGRAM: 'MG', MILLIGRAMS: 'MG', LITER: 'L', LITRE: 'L',
+      MILLILITER: 'ML', MILLILITRE: 'ML', PIECE: 'PCS', EACH: 'PCS',
+    };
+    const resolve = (value: string) => {
+      const normalized = value.trim().toLocaleLowerCase();
+      const aliased = aliases[value.trim().toUpperCase()]?.toLocaleLowerCase();
+      return units.find((unit) => unit.isActive && (
+        unit.code.toLocaleLowerCase() === normalized
+        || (!!aliased && unit.code.toLocaleLowerCase() === aliased)
+        || unit.nameAr.trim().toLocaleLowerCase() === normalized
+        || unit.nameEn.trim().toLocaleLowerCase() === normalized
+      ));
+    };
+    if (from.trim().toLocaleLowerCase() === to.trim().toLocaleLowerCase()) return 1;
+    const a = resolve(from);
+    const b = resolve(to);
     if (!a || !b || a.dimension !== b.dimension) return null;
     return a.factorToBase / b.factorToBase;
+  }
+
+  /** Convert a recipe quantity into the ingredient's stored base unit. */
+  public normalizeRecipeQuantity(
+    productId: string,
+    quantity: number,
+    inputUnit?: string | null,
+    productName = ''
+  ): { quantity: number; unit: string | null } {
+    const product = this.loadProduct(productId);
+    if (!product) throw new Error(`المكوّن ${productName || productId} غير موجود.`);
+    const baseUnit = this.productUnit(product);
+    const unit = inputUnit?.trim() || baseUnit;
+    if (this.isEnabled()) {
+      this.assertCompatible('وصفة المطعم', product, unit, productName);
+    } else {
+      const expectedDimension = this.dimensionOf(baseUnit, product);
+      const actualDimension = this.dimensionOf(unit, product);
+      if (expectedDimension && actualDimension && expectedDimension !== actualDimension) {
+        throw new Error(`اختلاف الوحدات للصنف «${productName || productId}» في وصفة المطعم: ${unit} لا توافق ${baseUnit}.`);
+      }
+    }
+    const factor = this.factor(unit, baseUnit);
+    if (factor === null) {
+      if (this.dimensionOf(unit, product) && this.dimensionOf(baseUnit, product)) {
+        throw new Error(`لا يوجد تحويل معتمد من ${unit} إلى ${baseUnit} لمكوّن الوصفة ${productName ? `«${productName}»` : ''}.`);
+      }
+      return { quantity, unit: inputUnit?.trim() || null };
+    }
+    return { quantity: quantity * factor, unit: baseUnit };
   }
 
   /** قراءة وحدة صنف من قاعدة البيانات بصيغة UomProduct. */

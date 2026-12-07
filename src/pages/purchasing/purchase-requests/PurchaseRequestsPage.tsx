@@ -24,6 +24,8 @@ import { ConvertToOrderModal } from './ConvertToOrderModal';
 import { printPurchaseRequest } from '../../../utils/purchases/printPurchaseRequest';
 import { DataTable } from '../../../components/ui/DataTable';
 import { SavedFiltersMenu } from '../../../components/ui/SavedFiltersMenu';
+import { usePurchasingActivityCopy, purchasingTpl } from '../../../config/purchasingActivityCopy';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
 const STATUS_LABELS: Record<PurchaseRequestStatus, { label: string; color: string }> = {
   PENDING: { label: 'بانتظار الاعتماد', color: 'bg-surface-sunken text-ink-secondary border-line' },
   APPROVED: { label: 'تمت الموافقة', color: 'bg-accent-soft text-primary border-accent-border' },
@@ -45,6 +47,13 @@ type Line = { productId: string; quantityM2: number; estimatedUnitCost: number; 
 
 export const PurchaseRequestsPage: React.FC = () => {
   const newRequestLabel = useBusinessTerm('actions.newPurchaseRequest');
+  const p = usePurchasingActivityCopy();
+  const c = useSalesActivityCopy().common;
+  const statusLabel = (s: PurchaseRequestStatus) =>
+    s === 'PENDING' ? p.reqStatusPending : s === 'APPROVED' ? p.reqStatusApproved : s === 'REJECTED' ? p.reqStatusRejected
+    : s === 'ORDERED' ? purchasingTpl(p.reqStatusOrderedTemplate, { order: p.purchaseOrderNoun }) : p.reqStatusCancelled;
+  const priorityLabel = (pr: RequestPriority) =>
+    pr === 'LOW' ? p.reqPriLow : pr === 'HIGH' ? p.reqPriHigh : pr === 'URGENT' ? p.reqPriUrgent : p.reqPriNormal;
   const toast = useToast();
   const service = useMemo(() => new PurchaseRequestService(), []);
   const procurementService = new ProcurementService();
@@ -91,7 +100,7 @@ export const PurchaseRequestsPage: React.FC = () => {
         setRequests(await service.getRequestsAsync(search, statusFilter));
         setError(null);
       } catch (e: any) {
-        setError(e?.message || 'تعذر تحميل طلبات الشراء.');
+        setError(e?.message || p.reqToastLoadError);
       } finally {
         setLoading(false);
       }
@@ -140,13 +149,13 @@ export const PurchaseRequestsPage: React.FC = () => {
       setWarehouseId('');
       setNeededBy('');
       setPriority('HIGH');
-      setNotes('طلب توريد تلقائي بناءً على الوصول لحد إعادة الطلب / نقص المخزون');
+      setNotes(p.suggAutoNotes);
       setLines(
         selectedItems.map((s) => ({
           productId: s.productId,
           quantityM2: s.suggestedQuantity,
           estimatedUnitCost: s.unitCost,
-          notes: `رصيد حالي: ${s.currentStock} ${s.unit} - حد أدنى: ${s.minStockLevel} ${s.unit}`,
+          notes: purchasingTpl(p.suggStockNoteTemplate, { stock: s.currentStock, min: s.minStockLevel, unit: s.unit }),
         }))
       );
       setSuggestionsModal(false);
@@ -169,7 +178,7 @@ export const PurchaseRequestsPage: React.FC = () => {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const payload = lines.filter((l) => l.productId && l.quantityM2 > 0);
-    if (payload.length === 0) return toast.warning('أضف صنفاً واحداً على الأقل.');
+    if (payload.length === 0) return toast.warning(p.reqAddItemWarn);
     setSaving(true);
     try {
       const input = {
@@ -183,7 +192,7 @@ export const PurchaseRequestsPage: React.FC = () => {
       setModalOpen(false);
       load();
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تقديم الطلب.');
+      toast.error(err?.message || p.reqSubmitError);
     } finally {
       setSaving(false);
     }
@@ -191,13 +200,13 @@ export const PurchaseRequestsPage: React.FC = () => {
 
   const printRequest = (r: PurchaseRequest) => {
     try { printPurchaseRequest(r, service.getItems(r.id)); }
-    catch (e: any) { toast.error(e?.message || 'تعذرت الطباعة.'); }
+    catch (e: any) { toast.error(e?.message || p.reqPrintError); }
   };
 
   const convertToOrder = (input: { supplierId: string; warehouseId?: string }) => {
     if (!convertTarget) return;
     const order = service.convertToOrder(convertTarget.id, input);
-    toast.success(`تم إنشاء أمر الشراء ${order.orderNumber} كمسودة.`);
+    toast.success(purchasingTpl(p.reqConvertedTemplate, { order: p.purchaseOrderNoun, number: order.orderNumber }));
     setConvertTarget(null);
     load();
     navigate(`/purchases/orders/${order.id}`);
@@ -207,16 +216,16 @@ export const PurchaseRequestsPage: React.FC = () => {
     const isLevel2 = (r.estimatedTotal || 0) >= 25000;
     const text =
       status === 'REJECTED'
-        ? 'رفض'
+        ? p.reqDecideReject
         : status === 'ORDERED'
-          ? 'تحويل لأمر شراء'
+          ? p.reqDecideConvert
           : status === 'CANCELLED'
-            ? 'إلغاء'
+            ? p.reqDecideCancel
             : isLevel2
-              ? 'اعتماد (مستوى 2 - إدارة عليا)'
-              : 'اعتماد (مستوى 1)';
+              ? p.reqDecideApproveL2
+              : p.reqDecideApproveL1;
 
-    if (!confirm(`${text} الطلب ${r.requestNumber}؟ (القيمة التقديرية: ${fmt(r.estimatedTotal || 0)})`)) return;
+    if (!confirm(purchasingTpl(p.reqConfirmTemplate, { action: text, number: r.requestNumber, amount: fmt(r.estimatedTotal || 0) }))) return;
     try {
       runWithSodOverride((sodOverrideReason) => service.decide(r.id, status, { sodOverrideReason }));
       load();
@@ -231,15 +240,15 @@ export const PurchaseRequestsPage: React.FC = () => {
       <div className="bg-surface px-6 pt-4">
         <PageHeader
           icon={<ClipboardList className="w-5 h-5" />}
-          title="طلبات الشراء والتوريد الداخلي"
-          description="اقتراحات حد إعادة الطلب، طلبات التوريد، والاعتماد المتدرج حسب القيمة المالية"
+          title={p.reqTitle}
+          description={p.reqDescription}
           actions={<>
             {canCreate && canManageItems && (
               <button
                 onClick={openReorderSuggestions}
                 className="flex items-center gap-2 px-3.5 py-2 bg-warning-soft hover:bg-warning-soft text-warning border border-warning-border rounded-xl text-xs font-bold transition"
               >
-                <Sparkles className="w-4 h-4 text-warning" /> اقتراحات حد إعادة الطلب
+                <Sparkles className="w-4 h-4 text-warning" /> {p.reqSuggestionsBtn}
               </button>
             )}
             {canCreate && canManageItems && (
@@ -262,7 +271,7 @@ export const PurchaseRequestsPage: React.FC = () => {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث برقم الطلب أو مقدم الطلب ثم اضغط إدخال..."
+            placeholder={p.reqSearchPlaceholder}
             className="w-full pl-4 pr-10 py-2.5 bg-surface border border-line rounded-xl text-sm focus:outline-none focus:border-warning"
           />
         </form>
@@ -271,9 +280,9 @@ export const PurchaseRequestsPage: React.FC = () => {
           onChange={(e) => setStatusFilter(e.target.value as any)}
           className="px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs font-bold"
         >
-          <option value="ALL">كل الحالات</option>
-          {Object.entries(STATUS_LABELS).map(([k, v]) => (
-            <option key={k} value={k}>{v.label}</option>
+          <option value="ALL">{p.allStatuses}</option>
+          {Object.keys(STATUS_LABELS).map((k) => (
+            <option key={k} value={k}>{statusLabel(k as PurchaseRequestStatus)}</option>
           ))}
         </select>
         <SavedFiltersMenu
@@ -297,68 +306,68 @@ export const PurchaseRequestsPage: React.FC = () => {
           <div className="bg-surface border border-line rounded-xl overflow-hidden shadow-sm">
             <>
                         <DataTable
-                          ariaLabel="طلبات الشراء"
+                          ariaLabel={`طلبات ${p.purchaseRequestNoun}`}
                           rows={requests}
                           rowKey={(req) => req.id}
                           minWidth={900}
                           columns={[
-                            { key: 'code', header: 'كود الطلب', render: (req) => <span className="font-mono text-warning font-bold">{req.requestNumber}</span> },
-                            { key: 'date', header: 'تاريخ الطلب', render: (req) => <span className="text-muted">{req.date}</span> },
-                            { key: 'requester', header: 'مقدم الطلب', render: (req) => <span className="text-ink font-medium">{req.requesterName || '—'}</span> },
-                            { key: 'warehouse', header: 'المخزن', render: (req) => <span className="text-ink-secondary">{req.warehouseName || '—'}</span> },
-                            { key: 'items', header: 'الأصناف', render: (req) => <span className="text-ink font-bold">{req.itemsCount || 0} أصناف</span> },
-                            { key: 'total', header: 'القيمة التقديرية', render: (req) => <span className="font-mono font-bold text-ink">{fmt(Number(req.estimatedTotal || 0))}</span> },
+                            { key: 'code', header: p.reqColCode, render: (req) => <span className="font-mono text-warning font-bold">{req.requestNumber}</span> },
+                            { key: 'date', header: p.reqColDate, render: (req) => <span className="text-muted">{req.date}</span> },
+                            { key: 'requester', header: p.reqColRequester, render: (req) => <span className="text-ink font-medium">{req.requesterName || '—'}</span> },
+                            { key: 'warehouse', header: p.colWarehouse, render: (req) => <span className="text-ink-secondary">{req.warehouseName || '—'}</span> },
+                            { key: 'items', header: p.colItems, render: (req) => <span className="text-ink font-bold">{purchasingTpl(p.reqColItemsTemplate, { n: req.itemsCount || 0 })}</span> },
+                            { key: 'total', header: p.reqColEstimated, render: (req) => <span className="font-mono font-bold text-ink">{fmt(Number(req.estimatedTotal || 0))}</span> },
                             {
-                              key: 'level', header: 'مستوى الاعتماد',
+                              key: 'level', header: p.reqColLevel,
                               render: (req) => {
                                 const isLevel2 = (req.estimatedTotal || 0) >= 25000;
                                 return (
                                   <span className={`text-[10px] px-2 py-0.5 rounded-full font-black border ${isLevel2 ? 'bg-accent-soft text-primary border-accent-border' : 'bg-surface-muted text-ink border-line'}`}>
-                                    {isLevel2 ? 'مستوى 2 (إدارة مالية)' : 'مستوى 1 (مباشر)'}
+                                    {isLevel2 ? p.reqLevel2 : p.reqLevel1}
                                   </span>
                                 );
                               },
                             },
                             {
-                              key: 'priority', header: 'الأولوية',
+                              key: 'priority', header: p.reqColPriority,
                               render: (req) => {
                                 const pr = PRIORITY_LABELS[req.priority] || { label: req.priority, color: 'text-muted' };
-                                return <span className={`font-bold ${pr.color}`}>{pr.label}</span>;
+                                return <span className={`font-bold ${pr.color}`}>{priorityLabel(req.priority)}</span>;
                               },
                             },
                             {
-                              key: 'status', header: 'الحالة',
+                              key: 'status', header: p.colStatus,
                               render: (req) => {
                                 const st = STATUS_LABELS[req.status] || { label: req.status, color: 'bg-surface-muted' };
-                                return <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${st.color}`}>{st.label}</span>;
+                                return <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${st.color}`}>{statusLabel(req.status)}</span>;
                               },
                             },
                             {
-                              key: 'actions', header: 'الخيارات',
+                              key: 'actions', header: p.reqColOptions,
                               render: (req) => {
                                 const st = STATUS_LABELS[req.status] || { label: req.status, color: 'bg-surface-muted' };
                                 void st;
                                 return (
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <button onClick={() => navigate(`/purchases/requests/${req.id}`)} className="flex items-center gap-1 text-xs text-primary hover:text-primary font-bold">
-                                      <FileText className="w-3.5 h-3.5" /> التفاصيل
+                                      <FileText className="w-3.5 h-3.5" /> {p.actionDetails}
                                     </button>
-                                    <button onClick={() => printRequest(req)} className="p-1 rounded-lg bg-surface-muted text-ink-secondary border border-line" title="طباعة الطلب"><Printer className="w-3.5 h-3.5" /></button>
-                                    {req.status === 'PENDING' && canCreate && <button onClick={() => openModal(req)} className="p-1 rounded-lg bg-surface-muted text-ink-secondary border border-line" title="تعديل الطلب"><Pencil className="w-3.5 h-3.5" /></button>}
+                                    <button onClick={() => printRequest(req)} className="p-1 rounded-lg bg-surface-muted text-ink-secondary border border-line" title={p.reqPrintTitle}><Printer className="w-3.5 h-3.5" /></button>
+                                    {req.status === 'PENDING' && canCreate && <button onClick={() => openModal(req)} className="p-1 rounded-lg bg-surface-muted text-ink-secondary border border-line" title={p.reqEditTitle}><Pencil className="w-3.5 h-3.5" /></button>}
                                     {req.status === 'PENDING' && (canApprove || canReject || canCancelRequest) && (
                                       <div className="flex gap-1">
-                                        {canApprove && <button onClick={() => decide(req, 'APPROVED')} className="p-1 rounded-lg bg-success-soft text-success border border-success-border hover:bg-success-soft" title="اعتماد الطلب"><CheckCircle2 className="w-3.5 h-3.5" /></button>}
-                                        {canReject && <button onClick={() => decide(req, 'REJECTED')} className="p-1 rounded-lg bg-danger-soft text-danger border border-danger-border hover:bg-danger-soft" title="رفض"><XCircle className="w-3.5 h-3.5" /></button>}
-                                        {canCancelRequest && <button onClick={() => decide(req, 'CANCELLED')} className="p-1 rounded-lg bg-surface-sunken text-muted border border-line hover:bg-surface-sunken" title="إلغاء الطلب"><X className="w-3.5 h-3.5" /></button>}
+                                        {canApprove && <button onClick={() => decide(req, 'APPROVED')} className="p-1 rounded-lg bg-success-soft text-success border border-success-border hover:bg-success-soft" title={p.reqApproveTitle}><CheckCircle2 className="w-3.5 h-3.5" /></button>}
+                                        {canReject && <button onClick={() => decide(req, 'REJECTED')} className="p-1 rounded-lg bg-danger-soft text-danger border border-danger-border hover:bg-danger-soft" title={p.reqRejectTitle}><XCircle className="w-3.5 h-3.5" /></button>}
+                                        {canCancelRequest && <button onClick={() => decide(req, 'CANCELLED')} className="p-1 rounded-lg bg-surface-sunken text-muted border border-line hover:bg-surface-sunken" title={p.reqCancelTitle}><X className="w-3.5 h-3.5" /></button>}
                                       </div>
                                     )}
                                     {req.status === 'APPROVED' && (
                                       <div className="flex gap-1">
-                                        <button onClick={() => navigate('/purchases/quotations')} className="flex items-center gap-1 px-2 py-1 rounded-lg bg-warning-soft text-warning border border-warning-border text-[10px] font-bold hover:bg-warning-soft" title="طرح عروض أسعار">
+                                        <button onClick={() => navigate('/purchases/quotations')} className="flex items-center gap-1 px-2 py-1 rounded-lg bg-warning-soft text-warning border border-warning-border text-[10px] font-bold hover:bg-warning-soft" title={p.reqRfqTitle}>
                                           <FileSpreadsheet className="w-3 h-3" /> RFQ
                                         </button>
                                         {canApprove && (
-                                          <button onClick={() => setConvertTarget(req)} className="flex items-center gap-1 px-2 py-1 rounded-lg bg-success-soft text-success border border-success-border text-[10px] font-bold hover:bg-success-soft" title="تحويل إلى أمر شراء">
+                                          <button onClick={() => setConvertTarget(req)} className="flex items-center gap-1 px-2 py-1 rounded-lg bg-success-soft text-success border border-success-border text-[10px] font-bold hover:bg-success-soft" title={purchasingTpl(p.reqConvertTitleTemplate, { order: p.purchaseOrderNoun })}>
                                             <Truck className="w-3 h-3" /> أمر شراء
                                           </button>
                                         )}
@@ -369,7 +378,7 @@ export const PurchaseRequestsPage: React.FC = () => {
                               },
                             },
                           ]}
-                          emptyTitle="لا توجد طلبات شراء مسجلة"
+                          emptyTitle={p.reqEmpty}
                         />
                       </>
           </div>
@@ -384,7 +393,7 @@ export const PurchaseRequestsPage: React.FC = () => {
             <div className="flex items-center justify-between pb-3 border-b border-line">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-5 h-5 text-warning" />
-                <h3 className="text-base font-black text-ink">اقتراحات الشراء الآلية من حد إعادة الطلب</h3>
+                <h3 className="text-base font-black text-ink">{p.suggTitle}</h3>
               </div>
               <button onClick={() => setSuggestionsModal(false)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken">
                 <X className="w-4 h-4" />
@@ -392,18 +401,18 @@ export const PurchaseRequestsPage: React.FC = () => {
             </div>
 
             <p className="text-xs text-muted mt-2">
-              الأصناف التي وصل رصيدها الفعلي في المخازن إلى أو أقل من الحد الأدنى للأمان، مع حساب الكمية المقترحة لإعادة التوريد:
+              {p.suggDescription}
             </p>
 
             <div className="mt-4 border border-line rounded-xl overflow-hidden max-h-80 overflow-y-auto">
               <DataTable
-                              ariaLabel="اقتراحات الشراء"
+                              ariaLabel={p.suggTitle}
                               rows={suggestions}
                               rowKey={(sg) => sg.productId}
                               dense
                               columns={[
                                 {
-                                  key: 'product', header: 'الصنف',
+                                  key: 'product', header: p.colProduct,
                                   render: (sg) => (
                                     <span className="font-bold text-ink">
                                       {sg.productName}
@@ -411,12 +420,12 @@ export const PurchaseRequestsPage: React.FC = () => {
                                     </span>
                                   ),
                                 },
-                                { key: 'stock', header: 'الرصيد الحالي', render: (sg) => <span className="font-mono text-danger font-bold">{sg.currentStock} {sg.unit}</span> },
-                                { key: 'min', header: 'حد الأمان الأدنى', render: (sg) => <span className="font-mono text-muted">{sg.minStockLevel} {sg.unit}</span> },
-                                { key: 'suggested', header: 'الكمية المقترحة', className: 'text-warning font-black', render: (sg) => <span className="font-mono text-warning font-black">{sg.suggestedQuantity} {sg.unit}</span> },
-                                { key: 'cost', header: 'التكلفة التقديرية', render: (sg) => <span className="font-mono font-bold text-ink">{fmt(sg.estimatedCost)}</span> },
+                                { key: 'stock', header: p.suggColStock, render: (sg) => <span className="font-mono text-danger font-bold">{sg.currentStock} {sg.unit}</span> },
+                                { key: 'min', header: p.suggColMin, render: (sg) => <span className="font-mono text-muted">{sg.minStockLevel} {sg.unit}</span> },
+                                { key: 'suggested', header: p.suggColSuggested, className: 'text-warning font-black', render: (sg) => <span className="font-mono text-warning font-black">{sg.suggestedQuantity} {sg.unit}</span> },
+                                { key: 'cost', header: p.suggColCost, render: (sg) => <span className="font-mono font-bold text-ink">{fmt(sg.estimatedCost)}</span> },
                               ]}
-                              emptyTitle="جميع الأصناف في المخازن تفوق حد الأمان ولا يوجد عجز حالياً"
+                              emptyTitle={p.suggEmpty}
                             />
 
             </div>
@@ -424,13 +433,13 @@ export const PurchaseRequestsPage: React.FC = () => {
             {suggestions.length > 0 && (
               <div className="mt-4 flex items-center justify-between p-3 bg-warning-soft rounded-xl border border-warning-border text-xs">
                 <span className="font-bold text-warning">
-                  إجمالي الأصناف المقترحة: {suggestions.length} صنف · القيمة التقديرية: {fmt(suggestions.reduce((a, b) => a + b.estimatedCost, 0))}
+                  {purchasingTpl(p.suggSummaryTemplate, { count: suggestions.length, amount: fmt(suggestions.reduce((a, b) => a + b.estimatedCost, 0)) })}
                 </span>
                 <button
                   onClick={() => importReorderSuggestions(suggestions)}
                   className="px-4 py-2 bg-warning hover:bg-warning text-white rounded-lg font-black shadow-sm transition"
                 >
-                  استيراد وتحويل لطلب شراء
+                  {p.suggImportBtn}
                 </button>
               </div>
             )}
@@ -445,7 +454,7 @@ export const PurchaseRequestsPage: React.FC = () => {
         <div className="fixed inset-0 bg-primary/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-surface rounded-2xl border border-line shadow-2xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-extrabold text-ink">{editingId ? 'تعديل طلب الشراء' : 'تقديم طلب توريد جديد'}</h3>
+              <h3 className="text-base font-extrabold text-ink">{editingId ? p.reqModalEdit : p.reqModalNew}</h3>
               <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken">
                 <X className="w-4 h-4" />
               </button>
@@ -453,20 +462,20 @@ export const PurchaseRequestsPage: React.FC = () => {
             <form onSubmit={submit} className="space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
-                  <label className="font-bold text-ink block mb-1">المخزن المستلم</label>
+                  <label className="font-bold text-ink block mb-1">{p.reqFieldWarehouse}</label>
                   <select
                     value={warehouseId}
                     onChange={(e) => setWarehouseId(e.target.value)}
                     className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold"
                   >
-                    <option value="">— بدون تحديد مخزن —</option>
+                    <option value="">{p.reqSelectWarehouse}</option>
                     {warehouses.map((w) => (
                       <option key={w.id} value={w.id}>{w.name}</option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="font-bold text-ink block mb-1">مطلوب بحلول تاريخ</label>
+                  <label className="font-bold text-ink block mb-1">{p.reqFieldNeededBy}</label>
                   <input
                     type="date"
                     value={neededBy}
@@ -475,14 +484,14 @@ export const PurchaseRequestsPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-ink block mb-1">درجة الأولوية</label>
+                  <label className="font-bold text-ink block mb-1">{p.reqFieldPriority}</label>
                   <select
                     value={priority}
                     onChange={(e) => setPriority(e.target.value as RequestPriority)}
                     className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold"
                   >
-                    {Object.entries(PRIORITY_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>{v.label}</option>
+                    {(['LOW', 'NORMAL', 'HIGH', 'URGENT'] as RequestPriority[]).map((k) => (
+                      <option key={k} value={k}>{priorityLabel(k)}</option>
                     ))}
                   </select>
                 </div>
@@ -491,24 +500,24 @@ export const PurchaseRequestsPage: React.FC = () => {
               {/* Items Table */}
               <div className="border border-line rounded-xl overflow-hidden">
                 <DataTable
-                                  ariaLabel="أصناف طلب الشراء"
+                                  ariaLabel={p.reqItemsAria}
                                   rows={lines.map((l, i) => ({ ...l, _i: i }))}
                                   rowKey={(l) => String(l._i)}
                                   dense
                                   columns={[
                                     {
-                                      key: 'product', header: 'الصنف',
+                                      key: 'product', header: p.colProduct,
                                       render: (l) => (
                                         <ProductPicker
                                           value={l.productId}
                                           selectedLabel={products.find((product) => product.id === l.productId)?.name}
-                                          ariaLabel={`استعراض أصناف طلب الشراء للسطر ${l._i + 1}`}
+                                          ariaLabel={`استعراض ${p.itemsNoun} ${p.purchaseRequestNoun} للسطر ${l._i + 1}`}
                                           onChange={(productId) => pickProduct(l._i, productId)}
                                         />
                                       ),
                                     },
                                     {
-                                      key: 'qty', header: 'الكمية / الوحدة',
+                                      key: 'qty', header: p.reqColQtyUnit,
                                       render: (l) => (
                                         <input
                                           type="number"
@@ -522,7 +531,7 @@ export const PurchaseRequestsPage: React.FC = () => {
                                       ),
                                     },
                                     {
-                                      key: 'cost', header: 'تكلفة الوحدة',
+                                      key: 'cost', header: p.reqColUnitCost,
                                       render: (l) => (
                                         <input
                                           type="number"
@@ -534,7 +543,7 @@ export const PurchaseRequestsPage: React.FC = () => {
                                         />
                                       ),
                                     },
-                                    { key: 'total', header: 'الإجمالي', render: (l) => <span className="font-bold text-ink">{fmt(l.quantityM2 * l.estimatedUnitCost)}</span> },
+                                    { key: 'total', header: p.colTotal, render: (l) => <span className="font-bold text-ink">{fmt(l.quantityM2 * l.estimatedUnitCost)}</span> },
                                     {
                                       key: 'actions', header: '',
                                       render: (l) => (
@@ -556,7 +565,7 @@ export const PurchaseRequestsPage: React.FC = () => {
                     onClick={() => setLines((prev) => [...prev, { productId: '', quantityM2: 0, estimatedUnitCost: 0, notes: '' }])}
                     className="text-[11px] font-bold text-warning hover:text-warning flex items-center gap-1"
                   >
-                    <Plus className="w-3 h-3" /> إضافة صنف
+                    <Plus className="w-3 h-3" /> {p.reqAddItem}
                   </button>
                 </div>
               </div>
@@ -573,24 +582,24 @@ export const PurchaseRequestsPage: React.FC = () => {
 
               <div className="flex items-center justify-between bg-warning-soft border border-warning-border rounded-xl px-4 py-3">
                 <div>
-                  <span className="text-xs font-bold text-warning">القيمة التقديرية: </span>
+                  <span className="text-xs font-bold text-warning">{p.reqEstimatedLabel} </span>
                   <span className="text-lg font-black text-warning">{fmt(estimated)}</span>
                 </div>
                 <div className="text-xs font-bold text-ink-secondary">
-                  مستوى الاعتماد المطلوب: <strong className="text-primary">{estimated >= 25000 ? 'مستوى 2 (إدارة عليا / مالية)' : 'مستوى 1 (مباشر)'}</strong>
+                  {p.reqApprovalRequired} <strong className="text-primary">{estimated >= 25000 ? p.reqLevel2 : p.reqLevel1}</strong>
                 </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-line">
                 <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl">
-                  إلغاء
+                  {c.cancelLabel}
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
                   className="px-5 py-2 bg-warning hover:bg-warning text-white font-bold rounded-xl flex items-center gap-2"
                 >
-                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} تقديم الطلب
+                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} {p.reqSubmitLabel}
                 </button>
               </div>
             </form>

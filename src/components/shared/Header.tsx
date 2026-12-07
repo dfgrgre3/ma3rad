@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Bell, HelpCircle, Menu, Search } from 'lucide-react';
 import type { User } from '../../types';
@@ -25,7 +25,7 @@ interface HeaderProps {
   navigationLayout?: 'sidebar' | 'header';
 }
 
-export const Header: React.FC<HeaderProps> = ({
+export const Header: React.FC<HeaderProps> = memo(({
   currentUser,
   unreadNotifications = 0,
   onLogout,
@@ -202,4 +202,6 @@ export const Header: React.FC<HeaderProps> = ({
       />
     </header>
   );
-};
+});
+
+Header.displayName = 'Header';

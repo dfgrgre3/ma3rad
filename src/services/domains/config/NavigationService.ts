@@ -11,6 +11,11 @@ import { AppConfigService } from './AppConfigService';
 import { CentralLicenseService } from '../licensing/CentralLicenseService';
 import { CentralFeaturePermissionService } from '../licensing/CentralFeaturePermissionService';
 import { ROUTE_PERMISSIONS } from '../../../config/routePermissions';
+import {
+  isRestaurantPathVisible,
+  readRestaurantWorkspaceFilter,
+  type RestaurantWorkspaceFilter,
+} from '../../../config/restaurantOperatingModels';
 import { getActivityGroupMerge, getActivityGroupOrder, isActivityPathHidden } from '../../../config/activityPageVisibility';
 import { getActivityNavLabel } from '../../../config/activityNavLabels';
 import { getActivityPathCopy } from '../../../config/activityPathCopy';
@@ -198,6 +203,11 @@ export class NavigationService {
     '/hr': 'modules.hr',
   };
 
+  // Cache for navigation groups to avoid expensive recomputation on every render
+  private static navigationGroupsCache = new Map<string, NavGroupDef[]>();
+  private static cacheTimestamp = 0;
+  private static readonly CACHE_TTL = 5000; // 5 seconds
+
   private static readonly routePermissions: Array<{ path: string; all?: string[]; any?: string[] }> = [
     ...ROUTE_PERMISSIONS,
   ];
@@ -292,7 +302,22 @@ export class NavigationService {
     return NavigationService.merge(NavigationService.getOverrides());
   }
 
-  public static getAccessibleGroups(user: User | null): NavGroupDef[] {
+  public static getAccessibleGroups(
+    user: User | null,
+    workspaceFilter?: RestaurantWorkspaceFilter
+  ): NavGroupDef[] {
+    const now = Date.now();
+    const userId = user?.id ?? 'anonymous';
+    const cacheKey = workspaceFilter ? `${userId}:restaurant-workspace:${workspaceFilter}` : userId;
+
+    // Check cache first
+    if (now - this.cacheTimestamp < this.CACHE_TTL) {
+      const cached = this.navigationGroupsCache.get(cacheKey);
+      if (cached) {
+        return cached;
+      }
+    }
+
     const centralCfg = CentralLicenseService.getCachedConfig();
     const enabledModules = new Set(ModuleRegistryService.getEnabledModuleIds());
     // Single source of truth for per-page visibility (hidden menus + feature flags).
@@ -310,11 +335,19 @@ export class NavigationService {
     };
 
 
-    return NavigationService.getGroups()
+    // The restaurant operating model only hides irrelevant screens from the
+    // menu; direct routes stay reachable through their normal permissions.
+    const restaurantModel = SettingsService.getValue('restaurant.operating_model') || 'FULL_SERVICE';
+    const restaurantLayer = workspaceFilter ?? readRestaurantWorkspaceFilter();
+    const isVisibleInRestaurantModel = (path: string) =>
+      !path.startsWith('/restaurant') || isRestaurantPathVisible(restaurantModel, path, restaurantLayer);
+
+    const groups = NavigationService.getGroups()
       .map((group) => ({
         ...group,
         items: group.items.filter((item) => {
           if (isCentralHidden(item.to)) return false;
+          if (!isVisibleInRestaurantModel(item.to)) return false;
           if (!isModuleAllowed(item.to)) return false;
           const required = NavigationService.getRequiredPermissionGroups(item.to);
           return !required
@@ -323,10 +356,36 @@ export class NavigationService {
         }),
       }))
       .filter((group) => group.items.length > 0);
+
+    // Cache the result
+    this.navigationGroupsCache.set(cacheKey, groups);
+    this.cacheTimestamp = now;
+
+    // Clean old cache entries
+    if (this.navigationGroupsCache.size > 100) {
+      const keysToDelete = Array.from(this.navigationGroupsCache.keys()).slice(0, 50);
+      keysToDelete.forEach(key => this.navigationGroupsCache.delete(key));
+    }
+
+    return groups;
   }
 
   public static getNavigationGroups(user: User | null): NavGroupDef[] {
     return NavigationService.getAccessibleGroups(user);
+  }
+
+  public static getAccessibleRestaurantPaths(user: User | null): string[] {
+    return [...new Set(
+      NavigationService.getAccessibleGroups(user, 'ALL')
+        .flatMap((group) => group.items.map((item) => item.to))
+        .filter((path) => path.startsWith('/restaurant'))
+    )];
+  }
+
+  /** Clear the navigation groups cache (call when settings/config change) */
+  public static clearNavigationCache(): void {
+    this.navigationGroupsCache.clear();
+    this.cacheTimestamp = 0;
   }
 
   public static getFirstAccessiblePath(user: User | null): string | null {

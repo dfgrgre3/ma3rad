@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Banknote, CheckSquare, CreditCard, FileText, Landmark, Scale, Smartphone, SplitSquareHorizontal, Square } from 'lucide-react';
+import { Banknote, CheckSquare, CreditCard, FileText, Landmark, QrCode, Scale, Smartphone, SplitSquareHorizontal, Square } from 'lucide-react';
 import type { RestaurantOrderItem } from '../../../../services/domains/restaurant/types';
 import { Modal } from '../../../../components/ui/Modal';
 import { Button } from '../../../../components/ui/Button';
@@ -19,6 +19,10 @@ interface PosPaymentModalProps {
   paymentLabels: Record<PosPaymentType, string>;
   cashReceived: string;
   onCashReceived: (v: string) => void;
+  paymentRefs: Record<string, string>;
+  onPaymentRef: (method: string, v: string) => void;
+  terminalConfirmed: boolean;
+  onTerminalConfirmed: (v: boolean) => void;
   splitAmounts: Record<string, number>;
   onSplitAmount: (method: string, v: number) => void;
   splitBillMode: boolean;
@@ -50,6 +54,7 @@ const METHODS: Array<{ value: PosPaymentType; icon: React.ReactNode }> = [
   { value: 'BANK_TRANSFER', icon: <Landmark size={15} /> },
   { value: 'CHEQUE', icon: <FileText size={15} /> },
   { value: 'CREDIT', icon: <Scale size={15} /> },
+  { value: 'ONLINE', icon: <QrCode size={15} /> },
   { value: 'MIXED', icon: <SplitSquareHorizontal size={15} /> },
 ];
 
@@ -59,6 +64,7 @@ const SPLIT_METHODS: Array<{ key: string; label: string }> = [
   { key: 'BANK_TRANSFER', label: 'تحويل' },
   { key: 'CHEQUE', label: 'شيك' },
   { key: 'WALLET', label: 'محفظة' },
+  { key: 'ONLINE', label: 'QR إلكتروني' },
 ];
 
 export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
@@ -73,6 +79,12 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
     : (p.preview?.total ?? 0);
   const changeDue = Math.max(0, tendered - (p.preview?.total ?? 0));
   const mixedTendered = SPLIT_METHODS.reduce((s, m) => s + (p.splitAmounts[m.key] || 0), 0);
+  const ELECTRONIC = ['CARD', 'WALLET', 'BANK_TRANSFER', 'ONLINE'];
+  const electronicMethods = p.paymentType === 'MIXED'
+    ? ELECTRONIC.filter((m) => (p.splitAmounts[m] || 0) > 0)
+    : ELECTRONIC.filter((m) => m === p.paymentType);
+  const electronicBlocked = electronicMethods.length > 0
+    && (!p.terminalConfirmed || electronicMethods.some((m) => !(p.paymentRefs[m] ?? '').trim()));
   const mixedRemainder = (p.preview?.total ?? 0) - mixedTendered;
 
   return (
@@ -88,7 +100,12 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
           </div>
           <div className="flex gap-2">
             <Button variant="secondary" onClick={p.onClose}>إلغاء</Button>
-            <Button variant="primary" loading={p.processing} onClick={p.onConfirm}>
+            <Button
+              variant="primary"
+              loading={p.processing}
+              disabled={electronicBlocked || (p.paymentType === 'MIXED' && mixedRemainder < -0.004)}
+              onClick={p.onConfirm}
+            >
               تأكيد الدفع
             </Button>
           </div>
@@ -96,6 +113,22 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
       }
     >
       <div className="space-y-3">
+        {/* Amount due — large, always visible */}
+        <div className="rounded-2xl bg-primary px-4 py-3 text-center text-white" aria-live="polite">
+          <div className="text-[11px] font-bold opacity-80">المبلغ المطلوب تحصيله</div>
+          <div className="text-4xl font-black tabular-nums">{p.preview ? fmt(p.preview.total) : '—'}</div>
+          {p.paymentType === 'CASH' && p.cashReceived !== '' && (
+            <div className="mt-1 text-sm font-black">
+              {tendered >= (p.preview?.total ?? 0) ? `الباقي للعميل: ${fmt(changeDue)}` : `المتبقي: ${fmt((p.preview?.total ?? 0) - tendered)}`}
+            </div>
+          )}
+          {p.paymentType === 'MIXED' && (
+            <div className="mt-1 text-sm font-black">
+              {mixedRemainder > 0.004 ? `المتبقي: ${fmt(mixedRemainder)}` : mixedRemainder < -0.004 ? `الباقي: ${fmt(-mixedRemainder)}` : '✓ مطابق'}
+            </div>
+          )}
+        </div>
+
         {/* Split invoice toggle */}
         <button
           type="button"
@@ -352,6 +385,21 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
             />
           </FormField>
         )}
+        {p.paymentType === 'CASH' && p.preview && p.preview.total > 0 && (
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="مبالغ سريعة">
+            <button type="button" onClick={() => p.onCashReceived(String(p.preview!.total))}
+              className="rounded-lg border border-primary bg-primary/5 px-3 py-1.5 text-xs font-black text-primary">المبلغ بالضبط</button>
+            {Array.from(new Set([50, 100, 200, 500, 1000]
+              .filter((d) => d >= p.preview!.total || d >= 100)
+              .map((d) => Math.ceil(p.preview!.total / d) * d)
+              .concat([50, 100, 200, 500, 1000].filter((d) => d > p.preview!.total))))
+              .filter((v) => v > p.preview!.total).sort((a, b) => a - b).slice(0, 5)
+              .map((v) => (
+                <button key={v} type="button" onClick={() => p.onCashReceived(String(v))}
+                  className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-black hover:border-primary">{fmt(v)}</button>
+              ))}
+          </div>
+        )}
         {p.paymentType === 'CASH' && p.cashReceived !== '' && Number(p.cashReceived) < (p.preview?.total ?? 0) && (
           <p className="text-[11px] font-bold text-warning">الجزء الناقص سيُسجَّل كدين على حساب العميل (آجل).</p>
         )}
@@ -366,6 +414,12 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
                   value={p.splitAmounts[m.key] || ''}
                   onChange={(e) => p.onSplitAmount(m.key, Number(e.target.value) || 0)}
                 />
+                {mixedRemainder > 0.004 && (
+                  <button type="button" className="mt-0.5 text-[10px] font-bold text-primary"
+                    onClick={() => p.onSplitAmount(m.key, Math.round(((p.splitAmounts[m.key] || 0) + mixedRemainder) * 100) / 100)}>
+                    تعبئة المتبقي
+                  </button>
+                )}
               </FormField>
             ))}
             <div className="col-span-2 space-y-0.5 sm:col-span-3">
@@ -378,6 +432,29 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
                     : <span className="font-bold text-success">✓ مطابق</span>}
               </div>
             </div>
+          </div>
+        )}
+
+        {electronicMethods.length > 0 && (
+          <div className="space-y-2 rounded-xl border border-line p-2">
+            {electronicMethods.map((m) => (
+              <FormField key={m} label={`مرجع المعاملة — ${p.paymentLabels[m as PosPaymentType] ?? m}`}>
+                <input
+                  type="text"
+                  className="w-full rounded-lg border border-line px-3 py-1.5 text-sm font-bold"
+                  placeholder="رقم الإيصال / RRN / رقم التحويل"
+                  value={p.paymentRefs[m] ?? ''}
+                  onChange={(e) => p.onPaymentRef(m, e.target.value)}
+                />
+              </FormField>
+            ))}
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-bold">
+              <input type="checkbox" checked={p.terminalConfirmed} onChange={(e) => p.onTerminalConfirmed(e.target.checked)} />
+              تم تأكيد نجاح العملية على الجهاز/المحفظة
+            </label>
+            {electronicBlocked && (
+              <p className="text-[10px] text-warning">لا يُعتمد الدفع قبل إدخال المرجع وتأكيد نجاح العملية.</p>
+            )}
           </div>
         )}
 

@@ -45,6 +45,7 @@ export const ApprovalSettingsPage = lazy(() => import('../pages/settings/approva
 
 export const LicenseModeSettingsPage = lazy(() => import('../pages/settings/license-mode/LicenseModeSettingsPage').then(m => ({ default: m.LicenseModeSettingsPage })));
 
+export const MultiDeviceSettingsPage = lazy(() => import('../pages/settings/multi-device/MultiDeviceSettingsPage').then(m => ({ default: m.MultiDeviceSettingsPage })));
 export const DevicesSettingsPage = lazy(() => import('../pages/settings/devices/DevicesSettingsPage').then(m => ({ default: m.DevicesSettingsPage })));
 
 export const CentralActivationView = lazy(() => import('../components/auth/CentralActivationView').then(m => ({ default: m.CentralActivationView })));

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarPlus,
   Wand2,
@@ -15,6 +15,9 @@ import {
 } from 'lucide-react';
 import { DatabaseManager } from '../../../database/databaseManager';
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
+import { ModuleRegistryService } from '../../../services/domains/config/ModuleRegistryService';
+import { AttendanceService } from '../../../services/domains/hr/AttendanceService';
+import { RESTAURANT_STAFF_AREAS, RESTAURANT_STAFF_AREA_PREFIX } from '../../../config/restaurantStaffingAreas';
 import {
   getShiftSchedules,
   createShiftSchedule,
@@ -75,24 +78,28 @@ export const ShiftScheduleTab: React.FC = () => {
     setTimeout(() => setFeedback(null), 3500);
   };
 
-  const loadSchedules = () => {
+  const loadSchedules = useCallback(() => {
     const list = getShiftSchedules(db, branchAccess);
     setSchedules(list);
     setTemplates(getShiftTemplates(db, branchAccess).filter((t) => t.status !== 'inactive'));
     try {
       const centers = db.query<WorkCenterOption>("SELECT id, name FROM work_centers WHERE status = 'active' ORDER BY name");
-      setWorkCenters(centers);
+      const restaurantAreas = ModuleRegistryService.isModuleEnabled('restaurant')
+        ? RESTAURANT_STAFF_AREAS.map((area) => ({
+          id: `${RESTAURANT_STAFF_AREA_PREFIX}${area.id}`,
+          name: `المطعم - ${area.label}`,
+        }))
+        : [];
+      setWorkCenters([...centers, ...restaurantAreas]);
     } catch {
       setWorkCenters([]);
     }
-    if (list.length > 0 && !selectedScheduleId) {
-      setSelectedScheduleId(list[0].id);
-    }
-  };
+    setSelectedScheduleId((current) => current || list[0]?.id || '');
+  }, []);
 
   useEffect(() => {
     loadSchedules();
-  }, []);
+  }, [loadSchedules]);
 
   useEffect(() => {
     if (selectedScheduleId) {
@@ -208,12 +215,14 @@ export const ShiftScheduleTab: React.FC = () => {
 
   const handleAutoDistribute = () => {
     if (!activeSchedule || templates.length === 0) return;
-    const activeEmps = db.query<{ id: string }>("SELECT id FROM employees WHERE status = 'active' ORDER BY name LIMIT 100");
+    const activeEmps = AttendanceService.getEmployees()
+      .filter((employee) => employee.status === 'ACTIVE')
+      .slice(0, 100);
     const count = autoDistributeSchedule(
       db,
       branchAccess,
       activeSchedule.id,
-      activeEmps.map((e) => e.id),
+      activeEmps.map((employee) => employee.id),
       templates.map((t) => t.id),
       dates,
       selectedWorkCenterId || null,

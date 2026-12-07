@@ -20,7 +20,9 @@ import {
   type RestaurantSettingsValues,
 } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import type { RestaurantStation } from '../../../services/domains/restaurant/types';
-import { useNavigate } from '../../../router';
+import { RestaurantOperatingModelService } from '../../../services/domains/restaurant/RestaurantOperatingModelService';
+import { RESTAURANT_LAYERS, type RestaurantOperatingModelId } from '../../../config/restaurantOperatingModels';
+import { useNavigate } from 'react-router-dom';
 
 interface StationForm { id?: string; name: string; printerTarget: string; sortOrder: number; isActive: boolean }
 const emptyStation: StationForm = { name: '', printerTarget: '', sortOrder: 0, isActive: true };
@@ -29,6 +31,8 @@ export const RestaurantSettingsPage: React.FC = () => {
   const toast = useToast();
   const navigate = useNavigate();
   const service = useMemo(() => new RestaurantMenuService(), []);
+  const operatingModelService = useMemo(() => new RestaurantOperatingModelService(), []);
+  const [operatingModelId, setOperatingModelId] = useState<RestaurantOperatingModelId>('FULL_SERVICE');
   const [loading, setLoading] = useState(true);
   const [stations, setStations] = useState<RestaurantStation[]>([]);
   const [stationForm, setStationForm] = useState<StationForm | null>(null);
@@ -52,12 +56,14 @@ export const RestaurantSettingsPage: React.FC = () => {
   const [settings, setSettings] = useState<RestaurantSettingsValues>(RESTAURANT_SETTINGS_DEFAULTS);
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<RestaurantStation | null>(null);
+  const [applyDefaultsConfirm, setApplyDefaultsConfirm] = useState(false);
 
   const load = () => {
     setLoading(true);
     try {
       setStations(service.getStations());
       setSettings(restaurantSettingsService.getSettings());
+      setOperatingModelId(operatingModelService.getSelectedModelId());
     } catch (e: any) {
       toast.error('تعذر تحميل الإعدادات', e?.message);
     } finally {
@@ -88,6 +94,43 @@ export const RestaurantSettingsPage: React.FC = () => {
     } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
     finally { setBusy(false); }
   };
+
+  const changeOperatingModel = (id: string) => {
+    try {
+      const model = operatingModelService.saveSelectedModel(id);
+      setOperatingModelId(model.id);
+      toast.success(`تم تفعيل نموذج: ${model.name.ar}`);
+    } catch (e: any) {
+      toast.error('تعذر تغيير نموذج التشغيل', e?.message);
+    }
+  };
+
+  const applySuggestedRoles = () => {
+    try {
+      const result = operatingModelService.applySuggestedRoles();
+      toast.success(`تم تطبيق الأدوار المقترحة — ${result.rolesCreated} دور جديد و${result.permissionsAdded} صلاحية`);
+    } catch (e: any) {
+      toast.error('تعذر تطبيق الأدوار المقترحة', e?.message);
+    }
+  };
+
+  const applyModelDefaults = () => {
+    try {
+      const result = operatingModelService.applySelectedModelDefaults();
+      const parts = [`أنماط الخدمة: ${result.serviceModes.join('، ')}`];
+      if (result.activatedModules.length) parts.push(`موديولات مفعلة: ${result.activatedModules.length}`);
+      if (result.deactivatedModules.length) parts.push(`موديولات موقوفة: ${result.deactivatedModules.length}`);
+      toast.success(`تم تطبيق إعدادات ${result.model.name.ar}`, parts.join(' · '));
+      if (result.warnings.length) toast.info('تنبيه', result.warnings.join(' '));
+      load();
+    } catch (e: any) {
+      toast.error('تعذر تطبيق إعدادات النموذج', e?.message);
+    } finally {
+      setApplyDefaultsConfirm(false);
+    }
+  };
+
+  const selectedModel = operatingModelService.listModels().find((model) => model.id === operatingModelId);
 
   const stationColumns: DataTableColumn<RestaurantStation>[] = [
     { key: 'name', header: 'المحطة', render: (s) => <span className="font-medium flex items-center gap-2"><ChefHat size={14} />{s.name}</span> },
@@ -129,6 +172,44 @@ export const RestaurantSettingsPage: React.FC = () => {
     <div className="space-y-4 p-6" dir="rtl">
       <PageHeader title="إعدادات المطعم" description="محطات التحضير وأنماط الخدمة والقيم الافتراضية"
         actions={<Button variant="primary" loading={busy} onClick={saveSettings}>حفظ الإعدادات</Button>} />
+
+      <Card className="p-4">
+        <div className="mb-1 flex items-center justify-between gap-3">
+          <h3 className="font-semibold flex items-center gap-2"><Settings size={16} /> نموذج التشغيل</h3>
+          <div className="flex flex-wrap gap-1 text-[11px] text-[var(--cerami-muted)]">
+            {RESTAURANT_LAYERS.map((layer) => <span key={layer.id} className="rounded-full bg-surface-muted px-2 py-0.5">{layer.label}</span>)}
+          </div>
+        </div>
+        <p className="mb-3 text-xs text-[var(--cerami-muted)]">
+          يحدد النموذج الشاشات الظاهرة افتراضياً في التشغيل والإدارة والتحليل. لا يحذف أي بيانات، ويمكن تغييره في أي وقت.
+        </p>
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          {operatingModelService.listModels().map((model) => (
+            <button
+              key={model.id}
+              type="button"
+              onClick={() => changeOperatingModel(model.id)}
+              className={`rounded-xl border p-3 text-start transition ${operatingModelId === model.id
+                ? 'border-[var(--cerami-primary)] bg-accent-soft'
+                : 'bg-white hover:border-[var(--cerami-primary)]'}`}
+            >
+              <div className="text-sm font-bold">{model.name.ar}</div>
+              <div className="mt-1 line-clamp-2 text-[11px] text-[var(--cerami-muted)]">{model.description}</div>
+              <div className="mt-2 text-[10px] text-[var(--cerami-muted)]">{model.serviceModes.length} أنماط خدمة · {model.kpis.length} مؤشرات</div>
+            </button>
+          ))}
+        </div>
+        {selectedModel && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3 text-xs">
+            <span className="text-[var(--cerami-muted)]">
+              الأدوار المقترحة لهذا النموذج: {selectedModel.defaultRoles.length}
+            </span>
+            <Button size="sm" variant="primary" onClick={() => setApplyDefaultsConfirm(true)}>تطبيق إعدادات النموذج</Button>
+            <Button size="sm" variant="secondary" onClick={applySuggestedRoles}>تطبيق الأدوار المقترحة</Button>
+            <span className="text-[10px] text-[var(--cerami-muted)]">يضبط أنماط الخدمة ويفعّل موديولات النموذج، ويضيف الأدوار الناقصة فقط.</span>
+          </div>
+        )}
+      </Card>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card className="p-4">
@@ -291,6 +372,15 @@ export const RestaurantSettingsPage: React.FC = () => {
           </div>
         </Card>
       </div>
+
+      <ConfirmModal
+        open={applyDefaultsConfirm}
+        title="تطبيق إعدادات النموذج"
+        message={`سيتم ضبط أنماط الخدمة على «${selectedModel?.name.ar ?? ''}» وتفعيل موديولاته المقترحة. الموديولات الأخرى لن تُعطَّل، ويمكنك تعديل أي إعداد لاحقاً.`}
+        confirmLabel="تطبيق"
+        onConfirm={applyModelDefaults}
+        onClose={() => setApplyDefaultsConfirm(false)}
+      />
 
       <ConfirmModal open={!!deleteTarget} title="حذف المحطة" message={`حذف المحطة «${deleteTarget?.name ?? ''}»؟ (الأصناف ستعود للافتراضي)`}
         confirmLabel="حذف" onConfirm={confirmDelete} onClose={() => setDeleteTarget(null)} />

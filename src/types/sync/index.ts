@@ -44,9 +44,22 @@ export interface SyncPushResult {
 export interface SyncPullResult {
   events: SyncEvent[];
   nextCursor: string | null;
+  /** True when the server holds more events past nextCursor (drain signal). */
+  hasMore?: boolean;
+}
+
+export interface SyncSnapshotResult {
+  events: SyncEvent[];
+  /** Cursor to send for the next snapshot page. */
+  nextCursor: string;
+  hasMore: boolean;
+  /** High-water mark the snapshot is pinned to; incremental pull resumes from here. */
+  pin: string;
 }
 
 export interface SyncTransport {
+  /** Optional: latest state of every entity, for bootstrapping a new device. */
+  pullSnapshot?(scope: string, cursor: string | null, pin: string | null, limit: number): Promise<SyncSnapshotResult | null>;
   pushEvents(events: SyncEvent[]): Promise<SyncPushResult>;
   pullEvents(scope: string, cursor: string | null, limit: number): Promise<SyncPullResult>;
 }
@@ -164,6 +177,8 @@ export interface SyncOverview {
   failedCount: number;
   deadLetterCount: number;
   inboxPendingCount: number;
+  /** Incoming events quarantined after repeated apply failures. */
+  inboxQuarantinedCount: number;
   conflictCount: number;
   pendingApprovalCount: number;
   branches: SyncBranchStatus[];

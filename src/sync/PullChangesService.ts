@@ -45,7 +45,7 @@ export class PullChangesService {
             continue;
           }
           if (status === 'REJECTED') {
-            failed++;
+            // Quarantined earlier: reported, but never blocks the cursor.
             continue;
           }
           this.inbox.prepareForRetry(event.eventId);
@@ -55,10 +55,10 @@ export class PullChangesService {
         this.inbox.markApplied(event.eventId);
         applied++;
       } catch (error) {
-        if (canMarkFailed && eventId && eventId.length > 0) {
-          this.inbox.markFailed(event.eventId, error instanceof Error ? error.message : String(error));
-        }
-        failed++;
+        const outcome = canMarkFailed && eventId && eventId.length > 0
+          ? this.inbox.markFailed(event.eventId, error instanceof Error ? error.message : String(error))
+          : 'FAILED';
+        if (outcome !== 'REJECTED') failed++;
       } finally {
         if (eventId) this.processingEventIds.delete(eventId);
       }

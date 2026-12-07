@@ -20,6 +20,8 @@ import { useToast } from '../../../components/ui/Toast';
 import { ProductPicker } from '../../../components/products/ProductPicker';
 import type { Supplier, Product } from '../../../types';
 import { formatProductQuantity, getProductUnitLabel } from '../../../utils/products/productUnits';
+import { usePurchasingActivityCopy, purchasingTpl } from '../../../config/purchasingActivityCopy';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج.م';
 
@@ -32,6 +34,10 @@ const STATUS_BADGES: Record<string, { label: string; color: string }> = {
 
 export const SupplierQuotationsPage: React.FC = () => {
   const newRfqLabel = useBusinessTerm('actions.newRfq');
+  const p = usePurchasingActivityCopy();
+  const c = useSalesActivityCopy().common;
+  const rfqStatusLabel = (s: string) =>
+    s === 'OPEN' ? p.rfqStatusOpen : s === 'EVALUATING' ? p.rfqStatusEvaluating : s === 'AWARDED' ? p.rfqStatusAwarded : p.rfqStatusCancelled;
   const service = useMemo(() => new ProcurementService(), []);
   const toast = useToast();
   const canCreate = PermissionService.can(AuthService.getCurrentUser(), 'ui.purchases.quotations.create');
@@ -77,7 +83,7 @@ export const SupplierQuotationsPage: React.FC = () => {
           setSelectedRfq(refreshed);
         }
       } catch (e: any) {
-        toast.error(e?.message || 'تعذر تحميل طلبات عروض الأسعار.');
+        toast.error(e?.message || p.rfqToastLoadError);
       } finally {
         setLoading(false);
       }
@@ -109,7 +115,7 @@ export const SupplierQuotationsPage: React.FC = () => {
   const handleCreateRfq = (e: React.FormEvent) => {
     e.preventDefault();
     const validLines = rfqLines.filter((l) => l.productId && Number(l.quantityM2) > 0);
-    if (!validLines.length) return toast.error('أضف صنفاً واحداً على الأقل.');
+    if (!validLines.length) return toast.error(p.rfqToastAddItem);
 
     try {
       const created = service.createRfq({
@@ -117,12 +123,12 @@ export const SupplierQuotationsPage: React.FC = () => {
         notes: rfqNotes || undefined,
         items: validLines.map((l) => ({ productId: l.productId, quantityM2: Number(l.quantityM2), notes: l.notes || undefined })),
       });
-      toast.success(`تم إنشاء طلب عروض الأسعار رقم ${created.rfqNumber}`);
+      toast.success(purchasingTpl(p.rfqToastCreatedTemplate, { number: created.rfqNumber }));
       setNewRfqModal(false);
       loadData();
       openRfqDetails(created.id);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر إنشاء الطلب.');
+      toast.error(err?.message || p.rfqToastCreateError);
     }
   };
 
@@ -179,28 +185,28 @@ export const SupplierQuotationsPage: React.FC = () => {
           unitCost: Number(qi.unitCost),
         })),
       });
-      toast.success('تم تسجيل عرض سعر المورد بنجاح وإدراجه في المقارنة.');
+      toast.success(p.rfqToastQuoteSaved);
       setQuoteModal(false);
       loadData();
       openRfqDetails(selectedRfq.id);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر إضافة عرض السعر.');
+      toast.error(err?.message || p.rfqToastQuoteError);
     }
   };
 
   const handleAwardQuotation = (quotation: SupplierQuotationRow) => {
-    if (!canApprove) return toast.error('ليس لديك صلاحية اعتماد وترسية عروض الأسعار.');
-    if (!confirm(`هل أنت متأكد من ترسية العرض رقم ${quotation.quotationNumber} المقدم من ${quotation.supplierName}؟ سيتم إنشاء أمر شراء آلياً.`)) return;
+    if (!canApprove) return toast.error(p.rfqToastNoPermission);
+    if (!confirm(purchasingTpl(p.rfqAwardConfirmTemplate, { number: quotation.quotationNumber || '—', supplier: quotation.supplierName || '—' }))) return;
 
     try {
       const warehouses = new OperationsService().getWarehouses();
       const defaultWh = warehouses[0]?.id || 'wh_main';
       service.awardQuotation(quotation.id, true, defaultWh);
-      toast.success('تمت ترسية العرض بنجاح وإنشاء أمر الشراء المرتبط به.');
+      toast.success(p.rfqToastAwarded);
       loadData();
       if (selectedRfq) openRfqDetails(selectedRfq.id);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر ترسية العرض.');
+      toast.error(err?.message || p.rfqToastAwardError);
     }
   };
 
@@ -210,8 +216,8 @@ export const SupplierQuotationsPage: React.FC = () => {
       <div className="bg-surface px-6 pt-4">
         <PageHeader
           icon={<FileSpreadsheet className="w-5 h-5" />}
-          title="طلب عروض أسعار الموردين ومقارنة العروض (RFQ)"
-          description="طرح الاحتياجات للمصانع، تسجيل العروض التنافسية، والترسية مع توليد أمر الشراء آلياً"
+          title={p.rfqPageTitle}
+          description={p.rfqPageDescription}
           actions={canCreate && (
             <ActivityGate element="new-quotation"><button
               onClick={handleOpenNewRfq}
@@ -230,7 +236,7 @@ export const SupplierQuotationsPage: React.FC = () => {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث برقم الطلب أو الملاحظات..."
+            placeholder={p.rfqSearchPlaceholder}
             className="w-full pl-4 pr-10 py-2.5 bg-surface border border-line rounded-xl text-sm focus:outline-none focus:border-warning"
           />
         </div>
@@ -239,14 +245,14 @@ export const SupplierQuotationsPage: React.FC = () => {
           onChange={(e) => setStatusFilter(e.target.value)}
           className="px-3 py-2.5 bg-surface-muted border border-line rounded-xl text-xs font-bold"
         >
-          <option value="ALL">جميع الحالات</option>
-          <option value="OPEN">مفتوح لتلقي العروض</option>
-          <option value="EVALUATING">قيد المقارنة والتقييم</option>
-          <option value="AWARDED">تمت الترسية</option>
-          <option value="CANCELLED">ملغي</option>
+          <option value="ALL">{p.rfqAllStatuses}</option>
+          <option value="OPEN">{p.rfqStatusOpen}</option>
+          <option value="EVALUATING">{p.rfqStatusEvaluating}</option>
+          <option value="AWARDED">{p.rfqStatusAwarded}</option>
+          <option value="CANCELLED">{p.rfqStatusCancelled}</option>
         </select>
         <button onClick={loadData} className="px-4 py-2.5 border border-line rounded-xl text-xs font-bold bg-surface-muted hover:bg-surface-sunken">
-          تحديث
+          {p.refreshLabel}
         </button>
       </div>
 
@@ -254,7 +260,7 @@ export const SupplierQuotationsPage: React.FC = () => {
       <div className="flex-1 overflow-hidden flex flex-col lg:flex-row">
         {/* RFQ List */}
         <div className="w-full lg:w-1/3 border-l border-line overflow-y-auto p-4 space-y-3">
-          <div className="text-xs font-black text-muted px-1 mb-2">طلبات عروض الأسعار النشطة ({rfqs.length})</div>
+          <div className="text-xs font-black text-muted px-1 mb-2">{purchasingTpl(p.rfqListTitleTemplate, { count: rfqs.length })}</div>
           {rfqs.map((r) => {
             const isSelected = selectedRfq?.id === r.id;
             const badge = STATUS_BADGES[r.status] || { label: r.status, color: 'bg-surface-sunken' };
@@ -270,21 +276,21 @@ export const SupplierQuotationsPage: React.FC = () => {
               >
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <span className="font-black text-sm text-ink">{r.rfqNumber}</span>
-                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${badge.color}`}>{badge.label}</span>
+                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${badge.color}`}>{rfqStatusLabel(r.status)}</span>
                 </div>
                 <div className="text-xs text-muted mb-2">
-                  التاريخ: {r.date} {r.dueDate ? `· مهلة التقديم: ${r.dueDate}` : ''}
+                  {p.rfqDateLabel}: {r.date} {r.dueDate ? `· ${p.rfqDueLabel}: ${r.dueDate}` : ''}
                 </div>
                 <div className="flex items-center justify-between text-xs font-semibold text-ink-secondary bg-surface-muted p-2 rounded-xl">
-                  <span>الأصناف المطلوبة: {r.itemsCount || 0}</span>
-                  <span className="text-warning font-bold">العروض المستلمة: {r.quotationsCount || 0}</span>
+                  <span>{p.rfqItemsCountLabel}: {r.itemsCount || 0}</span>
+                  <span className="text-warning font-bold">{p.rfqQuotesCountLabel}: {r.quotationsCount || 0}</span>
                 </div>
               </div>
             );
           })}
           {!rfqs.length && !loading && (
             <div className="p-8 text-center text-muted border border-dashed border-line rounded-2xl text-xs">
-              لا توجد طلبات عروض أسعار مسجلة
+              {p.rfqEmpty}
             </div>
           )}
         </div>
@@ -300,11 +306,11 @@ export const SupplierQuotationsPage: React.FC = () => {
                     <div className="flex items-center gap-3">
                       <h2 className="text-lg font-black text-ink">{selectedRfq.rfqNumber}</h2>
                       <span className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${STATUS_BADGES[selectedRfq.status]?.color}`}>
-                        {STATUS_BADGES[selectedRfq.status]?.label}
+                        {rfqStatusLabel(selectedRfq.status)}
                       </span>
                     </div>
                     <p className="text-xs text-muted mt-1">
-                      تم الإنشاء بواسطة: {selectedRfq.createdByName || 'المسؤول'} في {selectedRfq.date} {selectedRfq.dueDate ? `· أقصى موعد لتلقي العروض: ${selectedRfq.dueDate}` : ''}
+                      {purchasingTpl(p.rfqCreatedByTemplate, { by: selectedRfq.createdByName || p.rfqAdminFallback, date: selectedRfq.date })}{selectedRfq.dueDate ? ` · ${p.rfqMaxDeadlineLabel}: ${selectedRfq.dueDate}` : ''}
                     </p>
                   </div>
                   {canCreate && selectedRfq.status !== 'AWARDED' && selectedRfq.status !== 'CANCELLED' && (
@@ -312,20 +318,20 @@ export const SupplierQuotationsPage: React.FC = () => {
                       onClick={handleOpenAddQuote}
                       className="flex items-center gap-2 px-4 py-2 bg-success hover:bg-success text-white rounded-xl text-xs font-bold shadow-md shadow-success/20 transition"
                     >
-                      <Plus className="w-4 h-4" /> تسجيل عرض سعر مورد جديد
+                      <Plus className="w-4 h-4" /> {p.rfqAddQuoteBtn}
                     </button>
                   )}
                 </div>
 
                 {/* Items required */}
                 <div className="mt-4">
-                  <h3 className="text-xs font-black text-ink mb-2">الأصناف والكميات المطلوبة للمقارنة:</h3>
+                  <h3 className="text-xs font-black text-ink mb-2">{p.rfqItemsTitle}</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                     {selectedRfq.items.map((it) => (
                       <div key={it.id} className="p-3 bg-surface-muted border border-line rounded-xl">
                         <div className="font-bold text-xs text-ink">{it.productName}</div>
                         <div className="text-xs text-muted mt-0.5">{it.categoryName || 'تشطيبات وسيراميك'}</div>
-                        <div className="mt-2 text-xs font-black text-warning">الكمية المطلوبة: {formatProductQuantity(it.quantityM2, it)}</div>
+                        <div className="mt-2 text-xs font-black text-warning">{p.rfqQtyRequiredLabel}: {formatProductQuantity(it.quantityM2, it)}</div>
                       </div>
                     ))}
                   </div>
@@ -336,11 +342,11 @@ export const SupplierQuotationsPage: React.FC = () => {
               <div className="bg-surface rounded-2xl border border-line p-5 shadow-sm">
                 <div className="flex items-center justify-between mb-4">
                   <div>
-                    <h3 className="text-sm font-black text-ink">مصفوفة مقارنة عروض الأسعار التنافسية</h3>
-                    <p className="text-xs text-muted">مقارنة السعر الإجمالي، مدة التوريد، شروط الدفع وجودة الفرز</p>
+                    <h3 className="text-sm font-black text-ink">{p.rfqCompareTitle}</h3>
+                    <p className="text-xs text-muted">{p.rfqCompareDesc}</p>
                   </div>
                   <div className="text-xs font-bold text-muted">
-                    عدد العروض المقدمة: {selectedRfq.quotations.length}
+                    {purchasingTpl(p.rfqQuotesCountTemplate, { count: selectedRfq.quotations.length })}
                   </div>
                 </div>
 
@@ -364,12 +370,12 @@ export const SupplierQuotationsPage: React.FC = () => {
                           >
                             {isAccepted && (
                               <div className="absolute top-3 left-3 bg-success text-white text-[10px] font-black px-2 py-0.5 rounded-md flex items-center gap-1 shadow-sm">
-                                <Award className="w-3 h-3" /> تم الترسية
+                                <Award className="w-3 h-3" /> {p.rfqAwardedTag}
                               </div>
                             )}
                             {isCheapest && !isAccepted && (
                               <div className="absolute top-3 left-3 bg-primary text-white text-[10px] font-black px-2 py-0.5 rounded-md flex items-center gap-1 shadow-sm">
-                                <TrendingDown className="w-3 h-3" /> أقل سعر
+                                <TrendingDown className="w-3 h-3" /> {p.rfqCheapestTag}
                               </div>
                             )}
 
@@ -378,26 +384,26 @@ export const SupplierQuotationsPage: React.FC = () => {
                                 <Building2 className="w-4 h-4 text-ink-secondary" />
                                 <span className="font-black text-sm text-ink">{q.supplierName}</span>
                               </div>
-                              <div className="text-xs text-muted mb-3">عرض رقم {q.quotationNumber} · هاتف: {q.supplierPhone || '—'}</div>
+                              <div className="text-xs text-muted mb-3">{p.rfqQuoteNumberLabel} {q.quotationNumber} · {p.rfqPhoneLabel}: {q.supplierPhone || '—'}</div>
 
                               {/* Price Highlight */}
                               <div className="p-3 bg-surface border border-line rounded-xl mb-3 text-center">
-                                <div className="text-xs text-muted font-semibold">إجمالي قيمة العرض</div>
+                                <div className="text-xs text-muted font-semibold">{p.rfqTotalLabel}</div>
                                 <div className="text-lg font-black text-warning">{fmt(q.totalAmount)}</div>
                               </div>
 
                               {/* Attributes */}
                               <div className="space-y-1.5 text-xs text-ink-secondary mb-4">
                                 <div className="flex justify-between border-b border-line pb-1">
-                                  <span className="flex items-center gap-1 text-muted"><Clock className="w-3.5 h-3.5"/> موعد التوريد:</span>
-                                  <span className="font-bold text-ink">{q.deliveryDays} يوم عمل</span>
+                                  <span className="flex items-center gap-1 text-muted"><Clock className="w-3.5 h-3.5"/> {p.rfqDeliveryLabel}:</span>
+                                  <span className="font-bold text-ink">{q.deliveryDays} {p.rfqWorkDaysSuffix}</span>
                                 </div>
                                 <div className="flex justify-between border-b border-line pb-1">
-                                  <span className="flex items-center gap-1 text-muted"><DollarSign className="w-3.5 h-3.5"/> شروط الدفع:</span>
+                                  <span className="flex items-center gap-1 text-muted"><DollarSign className="w-3.5 h-3.5"/> {p.rfqPaymentLabel}:</span>
                                   <span className="font-bold text-ink">{q.paymentTerms}</span>
                                 </div>
                                 <div className="flex justify-between border-b border-line pb-1">
-                                  <span className="flex items-center gap-1 text-muted"><ShieldCheck className="w-3.5 h-3.5"/> تقييم الجودة/الفرز:</span>
+                                  <span className="flex items-center gap-1 text-muted"><ShieldCheck className="w-3.5 h-3.5"/> {p.rfqQualityLabel}:</span>
                                   <span className="font-bold text-ink">{q.qualityRating}</span>
                                 </div>
                               </div>
@@ -405,14 +411,14 @@ export const SupplierQuotationsPage: React.FC = () => {
                               {/* Item prices table */}
                               <div className="border border-line rounded-xl overflow-hidden mb-4 text-xs">
                                 <DataTable
-                                  ariaLabel="أصناف عرض السعر"
+                                  ariaLabel={p.rfqItemsAria}
                                   rows={q.items || []}
                                   rowKey={(it: any) => String(it.id)}
                                   dense
                                   columns={[
-                                    { key: 'product', header: 'الصنف', render: (it: any) => <span className="font-medium">{it.productName}</span> },
-                                    { key: 'price', header: 'سعر الوحدة', render: (it: any) => <span className="font-bold text-ink">{fmt(it.unitCost)} / {getProductUnitLabel(it)}</span> },
-                                    { key: 'total', header: 'الإجمالي', render: (it: any) => <span className="font-black text-warning">{fmt(it.totalCost)}</span> },
+                                    { key: 'product', header: p.colProduct, render: (it: any) => <span className="font-medium">{it.productName}</span> },
+                                    { key: 'price', header: p.rfqUnitPriceHeader, render: (it: any) => <span className="font-bold text-ink">{fmt(it.unitCost)} / {getProductUnitLabel(it)}</span> },
+                                    { key: 'total', header: p.colTotal, render: (it: any) => <span className="font-black text-warning">{fmt(it.totalCost)}</span> },
                                   ]}
                                 />
                               </div>
@@ -424,7 +430,7 @@ export const SupplierQuotationsPage: React.FC = () => {
                                 onClick={() => handleAwardQuotation(q)}
                                 className="w-full mt-2 py-2.5 bg-warning hover:bg-warning text-white rounded-xl text-xs font-black flex items-center justify-center gap-2 shadow-sm transition"
                               >
-                                <Award className="w-4 h-4" /> ترسية العرض وإنشاء أمر شراء
+                                <Award className="w-4 h-4" /> {p.rfqAwardBtn}
                               </button>
                             )}
                           </div>
@@ -434,7 +440,7 @@ export const SupplierQuotationsPage: React.FC = () => {
                   </div>
                 ) : (
                   <div className="p-12 text-center text-muted border border-dashed border-line rounded-2xl text-xs">
-                    لم يتم تسجيل أي عروض أسعار من الموردين لهذا الطلب حتى الآن. اضغط "تسجيل عرض سعر مورد جديد" للبدء.
+                    {p.rfqNoQuotes}
                   </div>
                 )}
               </div>
@@ -442,9 +448,9 @@ export const SupplierQuotationsPage: React.FC = () => {
           ) : (
             <div className="h-full flex flex-col items-center justify-center text-center p-8 text-muted">
               <FileSpreadsheet className="w-16 h-16 stroke-[1.2] text-muted mb-3" />
-              <h3 className="text-sm font-bold text-ink-secondary">اختر طلب عروض أسعار من القائمة للمعاينة والمقارنة</h3>
+              <h3 className="text-sm font-bold text-ink-secondary">{p.rfqPickHintTitle}</h3>
               <p className="text-xs text-muted mt-1 max-w-sm">
-                يمكنك مقارنة عروض الأسعار التنافسية المقدمة من مختلف الموردين والمصانع وترسية العرض الأنسب مباشرة.
+                {p.rfqPickHintDesc}
               </p>
             </div>
           )}
@@ -456,13 +462,13 @@ export const SupplierQuotationsPage: React.FC = () => {
         <div className="fixed inset-0 z-50 bg-primary/40 backdrop-blur-sm flex items-center justify-center p-4">
           <section className="bg-surface rounded-2xl shadow-2xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-4 border-b border-line">
-              <h2 className="text-base font-black text-ink">إنشاء طلب عروض أسعار جديد (RFQ)</h2>
+              <h2 className="text-base font-black text-ink">{p.rfqModalNewTitle}</h2>
               <button onClick={() => setNewRfqModal(false)} className="p-1.5 rounded-lg hover:bg-surface-sunken"><X className="w-5 h-5 text-muted" /></button>
             </div>
             <form onSubmit={handleCreateRfq} className="mt-4 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label htmlFor="rfq-due-date" className="block text-xs font-bold text-ink mb-1">تاريخ أقصى موعد لتلقي العروض (Due Date)</label>
+                  <label htmlFor="rfq-due-date" className="block text-xs font-bold text-ink mb-1">{p.rfqDueDateLabel}</label>
                   <input
                     id="rfq-due-date"
                     type="date"
@@ -472,13 +478,13 @@ export const SupplierQuotationsPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label htmlFor="rfq-notes" className="block text-xs font-bold text-ink mb-1">ملاحظات أو مواصفات خاصة للتوريد</label>
+                  <label htmlFor="rfq-notes" className="block text-xs font-bold text-ink mb-1">{p.rfqNotesLabel}</label>
                   <input
                     id="rfq-notes"
                     type="text"
                     value={rfqNotes}
                     onChange={(e) => setRfqNotes(e.target.value)}
-                    placeholder="مثال: شروط فحص كسر لا تتعدى 1%..."
+                    placeholder={p.rfqNotesPlaceholder}
                     className="w-full px-3 py-2 border rounded-xl text-sm"
                   />
                 </div>
@@ -487,13 +493,13 @@ export const SupplierQuotationsPage: React.FC = () => {
               {/* Items */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <div className="text-xs font-black text-ink">الأصناف المطلوبة لعروض الأسعار</div>
+                  <div className="text-xs font-black text-ink">{p.rfqLinesTitle}</div>
                   <button
                     type="button"
                     onClick={() => setRfqLines([...rfqLines, { productId: '', quantityM2: 100, notes: '' }])}
                     className="text-xs text-warning font-bold hover:underline"
                   >
-                    + إضافة صنف آخر
+                    {p.rfqAddLine}
                   </button>
                 </div>
                 <div className="space-y-2">
@@ -503,7 +509,7 @@ export const SupplierQuotationsPage: React.FC = () => {
                         aria-label={`الصنف ${idx + 1}`}
                         value={line.productId}
                         selectedLabel={products.find((product) => product.id === line.productId)?.name}
-                        ariaLabel={`استعراض أصناف طلب عرض السعر للسطر ${idx + 1}`}
+                        ariaLabel={`استعراض ${p.itemsNoun} ${p.supplierQuotationNoun} للسطر ${idx + 1}`}
                         onChange={(productId, selectedProduct) => {
                           const updated = [...rfqLines];
                           updated[idx].productId = productId;
@@ -543,10 +549,10 @@ export const SupplierQuotationsPage: React.FC = () => {
 
               <div className="flex justify-end gap-2 pt-4 border-t border-line">
                 <button type="button" onClick={() => setNewRfqModal(false)} className="px-4 py-2 bg-surface-sunken rounded-xl text-xs font-bold text-ink">
-                  إلغاء
+                  {c.cancelLabel}
                 </button>
                 <button type="submit" className="px-5 py-2 bg-warning text-white rounded-xl text-xs font-black shadow-md shadow-warning/20">
-                  حفظ وطرح طلب العروض
+                  {p.rfqSubmitNew}
                 </button>
               </div>
             </form>
@@ -560,15 +566,15 @@ export const SupplierQuotationsPage: React.FC = () => {
           <section className="bg-surface rounded-2xl shadow-2xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-4 border-b border-line">
               <div>
-                <h2 className="text-base font-black text-ink">تسجيل عرض سعر مورد لـ {selectedRfq.rfqNumber}</h2>
-                <p className="text-xs text-muted">إدخال الأسعار وشروط الدفع المقترحة من المصنع/المورد للمقارنة</p>
+                <h2 className="text-base font-black text-ink">{purchasingTpl(p.rfqQuoteModalTitleTemplate, { number: selectedRfq.rfqNumber })}</h2>
+                <p className="text-xs text-muted">{p.rfqQuoteModalDesc}</p>
               </div>
               <button onClick={() => setQuoteModal(false)} className="p-1.5 rounded-lg hover:bg-surface-sunken"><X className="w-5 h-5 text-muted" /></button>
             </div>
             <form onSubmit={handleSubmitQuote} className="mt-4 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="quote-supplier" className="block text-xs font-bold text-ink mb-1">المورد / المصنع المقدم للعرض</label>
+                  <label htmlFor="quote-supplier" className="block text-xs font-bold text-ink mb-1">{p.rfqSupplierLabel}</label>
                   <select
                     id="quote-supplier"
                     value={selectedSupplierId}
@@ -577,12 +583,12 @@ export const SupplierQuotationsPage: React.FC = () => {
                     className="w-full px-3 py-2 border rounded-xl text-xs font-bold bg-surface"
                   >
                     {suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name} ({s.companyName || 'شركة'})</option>
+                      <option key={s.id} value={s.id}>{s.name} ({s.companyName || p.rfqSupplierFallback})</option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="quote-number" className="block text-xs font-bold text-ink mb-1">رقم عرض سعر المورد</label>
+                  <label htmlFor="quote-number" className="block text-xs font-bold text-ink mb-1">{p.rfqQuoteNumberHeader}</label>
                   <input
                     id="quote-number"
                     type="text"
@@ -593,7 +599,7 @@ export const SupplierQuotationsPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label htmlFor="quote-delivery-days" className="block text-xs font-bold text-ink mb-1">مدة التوريد (أيام عمل)</label>
+                  <label htmlFor="quote-delivery-days" className="block text-xs font-bold text-ink mb-1">{p.rfqDeliveryDaysLabel}</label>
                   <input
                     id="quote-delivery-days"
                     type="number"
@@ -604,29 +610,29 @@ export const SupplierQuotationsPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label htmlFor="quote-payment-terms" className="block text-xs font-bold text-ink mb-1">شروط الدفع المقترحة</label>
+                  <label htmlFor="quote-payment-terms" className="block text-xs font-bold text-ink mb-1">{p.rfqPaymentTermsLabel}</label>
                   <input
                     id="quote-payment-terms"
                     type="text"
                     value={paymentTerms}
                     onChange={(e) => setPaymentTerms(e.target.value)}
-                    placeholder="مثال: نقدي عند الاستلام / آجل 45 يوم"
+                    placeholder={p.rfqPaymentTermsPlaceholder}
                     className="w-full px-3 py-2 border rounded-xl text-xs"
                   />
                 </div>
                 <div>
-                  <label htmlFor="quote-quality-rating" className="block text-xs font-bold text-ink mb-1">درجة الجودة والفرز</label>
+                  <label htmlFor="quote-quality-rating" className="block text-xs font-bold text-ink mb-1">{p.rfqQualityLabel2}</label>
                   <input
                     id="quote-quality-rating"
                     type="text"
                     value={qualityRating}
                     onChange={(e) => setQualityRating(e.target.value)}
-                    placeholder="فرز أول أ / سوبر..."
+                    placeholder={p.rfqQualityPlaceholder}
                     className="w-full px-3 py-2 border rounded-xl text-xs"
                   />
                 </div>
                 <div>
-                  <label htmlFor="quote-valid-until" className="block text-xs font-bold text-ink mb-1">صلاحية العرض حتى تاريخ</label>
+                  <label htmlFor="quote-valid-until" className="block text-xs font-bold text-ink mb-1">{p.rfqValidUntilLabel}</label>
                   <input
                     id="quote-valid-until"
                     type="date"
@@ -639,13 +645,13 @@ export const SupplierQuotationsPage: React.FC = () => {
 
               {/* Price per item */}
               <div className="pt-2">
-                <div className="block text-xs font-black text-ink mb-2">أسعار الأصناف في هذا العرض:</div>
+                <div className="block text-xs font-black text-ink mb-2">{p.rfqPricesTitle}</div>
                 <div className="space-y-2">
                   {quoteItems.map((qi, idx) => (
                     <div key={qi.productId} className="flex items-center justify-between p-3 border rounded-xl bg-surface-muted text-xs">
                       <div className="font-bold text-ink">{qi.productName} <span className="text-muted font-normal">({formatProductQuantity(qi.quantityM2, qi)})</span></div>
                       <div className="flex items-center gap-2">
-                        <span>السعر / {getProductUnitLabel(qi)}:</span>
+                        <span>{p.rfqPricePerUnitLabel} {getProductUnitLabel(qi)}:</span>
                         <input
                           type="number"
                           step="0.01"
@@ -664,17 +670,17 @@ export const SupplierQuotationsPage: React.FC = () => {
                   ))}
                 </div>
                 <div className="mt-3 p-3 bg-warning-soft rounded-xl text-xs font-bold text-warning flex justify-between">
-                  <span>إجمالي قيمة هذا العرض:</span>
+                  <span>{p.rfqQuoteTotalLabel}</span>
                   <span>{fmt(quoteItems.reduce((s, it) => s + it.quantityM2 * it.unitCost, 0))}</span>
                 </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-4 border-t border-line">
                 <button type="button" onClick={() => setQuoteModal(false)} className="px-4 py-2 bg-surface-sunken rounded-xl text-xs font-bold text-ink">
-                  إلغاء
+                  {c.cancelLabel}
                 </button>
                 <button type="submit" className="px-5 py-2 bg-success text-white rounded-xl text-xs font-black shadow-md shadow-success/20">
-                  حفظ وإدراج العرض للمقارنة
+                  {p.rfqSubmitQuote}
                 </button>
               </div>
             </form>

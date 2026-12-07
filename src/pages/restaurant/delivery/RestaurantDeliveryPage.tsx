@@ -17,6 +17,7 @@ import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { isWhatsAppConfigured, sendWhatsAppText } from '../../../services/domains/restaurant/WhatsAppService';
+import { usePermission } from '../../../hooks/domains/auth/usePermission';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const STATUS_LABEL: Record<RestaurantDeliveryStatus, string> = {
@@ -57,12 +58,27 @@ const waOrderText = (o: RestaurantDeliveryOrder) =>
   `مرحباً ${o.customerName}، تحديث طلب التوصيل ${o.orderNumber}: الحالة الآن «${STATUS_LABEL[o.status]}».` +
   (o.driverName ? ` المندوب: ${o.driverName}.` : '');
 
+/** Status-specific WhatsApp notification text sent automatically on transitions. */
+const waStatusText = (o: RestaurantDeliveryOrder, status: RestaurantDeliveryStatus) => {
+  const base = `مرحباً ${o.customerName}، تحديث طلب التوصيل ${o.orderNumber}: ${STATUS_LABEL[status]}.`;
+  const extra =
+    status === 'OUT_FOR_DELIVERY' ? (o.driverName ? ` المندوب في الطريق: ${o.driverName}.` : '') :
+    status === 'DELIVERED' ? ' شكراً لتعاملكم معنا.' :
+    status === 'CANCELLED' ? ' نعتذر عن الإلغاء.' :
+    status === 'FAILED' ? ' تعذر إتمام التوصيل، سيتواصل معك المطعم.' : '';
+  return base + extra;
+};
+
 interface ZoneForm { id?: string; name: string; fee: number; isActive: boolean; boundaries: string; minOrder: number; etaMinutes: number; branchIds: string[] }
 const emptyZone: ZoneForm = { name: '', fee: 0, isActive: true, boundaries: '', minOrder: 0, etaMinutes: 45, branchIds: [] };
 interface DriverForm { deliveryId: string; driverId: string; changing: boolean }
 
 export const RestaurantDeliveryPage: React.FC = () => {
   const toast = useToast();
+  const can = usePermission();
+  const canManage = can('restaurant.delivery.manage');
+  const canAssign = can('restaurant.delivery.assign');
+  const canZoneManage = can('restaurant.delivery.manage');
   const service = useMemo(() => new RestaurantDeliveryService(), []);
   const [tab, setTab] = useState<'orders' | 'zones'>('orders');
   const [statusFilter, setStatusFilter] = useState<RestaurantDeliveryStatus | 'ALL'>('ALL');
@@ -129,13 +145,26 @@ export const RestaurantDeliveryPage: React.FC = () => {
     if (href) window.open(href, '_blank', 'noreferrer');
   };
 
+  /** Fire-and-forget WhatsApp Cloud API notification when configured. */
+  const notifyStatusWhatsApp = (o: RestaurantDeliveryOrder, status: RestaurantDeliveryStatus) => {
+    if (!o.phone) return;
+    void (async () => {
+      if (!(await isWhatsAppConfigured())) return;
+      const res = await sendWhatsAppText(o.phone ?? '', waStatusText(o, status));
+      if (!res.ok) toast.error('تعذر إشعار العميل عبر واتساب', res.error);
+    })();
+  };
+
   const shownOrders = orders.filter((o) => !search.trim()
     || `${o.orderNumber} ${o.customerName} ${o.phone ?? ''} ${o.driverName ?? ''}`.toLowerCase().includes(search.trim().toLowerCase()));
 
   const submitPrompt = (value: string) => {
     if (!prompt) return;
+    const to = prompt.kind === 'proof' ? 'DELIVERED' : prompt.kind === 'fail' ? 'FAILED' : 'CANCELLED';
     try {
-      service.updateDeliveryStatus(prompt.id, prompt.kind === 'proof' ? 'DELIVERED' : prompt.kind === 'fail' ? 'FAILED' : 'CANCELLED', value || undefined);
+      service.updateDeliveryStatus(prompt.id, to, value || undefined);
+      const order = orders.find((o) => o.id === prompt.id);
+      if (order) notifyStatusWhatsApp(order, to);
       load();
     } catch (e: any) { toast.error(e?.message); }
     finally { setPrompt(null); }
@@ -154,32 +183,39 @@ export const RestaurantDeliveryPage: React.FC = () => {
     {
       key: 'actions', header: '', render: (o) => (
         <div className="flex flex-wrap gap-1">
-          {['NEW', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY'].includes(o.status) && (
+          {canAssign && ['NEW', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY'].includes(o.status) && (
             <Button size="sm" variant="secondary" leadingIcon={<UserCheck size={13} />}
               onClick={() => setDriverForm({ deliveryId: o.id, driverId: o.driverId ?? '', changing: !!o.driverName })}>
               {o.driverName ? 'تغيير المندوب' : 'تعيين مندوب'}
             </Button>
           )}
-          {NEXT[o.status] && (
-            <Button size="sm" variant="primary" onClick={() => { try { service.updateDeliveryStatus(o.id, NEXT[o.status]!.to); load(); } catch (e: any) { toast.error(e?.message); } }}>
+          {canManage && NEXT[o.status] && (
+            <Button size="sm" variant="primary" onClick={() => {
+              try {
+                const to = NEXT[o.status]!.to;
+                service.updateDeliveryStatus(o.id, to);
+                notifyStatusWhatsApp(o, to);
+                load();
+              } catch (e: any) { toast.error(e?.message); }
+            }}>
               {NEXT[o.status]!.label}
             </Button>
           )}
-          {o.status === 'NEW' && (
+          {canManage && o.status === 'NEW' && (
             <Button size="sm" variant="ghost" className="text-danger" leadingIcon={<XCircle size={13} />}
               onClick={() => setPrompt({ kind: 'cancel', id: o.id })}>رفض الطلب</Button>
           )}
-          {o.status === 'OUT_FOR_DELIVERY' && (
+          {canManage && o.status === 'OUT_FOR_DELIVERY' && (
             <>
               <Button size="sm" variant="secondary" leadingIcon={<PackageCheck size={13} />} onClick={() => setPrompt({ kind: 'proof', id: o.id })}>تأكيد التسليم</Button>
               <Button size="sm" variant="ghost" className="text-danger" leadingIcon={<AlertTriangle size={13} />} onClick={() => setPrompt({ kind: 'fail', id: o.id })}>فشل التسليم</Button>
             </>
           )}
-          {o.status === 'FAILED' && (
+          {canManage && o.status === 'FAILED' && (
             <Button size="sm" variant="secondary" leadingIcon={<Undo2 size={13} />}
               onClick={() => { try { service.updateDeliveryStatus(o.id, 'NEW'); toast.success('أُعيد الطلب للمطعم'); load(); } catch (e: any) { toast.error(e?.message); } }}>إعادة للمطعم</Button>
           )}
-          {!['DELIVERED', 'CANCELLED', 'NEW'].includes(o.status) && (
+          {canManage && !['DELIVERED', 'CANCELLED', 'NEW'].includes(o.status) && (
             <Button size="sm" variant="ghost" className="text-danger" leadingIcon={<XCircle size={13} />}
               onClick={() => setPrompt({ kind: 'cancel', id: o.id })}>إلغاء</Button>
           )}
@@ -205,9 +241,10 @@ export const RestaurantDeliveryPage: React.FC = () => {
     {
       key: 'actions', header: '', render: (z) => (
         <div className="flex gap-1">
-          <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<MapPin size={14} />}
+          {canZoneManage && <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<MapPin size={14} />}
             onClick={() => setZoneForm({ id: z.id, name: z.name, fee: z.fee, isActive: z.isActive, boundaries: z.boundaries ?? '', minOrder: z.minOrder, etaMinutes: z.etaMinutes, branchIds: z.branchIds })} />
-          <Button size="sm" variant="ghost" className="text-danger" onClick={() => setDeleteZone(z)}>حذف</Button>
+          }
+          {canZoneManage && <Button size="sm" variant="ghost" className="text-danger" onClick={() => setDeleteZone(z)}>حذف</Button>}
         </div>
       ),
     },
@@ -230,7 +267,7 @@ export const RestaurantDeliveryPage: React.FC = () => {
               disabled={tab !== 'orders'}
             />
             <Button variant="secondary" onClick={() => setTab(tab === 'orders' ? 'zones' : 'orders')}>{tab === 'orders' ? 'المناطق' : 'الطلبات'}</Button>
-            {tab === 'zones' && <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setZoneForm({ ...emptyZone })}>منطقة جديدة</Button>}
+            {tab === 'zones' && canZoneManage && <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setZoneForm({ ...emptyZone })}>منطقة جديدة</Button>}
           </div>
         } />
 

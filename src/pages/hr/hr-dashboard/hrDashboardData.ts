@@ -362,7 +362,8 @@ export async function buildFactoryHrDashboardData(canViewFinancials: boolean): P
     return db.query<{ name: string }>(
       `SELECT ${EMP_NAME} AS name
        FROM employee_leave_requests l JOIN employees e ON e.id = l.employee_id
-       WHERE l.status = 'PENDING' AND ${leaveScope.clause} AND ${leaveDeptScope.clause}`,
+       WHERE l.workflow_status IN ('PENDING', 'RETURNED_FOR_EDIT', 'DOCUMENT_REQUESTED')
+         AND ${leaveScope.clause} AND ${leaveDeptScope.clause}`,
       [...leaveScope.params, ...leaveDeptScope.params]
     );
   }, []);

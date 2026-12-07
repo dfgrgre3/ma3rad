@@ -1,0 +1,215 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { BellRing, BellOff, RefreshCw } from 'lucide-react';
+import { PageHeader } from '../../../components/ui/PageHeader';
+import { Card } from '../../../components/ui/Card';
+import { Button } from '../../../components/ui/Button';
+import { AuthService } from '../../../services/domains/auth/AuthService';
+import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
+import { usePermission } from '../../../hooks/domains/auth/usePermission';
+import {
+  RestaurantAlertsService,
+  type AlertScan, type AlertSeverity, type DashboardAlert,
+} from '../../../services/domains/restaurant/RestaurantAlertsService';
+import { addLocalDays, localDateString } from '../../../utils/shared/date';
+
+type PeriodKey = 'today' | 'last7' | 'last30';
+const PERIOD_LABEL: Record<PeriodKey, string> = { today: 'اليوم', last7: 'آخر 7 أيام', last30: 'آخر 30 يومًا' };
+const SEVERITY_LABEL: Record<AlertSeverity, string> = { CRITICAL: 'حرج', WARNING: 'تحذير', INFO: 'معلومة' };
+const SEVERITY_TONE: Record<AlertSeverity, string> = {
+  CRITICAL: 'border-danger-border bg-danger-soft text-danger',
+  WARNING: 'border-warning-border bg-warning-soft text-warning',
+  INFO: 'border-border bg-surface-muted',
+};
+const SNOOZE_MS = 60 * 60 * 1000;
+const REFRESH_MS = 60_000;
+
+const rangeOf = (period: PeriodKey) => {
+  const today = new Date();
+  const to = localDateString(today);
+  if (period === 'today') return { from: to, to };
+  return { from: localDateString(addLocalDays(today, period === 'last7' ? -6 : -29)), to };
+};
+
+const snoozeKey = (userId: string | undefined) => `restaurant.alerts.snoozed.v1.${userId ?? 'anon'}`;
+const loadSnoozed = (userId: string | undefined): Record<string, number> => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(snoozeKey(userId)) ?? '{}') as Record<string, number>;
+    const now = Date.now();
+    return Object.fromEntries(Object.entries(raw).filter(([, until]) => typeof until === 'number' && until > now));
+  } catch { return {}; }
+};
+
+export const RestaurantAlertsCenterPage: React.FC = () => {
+  const navigate = useNavigate();
+  const can = usePermission();
+  const user = AuthService.getCurrentUser();
+  const service = useMemo(() => new RestaurantAlertsService(), []);
+  const branchAccess = useMemo(() => new BranchAccessService(), []);
+
+  const [period, setPeriod] = useState<PeriodKey>('today');
+  const [scan, setScan] = useState<AlertScan | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [severity, setSeverity] = useState<AlertSeverity | ''>('');
+  const [owner, setOwner] = useState('');
+  const [showSnoozed, setShowSnoozed] = useState(false);
+  const [snoozed, setSnoozed] = useState<Record<string, number>>(() => loadSnoozed(user?.id));
+
+  const branchName = useMemo(() => {
+    try {
+      const id = branchAccess.getCurrentBranchId();
+      return branchAccess.getSelectableBranches().find((b) => b.id === id)?.name ?? '';
+    } catch { return ''; }
+  }, [branchAccess]);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const range = rangeOf(period);
+      let lanDevices: Array<{ name: string; deviceCode: string; lastSeenAt: string | null; online: boolean }> | null = null;
+      try {
+        const info = await window.ceramisys?.lanHost?.getInfo?.();
+        if (info?.running) lanDevices = info.devices.filter((d) => !d.revoked);
+      } catch { lanDevices = null; }
+      setScan(service.scan({
+        dateFrom: range.from, dateTo: range.to, canPurchase: can('purchases.create'), lanDevices,
+      }));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذر فحص التنبيهات.');
+    } finally {
+      setLoading(false);
+      setSnoozed(loadSnoozed(user?.id));
+    }
+  }, [period, service, can, user?.id]);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  const snooze = (id: string) => {
+    const next = { ...loadSnoozed(user?.id), [id]: Date.now() + SNOOZE_MS };
+    try { localStorage.setItem(snoozeKey(user?.id), JSON.stringify(next)); } catch { /* storage unavailable */ }
+    setSnoozed(next);
+  };
+  const unsnooze = (id: string) => {
+    const next = { ...loadSnoozed(user?.id) };
+    delete next[id];
+    try { localStorage.setItem(snoozeKey(user?.id), JSON.stringify(next)); } catch { /* storage unavailable */ }
+    setSnoozed(next);
+  };
+
+  const all = useMemo(() => scan?.alerts ?? [], [scan]);
+  const owners = useMemo(() => [...new Set(all.map((a) => a.owner))], [all]);
+  const counts = useMemo(() => ({
+    CRITICAL: all.filter((a) => a.severity === 'CRITICAL').length,
+    WARNING: all.filter((a) => a.severity === 'WARNING').length,
+    INFO: all.filter((a) => a.severity === 'INFO').length,
+  }), [all]);
+  const visible: DashboardAlert[] = all.filter((a) =>
+    (!severity || a.severity === severity)
+    && (!owner || a.owner === owner)
+    && (showSnoozed || !snoozed[a.id]));
+  const hiddenBySnooze = all.filter((a) => snoozed[a.id]).length;
+  const time = scan ? new Date(scan.scannedAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '—';
+
+  return (
+    <div className="space-y-4 p-4" dir="rtl">
+      <PageHeader
+        title="مركز التنبيهات"
+        description={`كل ما يحتاج تدخلًا الآن${branchName ? ` · ${branchName}` : ''} · آخر فحص ${time}`}
+        icon={<BellRing className="h-5 w-5" />}
+        actions={(
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" onClick={() => navigate('/restaurant')}>لوحة التحكم</Button>
+            <Button size="sm" variant="secondary" onClick={() => void refresh()} disabled={loading}>
+              <RefreshCw className="ml-1 h-3.5 w-3.5" /> تحديث
+            </Button>
+          </div>
+        )}
+      />
+
+      <div className="grid grid-cols-3 gap-3">
+        {(['CRITICAL', 'WARNING', 'INFO'] as AlertSeverity[]).map((s) => (
+          <button
+            key={s} type="button" onClick={() => setSeverity(severity === s ? '' : s)}
+            className={`rounded-xl border p-3 text-right transition ${SEVERITY_TONE[s]} ${severity === s ? 'ring-2 ring-[var(--win-accent)]' : ''}`}
+          >
+            <div className="text-[11px] font-semibold">{SEVERITY_LABEL[s]}</div>
+            <div className="text-2xl font-extrabold">{counts[s]}</div>
+          </button>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex rounded-lg border p-0.5" role="group" aria-label="فترة الفحص">
+          {(Object.keys(PERIOD_LABEL) as PeriodKey[]).map((p) => (
+            <button
+              key={p} type="button" onClick={() => setPeriod(p)}
+              className={`rounded-md px-3 py-1 text-xs font-bold ${period === p ? 'bg-[var(--win-accent)] text-white' : 'text-muted hover:bg-surface'}`}
+            >{PERIOD_LABEL[p]}</button>
+          ))}
+        </div>
+        <select className="rounded-lg border px-2 py-1.5 text-xs" value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="المسؤول">
+          <option value="">كل الجهات المسؤولة</option>
+          {owners.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+        {hiddenBySnooze > 0 && (
+          <label className="flex items-center gap-1 text-[11px] font-bold">
+            <input type="checkbox" checked={showSnoozed} onChange={(e) => setShowSnoozed(e.target.checked)} />
+            إظهار المؤجلة ({hiddenBySnooze})
+          </label>
+        )}
+        <span className="mr-auto text-[10px] text-muted">يتجدد الفحص كل دقيقة · التأجيل ساعة واحدة ويُحفظ على هذا الجهاز</span>
+      </div>
+
+      {error && <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-xs font-bold text-danger">{error}</div>}
+      {scan && scan.unavailable.length > 0 && (
+        <div className="rounded-xl border border-warning-border bg-warning-soft p-3 text-[11px] text-warning">
+          لم يُفحص: {scan.unavailable.join('، ')} — قد يكون السبب نقص صلاحية أو تعطيل الوحدة، وبالتالي لا تظهر تنبيهاتها.
+        </div>
+      )}
+
+      {visible.length === 0 ? (
+        <Card className="p-8 text-center text-xs text-muted">
+          {loading ? 'جارٍ الفحص…' : all.length === 0 ? 'لا توجد تنبيهات تتطلب تدخلًا الآن' : 'لا توجد تنبيهات تطابق الفلاتر'}
+        </Card>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {visible.map((a) => {
+            const isSnoozed = Boolean(snoozed[a.id]);
+            return (
+              <div key={a.id} className={`rounded-xl border p-3 ${SEVERITY_TONE[a.severity]} ${isSnoozed ? 'opacity-60' : ''}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-xs font-bold">{a.title}</div>
+                  <span className="rounded-full bg-white/70 px-2 py-0.5 text-[10px] font-bold">{SEVERITY_LABEL[a.severity]}</span>
+                </div>
+                <p className="mt-1 text-[11px] leading-5">{a.detail}</p>
+                <div className="mt-1 flex flex-wrap gap-x-3 text-[10px] opacity-80">
+                  <span>الفرع: {branchName || '—'}</span>
+                  <span>الوقت: {time}</span>
+                  <span>المسؤول: {a.owner}</span>
+                </div>
+                <div className="mt-2 flex items-center gap-3">
+                  <button className="text-[11px] font-bold underline" onClick={() => navigate(a.actionPath)}>{a.actionLabel}</button>
+                  {isSnoozed ? (
+                    <button className="text-[11px] underline" onClick={() => unsnooze(a.id)}>إلغاء التأجيل</button>
+                  ) : (
+                    <button className="flex items-center gap-1 text-[11px] underline" onClick={() => snooze(a.id)}>
+                      <BellOff className="h-3 w-3" />تأجيل ساعة
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default RestaurantAlertsCenterPage;

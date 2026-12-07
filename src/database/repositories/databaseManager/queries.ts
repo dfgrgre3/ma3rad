@@ -1,5 +1,5 @@
 import type { DatabaseManager } from '../databaseManager';
-import { LEGACY_X86_BUILD } from './constants';
+import { assertReplicaWriteAllowed, LEGACY_X86_BUILD } from './constants';
 import type { DatabaseManagerInternals } from './internals';
 import { forwardMutation, markDirty } from './mutationSync';
 
@@ -82,6 +82,7 @@ export function query<T = any>(host: DatabaseManager, sql: string, params: any[]
 }
 
 export function run(host: DatabaseManager, sql: string, params: any[] = []): void {
+  assertReplicaWriteAllowed(sql);
   const h = host as unknown as DatabaseManagerInternals;
   trackQuery(host, sql, () => {
     clearQueryCache(host);

@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  AlertTriangle, CheckCircle2, Clock, FileText, History, PackageCheck,
-  Paperclip, ShieldAlert, ShieldCheck, ShoppingCart, StickyNote,
+  AlertTriangle, FileText, History, PackageCheck,
+  Paperclip, ShieldCheck, ShoppingCart, StickyNote,
 } from 'lucide-react';
 import {
   ProcurementService, type GoodsReceiptRow, type GoodsReceiptItem,
@@ -15,15 +15,9 @@ import {
 } from '../../../components/documents/DocumentStandardSections';
 import { DataTable } from '../../../components/ui/DataTable';
 import { formatProductQuantity } from '../../../utils/products/productUnits';
+import { usePurchasingActivityCopy, purchasingTpl } from '../../../config/purchasingActivityCopy';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0);
-
-const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.ElementType }> = {
-  ACCEPTED: { label: 'استلام مطابق بالكامل', color: 'bg-success-soft text-success border-success-border', icon: CheckCircle2 },
-  ACCEPTED_WITH_REMARKS: { label: 'استلام به عيوب/نقص', color: 'bg-warning-soft text-warning border-warning-border', icon: AlertTriangle },
-  REJECTED: { label: 'مرفوض كلياً', color: 'bg-danger-soft text-danger border-danger-border', icon: ShieldAlert },
-  PENDING_INSPECTION: { label: 'قيد الفحص المخزني', color: 'bg-accent-soft text-primary border-accent-border', icon: Clock },
-};
 
 const Info: React.FC<{ label: string; value: React.ReactNode; sub?: React.ReactNode }> = ({ label, value, sub }) => (
   <div className="bg-surface-muted border border-line rounded-xl p-3">
@@ -45,6 +39,9 @@ export const GoodsReceiptDetailPage: React.FC = () => {
   const user = AuthService.getCurrentUser();
   const canLinkDocs = PermissionService.can(user, 'ui.documents.documents.update');
   const canClaims = PermissionService.can(user, 'ui.purchases.claims.view') || PermissionService.can(user, 'ui.purchases.claims.create');
+  const p = usePurchasingActivityCopy();
+  const grnStatusLabel = (s: string) =>
+    s === 'ACCEPTED' ? p.grnStatusAccepted : s === 'ACCEPTED_WITH_REMARKS' ? p.grnStatusRemarks : s === 'REJECTED' ? p.grnStatusRejected : p.grnStatusPending;
 
   const [receipt, setReceipt] = useState<(GoodsReceiptRow & { items: GoodsReceiptItem[] }) | null>(null);
   const [loading, setLoading] = useState(true);
@@ -58,12 +55,12 @@ export const GoodsReceiptDetailPage: React.FC = () => {
       const full = service.getGoodsReceiptById(id);
       if (!full) {
         setReceipt(null);
-        setError('إذن الاستلام غير موجود.');
+        setError(p.grdNotFound);
       } else {
         setReceipt(full);
       }
     } catch (err: any) {
-      setError(err?.message || 'تعذر تحميل إذن الاستلام.');
+      setError(err?.message || p.grdLoadError);
     } finally {
       setLoading(false);
     }
@@ -73,18 +70,16 @@ export const GoodsReceiptDetailPage: React.FC = () => {
 
   const totalsByUnit = useMemo(() => receipt?.quantityBreakdown || [], [receipt]);
   const hasDiscrepancy = !!receipt && (receipt.totalDamagedM2 > 0 || receipt.totalShortageM2 > 0);
-  const statusCfg = receipt ? (STATUS_CONFIG[receipt.status] || { label: receipt.status, color: 'bg-surface-sunken', icon: CheckCircle2 }) : null;
-
   const actions: DocumentShellAction[] = useMemo(() => {
     if (!receipt) return [];
     return [
       {
-        id: 'po', label: 'أمر الشراء', icon: ShoppingCart, tone: 'primary',
+        id: 'po', label: p.grdActionPo, icon: ShoppingCart, tone: 'primary',
         visible: !!receipt.purchaseOrderId,
         onClick: () => navigate(`/purchases/orders/${receipt.purchaseOrderId}`),
       },
       {
-        id: 'claims', label: 'فتح المطالبات', icon: AlertTriangle, tone: 'danger',
+        id: 'claims', label: p.grdActionClaims, icon: AlertTriangle, tone: 'danger',
         visible: hasDiscrepancy && canClaims,
         onClick: () => navigate('/purchases/claims'),
       },
@@ -95,24 +90,24 @@ export const GoodsReceiptDetailPage: React.FC = () => {
   const overviewTab = receipt ? (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <Info label="المورد" value={receipt.supplierName || '—'} />
-        <Info label="المخزن المستلم" value={receipt.warehouseName || '—'} />
-        <Info label="تاريخ الاستلام" value={receipt.date} sub={receipt.createdAt ? `أُنشئ: ${new Date(receipt.createdAt).toLocaleString('ar-EG')}` : undefined} />
-        <Info label="حالة الفحص" value={statusCfg?.label} />
-        <Info label="أمر الشراء" value={receipt.orderNumber || '—'} sub={receipt.purchaseOrderId ? 'مرتبط بأمر شراء' : 'استلام مستقل'} />
-        <Info label="إذن التسليم" value={receipt.deliveryNoteNumber || '—'} />
-        <Info label="المركبة / السائق" value={receipt.vehicleNumber || '—'} sub={receipt.driverName || undefined} />
-        <Info label="تم الفحص بواسطة" value={receipt.inspectedByName || receipt.createdByName || '—'} />
+        <Info label={p.grdInfoSupplier} value={receipt.supplierName || '—'} />
+        <Info label={p.grdInfoWarehouse} value={receipt.warehouseName || '—'} />
+        <Info label={p.grdInfoDate} value={receipt.date} sub={receipt.createdAt ? `${p.grdInfoCreated} ${new Date(receipt.createdAt).toLocaleString('ar-EG')}` : undefined} />
+        <Info label={p.grdInfoStatus} value={receipt.status ? grnStatusLabel(receipt.status) : '—'} />
+        <Info label={p.grdInfoOrder} value={receipt.orderNumber || '—'} sub={receipt.purchaseOrderId ? p.grdLinkedToPo : p.grdStandalone} />
+        <Info label={p.grdInfoDeliveryNote} value={receipt.deliveryNoteNumber || '—'} />
+        <Info label={p.grdInfoVehicle} value={receipt.vehicleNumber || '—'} sub={receipt.driverName || undefined} />
+        <Info label={p.grdInfoInspectedBy} value={receipt.inspectedByName || receipt.createdByName || '—'} />
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {totalsByUnit.map((unit) => (
           <div key={unit.unitLabel} className="bg-surface-muted border border-line rounded-xl p-3 text-xs space-y-1">
             <div className="font-black text-ink">{unit.unitLabel}</div>
-            <div className="flex justify-between"><span className="text-muted">المستلم</span><span className="font-mono">{fmt(unit.totalReceived)}</span></div>
-            <div className="flex justify-between"><span className="text-success">السليم</span><span className="font-mono font-bold">{fmt(unit.totalAccepted)}</span></div>
-            <div className="flex justify-between"><span className="text-danger">التالف</span><span className="font-mono">{fmt(unit.totalDamaged)}</span></div>
-            <div className="flex justify-between"><span className="text-warning">العجز</span><span className="font-mono">{fmt(unit.totalShortage)}</span></div>
+            <div className="flex justify-between"><span className="text-muted">{p.grdUnitReceived}</span><span className="font-mono">{fmt(unit.totalReceived)}</span></div>
+            <div className="flex justify-between"><span className="text-success">{p.grdUnitAccepted}</span><span className="font-mono font-bold">{fmt(unit.totalAccepted)}</span></div>
+            <div className="flex justify-between"><span className="text-danger">{p.grdUnitDamaged}</span><span className="font-mono">{fmt(unit.totalDamaged)}</span></div>
+            <div className="flex justify-between"><span className="text-warning">{p.grdUnitShortage}</span><span className="font-mono">{fmt(unit.totalShortage)}</span></div>
           </div>
         ))}
       </div>
@@ -120,12 +115,12 @@ export const GoodsReceiptDetailPage: React.FC = () => {
       {hasDiscrepancy && (
         <div className="bg-danger-soft border border-danger-border rounded-xl p-3 text-xs text-danger flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          يوجد كسر/تلف أو عجز توريد موثق — تالف {fmt(receipt.totalDamagedM2)} · عجز {fmt(receipt.totalShortageM2)}. يمكن رفع مطالبة رسمية لخصم القيمة من رصيد المورد.
+          {purchasingTpl(p.grdDiscrepancyWarningTemplate, { damaged: fmt(receipt.totalDamagedM2), shortage: fmt(receipt.totalShortageM2) })}
         </div>
       )}
       {receipt.notes && (
         <div className="bg-warning-soft border border-warning-border rounded-xl p-3 text-[11px] text-warning">
-          <b>ملاحظات:</b> {receipt.notes}
+          <b>{p.grdNotesLabel}</b> {receipt.notes}
         </div>
       )}
     </div>
@@ -134,28 +129,28 @@ export const GoodsReceiptDetailPage: React.FC = () => {
   const itemsTab = receipt ? (
     <div className="border border-line rounded-xl overflow-x-auto">
       <DataTable
-        ariaLabel="أصناف إذن الاستلام"
+        ariaLabel={p.grdTableAria}
         rows={receipt.items}
         rowKey={(it: GoodsReceiptItem) => String(it.id)}
         minWidth={900}
         dense
         tableClassName="text-[11px]"
         columns={[
-          { key: 'product', header: 'الصنف', render: (it: GoodsReceiptItem) => <span className="font-bold text-ink">{it.productName}<div className="text-[9px] text-muted font-normal">{it.productSku || ''}</div></span> },
-          { key: 'lot', header: 'رقم التشغيلة (Lot)', render: (it: GoodsReceiptItem) => <span className="font-mono font-bold">{it.batchNumber || '—'}</span> },
-          { key: 'tone', header: 'الشيد (Tone)', render: (it: GoodsReceiptItem) => <span className="font-bold text-primary">{it.toneShade || 'STD'}</span> },
-          { key: 'cal', header: 'الكاليبر', render: (it: GoodsReceiptItem) => <span className="font-bold">{it.caliber || '0'}</span> },
-          { key: 'grade', header: 'الفرز', render: (it: GoodsReceiptItem) => <span>{it.grade}</span> },
-          { key: 'recv', header: 'المستلم', render: (it: GoodsReceiptItem) => <span className="font-semibold">{formatProductQuantity(Number(it.receivedQuantityM2), it)}</span> },
-          { key: 'ok', header: 'السليم (المقبول)', render: (it: GoodsReceiptItem) => <span className="font-black text-success">{formatProductQuantity(Number(it.acceptedQuantityM2), it)}</span> },
-          { key: 'dmg', header: 'التالف', render: (it: GoodsReceiptItem) => <span className="font-bold text-danger">{it.damagedQuantityM2 > 0 ? formatProductQuantity(Number(it.damagedQuantityM2), it) : '—'}</span> },
-          { key: 'short', header: 'العجز', render: (it: GoodsReceiptItem) => <span className="font-bold text-warning">{it.shortageQuantityM2 > 0 ? formatProductQuantity(Number(it.shortageQuantityM2), it) : '—'}</span> },
-          { key: 'verdict', header: 'الحكم', render: (it: GoodsReceiptItem) => (
+          { key: 'product', header: p.grdColProduct, render: (it: GoodsReceiptItem) => <span className="font-bold text-ink">{it.productName}<div className="text-[9px] text-muted font-normal">{it.productSku || ''}</div></span> },
+          { key: 'lot', header: p.grdColLot, render: (it: GoodsReceiptItem) => <span className="font-mono font-bold">{it.batchNumber || '—'}</span> },
+          { key: 'tone', header: p.grdColTone, render: (it: GoodsReceiptItem) => <span className="font-bold text-primary">{it.toneShade || 'STD'}</span> },
+          { key: 'cal', header: p.grdColCaliber, render: (it: GoodsReceiptItem) => <span className="font-bold">{it.caliber || '0'}</span> },
+          { key: 'grade', header: p.grdColGrade, render: (it: GoodsReceiptItem) => <span>{it.grade}</span> },
+          { key: 'recv', header: p.grdColReceived, render: (it: GoodsReceiptItem) => <span className="font-semibold">{formatProductQuantity(Number(it.receivedQuantityM2), it)}</span> },
+          { key: 'ok', header: p.grdColAccepted, render: (it: GoodsReceiptItem) => <span className="font-black text-success">{formatProductQuantity(Number(it.acceptedQuantityM2), it)}</span> },
+          { key: 'dmg', header: p.grdColDamaged, render: (it: GoodsReceiptItem) => <span className="font-bold text-danger">{it.damagedQuantityM2 > 0 ? formatProductQuantity(Number(it.damagedQuantityM2), it) : '—'}</span> },
+          { key: 'short', header: p.grdColShortage, render: (it: GoodsReceiptItem) => <span className="font-bold text-warning">{it.shortageQuantityM2 > 0 ? formatProductQuantity(Number(it.shortageQuantityM2), it) : '—'}</span> },
+          { key: 'verdict', header: p.grdColVerdict, render: (it: GoodsReceiptItem) => (
             <span className={`text-[10px] font-bold ${it.qualityVerdict === 'PASS' ? 'text-success' : it.qualityVerdict === 'DEFECT' ? 'text-warning' : 'text-danger'}`}>
-              {it.qualityVerdict === 'PASS' ? 'سليم' : it.qualityVerdict === 'DEFECT' ? 'به عيب' : 'مرفوض'}
+              {it.qualityVerdict === 'PASS' ? p.grdVerdictPass : it.qualityVerdict === 'DEFECT' ? p.grdVerdictDefect : p.grdVerdictRejected}
             </span>
           ) },
-          { key: 'notes', header: 'ملاحظات الفحص', render: (it: GoodsReceiptItem) => <span className="text-muted">{it.inspectionNotes || '—'}</span> },
+          { key: 'notes', header: p.grdColNotes, render: (it: GoodsReceiptItem) => <span className="text-muted">{it.inspectionNotes || '—'}</span> },
         ]}
       />
     </div>
@@ -167,22 +162,22 @@ export const GoodsReceiptDetailPage: React.FC = () => {
       className="w-full flex items-center justify-between gap-3 bg-surface border border-line rounded-xl px-4 py-3 text-right hover:border-primary/40 transition"
     >
       <div className="min-w-0">
-        <div className="text-xs font-black text-ink">أمر الشراء {receipt.orderNumber || ''}</div>
-        <div className="text-[10px] text-muted mt-0.5">المستند الذي تم الاستلام ضده</div>
+        <div className="text-xs font-black text-ink">{purchasingTpl(p.grdRelatedOrderTitleTemplate, { number: receipt.orderNumber || '' })}</div>
+        <div className="text-[10px] text-muted mt-0.5">{p.grdRelatedOrderDesc}</div>
       </div>
       <ShoppingCart className="w-4 h-4 text-muted shrink-0" />
     </button>
   ) : (
-    <div className="py-10 text-center text-muted text-xs">استلام مستقل — لا يوجد أمر شراء مرتبط.</div>
+    <div className="py-10 text-center text-muted text-xs">{p.grdRelatedStandalone}</div>
   );
 
   const historyTab = receipt ? (
     <div className="relative pr-6 space-y-4">
       <div className="absolute right-[7px] top-1 bottom-1 w-px bg-line" />
       {[
-        { at: receipt.createdAt, label: 'إنشاء إذن الاستلام', detail: `بواسطة ${receipt.createdByName || 'النظام'}` },
-        receipt.deliveryNoteNumber ? { at: receipt.date, label: 'استلام فعلي من المورد', detail: receipt.deliveryNoteNumber } : null,
-        receipt.inspectedByName ? { at: receipt.createdAt, label: 'اكتمال الفحص المخزني', detail: receipt.inspectedByName } : null,
+        { at: receipt.createdAt, label: p.grdHistoryCreated, detail: purchasingTpl(p.grdHistoryCreatedByTemplate, { name: receipt.createdByName || 'النظام' }) },
+        receipt.deliveryNoteNumber ? { at: receipt.date, label: p.grdHistoryReceived, detail: receipt.deliveryNoteNumber } : null,
+        receipt.inspectedByName ? { at: receipt.createdAt, label: p.grdHistoryInspected, detail: receipt.inspectedByName } : null,
       ].filter(Boolean).map((entry: any, i) => (
         <div key={i} className="relative">
           <span className="absolute -right-[21px] top-1.5 w-3 h-3 rounded-full bg-primary border-2 border-surface" />
@@ -201,46 +196,46 @@ export const GoodsReceiptDetailPage: React.FC = () => {
   if (!receipt && !loading) {
     return (
       <div className="h-full flex flex-col items-center justify-center bg-surface-muted gap-3">
-        <div className="text-sm font-bold text-muted">{error || 'إذن الاستلام غير موجود.'}</div>
-        <button onClick={() => navigate('/purchases/receipts')} className="px-4 py-2 bg-primary text-white rounded-xl text-xs font-bold">العودة لأذونات الاستلام</button>
+        <div className="text-sm font-bold text-muted">{error || p.grdNotFound}</div>
+        <button onClick={() => navigate('/purchases/receipts')} className="px-4 py-2 bg-primary text-white rounded-xl text-xs font-bold">{p.grdBackButton}</button>
       </div>
     );
   }
 
   return (
     <DocumentDetailShell
-      title={receipt ? `إذن استلام ${receipt.grnNumber}` : 'إذن استلام'}
+      title={receipt ? purchasingTpl(p.grdShellTitleTemplate, { number: receipt.grnNumber }) : p.grdShellTitleFallback}
       subtitle={receipt ? `${receipt.supplierName || '—'} • ${receipt.date}` : undefined}
       status={receipt?.status}
-      statusLabel={receipt && statusCfg ? statusCfg.label : undefined}
+      statusLabel={receipt?.status ? grnStatusLabel(receipt.status) : undefined}
       actions={actions}
       onBack={() => navigate('/purchases/receipts')}
-      backLabel="أذونات الاستلام"
+      backLabel={p.grdBackLabel}
       loading={loading}
       error={error}
       headerExtra={receipt ? (
         <div className="text-left">
-          <div className="text-[10px] font-bold text-muted">المستلم / السليم</div>
+          <div className="text-[10px] font-bold text-muted">{p.grdHeaderAcceptedLabel}</div>
           <div className="text-sm font-black text-ink">{receipt.quantityBreakdown?.map((u) => `${fmt(u.totalAccepted)} ${u.unitLabel}`).join('، ') || fmt(receipt.totalAcceptedM2)}</div>
-          {hasDiscrepancy && <div className="text-[10px] font-bold text-danger">تالف {fmt(receipt.totalDamagedM2)} · عجز {fmt(receipt.totalShortageM2)}</div>}
+          {hasDiscrepancy && <div className="text-[10px] font-bold text-danger">{purchasingTpl(p.grdHeaderDamagedLineTemplate, { damaged: fmt(receipt.totalDamagedM2), shortage: fmt(receipt.totalShortageM2) })}</div>}
         </div>
       ) : undefined}
       tabs={[
-        { key: 'overview', label: 'نظرة عامة', icon: FileText, content: overviewTab },
+        { key: 'overview', label: p.grdTabOverview, icon: FileText, content: overviewTab },
         {
-          key: 'items', label: 'بنود الفحص', icon: PackageCheck,
+          key: 'items', label: p.grdTabItems, icon: PackageCheck,
           badge: receipt ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{receipt.items.length}</span> : undefined,
           content: itemsTab,
         },
-        { key: 'attachments', label: 'المرفقات', icon: Paperclip, content: <DocumentAttachmentsSection linkType="GOODS_RECEIPT" linkedId={id!} canLink={canLinkDocs} /> },
-        { key: 'approvals', label: 'الموافقات', icon: ShieldCheck, content: <DocumentApprovalsSection referenceId={id!} /> },
+        { key: 'attachments', label: p.grdTabAttachments, icon: Paperclip, content: <DocumentAttachmentsSection linkType="GOODS_RECEIPT" linkedId={id!} canLink={canLinkDocs} /> },
+        { key: 'approvals', label: p.grdTabApprovals, icon: ShieldCheck, content: <DocumentApprovalsSection referenceId={id!} /> },
         {
-          key: 'related', label: 'المستند المرتبط', icon: ShoppingCart,
+          key: 'related', label: p.grdTabRelated, icon: ShoppingCart,
           badge: receipt?.purchaseOrderId ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">1</span> : undefined,
           content: relatedTab,
         },
-        { key: 'history', label: 'سجل الحركة', icon: History, content: historyTab },
-        { key: 'comments', label: 'التعليقات', icon: StickyNote, content: <DocumentCommentsSection documentType="GOODS_RECEIPT" documentId={id!} /> },
+        { key: 'history', label: p.grdTabHistory, icon: History, content: historyTab },
+        { key: 'comments', label: p.grdTabComments, icon: StickyNote, content: <DocumentCommentsSection documentType="GOODS_RECEIPT" documentId={id!} /> },
       ]}
     />
   );

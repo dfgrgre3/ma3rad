@@ -11,7 +11,78 @@
 const ENTITY_TYPE_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 const ENTITY_ID_MAX_LENGTH = 256;
 
+const SYNC_OPERATIONS = new Set(['CREATE', 'UPDATE', 'DELETE', 'UPSERT']);
+const SYNC_DATA_SCOPES = new Set(['TENANT', 'BRANCH']);
+const MAX_PUSH_BATCH = 500;
+const MAX_EVENT_PAYLOAD_BYTES = 200 * 1024;
+const MAX_ID_LENGTH = 256;
+
 const ensuredDbs = new WeakSet();
+
+/**
+ * Validates and normalizes one pushed event. Returns { error } or { value }.
+ * Never throws: a malformed event fails individually instead of the batch.
+ */
+function normalizeIncomingEvent(ev, tenantId) {
+  if (!ev || typeof ev !== 'object' || typeof ev.eventId !== 'string' || !ev.eventId || ev.eventId.length > MAX_ID_LENGTH) {
+    return { error: 'Invalid sync event payload' };
+  }
+  if (!isValidEntityType(ev.entityType)) return { error: 'Invalid entityType' };
+  if (typeof ev.entityId !== 'string' || !ev.entityId || ev.entityId.length > ENTITY_ID_MAX_LENGTH) {
+    return { error: 'Invalid entityId' };
+  }
+  if (ev.tenantId && ev.tenantId !== tenantId) return { error: 'Tenant scope mismatch' };
+  const operationType = String(ev.operationType || 'UPSERT');
+  if (!SYNC_OPERATIONS.has(operationType)) return { error: 'Invalid operationType' };
+  const entityVersion = ev.entityVersion === undefined ? 1 : Number(ev.entityVersion);
+  const schemaVersion = ev.schemaVersion === undefined ? 1 : Number(ev.schemaVersion);
+  if (!Number.isInteger(entityVersion) || entityVersion < 1) return { error: 'Invalid entityVersion' };
+  if (!Number.isInteger(schemaVersion) || schemaVersion < 1) return { error: 'Invalid schemaVersion' };
+  const dataScope = ev.dataScope == null ? null : String(ev.dataScope);
+  if (dataScope !== null && !SYNC_DATA_SCOPES.has(dataScope)) return { error: 'Invalid dataScope' };
+  let createdAt = new Date().toISOString();
+  if (ev.createdAt != null && ev.createdAt !== '') {
+    if (Number.isNaN(Date.parse(String(ev.createdAt)))) return { error: 'Invalid createdAt' };
+    createdAt = String(ev.createdAt);
+  }
+  let payloadJson;
+  try {
+    payloadJson = JSON.stringify(ev.payload ?? {});
+  } catch {
+    return { error: 'Payload is not serializable' };
+  }
+  if (payloadJson === undefined || Buffer.byteLength(payloadJson, 'utf8') > MAX_EVENT_PAYLOAD_BYTES) {
+    return { error: 'Payload is missing or too large' };
+  }
+  return {
+    value: {
+      eventId: ev.eventId,
+      branchId: String(ev.branchId ?? ''),
+      deviceId: ev.deviceId == null ? null : String(ev.deviceId),
+      entityType: ev.entityType,
+      entityId: ev.entityId,
+      operationType,
+      entityVersion,
+      schemaVersion,
+      dataScope,
+      payloadJson,
+      createdAt,
+    },
+  };
+}
+
+/** True when a stored row is the same event as the (normalized) incoming one. */
+function isSameStoredEvent(row, v) {
+  return row.branch_id === v.branchId
+    && (row.device_id ?? null) === v.deviceId
+    && row.entity_type === v.entityType
+    && row.entity_id === v.entityId
+    && row.operation_type === v.operationType
+    && Number(row.entity_version) === v.entityVersion
+    && Number(row.schema_version) === v.schemaVersion
+    && (row.data_scope ?? null) === v.dataScope
+    && row.payload_json === v.payloadJson;
+}
 
 async function ensureTenantSyncTable(db) {
   if (ensuredDbs.has(db)) return;
@@ -147,6 +218,75 @@ async function listLatestRecords(db, tenantId, options = {}) {
   return rows.map(mapSyncEventRow);
 }
 
+/**
+ * One page of a point-in-time snapshot: the latest non-deleted state of every
+ * entity as of `pin` (a seq high-water mark), ordered by seq and paginated by
+ * seq cursor. A new device applies the snapshot, then continues with the normal
+ * incremental pull from `pin` — it never replays superseded history.
+ */
+async function currentMaxSeq(db, tenantId) {
+  const stmt = await db.prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM tenant_sync_events WHERE tenant_id = ?');
+  const row = await stmt.get(tenantId);
+  await stmt.finalize().catch(() => {});
+  return Number(row?.max_seq) || 0;
+}
+
+async function listSnapshotPage(db, tenantId, { pin, afterSeq = 0, limit = 100 }) {
+  const stmt = await db.prepare(`
+    SELECT ${EVENT_COLUMNS}
+    FROM (
+      SELECT *, ROW_NUMBER() OVER (
+        PARTITION BY entity_type, entity_id
+        ORDER BY entity_version DESC, seq DESC
+      ) AS rn
+      FROM tenant_sync_events
+      WHERE tenant_id = ? AND seq <= ?
+    )
+    WHERE rn = 1 AND operation_type != 'DELETE' AND seq > ?
+    ORDER BY seq ASC
+    LIMIT ?
+  `);
+  const rows = await stmt.all(tenantId, pin, afterSeq, limit + 1);
+  await stmt.finalize().catch(() => {});
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  return {
+    events: page.map(mapSyncEventRow).map(({ seq, ...event }) => event),
+    nextCursor: page.length > 0 ? String(page[page.length - 1].seq) : String(afterSeq),
+    hasMore,
+  };
+}
+
+/**
+ * Retention: removes superseded events (anything that is not the newest state
+ * of its entity) older than `olderThanDays`. The newest event of every entity
+ * is always kept — including DELETE tombstones — so the latest-state
+ * projection, snapshots and incremental pulls converge to the same result;
+ * only intermediate history is dropped.
+ */
+async function compactSupersededEvents(db, { olderThanDays, tenantId = null } = {}) {
+  const days = Number(olderThanDays);
+  if (!Number.isFinite(days) || days <= 0) return { deleted: 0 };
+  await ensureTenantSyncTable(db);
+  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const result = await db.run(
+    `DELETE FROM tenant_sync_events
+     WHERE created_at < ?
+       AND (? IS NULL OR tenant_id = ?)
+       AND seq IN (
+         SELECT seq FROM (
+           SELECT seq, ROW_NUMBER() OVER (
+             PARTITION BY tenant_id, entity_type, entity_id
+             ORDER BY entity_version DESC, seq DESC
+           ) AS rn
+           FROM tenant_sync_events
+         ) WHERE rn > 1
+       )`,
+    [cutoff, tenantId, tenantId]
+  );
+  return { deleted: result?.changes ?? 0 };
+}
+
 /** Latest known state of a single entity, or null when never synced. */
 async function getLatestRecord(db, tenantId, entityType, entityId) {
   const stmt = await db.prepare(`
@@ -209,6 +349,13 @@ async function entityTypeStats(db, tenantId) {
 }
 
 module.exports = {
+  compactSupersededEvents,
+  currentMaxSeq,
+  listSnapshotPage,
+  EVENT_COLUMNS,
+  MAX_PUSH_BATCH,
+  normalizeIncomingEvent,
+  isSameStoredEvent,
   ENTITY_TYPE_PATTERN,
   ENTITY_ID_MAX_LENGTH,
   ensureTenantSyncTable,

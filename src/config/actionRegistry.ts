@@ -67,6 +67,18 @@ export const ACTION_REGISTRY: readonly ActionDefinition[] = [
   { id: 'finance.approve', label: 'اعتماد مالي', module: 'finance', permissions: ['finance.approve'], locations: ['details'], sensitive: true },
   { id: 'approvals.approve', label: 'اعتماد', module: 'approvals', permissions: ['approvals.approve'], locations: ['details'], sensitive: true },
   { id: 'approvals.reject', label: 'رفض', module: 'approvals', permissions: ['approvals.reject'], locations: ['details'], confirmByDefault: true, sensitive: true },
+
+  { id: 'restaurant.order.create', label: 'إنشاء طلب مطعم', module: 'restaurant', permissions: ['restaurant.orders.create'], locations: ['pages', 'floor'], sensitive: true },
+  { id: 'restaurant.order.update', label: 'تعديل طلب مطعم', module: 'restaurant', permissions: ['restaurant.orders.update'], locations: ['details', 'floor'], sensitive: true },
+  { id: 'restaurant.order.cancel', label: 'إلغاء طلب مطعم', module: 'restaurant', permissions: ['restaurant.orders.cancel'], locations: ['details', 'floor'], confirmByDefault: true, sensitive: true },
+  { id: 'restaurant.invoice.void', label: 'إبطال فاتورة مطعم', module: 'restaurant', permissions: ['restaurant.invoices.void'], locations: ['details', 'pos'], confirmByDefault: true, sensitive: true },
+  { id: 'restaurant.invoice.refund', label: 'مرتجع فاتورة مطعم', module: 'restaurant', permissions: ['restaurant.invoices.refund'], locations: ['details', 'pos'], confirmByDefault: true, sensitive: true },
+  { id: 'restaurant.discount.apply', label: 'تطبيق خصم المطعم', module: 'restaurant', permissions: ['restaurant.discounts.apply'], locations: ['forms', 'pos'], sensitive: true },
+  { id: 'restaurant.discount.approve', label: 'اعتماد خصم المطعم', module: 'restaurant', permissions: ['restaurant.discounts.approve'], locations: ['details', 'pos'], sensitive: true },
+  { id: 'restaurant.transfer.request', label: 'طلب تحويل مخزون المطعم', module: 'restaurant', permissions: ['restaurant.inventory.transfer'], locations: ['pages', 'inventory'], sensitive: true },
+  { id: 'restaurant.transfer.approve', label: 'اعتماد تحويل مخزون المطعم', module: 'restaurant', permissions: ['restaurant.inventory.approve'], locations: ['details', 'inventory'], confirmByDefault: true, sensitive: true },
+  { id: 'restaurant.waste.approve', label: 'اعتماد هالك المطعم', module: 'restaurant', permissions: ['restaurant.waste.approve'], locations: ['details', 'tables'], confirmByDefault: true, sensitive: true },
+  { id: 'restaurant.staff.permissions', label: 'تخصيص صلاحيات موظفي المطعم', module: 'restaurant', permissions: ['restaurant.staff.permissions'], locations: ['pages', 'settings'], sensitive: true },
 ] as const;
 
 export function getActionDefinition(id: string): ActionDefinition | undefined {

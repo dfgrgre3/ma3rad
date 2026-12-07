@@ -1,3 +1,4 @@
+import { routeCall } from '../../../../services/domains/lan/LanClientService';
 import type { Dispatch, SetStateAction } from 'react';
 import type { Customer } from '../../../../types';
 import type { CustomerService } from '../../../../services/domains/customers/CustomerService';
@@ -44,7 +45,7 @@ export const usePosCustomerCreation = ({
   setError,
   setIsOpen,
 }: UsePosCustomerCreationOptions) => {
-  const handleCreateCustomer = () => {
+  const handleCreateCustomer = async () => {
     if (!can('customers.create')) {
       notify('لا تملك صلاحية إضافة عميل', 'error');
       return;
@@ -58,7 +59,7 @@ export const usePosCustomerCreation = ({
           setError('رقم الهاتف مرتبط بعميل موجود. ابحث عنه واختره بدلاً من إنشاء سجل مكرر.');
           return;
         }
-      const created = customerService.createCustomer({
+      const created = await routeCall('customers.createCustomer', customerService, 'createCustomer', [{
         code: '',
         name: name.trim(),
         phone: phone.trim(),
@@ -66,7 +67,7 @@ export const usePosCustomerCreation = ({
         creditLimit: creditLimit || 0,
         currentBalance: 0,
         totalPurchases: 0
-      } as any);
+      } as any]);
       setCustomers([created]);
       setSelectedCustomer(created);
       setRedeemPoints(0);

@@ -1,3 +1,4 @@
+import { routeWrite, routeCall } from '../../services/domains/lan/LanClientService';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -240,13 +241,13 @@ export const SalesView: React.FC = () => {
     setVoidReason('');
   };
 
-  const submitVoid = (e: React.FormEvent) => {
+  const submitVoid = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!voidTarget) return;
     if (!voidReason.trim()) { toast.warning('سبب الإلغاء مطلوب', 'يرجى إدخال سبب الإلغاء.'); return; }
     setSaving(true);
     try {
-      salesService.voidInvoice(voidTarget.id, voidReason.trim());
+      await routeWrite('sales.voidInvoice', { invoiceId: voidTarget.id, reason: voidReason.trim() }, () => salesService.voidInvoice(voidTarget.id, voidReason.trim()), `void:${voidTarget.id}`);
       setVoidTarget(null);
       setSelected(null);
       load();
@@ -265,7 +266,7 @@ export const SalesView: React.FC = () => {
     setPayNotes('');
   };
 
-  const submitPayment = (e: React.FormEvent) => {
+  const submitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payTarget) return;
     const amount = Number(payAmount);
@@ -273,7 +274,7 @@ export const SalesView: React.FC = () => {
     if (amount > payTarget.remainingAmount) { toast.warning('مبلغ أكبر من المتبقي', 'المبلغ أكبر من المتبقي على الفاتورة.'); return; }
     setSaving(true);
     try {
-      salesService.recordInvoicePayment(payTarget.id, amount, payType, undefined, undefined, payNotes, undefined, undefined, payBankAccountId || undefined);
+      await routeCall('sales.recordInvoicePayment', salesService, 'recordInvoicePayment', [payTarget.id, amount, payType, undefined, undefined, payNotes, undefined, undefined, payBankAccountId || undefined]);
       setPayTarget(null);
       refreshSelected(payTarget.id);
       load();

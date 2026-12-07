@@ -7,6 +7,8 @@ import { getProductUnitLabel } from '../../utils/products/productUnits';
 import { round, gradeLabel } from './productFormModel';
 import type { OperationalFieldDefinition } from '../../services/domains/products/OperationalFieldService';
 import { useActivityPathHidden } from '../../hooks/domains/config/useActivityUi';
+import { useProductsActivityCopy } from '../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../config/productsActivityCopy';
 import { ITEM_CLASS_LABELS } from './ProductsView/itemsMasterConstants';
 
 export interface ProductsTableProps {
@@ -15,6 +17,7 @@ export interface ProductsTableProps {
   operationalFieldValues?: Record<string, Record<string, string>>;
   selectedProductIds: string[];
   hasCeramicRows: boolean;
+  showItemClass: boolean;
   canViewCosts: boolean;
   canViewPricing: boolean;
   canExportProducts: boolean;
@@ -41,6 +44,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
   operationalFieldValues = {},
   selectedProductIds,
   hasCeramicRows,
+  showItemClass,
   canViewCosts,
   canViewPricing,
   canExportProducts,
@@ -61,6 +65,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
   onDelete,
 }) => {
   const barcodesHidden = useActivityPathHidden('/products/barcodes');
+  const pc = useProductsActivityCopy();
   const columns: DataTableColumn<Product>[] = [];
 
   if (canExportProducts || canDeleteProduct) {
@@ -92,7 +97,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
   columns.push(
     {
       key: 'product',
-      header: 'الصنف',
+      header: pc.colItem,
       render: (product) => (
         <div className="flex items-center gap-2">
           <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-line bg-surface-sunken">
@@ -103,7 +108,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
           <div>
             <div className="font-bold text-ink">{product.name}</div>
             <div className="text-[10px] text-muted">
-              {product.color || '—'} | {product.finish || '—'} {!product.isActive && <span className="font-bold text-danger">(موقوف)</span>}
+              {product.color || '—'} | {product.finish || '—'} {!product.isActive && <span className="font-bold text-danger">({pc.inactiveTag})</span>}
             </div>
           </div>
         </div>
@@ -111,7 +116,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
     },
     {
       key: 'code',
-      header: 'الباركود / الكود',
+      header: pc.colCode,
       className: 'font-mono',
       render: (product) => (
         <>
@@ -120,31 +125,35 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
         </>
       ),
     },
-    {
+  );
+
+  if (showItemClass) {
+    columns.push({
       key: 'itemClass',
-      header: 'نوع الصنف',
-      render: (product) => (
+      header: pc.colType,
+      render: (product: Product) => (
         <span className="rounded-lg bg-surface-muted px-2 py-1 text-[11px] font-bold text-ink">
           {product.itemClass ? ITEM_CLASS_LABELS[product.itemClass] || product.itemClass : '—'}
         </span>
       ),
-    },
-    {
+    });
+  }
+
+  columns.push({
       key: 'category',
-      header: 'النوع والماركة',
+      header: pc.colBrand,
       render: (product) => (
         <>
           <div className="font-bold text-ink">{product.categoryName || '—'}</div>
           <div className="text-[10px] text-muted">{product.brandName || '—'}</div>
         </>
       ),
-    },
-  );
+  });
 
   if (hasCeramicRows) {
     columns.push({
       key: 'size',
-      header: 'المقاس والفرز',
+      header: pc.colSizeGrade,
       render: (product) => (
         <>
           <span className="font-bold text-ink">{product.productType === 'GENERAL' ? '—' : product.size}</span>
@@ -170,14 +179,14 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
 
   columns.push({
     key: 'unit',
-    header: 'التحويل',
+    header: pc.colConversion,
     className: 'font-semibold text-ink',
     render: (product) => product.productType === 'GENERAL' ? (
-      <div>وحدة المخزون: {getProductUnitLabel(product)}</div>
+      <div>{pc.stockUnitLabel}: {getProductUnitLabel(product)}</div>
     ) : (
       <>
-        <div>{product.metersPerBox} {product.baseUnit === 'LINEAR_METER' ? 'م' : 'م²'} / كرتونة</div>
-        <div className="text-[10px] text-muted">{product.piecesPerBox} قطعة / كرتونة</div>
+        <div>{prodTpl(pc.perBoxTemplate, { qty: product.metersPerBox, unit: product.baseUnit === 'LINEAR_METER' ? 'م' : 'م²' })}</div>
+        <div className="text-[10px] text-muted">{prodTpl(pc.piecesPerBoxTemplate, { qty: product.piecesPerBox })}</div>
       </>
     ),
   });
@@ -185,7 +194,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
   if (canViewCosts) {
     columns.push({
       key: 'cost',
-      header: 'التكلفة',
+      header: pc.colCost,
       className: 'font-mono text-ink-secondary',
       render: (product) => CeramicMath.formatCurrency(product.costPrice),
     });
@@ -193,7 +202,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
   if (canViewPricing) {
     columns.push({
       key: 'price',
-      header: 'سعر الوحدة',
+      header: pc.colUnitPrice,
       className: 'font-black text-primary',
       render: (product) => CeramicMath.formatCurrency(product.sellingPriceM2),
     });
@@ -201,7 +210,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
   if (hasCeramicRows && canViewPricing) {
     columns.push({
       key: 'box-price',
-      header: 'سعر الكرتونة',
+      header: pc.colBoxPrice,
       className: 'font-bold text-ink',
       render: (product) => product.productType === 'GENERAL'
         ? '—'
@@ -212,7 +221,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
   columns.push(
     {
       key: 'stock',
-      header: 'المخزون',
+      header: pc.colStock,
       headerClassName: 'text-center',
       className: 'text-center',
       render: (product) => {
@@ -223,9 +232,9 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
               <>
                 {CeramicMath.formatM2(stock.m2)}
                 <span className="mx-1 text-muted">|</span>
-                {round(stock.boxes)} كرتونة
+                {round(stock.boxes)} {pc.boxesLabel}
                 <span className="mx-1 text-muted">|</span>
-                {Math.round(stock.pieces)} قطعة
+                {Math.round(stock.pieces)} {pc.piecesLabel}
               </>
             )}
           </span>
@@ -234,18 +243,18 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
     },
     {
       key: 'actions',
-      header: 'الإجراءات',
+      header: pc.colActions,
       headerClassName: 'text-center',
       className: 'text-center',
       render: (product) => (
         <div className="flex items-center justify-center gap-1">
-          <button type="button" onClick={() => onOpenDetails(product)} className="rounded-lg p-1.5 text-muted transition hover:bg-accent-soft hover:text-primary" title="عرض التفاصيل" aria-label={`عرض تفاصيل ${product.name}`}><Eye className="h-4 w-4" /></button>
-          {canAdjustInventory && <button type="button" onClick={() => onOpenStock(product)} className="rounded-lg p-1.5 text-muted transition hover:bg-success-soft hover:text-success" title="إضافة كمية للمخزون" aria-label={`إضافة كمية للمخزون: ${product.name}`}><PackagePlus className="h-4 w-4" /></button>}
-          {canUpdateProduct && <button type="button" onClick={() => onOpenEdit(product)} className="rounded-lg p-1.5 text-muted transition hover:bg-surface-sunken" title="تعديل" aria-label={`تعديل ${product.name}`}><Edit className="h-4 w-4" /></button>}
-          {canCreateProduct && <button type="button" onClick={() => onDuplicate(product)} className="rounded-lg p-1.5 text-muted transition hover:bg-accent-soft hover:text-primary" title="نسخ الصنف" aria-label={`نسخ ${product.name}`}><Copy className="h-4 w-4" /></button>}
-          {canExportProducts && !barcodesHidden && <button type="button" onClick={onOpenBarcodes} className="rounded-lg p-1.5 text-muted transition hover:bg-accent-soft hover:text-primary" title="طباعة باركود" aria-label={`طباعة باركود ${product.name}`}><Barcode className="h-4 w-4" /></button>}
-          {canDeleteProduct && <button type="button" onClick={() => onToggleActive(product)} className={`rounded-lg p-1.5 transition ${product.isActive ? 'text-muted hover:bg-warning-soft hover:text-warning' : 'text-success hover:bg-success-soft'}`} title={product.isActive ? 'إيقاف الصنف' : 'تفعيل الصنف'} aria-label={`${product.isActive ? 'إيقاف' : 'تفعيل'} ${product.name}`}><Power className="h-4 w-4" /></button>}
-          {canDeleteProduct && <button type="button" onClick={() => onDelete(product.id)} className="rounded-lg p-1.5 text-muted transition hover:bg-danger-soft hover:text-danger" title="حذف" aria-label={`حذف ${product.name}`}><Trash2 className="h-4 w-4" /></button>}
+          <button type="button" onClick={() => onOpenDetails(product)} className="rounded-lg p-1.5 text-muted transition hover:bg-accent-soft hover:text-primary" title={pc.actionDetails} aria-label={`${pc.actionDetails} ${product.name}`}><Eye className="h-4 w-4" /></button>
+          {canAdjustInventory && <button type="button" onClick={() => onOpenStock(product)} className="rounded-lg p-1.5 text-muted transition hover:bg-success-soft hover:text-success" title={pc.actionAddStock} aria-label={`${pc.actionAddStock}: ${product.name}`}><PackagePlus className="h-4 w-4" /></button>}
+          {canUpdateProduct && <button type="button" onClick={() => onOpenEdit(product)} className="rounded-lg p-1.5 text-muted transition hover:bg-surface-sunken" title={pc.actionEdit} aria-label={`${pc.actionEdit} ${product.name}`}><Edit className="h-4 w-4" /></button>}
+          {canCreateProduct && <button type="button" onClick={() => onDuplicate(product)} className="rounded-lg p-1.5 text-muted transition hover:bg-accent-soft hover:text-primary" title={pc.actionDuplicate} aria-label={`${pc.actionDuplicate} ${product.name}`}><Copy className="h-4 w-4" /></button>}
+          {canExportProducts && !barcodesHidden && <button type="button" onClick={onOpenBarcodes} className="rounded-lg p-1.5 text-muted transition hover:bg-accent-soft hover:text-primary" title={pc.actionBarcodes} aria-label={`${pc.actionBarcodes} ${product.name}`}><Barcode className="h-4 w-4" /></button>}
+          {canDeleteProduct && <button type="button" onClick={() => onToggleActive(product)} className={`rounded-lg p-1.5 transition ${product.isActive ? 'text-muted hover:bg-warning-soft hover:text-warning' : 'text-success hover:bg-success-soft'}`} title={product.isActive ? pc.actionToggleOff : pc.actionToggleOn} aria-label={`${product.isActive ? pc.actionToggleOff : pc.actionToggleOn} ${product.name}`}><Power className="h-4 w-4" /></button>}
+          {canDeleteProduct && <button type="button" onClick={() => onDelete(product.id)} className="rounded-lg p-1.5 text-muted transition hover:bg-danger-soft hover:text-danger" title={pc.actionDelete} aria-label={`${pc.actionDelete} ${product.name}`}><Trash2 className="h-4 w-4" /></button>}
         </div>
       ),
     },
@@ -253,7 +262,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
 
   return (
     <DataTable
-      ariaLabel="قائمة الأصناف"
+      ariaLabel={pc.colActions}
       columns={columns}
       rows={products}
       rowKey={(product) => product.id}

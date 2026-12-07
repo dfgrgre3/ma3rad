@@ -12,6 +12,8 @@ import { exportToExcel } from '../../../utils/export/export';
 import { STOCK_LEDGER_BALANCE_AMOUNT } from './stockLedgerBalance';
 import { StockLedgerMovementPolicy } from '../../../services/domains/inventory/StockLedgerMovementPolicy';
 import { LoadingState, EmptyState } from '../../../components/ui/StateViews';
+import { useProductsActivityCopy } from '../../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../../config/productsActivityCopy';
 
 interface LedgerEntry {
   id: string;
@@ -32,27 +34,28 @@ interface LedgerEntry {
   notes: string;
 }
 
-const TYPE_LABELS: Record<string, { label: string; color: string }> = {
-  PURCHASE:         { label: 'شراء', color: 'text-success' },
-  SALE:             { label: 'بيع', color: 'text-primary' },
-  PURCHASE_RETURN:  { label: 'مرتجع شراء', color: 'text-warning' },
-  SALES_RETURN:     { label: 'مرتجع بيع', color: 'text-primary' },
-  RETURN_IN:        { label: 'مرتجع وارد', color: 'text-primary' },
-  RETURN_OUT:       { label: 'مرتجع صادر', color: 'text-warning' },
-  TRANSFER_IN:      { label: 'تحويل وارد', color: 'text-success' },
-  TRANSFER_OUT:     { label: 'تحويل صادر', color: 'text-warning' },
-  ADJUSTMENT_ADD:   { label: 'تسوية إضافة', color: 'text-success' },
-  ADJUSTMENT_SUB:   { label: 'تسوية خصم', color: 'text-warning' },
-  ADJUSTMENT:       { label: 'تسوية', color: 'text-warning' },
-  OPENING_BALANCE:  { label: 'رصيد افتتاحي', color: 'text-muted' },
-  STOCK_COUNT:      { label: 'تسوية جرد', color: 'text-primary' },
-  DAMAGE:           { label: 'تالف', color: 'text-danger' },
-  VOID:             { label: 'إلغاء', color: 'text-muted' },
+const TYPE_COLORS: Record<string, string> = {
+  PURCHASE: 'text-success', SALE: 'text-primary', PURCHASE_RETURN: 'text-warning',
+  SALES_RETURN: 'text-primary', RETURN_IN: 'text-primary', RETURN_OUT: 'text-warning',
+  TRANSFER_IN: 'text-success', TRANSFER_OUT: 'text-warning', ADJUSTMENT_ADD: 'text-success',
+  ADJUSTMENT_SUB: 'text-warning', ADJUSTMENT: 'text-warning', OPENING_BALANCE: 'text-muted',
+  STOCK_COUNT: 'text-primary', DAMAGE: 'text-danger', VOID: 'text-muted',
 };
 
 const branchAccess = new BranchAccessService();
 
 export const StockLedgerPage: React.FC = () => {
+  const pc = useProductsActivityCopy();
+  const tpl = (t: string, vars: Record<string, string | number>) => prodTpl(t, vars);
+  const typeLabels: Record<string, string> = {
+    PURCHASE: pc.ledgerTypePurchase, SALE: pc.ledgerTypeSale,
+    PURCHASE_RETURN: pc.ledgerTypePurchaseReturn, SALES_RETURN: pc.ledgerTypeSalesReturn,
+    RETURN_IN: pc.ledgerTypeReturnIn, RETURN_OUT: pc.ledgerTypeReturnOut,
+    TRANSFER_IN: pc.ledgerTypeTransferIn, TRANSFER_OUT: pc.ledgerTypeTransferOut,
+    ADJUSTMENT_ADD: pc.ledgerTypeAdjustAdd, ADJUSTMENT_SUB: pc.ledgerTypeAdjustSub,
+    ADJUSTMENT: pc.ledgerTypeAdjust, OPENING_BALANCE: pc.ledgerTypeOpening,
+    STOCK_COUNT: pc.ledgerTypeStockCount, DAMAGE: pc.ledgerTypeDamage, VOID: pc.ledgerTypeVoid,
+  };
   const can = usePermission();
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -219,32 +222,32 @@ export const StockLedgerPage: React.FC = () => {
 
   const exportLedger = () => {
     exportToExcel({
-      title: 'سجل حركة المخزون',
+      title: pc.ledgerExportTitle,
       subtitle: [
-        warehouses.find((w) => w.id === warehouseFilter)?.name ?? 'كل المخازن',
-        fromDate && `من ${fromDate}`,
-        toDate && `إلى ${toDate}`,
-        `${entries.length} حركة`,
+        warehouses.find((w) => w.id === warehouseFilter)?.name ?? pc.trfAllWarehouses,
+        fromDate && tpl(pc.ledgerExportFromTemplate, { date: fromDate }),
+        toDate && tpl(pc.ledgerExportToTemplate, { date: toDate }),
+        tpl(pc.ledgerMovementsTemplate, { count: entries.length }),
       ].filter(Boolean).join(' · '),
       fileName: 'stock-ledger',
       permission: 'inventory.export',
       columns: [
-        { key: 'date', label: 'التاريخ' },
-        { key: 'product', label: 'الصنف' },
-        { key: 'warehouse', label: 'المخزن' },
-        { key: 'type', label: 'نوع الحركة' },
-        { key: 'qtyIn', label: 'وارد' },
-        { key: 'qtyOut', label: 'صادر' },
-        { key: 'qtyLoss', label: 'تالف' },
-        { key: 'previousBalance', label: 'الرصيد السابق' },
-        { key: 'balance', label: 'الرصيد بعد الحركة' },
-        { key: 'ref', label: 'المرجع' },
-        { key: 'user', label: 'المستخدم' },
-        { key: 'notes', label: 'ملاحظات' },
+        { key: 'date', label: pc.ledgerColDate },
+        { key: 'product', label: pc.ledgerColProduct },
+        { key: 'warehouse', label: pc.ledgerColWarehouse },
+        { key: 'type', label: pc.ledgerColType },
+        { key: 'qtyIn', label: pc.ledgerColIn },
+        { key: 'qtyOut', label: pc.ledgerColOut },
+        { key: 'qtyLoss', label: pc.ledgerColLoss },
+        { key: 'previousBalance', label: pc.ledgerColPrev },
+        { key: 'balance', label: pc.ledgerColBalance },
+        { key: 'ref', label: pc.ledgerColRef },
+        { key: 'user', label: pc.ledgerColUser },
+        { key: 'notes', label: pc.ledgerColNotes },
       ],
       rows: entries.map((entry) => ({
         ...entry,
-        type: TYPE_LABELS[entry.type]?.label ?? entry.type,
+        type: typeLabels[entry.type] ?? entry.type,
         previousBalance: formatProductQuantity(entry.previousBalance, entry as any),
         balance: formatProductQuantity(entry.balance, entry as any),
       })),
@@ -257,20 +260,20 @@ export const StockLedgerPage: React.FC = () => {
       <div className="bg-surface border-b border-line px-6 pt-4">
         <PageHeader
           icon={<BookOpen className="w-5 h-5" />}
-          title="سجل المخزون (Stock Ledger)"
+          title={pc.ledgerTitle}
           meta={<span className="text-xs bg-primary/20 text-primary px-2 py-0.5 rounded-full font-bold">
-            {entries.length} حركة
+            {tpl(pc.ledgerMovementsTemplate, { count: entries.length })}
           </span>}
           actions={
             <ActivityGate element="export"><button
               type="button"
               onClick={exportLedger}
               disabled={!entries.length || !can('inventory.export')}
-              title={can('inventory.export') ? 'تصدير سجل الحركة إلى Excel' : 'لا تملك صلاحية تصدير حركة المخزون'}
+              title={can('inventory.export') ? pc.ledgerExportOkTitle : pc.ledgerExportNoPermTitle}
               className="flex items-center gap-1.5 px-3 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink rounded-lg text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
-              تصدير
+              {pc.ledgerExportBtn}
             </button></ActivityGate>
           }
         />
@@ -283,7 +286,7 @@ export const StockLedgerPage: React.FC = () => {
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="بحث بالمنتج أو رقم المرجع..."
+            placeholder={pc.ledgerSearchPlaceholder}
             className="ui-input w-full pr-9"
           />
         </div>
@@ -293,9 +296,9 @@ export const StockLedgerPage: React.FC = () => {
           onChange={e => setTypeFilter(e.target.value)}
           className="px-3 py-2 bg-surface-sunken text-sm text-ink rounded-lg border border-line-strong focus:border-primary focus:outline-none"
         >
-          <option value="">كل الأنواع</option>
-          {Object.entries(TYPE_LABELS).map(([k, v]) => (
-            <option key={k} value={k}>{v.label}</option>
+          <option value="">{pc.ledgerAllTypes}</option>
+          {Object.entries(typeLabels).map(([k, v]) => (
+            <option key={k} value={k}>{v}</option>
           ))}
         </select>
 
@@ -304,27 +307,27 @@ export const StockLedgerPage: React.FC = () => {
           onChange={e => setWarehouseFilter(e.target.value)}
           className="px-3 py-2 bg-surface-sunken text-sm text-ink rounded-lg border border-line-strong focus:border-primary focus:outline-none"
         >
-          <option value="">كل المخازن</option>
+          <option value="">{pc.trfAllWarehouses}</option>
           {warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
         </select>
 
         <label className="flex items-center gap-2 text-xs text-muted">
-          من
+          {pc.ledgerFromLabel}
           <input
             type="date"
             value={fromDate}
             onChange={e => setFromDate(e.target.value)}
-            aria-label="من تاريخ"
+            aria-label={pc.trfFromDate}
             className="px-2 py-2 bg-surface-sunken text-sm text-ink rounded-lg border border-line-strong focus:border-primary focus:outline-none"
           />
         </label>
         <label className="flex items-center gap-2 text-xs text-muted">
-          إلى
+          {pc.ledgerToLabel}
           <input
             type="date"
             value={toDate}
             onChange={e => setToDate(e.target.value)}
-            aria-label="إلى تاريخ"
+            aria-label={pc.trfToDate}
             className="px-2 py-2 bg-surface-sunken text-sm text-ink rounded-lg border border-line-strong focus:border-primary focus:outline-none"
           />
         </label>
@@ -335,33 +338,33 @@ export const StockLedgerPage: React.FC = () => {
         {loading ? (
 <LoadingState compact />
         ) : paginated.length === 0 ? (
-<EmptyState icon={BookOpen} title="لا توجد حركات مطابقة" />
+<EmptyState icon={BookOpen} title={pc.ledgerEmpty} />
         ) : (
           <DataTable
-            ariaLabel="دفتر حركة المخزون"
+            ariaLabel={pc.ledgerTableAria}
             rows={paginated}
             rowKey={(r: any) => String(r.id)}
             minWidth={1250}
             stickyHeader
             tableClassName="text-xs"
             columns={[
-              { key: 'date', header: 'التاريخ', render: (r: any) => <span className="whitespace-nowrap font-mono text-muted">{r.date}</span> },
-              { key: 'product', header: 'المنتج', render: (r: any) => <span className="block max-w-[200px] truncate font-medium text-ink">{r.product}</span> },
-              { key: 'wh', header: 'المخزن', render: (r: any) => <span className="text-ink">{r.warehouse}</span> },
+              { key: 'date', header: pc.ledgerColDate, render: (r: any) => <span className="whitespace-nowrap font-mono text-muted">{r.date}</span> },
+              { key: 'product', header: pc.ledgerColProduct, render: (r: any) => <span className="block max-w-[200px] truncate font-medium text-ink">{r.product}</span> },
+              { key: 'wh', header: pc.ledgerColWarehouse, render: (r: any) => <span className="text-ink">{r.warehouse}</span> },
               {
-                key: 'type', header: 'النوع',
+                key: 'type', header: pc.ledgerColType,
                 render: (r: any) => {
-                  const typeInfo = TYPE_LABELS[r.type] ?? { label: r.type, color: 'text-muted' };
-                  return <span className={`font-bold ${typeInfo.color}`}>{typeInfo.label}</span>;
+                  const color = TYPE_COLORS[r.type] ?? 'text-muted';
+                  return <span className={`font-bold ${color}`}>{typeLabels[r.type] ?? r.type}</span>;
                 },
               },
-              { key: 'in', header: 'وارد', render: (r: any) => <span className="font-bold text-success">{r.qtyIn > 0 ? `+${formatProductQuantity(r.qtyIn, r)}` : '—'}</span> },
-              { key: 'out', header: 'صادر', render: (r: any) => <span className="font-bold text-danger">{r.qtyOut > 0 ? `-${formatProductQuantity(r.qtyOut, r)}` : '—'}</span> },
-              { key: 'loss', header: 'فقد / تلف', render: (r: any) => <span className="font-bold text-warning">{r.qtyLoss > 0 ? `-${formatProductQuantity(r.qtyLoss, r)}` : '—'}</span> },
-              { key: 'prev', header: 'الرصيد السابق', render: (r: any) => <span className="font-bold text-ink">{formatProductQuantity(r.previousBalance, r)}</span> },
-              { key: 'balance', header: 'الرصيد بعد الحركة', render: (r: any) => <span className="font-bold text-ink">{formatProductQuantity(r.balance, r)}</span> },
-              { key: 'ref', header: 'المرجع الأصلي', render: (r: any) => <span className="font-mono text-muted">{r.ref || '—'}</span> },
-              { key: 'user', header: 'المستخدم', render: (r: any) => <span className="text-muted">{r.user}</span> },
+              { key: 'in', header: pc.ledgerColIn, render: (r: any) => <span className="font-bold text-success">{r.qtyIn > 0 ? `+${formatProductQuantity(r.qtyIn, r)}` : '—'}</span> },
+              { key: 'out', header: pc.ledgerColOut, render: (r: any) => <span className="font-bold text-danger">{r.qtyOut > 0 ? `-${formatProductQuantity(r.qtyOut, r)}` : '—'}</span> },
+              { key: 'loss', header: pc.ledgerColLoss, render: (r: any) => <span className="font-bold text-warning">{r.qtyLoss > 0 ? `-${formatProductQuantity(r.qtyLoss, r)}` : '—'}</span> },
+              { key: 'prev', header: pc.ledgerColPrev, render: (r: any) => <span className="font-bold text-ink">{formatProductQuantity(r.previousBalance, r)}</span> },
+              { key: 'balance', header: pc.ledgerColBalance, render: (r: any) => <span className="font-bold text-ink">{formatProductQuantity(r.balance, r)}</span> },
+              { key: 'ref', header: pc.ledgerColRef, render: (r: any) => <span className="font-mono text-muted">{r.ref || '—'}</span> },
+              { key: 'user', header: pc.ledgerColUser, render: (r: any) => <span className="text-muted">{r.user}</span> },
             ]}
           />
         )}
@@ -371,7 +374,7 @@ export const StockLedgerPage: React.FC = () => {
       {totalPages > 1 && (
         <div className="bg-surface border-t border-line px-6 py-3 flex items-center justify-between">
           <span className="text-xs text-muted">
-            صفحة {page} من {totalPages} — {entries.length} نتيجة
+            {tpl(pc.ledgerPageTemplate, { page, total: totalPages, count: entries.length })}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -379,14 +382,14 @@ export const StockLedgerPage: React.FC = () => {
               disabled={page === 1}
               className="px-3 py-1.5 bg-surface-sunken text-ink rounded-lg text-xs disabled:opacity-40 hover:bg-surface-sunken transition"
             >
-              السابق
+              {pc.ledgerPrevBtn}
             </button>
             <button
               onClick={() => setPage(p => Math.min(totalPages, p + 1))}
               disabled={page === totalPages}
               className="px-3 py-1.5 bg-surface-sunken text-ink rounded-lg text-xs disabled:opacity-40 hover:bg-surface-sunken transition"
             >
-              التالي
+              {pc.ledgerNextBtn}
             </button>
           </div>
         </div>

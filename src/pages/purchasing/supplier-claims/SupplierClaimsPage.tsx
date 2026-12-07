@@ -16,23 +16,24 @@ import { PermissionService } from '../../../services/domains/auth/PermissionServ
 import { useToast } from '../../../components/ui/Toast';
 import { ProductPicker } from '../../../components/products/ProductPicker';
 import type { Supplier, Product } from '../../../types';
+import { usePurchasingActivityCopy, purchasingTpl } from '../../../config/purchasingActivityCopy';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج.م';
 
-const CLAIM_TYPES: Record<string, { label: string; color: string }> = {
-  DAMAGE_DEFECT: { label: 'كسر وعيوب تصنيع/فرز', color: 'bg-danger-soft text-danger border-danger-border' },
-  SHORTAGE: { label: 'عجز أو نقص في الكمية', color: 'bg-warning-soft text-warning border-warning-border' },
-  PRICE_DIFFERENCE: { label: 'فرق سعر عن أمر الشراء', color: 'bg-accent-soft text-primary border-accent-border' },
-  LATE_DELIVERY: { label: 'غرامة تأخير توريد', color: 'bg-accent-soft text-primary border-accent-border' },
-  OTHER: { label: 'مطالبة أخرى', color: 'bg-surface-muted text-ink border-line' },
+const CLAIM_TYPE_COLORS: Record<string, string> = {
+  DAMAGE_DEFECT: 'bg-danger-soft text-danger border-danger-border',
+  SHORTAGE: 'bg-warning-soft text-warning border-warning-border',
+  PRICE_DIFFERENCE: 'bg-accent-soft text-primary border-accent-border',
+  LATE_DELIVERY: 'bg-accent-soft text-primary border-accent-border',
+  OTHER: 'bg-surface-muted text-ink border-line',
 };
 
-const STATUS_BADGES: Record<string, { label: string; color: string }> = {
-  OPEN: { label: 'مفتوحة / قيد الإرسال', color: 'bg-warning-soft text-warning border-warning-border' },
-  UNDER_REVIEW: { label: 'قيد المراجعة مع المصنع', color: 'bg-accent-soft text-primary border-accent-border' },
-  APPROVED: { label: 'معتمدة من المورد', color: 'bg-accent-soft text-primary border-accent-border' },
-  SETTLED: { label: 'تمت التسوية والخصم', color: 'bg-success-soft text-success border-success-border' },
-  REJECTED: { label: 'مرفوضة من المورد', color: 'bg-danger-soft text-danger border-danger-border' },
+const STATUS_COLORS: Record<string, string> = {
+  OPEN: 'bg-warning-soft text-warning border-warning-border',
+  UNDER_REVIEW: 'bg-accent-soft text-primary border-accent-border',
+  APPROVED: 'bg-accent-soft text-primary border-accent-border',
+  SETTLED: 'bg-success-soft text-success border-success-border',
+  REJECTED: 'bg-danger-soft text-danger border-danger-border',
 };
 
 export const SupplierClaimsPage: React.FC = () => {
@@ -42,6 +43,13 @@ export const SupplierClaimsPage: React.FC = () => {
   const currentUser = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(currentUser, 'ui.purchases.claims.create');
   const canApprove = PermissionService.can(currentUser, 'ui.purchases.claims.approve');
+  const p = usePurchasingActivityCopy();
+  const claimTypeLabel = (t: string) =>
+    t === 'DAMAGE_DEFECT' ? p.clmTypeDamage : t === 'SHORTAGE' ? p.clmTypeShortage : t === 'PRICE_DIFFERENCE' ? p.clmTypePrice : t === 'LATE_DELIVERY' ? p.clmTypeLate : p.clmTypeOther;
+  const claimTypeLabelFull = (t: string) =>
+    t === 'DAMAGE_DEFECT' ? p.clmTypeDamageOpt : t === 'SHORTAGE' ? p.clmTypeShortageOpt : t === 'PRICE_DIFFERENCE' ? p.clmTypePriceOpt : t === 'LATE_DELIVERY' ? p.clmTypeLateOpt : p.clmTypeOtherOpt;
+  const claimStatusLabel = (s: string) =>
+    s === 'OPEN' ? p.clmStatusOpenFull : s === 'UNDER_REVIEW' ? p.clmStatusReviewFull : s === 'APPROVED' ? p.clmStatusApprovedFull : s === 'SETTLED' ? p.clmStatusSettledFull : p.clmStatusRejectedFull;
 
   const [claims, setClaims] = useState<SupplierClaimRow[]>([]);
   const [search, setSearch] = useState('');
@@ -69,7 +77,7 @@ export const SupplierClaimsPage: React.FC = () => {
     quantityM2: number;
     unitCost: number;
     notes: string;
-  }>>([{ productId: '', defectType: 'كسر ونقص كراتين', quantityM2: 10, unitCost: 120, notes: '' }]);
+  }>>([{ productId: '', defectType: p.clmDefectDefault, quantityM2: 10, unitCost: 120, notes: '' }]);
 
   // Settlement Modal
   const [settleModal, setSettleModal] = useState(false);
@@ -85,7 +93,7 @@ export const SupplierClaimsPage: React.FC = () => {
         const rows = await service.getAllClaimsAsync(search, statusFilter, supplierFilter);
         setClaims(rows);
       } catch (e: any) {
-        toast.error(e?.message || 'تعذر تحميل مطالبات الموردين.');
+        toast.error(e?.message || p.clmToastLoadError);
       } finally {
         setLoading(false);
       }
@@ -128,7 +136,7 @@ export const SupplierClaimsPage: React.FC = () => {
       setClaimNotes('');
       setClaimLines([{
         productId: prods[0]?.id || '',
-        defectType: 'كسر ونقص كراتين',
+        defectType: p.clmDefectDefault,
         quantityM2: 10,
         unitCost: prods[0]?.costPrice || 120,
         notes: '',
@@ -142,10 +150,10 @@ export const SupplierClaimsPage: React.FC = () => {
 
   const handleCreateClaim = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!claimSupplierId) return toast.error('اختر المورد.');
+    if (!claimSupplierId) return toast.error(p.clmToastPickSupplier);
     const validLines = claimLines.filter((l) => l.productId && Number(l.quantityM2) > 0);
     const totalClaimed = validLines.reduce((s, l) => s + Number(l.quantityM2) * Number(l.unitCost), 0);
-    if (totalClaimed <= 0) return toast.error('أدخل قيمة صحيحة للمطالبة.');
+    if (totalClaimed <= 0) return toast.error(p.clmToastAmount);
 
     try {
       const created = service.createClaim({
@@ -164,11 +172,11 @@ export const SupplierClaimsPage: React.FC = () => {
         })),
       });
 
-      toast.success(`تم تسجيل المطالبة رقم ${created.claimNumber} بنجاح.`);
+      toast.success(purchasingTpl(p.clmToastCreatedTemplate, { number: created.claimNumber }));
       setCreateModal(false);
       loadData();
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تسجيل المطالبة.');
+      toast.error(err?.message || p.clmToastCreateError);
     }
   };
 
@@ -176,7 +184,7 @@ export const SupplierClaimsPage: React.FC = () => {
     setSettleClaimTarget(c);
     setSettleAgreedAmount(c.claimedAmount);
     setSettleResolution('DEBIT_NOTE');
-    setSettleNotes(`تسوية مطالبة ${c.claimNumber} بإشعار مدين.`);
+    setSettleNotes(purchasingTpl(p.clmSettleNotesDefaultTemplate, { number: c.claimNumber }));
     setSettleModal(true);
   };
 
@@ -188,13 +196,13 @@ export const SupplierClaimsPage: React.FC = () => {
       service.settleClaim(settleClaimTarget.id, settleResolution, settleAgreedAmount, settleNotes);
       toast.success(
         settleResolution === 'DEBIT_NOTE'
-          ? `تمت تسوية المطالبة وخصم مبلغ ${fmt(settleAgreedAmount)} من رصيد المورد وإصدار إشعار مدين.`
-          : `تمت تسوية المطالبة بنجاح.`
+          ? purchasingTpl(p.clmToastSettledDebitTemplate, { amount: fmt(settleAgreedAmount) })
+          : p.clmToastSettledOther
       );
       setSettleModal(false);
       loadData();
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تسوية المطالبة.');
+      toast.error(err?.message || p.clmToastSettleError);
     }
   };
 
@@ -204,8 +212,8 @@ export const SupplierClaimsPage: React.FC = () => {
       <div className="bg-surface px-6 pt-4">
         <PageHeader
           icon={<ShieldAlert className="w-5 h-5" />}
-          title="مطالبات عيوب ونقص توريد الموردين"
-          description="توثيق الكسر، العيوب، فروق الأسعار، وإصدار إشعارات الخصم (Debit Notes) المعتمدة"
+          title={p.clmPageTitle}
+          description={p.clmPageDescription}
           actions={canCreate && (
             <ActivityGate element="new-claim"><button
               onClick={openCreateModal}
@@ -224,7 +232,7 @@ export const SupplierClaimsPage: React.FC = () => {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث برقم المطالبة، اسم المورد، أو الملاحظات..."
+            placeholder={p.clmSearchPlaceholder}
             className="w-full pl-4 pr-10 py-2.5 bg-surface border border-line rounded-xl text-sm focus:outline-none focus:border-danger"
           />
         </div>
@@ -233,23 +241,23 @@ export const SupplierClaimsPage: React.FC = () => {
           onChange={(e) => setStatusFilter(e.target.value)}
           className="px-3 py-2.5 bg-surface-muted border border-line rounded-xl text-xs font-bold"
         >
-          <option value="ALL">جميع الحالات</option>
-          <option value="OPEN">مفتوحة</option>
-          <option value="UNDER_REVIEW">قيد المراجعة</option>
-          <option value="APPROVED">معتمدة</option>
-          <option value="SETTLED">تمت التسوية والخصم</option>
-          <option value="REJECTED">مرفوضة</option>
+          <option value="ALL">{p.clmAllStatuses}</option>
+          <option value="OPEN">{p.clmStatusOpen}</option>
+          <option value="UNDER_REVIEW">{p.clmStatusReview}</option>
+          <option value="APPROVED">{p.clmStatusApproved}</option>
+          <option value="SETTLED">{p.clmStatusSettled}</option>
+          <option value="REJECTED">{p.clmStatusRejected}</option>
         </select>
         <button onClick={loadData} className="px-4 py-2.5 border border-line rounded-xl text-xs font-bold bg-surface-muted hover:bg-surface-sunken">
-          تحديث
+          {p.clmRefreshLabel}
         </button>
       </div>
 
       {/* Claims List */}
       <div className="flex-1 overflow-y-auto p-6 space-y-4">
         {claims.map((c) => {
-          const typeCfg = CLAIM_TYPES[c.claimType] || { label: c.claimType, color: 'bg-surface-muted' };
-          const statusCfg = STATUS_BADGES[c.status] || { label: c.status, color: 'bg-surface-muted' };
+          const typeCfg = CLAIM_TYPE_COLORS[c.claimType] || 'bg-surface-muted';
+          const statusCfg = STATUS_COLORS[c.status] || 'bg-surface-muted';
           const isExpanded = expandedId === c.id;
 
           return (
@@ -262,14 +270,14 @@ export const SupplierClaimsPage: React.FC = () => {
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-black text-base text-ink">{c.claimNumber}</span>
-                      <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${typeCfg.color}`}>{typeCfg.label}</span>
-                      <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${statusCfg.color}`}>{statusCfg.label}</span>
+                      <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${typeCfg}`}>{claimTypeLabel(c.claimType)}</span>
+                      <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${statusCfg}`}>{claimStatusLabel(c.status)}</span>
                     </div>
                     <div className="text-xs text-muted mt-1 flex flex-wrap gap-x-4 gap-y-1">
-                      <span>المورد: <strong className="text-ink">{c.supplierName}</strong></span>
-                      <span>تاريخ المطالبة: <strong>{c.date}</strong></span>
-                      {c.grnNumber && <span>إذن الاستلام: <strong className="text-warning">{c.grnNumber}</strong></span>}
-                      {c.orderNumber && <span>أمر الشراء: <strong>{c.orderNumber}</strong></span>}
+                      <span>{p.clmSupplierLabel} <strong className="text-ink">{c.supplierName}</strong></span>
+                      <span>{p.clmDateLabel} <strong>{c.date}</strong></span>
+                      {c.grnNumber && <span>{p.clmGrnLabel} <strong className="text-warning">{c.grnNumber}</strong></span>}
+                      {c.orderNumber && <span>{p.clmOrderLabel} <strong>{c.orderNumber}</strong></span>}
                     </div>
                   </div>
                 </div>
@@ -277,11 +285,11 @@ export const SupplierClaimsPage: React.FC = () => {
                 {/* Claim Amount & Action */}
                 <div className="flex items-center gap-3">
                   <div className="text-left bg-surface-muted p-2.5 rounded-xl border border-line text-xs">
-                    <div className="text-muted">القيمة المطالب بها: <strong className="text-danger font-black">{fmt(c.claimedAmount)}</strong></div>
+                    <div className="text-muted">{p.clmClaimedLabel} <strong className="text-danger font-black">{fmt(c.claimedAmount)}</strong></div>
                     {c.status === 'SETTLED' ? (
-                      <div className="text-success font-bold">المبلغ المسوى: <strong>{fmt(c.agreedAmount)}</strong> ({c.resolutionType === 'DEBIT_NOTE' ? 'إشعار مدين' : c.resolutionType})</div>
+                      <div className="text-success font-bold">{p.clmSettledAmountLabel} <strong>{fmt(c.agreedAmount)}</strong> ({c.resolutionType === 'DEBIT_NOTE' ? p.clmDebitNoteLabel : c.resolutionType})</div>
                     ) : (
-                      <div className="text-muted">بانتظار التسوية والاعتماد</div>
+                      <div className="text-muted">{p.clmPendingSettle}</div>
                     )}
                   </div>
 
@@ -290,7 +298,7 @@ export const SupplierClaimsPage: React.FC = () => {
                       onClick={() => openSettleModal(c)}
                       className="px-3.5 py-2 bg-success hover:bg-success text-white rounded-xl text-xs font-bold shadow-sm transition"
                     >
-                      تسوية وإصدار إشعار مدين
+                      {p.clmSettleBtn}
                     </button>
                   )}
 
@@ -307,30 +315,30 @@ export const SupplierClaimsPage: React.FC = () => {
               {isExpanded && expandedDetails && (
                 <div className="border-t border-line bg-surface-muted/70 p-5">
                   <h4 className="text-xs font-black text-ink mb-3 flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-danger" /> تفاصيل أصناف المطالبة والعيوب المرصودة:
+                    <Layers className="w-4 h-4 text-danger" /> {p.clmItemsTitle}
                   </h4>
                   <div className="overflow-x-auto bg-surface border border-line rounded-xl">
                     <DataTable
-                      ariaLabel="أصناف مطالبة المورد"
+                      ariaLabel={p.clmTableAria}
                       rows={expandedDetails.items}
                       rowKey={(it: any) => String(it.id)}
                       dense
                       tableClassName="text-xs"
                       rowClassName={() => 'transition hover:bg-surface-muted'}
                       columns={[
-                        { key: 'product', header: 'الصنف', render: (it: any) => <span className="font-bold text-ink">{it.productName}</span> },
-                        { key: 'defect', header: 'نوع العيب / المشكلة', render: (it: any) => <span className="font-semibold text-danger">{it.defectType || 'كسر/تلف'}</span> },
-                        { key: 'qty', header: 'الكمية المتضررة', render: (it: any) => <span className="font-bold text-ink">{it.quantityM2} م²</span> },
-                        { key: 'cost', header: 'سعر التكلفة', render: (it: any) => <span>{fmt(it.unitCost)}</span> },
-                        { key: 'total', header: 'إجمالي قيمة الضرر', render: (it: any) => <span className="font-black text-danger">{fmt(it.totalAmount)}</span> },
-                        { key: 'notes', header: 'ملاحظات', render: (it: any) => <span className="text-muted">{it.notes || '—'}</span> },
+                        { key: 'product', header: p.clmColProduct, render: (it: any) => <span className="font-bold text-ink">{it.productName}</span> },
+                        { key: 'defect', header: p.clmColDefect, render: (it: any) => <span className="font-semibold text-danger">{it.defectType || p.clmDefectFallback}</span> },
+                        { key: 'qty', header: p.clmColQty, render: (it: any) => <span className="font-bold text-ink">{it.quantityM2} م²</span> },
+                        { key: 'cost', header: p.clmColCost, render: (it: any) => <span>{fmt(it.unitCost)}</span> },
+                        { key: 'total', header: p.clmColTotal, render: (it: any) => <span className="font-black text-danger">{fmt(it.totalAmount)}</span> },
+                        { key: 'notes', header: p.clmColNotes, render: (it: any) => <span className="text-muted">{it.notes || '—'}</span> },
                       ]}
                     />
                   </div>
 
                   {expandedDetails.notes && (
                     <div className="mt-3 p-3 bg-surface border border-line rounded-xl text-xs text-ink-secondary">
-                      <strong>ملاحظات المطالبة: </strong> {expandedDetails.notes}
+                      <strong>{p.clmNotesTitle} </strong> {expandedDetails.notes}
                     </div>
                   )}
                 </div>
@@ -341,7 +349,7 @@ export const SupplierClaimsPage: React.FC = () => {
 
         {!claims.length && !loading && (
           <div className="p-16 text-center text-muted border border-dashed border-line rounded-2xl">
-            لا توجد مطالبات مسجلة مطابقة للبحث
+            {p.clmEmpty}
           </div>
         )}
       </div>
@@ -352,8 +360,8 @@ export const SupplierClaimsPage: React.FC = () => {
           <section className="bg-surface rounded-2xl shadow-2xl max-w-2xl w-full p-6 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-4 border-b border-line">
               <div>
-                <h2 className="text-base font-black text-ink">تسجيل مطالبة نقص أو عيوب توريد</h2>
-                <p className="text-xs text-muted">توثيق الكسر، التلف أو العجز لخصم القيمة من حساب المورد</p>
+                <h2 className="text-base font-black text-ink">{p.clmCreateTitle}</h2>
+                <p className="text-xs text-muted">{p.clmCreateDesc}</p>
               </div>
               <button onClick={() => setCreateModal(false)} className="p-1.5 rounded-lg hover:bg-surface-sunken"><X className="w-5 h-5 text-muted" /></button>
             </div>
@@ -361,7 +369,7 @@ export const SupplierClaimsPage: React.FC = () => {
             <form onSubmit={handleCreateClaim} className="mt-4 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-ink mb-1">المورد المعني بالمطالبة</label>
+                  <label className="block text-xs font-bold text-ink mb-1">{p.clmSupplierLabel2}</label>
                   <select
                     value={claimSupplierId}
                     onChange={(e) => setClaimSupplierId(e.target.value)}
@@ -374,42 +382,42 @@ export const SupplierClaimsPage: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-ink mb-1">إذن الاستلام المخزني المرتبط (اختياري)</label>
+                  <label className="block text-xs font-bold text-ink mb-1">{p.clmGrnLabel2}</label>
                   <select
                     value={claimGrnId}
                     onChange={(e) => setClaimGrnId(e.target.value)}
                     className="w-full px-3 py-2 border rounded-xl text-xs font-bold bg-surface"
                   >
-                    <option value="">-- غير مرتبط بإذن محدد --</option>
+                    <option value="">{p.clmGrnNone}</option>
                     {grns.map((g) => (
                       <option key={g.id} value={g.id}>{g.grnNumber} ({g.supplierName} - {g.date})</option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-ink mb-1">نوع المطالبة</label>
+                  <label className="block text-xs font-bold text-ink mb-1">{p.clmTypeLabel}</label>
                   <select
                     value={claimType}
                     onChange={(e) => setClaimType(e.target.value as any)}
                     className="w-full px-3 py-2 border rounded-xl text-xs font-bold bg-surface"
                   >
-                    <option value="DAMAGE_DEFECT">كسر وتلف / عيوب تصنيع</option>
-                    <option value="SHORTAGE">عجز أو نقص في كمية التوريد</option>
-                    <option value="PRICE_DIFFERENCE">فرق سعر عن أمر الشراء</option>
-                    <option value="LATE_DELIVERY">غرامة تأخير توريد</option>
-                    <option value="OTHER">مطالبة أخرى</option>
+                    <option value="DAMAGE_DEFECT">{p.clmTypeDamageOpt}</option>
+                    <option value="SHORTAGE">{p.clmTypeShortageOpt}</option>
+                    <option value="PRICE_DIFFERENCE">{p.clmTypePriceOpt}</option>
+                    <option value="LATE_DELIVERY">{p.clmTypeLateOpt}</option>
+                    <option value="OTHER">{p.clmTypeOtherOpt}</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-ink mb-1">درجة الأهمية / الخطورة</label>
+                  <label className="block text-xs font-bold text-ink mb-1">{p.clmSeverityLabel}</label>
                   <select
                     value={claimSeverity}
                     onChange={(e) => setClaimSeverity(e.target.value as any)}
                     className="w-full px-3 py-2 border rounded-xl text-xs font-bold bg-surface"
                   >
-                    <option value="LOW">منخفضة</option>
-                    <option value="MEDIUM">متوسطة</option>
-                    <option value="CRITICAL">حرجة / عاجلة</option>
+                    <option value="LOW">{p.clmSeverityLow}</option>
+                    <option value="MEDIUM">{p.clmSeverityMedium}</option>
+                    <option value="CRITICAL">{p.clmSeverityCritical}</option>
                   </select>
                 </div>
               </div>
@@ -417,13 +425,13 @@ export const SupplierClaimsPage: React.FC = () => {
               {/* Items */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-black text-ink">الأصناف المتضررة / المطالب بها:</label>
+                  <label className="text-xs font-black text-ink">{p.clmLinesTitle}</label>
                   <button
                     type="button"
-                    onClick={() => setClaimLines([...claimLines, { productId: products[0]?.id || '', defectType: 'كسر ونقص كراتين', quantityM2: 5, unitCost: products[0]?.costPrice || 100, notes: '' }])}
+                    onClick={() => setClaimLines([...claimLines, { productId: products[0]?.id || '', defectType: p.clmDefectDefault, quantityM2: 5, unitCost: products[0]?.costPrice || 100, notes: '' }])}
                     className="text-xs text-danger font-bold hover:underline"
                   >
-                    + إضافة صنف
+                    {p.clmAddLine}
                   </button>
                 </div>
 
@@ -434,7 +442,7 @@ export const SupplierClaimsPage: React.FC = () => {
                         <ProductPicker
                           value={line.productId}
                           selectedLabel={products.find((product) => product.id === line.productId)?.name}
-                          ariaLabel={`استعراض أصناف مطالبة المورد للسطر ${idx + 1}`}
+                          ariaLabel={purchasingTpl(p.clmItemAriaTemplate, { n: idx + 1 })}
                           onChange={(productId, selectedProduct) => {
                             const p = products.find((x) => x.id === productId) || selectedProduct;
                             const updated = [...claimLines];
@@ -448,7 +456,7 @@ export const SupplierClaimsPage: React.FC = () => {
                           type="number"
                           step="0.01"
                           min="0.1"
-                          placeholder="الكمية م²"
+                          placeholder={p.clmQtyPlaceholder}
                           value={line.quantityM2}
                           onChange={(e) => {
                             const updated = [...claimLines];
@@ -460,7 +468,7 @@ export const SupplierClaimsPage: React.FC = () => {
                         <input
                           type="number"
                           step="0.01"
-                          placeholder="سعر المتر"
+                          placeholder={p.clmPricePlaceholder}
                           value={line.unitCost}
                           onChange={(e) => {
                             const updated = [...claimLines];
@@ -481,7 +489,7 @@ export const SupplierClaimsPage: React.FC = () => {
                       </div>
                       <input
                         type="text"
-                        placeholder="نوع العيب وتفاصيله (مثال: كسر زوايا بالصناديق، شيد غير متناسق)..."
+                        placeholder={p.clmDefectPlaceholder}
                         value={line.defectType}
                         onChange={(e) => {
                           const updated = [...claimLines];
@@ -495,17 +503,17 @@ export const SupplierClaimsPage: React.FC = () => {
                 </div>
 
                 <div className="mt-3 p-3 bg-danger-soft rounded-xl text-xs font-bold text-danger flex justify-between">
-                  <span>إجمالي القيمة المطالب بخصمها:</span>
+                  <span>{p.clmTotalClaimedLabel}</span>
                   <span className="font-black text-sm">{fmt(claimLines.reduce((s, l) => s + l.quantityM2 * l.unitCost, 0))}</span>
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">ملاحظات إضافية وتوثيق المطالبة</label>
+                <label className="block text-xs font-bold text-ink mb-1">{p.clmNotesLabel}</label>
                 <textarea
                   value={claimNotes}
                   onChange={(e) => setClaimNotes(e.target.value)}
-                  placeholder="رقم محضر الفحص، أسماء الشهود أو تفاصيل الاتفاق مع مندوب المصنع..."
+                  placeholder={p.clmNotesPlaceholder}
                   className="w-full px-3 py-2 border rounded-xl text-xs"
                   rows={2}
                 />
@@ -513,10 +521,10 @@ export const SupplierClaimsPage: React.FC = () => {
 
               <div className="flex justify-end gap-2 pt-4 border-t border-line">
                 <button type="button" onClick={() => setCreateModal(false)} className="px-4 py-2 bg-surface-sunken rounded-xl text-xs font-bold text-ink">
-                  إلغاء
+                  {p.clmCancelLabel}
                 </button>
                 <button type="submit" className="px-5 py-2 bg-danger text-white rounded-xl text-xs font-black shadow-md shadow-danger/20">
-                  تسجيل المطالبة
+                  {p.clmSubmitLabel}
                 </button>
               </div>
             </form>
@@ -530,28 +538,28 @@ export const SupplierClaimsPage: React.FC = () => {
           <section className="bg-surface rounded-2xl shadow-2xl max-w-lg w-full p-6">
             <div className="flex items-center justify-between pb-4 border-b border-line">
               <div>
-                <h2 className="text-base font-black text-ink">تسوية مطالبة {settleClaimTarget.claimNumber}</h2>
-                <p className="text-xs text-muted">المورد: {settleClaimTarget.supplierName}</p>
+                <h2 className="text-base font-black text-ink">{purchasingTpl(p.clmSettleTitleTemplate, { number: settleClaimTarget.claimNumber || '—' })}</h2>
+                <p className="text-xs text-muted">{purchasingTpl(p.clmSettleSupplierLine, { name: String(settleClaimTarget.supplierName ?? '—') })}</p>
               </div>
               <button onClick={() => setSettleModal(false)} className="p-1.5 rounded-lg hover:bg-surface-sunken"><X className="w-5 h-5 text-muted" /></button>
             </div>
 
             <form onSubmit={handleSettleClaim} className="mt-4 space-y-4">
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">طريقة التسوية المتفق عليها</label>
+                <label className="block text-xs font-bold text-ink mb-1">{p.clmSettleMethodLabel}</label>
                 <select
                   value={settleResolution}
                   onChange={(e) => setSettleResolution(e.target.value as any)}
                   className="w-full px-3 py-2 border rounded-xl text-xs font-bold bg-surface"
                 >
-                  <option value="DEBIT_NOTE">إشعار مدين (Debit Note) - خصم آلي من رصيد حساب المورد</option>
-                  <option value="REFUND">استرداد نقدي من المورد لخزينة المعرض</option>
-                  <option value="REPLACEMENT">توريد بضاعة تعويضية بديلة بدون مقابل</option>
+                  <option value="DEBIT_NOTE">{p.clmSettleOptDebit}</option>
+                  <option value="REFUND">{p.clmSettleOptRefund}</option>
+                  <option value="REPLACEMENT">{p.clmSettleOptReplacement}</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">المبلغ المتفق على تسويته (ج.م)</label>
+                <label className="block text-xs font-bold text-ink mb-1">{p.clmSettleAmountLabel}</label>
                 <input
                   type="number"
                   step="0.01"
@@ -562,12 +570,12 @@ export const SupplierClaimsPage: React.FC = () => {
                   className="w-full px-3 py-2 border rounded-xl text-sm font-black text-success"
                 />
                 <span className="text-[10px] text-muted mt-1 block">
-                  القيمة المطالب بها في البداية كانت: {fmt(settleClaimTarget.claimedAmount)}
+                  {purchasingTpl(p.clmSettleOriginalTemplate, { amount: fmt(settleClaimTarget.claimedAmount) })}
                 </span>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">ملاحظات التسوية ورقم الإشعار</label>
+                <label className="block text-xs font-bold text-ink mb-1">{p.clmSettleNotesLabel}</label>
                 <textarea
                   value={settleNotes}
                   onChange={(e) => setSettleNotes(e.target.value)}
@@ -578,10 +586,10 @@ export const SupplierClaimsPage: React.FC = () => {
 
               <div className="flex justify-end gap-2 pt-4 border-t border-line">
                 <button type="button" onClick={() => setSettleModal(false)} className="px-4 py-2 bg-surface-sunken rounded-xl text-xs font-bold text-ink">
-                  إلغاء
+                  {p.clmCancelLabel}
                 </button>
                 <button type="submit" className="px-5 py-2 bg-success text-white rounded-xl text-xs font-black shadow-md shadow-success/20">
-                  تأكيد التسوية والخصم
+                  {p.clmSettleConfirmLabel}
                 </button>
               </div>
             </form>

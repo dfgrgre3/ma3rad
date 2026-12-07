@@ -17,6 +17,7 @@ import {
   SELF_SERVICE_REQUEST_TYPES,
 } from '../../../services/domains/hr/EmployeeSelfServiceService';
 import { useTabPermissions } from '../../../hooks/domains/auth/useTabPermissions';
+import type { LeaveType } from '../../../types/hr/leave';
 
 type Tab = 'home' | 'overview' | 'payroll' | 'attendance' | 'leaves' | 'discipline' | 'training' | 'performance' | 'benefits' | 'requests' | 'extra_services' | 'manager_portal';
 
@@ -44,7 +45,8 @@ const label = (status: string) => {
     PAID: 'مصروف', CLOSED: 'مغلق', PRESENT: 'حضور', LATE: 'متأخر', ABSENT: 'غياب',
     LEAVE: 'إجازة', OPEN: 'مفتوح', RESOLVED: 'تم الحل', IN_REVIEW: 'قيد المراجعة',
     COMPLETED: 'مكتمل', ENROLLED: 'مسجل', ATTENDED: 'حضر', FAILED: 'لم يكمل',
-    DRAFT: 'مسودة', SUBMITTED: 'مقدم', POSTED: 'مُقيّد', ISSUED: 'صادر',
+    DRAFT: 'مسودة', RETURNED_FOR_EDIT: 'معاد للتعديل', DOCUMENT_REQUESTED: 'مطلوب مستند',
+    SUBMITTED: 'مقدم', POSTED: 'مُقيّد', ISSUED: 'صادر',
     UNDER_REVIEW: 'قيد المراجعة', ACTIVE: 'نشط', EXPIRED: 'منتهي', SALARY_CERTIFICATE: 'شهادة راتب',
     EMPLOYMENT_CERTIFICATE: 'شهادة تعيين', DOCUMENT_COPY: 'نسخة مستند', LETTER: 'خطاب', OTHER: 'أخرى',
   };
@@ -86,7 +88,24 @@ export const HrSelfServicePage: React.FC = () => {
     setError(null);
   }, []);
 
-  const [leaveForm, setLeaveForm] = useState({ leaveType: 'ANNUAL', startDate: todayStr(), endDate: todayStr(), reason: '' });
+  const [leaveForm, setLeaveForm] = useState<{
+    leaveType: LeaveType;
+    startDate: string;
+    endDate: string;
+    reason: string;
+    attachmentName: string;
+    attachmentMimeType: string;
+    attachmentDataUrl: string;
+  }>({
+    leaveType: 'ANNUAL',
+    startDate: todayStr(),
+    endDate: todayStr(),
+    reason: '',
+    attachmentName: '',
+    attachmentMimeType: '',
+    attachmentDataUrl: '',
+  });
+  const [editingLeaveId, setEditingLeaveId] = useState<string | null>(null);
   const [complaintForm, setComplaintForm] = useState({ subject: '', description: '' });
   const [appealForm, setAppealForm] = useState({ referenceType: 'HR_PENALTY', referenceId: '', reason: '' });
   const [requestForm, setRequestForm] = useState({ requestType: 'SALARY_CERTIFICATE', subject: '', details: '' });
@@ -114,6 +133,35 @@ export const HrSelfServicePage: React.FC = () => {
 
   const run = (fn: () => void) => {
     try { fn(); load(); } catch (e: any) { setError(e?.message || 'حدث خطأ.'); }
+  };
+
+  const submitLeave = () => {
+    const editingRequest = leaves.find((item) => item.id === editingLeaveId);
+    if (editingRequest?.status === 'DOCUMENT_REQUESTED' && !leaveForm.attachmentDataUrl) {
+      setError('يرجى إرفاق المستند المطلوب قبل إعادة إرسال الطلب.');
+      return;
+    }
+    run(() => {
+      const input = {
+        ...leaveForm,
+        attachmentDataUrl: leaveForm.attachmentDataUrl || undefined,
+      };
+      if (editingLeaveId) {
+        EmployeeSelfServiceService.resubmitMyLeaveRequest(editingLeaveId, input);
+      } else {
+        EmployeeSelfServiceService.submitLeaveRequest(input);
+      }
+      setLeaveForm({
+        leaveType: 'ANNUAL',
+        startDate: todayStr(),
+        endDate: todayStr(),
+        reason: '',
+        attachmentName: '',
+        attachmentMimeType: '',
+        attachmentDataUrl: '',
+      });
+      setEditingLeaveId(null);
+    });
   };
 
   const tabs: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
@@ -261,12 +309,31 @@ export const HrSelfServicePage: React.FC = () => {
                     <div key={l.id} className="rounded-lg border border-line px-3 py-2 text-xs">
                       <div className="font-bold">{label(l.leaveType)} • {l.startDate} إلى {l.endDate} • {l.days} يوم</div>
                       <div className="text-muted">{label(l.status)}{l.decisionNote ? ` • ${l.decisionNote}` : ''}</div>
+                      {['RETURNED_FOR_EDIT', 'DOCUMENT_REQUESTED'].includes(l.status) && (
+                        <button
+                          className="mt-2 rounded-lg border border-primary/30 px-2.5 py-1 font-bold text-primary"
+                          onClick={() => {
+                            setEditingLeaveId(l.id);
+                            setLeaveForm({
+                              leaveType: l.leaveType,
+                              startDate: l.startDate,
+                              endDate: l.endDate,
+                              reason: l.reason ?? '',
+                              attachmentName: l.attachmentName ?? '',
+                              attachmentMimeType: '',
+                              attachmentDataUrl: '',
+                            });
+                          }}
+                        >
+                          استكمال وإعادة الإرسال
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
                 <div className="bg-surface border border-line rounded-xl p-5 space-y-2">
-                  <h3 className="text-sm font-black mb-3">تقديم طلب إجازة</h3>
-                  <select value={leaveForm.leaveType} onChange={(e) => setLeaveForm((p) => ({ ...p, leaveType: e.target.value }))} className="w-full rounded-lg border border-line px-3 py-2 text-sm">
+                  <h3 className="text-sm font-black mb-3">{editingLeaveId ? 'استكمال طلب الإجازة' : 'تقديم طلب إجازة'}</h3>
+                  <select value={leaveForm.leaveType} onChange={(e) => setLeaveForm((p) => ({ ...p, leaveType: e.target.value as LeaveType }))} className="w-full rounded-lg border border-line px-3 py-2 text-sm">
                     <option value="ANNUAL">سنوية</option>
                     <option value="SICK">مرضية</option>
                     <option value="UNPAID">بدون راتب</option>
@@ -275,7 +342,46 @@ export const HrSelfServicePage: React.FC = () => {
                   <input type="date" value={leaveForm.startDate} onChange={(e) => setLeaveForm((p) => ({ ...p, startDate: e.target.value }))} className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
                   <input type="date" value={leaveForm.endDate} onChange={(e) => setLeaveForm((p) => ({ ...p, endDate: e.target.value }))} className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
                   <input value={leaveForm.reason} onChange={(e) => setLeaveForm((p) => ({ ...p, reason: e.target.value }))} placeholder="السبب (اختياري)" className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
-                  <button onClick={() => run(() => { EmployeeSelfServiceService.submitLeaveRequest(leaveForm); setLeaveForm({ leaveType: 'ANNUAL', startDate: todayStr(), endDate: todayStr(), reason: '' }); })} className="flex items-center justify-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white"><Send className="h-4 w-4" /> تقديم</button>
+                  <label className="block rounded-lg border border-dashed border-line px-3 py-2 text-xs text-muted">
+                    {leaveForm.attachmentName || 'إرفاق مستند (PDF / PNG / JPEG، حتى 5 ميجابايت)'}
+                    <input
+                      type="file"
+                      accept="application/pdf,image/png,image/jpeg"
+                      className="mt-1 block w-full text-xs"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = '';
+                        if (!file) return;
+                        if (file.size > 5 * 1024 * 1024) {
+                          setError('حجم المرفق يتجاوز الحد الأقصى (5 ميجابايت).');
+                          return;
+                        }
+                        if (!['application/pdf', 'image/png', 'image/jpeg'].includes(file.type)) {
+                          setError('نوع المرفق غير مدعوم؛ استخدم PDF أو صورة PNG/JPEG.');
+                          return;
+                        }
+                        const reader = new FileReader();
+                        reader.onerror = () => setError('تعذر قراءة الملف المرفق.');
+                        reader.onload = () => {
+                          const dataUrl = reader.result;
+                          if (typeof dataUrl !== 'string') {
+                            setError('تعذر قراءة الملف المرفق.');
+                            return;
+                          }
+                          setLeaveForm((current) => ({
+                            ...current,
+                            attachmentName: file.name,
+                            attachmentMimeType: file.type,
+                            attachmentDataUrl: dataUrl,
+                          }));
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                  <button onClick={submitLeave} className="flex items-center justify-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white">
+                    <Send className="h-4 w-4" /> {editingLeaveId ? 'إعادة الإرسال' : 'تقديم'}
+                  </button>
                 </div>
               </div>
             )}

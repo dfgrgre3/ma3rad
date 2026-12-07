@@ -21,22 +21,15 @@ import { DataTable } from '../../../components/ui/DataTable';
 import { exportToExcel } from '../../../utils/export/export';
 import { formatProductQuantity } from '../../../utils/products/productUnits';
 import { useToast } from '../../../components/ui/Toast';
+import { usePurchasingActivityCopy, purchasingTpl } from '../../../config/purchasingActivityCopy';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(n) + ' ج.م';
 
-const STATUS_LABELS: Record<PurchaseRequestStatus, { label: string; color: string }> = {
-  PENDING: { label: 'بانتظار الاعتماد', color: 'bg-surface-sunken text-ink-secondary border-line' },
-  APPROVED: { label: 'تمت الموافقة', color: 'bg-accent-soft text-primary border-accent-border' },
-  REJECTED: { label: 'مرفوض', color: 'bg-danger-soft text-danger border-danger-border' },
-  ORDERED: { label: 'تم عمل أمر الشراء', color: 'bg-success-soft text-success border-success-border' },
-  CANCELLED: { label: 'ملغي', color: 'bg-surface-sunken text-muted border-line' },
-};
-
-const PRIORITY_LABELS: Record<RequestPriority, { label: string; color: string }> = {
-  LOW: { label: 'منخفضة', color: 'text-muted' },
-  NORMAL: { label: 'عادية', color: 'text-primary' },
-  HIGH: { label: 'عالية', color: 'text-warning' },
-  URGENT: { label: 'عاجلة', color: 'text-danger' },
+const PRIORITY_COLORS: Record<RequestPriority, string> = {
+  LOW: 'text-muted',
+  NORMAL: 'text-primary',
+  HIGH: 'text-warning',
+  URGENT: 'text-danger',
 };
 
 const Info: React.FC<{ label: string; value: React.ReactNode; sub?: React.ReactNode }> = ({ label, value, sub }) => (
@@ -68,6 +61,11 @@ export const PurchaseRequestDetailPage: React.FC = () => {
   const canCancelRequest = PermissionService.can(user, 'ui.purchases.requests.cancel_request');
   const canExport = PermissionService.can(user, 'ui.purchases.requests.export') || PermissionService.can(user, 'purchasing.export');
   const canLinkDocs = PermissionService.can(user, 'ui.documents.documents.update');
+  const p = usePurchasingActivityCopy();
+  const reqStatusLabel = (s: PurchaseRequestStatus) =>
+    s === 'PENDING' ? p.reqStatusPending : s === 'APPROVED' ? p.reqStatusApproved : s === 'REJECTED' ? p.reqStatusRejected : s === 'ORDERED' ? purchasingTpl(p.reqStatusOrderedTemplate, { order: p.purchaseOrderNoun }) : p.reqStatusCancelled;
+  const reqPriorityLabel = (pr: RequestPriority) =>
+    pr === 'LOW' ? p.reqPriLow : pr === 'NORMAL' ? p.reqPriNormal : pr === 'HIGH' ? p.reqPriHigh : p.reqPriUrgent;
 
   const [request, setRequest] = useState<PurchaseRequest | null>(null);
   const [items, setItems] = useState<any[]>([]);
@@ -83,7 +81,7 @@ export const PurchaseRequestDetailPage: React.FC = () => {
       const req = service.getRequest(id);
       if (!req) {
         setRequest(null);
-        setError('طلب الشراء غير موجود.');
+        setError(p.prdNotFound);
       } else {
         setRequest(req);
         if (canViewItems) {
@@ -93,7 +91,7 @@ export const PurchaseRequestDetailPage: React.FC = () => {
         }
       }
     } catch (err: any) {
-      setError(err?.message || 'تعذر تحميل طلب الشراء.');
+      setError(err?.message || p.prdLoadError);
     } finally {
       setLoading(false);
     }
@@ -107,16 +105,16 @@ export const PurchaseRequestDetailPage: React.FC = () => {
     if (!request) return;
     const isLevel2 = (request.estimatedTotal || 0) >= 25000;
     const text =
-      status === 'REJECTED' ? 'رفض'
-      : status === 'ORDERED' ? 'تحويل لأمر شراء'
-      : status === 'CANCELLED' ? 'إلغاء'
-      : isLevel2 ? 'اعتماد (مستوى 2 - إدارة عليا)'
-      : 'اعتماد (مستوى 1)';
-    if (!window.confirm(`${text} الطلب ${request.requestNumber}؟ (القيمة التقديرية: ${fmt(request.estimatedTotal || 0)})`)) return;
+      status === 'REJECTED' ? p.prdDecisionReject
+      : status === 'ORDERED' ? p.prdDecisionOrder
+      : status === 'CANCELLED' ? p.prdDecisionCancel
+      : isLevel2 ? p.prdDecisionApproveL2
+      : p.prdDecisionApproveL1;
+    if (!window.confirm(purchasingTpl(p.prdDecisionConfirmTemplate, { action: text, number: request.requestNumber, amount: fmt(request.estimatedTotal || 0) }))) return;
     try {
       runWithSodOverride((sodOverrideReason) => service.decide(request.id, status, { sodOverrideReason }));
       load();
-      toast.success(`تم ${text} الطلب.`);
+      toast.success(purchasingTpl(p.prdToastDecidedTemplate, { action: text }));
     } catch (e: any) {
       toast.warning(e?.message);
     }
@@ -125,14 +123,14 @@ export const PurchaseRequestDetailPage: React.FC = () => {
   const exportRequest = () => {
     if (!request) return;
     exportToExcel({
-      title: `طلب شراء ${request.requestNumber}`,
+      title: purchasingTpl(p.prdExportTitleTemplate, { number: request.requestNumber }),
       subtitle: `${request.requesterName || '—'} • ${request.date} • ${request.warehouseName || ''}`,
       columns: [
-        { key: 'product', label: 'الصنف' },
-        { key: 'qty', label: 'الكمية' },
-        { key: 'cost', label: 'التكلفة التقديرية' },
-        { key: 'total', label: 'الإجمالي التقديري' },
-        { key: 'notes', label: 'ملاحظات' },
+        { key: 'product', label: p.prdColProduct },
+        { key: 'qty', label: p.prdColQty },
+        { key: 'cost', label: p.prdColCost },
+        { key: 'total', label: p.prdColTotal },
+        { key: 'notes', label: p.prdColNotes },
       ],
       rows: items.map((it: any) => ({
         product: it.productName,
@@ -154,33 +152,33 @@ export const PurchaseRequestDetailPage: React.FC = () => {
     const approved = request.status === 'APPROVED';
     return [
       {
-        id: 'export', label: 'تصدير', icon: FileSpreadsheet, tone: 'neutral',
+        id: 'export', label: p.prdActionExport, icon: FileSpreadsheet, tone: 'neutral',
         visible: canExport, onClick: exportRequest,
       },
       {
-        id: 'print', label: 'طباعة', icon: Printer, tone: 'neutral',
+        id: 'print', label: p.prdActionPrint, icon: Printer, tone: 'neutral',
         visible: true, onClick: () => printPurchaseRequest(request, items),
       },
       {
-        id: 'approve', label: 'اعتماد', icon: CheckCircle2, tone: 'success',
+        id: 'approve', label: p.prdActionApprove, icon: CheckCircle2, tone: 'success',
         visible: pending && canApprove, onClick: () => decide('APPROVED'),
       },
       {
-        id: 'reject', label: 'رفض', icon: XCircle, tone: 'danger',
+        id: 'reject', label: p.prdActionReject, icon: XCircle, tone: 'danger',
         visible: pending && canReject, onClick: () => decide('REJECTED'),
       },
       {
-        id: 'toOrder', label: 'أمر شراء', icon: Truck, tone: 'primary',
+        id: 'toOrder', label: p.prdActionToOrder, icon: Truck, tone: 'primary',
         visible: approved && canApprove, onClick: () => setConverting(true),
       },
       {
-        id: 'rfq', label: 'طرح عروض أسعار', icon: Sparkles, tone: 'warning',
+        id: 'rfq', label: p.prdActionRfq, icon: Sparkles, tone: 'warning',
         visible: approved, onClick: () => navigate('/purchases/quotations'),
       },
       {
-        id: 'cancel', label: 'إلغاء', icon: ClipboardList, tone: 'danger',
+        id: 'cancel', label: p.prdActionCancel, icon: ClipboardList, tone: 'danger',
         visible: pending && canCancelRequest,
-        confirmMessage: `إلغاء طلب الشراء ${request.requestNumber}؟`,
+        confirmMessage: purchasingTpl(p.prdCancelConfirmTemplate, { number: request.requestNumber }),
         onClick: () => decide('CANCELLED'),
       },
     ];
@@ -194,49 +192,49 @@ export const PurchaseRequestDetailPage: React.FC = () => {
   const overviewTab = request ? (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <Info label="مقدم الطلب" value={request.requesterName || '—'} sub={`أُنشئ: ${request.createdAt ? new Date(request.createdAt).toLocaleString('ar-EG') : '—'}`} />
-        <Info label="المخزن" value={request.warehouseName || '—'} sub={request.branchName || undefined} />
-        <Info label="موعد الاحتياج" value={request.neededBy || '—'} />
-        <Info label="الأولوية" value={<span className={`font-bold ${PRIORITY_LABELS[request.priority]?.color || 'text-muted'}`}>{PRIORITY_LABELS[request.priority]?.label || request.priority}</span>} />
-        <Info label="مستوى الاعتماد" value={isLevel2 ? 'مستوى 2 (إدارة عليا)' : 'مستوى 1 (مباشر)'} sub={`القيمة التقديرية: ${fmt(request.estimatedTotal || 0)}`} />
-        <Info label="عدد البنود" value={`${request.itemsCount || items.length} صنف`} />
-        <Info label="الاعتماد" value={request.decidedByName || '—'} sub={request.decidedAt ? `في ${new Date(request.decidedAt).toLocaleString('ar-EG')}` : 'لم يُبت بعد'} />
+        <Info label={p.prdInfoRequester} value={request.requesterName || '—'} sub={`${p.prdInfoCreated} ${request.createdAt ? new Date(request.createdAt).toLocaleString('ar-EG') : '—'}`} />
+        <Info label={p.prdInfoWarehouse} value={request.warehouseName || '—'} sub={request.branchName || undefined} />
+        <Info label={p.prdInfoNeededBy} value={request.neededBy || '—'} />
+        <Info label={p.prdInfoPriority} value={<span className={`font-bold ${PRIORITY_COLORS[request.priority] || 'text-muted'}`}>{reqPriorityLabel(request.priority)}</span>} />
+        <Info label={p.prdInfoApprovalLevel} value={isLevel2 ? p.prdLevel2 : p.prdLevel1} sub={`${p.prdEstValueLabel} ${fmt(request.estimatedTotal || 0)}`} />
+        <Info label={p.prdItemsCountLabel} value={purchasingTpl(p.prdItemsCountTemplate, { count: request.itemsCount || items.length })} />
+        <Info label={p.prdInfoDecidedBy} value={request.decidedByName || '—'} sub={request.decidedAt ? `${p.prdInLabel} ${new Date(request.decidedAt).toLocaleString('ar-EG')}` : p.prdInfoNotDecided} />
       </div>
       {request.notes && (
         <div className="bg-warning-soft border border-warning-border rounded-xl p-3 text-[11px] text-warning">
-          <b>ملاحظات:</b> {request.notes}
+          <b>{p.prdNotesLabel}</b> {request.notes}
         </div>
       )}
       {request.status === 'PENDING' && isLevel2 && (
         <div className="bg-accent-soft border border-accent-border rounded-xl p-3 text-[11px] text-primary">
-          قيمة الطلب تتجاوز حد المستوى الأول — يتطلب اعتماد الإدارة العليا وقد يخضع لرقابة الفصل بين المهام (SoD).
+          {p.prdLevel2Warning}
         </div>
       )}
     </div>
   ) : null;
 
   const itemsTab = !canViewItems ? (
-    <div className="py-10 text-center text-muted text-xs">عرض بنود الطلب معطل من إعدادات المنصة.</div>
+    <div className="py-10 text-center text-muted text-xs">{p.prdItemsDisabled}</div>
   ) : request ? (
     <div className="border border-line rounded-xl overflow-x-auto">
       <DataTable
-        ariaLabel="بنود طلب الشراء"
+        ariaLabel={p.prdTableAria}
         rows={items}
         rowKey={(it: any) => String(it.id)}
         minWidth={750}
         dense
         tableClassName="text-[11px]"
         columns={[
-          { key: 'product', header: 'الصنف والكود', render: (it: any) => <span className="font-bold text-ink">{it.productName} <span className="text-muted font-normal">({it.sku || '—'})</span></span> },
-          { key: 'qty', header: 'الكمية بوحدة الصنف', render: (it: any) => <span className="font-mono font-bold">{formatProductQuantity(Number(it.quantityM2), it)}</span> },
-          { key: 'cost', header: 'التكلفة التقديرية', render: (it: any) => <span className="font-mono">{fmt(Number(it.estimatedUnitCost || 0))}</span> },
-          { key: 'total', header: 'الإجمالي التقديري', render: (it: any) => <span className="font-bold text-warning">{fmt(Number(it.quantityM2 || 0) * Number(it.estimatedUnitCost || 0))}</span> },
-          { key: 'notes', header: 'ملاحظات البند', render: (it: any) => <span className="text-muted">{it.notes || '—'}</span> },
+          { key: 'product', header: p.prdColProductCode, render: (it: any) => <span className="font-bold text-ink">{it.productName} <span className="text-muted font-normal">({it.sku || '—'})</span></span> },
+          { key: 'qty', header: p.prdColQtyUnit, render: (it: any) => <span className="font-mono font-bold">{formatProductQuantity(Number(it.quantityM2), it)}</span> },
+          { key: 'cost', header: p.prdColEstCost, render: (it: any) => <span className="font-mono">{fmt(Number(it.estimatedUnitCost || 0))}</span> },
+          { key: 'total', header: p.prdColEstTotal, render: (it: any) => <span className="font-bold text-warning">{fmt(Number(it.quantityM2 || 0) * Number(it.estimatedUnitCost || 0))}</span> },
+          { key: 'notes', header: p.prdColItemNotes, render: (it: any) => <span className="text-muted">{it.notes || '—'}</span> },
         ]}
-        emptyTitle="لا توجد بنود"
+        emptyTitle={p.prdEmptyItems}
       />
       <div className="p-4 border-t border-line flex justify-between font-black text-ink text-sm">
-        <span>الإجمالي التقديري</span>
+        <span>{p.prdEstTotalLabel}</span>
         <span className="font-mono text-warning">{fmt(request.estimatedTotal || 0)}</span>
       </div>
     </div>
@@ -246,8 +244,8 @@ export const PurchaseRequestDetailPage: React.FC = () => {
     <div className="relative pr-6 space-y-4">
       <div className="absolute right-[7px] top-1 bottom-1 w-px bg-line" />
       {[
-        { at: request.createdAt, label: 'إنشاء طلب الشراء', detail: `بواسطة ${request.requesterName || '—'}` },
-        request.decidedAt ? { at: request.decidedAt, label: `البت في الطلب: ${STATUS_LABELS[request.status]?.label || request.status}`, detail: request.decidedByName ? `بواسطة ${request.decidedByName}` : undefined } : null,
+        { at: request.createdAt, label: p.prdHistoryCreated, detail: purchasingTpl(p.prdHistoryCreatedByTemplate, { name: request.requesterName || '—' }) },
+        request.decidedAt ? { at: request.decidedAt, label: purchasingTpl(p.prdHistoryDecisionTemplate, { status: reqStatusLabel(request.status) }), detail: request.decidedByName ? purchasingTpl(p.prdHistoryDecidedByTemplate, { name: request.decidedByName }) : undefined } : null,
       ].filter(Boolean).map((entry: any, i) => (
         <div key={i} className="relative">
           <span className="absolute -right-[21px] top-1.5 w-3 h-3 rounded-full bg-primary border-2 border-surface" />
@@ -266,8 +264,8 @@ export const PurchaseRequestDetailPage: React.FC = () => {
   if (!request && !loading) {
     return (
       <div className="h-full flex flex-col items-center justify-center bg-surface-muted gap-3">
-        <div className="text-sm font-bold text-muted">{error || 'طلب الشراء غير موجود.'}</div>
-        <button onClick={() => navigate('/purchases/requests')} className="px-4 py-2 bg-primary text-white rounded-xl text-xs font-bold">العودة لطلبات الشراء</button>
+        <div className="text-sm font-bold text-muted">{error || p.prdNotFound}</div>
+        <button onClick={() => navigate('/purchases/requests')} className="px-4 py-2 bg-primary text-white rounded-xl text-xs font-bold">{p.prdBackButton}</button>
       </div>
     );
   }
@@ -275,7 +273,7 @@ export const PurchaseRequestDetailPage: React.FC = () => {
   const convertToOrder = (input: { supplierId: string; warehouseId?: string }) => {
     if (!request) return;
     const order = service.convertToOrder(request.id, input);
-    toast.success(`تم إنشاء أمر الشراء ${order.orderNumber} كمسودة.`);
+    toast.success(purchasingTpl(p.prdToastOrderCreatedTemplate, { number: order.orderNumber }));
     setConverting(false);
     navigate(`/purchases/orders/${order.id}`);
   };
@@ -284,36 +282,36 @@ export const PurchaseRequestDetailPage: React.FC = () => {
     <>
     {converting && request && <ConvertToOrderModal request={request} onClose={() => setConverting(false)} onConfirm={convertToOrder} />}
     <DocumentDetailShell
-      title={request ? `طلب شراء ${request.requestNumber}` : 'طلب شراء'}
+      title={request ? purchasingTpl(p.prdTitleTemplate, { number: request.requestNumber }) : p.prdTitleFallback}
       subtitle={request ? `${request.date} • ${request.requesterName || '—'} • ${request.warehouseName || ''}` : undefined}
       status={request?.status}
-      statusLabel={request ? STATUS_LABELS[request.status]?.label : undefined}
+      statusLabel={request?.status ? reqStatusLabel(request.status) : undefined}
       actions={actions}
       onBack={() => navigate('/purchases/requests')}
-      backLabel="طلبات الشراء"
+      backLabel={p.reqBackLabel}
       loading={loading}
       error={error}
       headerExtra={request ? (
         <div className="text-left">
-          <div className="text-[10px] font-bold text-muted">القيمة التقديرية</div>
+          <div className="text-[10px] font-bold text-muted">{p.prdHeaderEstValue}</div>
           <div className="text-lg font-black text-ink">{fmt(request.estimatedTotal || 0)}</div>
-          <div className="text-[10px] font-bold text-muted">{isLevel2 ? 'مستوى 2' : 'مستوى 1'}</div>
+          <div className="text-[10px] font-bold text-muted">{purchasingTpl(p.prdLevelLabelTemplate, { level: isLevel2 ? 2 : 1 })}</div>
         </div>
       ) : undefined}
       tabs={[
-        { key: 'overview', label: 'نظرة عامة', icon: FileText, content: overviewTab },
+        { key: 'overview', label: p.prdTabOverview, icon: FileText, content: overviewTab },
         {
-          key: 'items', label: 'البنود', icon: ClipboardList,
+          key: 'items', label: p.reqTabItems, icon: ClipboardList,
           badge: request ? <span className="text-[9px] bg-surface-sunken text-muted px-1.5 rounded-full">{request.itemsCount || items.length}</span> : undefined,
           content: itemsTab,
         },
-        { key: 'attachments', label: 'المرفقات', icon: Paperclip, content: <DocumentAttachmentsSection linkType="PURCHASE_REQUEST" linkedId={id!} canLink={canLinkDocs} /> },
-        { key: 'approvals', label: 'الموافقات', icon: ShieldCheck, content: <DocumentApprovalsSection referenceId={id!} /> },
+        { key: 'attachments', label: p.prdTabAttachments, icon: Paperclip, content: <DocumentAttachmentsSection linkType="PURCHASE_REQUEST" linkedId={id!} canLink={canLinkDocs} /> },
+        { key: 'approvals', label: p.prdTabApprovals, icon: ShieldCheck, content: <DocumentApprovalsSection referenceId={id!} /> },
         {
-          key: 'history', label: 'سجل الحركة', icon: History,
+          key: 'history', label: p.prdTabHistory, icon: History,
           content: historyTab,
         },
-        { key: 'comments', label: 'التعليقات', icon: StickyNote, content: <DocumentCommentsSection documentType="PURCHASE_REQUEST" documentId={id!} /> },
+        { key: 'comments', label: p.prdTabComments, icon: StickyNote, content: <DocumentCommentsSection documentType="PURCHASE_REQUEST" documentId={id!} /> },
       ]}
     />
     </>

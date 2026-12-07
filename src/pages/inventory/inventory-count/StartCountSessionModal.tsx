@@ -2,9 +2,11 @@
 import { Modal } from '../../../components/ui/Modal';
 import { AlertTriangle, ScanLine, Search } from 'lucide-react';
 import { formatProductQuantity } from '../../../utils/products/productUnits';
+import { prodTpl, type ProductsActivityCopy } from '../../../config/productsActivityCopy';
 import type { CountProductOption, CountType, WarehouseOption } from '../../../types/inventory/countSessions';
 
 interface StartCountSessionModalProps {
+  pc: ProductsActivityCopy;
   errorMsg: string;
   warehouses: WarehouseOption[];
   selectedWarehouseId: string;
@@ -25,6 +27,7 @@ interface StartCountSessionModalProps {
 }
 
 export const StartCountSessionModal: React.FC<StartCountSessionModalProps> = ({
+  pc,
   errorMsg,
   warehouses,
   selectedWarehouseId,
@@ -47,7 +50,7 @@ export const StartCountSessionModal: React.FC<StartCountSessionModalProps> = ({
     <Modal
       open
       onClose={onClose}
-      title="بدء جلسة جرد مخازن جديدة"
+      title={pc.cntModalTitle}
       icon={<ScanLine className="h-4 w-4" />}
       size="md"
     >
@@ -60,7 +63,7 @@ export const StartCountSessionModal: React.FC<StartCountSessionModalProps> = ({
           )}
 
           <div className="space-y-1.5">
-            <label className="text-xs text-muted font-bold block">المخزن المراد جرده</label>
+            <label className="text-xs text-muted font-bold block">{pc.cntWarehouseLabel}</label>
             <select
               value={selectedWarehouseId}
               onChange={(e) => onWarehouseChange(e.target.value)}
@@ -71,23 +74,23 @@ export const StartCountSessionModal: React.FC<StartCountSessionModalProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs text-muted font-bold block">ملاحظات الجلسة</label>
-            <textarea value={notes} onChange={(e) => onNotesChange(e.target.value)} rows={2} maxLength={500} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs" placeholder="ملاحظات لفريق الجرد" />
+            <label className="text-xs text-muted font-bold block">{pc.cntNotesLabel}</label>
+            <textarea value={notes} onChange={(e) => onNotesChange(e.target.value)} rows={2} maxLength={500} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs" placeholder={pc.cntNotesPlaceholder} />
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs text-ink font-bold block">نوع الجرد</label>
+            <label className="text-xs text-ink font-bold block">{pc.cntTypeLabel}</label>
             <select
               value={countType}
               onChange={(e) => onCountTypeChange(e.target.value as CountType)}
               className="w-full px-3.5 py-2.5 bg-surface-muted border border-line rounded-xl text-xs text-ink focus:outline-none focus:border-primary font-bold"
             >
-              <option value="FULL">جرد كلي شامل (لكل المنتجات)</option>
-              <option value="PERIODIC">جرد دوري مجدول</option>
-              <option value="SURPRISE">جرد مفاجئ</option>
-              <option value="BLIND">عدّ أعمى (Blind Count)</option>
-              <option value="PARTIAL">جرد جزئي</option>
-              <option value="SPOT">جرد عشوائي سريع</option>
+              <option value="FULL">{pc.cntTypeFull}</option>
+              <option value="PERIODIC">{pc.cntTypePeriodic}</option>
+              <option value="SURPRISE">{pc.cntTypeSurprise}</option>
+              <option value="BLIND">{pc.cntTypeBlind}</option>
+              <option value="PARTIAL">{pc.cntTypePartial}</option>
+              <option value="SPOT">{pc.cntTypeSpot}</option>
             </select>
           </div>
 
@@ -99,22 +102,22 @@ export const StartCountSessionModal: React.FC<StartCountSessionModalProps> = ({
                 onChange={(e) => onBlindCountChange(e.target.checked)}
                 className="accent-primary rounded"
               />
-              <span>تفعيل العد الأعمى (Blind Count)</span>
+              <span>{pc.cntBlindLabel}</span>
             </label>
             <p className="text-[10px] text-muted mt-1 font-medium mr-5">
-              إخفاء كميات النظام الدفترية عن فريق الجرد أثناء الإدخال لمنع الانحياز وضمان دقة ونزاهة الحصر الفعلي.
+              {pc.cntBlindHint}
             </p>
           </div>
 
           {countType !== 'FULL' && (
             <div className="space-y-2">
-              <label className="text-xs text-ink font-bold block">الأصناف المطلوب جردها</label>
+              <label className="text-xs text-ink font-bold block">{pc.cntProductsLabel}</label>
               <div className="relative">
                 <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
                 <input
                   value={productSearch}
                   onChange={(e) => onProductSearchChange(e.target.value)}
-                  placeholder="ابحث باسم الصنف أو الكود..."
+                  placeholder={pc.cntProductSearchPlaceholder}
                   className="w-full pr-9 pl-3 py-2.5 bg-surface border border-line rounded-xl text-sm"
                 />
               </div>
@@ -130,18 +133,18 @@ export const StartCountSessionModal: React.FC<StartCountSessionModalProps> = ({
                         className="accent-primary"
                       />
                       <span className="flex-1 font-semibold text-ink">{product.name}<span className="mr-2 text-muted font-mono">{product.sku}</span></span>
-                      <span className="text-muted">رصيد: {formatProductQuantity(Number(product.quantityM2 || 0), product)}</span>
+                      <span className="text-muted">{prodTpl(pc.cntBalanceTemplate, { value: formatProductQuantity(Number(product.quantityM2 || 0), product) })}</span>
                     </label>
                   );
                 })}
-                {products.length === 0 && <p className="p-3 text-xs text-muted">لا توجد أصناف نشطة في النظام.</p>}
+                {products.length === 0 && <p className="p-3 text-xs text-muted">{pc.cntNoProducts}</p>}
               </div>
-              <p className="text-[11px] text-muted">تم اختيار {selectedProductIds.length} صنف</p>
+              <p className="text-[11px] text-muted">{prodTpl(pc.cntSelectedTemplate, { count: selectedProductIds.length })}</p>
             </div>
           )}
 
           <div className="text-xs text-muted bg-primary/5 p-3 rounded-lg border border-primary/10 leading-relaxed">
-            * عند الضغط على "بدء الجرد"، سيقوم النظام بتثبيت وحفظ الأرصدة الدفترية الحالية للأصناف لمقارنتها لاحقاً مع الكميات التي ستقوم بعدّها وإدخالها.
+            {pc.cntHint}
           </div>
 
         <div className="pt-3 border-t border-line flex justify-end gap-2">
@@ -150,13 +153,13 @@ export const StartCountSessionModal: React.FC<StartCountSessionModalProps> = ({
             onClick={onClose}
             className="px-4 py-2 bg-surface-muted hover:bg-surface-sunken text-ink-secondary rounded-xl text-xs font-bold transition border border-line"
           >
-            إلغاء
+            {pc.cntCancel}
           </button>
           <button
             type="submit"
             className="px-4 py-2 bg-primary hover:bg-primary text-white rounded-xl text-xs font-bold transition"
           >
-            توليد جلسة وبدء الجرد
+            {pc.cntSubmit}
           </button>
         </div>
     </form>

@@ -5,6 +5,8 @@ import { Order, OrderStatusEntry } from '../../../services/domains/sales/OrderSe
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
 import { Modal } from './ui';
 import { getOrderStatusLabel } from '../../../types/sales/ordersPage';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
+import { salesTpl } from '../../../config/salesActivityCopy';
 
 interface ProductionProgress {
   totalItems: number;
@@ -32,6 +34,7 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
   canUpdate, canSendToProduction, canReschedule,
   onUpdateDeliveryDate, onAddNote, onSendToProduction,
 }) => {
+  const ord = useSalesActivityCopy().orders;
   const [progress, setProgress] = useState<ProductionProgress | null>(null);
   const [progressLoaded, setProgressLoaded] = useState(false);
 
@@ -54,19 +57,19 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
     const hasProduction = progress ? progress.totalItems > 0 : false;
     const deliveredQty = Number(order.deliveredM2 || 0);
     const all: { label: string; done: boolean }[] = [
-      { label: 'تم استلام الطلب', done: true },
-      { label: 'تمت المراجعة', done: order.status !== 'PENDING' },
-      { label: 'قيد التخطيط', done: hasProduction },
-      { label: 'قيد التصنيع', done: hasProduction && (progress!.inProductionItems > 0 || progress!.producedItems > 0) },
-      { label: 'قيد الجودة', done: hasProduction && progress!.producedItems > 0 && !progress!.allCompleted },
-      { label: 'جاهز للشحن', done: order.status === 'READY' || progress?.allCompleted === true },
-      { label: 'تم الشحن', done: deliveredQty > 0 },
-      { label: 'تم التسليم', done: order.deliveryStatus === 'DELIVERED' },
-      { label: 'تم إصدار الفاتورة', done: order.billingStatus === 'INVOICED' },
-      { label: 'تم التحصيل', done: order.financialStatus === 'PAID' },
+      { label: ord.stageReceived, done: true },
+      { label: ord.stageReviewed, done: order.status !== 'PENDING' },
+      { label: ord.stagePlanning, done: hasProduction },
+      { label: ord.stageProducing, done: hasProduction && (progress!.inProductionItems > 0 || progress!.producedItems > 0) },
+      { label: ord.stageQuality, done: hasProduction && progress!.producedItems > 0 && !progress!.allCompleted },
+      { label: ord.stageReadyShip, done: order.status === 'READY' || progress?.allCompleted === true },
+      { label: ord.stageShipped, done: deliveredQty > 0 },
+      { label: ord.stageDelivered, done: order.deliveryStatus === 'DELIVERED' },
+      { label: ord.stageInvoiced, done: order.billingStatus === 'INVOICED' },
+      { label: ord.stageCollected, done: order.financialStatus === 'PAID' },
     ];
     return all;
-  }, [order, progress]);
+  }, [order, progress, ord]);
 
   const currentIndex = stages.findIndex((s) => !s.done);
   const activeIndex = currentIndex === -1 ? stages.length - 1 : currentIndex;
@@ -75,8 +78,8 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
     <Modal onClose={onClose} wide>
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h3 className="text-base font-black text-ink flex items-center gap-2"><History className="w-5 h-5 text-primary" /> متابعة طلب العميل {order.orderNumber}</h3>
-          <p className="text-[11px] text-muted mt-1">{order.customerName || '—'} • {getOrderStatusLabel(order.status).label}{order.expectedDeliveryDate ? ` • موعد التسليم: ${order.expectedDeliveryDate}` : ''}</p>
+          <h3 className="text-base font-black text-ink flex items-center gap-2"><History className="w-5 h-5 text-primary" /> {salesTpl(ord.timelineTitleTemplate, { number: order.orderNumber })}</h3>
+          <p className="text-[11px] text-muted mt-1">{order.customerName || '—'} • {getOrderStatusLabel(order.status).label}{order.expectedDeliveryDate ? ` • ${ord.timelineDeliverySuffix}: ${order.expectedDeliveryDate}` : ''}</p>
         </div>
         <button onClick={onClose} className="p-1.5 rounded-lg text-muted hover:bg-surface-sunken"><X className="w-4 h-4" /></button>
       </div>
@@ -84,10 +87,10 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
       {/* Stage pipeline */}
       <div className="mb-5 rounded-xl border border-line bg-surface-muted/50 p-4">
         <div className="flex items-center justify-between mb-3">
-          <span className="text-[11px] font-black text-ink">مراحل تنفيذ الطلب</span>
+          <span className="text-[11px] font-black text-ink">{ord.stagesTitle}</span>
           {!progressLoaded && <Loader2 className="w-3.5 h-3.5 animate-spin text-muted" />}
           {progress && progress.totalItems > 0 && (
-            <span className="text-[10px] font-bold text-primary">تغطية الإنتاج: {progress.coveragePercent}% ({progress.producedItems}/{progress.totalItems} بند)</span>
+            <span className="text-[10px] font-bold text-primary">{salesTpl(ord.coverageTemplate, { pct: progress.coveragePercent, done: progress.producedItems, total: progress.totalItems })}</span>
           )}
         </div>
         <ol className="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -108,28 +111,28 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
           })}
         </ol>
         {currentIndex === -1 && stages.length > 0 && (
-          <p className="mt-2 text-[10px] font-bold text-success flex items-center gap-1"><CheckCircle2 className="w-3 h-3" /> اكتملت جميع المراحل المسجلة للطلب.</p>
+          <p className="mt-2 text-[10px] font-bold text-success flex items-center gap-1"><CheckCircle2 className="w-3 h-3" /> {ord.allStagesDone}</p>
         )}
       </div>
 
       {/* Actions */}
       <div className="flex flex-wrap items-center gap-2 mb-5">
-        <Link to="/manufacturing" className="px-3 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink rounded-xl text-xs font-bold flex items-center gap-1.5"><Factory className="w-3.5 h-3.5" /> عرض أوامر الإنتاج</Link>
-        <Link to="/sales/after-sales" className="px-3 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink rounded-xl text-xs font-bold flex items-center gap-1.5"><AlertCircle className="w-3.5 h-3.5" /> فتح شكوى / مطالبة</Link>
+        <Link to="/manufacturing" className="px-3 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink rounded-xl text-xs font-bold flex items-center gap-1.5"><Factory className="w-3.5 h-3.5" /> {ord.viewProductionLink}</Link>
+        <Link to="/sales/after-sales" className="px-3 py-2 bg-surface-sunken hover:bg-surface-sunken text-ink rounded-xl text-xs font-bold flex items-center gap-1.5"><AlertCircle className="w-3.5 h-3.5" /> {ord.complaintLink}</Link>
         {canReschedule && onUpdateDeliveryDate && !['COMPLETED', 'CANCELLED'].includes(order.status) && (
-          <button onClick={() => { onUpdateDeliveryDate(order); onClose(); }} className="px-3 py-2 bg-accent-soft hover:bg-accent-soft text-primary border border-accent-border rounded-xl text-xs font-bold flex items-center gap-1.5"><CalendarClock className="w-3.5 h-3.5" /> تحديث موعد التسليم</button>
+          <button onClick={() => { onUpdateDeliveryDate(order); onClose(); }} className="px-3 py-2 bg-accent-soft hover:bg-accent-soft text-primary border border-accent-border rounded-xl text-xs font-bold flex items-center gap-1.5"><CalendarClock className="w-3.5 h-3.5" /> {ord.updateDeliveryBtn}</button>
         )}
         {canUpdate && onAddNote && (
-          <button onClick={() => { onAddNote(order); onClose(); }} className="px-3 py-2 bg-accent-soft hover:bg-accent-soft text-primary border border-accent-border rounded-xl text-xs font-bold flex items-center gap-1.5"><StickyNote className="w-3.5 h-3.5" /> إضافة ملاحظة</button>
+          <button onClick={() => { onAddNote(order); onClose(); }} className="px-3 py-2 bg-accent-soft hover:bg-accent-soft text-primary border border-accent-border rounded-xl text-xs font-bold flex items-center gap-1.5"><StickyNote className="w-3.5 h-3.5" /> {ord.addNoteBtn}</button>
         )}
         {canSendToProduction && onSendToProduction && !['CANCELLED', 'COMPLETED'].includes(order.status) && (
-          <button onClick={() => { onSendToProduction(order); onClose(); }} className="px-3 py-2 bg-primary hover:bg-primary text-white rounded-xl text-xs font-bold flex items-center gap-1.5"><Truck className="w-3.5 h-3.5" /> إرسال لاحتياجات الإنتاج</button>
+          <button onClick={() => { onSendToProduction(order); onClose(); }} className="px-3 py-2 bg-primary hover:bg-primary text-white rounded-xl text-xs font-bold flex items-center gap-1.5"><Truck className="w-3.5 h-3.5" /> {ord.sendProductionBtn}</button>
         )}
       </div>
 
       {/* Status history */}
       {entries.length === 0 ? (
-        <div className="py-8 text-center text-muted text-xs">لا يوجد سجل حالات لهذا الطلب بعد.</div>
+        <div className="py-8 text-center text-muted text-xs">{ord.timelineHistoryEmpty}</div>
       ) : (
         <ol className="relative border-r-2 border-line mr-3 space-y-4 pr-5 max-h-64 overflow-y-auto">
           {entries.map((entry) => (
@@ -139,9 +142,9 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
                 <span className="text-xs font-black text-ink">{getOrderStatusLabel(entry.toStatus).label}</span>
                 <span className="text-[10px] font-mono text-muted">{new Date(entry.createdAt).toLocaleString('ar-EG')}</span>
               </div>
-              {entry.fromStatus && entry.fromStatus !== entry.toStatus && <div className="text-[10px] text-muted mt-0.5">من: {getOrderStatusLabel(entry.fromStatus).label}</div>}
+              {entry.fromStatus && entry.fromStatus !== entry.toStatus && <div className="text-[10px] text-muted mt-0.5">{ord.historyFromLabel}: {getOrderStatusLabel(entry.fromStatus).label}</div>}
               {entry.note && <div className="text-[11px] text-ink-secondary mt-1">{entry.note}</div>}
-              <div className="text-[10px] text-muted mt-0.5">بواسطة {entry.createdByName || '—'}</div>
+              <div className="text-[10px] text-muted mt-0.5">{ord.historyByLabel} {entry.createdByName || '—'}</div>
             </li>
           ))}
         </ol>

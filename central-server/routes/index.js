@@ -29,6 +29,7 @@ const provisioningRoutes = require('./provisioning');
 const tenantUserSyncRoutes = require('./tenantUserSync');
 const tenantApiRoutes = require('./tenantApi');
 const tenantErpApiRoutes = require('./tenantErpApi');
+const tenantSalesRoutes = require('./tenantSales');
 const deviceNotificationsRoutes = require('./deviceNotifications');
 const { router: fullControlRoutes } = require('./fullControl');
 
@@ -69,6 +70,7 @@ function createApiRouter() {
   router.use('/device/notifications', deviceNotificationsRoutes);
   // Mounted before /tenant/v1 so its API-key middleware does not run twice.
   router.use('/tenant/v1/erp', tenantErpApiRoutes);
+  router.use('/tenant/v1/sales', tenantSalesRoutes);
   router.use('/tenant/v1', tenantApiRoutes);
   router.use('/', systemRoutes);
   router.use('/', configRoutes);

@@ -3,6 +3,7 @@ import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
+import { reportFilterClauses, type RestaurantReportFilters } from './reportFilters';
 
 const major = (value: number | null | undefined) => Number(value || 0) / 100;
 const round2 = (value: number) => Math.round(value * 100) / 100;
@@ -59,47 +60,41 @@ export class RestaurantReportsService {
   }
 
   /** Sales grouped by hour of day for a date range. */
-  public salesByHour(dateFrom?: string, dateTo?: string): RestaurantSalesByHour[] {
+  public salesByHour(dateFrom?: string, dateTo?: string, filters?: RestaurantReportFilters): RestaurantSalesByHour[] {
     const actor = this.requirePermission('restaurant.reports.view');
     const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
-    const clauses = [`o.status = 'BILLED'`, scope.clause];
-    const params: unknown[] = [...scope.params];
-    if (dateFrom) { clauses.push('date(o.created_at) >= date(?)'); params.push(dateFrom); }
-    if (dateTo) { clauses.push('date(o.created_at) <= date(?)'); params.push(dateTo); }
+    const source = this.billedOrdersSource(scope.clause, scope.params, dateFrom, dateTo, filters);
     const rows = this.db.query<{ hour: number; orders: number; totalMinor: number }>(
-      `SELECT CAST(strftime('%H', o.created_at) AS INTEGER) AS hour,
-              COUNT(DISTINCT o.id) AS orders,
-              COALESCE(SUM(
-                (SELECT COALESCE(SUM(ii.quantity * ii.unit_price_minor), 0)
-                 FROM restaurant_order_items ii WHERE ii.order_id = o.id AND ii.kitchen_status != 'VOID')
-                - o.discount_minor + o.service_charge_minor + o.tax_minor + o.delivery_fee_minor
-              ), 0) AS totalMinor
-       FROM restaurant_orders o
-       WHERE ${clauses.join(' AND ')}
+      `SELECT CAST(strftime('%H', d.createdAt) AS INTEGER) AS hour,
+              COUNT(*) AS orders, COALESCE(SUM(d.net_minor), 0) AS totalMinor
+       FROM (${source.sql}) d
        GROUP BY hour ORDER BY hour`,
-      params
+      source.params
     );
     return rows.map((r) => ({ hour: r.hour, orders: r.orders, total: major(r.totalMinor) }));
   }
 
   /** Top selling items by revenue in a date range. */
-  public topItems(dateFrom?: string, dateTo?: string, limit = 20): RestaurantTopItem[] {
+  public topItems(dateFrom?: string, dateTo?: string, limit = 20, filters?: RestaurantReportFilters): RestaurantTopItem[] {
     const actor = this.requirePermission('restaurant.reports.view');
     const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
-    const clauses = [`o.status = 'BILLED'`, `i.kitchen_status != 'VOID'`, scope.clause];
+    const clauses = [`si.restaurant_order_id IS NOT NULL`, `si.invoice_status != 'VOID'`, scope.clause];
     const params: unknown[] = [...scope.params];
     if (dateFrom) { clauses.push('date(o.created_at) >= date(?)'); params.push(dateFrom); }
     if (dateTo) { clauses.push('date(o.created_at) <= date(?)'); params.push(dateTo); }
+    const extra = reportFilterClauses(filters);
+    clauses.push(...extra.clauses); params.push(...extra.params);
     return this.db.query<any>(
       `SELECT p.name AS productName,
-              SUM(i.quantity) AS quantity,
-              SUM(i.quantity * i.unit_price_minor) AS revenueMinor,
+              SUM(ii.quantity_m2) AS quantity,
+              SUM(ii.total_price) AS revenueMinor,
               COUNT(DISTINCT o.id) AS orders
-       FROM restaurant_order_items i
-       JOIN restaurant_orders o ON o.id = i.order_id
-       JOIN products p ON p.id = i.product_id
+       FROM sales_invoice_items ii
+       JOIN sales_invoices si ON si.id = ii.invoice_id
+       JOIN restaurant_orders o ON o.id = si.restaurant_order_id
+       JOIN products p ON p.id = ii.product_id
        WHERE ${clauses.join(' AND ')}
-       GROUP BY i.product_id ORDER BY revenueMinor DESC LIMIT ?`,
+       GROUP BY ii.product_id ORDER BY revenueMinor DESC LIMIT ?`,
       [...params, limit]
     ).map((r: any) => ({
       productName: r.productName, quantity: round2(r.quantity),
@@ -111,17 +106,25 @@ export class RestaurantReportsService {
   public kitchenPrepTimes(dateFrom?: string, dateTo?: string): RestaurantSlowItem[] {
     const actor = this.requirePermission('restaurant.reports.view');
     const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
-    const clauses = [`i.kitchen_status IN ('READY','SERVED')`, scope.clause];
+    const clauses = [`i.kitchen_status IN ('READY','SERVED')`, scope.clause,
+      'events.prepStartedAt IS NOT NULL', 'events.readyAt IS NOT NULL'];
     const params: unknown[] = [...scope.params];
     if (dateFrom) { clauses.push('date(o.created_at) >= date(?)'); params.push(dateFrom); }
     if (dateTo) { clauses.push('date(o.created_at) <= date(?)'); params.push(dateTo); }
     return this.db.query<any>(
       `SELECT p.name AS productName,
-              AVG((julianday(i.updated_at) - julianday(i.created_at)) * 24 * 60) AS avgMinutes,
+              AVG((julianday(events.readyAt) - julianday(events.prepStartedAt)) * 24 * 60) AS avgMinutes,
               COUNT(*) AS count
        FROM restaurant_order_items i
        JOIN restaurant_orders o ON o.id = i.order_id
        JOIN products p ON p.id = i.product_id
+       JOIN (
+         SELECT item_id,
+                MIN(CASE WHEN to_status = 'PREPARING' THEN changed_at END) AS prepStartedAt,
+                MAX(CASE WHEN to_status = 'READY' THEN changed_at END) AS readyAt
+         FROM restaurant_kitchen_events
+         GROUP BY item_id
+       ) events ON events.item_id = i.id
        WHERE ${clauses.join(' AND ')}
        GROUP BY i.product_id ORDER BY avgMinutes DESC LIMIT 20`,
       params
@@ -131,26 +134,17 @@ export class RestaurantReportsService {
   }
 
   /** Sales per branch for chain reporting. */
-  public salesByBranch(dateFrom?: string, dateTo?: string): RestaurantBranchSales[] {
+  public salesByBranch(dateFrom?: string, dateTo?: string, filters?: RestaurantReportFilters): RestaurantBranchSales[] {
     const actor = this.requirePermission('restaurant.reports.view');
     const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
-    const clauses = [`o.status = 'BILLED'`, scope.clause];
-    const params: unknown[] = [...scope.params];
-    if (dateFrom) { clauses.push('date(o.created_at) >= date(?)'); params.push(dateFrom); }
-    if (dateTo) { clauses.push('date(o.created_at) <= date(?)'); params.push(dateTo); }
+    const source = this.billedOrdersSource(scope.clause, scope.params, dateFrom, dateTo, filters);
     return this.db.query<any>(
-      `SELECT o.branch_id AS branchId, b.name AS branchName,
-              COUNT(*) AS orders,
-              COALESCE(SUM(
-                (SELECT COALESCE(SUM(ii.quantity * ii.unit_price_minor), 0)
-                 FROM restaurant_order_items ii WHERE ii.order_id = o.id AND ii.kitchen_status != 'VOID')
-                - o.discount_minor + o.service_charge_minor + o.tax_minor + o.delivery_fee_minor
-              ), 0) AS totalMinor
-       FROM restaurant_orders o
-       LEFT JOIN branches b ON b.id = o.branch_id
-       WHERE ${clauses.join(' AND ')}
-       GROUP BY o.branch_id ORDER BY totalMinor DESC`,
-      params
+      `SELECT d.branchId, b.name AS branchName, COUNT(*) AS orders,
+              COALESCE(SUM(d.net_minor), 0) AS totalMinor
+       FROM (${source.sql}) d
+       LEFT JOIN branches b ON b.id = d.branchId
+       GROUP BY d.branchId ORDER BY totalMinor DESC`,
+      source.params
     ).map((r: any) => ({
       branchId: r.branchId, branchName: r.branchName ?? r.branchId,
       orders: r.orders, total: major(r.totalMinor),
@@ -167,7 +161,10 @@ export class RestaurantReportsService {
     if (dateTo) { clauses.push('date(o.created_at) <= date(?)'); params.push(dateTo); }
     const row = this.db.query<{ total: number; billed: number; cancelled: number; voidItems: number }>(
       `SELECT COUNT(*) AS total,
-              SUM(CASE WHEN o.status = 'BILLED' THEN 1 ELSE 0 END) AS billed,
+              SUM(CASE WHEN EXISTS (
+                    SELECT 1 FROM sales_invoices si
+                    WHERE si.restaurant_order_id = o.id AND si.invoice_status != 'VOID'
+                  ) THEN 1 ELSE 0 END) AS billed,
               SUM(CASE WHEN o.status = 'CANCELLED' THEN 1 ELSE 0 END) AS cancelled,
               (SELECT COUNT(*) FROM restaurant_order_items i
                JOIN restaurant_orders o2 ON o2.id = i.order_id
@@ -191,27 +188,19 @@ export class RestaurantReportsService {
   }
 
   /** Average invoice totals per waiter. */
-  public salesByWaiter(dateFrom?: string, dateTo?: string, dineInOnly = false) {
+  public salesByWaiter(dateFrom?: string, dateTo?: string, dineInOnly = false, filters?: RestaurantReportFilters) {
     const actor = this.requirePermission('restaurant.reports.view');
     const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
-    const clauses = [`o.status = 'BILLED'`, scope.clause];
-    if (dineInOnly) clauses.push(`o.service_mode = 'DINE_IN'`);
-    const params: unknown[] = [...scope.params];
-    if (dateFrom) { clauses.push('date(o.created_at) >= date(?)'); params.push(dateFrom); }
-    if (dateTo) { clauses.push('date(o.created_at) <= date(?)'); params.push(dateTo); }
+    const source = this.billedOrdersSource(scope.clause, scope.params, dateFrom, dateTo, filters);
+    const filter = dineInOnly ? `WHERE d.serviceMode = 'DINE_IN'` : '';
     return this.db.query<any>(
       `SELECT COALESCE(u.full_name, 'غير محدد') AS waiterName,
-              COUNT(*) AS orders,
-              COALESCE(SUM(
-                (SELECT COALESCE(SUM(ii.quantity * ii.unit_price_minor), 0)
-                 FROM restaurant_order_items ii WHERE ii.order_id = o.id AND ii.kitchen_status != 'VOID')
-                - o.discount_minor + o.service_charge_minor + o.tax_minor + o.delivery_fee_minor
-              ), 0) AS totalMinor
-       FROM restaurant_orders o
-       LEFT JOIN users u ON u.id = o.waiter_id
-       WHERE ${clauses.join(' AND ')}
-       GROUP BY o.waiter_id ORDER BY totalMinor DESC`,
-      params
+              COUNT(*) AS orders, COALESCE(SUM(d.net_minor), 0) AS totalMinor
+       FROM (${source.sql}) d
+       LEFT JOIN users u ON u.id = d.waiterId
+       ${filter}
+       GROUP BY d.waiterId ORDER BY totalMinor DESC`,
+      source.params
     ).map((r: any) => ({
       waiterName: r.waiterName, orders: r.orders, total: major(r.totalMinor),
     }));
@@ -220,36 +209,38 @@ export class RestaurantReportsService {
   // ── Dashboard overview ──────────────────────────────────────────────────
 
   /**
-   * Derived source of billed restaurant orders joined with their sales invoice.
+   * Derived source of restaurant orders with at least one posted sales invoice.
    * All money columns stay in minor units inside the subquery; callers divide
    * by 100 via `major()`.
    */
-  private billedOrdersSource(scopeClause: string, scopeParams: unknown[], dateFrom?: string, dateTo?: string): { sql: string; params: unknown[] } {
-    const clauses = [`o.status = 'BILLED'`, scopeClause];
+  private billedOrdersSource(scopeClause: string, scopeParams: unknown[], dateFrom?: string, dateTo?: string, filters?: RestaurantReportFilters): { sql: string; params: unknown[] } {
+    const clauses = [`si.invoice_status != 'VOID'`, scopeClause];
     const params: unknown[] = [...scopeParams];
     if (dateFrom) { clauses.push('date(o.created_at) >= date(?)'); params.push(dateFrom); }
     if (dateTo) { clauses.push('date(o.created_at) <= date(?)'); params.push(dateTo); }
+    const extra = reportFilterClauses(filters);
+    clauses.push(...extra.clauses); params.push(...extra.params);
     return {
       sql: `
-        SELECT o.id, o.branch_id AS branchId, o.service_mode AS serviceMode, o.created_at AS createdAt,
+        SELECT o.id, o.branch_id AS branchId, o.service_mode AS serviceMode,
+               o.waiter_id AS waiterId, o.created_at AS createdAt,
                o.order_number AS orderNumber,
-               COALESCE(items.gross_minor, 0) AS gross_minor,
-               COALESCE(items.gross_minor, 0) - o.discount_minor
-                 + o.service_charge_minor + o.tax_minor + o.delivery_fee_minor AS net_minor,
-               COALESCE(si.returned_amount, 0) AS returned_minor,
-               COALESCE(si.gross_profit, 0) AS gross_profit_minor,
-               si.payment_type AS paymentType, si.payment_status AS paymentStatus,
-               si.remaining_amount AS remaining_minor, si.total_amount AS invoice_total_minor,
-               si.invoice_number AS invoiceNumber
+               COALESCE(SUM(si.subtotal), 0) AS gross_minor,
+               COALESCE(SUM(si.total_amount - COALESCE(si.returned_amount, 0)), 0) AS net_minor,
+               COALESCE(SUM(si.returned_amount), 0) AS returned_minor,
+               COALESCE(SUM(si.gross_profit), 0) AS gross_profit_minor,
+               CASE WHEN COUNT(DISTINCT si.payment_type) > 1 THEN 'MIXED'
+                    ELSE MIN(si.payment_type) END AS paymentType,
+               CASE WHEN COUNT(DISTINCT si.payment_status) > 1 THEN 'MIXED'
+                    ELSE MIN(si.payment_status) END AS paymentStatus,
+               COALESCE(SUM(si.remaining_amount), 0) AS remaining_minor,
+               COALESCE(SUM(si.total_amount), 0) AS invoice_total_minor,
+               MAX(si.invoice_number) AS invoiceNumber
         FROM restaurant_orders o
-        LEFT JOIN sales_invoices si ON si.restaurant_order_id = o.id
-        LEFT JOIN (
-          SELECT order_id, SUM(quantity * unit_price_minor) AS gross_minor
-          FROM restaurant_order_items
-          WHERE kitchen_status != 'VOID'
-          GROUP BY order_id
-        ) items ON items.order_id = o.id
-        WHERE ${clauses.join(' AND ')}`,
+        JOIN sales_invoices si ON si.restaurant_order_id = o.id
+        WHERE ${clauses.join(' AND ')}
+        GROUP BY o.id
+      `,
       params,
     };
   }
@@ -276,13 +267,13 @@ export class RestaurantReportsService {
   }
 
   /** Full dashboard dataset for the restaurant overview page. */
-  public getDashboard(dateFrom?: string, dateTo?: string): RestaurantDashboardOverview {
+  public getDashboard(dateFrom?: string, dateTo?: string, filters?: RestaurantReportFilters): RestaurantDashboardOverview {
     const actor = this.requirePermission('restaurant.reports.view');
     const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
-    const source = this.billedOrdersSource(scope.clause, scope.params, dateFrom, dateTo);
+    const source = this.billedOrdersSource(scope.clause, scope.params, dateFrom, dateTo, filters);
     const agg = this.aggregateBilled(source);
 
-    const netSales = round2(major(agg.netMinor) - major(agg.returnedMinor));
+    const netSales = round2(major(agg.netMinor));
     const grossSales = major(agg.grossMinor);
 
     // Previous period of equal length for comparison.
@@ -296,9 +287,9 @@ export class RestaurantReportsService {
         const prevFrom = new Date(prevTo.getTime() - (lenDays - 1) * 86400000);
         const iso = (d: Date) => d.toISOString().slice(0, 10);
         const prev = this.aggregateBilled(
-          this.billedOrdersSource(scope.clause, scope.params, iso(prevFrom), iso(prevTo))
+          this.billedOrdersSource(scope.clause, scope.params, iso(prevFrom), iso(prevTo), filters)
         );
-        const prevSales = round2(major(prev.netMinor) - major(prev.returnedMinor));
+        const prevSales = round2(major(prev.netMinor));
         const delta = (cur: number, prevV: number) => (prevV > 0 ? round2(((cur - prevV) / prevV) * 100) : null);
         comparison = {
           previousSales: prevSales,
@@ -331,17 +322,28 @@ export class RestaurantReportsService {
       CASH: 'نقدي', CARD: 'بطاقة', BANK_TRANSFER: 'تحويل بنكي', CHEQUE: 'شيك',
       WALLET: 'محفظة', INSTALMENT: 'أقساط', MIXED: 'مختلط', CREDIT: 'آجل',
     };
+    const paymentClauses = [`si.restaurant_order_id IS NOT NULL`, `si.invoice_status != 'VOID'`, scope.clause];
+    const paymentParams: unknown[] = [...scope.params];
+    if (dateFrom) { paymentClauses.push('date(o.created_at) >= date(?)'); paymentParams.push(dateFrom); }
+    if (dateTo) { paymentClauses.push('date(o.created_at) <= date(?)'); paymentParams.push(dateTo); }
+    const paymentExtra = reportFilterClauses(filters);
+    paymentClauses.push(...paymentExtra.clauses); paymentParams.push(...paymentExtra.params);
     const byPaymentMethod = this.db.query<any>(
-      `SELECT COALESCE(d.paymentType, 'UNKNOWN') AS key, COUNT(*) AS orders, COALESCE(SUM(d.net_minor), 0) AS netMinor
-       FROM (${source.sql}) d GROUP BY key ORDER BY netMinor DESC`,
-      source.params
+      `SELECT COALESCE(si.payment_type, 'UNKNOWN') AS key,
+              COUNT(DISTINCT o.id) AS orders,
+              COALESCE(SUM(si.total_amount - COALESCE(si.returned_amount, 0)), 0) AS netMinor
+       FROM sales_invoices si
+       JOIN restaurant_orders o ON o.id = si.restaurant_order_id
+       WHERE ${paymentClauses.join(' AND ')}
+       GROUP BY key ORDER BY netMinor DESC`,
+      paymentParams
     ).map((r: any) => ({
       key: r.key, label: PAYMENT_LABELS[r.key] ?? r.key, orders: r.orders, total: round2(major(r.netMinor)),
     }));
 
-    const topItems = this.topItems(dateFrom, dateTo, 10);
-    const byHour = this.salesByHour(dateFrom, dateTo);
-    const byBranch = this.salesByBranch(dateFrom, dateTo);
+    const topItems = this.topItems(dateFrom, dateTo, 10, filters);
+    const byHour = this.salesByHour(dateFrom, dateTo, filters);
+    const byBranch = this.salesByBranch(dateFrom, dateTo, filters);
 
     // ── Operational lists (branch-scoped, permission-gated, fail-soft) ──────
     const canSeeSales = PermissionService.can(actor, 'sales.view') || PermissionService.can(actor, 'finance.view');

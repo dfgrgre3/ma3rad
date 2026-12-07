@@ -5,6 +5,7 @@ import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
+import { writeAuditLog } from '../security/auditWriter';
 import { MaterialIssueService } from '../inventory/MaterialIssueService';
 
 export type WasteStatus = 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -96,13 +97,43 @@ export class RestaurantWasteService {
     return actor;
   }
 
-  private audit(actor: { id: string; fullName: string }, action: string, recordId: string, values: object): void {
-    try {
-      this.db.run(
-        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values) VALUES (?, ?, ?, ?, 'RESTAURANT', ?, ?)`,
-        [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, action, recordId, JSON.stringify(values)]
-      );
-    } catch { /* audit is best-effort */ }
+  private audit(
+    actor: { id: string; fullName: string },
+    action: string,
+    recordId: string,
+    oldValues: object | null,
+    newValues: object | null,
+  ): void {
+    writeAuditLog({
+      userId: actor.id,
+      userName: actor.fullName,
+      action,
+      module: 'RESTAURANT',
+      recordId,
+      oldValues: oldValues ? JSON.stringify(oldValues) : undefined,
+      newValues: newValues ? JSON.stringify(newValues) : undefined,
+      source: 'RESTAURANT',
+    });
+  }
+
+  private wasteAuditSnapshot(record: WasteRecord): object {
+    return {
+      wasteNumber: record.wasteNumber,
+      date: record.date,
+      warehouseId: record.warehouseId,
+      branchId: record.branchId,
+      productId: record.productId,
+      quantity: record.quantity,
+      unitCost: record.unitCost,
+      totalValue: record.totalValue,
+      reasonId: record.reasonId,
+      employeeName: record.employeeName,
+      notes: record.notes,
+      attachmentName: record.attachmentName,
+      status: record.status,
+      issueId: record.issueId,
+      rejectionReason: record.rejectionReason,
+    };
   }
 
   // ── Reasons ─────────────────────────────────────────────────────────────
@@ -130,14 +161,18 @@ export class RestaurantWasteService {
     const id = `rwr_${uuidv4().replace(/-/g, '').slice(0, 10)}`;
     const next = this.db.query<{ n: number }>(`SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM restaurant_waste_reasons`)[0]?.n ?? 1;
     this.db.run(`INSERT INTO restaurant_waste_reasons (id, name, sort_order) VALUES (?, ?, ?)`, [id, clean, next]);
-    this.audit(actor, 'إضافة سبب هالك', id, { name: clean });
+    this.audit(actor, 'إضافة سبب هالك', id, null, { name: clean } as unknown as WasteRecord);
     return { id, name: clean, isActive: true, sortOrder: next };
   }
 
   public setReasonActive(id: string, isActive: boolean): void {
     const actor = this.requirePermission('restaurant.waste.manage');
+    const before = this.db.query<{ id: string; name: string; isActive: number }>(
+      `SELECT id, name, is_active AS isActive FROM restaurant_waste_reasons WHERE id = ?`, [id]
+    )[0];
+    if (!before) throw new Error('سبب الهالك غير موجود.');
     this.db.run(`UPDATE restaurant_waste_reasons SET is_active = ? WHERE id = ?`, [isActive ? 1 : 0, id]);
-    this.audit(actor, isActive ? 'تفعيل سبب هالك' : 'إيقاف سبب هالك', id, {});
+    this.audit(actor, isActive ? 'تفعيل سبب هالك' : 'إيقاف سبب هالك', id, before, { ...before, isActive: isActive ? 1 : 0 } as unknown as WasteRecord);
   }
 
   // ── Records ─────────────────────────────────────────────────────────────
@@ -256,8 +291,9 @@ export class RestaurantWasteService {
         [date, input.warehouseId, branchId, input.productId, input.quantity, unitCostMinor, totalMinor, reason.id, reason.name,
           employee, input.notes?.trim() || null, input.attachment ?? null, input.attachmentName ?? null, id]
       );
-      this.audit(actor, 'تعديل مسودة هالك', id, { quantity: input.quantity });
-      return this.getRecord(id);
+      const updated = this.getRecord(id);
+      this.audit(actor, 'تعديل مسودة هالك', id, this.wasteAuditSnapshot(existing), this.wasteAuditSnapshot(updated));
+      return updated;
     }
 
     const newId = `rw_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
@@ -271,8 +307,9 @@ export class RestaurantWasteService {
           reason.id, reason.name, employee, input.notes?.trim() || null, input.attachment ?? null, input.attachmentName ?? null, actor.id]
       );
     });
-    this.audit(actor, 'تسجيل مسودة هالك', newId, { quantity: input.quantity, productId: input.productId });
-    return this.getRecord(newId);
+    const created = this.getRecord(newId);
+    this.audit(actor, 'تسجيل مسودة هالك', newId, null, this.wasteAuditSnapshot(created));
+    return created;
   }
 
   public submitForApproval(id: string): WasteRecord {
@@ -283,8 +320,9 @@ export class RestaurantWasteService {
       `UPDATE restaurant_waste_records SET status = 'PENDING', submitted_at = CURRENT_TIMESTAMP, rejection_reason = NULL,
          updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [id]
     );
-    this.audit(actor, 'إرسال هالك للموافقة', id, { wasteNumber: record.wasteNumber });
-    return this.getRecord(id);
+    const submitted = this.getRecord(id);
+    this.audit(actor, 'إرسال هالك للموافقة', id, this.wasteAuditSnapshot(record), this.wasteAuditSnapshot(submitted));
+    return submitted;
   }
 
   /** Approve: deduct stock + post cost atomically via a system material issue, then freeze the cost on the record. */
@@ -309,8 +347,9 @@ export class RestaurantWasteService {
          approved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [issue.id, minor(unitCost), minor(total), actor.id, id]
     );
-    this.audit(actor, 'اعتماد هالك وخصم المخزون', id, { wasteNumber: record.wasteNumber, issue: issue.issueNumber, value: total });
-    return this.getRecord(id);
+    const approved = this.getRecord(id);
+    this.audit(actor, 'اعتماد هالك وخصم المخزون', id, this.wasteAuditSnapshot(record), this.wasteAuditSnapshot(approved));
+    return approved;
   }
 
   public reject(id: string, reason: string): WasteRecord {
@@ -322,7 +361,7 @@ export class RestaurantWasteService {
       `UPDATE restaurant_waste_records SET status = 'REJECTED', rejection_reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [reason.trim(), id]
     );
-    this.audit(actor, 'رفض هالك', id, { wasteNumber: record.wasteNumber, reason: reason.trim() });
+    this.audit(actor, 'رفض هالك', id, this.wasteAuditSnapshot(record), this.wasteAuditSnapshot(this.getRecord(id)));
     return this.getRecord(id);
   }
 
@@ -331,6 +370,6 @@ export class RestaurantWasteService {
     const record = this.getRecord(id);
     if (record.status !== 'DRAFT' && record.status !== 'REJECTED') throw new Error('يمكن حذف المسودات والمرفوضة فقط.');
     this.db.run(`DELETE FROM restaurant_waste_records WHERE id = ?`, [id]);
-    this.audit(actor, 'حذف مسودة هالك', id, { wasteNumber: record.wasteNumber });
+    this.audit(actor, 'حذف مسودة هالك', id, this.wasteAuditSnapshot(record), null);
   }
 }

@@ -1,3 +1,4 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -215,17 +216,17 @@ export const QuotationDetailPage: React.FC = () => {
     setConvertOpen(true);
   };
 
-  const submitConvert = (e: React.FormEvent) => {
+  const submitConvert = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quotation) return;
     setSaving(true);
     try {
-      const invoice = service.convertToInvoice(quotation.id, {
+      const invoice = await routeCall('quotations.convertToInvoice', service, 'convertToInvoice', [quotation.id, {
         warehouseId: convertWarehouse || undefined,
         paymentType: convertPaymentType,
         paidAmount: Number(convertPaid) || 0,
         notes: convertNotes || undefined,
-      });
+      }]);
       setConvertOpen(false);
       load();
       toast.success(tpl('toast-converted', 'تم تحويل عرض السعر إلى الفاتورة {number} بنجاح.', { number: invoice.invoiceNumber }));

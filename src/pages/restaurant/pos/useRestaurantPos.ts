@@ -1,8 +1,9 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseCoordinates, formatCoordinates } from '../../../utils/shared/geo';
 import { useToast } from '../../../components/ui/Toast';
 import { RestaurantService, SERVICE_MODE_LABELS } from '../../../services/domains/restaurant/RestaurantService';
-import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
+import { isWithinMenuItemAvailabilityWindow, RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
 import { RestaurantRecipeService } from '../../../services/domains/restaurant/RestaurantRecipeService';
 import { RestaurantDeliveryService } from '../../../services/domains/restaurant/RestaurantDeliveryService';
 import { RestaurantEngagementService } from '../../../services/domains/restaurant/RestaurantEngagementService';
@@ -14,12 +15,16 @@ import { ElectronicInvoiceService } from '../../../services/domains/sales/Electr
 import { PrintService } from '../../../services/shared/PrintService';
 import { printKitchenTicketsByStation, printKitchenModificationTicket } from '../../../services/domains/restaurant/kitchenTicketPrinter';
 import { stockPolicyService, type StockShortagePolicy } from '../../../services/domains/restaurant/StockPolicyService';
+import { paymentTransactionService, type PaymentTransaction } from '../../../services/domains/restaurant/payment/PaymentTransactionService';
+import { pullPaymentWebhookEvents } from '../../../services/domains/restaurant/PaymentWebhookClient';
 import { notifyRestaurantKdsUpdate } from '../../../services/domains/restaurant/restaurantEvents';
 import { SettingsService } from '../../../services/domains/config/SettingsService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { restaurantSettingsService, RESTAURANT_SETTINGS_DEFAULTS, type RestaurantOperationalSettings } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { type BillTip } from '../../../services/domains/restaurant/billAdjustments';
 import { computeBillPreview } from './posTotals';
+import { extractApprovalId, isApprovalRequiredError } from '../shared/approvalError';
+import { getRestaurantBehavior, type RestaurantBehaviorProfile } from '../../../config/restaurantOperatingModels';
 import {
   openRestaurantCustomerDisplay,
   type RestaurantCustomerDisplay,
@@ -43,11 +48,11 @@ import type {
 } from '../../../services/domains/restaurant/types';
 import {
   HELD_POS_KEY, cartToItemInputs, groupsForItem, lineTotal, lineUnitPrice,
-  loadHeldOrders, modifierTotal, orderItemToCartLine, round2, saveHeldOrders, fmt,
+  loadHeldOrders, modifierSelectionError, modifierTotal, orderItemToCartLine, round2, saveHeldOrders, fmt,
   type HeldPosOrder, type PosCartLine, type PosDraft, type PosModifierSelection,
 } from './posShared';
 
-export type PosPaymentType = 'CASH' | 'CARD' | 'WALLET' | 'BANK_TRANSFER' | 'CHEQUE' | 'CREDIT' | 'MIXED';
+export type PosPaymentType = 'CASH' | 'CARD' | 'WALLET' | 'BANK_TRANSFER' | 'CHEQUE' | 'CREDIT' | 'MIXED' | 'ONLINE';
 
 export interface ItemModalState {
   item: RestaurantMenuItem;
@@ -96,6 +101,7 @@ const EMPTY_DRAFT: PosDraft = {
 const PAYMENT_LABELS: Record<PosPaymentType, string> = {
   CASH: 'نقدي', CARD: 'بطاقة', WALLET: 'محفظة إلكترونية',
   BANK_TRANSFER: 'تحويل بنكي', CHEQUE: 'شيك', CREDIT: 'آجل', MIXED: 'دفع مختلط',
+  ONLINE: 'دفع QR إلكتروني',
 };
 
 let lineKeySeq = 0;
@@ -130,6 +136,7 @@ export function useRestaurantPos() {
   const [enabledModes, setEnabledModes] = useState<Record<RestaurantServiceMode, boolean>>({
     DINE_IN: true, TAKEAWAY: true, DELIVERY: true, COUNTER: true,
   });
+  const [behavior, setBehavior] = useState<RestaurantBehaviorProfile>(() => getRestaurantBehavior('FULL_SERVICE'));
   const [servicePct, setServicePct] = useState(0);
   const [taxPct, setTaxPct] = useState(0);
   const [actor, setActor] = useState(AuthService.getCurrentUser());
@@ -138,6 +145,7 @@ export function useRestaurantPos() {
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
 
   const [order, setOrder] = useState<RestaurantOrder | null>(null);
+  const [onlinePaymentTx, setOnlinePaymentTx] = useState<PaymentTransaction | null>(null);
   const [draft, setDraft] = useState<PosDraft>({ ...EMPTY_DRAFT });
   const [discountPct, setDiscountPct] = useState(0);
   const [search, setSearch] = useState('');
@@ -161,11 +169,16 @@ export function useRestaurantPos() {
   const [payOpen, setPayOpen] = useState(false);
   const [paymentType, setPaymentType] = useState<PosPaymentType>('CASH');
   const [cashReceived, setCashReceived] = useState('');
-  const [splitAmounts, setSplitAmounts] = useState<Record<string, number>>({ CASH: 0, CARD: 0, BANK_TRANSFER: 0, CHEQUE: 0, WALLET: 0 });
+  /** Terminal / wallet / transfer reference per method + explicit "confirmed on terminal" flag. */
+  const [paymentRefs, setPaymentRefs] = useState<Record<string, string>>({});
+  const [terminalConfirmed, setTerminalConfirmed] = useState(false);
+  const [splitAmounts, setSplitAmounts] = useState<Record<string, number>>({ CASH: 0, CARD: 0, BANK_TRANSFER: 0, CHEQUE: 0, WALLET: 0, ONLINE: 0 });
   const [splitBillMode, setSplitBillMode] = useState(false);
   const [billItemIds, setBillItemIds] = useState<Set<string>>(new Set());
   const [receipt, setReceipt] = useState<(SalesInvoice & { items: any[] }) | null>(null);
   const [processing, setProcessing] = useState(false);
+  const [discountApprovalId, setDiscountApprovalId] = useState('');
+  const [approvalRetry, setApprovalRetry] = useState<{ approvalId: string; message: string } | null>(null);
   const [policy, setPolicy] = useState<RestaurantOperationalSettings>(() => ({
     serviceChargePct: 0, taxPct: 0, defaultDeliveryFee: 0,
     enableDineIn: true, enableTakeaway: true, enableDelivery: true, enableCounter: true,
@@ -192,7 +205,8 @@ export function useRestaurantPos() {
     setLoading(true);
     try {
       setCategories(menuService.getCategories().filter((c) => c.isActive));
-      setMenuItems(menuService.getMenuItems({ availableOnly: false, includeHidden: false }));
+      setMenuItems(menuService.getMenuItems({ availableOnly: false, includeHidden: false })
+        .filter((item) => isWithinMenuItemAvailabilityWindow(item.availableFrom, item.availableUntil)));
       setGroups(menuService.getModifierGroups().filter((g) => g.isActive));
       setTables(restaurant.getTables().filter((t) => t.isActive));
       setCustomers(customersService.getAllCustomers());
@@ -218,6 +232,9 @@ export function useRestaurantPos() {
           COUNTER: map.get('restaurant.enable_counter') !== '0',
         });
       } catch { /* settings optional */ }
+      try {
+        setBehavior(getRestaurantBehavior(SettingsService.getValue('restaurant.operating_model') || 'FULL_SERVICE'));
+      } catch { /* defaults */ }
       try { setPolicy(restaurantSettingsService.getOperationalSettings()); } catch { /* defaults */ }
       try { setLoyaltyRedeemValue(restaurantSettingsService.getPolicySettings().loyaltyRedeemValue); } catch { /* defaults */ }
       try {
@@ -234,6 +251,50 @@ export function useRestaurantPos() {
   }, [restaurant, menuService, customersService, inventoryService, cashierService, branchAccess, toast]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Track the latest online-payment transaction for the open order so the
+  // cashier can see/verify a guest's QR payment request.
+  useEffect(() => {
+    if (!order?.id) { setOnlinePaymentTx(null); return; }
+    try {
+      setOnlinePaymentTx(paymentTransactionService.getTransactionByOrderId(order.id));
+    } catch {
+      setOnlinePaymentTx(null);
+    }
+  }, [order?.id, order?.status]);
+
+  // Periodically pull payment-gateway webhook callbacks from Central Server
+  // (silent) so online payments confirm even if the guest never polls.
+  useEffect(() => {
+    const pull = async () => {
+      try {
+        const r = await pullPaymentWebhookEvents();
+        if (r.verified > 0 && order?.id) {
+          setOnlinePaymentTx(paymentTransactionService.getTransactionByOrderId(order.id));
+        }
+      } catch { /* offline / not configured — polling stays manual */ }
+    };
+    const t = setInterval(() => void pull(), 60000);
+    return () => clearInterval(t);
+  }, [order?.id]);
+
+  const verifyOnlinePayment = useCallback(async () => {
+    if (!order?.id) return;
+    try {
+      let tx = paymentTransactionService.getTransactionByOrderId(order.id);
+      if (!tx) { toast.info('لا يوجد دفع إلكتروني لهذا الطلب.'); return; }
+      if (!['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(tx.status)) {
+        await paymentTransactionService.verifyTransaction(tx.id);
+        tx = paymentTransactionService.getTransaction(tx.id);
+      }
+      setOnlinePaymentTx(tx);
+      if (tx?.status === 'SUCCEEDED') toast.success('تم تأكيد الدفع الإلكتروني.');
+      else if (tx?.status === 'FAILED') toast.error(tx.error || 'فشلت عملية الدفع الإلكتروني.');
+      else toast.info('الدفع الإلكتروني ما زال قيد الانتظار.');
+    } catch (e: any) {
+      toast.error('تعذر التحقق من الدفع', e?.message);
+    }
+  }, [order?.id, toast]);
 
   useEffect(() => {
     const on = () => setOnline(true);
@@ -270,6 +331,7 @@ export function useRestaurantPos() {
     return menuItems
       .filter((item) => {
         if (categoryId !== 'ALL' && item.menuCategoryId !== categoryId) return false;
+        if (item.serviceModes && !item.serviceModes.includes(draft.mode)) return false;
         if (featuredOnly && !item.isFeatured) return false;
         if (availableOnly && (!item.isAvailable || item.isHidden)) return false;
         if (!q) return true;
@@ -296,7 +358,7 @@ export function useRestaurantPos() {
         } catch { /* pricing rules optional */ }
         return adjusted !== item.unitPrice ? { ...item, unitPrice: adjusted } : item;
       });
-  }, [menuItems, effectivePriceMap, search, categoryId, featuredOnly, availableOnly]);
+  }, [menuItems, effectivePriceMap, search, categoryId, featuredOnly, availableOnly, draft.mode]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === draft.customerId) ?? null,
@@ -503,12 +565,12 @@ export function useRestaurantPos() {
 
   const resetForNewOrder = useCallback(() => {
     setOrder(null);
-    setDraft({ ...EMPTY_DRAFT });
+    setDraft({ ...EMPTY_DRAFT, mode: behavior.defaultServiceMode });
     setBillItemIds(new Set());
     setSplitBillMode(false);
     setCouponCode('');
     setCouponAppliedAmt(0);
-  }, []);
+  }, [behavior.defaultServiceMode]);
 
   const newOrder = useCallback(() => {
     const dirty = draft.lines.length > 0 || order;
@@ -755,12 +817,9 @@ export function useRestaurantPos() {
     // required groups validation
     for (const g of modalGroups) {
       const selected = modalMods[g.id] ?? [];
-      if (g.isRequired && selected.length < g.minSelect) {
-        toast.error(`مجموعة «${g.name}» مطلوبة — اختر ${g.minSelect} على الأقل`);
-        return;
-      }
-      if (g.maxSelect > 0 && selected.length > g.maxSelect) {
-        toast.error(`مجموعة «${g.name}» تسمح بحد أقصى ${g.maxSelect}`);
+      const selectionError = modifierSelectionError(g, selected.length);
+      if (selectionError) {
+        toast.error(selectionError);
         return;
       }
     }
@@ -1250,6 +1309,8 @@ export function useRestaurantPos() {
     if (!order) { toast.error('أرسل الطلب إلى المطبخ أولاً'); return; }
     setPaymentType('CASH');
     setCashReceived('');
+    setPaymentRefs({});
+    setTerminalConfirmed(false);
     setSplitAmounts({ CASH: 0, CARD: 0, BANK_TRANSFER: 0, CHEQUE: 0, WALLET: 0 });
     setSplitBillMode(false);
     setTip(null);
@@ -1267,8 +1328,11 @@ export function useRestaurantPos() {
     });
   }, []);
 
-  const confirmPayment = useCallback(async () => {
+  const confirmPayment = useCallback(async (approvalIdOverride?: string) => {
     if (!order || processing) return;
+    const approvalId = typeof approvalIdOverride === 'string' && approvalIdOverride.trim()
+      ? approvalIdOverride.trim()
+      : (discountApprovalId.trim() || undefined);
     const preview = activeBillPreview;
     if (!preview || preview.total <= 0) { toast.error('لا يوجد مبلغ للتحصيل'); return; }
     const billable = splitBillMode
@@ -1283,14 +1347,30 @@ export function useRestaurantPos() {
       ? { points: Math.max(1, Math.floor(preview.loyaltyAmt / loyaltyRedeemValue)), discountAmount: preview.loyaltyAmt }
       : undefined;
 
+    // Electronic tenders must carry a reference and an explicit terminal confirmation:
+    // a card/wallet/transfer payment is never treated as successful before it is confirmed.
+    const ELECTRONIC = ['CARD', 'WALLET', 'BANK_TRANSFER', 'ONLINE'];
+    const electronicUsed = paymentType === 'MIXED'
+      ? ELECTRONIC.filter((m) => (splitAmounts[m] || 0) > 0)
+      : ELECTRONIC.filter((m) => m === paymentType);
+    if (electronicUsed.length) {
+      const missing = electronicUsed.find((m) => !(paymentRefs[m] ?? '').trim());
+      if (missing) { toast.error('أدخل مرجع المعاملة', 'مرجع العملية مطلوب للدفع الإلكتروني.'); return; }
+      if (!terminalConfirmed) { toast.error('أكّد نجاح العملية', 'أكّد أن العملية نجحت على الجهاز قبل إتمام الدفع.'); return; }
+    }
+
     // Build tender list
-    const payments: { method: PosPaymentType; amount: number }[] = [];
+    const payments: { method: PosPaymentType; amount: number; reference?: string }[] = [];
     if (paymentType === 'MIXED') {
       for (const [method, amount] of Object.entries(splitAmounts)) {
-        if (amount > 0) payments.push({ method: method as PosPaymentType, amount: round2(amount) });
+        if (amount > 0) payments.push({ method: method as PosPaymentType, amount: round2(amount), reference: paymentRefs[method]?.trim() || undefined });
       }
       const tendered = round2(payments.filter((p) => p.method !== 'CREDIT').reduce((s, p) => s + p.amount, 0));
       const remainder = round2(preview.total - tendered);
+      if (remainder < -0.004) {
+        toast.error('المبلغ المدفوع أكبر من المطلوب', 'عدّل مبالغ وسائل الدفع حتى لا تتجاوز إجمالي الفاتورة.');
+        return;
+      }
       if (remainder > 0.004) payments.push({ method: 'CREDIT', amount: remainder });
       // Overpayment needs no extra leg: paidAmount stays the tendered sum and
       // the invoice records it as fully paid (change is returned physically).
@@ -1300,7 +1380,7 @@ export function useRestaurantPos() {
       const tendered = paymentType === 'CASH' && cashReceived !== ''
         ? Math.max(0, Number(cashReceived) || 0)
         : preview.total;
-      payments.push({ method: paymentType, amount: round2(tendered) });
+      payments.push({ method: paymentType, amount: round2(tendered), reference: paymentRefs[paymentType]?.trim() || undefined });
       if (tendered < preview.total - 0.004) {
         payments.push({ method: 'CREDIT', amount: round2(preview.total - tendered) });
       }
@@ -1308,7 +1388,7 @@ export function useRestaurantPos() {
 
     setProcessing(true);
     try {
-      const invoice = restaurant.billOrder(order.id, paymentType, {
+      const invoice = await routeCall('restaurant.billOrder', restaurant, 'billOrder', [order.id, paymentType, {
         discountMinor,
         serviceChargeMinor: serviceMinor,
         taxPercentage: taxPct,
@@ -1318,7 +1398,8 @@ export function useRestaurantPos() {
         couponCode: couponCode || undefined,
         shiftId: activeShift?.id,
         loyaltyRedemption,
-      });
+        approvalId,
+      }]);
       const full = salesService.getInvoiceById(invoice.id) ?? invoice;
       setReceipt(full as SalesInvoice & { items: any[] });
       setReceiptMeta({ serviceAmt: preview.serviceAmt, tipAmt: preview.tipAmt, roundingAmt: preview.roundingAmt });
@@ -1332,11 +1413,15 @@ export function useRestaurantPos() {
         toast.success(`تم تحصيل جزء من الفاتورة — متبقي ${orderItems.length - billable.length} صنف`);
       }
     } catch (e: any) {
-      toast.error('تعذر إتمام التحصيل', e?.message);
+      if (isApprovalRequiredError(e?.message)) {
+        setApprovalRetry({ approvalId: extractApprovalId(e.message), message: e.message });
+      } else {
+        toast.error('تعذر إتمام التحصيل', e?.message);
+      }
     } finally {
       setProcessing(false);
     }
-  }, [order, processing, activeBillPreview, splitBillMode, orderItems, billItemIds, paymentType, splitAmounts, cashReceived, taxPct, couponCode, loyaltyRedeemValue, loyaltyRedeemed, activeShift?.id, restaurant, salesService, toast]);
+  }, [order, processing, activeBillPreview, splitBillMode, orderItems, billItemIds, paymentType, splitAmounts, cashReceived, paymentRefs, terminalConfirmed, taxPct, couponCode, loyaltyRedeemValue, loyaltyRedeemed, activeShift?.id, discountApprovalId, restaurant, salesService, toast]);
 
   const printReceipt = useCallback(async () => {
     if (!receipt) return;
@@ -1428,7 +1513,7 @@ export function useRestaurantPos() {
     servicePct, setServicePct, taxPct, setTaxPct,
     policy, tip, setTip, receiptMeta,
     actor, branchName, activeShift, online, can,
-    order, orderItems, pendingServeCount, draft, patchDraft,
+    order, orderItems, pendingServeCount, draft, patchDraft, behavior,
     search, setSearch, categoryId, setCategoryId, featuredOnly, setFeaturedOnly, availableOnly, setAvailableOnly,
     visibleItems, selectedCustomer, warehouseId,
     cartSubtotal, fullBillPreview, splitPreview, activeBillPreview, discountPct, setDiscountPct,
@@ -1443,14 +1528,17 @@ export function useRestaurantPos() {
     tablePickerOpen, setTablePickerOpen,
     payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
     cashReceived, setCashReceived, splitAmounts, setSplitAmounts,
+    paymentRefs, setPaymentRefs, terminalConfirmed, setTerminalConfirmed,
     couponCode, couponAppliedAmt, couponBusy, applyCoupon, clearCoupon,
     loyaltyRedeemed, loyaltyBalance, loyaltyRedeemValue, setLoyaltyRedeemValue,
     splitBillMode, setSplitBillMode, billItemIds, setBillItemIds, toggleBillItem,
     confirmPayment, processing,
+    discountApprovalId, setDiscountApprovalId, approvalRetry, setApprovalRetry,
     receipt, setReceipt, printReceipt, sendElectronicInvoice, voidReceipt, openCashDrawer, closeReceipt,
     newOrder,
     confirmDialog, setConfirmDialog, promptDialog, setPromptDialog,
     customerDisplayOpen, toggleCustomerDisplay,
+    onlinePaymentTx, verifyOnlinePayment,
     lineUnitPrice, lineTotal, modifierTotal, cartToItemInputs,
     orderItemToCartLine, MODE_LABELS: SERVICE_MODE_LABELS,
     searchRef, HELD_POS_KEY,

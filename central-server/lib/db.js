@@ -1796,6 +1796,23 @@ async function seedPlatformRBAC() {
       ON delivery_webhook_events (tenant_id, delivered_at, created_at);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_delivery_webhook_events_dedupe
       ON delivery_webhook_events (platform, external_order_id);
+
+    --Inbound payment-gateway callbacks (Paymob/STC Pay), queued for tenant
+    -- devices to pull through the tenant API. Same delivered_at ack model.
+    CREATE TABLE IF NOT EXISTS payment_webhook_events (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT,
+      gateway TEXT NOT NULL,
+      transaction_ref TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'RECEIVED',
+      delivered_at TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_payment_webhook_events_tenant
+      ON payment_webhook_events (tenant_id, delivered_at, created_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_webhook_events_dedupe
+      ON payment_webhook_events (gateway, transaction_ref);
   `);
 
   console.log(

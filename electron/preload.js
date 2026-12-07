@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld('ceramisys', {
     status: () => ipcRenderer.invoke('sync:status'),
     pushEvents: (events) => ipcRenderer.invoke('sync:push', events),
     pullEvents: (scope, cursor, limit) => ipcRenderer.invoke('sync:pull', scope, cursor, limit),
+    pullSnapshot: (scope, cursor, pin, limit) => ipcRenderer.invoke('sync:pull-snapshot', scope, cursor, pin, limit),
     getClientConfig: () => ipcRenderer.invoke('sync:client-config:get'),
     saveClientConfig: (config) => ipcRenderer.invoke('sync:client-config:save', config),
     clearClientConfig: () => ipcRenderer.invoke('sync:client-config:clear'),
@@ -183,5 +184,31 @@ contextBridge.exposeInMainWorld('ceramisys', {
       return () => ipcRenderer.removeListener('qr-menu:request', handler);
     },
     respond: (payload) => ipcRenderer.send('qr-menu:response', payload),
+  },
+  lanClient: {
+    getConfig: () => ipcRenderer.invoke('lanClient:get-config'),
+    setRole: (role) => ipcRenderer.invoke('lanClient:set-role', role),
+    pair: (payload) => ipcRenderer.invoke('lanClient:pair', payload),
+    unpair: () => ipcRenderer.invoke('lanClient:unpair'),
+    call: (op, payload) => ipcRenderer.invoke('lanClient:call', { op, payload }),
+    snapshot: () => ipcRenderer.invoke('lanClient:snapshot'),
+    onEvent: (callback) => {
+      const handler = (_event, payload) => callback(payload);
+      ipcRenderer.on('lan-client:event', handler);
+      return () => ipcRenderer.removeListener('lan-client:event', handler);
+    },
+  },
+  lanHost: {
+    configure: (config) => ipcRenderer.invoke('lanHost:configure', config),
+    getInfo: () => ipcRenderer.invoke('lanHost:info'),
+    createPairingCode: () => ipcRenderer.invoke('lanHost:create-pairing-code'),
+    revokeDevice: (deviceId) => ipcRenderer.invoke('lanHost:revoke-device', deviceId),
+    onRequest: (callback) => {
+      const handler = (_event, payload) => callback(payload);
+      ipcRenderer.on('lan-host:request', handler);
+      return () => ipcRenderer.removeListener('lan-host:request', handler);
+    },
+    respond: (payload) => ipcRenderer.send('lan-host:response', payload),
+    broadcast: (payload) => ipcRenderer.send('lan-host:broadcast', payload),
   },
 });

@@ -15,7 +15,27 @@ import { QrMenuService } from '../src/services/domains/restaurant/QrMenuService.
 import { RestaurantEngagementService } from '../src/services/domains/restaurant/RestaurantEngagementService.ts';
 import { RestaurantWasteService } from '../src/services/domains/restaurant/RestaurantWasteService.ts';
 import { RestaurantDeliveryService } from '../src/services/domains/restaurant/RestaurantDeliveryService.ts';
+import { RestaurantTaskService } from '../src/services/domains/restaurant/RestaurantTaskService.ts';
+import { RestaurantKitchenMetricsService } from '../src/services/domains/restaurant/RestaurantKitchenMetricsService.ts';
+import { MenuEngineeringService } from '../src/services/domains/restaurant/MenuEngineeringService.ts';
 import { readFileSync } from 'node:fs';
+import { APPROVAL_OPERATIONS } from '../src/services/domains/approvals/ApprovalPolicyService.ts';
+import { extractApprovalId, isApprovalRequiredError } from '../src/pages/restaurant/shared/approvalError.ts';
+import {
+  RESTAURANT_OPERATING_MODELS,
+  RESTAURANT_LAYERS,
+  getRestaurantModelPaths,
+  getRestaurantWorkspaceHome,
+  getRestaurantWorkspaceHomeForRole,
+  resolveRestaurantLayer,
+  isRestaurantPathVisible,
+  getRestaurantBehavior,
+  type RestaurantCapability,
+} from '../src/config/restaurantOperatingModels.ts';
+import { RestaurantOperatingModelService } from '../src/services/domains/restaurant/RestaurantOperatingModelService.ts';
+import { RestaurantInsightsService } from '../src/services/domains/restaurant/RestaurantInsightsService.ts';
+import { RestaurantModelKpiService } from '../src/services/domains/restaurant/RestaurantModelKpiService.ts';
+import { restaurantSettingsService } from '../src/services/domains/restaurant/RestaurantSettingsService.ts';
 
 function q<T = any>(sql: string, params: any[] = []): T[] {
   return DatabaseManager.getInstance().query<T>(sql, params);
@@ -77,13 +97,55 @@ test('restaurant migration creates the full schema', async () => {
     'restaurant_delivery_orders', 'restaurant_driver_settlements',
     'restaurant_external_delivery_orders', 'restaurant_loyalty_accounts',
     'restaurant_loyalty_transactions', 'restaurant_coupons', 'restaurant_coupon_redemptions',
-    'restaurant_feedback',
+    'restaurant_feedback', 'restaurant_tasks', 'restaurant_task_evidence',
+    'restaurant_loyalty_personalized_offers', 'restaurant_kitchen_events',
+    'restaurant_price_lists', 'restaurant_price_list_items',
   ]) {
     assert.ok(tables.includes(expected), `missing table ${expected}`);
   }
   const col = q<{ name: string }>(`SELECT name FROM pragma_table_info('sales_invoices')`)
     .map((r) => r.name);
   assert.ok(col.includes('restaurant_order_id'), 'sales_invoices.restaurant_order_id missing');
+  const itemCol = q<{ name: string }>(`SELECT name FROM pragma_table_info('restaurant_order_items')`)
+    .map((r) => r.name);
+  assert.ok(itemCol.includes('billed_invoice_id'), 'restaurant_order_items.billed_invoice_id missing');
+});
+
+test('restaurant task lifecycle requires evidence before manager review', async () => {
+  await boot();
+  const actor = AuthService.getCurrentUser()!;
+  q(
+    `INSERT INTO employees (id, code, full_name, phone, job_title, hired_at, branch_id, is_active, user_id)
+     VALUES ('emp_rst_task', 'EMP-RST-TASK', 'موظف اختبار المهام', '01000000111', 'موظف', '2025-01-01', 'br_main', 1, ?)`,
+    [actor.id]
+  );
+  const service = new RestaurantTaskService();
+  const task = service.createTask({
+    title: 'مراجعة محطة التحضير',
+    assigneeEmployeeId: 'emp_rst_task',
+    dueAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+  });
+  assert.equal(task.status, 'ASSIGNED');
+  assert.throws(() => service.submitTask(task.id), /أرفق صورة أو دليلاً/);
+
+  service.addEvidence(task.id, {
+    fileName: 'evidence.png',
+    mimeType: 'image/png',
+    dataUrl: 'data:image/png;base64,aGVsbG8=',
+  });
+  assert.equal(service.submitTask(task.id).status, 'SUBMITTED');
+  q(
+    `INSERT INTO approval_requests
+       (id, request_number, request_type, branch_id, title, requested_by, status, payload)
+     VALUES ('apr_rest_insight', 'APR-RST-INSIGHT', 'OTHER', 'br_main',
+       'اعتماد اختبار المطعم', ?, 'PENDING', ?)`,
+    [actor.id, JSON.stringify({ operationCode: 'restaurant.order.cancel' })]
+  );
+  const insights = new RestaurantInsightsService().getInsights();
+  assert.equal(insights.find((insight) => insight.id === 'task-review-backlog')?.metric, '1 مهمة');
+  assert.equal(insights.find((insight) => insight.id === 'approval-backlog')?.metric, '1 طلب');
+  q(`UPDATE approval_requests SET status = 'APPROVED' WHERE id = 'apr_rest_insight'`);
+  assert.equal(service.reviewTask(task.id, 'APPROVED').status, 'APPROVED');
 });
 
 test('restaurant lifecycle: section → table → order → kitchen → bill → invoice', async () => {
@@ -144,12 +206,24 @@ test('restaurant lifecycle: section → table → order → kitchen → bill →
 
   // ── Kitchen flow: NEW → PREPARING → READY → SERVED ───────────────────
   const itemId = order.items[0].id;
+  const ingredientStockBefore = q<{ quantity: number }>(
+    `SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = 'prod_rst_ingredient'`
+  )[0].quantity;
   let current = restaurant.updateKitchenStatus(itemId, 'PREPARING');
   assert.equal(current.items[0].kitchenStatus, 'PREPARING');
   current = restaurant.updateKitchenStatus(itemId, 'READY');
   assert.equal(current.items[0].kitchenStatus, 'READY');
+  const ingredientStockAfter = q<{ quantity: number }>(
+    `SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = 'prod_rst_ingredient'`
+  )[0].quantity;
+  assert.equal(Number((ingredientStockBefore - ingredientStockAfter).toFixed(2)), 0.4);
   current = restaurant.updateKitchenStatus(itemId, 'SERVED');
   assert.equal(current.items[0].kitchenStatus, 'SERVED');
+  assert.equal(q<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM restaurant_kitchen_events WHERE item_id = ?`, [itemId]
+  )[0].count, 3);
+  const stationMetrics = new RestaurantKitchenMetricsService().getStationMetrics();
+  assert.ok(stationMetrics.some((metric) => metric.stationId === station.id && metric.completedItems === 1));
 
   // ── Bill request then payment → sales invoice ────────────────────────
   restaurant.requestBill(order.id);
@@ -204,6 +278,121 @@ test('restaurant lifecycle: section → table → order → kitchen → bill →
   // SEATED يخرج من قائمة الانتظار النشطة.
   restaurant.updateWaitlistStatus(entry.id, 'SEATED');
   assert.equal(restaurant.getWaitlist().some((w) => w.id === entry.id), false);
+});
+
+test('restaurant sales reports use posted invoices for modifiers and split bills', async () => {
+  await boot();
+  ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'restaurant split report test');
+  const restaurant = new RestaurantService();
+  const reports = new RestaurantReportsService();
+
+  seedProduct('prod_rst_split_report');
+  seedCustomer('cus_rst_split_report');
+  const beforeKpis = restaurant.getDashboardKpis();
+  const order = restaurant.createOrder({
+    serviceMode: 'COUNTER',
+    customerId: 'cus_rst_split_report',
+    warehouseId: 'wh_main',
+    items: [
+      { productId: 'prod_rst_split_report', quantity: 1, unitPrice: 100, modifiers: [{ name: 'إضافة', priceMinor: 1000 }] },
+      { productId: 'prod_rst_split_report', quantity: 1, unitPrice: 100 },
+    ],
+  });
+  const modifierItem = order.items.find((item) => item.modifiers.length > 0)!;
+  const regularItem = order.items.find((item) => item.id !== modifierItem.id)!;
+  for (const item of order.items) {
+    restaurant.updateKitchenStatus(item.id, 'PREPARING');
+    restaurant.updateKitchenStatus(item.id, 'READY');
+    restaurant.updateKitchenStatus(item.id, 'SERVED');
+  }
+
+  const firstInvoice = restaurant.billOrder(order.id, 'CASH', {
+    itemIds: [modifierItem.id], discountMinor: 1000, taxPercentage: 5,
+  });
+  assert.equal(firstInvoice.discountAmount, 10);
+  assert.equal(firstInvoice.subtotal, 110);
+  assert.equal(firstInvoice.items[0].unitPrice, 110);
+  assert.equal(firstInvoice.taxAmount, 5);
+  assert.equal(firstInvoice.totalAmount, 105);
+  assert.equal(firstInvoice.paidAmount, 105);
+  assert.equal(restaurant.getOrder(order.id)?.items.length, 1);
+  assert.equal(q<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM restaurant_kitchen_events WHERE item_id = ?`,
+    [modifierItem.id]
+  )[0].count, 3);
+  assert.throws(() => restaurant.updateKitchenStatus(modifierItem.id, 'PREPARING'), /تمت فوترة هذا الصنف/);
+  restaurant.billOrder(order.id, 'CASH', { itemIds: [regularItem.id] });
+
+  const afterKpis = restaurant.getDashboardKpis();
+  const reportDate = '2098-04-03';
+  q(`UPDATE restaurant_orders SET created_at = ? WHERE id = ?`, [`${reportDate} 11:00:00`, order.id]);
+  const totals = q<{ grossMinor: number; netMinor: number }>(
+    `SELECT SUM(subtotal) AS grossMinor, SUM(total_amount - COALESCE(returned_amount, 0)) AS netMinor
+     FROM sales_invoices WHERE restaurant_order_id = ? AND invoice_status != 'VOID'`,
+    [order.id]
+  )[0];
+  assert.equal(afterKpis.todayOrders - beforeKpis.todayOrders, 1);
+  assert.equal(Number((afterKpis.todaySales - beforeKpis.todaySales).toFixed(2)), totals.netMinor / 100);
+  const dashboard = reports.getDashboard(reportDate, reportDate);
+  assert.equal(dashboard.ordersCount, 1);
+  assert.equal(dashboard.grossSales, totals.grossMinor / 100);
+  assert.equal(dashboard.netSales, totals.netMinor / 100);
+  assert.deepEqual(dashboard.daily, [{ date: reportDate, orders: 1, sales: totals.netMinor / 100 }]);
+  assert.deepEqual(reports.salesByHour(reportDate, reportDate), [
+    { hour: 11, orders: 1, total: totals.netMinor / 100 },
+  ]);
+  assert.equal(reports.salesByBranch(reportDate, reportDate).find((row) => row.branchId === order.branchId)?.orders, 1);
+  assert.equal(reports.salesByWaiter(reportDate, reportDate).find((row) => row.orders === 1)?.total, totals.netMinor / 100);
+  assert.equal(dashboard.byPaymentMethod.find((row) => row.key === 'CASH')?.orders, 1);
+  const topItem = reports.topItems(reportDate, reportDate).find((row) => row.productName === modifierItem.productName);
+  assert.equal(topItem?.quantity, 2);
+  assert.equal(topItem?.revenue, totals.grossMinor / 100);
+});
+
+test('restaurant preparation reports measure PREPARING to READY from kitchen events', async () => {
+  await boot();
+  ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'restaurant prep report test');
+  const restaurant = new RestaurantService();
+  const menu = new RestaurantMenuService();
+  const reports = new RestaurantReportsService();
+
+  seedProduct('prod_rst_prep_report');
+  seedCustomer('cus_rst_prep_report');
+  const category = menu.saveCategory({ name: 'أصناف تقرير التحضير', sortOrder: 18 });
+  const meal = menu.saveMenuItem({
+    productId: 'prod_rst_prep_report', menuCategoryId: category.id, unitPrice: 90,
+  });
+  const order = restaurant.createOrder({
+    serviceMode: 'COUNTER',
+    customerId: 'cus_rst_prep_report',
+    warehouseId: 'wh_main',
+    items: [{ productId: 'prod_rst_prep_report', menuItemId: meal.id, quantity: 1 }],
+  });
+  const itemId = order.items[0].id;
+  restaurant.updateKitchenStatus(itemId, 'PREPARING');
+  restaurant.updateKitchenStatus(itemId, 'READY');
+  restaurant.updateKitchenStatus(itemId, 'SERVED');
+
+  const reportDate = '2098-04-04';
+  q(`UPDATE restaurant_orders SET created_at = ? WHERE id = ?`, [`${reportDate} 10:00:00`, order.id]);
+  q(
+    `UPDATE restaurant_order_items SET created_at = ?, updated_at = ? WHERE id = ?`,
+    [`${reportDate} 10:00:00`, `${reportDate} 10:15:00`, itemId]
+  );
+  q(
+    `UPDATE restaurant_kitchen_events
+     SET changed_at = CASE to_status
+       WHEN 'PREPARING' THEN ?
+       WHEN 'READY' THEN ?
+       ELSE changed_at
+     END WHERE item_id = ?`,
+    [`${reportDate} 10:03:00`, `${reportDate} 10:10:00`, itemId]
+  );
+
+  const prep = reports.kitchenPrepTimes(reportDate, reportDate)
+    .find((row) => row.productName === 'صنف مطعم prod_rst_prep_report');
+  assert.equal(prep?.count, 1);
+  assert.equal(prep?.avgMinutes, 7);
 });
 
 test('qr menu: token, public menu, and self-order channel', async () => {
@@ -315,6 +504,213 @@ test('restaurant profile roles can complete billing and waste approval', () => {
   }
 });
 
+test('approval retry helpers read the gate error message', () => {
+  const message = 'العملية تتطلب موافقة. تم تسجيل طلب الموافقة (apr_1a2b3c4d). بعد اعتماده أعد تنفيذ العملية مع رقم الاعتماد.';
+  assert.equal(isApprovalRequiredError(message), true);
+  assert.equal(extractApprovalId(message), 'apr_1a2b3c4d');
+  assert.equal(isApprovalRequiredError('خطأ عادي'), false);
+  assert.equal(extractApprovalId(undefined), '');
+});
+
+test('restaurant operating models compose modules, service modes and three layers', () => {
+  assert.equal(RESTAURANT_OPERATING_MODELS.length, 8, 'expected the eight operating models');
+  const ids = new Set<string>();
+  const roleCodes = new Set(RESTAURANT_PROFILE.permissions.roles.map((role) => role.role));
+  const capabilityModules: Partial<Record<RestaurantCapability, string>> = {
+    RESERVATIONS: 'restaurant_reservations',
+    DELIVERY: 'restaurant_delivery',
+    EXTERNAL_DELIVERY: 'restaurant_external_delivery',
+    DRIVER_DISPATCH: 'restaurant_delivery_dispatch',
+    LOYALTY: 'restaurant_loyalty',
+    COUPONS: 'restaurant_coupons',
+    RECIPES: 'manufacturing',
+    MULTI_BRANCH: 'branches',
+    PURCHASING: 'purchasing',
+  };
+  for (const entry of RESTAURANT_OPERATING_MODELS) {
+    assert.equal(ids.has(entry.id), false, `duplicate model id ${entry.id}`);
+    ids.add(entry.id);
+    for (const layer of RESTAURANT_LAYERS) {
+      assert.ok(entry.layers[layer.id].length > 0, `${entry.id} has an empty ${layer.id} layer`);
+    }
+    const paths = getRestaurantModelPaths(entry.id);
+    assert.equal(paths.length, new Set(paths).size, `${entry.id} repeats a path across layers`);
+    for (const path of paths) assert.ok(path.startsWith('/restaurant'), `${entry.id} has a non-restaurant path ${path}`);
+    for (const moduleId of entry.modules) assert.ok(MODULE_IDS.includes(moduleId), `${entry.id} references unknown module ${moduleId}`);
+    for (const mode of entry.serviceModes) assert.ok(['DINE_IN', 'TAKEAWAY', 'DELIVERY', 'COUNTER'].includes(mode), `${entry.id} has unknown service mode ${mode}`);
+    for (const capability of entry.capabilities) {
+      const requiredModule = capabilityModules[capability];
+      if (requiredModule) {
+        assert.ok(entry.modules.includes(requiredModule), `${entry.id} enables ${capability} without ${requiredModule}`);
+      }
+    }
+    if (entry.serviceModes.includes('DELIVERY')) {
+      assert.ok(entry.capabilities.includes('DELIVERY'), `${entry.id} offers delivery without the DELIVERY capability`);
+      assert.ok(entry.modules.includes('restaurant_delivery'), `${entry.id} offers delivery without its module`);
+    }
+    for (const role of entry.defaultRoles) assert.ok(roleCodes.has(role), `${entry.id} references unknown role ${role}`);
+    assert.ok(entry.kpis.length > 0, `${entry.id} has no KPIs`);
+  }
+  // Every path resolves to exactly one layer, including nested settings pages.
+  const full = RESTAURANT_OPERATING_MODELS.find((entry) => entry.id === 'CHAIN')!;
+  for (const path of getRestaurantModelPaths(full.id)) {
+    assert.ok(resolveRestaurantLayer(full.id, path), `path ${path} did not resolve to a layer`);
+  }
+  assert.equal(resolveRestaurantLayer(full.id, '/restaurant/settings/stock-policy'), 'MANAGEMENT');
+  assert.equal(resolveRestaurantLayer(full.id, '/restaurant/pos'), 'OPERATIONS');
+  assert.equal(resolveRestaurantLayer(full.id, '/restaurant/reports'), 'INTELLIGENCE');
+  assert.equal(getRestaurantWorkspaceHome('FULL_SERVICE', 'OPERATIONS', ['/restaurant/pos']), '/restaurant/pos');
+  assert.equal(getRestaurantWorkspaceHome('FULL_SERVICE', 'OPERATIONS', ['/restaurant/orders']), '/restaurant/orders');
+  assert.equal(getRestaurantWorkspaceHome('FULL_SERVICE', 'INTELLIGENCE', ['/restaurant/pos']), null);
+  assert.equal(
+    getRestaurantWorkspaceHomeForRole('FULL_SERVICE', 'RESTAURANT_WAITER', 'OPERATIONS', ['/restaurant/pos', '/restaurant/floor']),
+    '/restaurant/floor'
+  );
+  assert.equal(
+    getRestaurantWorkspaceHomeForRole('QSR', 'RESTAURANT_WAITER', 'OPERATIONS', ['/restaurant/pos']),
+    '/restaurant/pos'
+  );
+  assert.equal(
+    getRestaurantWorkspaceHomeForRole(
+      'CLOUD_KITCHEN',
+      'RESTAURANT_DRIVER',
+      'OPERATIONS',
+      ['/restaurant/delivery', '/restaurant/delivery/dispatch']
+    ),
+    '/restaurant/delivery'
+  );
+});
+
+test('restaurant operating model selection is persisted and drives layer visibility', async () => {
+  await boot();
+  const service = new RestaurantOperatingModelService();
+  assert.equal(service.getSelectedModelId(), 'FULL_SERVICE');
+  service.saveSelectedModel('QSR');
+  assert.equal(service.getSelectedModelId(), 'QSR');
+  assert.equal(service.resolveLayer('/restaurant/pos'), 'OPERATIONS');
+  assert.equal(service.resolveLayer('/restaurant/reports'), 'INTELLIGENCE');
+  assert.equal(service.isPathVisible('/restaurant/reservations'), false, 'QSR should hide reservations');
+  service.saveSelectedModel('RESERVATION_FIRST');
+  assert.equal(service.isPathVisible('/restaurant/reservations'), true);
+  service.saveSelectedModel('FULL_SERVICE');
+});
+
+test('restaurant insights are derived from real data with valid severities', async () => {
+  await boot();
+  const insights = new RestaurantInsightsService().getInsights();
+  assert.ok(Array.isArray(insights));
+  assert.equal(new Set(insights.map((insight) => insight.id)).size, insights.length, 'insight ids must be unique');
+  for (const insight of insights) {
+    assert.ok(insight.id && insight.title && insight.detail);
+    assert.ok(['CRITICAL', 'WARNING', 'OPPORTUNITY', 'INFO'].includes(insight.severity));
+  }
+});
+
+test('applying a model default syncs the POS service modes', async () => {
+  await boot();
+  const service = new RestaurantOperatingModelService();
+  service.saveSelectedModel('QSR');
+  service.applySelectedModelDefaults({ syncModules: false });
+  const qsr = restaurantSettingsService.getSettings();
+  assert.equal(qsr.enableCounter, true);
+  assert.equal(qsr.enableTakeaway, true);
+  assert.equal(qsr.enableDineIn, false, 'QSR disables dine-in');
+
+  service.saveSelectedModel('FULL_SERVICE');
+  service.applySelectedModelDefaults({ syncModules: false });
+  const full = restaurantSettingsService.getSettings();
+  assert.equal(full.enableDineIn, true);
+  assert.equal(full.enableDelivery, true);
+});
+
+test('workspace layer filter narrows the model paths without hiding everything', () => {
+  assert.equal(isRestaurantPathVisible('FULL_SERVICE', '/restaurant/pos', 'OPERATIONS'), true);
+  assert.equal(isRestaurantPathVisible('FULL_SERVICE', '/restaurant/reports', 'OPERATIONS'), false);
+  assert.equal(isRestaurantPathVisible('FULL_SERVICE', '/restaurant/reports', 'INTELLIGENCE'), true);
+  assert.equal(isRestaurantPathVisible('FULL_SERVICE', '/restaurant/reports', 'ALL'), true);
+  assert.equal(isRestaurantPathVisible('QSR', '/restaurant/reservations', 'ALL'), false);
+});
+
+test('model KPI service resolves the model ids to real labelled values', async () => {
+  await boot();
+  const service = new RestaurantModelKpiService();
+  const full = service.getModelKpis('FULL_SERVICE');
+  assert.ok(full.length > 0);
+  for (const kpi of full) {
+    assert.ok(kpi.id && kpi.label && kpi.value, `invalid KPI ${kpi.id}`);
+  }
+  const qsr = service.getModelKpis('QSR');
+  assert.ok(qsr.some((kpi) => kpi.id === 'avg_ticket'), 'QSR exposes avg_ticket');
+  assert.equal(new Set(full.map((kpi) => kpi.id)).size, full.length, 'full-service KPI ids must be unique');
+  assert.equal(new Set(qsr.map((kpi) => kpi.id)).size, qsr.length, 'QSR KPI ids must be unique');
+});
+
+test('model role application is scoped to the selected model role set', async () => {
+  await boot();
+  const service = new RestaurantOperatingModelService();
+  service.saveSelectedModel('QSR');
+  const result = service.applySuggestedRoles();
+  const expected = RESTAURANT_OPERATING_MODELS.find((model) => model.id === 'QSR')!.defaultRoles;
+  assert.deepEqual(result.roleCodes, expected);
+  service.saveSelectedModel('FULL_SERVICE');
+});
+
+test('model behavior derives POS defaults, table visibility and delivery focus', () => {
+  const qsr = getRestaurantBehavior('QSR');
+  assert.equal(qsr.defaultServiceMode, 'COUNTER');
+  assert.equal(qsr.showTables, false);
+  assert.equal(qsr.quickService, true);
+
+  const full = getRestaurantBehavior('FULL_SERVICE');
+  assert.equal(full.defaultServiceMode, 'DINE_IN');
+  assert.equal(full.showTables, true);
+  assert.equal(full.showReservations, true);
+
+  const cloud = getRestaurantBehavior('CLOUD_KITCHEN');
+  assert.equal(cloud.defaultServiceMode, 'DELIVERY');
+  assert.equal(cloud.showDelivery, true);
+  assert.equal(cloud.showTables, false);
+});
+
+test('every restaurant profile role permission exists in the seeded catalog', async () => {
+  await boot();
+  const known = new Set(PermissionService.getCatalog().map((permission) => permission.code));
+  for (const role of RESTAURANT_PROFILE.permissions.roles) {
+    for (const code of role.permissions) {
+      assert.ok(known.has(code), `${role.role} references unknown permission ${code}`);
+    }
+  }
+});
+
+test('restaurant RBAC matrix covers every operational role, level and approval operation', () => {
+  const roles = RESTAURANT_PROFILE.permissions.roles;
+  const allCodes = new Set(roles.flatMap((role) => role.permissions));
+  for (const roleCode of [
+    'SAAS_OWNER', 'RESTAURANT_OWNER', 'RESTAURANT_GENERAL_MANAGER', 'RESTAURANT_BRANCH_MANAGER',
+    'RESTAURANT_OPERATIONS_MANAGER', 'RESTAURANT_ACCOUNTANT', 'RESTAURANT_WAREHOUSE_MANAGER',
+    'RESTAURANT_PURCHASING', 'RESTAURANT_CASHIER', 'RESTAURANT_WAITER', 'RESTAURANT_CHEF',
+    'RESTAURANT_KITCHEN_MANAGER', 'RESTAURANT_DELIVERY_OFFICER', 'RESTAURANT_DRIVER',
+    'RESTAURANT_HR', 'RESTAURANT_CUSTOMER_SERVICE', 'RESTAURANT_AUDITOR',
+  ]) {
+    assert.ok(roles.some((role) => role.role === roleCode), `missing role ${roleCode}`);
+  }
+  for (const level of [
+    'restaurant.orders.view', 'restaurant.orders.create', 'restaurant.orders.update', 'restaurant.orders.delete',
+    'restaurant.orders.approve', 'restaurant.orders.cancel', 'restaurant.orders.reverse', 'restaurant.orders.export',
+    'restaurant.invoices.void', 'restaurant.discounts.approve', 'restaurant.waste.post',
+    'restaurant.staff.permissions', 'restaurant.settings.branch', 'restaurant.audit.export',
+  ]) {
+    assert.ok(allCodes.has(level), `missing permission level ${level}`);
+  }
+  for (const operation of [
+    'restaurant.order.cancel', 'restaurant.invoice.discount', 'restaurant.invoice.void',
+    'restaurant.waste.writeoff', 'restaurant.stock.transfer', 'restaurant.purchase.request',
+    'restaurant.purchase.approve', 'restaurant.staff.permissions',
+  ]) {
+    assert.ok(APPROVAL_OPERATIONS.some((entry) => entry.code === operation), `missing approval operation ${operation}`);
+  }
+});
+
 test('restaurant billing works for a user holding the profile cashier role', async () => {
   await boot();
   ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'restaurant cashier test');
@@ -411,6 +807,73 @@ test('coupon is validated, discounted, and redeemed through billOrder', async ()
   // The same coupon can only be used up to maxUses.
   const usage = q<{ used_count: number }>(`SELECT used_count FROM restaurant_coupons WHERE id = ?`, [coupon.id])[0];
   assert.equal(usage.used_count, 1);
+
+  engagement.saveCoupon({
+    code: 'CATEGORY10',
+    type: 'PERCENT',
+    percentValue: 10,
+    appliesTo: 'CATEGORIES',
+    categoryIds: [category.id],
+  });
+  assert.equal(engagement.validateCoupon('CATEGORY10', 200, order.branchId, {
+    customerId: 'cus_rst_coupon',
+    channel: 'POS',
+    items: [{ productId: 'prod_rst_coupon', menuItemId: meal.id, unitPrice: 200, quantity: 1 }],
+  }).discount, 20);
+
+  engagement.adjustPoints('cus_rst_coupon', 1, 'ADJUST', 'test enrollment');
+  const candidate = engagement.getPersonalizedOfferCandidates('cus_rst_coupon')[0];
+  assert.equal(candidate.productId, 'prod_rst_coupon');
+  const personalOffer = engagement.createPersonalizedOffer({
+    customerId: 'cus_rst_coupon',
+    productId: candidate.productId,
+    discountPct: 15,
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+  });
+  assert.throws(() => engagement.validateCoupon(personalOffer.code, 200, order.branchId, {
+    customerId: 'cus_rst_other',
+    channel: 'POS',
+    items: [{ productId: 'prod_rst_coupon', menuItemId: meal.id, unitPrice: 200, quantity: 1 }],
+  }), /مرتبط بحساب عميل آخر/);
+
+  const personalizedOrder = createServedOrder();
+  const personalizedInvoice = restaurant.billOrder(personalizedOrder.id, 'CASH', { couponCode: personalOffer.code });
+  assert.equal(personalizedInvoice.discountAmount, 30);
+  assert.equal(personalizedInvoice.totalAmount, 170);
+  assert.equal(engagement.getPersonalizedOffers('cus_rst_coupon').find((offer) => offer.id === personalOffer.id)?.status, 'REDEEMED');
+});
+
+test('menu engineering does not invent margins or price suggestions without an active recipe', async () => {
+  await boot();
+  ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'restaurant menu engineering test');
+  const restaurant = new RestaurantService();
+  const menu = new RestaurantMenuService();
+  seedProduct('prod_rst_cost_unknown');
+  seedCustomer('cus_rst_cost_unknown');
+  const category = menu.saveCategory({ name: 'اختبار تحليل المنيو', sortOrder: 20 });
+  const menuItem = menu.saveMenuItem({
+    productId: 'prod_rst_cost_unknown',
+    menuCategoryId: category.id,
+    unitPrice: 125,
+  });
+  const order = restaurant.createOrder({
+    serviceMode: 'COUNTER',
+    customerId: 'cus_rst_cost_unknown',
+    warehouseId: 'wh_main',
+    items: [{ productId: 'prod_rst_cost_unknown', menuItemId: menuItem.id, quantity: 1 }],
+  });
+  for (const status of ['PREPARING', 'READY', 'SERVED'] as const) {
+    restaurant.updateKitchenStatus(order.items[0].id, status);
+  }
+  restaurant.billOrder(order.id);
+
+  const report = new MenuEngineeringService().analyze('2020-01-01', '2099-12-31');
+  const item = report.items.find((row) => row.productId === 'prod_rst_cost_unknown');
+  assert.ok(item);
+  assert.equal(item.unitCost, null);
+  assert.equal(item.margin, null);
+  assert.equal(item.category, 'COST_UNKNOWN');
+  assert.equal(report.suggestions.some((suggestion) => suggestion.productName === item.productName), false);
 });
 
 test('restaurant manager role completes the waste cycle (manage + approve)', async () => {
@@ -484,6 +947,21 @@ test('external delivery order converts to an internal restaurant order', async (
   assert.equal(linked.status, 'ACCEPTED');
   assert.equal(linked.restaurantOrderId, order.id);
   assert.throws(() => restaurant.acceptExternalOrder(imported.id), /مرتبط بطلب داخلي/);
+
+  const internalDelivery = delivery.getDeliveryOrders().find((entry) => entry.orderId === order.id);
+  assert.ok(internalDelivery, 'accepted external order should have an internal delivery record');
+  delivery.updateDeliveryStatus(internalDelivery.id, 'ACCEPTED');
+  delivery.updateDeliveryStatus(internalDelivery.id, 'PREPARING');
+  delivery.updateDeliveryStatus(internalDelivery.id, 'READY');
+  const deliveryInsight = new RestaurantInsightsService().getInsights()
+    .find((insight) => insight.id === 'delivery-assignment-backlog');
+  assert.equal(deliveryInsight?.metric, '1 طلب');
+  delivery.assignDriver(internalDelivery.id, 'مندوب الاختبار', '01000000123');
+  delivery.updateDeliveryStatus(internalDelivery.id, 'OUT_FOR_DELIVERY');
+  q(`UPDATE restaurant_delivery_orders SET eta_at = '2000-01-01T00:00:00.000Z' WHERE id = ?`, [internalDelivery.id]);
+  const overdueInsight = new RestaurantInsightsService().getInsights()
+    .find((insight) => insight.id === 'overdue-deliveries');
+  assert.equal(overdueInsight?.metric, '1 طلب');
 });
 
 // ── Configuration drift guard ───────────────────────────────────────────────
@@ -529,4 +1007,66 @@ test('restaurant enhancements: price lists, integrations persistence, and QR onl
   assert.equal(typeof RestaurantSettingsService.prototype.saveIntegrations, 'function');
 
   assert.equal(typeof QrMenuService.prototype.requestOnlinePayment, 'function');
+});
+
+test('restaurant staffing joins branch attendance, published shift assignments, and area requirements', async () => {
+  await boot();
+  const { RestaurantStaffService } = await import('../src/services/domains/restaurant/RestaurantStaffService.ts');
+  const { BranchAccessService } = await import('../src/services/domains/auth/BranchAccessService.ts');
+  const actor = AuthService.getCurrentUser()!;
+  const branchId = new BranchAccessService().getCurrentBranchId(actor);
+  const date = new Date().toISOString().slice(0, 10);
+  const stamp = Date.now().toString();
+  const employeeId = `emp_rst_staff_${stamp}`;
+  const shiftId = `shift_rst_staff_${stamp}`;
+  const scheduleId = `sched_rst_staff_${stamp}`;
+
+  q(
+    `INSERT INTO employees (id, code, full_name, phone, job_title, hired_at, branch_id, is_active)
+     VALUES (?, ?, 'شيف اختبار', '01000000123', 'شيف', ?, ?, 1)`,
+    [employeeId, `RST-STAFF-${stamp}`, date, branchId],
+  );
+  q(
+    `INSERT INTO attendance_shifts (id, branch_id, name, start_time, end_time, created_by)
+     VALUES (?, ?, 'وردية اختبار المطعم', '08:00', '16:00', ?)`,
+    [shiftId, branchId, actor.id],
+  );
+  q(
+    `INSERT INTO hr_shift_schedules
+       (id, branch_id, name, start_date, end_date, status, created_by, published_at)
+     VALUES (?, ?, 'جدول اختبار المطعم', ?, ?, 'published', ?, CURRENT_TIMESTAMP)`,
+    [scheduleId, branchId, date, date, actor.id],
+  );
+  q(
+    `INSERT INTO hr_shift_schedule_entries
+       (id, schedule_id, branch_id, employee_id, work_date, shift_id, is_rest, work_center_id)
+     VALUES (?, ?, ?, ?, ?, ?, 0, 'restaurant:KITCHEN')`,
+    [`entry_rst_staff_${stamp}`, scheduleId, branchId, employeeId, date, shiftId],
+  );
+  q(
+    `INSERT INTO attendance
+       (id, employee_id, date, status, check_in_at, recorded_by)
+     VALUES (?, ?, ?, 'PRESENT', ?, ?)`,
+    [`attendance_rst_staff_${stamp}`, employeeId, date, `${date}T08:00:00`, actor.id],
+  );
+
+  const service = new RestaurantStaffService();
+  const requirement = service.saveStaffingRequirement({
+    area: 'KITCHEN',
+    shiftId,
+    jobRole: 'شيف',
+    requiredCount: 2,
+  });
+  const member = service.getWorkforceSnapshot(date).find((row) => row.id === employeeId);
+  const coverage = service.getStaffingCoverage(date).find((row) => row.id === requirement.id);
+
+  assert.ok(member);
+  assert.equal(member.scheduleShiftId, shiftId);
+  assert.equal(member.scheduleWorkCenterId, 'restaurant:KITCHEN');
+  assert.equal(member.attendanceStatus, 'PRESENT');
+  assert.ok(coverage);
+  assert.equal(coverage.scheduledCount, 1);
+  assert.equal(coverage.presentCount, 1);
+  assert.equal(coverage.scheduledShortage, 1);
+  assert.equal(coverage.presentShortage, 1);
 });

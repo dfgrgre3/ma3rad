@@ -12,6 +12,7 @@ import { PermissionGate } from '../../../components/auth/PermissionGate';
 import { useToast } from '../../../components/ui/Toast';
 import { formatProductQuantity } from '../../../utils/products/productUnits';
 import type { SalesInvoice } from '../../../types';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
 
 const fmtCurrency = (n: number) =>
   new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج';
@@ -92,6 +93,9 @@ interface DecisionState {
 
 export const WarrantyClaimsPanel: React.FC<Props> = ({ invoices }) => {
   const toast = useToast();
+  const copy = useSalesActivityCopy();
+  const c = copy.common;
+  const ord = copy.orders;
   const service = useMemo(() => new WarrantyClaimService(), []);
 
   const [claims, setClaims] = useState<WarrantyClaim[]>([]);
@@ -280,7 +284,7 @@ export const WarrantyClaimsPanel: React.FC<Props> = ({ invoices }) => {
             onChange={(event) => setStatusFilter(event.target.value as WarrantyClaimStatus | 'ALL')}
             className="px-3 py-2 text-sm bg-surface-muted dark:bg-primary/50 border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-primary"
           >
-            <option value="ALL">كل الحالات</option>
+            <option value="ALL">{ord.statusAll}</option>
             {Object.entries(STATUS_LABELS).map(([value, label]) => (
               <option key={value} value={value}>{label}</option>
             ))}
@@ -300,14 +304,14 @@ export const WarrantyClaimsPanel: React.FC<Props> = ({ invoices }) => {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="بحث برقم المطالبة أو العميل أو الفاتورة..."
+              placeholder={`بحث برقم المطالبة أو ${c.customerSingular} أو ${c.invoiceNoun}...`}
               className="w-64 pl-3 pr-9 py-2 text-sm bg-surface-muted dark:bg-primary/50 border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-primary"
             />
           </div>
           <button
             onClick={loadData}
             className="p-2 text-ink-secondary bg-surface-sunken hover:bg-surface-sunken dark:hover:bg-primary rounded-xl transition"
-            title="تحديث"
+            title={c.refreshTitle}
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -346,7 +350,7 @@ export const WarrantyClaimsPanel: React.FC<Props> = ({ invoices }) => {
               columns={[
                 { key: 'num', header: 'رقم المطالبة', render: (claim) => <span className="font-bold font-mono text-primary ">{claim.claimNumber}</span> },
                 {
-                  key: 'customer', header: 'العميل',
+                  key: 'customer', header: c.customerSingular,
                   render: (claim) => (
                     <span className="font-semibold text-ink dark:text-white">
                       {claim.customerName}
@@ -354,9 +358,9 @@ export const WarrantyClaimsPanel: React.FC<Props> = ({ invoices }) => {
                     </span>
                   ),
                 },
-                { key: 'invoice', header: 'الفاتورة', render: (claim) => <span className="font-mono text-xs text-ink-secondary ">{claim.invoiceNumber}</span> },
+                { key: 'invoice', header: c.invoiceNoun, render: (claim) => <span className="font-mono text-xs text-ink-secondary ">{claim.invoiceNumber}</span> },
                 {
-                  key: 'product', header: 'الصنف',
+                  key: 'product', header: c.itemsNoun,
                   render: (claim) => (
                     <span className="text-ink max-w-[200px] truncate block">
                       {claim.productName}
@@ -380,10 +384,10 @@ export const WarrantyClaimsPanel: React.FC<Props> = ({ invoices }) => {
                     );
                   },
                 },
-                { key: 'status', header: 'الحالة', render: (claim) => <span className={`px-2.5 py-1 text-[11px] font-bold rounded-lg border ${STATUS_BADGES[claim.status]}`}>{STATUS_LABELS[claim.status]}</span> },
-                { key: 'date', header: 'التاريخ', render: (claim) => <span className="text-xs text-muted font-mono">{claim.createdAt?.substring(0, 10)}</span> },
+                { key: 'status', header: c.statusLabel, render: (claim) => <span className={`px-2.5 py-1 text-[11px] font-bold rounded-lg border ${STATUS_BADGES[claim.status]}`}>{STATUS_LABELS[claim.status]}</span> },
+                { key: 'date', header: c.dateLabel, render: (claim) => <span className="text-xs text-muted font-mono">{claim.createdAt?.substring(0, 10)}</span> },
                 {
-                  key: 'actions', header: 'إجراءات', align: 'center',
+                  key: 'actions', header: c.actionsLabel, align: 'center',
                   render: (claim) => (
                     <span className="flex items-center justify-center gap-1.5">
                       <button
@@ -535,7 +539,7 @@ export const WarrantyClaimsPanel: React.FC<Props> = ({ invoices }) => {
                           : 'cursor-pointer'}
                         columns={[
                           {
-                            key: 'product', header: 'الصنف',
+                            key: 'product', header: c.itemsNoun,
                             render: (item) => (
                               <span className="font-bold text-ink dark:text-white">
                                 {item.productName}

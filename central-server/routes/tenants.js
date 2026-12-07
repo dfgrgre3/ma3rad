@@ -1567,7 +1567,7 @@ router.delete(
 // Customer-scoped keys for /api/v1/tenant/v1/*. The plaintext key is returned
 // exactly once at creation; only its SHA-256 is stored.
 
-const API_KEY_SCOPES = new Set(['read', '*']);
+const API_KEY_SCOPES = new Set(['read', '*', 'sales:write', 'sales:price-override']);
 
 function mapApiKeyRow(row) {
   if (!row) return null;

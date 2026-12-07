@@ -15,6 +15,14 @@ test('wildcard hidden paths cover parameterized routes', () => {
   assert.equal(isActivityPathHidden('/customers/cust_123/imported-products', 'showroom'), false);
 });
 
+test('restaurants hide generic cashbox shifts but keep restaurant shifts', () => {
+  assert.equal(isActivityPathHidden('/cashboxes', 'restaurant'), true);
+  assert.equal(isActivityPathHidden('/finance/treasury', 'restaurant'), true);
+  assert.equal(isActivityPathHidden('/operations/shifts', 'restaurant'), true);
+  assert.equal(isActivityPathHidden('/hr/shifts', 'restaurant'), true);
+  assert.equal(isActivityPathHidden('/restaurant/shifts', 'restaurant'), false);
+});
+
 test('activity control rules hide POS checkout for service activities only', () => {
   assert.equal(isActivityControlHidden('sales.pos-checkout', 'custom'), true);
   assert.equal(isActivityControlHidden('sales.pos-checkout', 'manufacturing'), true);

@@ -1,3 +1,4 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useEffect, useMemo, useState } from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
@@ -14,6 +15,8 @@ import { InventoryService } from '../../../services/domains/inventory/InventoryS
 import { formatProductQuantity, getStockQuantityLabel } from '../../../utils/products/productUnits';
 import { getStatusTone } from '../../../config/statusColors';
 import { AdjustmentModals } from './InventoryAdjustmentModals';
+import { useProductsActivityCopy } from '../../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../../config/productsActivityCopy';
 
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState, EmptyState } from '../../../components/ui/StateViews';
@@ -101,6 +104,7 @@ export function loadBranchAdjustments(): Adjustment[] {
 }
 
 export const InventoryAdjustmentsPage: React.FC = () => {
+  const pc = useProductsActivityCopy();
   const newAdjustmentLabel = useBusinessTerm('actions.newAdjustment');
   const toast = useToast();
   const actor = AuthService.getCurrentUser();
@@ -147,7 +151,7 @@ export const InventoryAdjustmentsPage: React.FC = () => {
       setErrorMsg('');
     } catch (error) {
       console.error('Error loading adjustments:', error);
-      setErrorMsg(error instanceof Error ? error.message : 'تعذر تحميل التسويات.');
+      setErrorMsg(error instanceof Error ? error.message : pc.adjLoadError);
     } finally {
       setLoading(false);
     }
@@ -177,13 +181,13 @@ export const InventoryAdjustmentsPage: React.FC = () => {
       if (productRows.length > 0) setSelectedProductId(productRows[0].id);
     } catch (error) {
       console.error('Error loading adjustment options:', error);
-      setErrorMsg(error instanceof Error ? error.message : 'تعذر تحميل خيارات التسوية.');
+      setErrorMsg(error instanceof Error ? error.message : pc.adjOptionsError);
     }
   };
 
   const handleViewDetails = (adjustment: Adjustment) => {
     if (!canViewItems) {
-      toast.warning('عرض بنود التسوية معطل من إعدادات المنصة.');
+      toast.warning(pc.adjItemsDisabled);
       return;
     }
     const db = DatabaseManager.getInstance();
@@ -205,27 +209,27 @@ export const InventoryAdjustmentsPage: React.FC = () => {
       setShowDetailModal(true);
     } catch (error) {
       console.error('Error loading adjustment items:', error);
-      toast.error(error instanceof Error ? error.message : 'تعذر تحميل تفاصيل التسوية.');
+      toast.error(error instanceof Error ? error.message : pc.adjItemsError);
     }
   };
 
-  const handleCreateAdjustment = (event: React.FormEvent) => {
+  const handleCreateAdjustment = async (event: React.FormEvent) => {
     event.preventDefault();
     setErrorMsg('');
     if (!selectedWarehouseId || !selectedProductId || qtyM2 <= 0 || !reason.trim()) {
-      setErrorMsg('الرجاء تعبئة كافة الحقول المطلوبة وإدخال كمية أكبر من الصفر.');
+      setErrorMsg(pc.adjFormError);
       return;
     }
 
     try {
-      inventoryService.createAdjustment({
+      await routeCall('inventory.createAdjustment', inventoryService, 'createAdjustment', [{
         warehouseId: selectedWarehouseId,
         productId: selectedProductId,
         type: adjType,
         quantity: qtyM2,
         reason,
         notes,
-      });
+      }]);
       setShowCreateModal(false);
       setQtyM2(0);
       setReason('');
@@ -233,7 +237,7 @@ export const InventoryAdjustmentsPage: React.FC = () => {
       loadData();
     } catch (error) {
       console.error('Error creating adjustment:', error);
-      setErrorMsg(`حدث خطأ أثناء حفظ طلب التسوية: ${error instanceof Error ? error.message : error}`);
+      setErrorMsg(prodTpl(pc.adjSaveErrorTemplate, { error: error instanceof Error ? error.message : String(error) }));
     }
   };
 
@@ -263,8 +267,8 @@ export const InventoryAdjustmentsPage: React.FC = () => {
       <div className="bg-surface px-6 pt-4">
         <PageHeader
           icon={<Wrench className="w-5 h-5" />}
-          title="تسويات المخزون"
-          description="طلب ← اعتماد من مستخدم آخر ← ترحيل مخزني ومالي"
+          title={pc.adjTitle}
+          description={pc.adjDesc}
           actions={canCreate && canManageItems && (
             <ActivityGate element="new-adjustment"><button
               onClick={() => { setErrorMsg(''); setShowCreateModal(true); }}
@@ -280,9 +284,9 @@ export const InventoryAdjustmentsPage: React.FC = () => {
       {canViewList && (
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-warning-soft px-6 py-2 text-xs text-warning">
         <span className="rounded-full bg-warning px-2 py-1 font-black">{pendingCount}</span>
-        <span>طلب تسوية بانتظار الاعتماد أو الترحيل</span>
+        <span>{prodTpl(pc.adjPendingTemplate, { count: pendingCount })}</span>
         {pendingCount > 0 && (!canApprove || !canPost) && (
-          <span className="text-warning">{!canApprove && 'اعتماد: تحتاج صلاحية inventory.adjustment.approve. '}{!canPost && 'ترحيل: تحتاج صلاحية inventory.adjustment.post.'}</span>
+          <span className="text-warning">{!canApprove && pc.adjPendingPermApprove}{!canPost && pc.adjPendingPermPost}</span>
         )}
       </div>
       )}
@@ -293,7 +297,7 @@ export const InventoryAdjustmentsPage: React.FC = () => {
           <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
           <input
             type="text"
-            placeholder="بحث برقم التسوية، المخزن، أو السبب..."
+            placeholder={pc.adjSearchPlaceholder}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             className="ui-input w-full pr-10"
@@ -308,33 +312,33 @@ export const InventoryAdjustmentsPage: React.FC = () => {
         {loading ? (
 <LoadingState compact />
         ) : filtered.length === 0 ? (
-<EmptyState icon={Wrench} title="لا توجد تسويات مسجلة" />
+<EmptyState icon={Wrench} title={pc.adjEmpty} />
         ) : (
           <div className="bg-surface border border-line rounded-xl overflow-hidden">
             <DataTable
-              ariaLabel="تسويات المخزون"
+              ariaLabel={pc.adjTableAria}
               rows={filtered}
               rowKey={(adjustment: any) => String(adjustment.id)}
               tableClassName="text-sm"
               columns={[
-                { key: 'code', header: 'رقم التسوية', render: (adjustment: any) => <span className="font-mono font-bold text-primary">{adjustment.code}</span> },
-                { key: 'wh', header: 'المخزن', render: (adjustment: any) => <span className="font-medium text-ink">{adjustment.warehouse}</span> },
+                { key: 'code', header: pc.adjColCode, render: (adjustment: any) => <span className="font-mono font-bold text-primary">{adjustment.code}</span> },
+                { key: 'wh', header: pc.adjColWarehouse, render: (adjustment: any) => <span className="font-medium text-ink">{adjustment.warehouse}</span> },
                 {
-                  key: 'type', header: 'نوع التسوية',
-                  render: (adjustment: any) => <span className="text-xs">{adjustment.type === 'DAMAGE' ? 'تالف (-)' : adjustment.type === 'SUBTRACT' ? 'عجز / صرف (-)' : 'زيادة / إضافة (+)'}</span>,
+                  key: 'type', header: pc.adjColType,
+                  render: (adjustment: any) => <span className="text-xs">{adjustment.type === 'DAMAGE' ? pc.adjTypeDamage : adjustment.type === 'SUBTRACT' ? pc.adjTypeSubtract : pc.adjTypeAdd}</span>,
                 },
-                { key: 'reason', header: 'سبب التسوية', render: (adjustment: any) => <span className="block max-w-[200px] truncate text-ink-secondary">{adjustment.reason}</span> },
-                { key: 'qty', header: 'الكمية', render: (adjustment: any) => <span className="font-mono font-bold text-ink">{formatProductQuantity(adjustment.totalQuantityM2, adjustment)}</span> },
-                { key: 'val', header: 'القيمة', render: (adjustment: any) => <span className="font-mono text-ink">{fmt(adjustment.totalValue)}</span> },
+                { key: 'reason', header: pc.adjColReason, render: (adjustment: any) => <span className="block max-w-[200px] truncate text-ink-secondary">{adjustment.reason}</span> },
+                { key: 'qty', header: pc.adjColQty, render: (adjustment: any) => <span className="font-mono font-bold text-ink">{formatProductQuantity(adjustment.totalQuantityM2, adjustment)}</span> },
+                { key: 'val', header: pc.adjColValue, render: (adjustment: any) => <span className="font-mono text-ink">{fmt(adjustment.totalValue)}</span> },
                 {
-                  key: 'status', header: 'الحالة',
+                  key: 'status', header: pc.adjColStatus,
                   render: (adjustment: any) => {
                     const effectiveStatus = adjustment.status === 'POSTED' ? 'POSTED'
                       : (adjustment.status === 'REJECTED' || adjustment.approvalStatus === 'REJECTED') ? 'REJECTED'
                       : adjustment.approvalStatus === 'APPROVED' ? 'APPROVED' : 'PENDING_APPROVAL';
-                    const label = effectiveStatus === 'POSTED' ? 'مرحّلة'
-                      : effectiveStatus === 'REJECTED' ? 'مرفوضة'
-                      : effectiveStatus === 'APPROVED' ? 'معتمدة - بانتظار الترحيل' : 'بانتظار الاعتماد';
+                    const label = effectiveStatus === 'POSTED' ? pc.adjStPosted
+                      : effectiveStatus === 'REJECTED' ? pc.adjStRejected
+                      : effectiveStatus === 'APPROVED' ? pc.adjStApproved : pc.adjStPending;
                     return (
                       <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${getStatusTone(effectiveStatus).badge}`}>
                         {label}
@@ -343,32 +347,32 @@ export const InventoryAdjustmentsPage: React.FC = () => {
                   },
                 },
                 {
-                  key: 'actors', header: 'منشئ الطلب / المعتمد / المرحّل',
+                  key: 'actors', header: pc.adjColActors,
                   render: (adjustment: any) => (
                     <span className="block text-[10px] leading-5 text-ink-secondary">
-                      <span className="block">الإنشاء: {adjustment.adjustedBy}</span>
-                      <span className="block">الاعتماد: {adjustment.approvedByName || '—'}</span>
-                      <span className="block">الترحيل: {adjustment.postedByName || '—'}</span>
+                      <span className="block">{pc.adjCreatedBy} {adjustment.adjustedBy}</span>
+                      <span className="block">{pc.adjApprovedBy} {adjustment.approvedByName || '—'}</span>
+                      <span className="block">{pc.adjPostedBy} {adjustment.postedByName || '—'}</span>
                     </span>
                   ),
                 },
                 {
-                  key: 'actions', header: 'الخيارات',
+                  key: 'actions', header: pc.adjColActions,
                   render: (adjustment: any) => (
                     <span className="block min-w-40">
                       <button onClick={() => handleViewDetails(adjustment)} className="flex items-center gap-1 text-xs font-bold text-primary transition hover:text-primary">
                         <FileText className="h-3.5 w-3.5" />
-                        <span>عرض البنود</span>
+                        <span>{pc.adjViewItems}</span>
                         <ChevronRight className="h-3 w-3" />
                       </button>
                       {adjustment.status === 'PENDING_APPROVAL' && (
                         <button
                           onClick={() => navigate('/approvals')}
                           className="mt-2 flex items-center gap-1 text-xs font-bold text-warning"
-                          title="تُعالج اعتمادات التسويات من صندوق الموافقات"
+                          title={pc.adjReviewApprovalsTitle}
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          مراجعة في صندوق الموافقات
+                          {pc.adjReviewApprovals}
                         </button>
                       )}
                     </span>
@@ -382,6 +386,7 @@ export const InventoryAdjustmentsPage: React.FC = () => {
       </>)}
 
       <AdjustmentModals
+        pc={pc}
         showDetailModal={showDetailModal}
         setShowDetailModal={setShowDetailModal}
         selectedAdjustment={selectedAdjustment}

@@ -1,6 +1,12 @@
 import type { PaymentType } from '..';
 
 export interface CreateSaleDTO {
+  /**
+   * LAN offline replay only: the number already printed on the customer's
+   * receipt while the Host was unreachable (e.g. INV-D2-2026-000151). The Host
+   * keeps it instead of issuing a new one, after validating device ownership.
+   */
+  offlineNumber?: string;
   customerId: string;
   warehouseId: string;
   shiftId?: string;

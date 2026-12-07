@@ -1,6 +1,8 @@
 import React from 'react';
 import { BookmarkPlus, RefreshCw, Search, Receipt } from 'lucide-react';
 import type { ReservationsToolbarProps } from './ReservationsToolbar_part01';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
+import { getOrderStatusLabel } from '../../../types/sales/ordersPage';
 
 export const ReservationsToolbar: React.FC<ReservationsToolbarProps> = ({
   mode,
@@ -15,6 +17,9 @@ export const ReservationsToolbar: React.FC<ReservationsToolbarProps> = ({
   ordersCount,
   reservationsCount,
 }) => {
+  const copy = useSalesActivityCopy();
+  const c = copy.common;
+  const ord = copy.orders;
   return (
     <div className="bg-surface p-4 rounded-2xl border border-line/80 dark:border-line-strong shadow-sm flex flex-col md:flex-row justify-between items-center gap-4">
       {/* Navigation Tabs */}
@@ -28,7 +33,7 @@ export const ReservationsToolbar: React.FC<ReservationsToolbarProps> = ({
           }`}
         >
           <Receipt className="w-4 h-4" />
-          طلبات الحجز والعربونات ({ordersCount})
+          {`حجوزات ${c.orderNoun} والعربونات (${ordersCount})`}
         </button>}
         {mode !== 'orders' && <button
           onClick={() => onTabChange('reservations')}
@@ -39,7 +44,7 @@ export const ReservationsToolbar: React.FC<ReservationsToolbarProps> = ({
           }`}
         >
           <BookmarkPlus className="w-4 h-4" />
-          سجل حجز الأصناف بالمخازن ({reservationsCount})
+          {`سجل حجز ${c.itemsNoun} بالمخازن (${reservationsCount})`}
         </button>}
       </div>
 
@@ -49,7 +54,7 @@ export const ReservationsToolbar: React.FC<ReservationsToolbarProps> = ({
           <Search className="w-4 h-4 text-muted absolute right-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="بحث بالرقم أو العميل أو الصنف..."
+            placeholder={`بحث بالرقم أو ${c.customerSingular} أو ${c.itemsNoun}...`}
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
             className="w-full pl-3 pr-9 py-2 text-sm bg-surface-muted dark:bg-primary/50 border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-primary"
@@ -61,14 +66,14 @@ export const ReservationsToolbar: React.FC<ReservationsToolbarProps> = ({
           onChange={(e) => onStatusFilterChange(e.target.value)}
           className="px-3 py-2 text-sm bg-surface-muted dark:bg-primary/50 border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-primary"
         >
-          <option value="ALL">جميع الحالات</option>
+          <option value="ALL">{ord.statusAll}</option>
           {activeTab === 'orders' ? (
             <>
-              <option value="PENDING">قيد الانتظار</option>
-              <option value="CONFIRMED">مؤكد</option>
-              <option value="PROCESSING">قيد التجهيز</option>
-              <option value="COMPLETED">مكتمل ومفوتر</option>
-              <option value="CANCELLED">ملغي</option>
+              <option value="PENDING">{getOrderStatusLabel('PENDING').label}</option>
+              <option value="CONFIRMED">{getOrderStatusLabel('CONFIRMED').label}</option>
+              <option value="PROCESSING">{getOrderStatusLabel('PROCESSING').label}</option>
+              <option value="COMPLETED">{getOrderStatusLabel('COMPLETED').label}</option>
+              <option value="CANCELLED">{getOrderStatusLabel('CANCELLED').label}</option>
             </>
           ) : (
             <>
@@ -83,7 +88,7 @@ export const ReservationsToolbar: React.FC<ReservationsToolbarProps> = ({
         <button
           onClick={onRefresh}
           className="p-2 text-ink-secondary hover:text-primary dark:hover:text-primary bg-surface-sunken rounded-xl transition"
-          title="تحديث البيانات"
+          title={c.refreshTitle}
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>

@@ -22,6 +22,8 @@ export interface PaymentTransaction {
   gatewayId: string;
   gatewayName: string;
   gatewayReference: string;
+  /** Gateway-side intent/order id (e.g. Paymob order id) for webhook correlation. */
+  intentId?: string;
   amount: number;
   currency: string;
   status: 'PENDING' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
@@ -57,8 +59,8 @@ export class PaymentTransactionService {
     this.db.run(
       `INSERT INTO restaurant_payment_transactions
         (id, order_id, order_number, gateway_id, gateway_name, gateway_reference,
-         amount, currency, status, payment_url, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+         intent_id, amount, currency, status, payment_url, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
       [
         id,
         input.orderId,
@@ -66,6 +68,7 @@ export class PaymentTransactionService {
         input.gatewayId,
         input.gatewayName,
         input.intent.gatewayReference || '',
+        input.intent.intentId || null,
         input.intent.amount,
         input.intent.currency,
         input.intent.status,
@@ -83,7 +86,7 @@ export class PaymentTransactionService {
     const row = this.db.query<PaymentTransaction>(
       `SELECT id, order_id AS orderId, order_number AS orderNumber,
               gateway_id AS gatewayId, gateway_name AS gatewayName,
-              gateway_reference AS gatewayReference, amount, currency, status,
+              gateway_reference AS gatewayReference, intent_id AS intentId, amount, currency, status,
               payment_url AS paymentUrl, transaction_id AS transactionId,
               gateway_response AS gatewayResponse, error,
               created_at AS createdAt, verified_at AS verifiedAt
@@ -103,6 +106,22 @@ export class PaymentTransactionService {
     }
 
     return row;
+  }
+
+  /**
+   * Find a transaction by any gateway-side reference (intent id, payment key,
+   * or settled transaction id). Used to correlate payment webhook callbacks.
+   */
+  public findTransactionByGatewayRef(gatewayId: string, ref: string): PaymentTransaction | null {
+    const value = String(ref ?? '').trim();
+    if (!value) return null;
+    const row = this.db.query<{ id: string }>(
+      `SELECT id FROM restaurant_payment_transactions
+       WHERE gateway_id = ? AND (intent_id = ? OR gateway_reference = ? OR transaction_id = ?)
+       ORDER BY created_at DESC LIMIT 1`,
+      [gatewayId, value, value, value]
+    )[0];
+    return row ? this.getTransaction(row.id) : null;
   }
 
   /**
@@ -143,7 +162,10 @@ export class PaymentTransactionService {
     }
 
     // Verify with gateway
-    const result = await verifyPayment(transaction.gatewayId, transaction.gatewayReference);
+    const result = await verifyPayment(transaction.gatewayId, transaction.gatewayReference, {
+      intentId: transaction.intentId,
+      merchantOrderId: transaction.orderId,
+    });
 
     // Update transaction status
     const newStatus = result.success ? 'SUCCEEDED' : 'FAILED';
@@ -215,7 +237,7 @@ export class PaymentTransactionService {
     const rows = this.db.query<PaymentTransaction>(
       `SELECT id, order_id AS orderId, order_number AS orderNumber,
               gateway_id AS gatewayId, gateway_name AS gatewayName,
-              gateway_reference AS gatewayReference, amount, currency, status,
+              gateway_reference AS gatewayReference, intent_id AS intentId, amount, currency, status,
               payment_url AS paymentUrl, transaction_id AS transactionId,
               gateway_response AS gatewayResponse, error,
               created_at AS createdAt, verified_at AS verifiedAt

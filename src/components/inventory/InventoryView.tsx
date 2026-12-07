@@ -1,3 +1,4 @@
+import { routeCall } from '../../services/domains/lan/LanClientService';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { DataTable } from '../ui/DataTable';
@@ -106,10 +107,10 @@ export const InventoryView: React.FC = () => {
     loadData();
   }, [loadData]);
 
-  const handleStockTransfer = (e: React.FormEvent) => {
+  const handleStockTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      inventoryService.createTransferRequest({
+      await routeCall('inventory.createTransferRequest', inventoryService, 'createTransferRequest', [{
         fromWarehouseId: transferData.fromWarehouseId,
         toWarehouseId: transferData.toWarehouseId,
         items: [{
@@ -118,7 +119,7 @@ export const InventoryView: React.FC = () => {
           notes: transferData.notes,
         }],
         notes: transferData.notes,
-      });
+      }]);
       setIsTransferModalOpen(false);
       loadData();
       toast.success('تم إنشاء طلب التحويل', 'بانتظار الاعتماد والتجهيز والشحن والاستلام.');
@@ -127,7 +128,7 @@ export const InventoryView: React.FC = () => {
     }
   };
 
-  const handleStockAdjustment = (e: React.FormEvent) => {
+  const handleStockAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       const difference = Number((adjustData.actualM2 - adjustData.currentM2).toFixed(3));
@@ -135,13 +136,13 @@ export const InventoryView: React.FC = () => {
         setIsAdjustModalOpen(false);
         return;
       }
-      inventoryService.createAdjustment({
+      await routeCall('inventory.createAdjustment', inventoryService, 'createAdjustment', [{
         productId: adjustData.productId,
         warehouseId: adjustData.warehouseId,
         type: difference > 0 ? 'ADD' : 'SUBTRACT',
         quantity: Math.abs(difference),
         reason: adjustData.reason,
-      });
+      }]);
       setIsAdjustModalOpen(false);
       loadData();
       toast.success('تم إنشاء طلب التسوية', 'بانتظار اعتماد مستخدم آخر ثم ترحيلها.');

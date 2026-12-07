@@ -34,19 +34,10 @@ export interface LeaveApprovalStep {
   roleName: string;
   label: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'SKIPPED';
+  actorId?: string | null;
   actorName?: string | null;
   actedAt?: string | null;
   note?: string | null;
-}
-
-export interface LeaveIntegrationImpact {
-  balanceDeducted: boolean;
-  scheduleUpdated: boolean;
-  attendanceMarked: boolean;
-  supervisorNotified: boolean;
-  shiftHeadcountUpdated: boolean;
-  payrollSynced: boolean;
-  syncedAt: string;
 }
 
 export interface EmployeeLeaveRequest {
@@ -74,8 +65,8 @@ export interface EmployeeLeaveRequest {
   substituteEmployeeId?: string | null;
   substituteEmployeeName?: string | null;
   attachmentName?: string | null;
+  attachmentMimeType?: string | null;
   approvalSteps?: LeaveApprovalStep[];
-  integrationImpact?: LeaveIntegrationImpact | null;
 }
 
 export interface CreateLeaveRequestDTO {
@@ -85,8 +76,12 @@ export interface CreateLeaveRequestDTO {
   startDate: string;
   endDate: string;
   reason?: string | null;
+  leaveTypeName?: string | null;
   substituteEmployeeId?: string | null;
+  substituteEmployeeName?: string | null;
   attachmentName?: string | null;
+  attachmentMimeType?: string | null;
+  attachmentDataUrl?: string | null;
   isDraft?: boolean;
 }
 

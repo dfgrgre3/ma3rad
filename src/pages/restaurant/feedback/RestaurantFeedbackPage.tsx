@@ -9,7 +9,7 @@ import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { RestaurantEngagementService } from '../../../services/domains/restaurant/RestaurantEngagementService';
-import type { RestaurantFeedback } from '../../../services/domains/restaurant/types';
+import type { RestaurantFeedback, RestaurantComplaintCategory, RestaurantComplaintStatus, RestaurantCompensationType, RestaurantRecoveryStats } from '../../../services/domains/restaurant/types';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
@@ -17,6 +17,13 @@ import { useAutoRefresh } from '../shared/useAutoRefresh';
 const Stars = ({ rating }: { rating: number }) => (
   <span className="text-warning">{'★'.repeat(rating)}{'☆'.repeat(5 - rating)}</span>
 );
+
+const CATEGORIES: Record<RestaurantComplaintCategory, string> = {
+  FOOD_QUALITY: 'جودة الطعام', SERVICE: 'الخدمة', DELAY: 'التأخير', CLEANLINESS: 'النظافة',
+  WRONG_ORDER: 'طلب خاطئ', PRICE: 'السعر', OTHER: 'أخرى',
+};
+const STATUSES: Record<RestaurantComplaintStatus, string> = { OPEN: 'مفتوحة', IN_PROGRESS: 'قيد المعالجة', RESOLVED: 'تم الحل', CLOSED: 'مغلقة' };
+const COMP_TYPES: Record<RestaurantCompensationType, string> = { POINTS: 'نقاط ولاء', COUPON: 'كوبون خصم', REFUND: 'استرداد مبلغ', COMP_ITEM: 'صنف مجاني' };
 
 type StatusFilter = 'ALL' | 'COMPLAINTS' | 'UNANSWERED';
 
@@ -39,9 +46,15 @@ export const RestaurantFeedbackPage: React.FC = () => {
   const [newCustomer, setNewCustomer] = useState('');
   const [newComment, setNewComment] = useState('');
   const [newComplaint, setNewComplaint] = useState(false);
+  const [newCategory, setNewCategory] = useState<RestaurantComplaintCategory>('OTHER');
+  const [stats, setStats] = useState<RestaurantRecoveryStats | null>(null);
+  const [compFor, setCompFor] = useState<RestaurantFeedback | null>(null);
+  const [compType, setCompType] = useState<RestaurantCompensationType>('POINTS');
+  const [compValue, setCompValue] = useState('');
+  const [compNote, setCompNote] = useState('');
 
   const load = () => {
-    try { setItems(service.getFeedback()); setError(null); }
+    try { setItems(service.getFeedback()); setStats(service.getRecoveryStats()); setError(null); }
     catch (e) { setError(e instanceof Error ? e.message : 'تعذر تحميل التقييمات.'); }
     finally { setLoading(false); }
   };
@@ -79,12 +92,25 @@ export const RestaurantFeedbackPage: React.FC = () => {
         customerName: newCustomer.trim() || undefined,
         comment: newComment.trim() || undefined,
         isComplaint: newComplaint,
+        category: newComplaint ? newCategory : undefined,
       });
       toast.success('تم تسجيل التقييم.');
       setNewOpen(false);
       setNewCustomer(''); setNewComment(''); setNewComplaint(false); setNewRating(5);
       load();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل تسجيل التقييم.'); }
+  };
+
+  const act = (fn: () => void, ok: string) => {
+    try { fn(); toast.success(ok); load(); } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذر تنفيذ العملية.'); }
+  };
+  const submitComp = () => {
+    if (!compFor) return;
+    act(() => {
+      const coupon = service.grantCompensation(compFor.id, { type: compType, value: Number(compValue), note: compNote });
+      if (coupon) toast.success('تم إنشاء الكوبون', coupon);
+      setCompFor(null); setCompValue(''); setCompNote('');
+    }, 'تم صرف التعويض.');
   };
 
   const submitReply = () => {
@@ -157,6 +183,14 @@ export const RestaurantFeedbackPage: React.FC = () => {
             <div className="rounded-lg bg-warning-soft p-2"><div className="text-lg font-extrabold text-warning">{unansweredCount}</div>بدون رد</div>
           </div>
         </div>
+        {stats && (
+          <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs md:grid-cols-4">
+            <div className="rounded-lg bg-muted/30 p-2"><div className="text-lg font-extrabold">{stats.open}</div>شكاوى مفتوحة</div>
+            <div className="rounded-lg bg-muted/30 p-2"><div className="text-lg font-extrabold">{stats.avgResolutionHours} س</div>متوسط زمن الحل</div>
+            <div className="rounded-lg bg-success-soft p-2"><div className="text-lg font-extrabold text-success">{stats.recoveredPct}%</div>استرداد الرضا ({stats.followUps} متابعة)</div>
+            <div className="rounded-lg bg-muted/30 p-2"><div className="text-lg font-extrabold">{stats.byCategory[0] ? (CATEGORIES[stats.byCategory[0].category as RestaurantComplaintCategory] ?? 'غير محدد') : '—'}</div>أكثر سبب شكاوى</div>
+          </div>
+        )}
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
           <input className="rounded-lg border px-2 py-1" placeholder="بحث: عميل / تعليق / رقم طلب" value={search} onChange={(e) => setSearch(e.target.value)} />
           <label className="flex items-center gap-1">من <input type="date" className="rounded-lg border px-2 py-1" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
@@ -183,6 +217,27 @@ export const RestaurantFeedbackPage: React.FC = () => {
                   <span className="text-[10px] text-muted">{new Date(f.createdAt).toLocaleString('ar-EG')}</span>
                 </div>
                 {f.comment && <p className="mt-2 text-sm text-foreground/90">{f.comment}</p>}
+                {f.isComplaint && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                    <select className="rounded-lg border px-2 py-1" value={f.status}
+                      onChange={(e) => act(() => service.updateComplaint(f.id, { status: e.target.value as RestaurantComplaintStatus }), 'تم تحديث الحالة.')}>
+                      {Object.entries(STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                    </select>
+                    <select className="rounded-lg border px-2 py-1" value={f.category ?? ''}
+                      onChange={(e) => e.target.value && act(() => service.updateComplaint(f.id, { category: e.target.value as RestaurantComplaintCategory }), 'تم تحديث السبب.')}>
+                      <option value="">السبب…</option>
+                      {Object.entries(CATEGORIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                    </select>
+                    {f.compensationType
+                      ? <span className="rounded-full bg-success-soft px-2 py-0.5 font-bold text-success">تعويض: {COMP_TYPES[f.compensationType]} {f.compensationValue}{f.compensationNote ? ` — ${f.compensationNote}` : ''}</span>
+                      : f.status !== 'CLOSED' && <Button size="sm" variant="secondary" onClick={() => { setCompFor(f); setCompType(f.customerId ? 'POINTS' : 'COUPON'); }}>صرف تعويض</Button>}
+                    {(f.status === 'RESOLVED' || f.status === 'CLOSED') && (f.followUpRating
+                      ? <span className="text-muted">تقييم بعد الحل: <Stars rating={f.followUpRating} /></span>
+                      : <span className="flex items-center gap-1 text-muted">تقييم العميل بعد الحل:
+                          {[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" className="text-lg text-muted/50 hover:text-warning" onClick={() => act(() => service.recordFollowUp(f.id, n), 'تم تسجيل التقييم.')}>★</button>)}
+                        </span>)}
+                  </div>
+                )}
                 {f.response && (
                   <p className="mt-2 rounded-lg bg-muted/40 p-2 text-xs text-muted">
                     <span className="font-bold">رد الإدارة: </span>{f.response}
@@ -219,6 +274,30 @@ export const RestaurantFeedbackPage: React.FC = () => {
             <input type="checkbox" checked={newComplaint} onChange={(e) => setNewComplaint(e.target.checked)} />
             تسجيل كشكوى
           </label>
+          {newComplaint && (
+            <FormField label="سبب الشكوى">
+              <select className="w-full rounded-lg border px-2 py-1.5" value={newCategory} onChange={(e) => setNewCategory(e.target.value as RestaurantComplaintCategory)}>
+                {Object.entries(CATEGORIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </FormField>
+          )}
+        </div>
+      </Modal>
+
+      <Modal open={!!compFor} onClose={() => setCompFor(null)} title="صرف تعويض للعميل" size="sm"
+        footer={<><Button variant="secondary" onClick={() => setCompFor(null)}>إلغاء</Button><Button onClick={submitComp}>صرف</Button></>}>
+        <div className="space-y-3">
+          <FormField label="نوع التعويض">
+            <select className="w-full rounded-lg border px-2 py-1.5" value={compType} onChange={(e) => setCompType(e.target.value as RestaurantCompensationType)}>
+              {Object.entries(COMP_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </FormField>
+          <FormField label={compType === 'POINTS' ? 'عدد النقاط' : 'القيمة'} required>
+            <input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={compValue} onChange={(e) => setCompValue(e.target.value)} />
+          </FormField>
+          {compType === 'POINTS' && !compFor?.customerId && <p className="text-xs text-danger">الشكوى غير مرتبطة بعميل محدد، لا يمكن منح نقاط.</p>}
+          {(compType === 'REFUND' || compType === 'COMP_ITEM') && <p className="text-xs text-muted">يُسجَّل فقط في الشكوى وسجل التدقيق، ويُنفَّذ الاسترداد أو الصنف المجاني يدويًا من الكاشير.</p>}
+          <FormField label="ملاحظة"><textarea className="w-full rounded-lg border px-2 py-1.5" rows={2} value={compNote} onChange={(e) => setCompNote(e.target.value)} /></FormField>
         </div>
       </Modal>
 

@@ -29,10 +29,12 @@ import { InventoryHistory } from './InventoryHistory';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 import { setConfiguredGradeLabels } from '../../../components/products/productFormModel';
 import { OperationalFieldsForm } from '../../../components/products/OperationalFieldsForm';
+import { useProductsActivityCopy } from '../../../hooks/pages/products/useProductsActivityCopy';
 
 import { useToast } from '../../../components/ui/Toast';
 export const ProductDetailPage: React.FC = () => {
   const toast = useToast();
+  const pc = useProductsActivityCopy();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const db = useMemo(() => DatabaseManager.getInstance(), []);
@@ -171,7 +173,7 @@ export const ProductDetailPage: React.FC = () => {
   const saveEdit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!product || !form) return;
-    if (!form.name.trim()) return toast.warning('اسم المنتج مطلوب.');
+    if (!form.name.trim()) return toast.warning(pc.nameRequired);
     setSaving(true);
     try {
       productService.updateProduct(product.id, {
@@ -201,7 +203,7 @@ export const ProductDetailPage: React.FC = () => {
       });
       setEditOpen(false);
       load();
-    } catch (err: any) { toast.error(err?.message || 'تعذر حفظ المنتج.'); }
+    } catch (err: any) { toast.error(err?.message || pc.toastSaveError); }
     finally { setSaving(false); }
   };
 
@@ -212,8 +214,8 @@ export const ProductDetailPage: React.FC = () => {
   if (!product) return (
     <div className="flex flex-col items-center justify-center h-full bg-surface-muted gap-4">
       <AlertTriangle className="w-12 h-12 text-warning" />
-      <p className="text-ink">المنتج غير موجود</p>
-      <button onClick={() => navigate('/products')} className="px-4 py-2 bg-primary text-white rounded-lg text-sm">العودة للمنتجات</button>
+      <p className="text-ink">{pc.detailNotFound}</p>
+      <button onClick={() => navigate('/products')} className="px-4 py-2 bg-primary text-white rounded-lg text-sm">{pc.detailBackLabel}</button>
     </div>
   );
 
@@ -239,26 +241,26 @@ export const ProductDetailPage: React.FC = () => {
               fields={operationalFields}
               values={operationalFieldValues}
               onChange={() => undefined}
-              title="الحقول التشغيلية"
+              title={pc.operationalFieldsTitle}
               readOnly
             />
           </div>
           {(can('manufacturing.bom.view') || can('manufacturing.view')) && (
             <div className="mt-4 bg-surface rounded-xl border border-line p-5">
-              <h3 className="text-sm font-bold text-ink mb-3">الاستخدام في قوائم الخامات (BOM)</h3>
+              <h3 className="text-sm font-bold text-ink mb-3">{pc.bomTitle}</h3>
               {bomUsage.length === 0 ? (
-                <p className="text-xs text-muted">لا يُستخدم هذا الصنف في أي قائمة مواد.</p>
+                <p className="text-xs text-muted">{pc.bomEmpty}</p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-right text-xs">
                     <thead className="border-b border-line text-[10px] text-muted">
                       <tr>
-                        <th className="py-1.5 font-bold">المنتج النهائي</th>
-                        <th className="py-1.5 font-bold">قائمة المواد</th>
-                        <th className="py-1.5 font-bold">الإصدار</th>
-                        <th className="py-1.5 font-bold">الدور</th>
-                        <th className="py-1.5 font-bold">الكمية</th>
-                        <th className="py-1.5 font-bold">الحالة</th>
+                        <th className="py-1.5 font-bold">{pc.bomColFinished}</th>
+                        <th className="py-1.5 font-bold">{pc.bomColBom}</th>
+                        <th className="py-1.5 font-bold">{pc.bomColVersion}</th>
+                        <th className="py-1.5 font-bold">{pc.bomColRole}</th>
+                        <th className="py-1.5 font-bold">{pc.bomColQty}</th>
+                        <th className="py-1.5 font-bold">{pc.bomColStatus}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
@@ -269,7 +271,7 @@ export const ProductDetailPage: React.FC = () => {
                           <td className="py-1.5 text-muted">{row.version}</td>
                           <td className="py-1.5">
                             <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${row.role === 'FINISHED' ? 'bg-primary-soft text-primary' : 'bg-warning-soft text-warning'}`}>
-                              {row.role === 'FINISHED' ? 'منتج نهائي' : 'مكوّن'}
+                              {row.role === 'FINISHED' ? pc.bomFinished : pc.bomComponent}
                             </span>
                           </td>
                           <td className="py-1.5 font-bold">{row.quantity != null ? `${row.quantity} ${row.unit || ''}` : '—'}</td>
@@ -292,7 +294,7 @@ export const ProductDetailPage: React.FC = () => {
 
         {tab === 'pricing' && canViewPricing && (
           <div className="bg-surface rounded-xl border border-line p-5">
-            <h3 className="text-sm font-bold text-ink mb-4">قوائم الأسعار المرتبطة بالمنتج</h3>
+            <h3 className="text-sm font-bold text-ink mb-4">{pc.priceListsTitle}</h3>
             <PriceListsForProduct productId={product.id} unitLabel={getProductUnitLabel(product)} />
           </div>
         )}
@@ -322,7 +324,7 @@ export const ProductDetailPage: React.FC = () => {
 
         {tab === 'history' && can('inventory.view') && (
           <div className="bg-surface rounded-xl border border-line p-5">
-            <h3 className="text-sm font-bold text-ink mb-4">حركات المخزون</h3>
+            <h3 className="text-sm font-bold text-ink mb-4">{pc.inventoryHistoryTitle}</h3>
             <InventoryHistory productId={product.id} unitLabel={getProductUnitLabel(product)} />
           </div>
         )}

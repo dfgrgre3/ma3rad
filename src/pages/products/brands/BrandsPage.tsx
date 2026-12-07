@@ -5,11 +5,15 @@ import {
 } from 'lucide-react';
 import { BrandService, BrandWithCount } from '../../../services/domains/products/BrandService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
+import { useProductsActivityCopy } from '../../../hooks/pages/products/useProductsActivityCopy';
+import { prodTpl } from '../../../config/productsActivityCopy';
 
 // Singleton instance to prevent re-creation on every render
 const brandService = new BrandService();
 
 export const BrandsPage: React.FC = () => {
+  const pc = useProductsActivityCopy();
+  const tpl = (t: string, vars: Record<string, string | number>) => prodTpl(t, vars);
   const can = usePermission();
   const canCreate = can('brands.create');
   const canUpdate = can('brands.update');
@@ -35,7 +39,7 @@ export const BrandsPage: React.FC = () => {
       setBrands(brs);
     } catch (e: any) {
       console.error(e);
-      showNotification('error', `فشل تحميل الماركات: ${e.message}`);
+      showNotification('error', tpl(pc.brandLoadErrorTemplate, { error: e.message }));
     } finally {
       setIsLoading(false);
     }
@@ -76,33 +80,33 @@ export const BrandsPage: React.FC = () => {
           name: formData.name.trim(),
           country: formData.country.trim() || undefined
         });
-        showNotification('success', 'تم تحديث بيانات الماركة بنجاح.');
+        showNotification('success', pc.brandUpdatedToast);
       } else {
         brandService.createBrand(formData.name.trim(), formData.country.trim() || undefined);
-        showNotification('success', 'تم إضافة الماركة الجديدة بنجاح.');
+        showNotification('success', pc.brandAddedToast);
       }
       setIsModalOpen(false);
       await loadBrands();
     } catch (err: any) {
-      showNotification('error', `خطأ: ${err.message || err}`);
+      showNotification('error', tpl(pc.brandToastErrorTemplate, { error: err.message || err }));
     }
   };
 
   const handleDelete = async (brand: BrandWithCount) => {
     // Safety check: Prevent deletion if linked to products
     if (brand.productCount > 0) {
-      showNotification('error', `لا يمكن حذف "${brand.name}" لأنها مرتبطة بـ ${brand.productCount} صنف. قم بحذف أو تعديل الأصناف أولاً.`);
+      showNotification('error', tpl(pc.brandDeleteBlockedTemplate, { name: brand.name, count: brand.productCount }));
       return;
     }
 
-    if (!window.confirm(`هل أنت متأكد من حذف ماركة "${brand.name}"؟ هذا الإجراء لا يمكن التراجع عنه.`)) return;
+    if (!window.confirm(tpl(pc.brandConfirmDeleteTemplate, { name: brand.name }))) return;
 
     try {
       brandService.deleteBrand(brand.id);
-      showNotification('success', 'تم حذف الماركة بنجاح.');
+      showNotification('success', pc.brandDeletedToast);
       await loadBrands();
     } catch (err: any) {
-      showNotification('error', `خطأ أثناء الحذف: ${err.message || err}`);
+      showNotification('error', tpl(pc.brandToastErrorTemplate, { error: err.message || err }));
     }
   };
 
@@ -124,9 +128,9 @@ export const BrandsPage: React.FC = () => {
         <div>
           <h2 className="text-xl font-extrabold text-ink flex items-center gap-2">
             <Tags className="w-6 h-6 text-primary" />
-            الماركات والعلامات التجارية
+            {pc.brandTitle}
           </h2>
-          <p className="text-xs text-muted mt-1">إدارة ماركات المنتجات والشركات المصنعة وتصنيفاتها</p>
+          <p className="text-xs text-muted mt-1">{pc.brandDesc}</p>
         </div>
         {canCreate && (
           <button
@@ -134,7 +138,7 @@ export const BrandsPage: React.FC = () => {
             className="px-4 py-2.5 bg-primary hover:bg-primary text-white font-bold rounded-xl flex items-center gap-2 shadow-lg shadow-primary/20 transition-all active:scale-95 text-sm self-start md:self-auto"
           >
             <Plus className="w-4 h-4" />
-            <span>إضافة ماركة جديدة</span>
+            <span>{pc.brandNewLabel}</span>
           </button>
         )}
       </div>
@@ -145,7 +149,7 @@ export const BrandsPage: React.FC = () => {
           <Search className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
           <input
             type="text"
-            placeholder="بحث باسم الماركة أو الدولة..."
+            placeholder={pc.brandSearchPlaceholderActual}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-4 pr-10 py-2.5 bg-surface-muted rounded-xl border border-transparent focus:border-primary focus:bg-surface text-sm font-medium outline-none transition-all"
@@ -165,7 +169,7 @@ export const BrandsPage: React.FC = () => {
       {isLoading ? (
         <div className="flex items-center justify-center py-20 text-muted">
           <Loader2 className="w-8 h-8 animate-spin ml-2" />
-          جاري التحميل...
+          {pc.brandLoading}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -174,8 +178,8 @@ export const BrandsPage: React.FC = () => {
               <div className="w-16 h-16 bg-surface-sunken rounded-full flex items-center justify-center mb-3">
                 <Search className="w-8 h-8 opacity-50" />
               </div>
-              <p className="text-sm font-bold">لا توجد ماركات مطابقة لبحثك</p>
-              <p className="text-xs mt-1">جرب كلمات بحث مختلفة أو أضف ماركة جديدة</p>
+              <p className="text-sm font-bold">{pc.brandEmptyTitle}</p>
+              <p className="text-xs mt-1">{pc.brandEmptyHint}</p>
             </div>
           ) : (
             filteredBrands.map(brand => (
@@ -198,7 +202,7 @@ export const BrandsPage: React.FC = () => {
                           <span className="line-clamp-1">{brand.country}</span>
                         </div>
                       ) : (
-                        <div className="text-[11px] text-muted italic mt-0.5">غير محدد الدولة</div>
+                        <div className="text-[11px] text-muted italic mt-0.5">{pc.brandNoCountry}</div>
                       )}
                     </div>
                   </div>
@@ -207,7 +211,7 @@ export const BrandsPage: React.FC = () => {
                     {canUpdate && <button
                       onClick={() => handleOpenEditModal(brand)}
                       className="p-1.5 rounded-lg text-muted hover:text-primary hover:bg-accent-soft transition-colors"
-                      title="تعديل"
+                      title={pc.actionEdit}
                     >
                       <Edit className="w-4 h-4" />
                     </button>}
@@ -219,7 +223,7 @@ export const BrandsPage: React.FC = () => {
                           ? 'text-ink cursor-not-allowed' 
                           : 'text-muted hover:text-danger hover:bg-danger-soft'
                       }`}
-                      title={brand.productCount > 0 ? "لا يمكن الحذف: مرتبطة بمنتجات" : "حذف الماركة"}
+                      title={brand.productCount > 0 ? pc.brandDeleteBlockedTitle : pc.actionDelete}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>}
@@ -229,7 +233,7 @@ export const BrandsPage: React.FC = () => {
                 <div className="mt-4 pt-3 border-t border-line flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-xs text-muted">
                     <Package className="w-3.5 h-3.5" />
-                    <span>الأصناف المرتبطة</span>
+                    <span>{pc.brandLinkedLabel}</span>
                   </div>
                   <span className={`text-xs font-black px-2 py-0.5 rounded-md ${
                     brand.productCount > 0 
@@ -255,7 +259,7 @@ export const BrandsPage: React.FC = () => {
                   <Tags className="w-5 h-5" />
                 </div>
                 <h3 className="text-lg font-extrabold text-ink">
-                  {editingBrand ? 'تعديل الماركة' : 'إضافة ماركة جديدة'}
+                  {editingBrand ? pc.brandModalEditTitle : pc.brandModalAddTitle}
                 </h3>
               </div>
               <button 
@@ -268,12 +272,12 @@ export const BrandsPage: React.FC = () => {
 
             <form onSubmit={handleSave} className="space-y-4">
               <div>
-                <label htmlFor="brand-name" className="font-bold text-xs text-ink block mb-1.5">اسم الماركة *</label>
+                <label htmlFor="brand-name" className="font-bold text-xs text-ink block mb-1.5">{pc.brandNameLabel}</label>
                 <input
                   id="brand-name"
                   type="text"
                   required
-                  placeholder="مثال: سيراميكا كليوباترا"
+                  placeholder={pc.brandNamePlaceholderModal}
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                   className="w-full px-4 py-3 bg-surface-muted rounded-xl border border-line font-bold text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
@@ -281,13 +285,13 @@ export const BrandsPage: React.FC = () => {
               </div>
 
               <div>
-                <label htmlFor="brand-country" className="font-bold text-xs text-ink block mb-1.5">الدولة / المنشأ</label>
+                <label htmlFor="brand-country" className="font-bold text-xs text-ink block mb-1.5">{pc.brandCountryLabel}</label>
                 <div className="relative">
                   <Globe className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
                   <input
                     id="brand-country"
                     type="text"
-                    placeholder="مثال: مصر"
+                    placeholder={pc.brandCountryPlaceholder}
                     value={formData.country}
                     onChange={(e) => setFormData({ ...formData, country: e.target.value })}
                     className="w-full px-4 pr-10 py-3 bg-surface-muted rounded-xl border border-line font-bold text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
@@ -301,13 +305,13 @@ export const BrandsPage: React.FC = () => {
                   onClick={() => setIsModalOpen(false)}
                   className="flex-1 px-4 py-3 bg-surface-sunken text-ink font-bold rounded-xl hover:bg-surface-sunken transition-colors"
                 >
-                  إلغاء
+                  {pc.cancelLabel}
                 </button>
                 <button
                   type="submit"
                   className="flex-[2] px-6 py-3 bg-primary hover:bg-primary text-white font-black rounded-xl shadow-lg shadow-primary/20 transition-all active:scale-[0.98]"
                 >
-                  {editingBrand ? 'حفظ التعديلات' : 'إضافة الماركة'}
+                  {editingBrand ? pc.brandSaveEditLabel : pc.brandSaveAddLabel}
                 </button>
               </div>
             </form>

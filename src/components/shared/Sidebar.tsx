@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { ChevronDown, ChevronLeft, Keyboard, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react';
 import { useSharedNavigationGroups } from '../../hooks/domains/config/useNavigationGroups';
@@ -15,7 +15,7 @@ interface SidebarProps {
 
 const OPEN_GROUPS_KEY = 'sidebar_open_groups';
 
-export const Sidebar: React.FC<SidebarProps> = ({
+export const Sidebar: React.FC<SidebarProps> = memo(({
   collapsed = false,
   onToggleCollapsed,
   mobile = false,
@@ -192,4 +192,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
     </aside>
   );
-};
+});
+
+Sidebar.displayName = 'Sidebar';

@@ -1,3 +1,4 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { RecordVersion } from '../../../services/shared/optimisticLock';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
@@ -116,11 +117,11 @@ export const OrdersPage: React.FC = () => {
       setStats(service.getStats());
       setError(null);
     } catch (e: any) {
-      setError(e?.message || 'تعذر تحميل الطلبات.');
+      setError(e?.message || ord.loadError);
     } finally {
       setLoading(false);
     }
-  }, [service, operationalFieldService, search, statusFilter, dateFrom, dateTo, fieldFilters]);
+  }, [service, operationalFieldService, search, statusFilter, dateFrom, dateTo, fieldFilters, ord.loadError]);
 
   useEffect(() => { load(); }, [load]);
   // Deep link from the customer page: /orders?customerId=... opens a prefilled new order.
@@ -135,7 +136,7 @@ export const OrdersPage: React.FC = () => {
       setForm({ ...emptyForm(), customerId: presetCustomerId, warehouseId: whs.find((w) => w.isDefault)?.id || whs[0]?.id || '' });
       setOperationalFieldValues({});
       setFormOpen(true);
-    } catch (e: any) { toast.error(e?.message || 'تعذر تحميل بيانات الطلب.'); }
+    } catch (e: any) { toast.error(e?.message || ord.toastLoadDataError); }
     setSearchParams({}, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presetCustomerId]);
@@ -164,7 +165,7 @@ export const OrdersPage: React.FC = () => {
       setForm({ ...emptyForm(), warehouseId: whs.find((w) => w.isDefault)?.id || whs[0]?.id || '' });
       setOperationalFieldValues({});
       setFormOpen(true);
-    } catch (e: any) { toast.error(e?.message || 'تعذر تحميل بيانات الطلب.'); }
+    } catch (e: any) { toast.error(e?.message || ord.toastLoadDataError); }
   };
 
   const openEdit = (order: Order) => {
@@ -192,7 +193,7 @@ export const OrdersPage: React.FC = () => {
       });
       setOperationalFieldValues(operationalFieldService.getRecordValues('orders', order.id));
       setFormOpen(true);
-    } catch (e: any) { toast.error(e?.message || 'تعذر تحميل بيانات الطلب.'); }
+    } catch (e: any) { toast.error(e?.message || ord.toastLoadDataError); }
   };
 
   const setLine = (idx: number, patch: Partial<Line>) =>
@@ -250,13 +251,13 @@ export const OrdersPage: React.FC = () => {
   const submitForm = (e: React.FormEvent) => {
     e.preventDefault();
     const items = form.lines.filter((l) => l.productId && l.quantity > 0);
-    if (!form.customerId) return toast.warning('اختر العميل.');
-    if (!form.warehouseId) return toast.warning('اختر المخزن.');
-    if (items.length === 0) return toast.warning('أضف صنفاً واحداً على الأقل بكمية أكبر من صفر.');
+    if (!form.customerId) return toast.warning(ord.toastSelectCustomer);
+    if (!form.warehouseId) return toast.warning(ord.toastSelectWarehouse);
+    if (items.length === 0) return toast.warning(ord.toastAddLine);
     const creditCustomer = customers.find((c) => c.id === form.customerId);
     if (creditCustomer && creditCustomer.creditLimit > 0
       && Number(creditCustomer.currentBalance || 0) + total > creditCustomer.creditLimit) {
-      if (!window.confirm(`إجمالي الطلب ${fmt(total)} يجعل رصيد العميل ${creditCustomer.name} يتجاوز حد الائتمان (${fmt(creditCustomer.creditLimit)}). هل تريد المتابعة؟`)) return;
+      if (!window.confirm(salesTpl(ord.toastCreditConfirmTemplate, { total: fmt(total), customer: creditCustomer.name, limit: fmt(creditCustomer.creditLimit) }))) return;
     }
     setSaving(true);
     try {
@@ -291,7 +292,7 @@ export const OrdersPage: React.FC = () => {
       setFormOpen(false);
       load();
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر حفظ الطلب.');
+      toast.error(err?.message || ord.toastSaveError);
     } finally {
       setSaving(false);
     }
@@ -313,7 +314,7 @@ export const OrdersPage: React.FC = () => {
   };
 
   const cancel = (order: Order) => {
-    if (!window.confirm(`إلغاء الطلب ${order.orderNumber}؟ سيتم تحرير الكميات المحجوزة من المخزن.`)) return;
+    if (!window.confirm(salesTpl(ord.cancelConfirmTemplate, { orderNumber: order.orderNumber }))) return;
     try { service.cancelOrder(order.id); load(); setDetail(null); }
     catch (e: any) { toast.warning(e?.message); }
   };
@@ -341,33 +342,35 @@ export const OrdersPage: React.FC = () => {
     const lines = Object.entries(deliveryLines)
       .map(([itemId, quantityM2]) => ({ itemId, quantityM2: Number(quantityM2) || 0 }))
       .filter((line) => line.quantityM2 > 0);
-    if (lines.length === 0) return toast.warning('أدخل كمية تسليم أكبر من صفر لبند واحد على الأقل.');
+    if (lines.length === 0) return toast.warning(ord.toastDeliveryQty);
     setSaving(true);
     try {
       service.recordDelivery(deliveryTarget.id, lines, deliveryNote || undefined);
       setDeliveryTarget(null);
       setDetail(null);
       load();
-      toast.success('تم تسجيل التسليم وتحديث حالة الطلب بنجاح.');
+      toast.success(ord.toastDeliverySaved);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تسجيل التسليم.');
+      toast.error(err?.message || ord.toastDeliveryError);
     } finally {
       setSaving(false);
     }
   };
 
   const removeOrder = (order: Order) => {
-    if (!window.confirm(`حذف الطلب الملغي ${order.orderNumber} نهائياً؟`)) return;
+    if (!window.confirm(salesTpl(ord.deleteCancelledConfirmTemplate, { orderNumber: order.orderNumber }))) return;
     try { service.deleteCancelledOrder(order.id); load(); setDetail(null); }
     catch (e: any) { toast.warning(e?.message); }
   };
 
   const shareOnWhatsApp = (order: Order) => {
-    const text =
-      `مرحباً ${order.customerName || ''}\nطلبكم رقم ${order.orderNumber} بتاريخ ${order.date}\n` +
-      `الإجمالي: ${fmt(order.totalAmount)}\n` +
-      (order.expectedDeliveryDate ? `موعد التسليم المتوقع: ${order.expectedDeliveryDate}\n` : '') +
-      `شكراً لتعاملكم معنا.`;
+    const text = salesTpl(ord.whatsappTextTemplate, {
+      customer: order.customerName || '',
+      number: order.orderNumber,
+      date: order.date,
+      total: fmt(order.totalAmount),
+      delivery: order.expectedDeliveryDate ? `موعد التسليم المتوقع: ${order.expectedDeliveryDate}\n` : '',
+    });
     openWhatsAppChat(order.customerPhone || '', text);
   };
 
@@ -379,22 +382,22 @@ export const OrdersPage: React.FC = () => {
     setConvertNotes('');
   };
 
-  const submitConvert = (e: React.FormEvent) => {
+  const submitConvert = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!convertTarget) return;
     setSaving(true);
     try {
-      const invoice = service.convertToInvoice(convertTarget.id, {
+      const invoice = await routeCall('orders.convertToInvoice', service, 'convertToInvoice', [convertTarget.id, {
         paymentType: convertPaymentType,
         paidAmount: Number(convertPaid) || 0,
         notes: convertNotes || undefined,
-      });
+      }]);
       setConvertTarget(null);
       setDetail(null);
       load();
-      toast.success(`تم إصدار الفاتورة ${invoice.invoiceNumber} بنجاح وإتمام الطلب.`);
+      toast.success(salesTpl(ord.toastInvoiceIssuedTemplate, { number: invoice.invoiceNumber }));
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر إصدار الفاتورة.');
+      toast.error(err?.message || ord.toastInvoiceError);
     } finally {
       setSaving(false);
     }
@@ -419,9 +422,9 @@ export const OrdersPage: React.FC = () => {
       setDeliveryDateTarget(null);
       setDetail(null);
       load();
-      toast.success('تم تحديث موعد التسليم المتوقع.');
+      toast.success(ord.toastDeliveryDateSaved);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر تحديث موعد التسليم.');
+      toast.error(err?.message || ord.toastDeliveryDateError);
     } finally {
       setSaving(false);
     }
@@ -441,9 +444,9 @@ export const OrdersPage: React.FC = () => {
       service.addOrderNote(noteTarget.id, noteText);
       setNoteTarget(null);
       load();
-      toast.success('تمت إضافة الملاحظة إلى سجل الطلب.');
+      toast.success(ord.toastNoteSaved);
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر إضافة الملاحظة.');
+      toast.error(err?.message || ord.toastNoteError);
     } finally {
       setSaving(false);
     }
@@ -473,10 +476,10 @@ export const OrdersPage: React.FC = () => {
       }
     }
     load();
-    if (created > 0) toast.success(`تم إنشاء ${created} أمر إنتاج من احتياجات الطلب.`);
-    if (skipped > 0) toast.warning(`${skipped} بند له أمر إنتاج قائم أو بلا قائمة مواد (BOM) — لم يُنشأ جديد.`);
-    if (failed > 0) toast.error(errors.slice(0, 3).join(' | ') || 'تعذر إرسال بعض البنود للتخطيط.');
-    if (created === 0 && skipped === 0 && failed === 0) toast.warning('لا توجد بنود في الطلب.');
+    if (created > 0) toast.success(salesTpl(ord.toastProductionCreatedTemplate, { count: created }));
+    if (skipped > 0) toast.warning(salesTpl(ord.toastProductionSkippedTemplate, { count: skipped }));
+    if (failed > 0) toast.error(errors.slice(0, 3).join(' | ') || ord.toastProductionFailed);
+    if (created === 0 && skipped === 0 && failed === 0) toast.warning(ord.toastNoLines);
   };
 
   const printOrder = (order: Order) => {

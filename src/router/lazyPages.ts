@@ -157,6 +157,7 @@ export { SettingsHubPage } from './lazyPages_part04';
 export { CompanySettingsPage } from './lazyPages_part04';
 export { LicenseModeSettingsPage } from './lazyPages_part04';
 export { DevicesSettingsPage } from './lazyPages_part04';
+export { MultiDeviceSettingsPage } from './lazyPages_part04';
 export { CentralActivationView } from './lazyPages_part04';
 export { UsersView } from './lazyPages_part04';
 export { BackupPage } from './lazyPages_part04';
@@ -180,9 +181,9 @@ export const ProductSerialsPage = moduleLazy('inventory', () => import('../pages
 export { MaterialIssuePage, LotsPage, InventoryDashboardPage, WarehouseReceivingPage, PickingPage, PackagingPage, InventoryAnalyticsPage, BinPutawayPage, CycleCountingPage } from './lazyPages_part01';
 export {
   RestaurantDashboardPage, RestaurantFloorPage, RestaurantPosPage, RestaurantOrdersPage,
-  RestaurantKitchenPage, RestaurantTablesPage, RestaurantMenuPage, RestaurantModifiersPage,
-  RestaurantRecipesPage, RestaurantWastePage, RestaurantShiftsPage, RestaurantReservationsPage, RestaurantDeliveryPage,
+  RestaurantKitchenPage, RestaurantTasksPage, RestaurantTablesPage, RestaurantMenuPage, RestaurantModifiersPage,
+  RestaurantRecipesPage, RestaurantWastePage, RestaurantShiftsPage, RestaurantStaffPage, RestaurantReservationsPage, RestaurantDeliveryPage,
   RestaurantDispatchPage, RestaurantExternalDeliveryPage, RestaurantIntegrationsPage, RestaurantLoyaltyPage, RestaurantCustomersPage,
-  RestaurantCouponsPage, RestaurantFeedbackPage, RestaurantReportsPage, RestaurantSettingsPage,
+  RestaurantCouponsPage, RestaurantFeedbackPage, RestaurantReportsPage, RestaurantSettingsPage, RestaurantAuditIntegrityPage, RestaurantProfitLeaksPage, RestaurantBranchComparisonPage, RestaurantAlertsCenterPage, RestaurantOrderAnalysisPage, RestaurantIntelligencePage, RestaurantMaintenancePage, RestaurantSupplierContractsPage, RestaurantMenuEngineeringPage,
 } from './lazyPages_part01';
 export const StockPolicySettings = moduleLazy('restaurant', () => import('../pages/restaurant/settings/StockPolicySettings').then(m => ({ default: m.StockPolicySettings })));

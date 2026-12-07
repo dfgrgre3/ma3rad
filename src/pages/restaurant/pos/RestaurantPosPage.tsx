@@ -12,13 +12,14 @@ import { PosTablePicker } from './components/PosTablePicker';
 import { PosReceiptModal } from './components/PosReceiptModal';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import { PromptModal } from '../shared/PromptModal';
+import { ApprovalRetryModal } from '../shared/ApprovalRetryModal';
 
 export const RestaurantPosPage: React.FC = () => {
   const vm = useRestaurantPos();
 
   const {
     actor, branchName, activeShift, online, can,
-    order, orderItems, pendingServeCount, draft, patchDraft, deliveryZones,
+    order, orderItems, pendingServeCount, draft, patchDraft, behavior, deliveryZones,
     search, setSearch, categoryId, setCategoryId, featuredOnly, setFeaturedOnly,
     availableOnly, setAvailableOnly, visibleItems, menuItems,
     cartSubtotal, activeBillPreview, discountPct, setDiscountPct,
@@ -34,15 +35,16 @@ export const RestaurantPosPage: React.FC = () => {
     saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow,
     tablePickerOpen, setTablePickerOpen,
     payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
-    cashReceived, setCashReceived, splitAmounts, setSplitAmounts, setSplitBillMode,
+    cashReceived, setCashReceived, paymentRefs, setPaymentRefs, terminalConfirmed, setTerminalConfirmed, splitAmounts, setSplitAmounts, setSplitBillMode,
     splitBillMode, billItemIds, setBillItemIds, toggleBillItem,
-    confirmPayment, processing,
+    confirmPayment, processing, discountApprovalId, setDiscountApprovalId, approvalRetry, setApprovalRetry,
     couponCode, couponAppliedAmt, couponBusy, applyCoupon, clearCoupon,
     loyaltyRedeemed, loyaltyBalance,
     receipt, setReceipt, printReceipt, sendElectronicInvoice, voidReceipt, openCashDrawer, closeReceipt,
     newOrder, categories, tables, customers, enabledModes, searchRef,
     confirmDialog, setConfirmDialog, promptDialog, setPromptDialog,
     customerDisplayOpen, toggleCustomerDisplay,
+    onlinePaymentTx, verifyOnlinePayment,
   } = vm;
 
   const setSplitAmount = (method: string, value: number) => {
@@ -145,6 +147,7 @@ export const RestaurantPosPage: React.FC = () => {
             tables={tables}
             tableId={order?.tableId ?? draft.tableId}
             onPickTable={() => setTablePickerOpen(true)}
+            showTables={behavior.showTables}
             waiterName={order?.waiterName ?? tables.find((t) => t.id === (order?.tableId ?? draft.tableId))?.waiterName ?? ''}
             waiterOptions={waiterOptions}
             onWaiterChange={assignWaiter}
@@ -186,8 +189,11 @@ export const RestaurantPosPage: React.FC = () => {
             onSendToKitchen={sendPendingToKitchen}
             onHold={holdOrder}
             onCancelOrder={cancelOrderNow}
+            canCancelOrder={can('restaurant.orders.cancel')}
             pendingServeCount={pendingServeCount}
             processing={processing}
+            onlinePaymentTx={onlinePaymentTx}
+            onVerifyOnlinePayment={verifyOnlinePayment}
           />
           <RestaurantCheckoutPanel
             cartSubtotal={cartSubtotal}
@@ -246,6 +252,10 @@ export const RestaurantPosPage: React.FC = () => {
         paymentLabels={PAYMENT_LABELS}
         cashReceived={cashReceived}
         onCashReceived={setCashReceived}
+        paymentRefs={paymentRefs}
+        onPaymentRef={(m, v) => setPaymentRefs((r) => ({ ...r, [m]: v }))}
+        terminalConfirmed={terminalConfirmed}
+        onTerminalConfirmed={setTerminalConfirmed}
         splitAmounts={splitAmounts}
         onSplitAmount={setSplitAmount}
         splitBillMode={splitBillMode}
@@ -276,6 +286,24 @@ export const RestaurantPosPage: React.FC = () => {
         loyaltyBalance={loyaltyBalance}
         onClose={() => setPayOpen(false)}
         onConfirm={() => void confirmPayment()}
+      />
+
+      <ApprovalRetryModal
+        open={!!approvalRetry}
+        onClose={() => setApprovalRetry(null)}
+        title="خصم الفاتورة يتطلب موافقة"
+        message={approvalRetry?.message}
+        approvalId={approvalRetry?.approvalId ?? discountApprovalId}
+        onApprovalIdChange={(value) => {
+          setDiscountApprovalId(value);
+          setApprovalRetry((prev) => prev ? { ...prev, approvalId: value } : prev);
+        }}
+        onRetry={() => {
+          const id = approvalRetry?.approvalId || discountApprovalId;
+          setApprovalRetry(null);
+          void confirmPayment(id || undefined);
+        }}
+        busy={processing}
       />
 
       <PosPendingModal

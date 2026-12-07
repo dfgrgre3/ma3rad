@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { routeWrite, newOperationKey } from '../../services/domains/lan/LanClientService';
+import type { CreateSaleDTO } from '../../types/sales/serviceTypes';
 import { Plus, Trash2, Loader2, Save, Percent, Truck, Barcode } from 'lucide-react';
 import { SalesService } from '../../services/domains/sales/SalesService';
 import { AppConfigService } from '../../services/domains/config/AppConfigService';
@@ -137,7 +139,8 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
     }
   };
 
-  const save = () => {
+  const quickSaleKeyRef = useRef<string | null>(null);
+  const save = async () => {
     if (saving) return;
     if (!customerId || !warehouseId) { toast.error('اختر العميل والمخزن'); return; }
     const entered = lines.filter((line) => line.productId || line.quantityM2.trim() || line.unitPrice.trim());
@@ -199,7 +202,7 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
     const valid = entered;
     setSaving(true);
     try {
-      new SalesService().createSale({
+      const saleDto: CreateSaleDTO = {
         customerId,
         warehouseId,
         items: valid.map((line) => {
@@ -226,7 +229,9 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
         shippingCost: shipping,
         notes: notes || undefined,
         discountApprovalId,
-      });
+      };
+      await routeWrite('sales.createInvoice', saleDto, () => new SalesService().createSale(saleDto), quickSaleKeyRef.current ??= newOperationKey());
+      quickSaleKeyRef.current = null;
       toast.success('تم تسجيل فاتورة البيع');
       onSaved();
       onClose();

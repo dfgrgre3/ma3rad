@@ -114,6 +114,8 @@ class SyncJournal {
     this.maxBranchJournalBytes = maxBranchJournalBytes;
     this.records = [];
     this.byEventId = new Map();
+    // Newest known record per (tenant, entityType, entityId) — powers snapshots.
+    this.latestByEntity = new Map();
     this.policies = new Map();
     this.tenantJournalBytes = new Map();
     this.branchJournalBytes = new Map();
@@ -319,12 +321,20 @@ class SyncJournal {
       deviceId: record.event.deviceId,
       branchId: record.event.branchId,
       dataScope: record.event.dataScope,
+      entityType: record.event.entityType,
+      entityId: record.event.entityId,
+      entityVersion: record.event.entityVersion,
+      operationType: record.event.operationType,
       filePath,
       offset,
       length,
     };
     this.records.push(metadata);
     this.byEventId.set(key, metadata);
+    const entityKey = `${record.tenantId}\0${record.event.entityType}\0${record.event.entityId}`;
+    const current = this.latestByEntity.get(entityKey);
+    // Same ranking as the central server: higher entity version wins, then arrival order.
+    if (!current || metadata.entityVersion >= current.entityVersion) this.latestByEntity.set(entityKey, metadata);
     this.tenantJournalBytes.set(record.tenantId, tenantBytes + recordBytes);
     this.branchJournalBytes.set(branchKey, branchBytes + recordBytes);
     this.applyPolicyRecord(record);
@@ -475,6 +485,57 @@ class SyncJournal {
     const policy = event.payload?.policy;
     if (!policy || policy.entityType !== event.entityId) return;
     this.policies.set(`${record.tenantId}\0${event.entityId}`, policy);
+  }
+
+  /**
+   * Latest non-deleted state of every entity visible to `identity`, as of the
+   * pinned sequence. A device with no cursor applies this instead of replaying
+   * the whole journal, then continues with pull() from `pin`.
+   */
+  async snapshot(identity, cursor, pin, limit) {
+    const after = cursor === null ? 0 : Number(cursor);
+    if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid sync cursor');
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_BATCH_SIZE) throw new Error('Invalid sync batch size');
+    const latestSequence = this.records[this.records.length - 1]?.sequence ?? 0;
+    const pinned = pin === null ? latestSequence : Number(pin);
+    if (!Number.isSafeInteger(pinned) || pinned < 0) throw new Error('Invalid snapshot pin');
+
+    const candidates = [];
+    for (const metadata of this.latestByEntity.values()) {
+      if (metadata.tenantId !== identity.tenantId) continue;
+      if (metadata.sequence <= after || metadata.sequence > pinned) continue;
+      if (metadata.operationType === 'DELETE') continue;
+      if (
+        metadata.dataScope === 'BRANCH' &&
+        metadata.branchId !== identity.branchId &&
+        !identity.canReadAllBranches
+      ) continue;
+      candidates.push(metadata);
+    }
+    candidates.sort((a, b) => a.sequence - b.sequence);
+    const page = candidates.slice(0, limit);
+    const events = [];
+    if (page.length > 0) {
+      const handles = new Map();
+      try {
+        for (const metadata of page) {
+          let handle = handles.get(metadata.filePath);
+          if (!handle) {
+            handle = await fs.open(metadata.filePath, 'r');
+            handles.set(metadata.filePath, handle);
+          }
+          events.push((await this.readRecord(metadata, handle)).event);
+        }
+      } finally {
+        await Promise.all([...handles.values()].map((handle) => handle.close()));
+      }
+    }
+    return {
+      events,
+      nextCursor: String(page.length > 0 ? page[page.length - 1].sequence : after),
+      hasMore: candidates.length > limit,
+      pin: String(pinned),
+    };
   }
 
   async pull(identity, cursor, limit) {
@@ -724,6 +785,24 @@ function createSyncRelay({
       }
       return;
     }
+    if (request.method === 'GET' && url.pathname === '/sync/snapshot') {
+      if (url.searchParams.get('scope') !== identity.tenantId) {
+        sendJson(response, 403, { error: 'Requested scope is not authorized' });
+        return;
+      }
+      try {
+        const result = await journal.snapshot(
+          identity,
+          url.searchParams.get('cursor') || null,
+          url.searchParams.get('pin') || null,
+          Number(url.searchParams.get('limit') ?? 100),
+        );
+        sendJson(response, 200, result);
+      } catch (error) {
+        sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
+      }
+      return;
+    }
     sendJson(response, 404, { error: 'Not found' });
   }
 
@@ -854,8 +933,23 @@ function createHttpSyncClient({ url, token, tenantId, branchId, deviceId, timeou
         scope,
         cursor: cursor ?? '',
         limit: String(limit),
+        // Servers that support it skip this device's own events (no echo).
+        excludeDeviceId: identity.deviceId,
       });
       return request(`/sync/pull?${query}`);
+    },
+    /** Returns null when the server predates snapshots (caller falls back to the event log). */
+    async pullSnapshot(scope, cursor, pin, limit) {
+      if (scope !== identity.tenantId) throw new Error('Requested sync scope does not match the configured tenant');
+      const query = new URLSearchParams({ scope, limit: String(limit) });
+      if (cursor) query.set('cursor', cursor);
+      if (pin) query.set('pin', pin);
+      try {
+        return await request(`/sync/snapshot?${query}`);
+      } catch (error) {
+        if (error && error.status === 404) return null;
+        throw error;
+      }
     },
   };
 }

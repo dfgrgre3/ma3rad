@@ -52,10 +52,16 @@ export function initQrMenuBridge(): void {
           });
           break;
         case 'requestPayment':
-          data = service.requestOnlinePayment(
+          data = await service.requestOnlinePayment(
             String(payload.token ?? ''),
             String(payload.orderNumber ?? ''),
             (payload.provider as 'PAYMOB' | 'STC_PAY' | 'CARD') || 'CARD',
+          );
+          break;
+        case 'paymentStatus':
+          data = await service.checkOnlinePayment(
+            String(payload.token ?? ''),
+            String(payload.orderNumber ?? ''),
           );
           break;
         default:

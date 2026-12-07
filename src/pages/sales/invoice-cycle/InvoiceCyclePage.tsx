@@ -1,3 +1,4 @@
+import { routeWrite, routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -18,6 +19,7 @@ import { exportToExcel, buildExportHtml } from '../../../utils/export/export';
 import { formatProductQuantity, getProductUnitLabel } from '../../../utils/products/productUnits';
 import { FinanceEnterpriseService } from '../../../services/domains/finance/FinanceEnterpriseService';
 import type { BankAccount } from '../../../types/finance';
+import { useSalesActivityCopy } from '../../../hooks/pages/sales/useSalesActivityCopy';
 
 const PAGE_SIZE = 20;
 
@@ -110,7 +112,7 @@ const CollectPaymentModal: React.FC<CollectPaymentModalProps> = ({ invoice, onCl
     if (isNaN(val) || val <= 0) { setError('يجب إدخال مبلغ صحيح.'); return; }
     setBusy(true);
     try {
-      service.recordInvoicePayment(invoice.id, val, paymentType, undefined, undefined, notes, undefined, undefined, bankAccountId || undefined);
+      await routeCall('sales.recordInvoicePayment', service, 'recordInvoicePayment', [invoice.id, val, paymentType, undefined, undefined, notes, undefined, undefined, bankAccountId || undefined]);
       onSuccess();
     } catch (e: any) {
       setError(e?.message || 'حدث خطأ أثناء التحصيل.');
@@ -227,7 +229,8 @@ const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({ invoice, onCl
     if (!window.confirm(`هل تريد إلغاء الفاتورة ${invoice.invoiceNumber}؟ لا يمكن التراجع.`)) return;
     setBusy(true);
     try {
-      service.voidInvoice(invoice.id, 'إلغاء الفاتورة من شاشة دورة الفاتورة');
+      const voidReasonText = 'إلغاء الفاتورة من شاشة دورة الفاتورة';
+      await routeWrite('sales.voidInvoice', { invoiceId: invoice.id, reason: voidReasonText }, () => service.voidInvoice(invoice.id, voidReasonText), `void:${invoice.id}`);
       onRefresh();
       onClose();
     } catch (e: any) { setError(e?.message || 'حدث خطأ.'); }
@@ -381,6 +384,9 @@ const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({ invoice, onCl
 };
 
 export const InvoiceCyclePage: React.FC = () => {
+  const copy = useSalesActivityCopy();
+  const inv = copy.invoices;
+  const c = copy.common;
   const service = useMemo(() => new SalesService(), []);
   const _printService = useMemo(() => new PrintService(), []);
   const user = AuthService.getCurrentUser();
@@ -439,16 +445,16 @@ export const InvoiceCyclePage: React.FC = () => {
 
   const handleExport = () => {
     const columns = [
-      { key: 'invoiceNumber', label: 'رقم الفاتورة' },
-      { key: 'date', label: 'التاريخ' },
-      { key: 'customerName', label: 'العميل' },
-      { key: 'shippingCost', label: 'النقل والشحن' },
-      { key: 'extraFees', label: 'مصاريف إضافية' },
-      { key: 'totalAmount', label: 'الإجمالي' },
-      { key: 'paidAmount', label: 'المحصّل' },
-      { key: 'remainingAmount', label: 'المتبقي' },
+      { key: 'invoiceNumber', label: inv.colNumber },
+      { key: 'date', label: inv.colDate },
+      { key: 'customerName', label: inv.colCustomer },
+      { key: 'shippingCost', label: inv.exportColShipping },
+      { key: 'extraFees', label: inv.exportColExtraFees },
+      { key: 'totalAmount', label: c.totalLabel },
+      { key: 'paidAmount', label: inv.colPaid },
+      { key: 'remainingAmount', label: inv.colRemaining },
       { key: 'paymentType', label: 'طريقة الدفع' },
-      { key: 'invoiceStatus', label: 'حالة الفاتورة' },
+      { key: 'invoiceStatus', label: inv.colStatus },
       { key: 'paymentStatus', label: 'حالة السداد' },
       { key: 'stage', label: 'مرحلة الدورة' },
     ];
@@ -467,18 +473,18 @@ export const InvoiceCyclePage: React.FC = () => {
       stage: CYCLE_STEPS.find(s => s.id === deriveStage(inv))?.label || '',
     }));
     const html = buildExportHtml({
-      title: 'دورة الفواتير',
+      title: inv.exportTitle,
       columns,
       rows: exportRows,
       fileName: 'invoice_cycle',
       permission: 'sales.export',
     });
     setDocPreview({
-      title: 'دورة الفواتير',
+      title: inv.exportPreviewTitle,
       fileName: 'invoice_cycle',
       html,
       excel: () => exportToExcel({
-        title: 'دورة الفواتير',
+        title: inv.exportTitle,
         columns,
         rows: exportRows,
         fileName: 'invoice_cycle',
@@ -503,7 +509,7 @@ export const InvoiceCyclePage: React.FC = () => {
           title="دورة الفاتورة"
           description="متابعة مراحل إغلاق الفواتير — من المسودة إلى التسليم"
           actions={<>
-            <button onClick={load} className="p-2 rounded-xl text-muted hover:bg-surface-sunken dark:hover:bg-primary transition-colors" title="تحديث"><RefreshCw className="w-4 h-4" /></button>
+            <button onClick={load} className="p-2 rounded-xl text-muted hover:bg-surface-sunken dark:hover:bg-primary transition-colors" title={c.refreshTitle}><RefreshCw className="w-4 h-4" /></button>
             <button onClick={handleExport} className="flex items-center gap-2 px-4 py-2 rounded-xl border border-line-strong text-sm font-semibold text-ink-secondary hover:bg-surface-muted dark:hover:bg-primary transition-all">
               تصدير
             </button>
@@ -515,11 +521,11 @@ export const InvoiceCyclePage: React.FC = () => {
       {stats && (
         <div className="px-6 py-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {[
-            { label: 'إجمالي الفواتير', value: stats.count, icon: Receipt, color: 'from-muted to-ink' },
-            { label: 'الإجمالي', value: fmt(stats.totalAmount), icon: TrendingUp, color: 'from-success to-success' },
-            { label: 'المحصّل', value: fmt(stats.paidAmount), icon: DollarSign, color: 'from-primary to-primary' },
-            { label: 'المتبقي', value: fmt(stats.remainingAmount), icon: CreditCard, color: 'from-warning to-warning' },
-            { label: 'إجمالي الربح', value: fmt(stats.grossProfit), icon: TrendingUp, color: 'from-primary to-primary' },
+            { label: inv.statCount, value: stats.count, icon: Receipt, color: 'from-muted to-ink' },
+            { label: inv.statTotal, value: fmt(stats.totalAmount), icon: TrendingUp, color: 'from-success to-success' },
+            { label: inv.statCollected, value: fmt(stats.paidAmount), icon: DollarSign, color: 'from-primary to-primary' },
+            { label: inv.statRemaining, value: fmt(stats.remainingAmount), icon: CreditCard, color: 'from-warning to-warning' },
+            { label: inv.statProfit, value: fmt(stats.grossProfit), icon: TrendingUp, color: 'from-primary to-primary' },
           ].map(({ label, value, icon: Icon, color }) => (
             <div key={label} className="bg-surface rounded-xl border border-line p-4 flex items-center gap-3 shadow-sm">
               <div className={`w-8 h-8 rounded-lg bg-gradient-to-br ${color} flex items-center justify-center shrink-0`}>
@@ -542,6 +548,7 @@ export const InvoiceCyclePage: React.FC = () => {
             className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap border transition-all ${filterStage === 'ALL' ? 'bg-primary text-white border-line-strong shadow' : 'bg-surface dark:bg-primary text-ink-secondary border-line-strong hover:bg-surface-muted'}`}
           >
             جميع المراحل
+
           </button>
           {CYCLE_STEPS.map(step => {
             const StepIcon = step.icon;
@@ -572,22 +579,22 @@ export const InvoiceCyclePage: React.FC = () => {
               <input
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="بحث برقم الفاتورة أو العميل..."
+                placeholder={inv.searchPlaceholder}
                 className="flex-1 text-sm bg-transparent text-ink placeholder-muted focus:outline-none"
               />
             </div>
             <select value={filterPayment} onChange={e => setFilterPayment(e.target.value)} className="px-3 py-2.5 rounded-xl border border-line bg-surface-muted text-sm text-ink focus:outline-none focus:ring-2 focus:ring-primary">
-              <option value="ALL">كل حالات الدفع</option>
-              <option value="PAID">مسددة</option>
-              <option value="PARTIAL">جزئية</option>
-              <option value="UNPAID">غير مسددة</option>
+              <option value="ALL">{inv.statusAll}</option>
+              <option value="PAID">{inv.paymentPaid}</option>
+              <option value="PARTIAL">{inv.paymentPartial}</option>
+              <option value="UNPAID">{inv.paymentUnpaid}</option>
             </select>
             <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="px-3 py-2.5 rounded-xl border border-line bg-surface-muted text-sm text-ink focus:outline-none focus:ring-2 focus:ring-primary">
-              <option value="ALL">كل حالات الفاتورة</option>
-              <option value="COMPLETED">مكتملة</option>
+              <option value="ALL">{inv.statusAll}</option>
+              <option value="COMPLETED">{inv.badgeCompleted}</option>
               <option value="HOLD">معلقة</option>
               <option value="DRAFT">مسودة</option>
-              <option value="VOID">ملغاة</option>
+              <option value="VOID">{inv.badgeVoid}</option>
             </select>
             <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} className="px-3 py-2.5 rounded-xl border border-line bg-surface-muted text-sm text-ink focus:outline-none focus:ring-2 focus:ring-primary" />
             <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} className="px-3 py-2.5 rounded-xl border border-line bg-surface-muted text-sm text-ink focus:outline-none focus:ring-2 focus:ring-primary" />
@@ -611,33 +618,33 @@ export const InvoiceCyclePage: React.FC = () => {
           ) : invoices.length === 0 ? (
             <div className="py-20 text-center text-muted ">
               <Receipt className="w-14 h-14 mx-auto mb-3 opacity-30" />
-              <p className="font-semibold text-sm">لا توجد فواتير تطابق المعايير المحددة</p>
+              <p className="font-semibold text-sm">{inv.emptyTitle}</p>
             </div>
           ) : (
             <>
               <div className="overflow-x-auto">
                 <DataTable
-                ariaLabel="فواتير دورة الفوترة"
+                ariaLabel={inv.exportTitle}
                 rows={invoices}
                 rowKey={(inv: any) => String(inv.id)}
                 tableClassName="text-sm"
                 rowClassName={() => 'transition-colors hover:bg-surface-muted dark:hover:bg-primary/50'}
                 columns={[
-                  { key: 'num', header: 'رقم الفاتورة', render: (inv: any) => <span className="whitespace-nowrap font-bold text-primary ">{inv.invoiceNumber}</span> },
-                  { key: 'date', header: 'التاريخ', render: (inv: any) => <span className="whitespace-nowrap text-xs text-ink-secondary ">{inv.date}</span> },
+                  { key: 'num', header: inv.colNumber, render: (invRow: any) => <span className="whitespace-nowrap font-bold text-primary ">{invRow.invoiceNumber}</span> },
+                  { key: 'date', header: inv.colDate, render: (invRow: any) => <span className="whitespace-nowrap text-xs text-ink-secondary ">{invRow.date}</span> },
                   {
-                    key: 'customer', header: 'العميل',
-                    render: (inv: any) => (
+                    key: 'customer', header: inv.colCustomer,
+                    render: (invRow: any) => (
                       <div className="max-w-[160px]">
-                        <p className="truncate font-semibold text-ink ">{inv.customerName}</p>
-                        {inv.customerPhone && <p className="truncate text-xs text-muted">{inv.customerPhone}</p>}
+                        <p className="truncate font-semibold text-ink ">{invRow.customerName}</p>
+                        {invRow.customerPhone && <p className="truncate text-xs text-muted">{invRow.customerPhone}</p>}
                       </div>
                     ),
                   },
                   {
                     key: 'stage', header: 'مرحلة الدورة',
-                    render: (inv: any) => {
-                      const stage = deriveStage(inv);
+                    render: (invRow: any) => {
+                      const stage = deriveStage(invRow);
                       const stepInfo = CYCLE_STEPS.find(s => s.id === stage);
                       const StageIcon = stepInfo?.icon || FileText;
                       return (
@@ -648,9 +655,9 @@ export const InvoiceCyclePage: React.FC = () => {
                       );
                     },
                   },
-                  { key: 'total', header: 'الإجمالي', render: (inv: any) => <span className="whitespace-nowrap font-bold text-ink ">{fmt(inv.totalAmount)}</span> },
-                  { key: 'paid', header: 'المحصّل', render: (inv: any) => <span className="whitespace-nowrap font-semibold text-success ">{fmt(inv.paidAmount)}</span> },
-                  { key: 'rem', header: 'المتبقي', render: (inv: any) => <span className="whitespace-nowrap font-semibold text-danger ">{fmt(inv.remainingAmount)}</span> },
+                  { key: 'total', header: c.totalLabel, render: (invRow: any) => <span className="whitespace-nowrap font-bold text-ink ">{fmt(invRow.totalAmount)}</span> },
+                  { key: 'paid', header: inv.colPaid, render: (invRow: any) => <span className="whitespace-nowrap font-semibold text-success ">{fmt(invRow.paidAmount)}</span> },
+                  { key: 'rem', header: inv.colRemaining, render: (invRow: any) => <span className="whitespace-nowrap font-semibold text-danger ">{fmt(invRow.remainingAmount)}</span> },
                   {
                     key: 'paystatus', header: 'حالة السداد',
                     render: (inv: any) => {

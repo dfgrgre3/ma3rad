@@ -131,6 +131,7 @@ export function useAppStartup() {
     const getStatus = bridge?.status;
     const pushEvents = bridge?.pushEvents;
     const pullEvents = bridge?.pullEvents;
+    const pullSnapshot = bridge?.pullSnapshot;
     if (!getStatus || !pushEvents || !pullEvents) return;
 
     let cancelled = false;
@@ -159,6 +160,7 @@ export function useAppStartup() {
             transport: new ElectronSyncTransport({
               pushEvents: (events) => pushEvents(events),
               pullEvents: (scope, cursor, limit) => pullEvents(scope, cursor, limit),
+              ...(pullSnapshot ? { pullSnapshot: (scope: string, cursor: string | null, pin: string | null, limit: number) => pullSnapshot(scope, cursor, pin, limit) } : {}),
             }),
           });
           const syncData = new MasterDataSyncService();

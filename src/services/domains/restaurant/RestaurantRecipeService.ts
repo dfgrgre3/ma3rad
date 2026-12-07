@@ -6,6 +6,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { MaterialIssueService } from '../inventory/MaterialIssueService';
 import { StockTrackedProductPolicy } from '../inventory/StockTrackedProductPolicy';
+import { UnitConsistencyService } from '../products/UnitConsistencyService';
 
 export interface RestaurantRecipeItem {
   id: string;
@@ -14,6 +15,7 @@ export interface RestaurantRecipeItem {
   productSku: string | null;
   quantity: number;
   unit: string | null;
+  wastePercent: number;
   notes: string | null;
   unitCost: number;
   lineCost: number;
@@ -24,6 +26,7 @@ export interface RestaurantRecipeSizeItem {
   productName: string;
   quantity: number;
   unit: string | null;
+  wastePercent: number;
   unitCost: number;
   lineCost: number;
   /** True when the quantity comes from an explicit per-size override (not the multiplier). */
@@ -58,6 +61,7 @@ export interface BilledItemForConsumption {
   quantity: number;
   /** Modifier names of the line; «الحجم: X» identifies the chosen size. */
   modifierNames: string[];
+  modifierIds?: string[];
 }
 
 export interface RestorableConsumption {
@@ -101,6 +105,7 @@ export interface RestaurantRecipe {
 export class RestaurantRecipeService {
   private db = DatabaseManager.getInstance();
   private branchAccess = new BranchAccessService();
+  private units = new UnitConsistencyService();
 
   private requirePermission(permission: string) {
     ModuleRegistryService.assertModuleEnabled('restaurant');
@@ -123,7 +128,7 @@ export class RestaurantRecipeService {
   private hydrate(row: any): RestaurantRecipe {
     const items = this.db.query<any>(
       `SELECT ri.id, ri.product_id AS productId, p.name AS productName,
-              p.sku AS productSku, ri.quantity, ri.unit, ri.notes,
+              p.sku AS productSku, ri.quantity, ri.unit, ri.waste_percent AS wastePercent, ri.notes,
               COALESCE(p.cost_price, 0) AS unitCostMinor
        FROM restaurant_recipe_items ri
        JOIN products p ON p.id = ri.product_id
@@ -132,7 +137,9 @@ export class RestaurantRecipeService {
     ).map((i: any) => ({
       id: i.id, productId: i.productId, productName: i.productName,
       productSku: i.productSku, quantity: i.quantity, unit: i.unit, notes: i.notes,
-      unitCost: i.unitCostMinor / 100, lineCost: (i.unitCostMinor / 100) * i.quantity,
+      wastePercent: Number(i.wastePercent ?? 0),
+      unitCost: i.unitCostMinor / 100,
+      lineCost: (i.unitCostMinor / 100) * i.quantity * (1 + Number(i.wastePercent ?? 0) / 100),
     }));
     const totalCost = items.reduce((s, i) => s + i.lineCost, 0) / (row.yieldQuantity || 1);
     const sellingPrice = (row.unitPriceMinor ?? 0) / 100;
@@ -174,7 +181,11 @@ export class RestaurantRecipeService {
       const planItems = items.map((i): RestaurantRecipeSizeItem => {
         const o = overrides.find((x) => x.productId === i.productId);
         const quantity = o ? o.quantity : i.quantity * multiplier;
-        return { productId: i.productId, productName: i.productName, quantity, unit: i.unit, unitCost: i.unitCost, lineCost: i.unitCost * quantity, overridden: !!o };
+        return {
+          productId: i.productId, productName: i.productName, quantity, unit: i.unit,
+          wastePercent: i.wastePercent, unitCost: i.unitCost,
+          lineCost: i.unitCost * quantity * (1 + i.wastePercent / 100), overridden: !!o,
+        };
       });
       const totalCost = planItems.reduce((sum, i) => sum + i.lineCost, 0) / yieldQty;
       const price = (branchPrices.get(z.id) ?? z.priceMinor) / 100;
@@ -225,8 +236,8 @@ export class RestaurantRecipeService {
     if (!recipe || recipe.items.length === 0) return { ok: true, servings: null, shortages: [] };
     const plan = sizeId ? recipe.sizePlans.find((p) => p.sizeId === sizeId) : undefined;
     const lines = plan
-      ? plan.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity }))
-      : recipe.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity }));
+    ? plan.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity * (1 + i.wastePercent / 100) }))
+    : recipe.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity * (1 + i.wastePercent / 100) }));
     const yieldQty = recipe.yieldQuantity || 1;
     let warehouses: string[];
     if (warehouseId) warehouses = [warehouseId];
@@ -305,18 +316,40 @@ export class RestaurantRecipeService {
         const done = this.db.query<{ id: string }>(`SELECT id FROM restaurant_recipe_consumptions WHERE order_item_id = ?`, [item.id])[0];
         if (done) continue;
         const recipe = this.getRecipes({ menuItemId: item.menuItemId, onlyActive: true })[0];
-        if (!recipe?.deductStock || recipe.items.length === 0) continue;
-        if (this.deductBlocker(item.productId)) continue; // product changed since the flag was set — never double count
         const sizeName = item.modifierNames.find((n) => n.startsWith('الحجم: '))?.slice('الحجم: '.length);
-        const plan = sizeName ? recipe.sizePlans.find((p) => p.sizeName === sizeName) : undefined;
-        const yieldQty = recipe.yieldQuantity || 1;
-        const source = plan
-          ? plan.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity }))
-          : recipe.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity }));
-        const lines = source
-          .map((l) => ({ productId: l.productId, productName: l.productName, quantity: (l.qty / yieldQty) * item.quantity }))
-          .filter((l) => l.quantity > 0);
-        if (lines.length > 0) entries.push({ itemId: item.id, productId: item.productId, quantity: item.quantity, lines });
+        const plan = sizeName ? recipe?.sizePlans.find((p) => p.sizeName === sizeName) : undefined;
+        const lines: FailedRecipeConsumption['lines'] = [];
+        if (recipe?.deductStock && recipe.items.length > 0 && !this.deductBlocker(item.productId)) {
+          const yieldQty = recipe.yieldQuantity || 1;
+          const source = plan
+            ? plan.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity * (1 + i.wastePercent / 100) }))
+            : recipe.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity * (1 + i.wastePercent / 100) }));
+          lines.push(...source
+            .map((l) => ({ productId: l.productId, productName: l.productName, quantity: (l.qty / yieldQty) * item.quantity }))
+            .filter((l) => l.quantity > 0));
+        }
+        for (const modifierId of new Set(item.modifierIds ?? [])) {
+          const modifierIngredients = this.db.query<any>(
+            `SELECT p.id AS productId, p.name AS productName, ri.quantity, ri.waste_percent AS wastePercent
+             FROM restaurant_modifier_recipe_items ri
+             JOIN products p ON p.id = ri.product_id
+             WHERE ri.modifier_id = ?`,
+            [modifierId]
+          );
+          lines.push(...modifierIngredients.map((ingredient) => ({
+            productId: ingredient.productId,
+            productName: ingredient.productName,
+            quantity: Number(ingredient.quantity) * (1 + Number(ingredient.wastePercent ?? 0) / 100) * item.quantity,
+          })).filter((line) => line.quantity > 0));
+        }
+        const totalsByProduct = new Map<string, FailedRecipeConsumption['lines'][number]>();
+        for (const line of lines) {
+          const current = totalsByProduct.get(line.productId);
+          if (current) current.quantity += line.quantity;
+          else totalsByProduct.set(line.productId, { ...line });
+        }
+        const combinedLines = [...totalsByProduct.values()];
+        if (combinedLines.length > 0) entries.push({ itemId: item.id, productId: item.productId, quantity: item.quantity, lines: combinedLines });
       }
       if (entries.length === 0) return { deducted: 0, failed: 0 };
       try {
@@ -501,7 +534,7 @@ export class RestaurantRecipeService {
   public saveRecipe(input: {
     menuItemId: string; yieldQuantity?: number; yieldUnit?: string;
     notes?: string; isActive?: boolean; deductStock?: boolean;
-    items: Array<{ productId: string; quantity: number; unit?: string; notes?: string }>;
+    items: Array<{ productId: string; quantity: number; unit?: string | null; wastePercent?: number; notes?: string }>;
   }): RestaurantRecipe {
     const actor = this.requirePermission('restaurant.recipes.manage');
     const menuItem = this.db.query<{ id: string; branchId: string; productId: string }>(
@@ -513,12 +546,19 @@ export class RestaurantRecipeService {
     this.branchAccess.requireBranchAccess(menuItem.branchId, actor);
     if (!input.items.length) throw new Error('الوصفة يجب أن تحتوي على مكوّن واحد على الأقل.');
     if (input.deductStock) this.assertDeductible(menuItem.productId);
+    const normalizedItems: Array<{ productId: string; quantity: number; unit: string | null; wastePercent: number; notes?: string }> = [];
     for (const item of input.items) {
       if (!item.productId || !(item.quantity > 0)) throw new Error('بيانات أحد المكونات غير صالحة.');
-      const exists = this.db.query<{ id: string }>(
-        `SELECT id FROM products WHERE id = ? AND is_active = 1`, [item.productId]
+      const wastePercent = item.wastePercent ?? 0;
+      if (!Number.isFinite(wastePercent) || wastePercent < 0 || wastePercent > 100) {
+        throw new Error('نسبة الهالك في مكونات الوصفة يجب أن تكون بين 0 و100%.');
+      }
+      const exists = this.db.query<{ id: string; name: string }>(
+        `SELECT id, name FROM products WHERE id = ? AND is_active = 1`, [item.productId]
       )[0];
       if (!exists) throw new Error(`المكوّن ${item.productId} غير موجود.`);
+      const normalized = this.units.normalizeRecipeQuantity(item.productId, item.quantity, item.unit, exists.name);
+      normalizedItems.push({ ...item, ...normalized, wastePercent });
     }
 
     const existing = this.db.query<{ id: string }>(
@@ -543,12 +583,12 @@ export class RestaurantRecipeService {
             input.yieldUnit ?? 'PIECE', input.notes?.trim() || null, actor.id, input.deductStock ? 1 : 0]
         );
       }
-      for (const item of input.items) {
+      for (const item of normalizedItems) {
         db.run(
-          `INSERT INTO restaurant_recipe_items (id, recipe_id, product_id, quantity, unit, notes)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO restaurant_recipe_items (id, recipe_id, product_id, quantity, unit, waste_percent, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
           [`rri_${uuidv4().replace(/-/g, '').slice(0, 12)}`, recipeId, item.productId,
-            item.quantity, item.unit?.trim() || null, item.notes?.trim() || null]
+            item.quantity, item.unit?.trim() || null, item.wastePercent, item.notes?.trim() || null]
         );
       }
       this.auditIn(db, actor.id, actor.fullName, 'حفظ وصفة مطعم', recipeId, { menuItemId: input.menuItemId, deductStock: input.deductStock ?? null });
@@ -556,7 +596,7 @@ export class RestaurantRecipeService {
         recipeId, productId: menuItem.productId, actorId: actor.id,
         active: input.isActive !== false,
         yieldQuantity: input.yieldQuantity ?? 1,
-        items: input.items,
+        items: normalizedItems,
       });
     });
     return this.getRecipes({ menuItemId: input.menuItemId })[0];
@@ -575,7 +615,7 @@ export class RestaurantRecipeService {
   private syncRecipeBom(
     db: DatabaseManager,
     p: { recipeId: string; productId: string; actorId: string; active: boolean; yieldQuantity: number;
-         items: Array<{ productId: string; quantity: number }> }
+         items: Array<{ productId: string; quantity: number; wastePercent?: number }> }
   ): void {
     if (!ModuleRegistryService.isModuleEnabled('manufacturing')) return;
     const marker = `${RestaurantRecipeService.BOM_MARKER}${p.recipeId}`;
@@ -604,8 +644,9 @@ export class RestaurantRecipeService {
       )[0]?.baseUnit || 'PIECE';
       db.run(
         `INSERT INTO bom_items (id, bom_id, component_product_id, quantity, unit, waste_percent, created_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?)`,
-        [`bomi_${uuidv4().replace(/-/g, '').slice(0, 12)}`, bomId, item.productId, item.quantity / yieldQty, unit, now]
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [`bomi_${uuidv4().replace(/-/g, '').slice(0, 12)}`, bomId, item.productId,
+          item.quantity / yieldQty, unit, item.wastePercent ?? 0, now]
       );
     }
   }

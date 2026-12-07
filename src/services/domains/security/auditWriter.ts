@@ -1,5 +1,6 @@
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { v4 as uuidv4 } from 'uuid';
+import { AUDIT_GENESIS_HASH, computeAuditRecordHash } from './auditHash';
 
 export interface AuditWriteEntry {
   userId?: string;
@@ -13,6 +14,10 @@ export interface AuditWriteEntry {
   page?: string;
   reason?: string;
   sessionId?: string;
+  /** Origin of the event; defaults to APP for on-device business activity. */
+  source?: string;
+  /** Outcome of the action; defaults to SUCCESS. */
+  status?: string;
 }
 
 /**
@@ -21,27 +26,61 @@ export interface AuditWriteEntry {
  * Kept dependency-free of `AuthService`/`PermissionService` so that permission
  * checks can record security events without importing the read/query side of
  * `AuditService`. Never throws: logging must not break a business action.
+ *
+ * Every write is linked to its predecessor with a SHA-256 hash chain
+ * (migration 346), so deleting or editing history breaks verification.
  */
 export function writeAuditLog(entry: AuditWriteEntry): void {
   try {
-    DatabaseManager.getInstance().run(
+    const db = DatabaseManager.getInstance();
+    const id = `aud_${uuidv4().substring(0, 10)}`;
+    const createdAt = new Date().toISOString();
+    const userId = entry.userId || 'system';
+    const userName = entry.userName || 'النظام';
+    const oldValues = entry.oldValues || null;
+    const newValues = entry.newValues || null;
+    const recordId = entry.recordId || null;
+
+    const latest = db.query<{ recordHash: string | null; record_hash?: string | null }>(
+      'SELECT record_hash AS recordHash FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT 1'
+    )[0];
+    const prevHash = latest?.recordHash ?? latest?.record_hash ?? AUDIT_GENESIS_HASH;
+    const recordHash = computeAuditRecordHash({
+      prevHash,
+      id,
+      userId,
+      userName,
+      action: entry.action,
+      module: entry.module,
+      recordId,
+      oldValues,
+      newValues,
+      createdAt,
+    });
+
+    db.run(
       `INSERT INTO audit_logs
-         (id, user_id, user_name, action, module, record_id, old_values, new_values, ip_address, page, reason, session_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, user_id, user_name, action, module, record_id, old_values, new_values,
+          ip_address, page, reason, session_id, source, status, prev_hash, record_hash, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        `aud_${uuidv4().substring(0, 10)}`,
-        entry.userId || 'system',
-        entry.userName || 'النظام',
+        id,
+        userId,
+        userName,
         entry.action,
         entry.module,
-        entry.recordId || null,
-        entry.oldValues || null,
-        entry.newValues || null,
+        recordId,
+        oldValues,
+        newValues,
         entry.ipAddress || null,
         entry.page || null,
         entry.reason || null,
         entry.sessionId || null,
-        new Date().toISOString(),
+        entry.source || 'APP',
+        entry.status || 'SUCCESS',
+        prevHash,
+        recordHash,
+        createdAt,
       ]
     );
   } catch (error) {

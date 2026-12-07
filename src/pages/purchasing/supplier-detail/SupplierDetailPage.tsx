@@ -1,3 +1,4 @@
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { useIdempotencyKey } from '../../../hooks/shared/useIdempotencyKey';
 import { CeramicMath } from '../../../utils/products/ceramicMath';
@@ -266,19 +267,12 @@ export const SupplierDetailPage: React.FC = () => {
     loadSupplierData();
   }, [loadSupplierData, id, statementFrom, statementTo, canViewPurchases, canViewFinancials]);
 
-  const handleRecordPayment = (e: React.FormEvent) => {
+  const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supplier) return;
     setPaymentError('');
     try {
-      supplierService.recordPayment(
-        supplier.id,
-        Number(paymentData.amount),
-        paymentData.paymentType,
-        'cr_main',
-        paymentData.notes,
-        paymentIdempotency.getKey()
-      );
+      await routeCall('suppliers.recordPayment', supplierService, 'recordPayment', [supplier.id, Number(paymentData.amount), paymentData.paymentType, 'cr_main', paymentData.notes, paymentIdempotency.getKey()]);
       paymentIdempotency.resetKey();
       setIsPaymentModalOpen(false);
       loadSupplierData();
@@ -287,12 +281,12 @@ export const SupplierDetailPage: React.FC = () => {
     }
   };
 
-  const handleUpdateSupplier = (e: React.FormEvent) => {
+  const handleUpdateSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supplier) return;
     try {
       operationalFields.forEach((field) => normalizeDynamicAttributeValue(field, operationalFieldValues[field.id]));
-      supplierService.updateSupplier(supplier.id, {
+      await routeCall('suppliers.updateSupplier', supplierService, 'updateSupplier', [supplier.id, {
         name: editFormData.name,
         companyName: editFormData.companyName || undefined,
         phone: editFormData.phone,
@@ -311,7 +305,7 @@ export const SupplierDetailPage: React.FC = () => {
         evaluationNotes: editFormData.evaluationNotes || undefined,
         paymentTermsDays: Number(editFormData.paymentTermsDays),
         notes: editFormData.notes || undefined,
-      });
+      }]);
       operationalFieldService.setRecordValues('suppliers', supplier.id, operationalFieldValues, 'update');
       setIsEditModalOpen(false);
       loadSupplierData();
@@ -320,14 +314,14 @@ export const SupplierDetailPage: React.FC = () => {
     }
   };
 
-  const handleToggleStatus = () => {
+  const handleToggleStatus = async () => {
     if (!canDelete || !canUpdate) return;
     if (!supplier) return;
     const nextStatus = supplier.isActive === 0 ? 1 : 0;
     const msg = nextStatus === 1 ? 'هل تريد تفعيل حساب المورد؟' : 'هل تريد تعطيل حساب المورد؟';
     if (!window.confirm(msg)) return;
     try {
-      supplierService.updateSupplier(supplier.id, { isActive: nextStatus });
+      await routeCall('suppliers.updateSupplier', supplierService, 'updateSupplier', [supplier.id, { isActive: nextStatus }]);
       loadSupplierData();
     } catch (err: any) {
       toast.error(err?.message || 'تعذر تعديل حالة المورد');

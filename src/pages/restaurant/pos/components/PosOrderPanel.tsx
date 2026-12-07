@@ -21,6 +21,8 @@ interface PosOrderPanelProps {
   tables: RestaurantTable[];
   tableId: string;
   onPickTable: () => void;
+  /** Hide floor/table/waiter controls for quick-service or delivery-first models. */
+  showTables?: boolean;
   waiterName: string;
   waiterOptions: string[];
   onWaiterChange: (name: string) => void;
@@ -62,8 +64,11 @@ interface PosOrderPanelProps {
   onSendToKitchen: () => void;
   onHold: () => void;
   onCancelOrder: () => void;
+  canCancelOrder: boolean;
   pendingServeCount: number;
   processing: boolean;
+  onlinePaymentTx?: { status: string; gatewayName: string } | null;
+  onVerifyOnlinePayment?: () => void;
 }
 
 const btn = 'flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[11px] font-bold text-ink-secondary transition hover:border-primary hover:text-primary disabled:opacity-40';
@@ -89,6 +94,21 @@ export const PosOrderPanel: React.FC<PosOrderPanelProps> = (props) => {
             {p.pendingServeCount > 0 && (
               <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[10px] font-bold text-warning">{p.pendingServeCount} قيد التحضير</span>
             )}
+            {p.onlinePaymentTx && p.onlinePaymentTx.status === 'SUCCEEDED' && (
+              <span className="rounded-full bg-success-soft px-2 py-0.5 text-[10px] font-bold text-success">مدفوع إلكترونياً</span>
+            )}
+            {p.onlinePaymentTx && !['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(p.onlinePaymentTx.status) && (
+              <button type="button" onClick={p.onVerifyOnlinePayment}
+                className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-bold text-accent-text">
+                دفع إلكتروني ({p.onlinePaymentTx.gatewayName}) — تحقق
+              </button>
+            )}
+            {p.onlinePaymentTx?.status === 'FAILED' && (
+              <button type="button" onClick={p.onVerifyOnlinePayment}
+                className="rounded-full bg-danger-soft px-2 py-0.5 text-[10px] font-bold text-danger">
+                دفع إلكتروني فشل — تحقق
+              </button>
+            )}
           </span>
           {detailsOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </button>
@@ -100,13 +120,15 @@ export const PosOrderPanel: React.FC<PosOrderPanelProps> = (props) => {
                 <Users size={11} /> الضيوف
                 <input type="number" min={1} className="w-full rounded-lg border border-line px-2 py-1" value={p.guestCount} onChange={(e) => p.onGuestCount(Math.max(1, Number(e.target.value) || 1))} />
               </label>
-              <label className="flex items-center gap-1 text-[11px] font-bold text-ink-secondary">
-                <Armchair size={11} /> الطاولة
-                <button type="button" onClick={p.onPickTable} className="w-full truncate rounded-lg border border-line px-2 py-1 text-start">
-                  {p.tableId ? (p.tables.find((t) => t.id === p.tableId)?.label ?? `طاولة ${p.tables.find((t) => t.id === p.tableId)?.tableNumber ?? ''}`) : 'بدون طاولة'}
-                </button>
-              </label>
-              {p.tableId && (
+              {p.showTables !== false && (
+                <label className="flex items-center gap-1 text-[11px] font-bold text-ink-secondary">
+                  <Armchair size={11} /> الطاولة
+                  <button type="button" onClick={p.onPickTable} className="w-full truncate rounded-lg border border-line px-2 py-1 text-start">
+                    {p.tableId ? (p.tables.find((t) => t.id === p.tableId)?.label ?? `طاولة ${p.tables.find((t) => t.id === p.tableId)?.tableNumber ?? ''}`) : 'بدون طاولة'}
+                  </button>
+                </label>
+              )}
+              {p.showTables !== false && p.tableId && (
                 <label className="flex items-center gap-1 text-[11px] font-bold text-ink-secondary">
                   <Users size={11} /> النادل
                   <input
@@ -304,7 +326,7 @@ export const PosOrderPanel: React.FC<PosOrderPanelProps> = (props) => {
           </button>
           <button type="button" onClick={p.onHold} className={btn} title="تعليق الطلب"><PauseCircle size={12} /> تعليق</button>
           {p.cartLines.length > 0 && <button type="button" onClick={p.onClearCart} className={btn} title="مسح السلة"><Trash2 size={12} /> مسح</button>}
-          {p.order && <button type="button" onClick={p.onCancelOrder} className={`${btn} text-danger`} title="حذف/إلغاء الطلب"><X size={12} /> إلغاء الطلب</button>}
+          {p.order && p.canCancelOrder && <button type="button" onClick={p.onCancelOrder} className={`${btn} text-danger`} title="حذف/إلغاء الطلب"><X size={12} /> إلغاء الطلب</button>}
         </div>
         {p.cartLines.length > 0 && p.order && (
           <p className="text-center text-[10px] text-[var(--cerami-muted)]">الأسطر المعلّمة «لم يُرسل» ستُضاف للطلب المفتوح عند الإرسال.</p>

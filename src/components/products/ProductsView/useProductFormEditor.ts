@@ -8,6 +8,7 @@ import type { BrandService, BrandWithCount } from '../../../services/domains/pro
 import type { AttributeCategory } from '../../../services/domains/products/AttributeService';
 import type { OperationalFieldService, OperationalFieldDefinition, ProductGradeOption } from '../../../services/domains/products/OperationalFieldService';
 import type { ProductExtraService, ProductImage } from '../../../services/domains/products/ProductExtraService';
+import type { ProductCatalogActivityConfig } from '../../../config/productCatalogActivity';
 import { normalizeDynamicAttributeValue } from '../../../services/domains/products/dynamicAttributes';
 import {
   calcMetersFromSize, emptyProductEntryForm, emptyVariant, round,
@@ -34,6 +35,7 @@ export interface ProductFormEditorDeps {
   attributes: AttributeCategory[];
   operationalFields: OperationalFieldDefinition[];
   gradeOptions: ProductGradeOption[];
+  productCatalogActivity: ProductCatalogActivityConfig;
   tracksInventory: boolean;
   toast: ReturnType<typeof useToast>;
   reload: () => void;
@@ -48,7 +50,7 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
     productService, productFormPreferences, inventoryService, categoryService,
     brandService, extraService, operationalFieldService,
     categories, brands, setCategories, setBrands, attributes, operationalFields, gradeOptions,
-    tracksInventory, toast, reload,
+    productCatalogActivity, tracksInventory, toast, reload,
   } = deps;
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -123,6 +125,10 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
       ...generatedCodes,
       qrCode: buildProductQrCode(generatedCodes.sku, generatedCodes.barcode),
     }, preferences, categories, brands);
+    if (!productCatalogActivity.productTypeOptions.some((option) => option.value === initialForm.productType)) {
+      initialForm.productType = productCatalogActivity.defaultProductType;
+    }
+    if (productCatalogActivity.requireItemClass) initialForm.itemClass = '';
     if (!initialForm.grade || !gradeOptions.some((option) => option.value === initialForm.grade && option.isActive)) {
       initialForm.grade = gradeOptions.find((option) => option.isActive)?.value || '';
     }
@@ -395,6 +401,10 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
 
   const isProductFormValid = () => {
     if (!formData.productType) { toast.warning('اختر نوع الصنف.'); return false; }
+    if (productCatalogActivity.requireItemClass && !formData.itemClass) {
+      toast.warning(`اختر ${productCatalogActivity.itemClassLabel}.`);
+      return false;
+    }
     if (!formData.name.trim()) { toast.warning('أدخل اسم الصنف.'); return false; }
     if (!formData.categoryId) { toast.warning('اختر نوع المنتج أو أضف نوعًا جديدًا.'); return false; }
     if (formData.productType === 'CERAMIC' && !formData.brandId) { toast.warning('اختر الماركة أو أضف ماركة جديدة.'); return false; }
