@@ -342,6 +342,8 @@ const ROUTE_MANIFEST = [
   route('/api/v1/admin/integrations/restaurant/delivery-webhook/events', ['GET'], {
     GET: ['platform.integrations.view'],
   }),
+  // Public inbound payment-gateway callback (router.all; shared secret required).
+  route('/api/v1/admin/integrations/restaurant/payment-webhook/:gateway', ['_ALL'], null),
 
   // ── Notifications ──────────────────────────────────────────────────────────
   route('/api/v1/admin/notifications/templates', ['GET'], {
@@ -786,6 +788,10 @@ const ROUTE_MANIFEST = [
   route('/api/v1/tenant/v1/usage', ['GET'], null),
   route('/api/v1/tenant/v1/devices', ['GET'], null),
   route('/api/v1/tenant/v1/entitlements', ['GET'], null),
+  route('/api/v1/tenant/v1/delivery-events', ['GET'], null),
+  route('/api/v1/tenant/v1/delivery-events/:id/ack', ['POST'], null),
+  route('/api/v1/tenant/v1/payment-events', ['GET'], null),
+  route('/api/v1/tenant/v1/payment-events/:id/ack', ['POST'], null),
   route('/api/v1/tenant/v1/sync/push', ['POST'], { POST: ['tenant.sync.push'] }),
   route('/api/v1/tenant/v1/sync/pull', ['GET'], { GET: ['tenant.sync.pull'] }),
   route('/api/v1/tenant/v1/sync/snapshot', ['GET'], { GET: ['tenant.sync.pull'] }),

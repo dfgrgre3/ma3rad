@@ -328,8 +328,8 @@ export const InvoiceDetailPage: React.FC = () => {
           fields={operationalFields}
           initialValues={operationalFieldValues}
           canEdit={canUpdateInvoice}
-          onSave={(values) => {
-            operationalFieldService.setRecordValues('sales_invoices', invoice.id, values, 'update');
+          onSave={async (values) => {
+            await routeCall('operationalFields.setRecordValues', operationalFieldService, 'setRecordValues', ['sales_invoices', invoice.id, values, 'update']);
             setOperationalFieldValues(values);
           }}
         />

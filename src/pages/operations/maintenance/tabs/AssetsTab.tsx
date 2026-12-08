@@ -6,8 +6,9 @@ import type {
 } from '../../../../services/domains/operations/CmmsService';
 import type { CmmsTabId } from '../MaintenanceHubPage';
 
+import type { RoutedCmmsService } from '../../../../services/domains/operations/cmmsLanOps';
 interface Props {
-  service: CmmsService;
+  service: RoutedCmmsService;
   refreshKey: number;
   onChanged: () => void;
   onNavigate: (tab: CmmsTabId) => void;
@@ -83,10 +84,10 @@ export const AssetsTab: React.FC<Props> = ({ service, refreshKey, onChanged, onN
     setModal('form');
   };
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.code.trim() || !form.name.trim()) return;
-    service.upsertAsset({
+    await service.upsertAsset({
       id: form.id || undefined,
       workCenterId: form.workCenterId || null,
       code: form.code, name: form.name, category: form.category || undefined,
@@ -109,9 +110,9 @@ export const AssetsTab: React.FC<Props> = ({ service, refreshKey, onChanged, onN
     setDetailTab('basic'); setModal('detail');
   };
 
-  const changeStatus = (asset: CmmsAsset, status: AssetStatus) => {
+  const changeStatus = async (asset: CmmsAsset, status: AssetStatus) => {
     if (asset.id.startsWith('wc-')) return; // work-center-only rows can't hold CMMS status
-    service.setAssetStatus(asset.id, status);
+    await service.setAssetStatus(asset.id, status);
     onChanged();
   };
 

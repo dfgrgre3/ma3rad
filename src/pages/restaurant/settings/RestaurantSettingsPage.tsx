@@ -23,6 +23,7 @@ import type { RestaurantStation } from '../../../services/domains/restaurant/typ
 import { RestaurantOperatingModelService } from '../../../services/domains/restaurant/RestaurantOperatingModelService';
 import { RESTAURANT_LAYERS, type RestaurantOperatingModelId } from '../../../config/restaurantOperatingModels';
 import { useNavigate } from 'react-router-dom';
+import { createRoutedRestaurantMenuService } from '../../../services/domains/restaurant/restaurantMenuLanOps';
 
 interface StationForm { id?: string; name: string; printerTarget: string; sortOrder: number; isActive: boolean }
 const emptyStation: StationForm = { name: '', printerTarget: '', sortOrder: 0, isActive: true };
@@ -30,7 +31,7 @@ const emptyStation: StationForm = { name: '', printerTarget: '', sortOrder: 0, i
 export const RestaurantSettingsPage: React.FC = () => {
   const toast = useToast();
   const navigate = useNavigate();
-  const service = useMemo(() => new RestaurantMenuService(), []);
+  const service = useMemo(() => createRoutedRestaurantMenuService(), []);
   const operatingModelService = useMemo(() => new RestaurantOperatingModelService(), []);
   const [operatingModelId, setOperatingModelId] = useState<RestaurantOperatingModelId>('FULL_SERVICE');
   const [loading, setLoading] = useState(true);
@@ -72,11 +73,11 @@ export const RestaurantSettingsPage: React.FC = () => {
   };
   useEffect(() => { load(); }, []);
 
-  const saveStation = () => {
+  const saveStation = async () => {
     if (!stationForm) return;
     setBusy(true);
     try {
-      service.saveStation(stationForm);
+      await service.saveStation(stationForm);
       toast.success('تم حفظ المحطة');
       setStationForm(null); load();
     } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
@@ -149,9 +150,9 @@ export const RestaurantSettingsPage: React.FC = () => {
     },
   ];
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (!deleteTarget) return;
-    try { service.deleteStation(deleteTarget.id); toast.success('تم حذف المحطة'); load(); }
+    try { await service.deleteStation(deleteTarget.id); toast.success('تم حذف المحطة'); load(); }
     catch (e: any) { toast.error('تعذر الحذف', e?.message); }
     finally { setDeleteTarget(null); }
   };

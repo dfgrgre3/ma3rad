@@ -1258,6 +1258,13 @@ export class ProductionOrdersModule {
     const effectiveBatch = Math.min(batchQty, remaining);
     const newProduced = Math.round((alreadyProduced + totalProduced) * 1e6) / 1e6;
     const fullyProduced = newProduced >= orderedQty - 1e-6;
+    // Workflow gate: the final receipt cannot close an order whose routing is still open.
+    if (fullyProduced) {
+      const open = (order.operations || []).filter((op) => op.status === 'PENDING' || op.status === 'IN_PROGRESS');
+      if (open.length > 0) {
+        throw new Error(`لا يمكن إكمال الأمر: توجد ${open.length} عملية تشغيل لم تُنجز أو تُتخطَّ بعد.`);
+      }
+    }
     const now = new Date().toISOString();
     const warehouseId = order.warehouseId;
     if (!warehouseId) throw new Error('أمر الإنتاج غير مرتبط بمخزن.');

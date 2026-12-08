@@ -1,3 +1,4 @@
+import type { RoutedRestaurantMenuService } from '../../../services/domains/restaurant/restaurantMenuLanOps';
 import React, { useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { Download, Upload } from 'lucide-react';
@@ -60,7 +61,7 @@ function mapRows(records: Record<string, unknown>[]): MenuImportRow[] {
 interface Props {
   open: boolean;
   onClose: () => void;
-  service: RestaurantMenuService;
+  service: RoutedRestaurantMenuService;
   onDone: () => void;
 }
 
@@ -96,7 +97,7 @@ export const MenuImportModal: React.FC<Props> = ({ open, onClose, service, onDon
       if (mapped.length === 0) throw new Error('لم يتم التعرف على أعمدة الملف. استخدم النموذج (SKU أو اسم المنتج على الأقل).');
       setFileName(file.name);
       setRows(mapped);
-      setPreview(service.importMenuItems(mapped, { dryRun: true }));
+      setPreview(await service.importMenuItems(mapped, { dryRun: true }));
     } catch (e: any) {
       reset();
       toast.error('تعذرت قراءة الملف', e?.message);
@@ -108,12 +109,12 @@ export const MenuImportModal: React.FC<Props> = ({ open, onClose, service, onDon
   const valid = preview.filter((r) => r.action !== 'ERROR').length;
   const failed = preview.length - valid;
 
-  const confirm = () => {
+  const confirm = async () => {
     setBusy(true);
     try {
       // Import only rows that passed validation (preview index === row index, so line numbers match the file).
       const okRows = rows.filter((_, i) => preview[i]?.action !== 'ERROR');
-      const result = service.importMenuItems(okRows);
+      const result = await service.importMenuItems(okRows);
       const errs = result.filter((r) => r.action === 'ERROR').length;
       toast.success(`تم الاستيراد: ${result.length - errs} صنف${errs ? ` — فشل ${errs}` : ''}`);
       onDone();

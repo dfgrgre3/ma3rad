@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { UserRound, Plus, Search, Filter, Phone, Mail, Building2, Tag, Calendar, X, Loader2, ArrowLeftRight, Trash2 } from 'lucide-react';
 import { CrmService, Lead, LeadStage } from '../../../services/domains/crm/CrmService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
@@ -95,7 +96,7 @@ export const LeadsPage: React.FC = () => {
     && matchesOperationalFieldFilters(lead.id, valuesByLead, fieldFilters),
   );
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
@@ -110,7 +111,7 @@ export const LeadsPage: React.FC = () => {
         estimatedValue: Number(form.estimatedValue) || 0,
         notes: form.notes || undefined,
       });
-      fieldService.setRecordValues('leads', created.id, values, 'create');
+      await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['leads', created.id, values, 'create']);
       setModalOpen(false);
       setValues({});
       setForm({ name: '', phone: '', email: '', city: '', source: 'WALK_IN', leadType: 'RETAIL', estimatedValue: '', notes: '' });
@@ -237,8 +238,8 @@ export const LeadsPage: React.FC = () => {
                         fields={fields}
                         initialValues={valuesByLead[lead.id] || {}}
                         canEdit={canUpdate}
-                        onSave={(next) => {
-                          fieldService.setRecordValues('leads', lead.id, next, 'update');
+                        onSave={async (next) => {
+                          await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['leads', lead.id, next, 'update']);
                           setValuesByLead((previous) => ({ ...previous, [lead.id]: next }));
                         }}
                       />

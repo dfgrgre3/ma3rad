@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import {
   Building2, Check, ChevronDown, Loader2, MapPin, Pencil,
   Phone, Plus, Power, RefreshCw, Search, ShieldCheck, Smartphone, Star,
@@ -22,6 +23,7 @@ import { OperationalFieldsForm } from '../../../components/products/OperationalF
 import { OperationalFieldsSummary } from '../../../components/products/OperationalFieldsSummary';
 import { OperationalFieldsRecordEditor } from '../../../components/products/OperationalFieldsRecordEditor';
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
+import { createRoutedOperationsService } from '../../../services/domains/operations/operationsLanOps';
 
 type BranchStatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
 type ManagementTab = 'overview' | 'warehouses' | 'users' | 'sites';
@@ -72,7 +74,7 @@ const inputClass =
 
 export const BranchesPage: React.FC = () => {
   const pageCopy = useActivityPageCopy('operations');
-  const operations = useMemo(() => new OperationsService(), []);
+  const operations = useMemo(() => createRoutedOperationsService(), []);
   const branchService = useMemo(() => new BranchService(), []);
   const fieldService = useMemo(() => new OperationalFieldService(), []);
   const branchAccess = useMemo(() => new BranchAccessService(), []);
@@ -201,7 +203,7 @@ export const BranchesPage: React.FC = () => {
     setFormOpen(true);
   };
 
-  const submitForm = (event: React.FormEvent) => {
+  const submitForm = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
     try {
@@ -220,10 +222,10 @@ export const BranchesPage: React.FC = () => {
           managerId: form.managerId || null,
           isDefault: form.isDefault,
         });
-        fieldService.setRecordValues('branches', editing.id, operationalFieldValues, 'update');
+        await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['branches', editing.id, operationalFieldValues, 'update']);
         toast.success('تم تحديث بيانات الفرع.');
       } else {
-        const created = operations.createBranch({
+        const created = await operations.createBranch({
           name: form.name,
           phone: form.phone,
           phone2: form.phone2,
@@ -236,7 +238,7 @@ export const BranchesPage: React.FC = () => {
           deviceName: form.deviceName,
           isDefault: form.isDefault,
         });
-        fieldService.setRecordValues('branches', created.id, operationalFieldValues, 'create');
+        await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['branches', created.id, operationalFieldValues, 'create']);
         setCreatedActivation({
           branchName: created.name,
           activationCode: created.activationCode || '—',
@@ -256,12 +258,12 @@ export const BranchesPage: React.FC = () => {
     }
   };
 
-  const changeStatus = (branch: Branch) => {
+  const changeStatus = async (branch: Branch) => {
     try {
       if (branch.isActive) {
-        operations.toggleBranch(branch.id, false);
+        await operations.toggleBranch(branch.id, false);
       } else {
-        operations.toggleBranch(branch.id, true);
+        await operations.toggleBranch(branch.id, true);
       }
       toast.success(branch.isActive ? 'تم تعطيل الفرع.' : 'تم تفعيل الفرع.');
       load();
@@ -497,8 +499,8 @@ export const BranchesPage: React.FC = () => {
                     fields={operationalFields}
                     initialValues={valuesByBranch[branch.id] || {}}
                     canEdit={canUpdate}
-                    onSave={(values) => {
-                      fieldService.setRecordValues('branches', branch.id, values, 'update');
+                    onSave={async (values) => {
+                      await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['branches', branch.id, values, 'update']);
                       setValuesByBranch((previous) => ({ ...previous, [branch.id]: values }));
                     }}
                   />

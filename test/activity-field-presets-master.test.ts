@@ -33,7 +33,7 @@ test('select presets always declare options', () => {
   }
 });
 
-test('logistics gains vehicle fields, ceramics gains lead fields', () => {
-  assert.ok(getActivityFieldPresets('logistics').some((p) => p.entityType === 'vehicles'));
+test('manufacturing gains warehouse fields, ceramics gains lead fields', () => {
+  assert.ok(getActivityFieldPresets('manufacturing').some((p) => p.entityType === 'warehouses'));
   assert.ok(getActivityFieldPresets('ceramics').some((p) => p.entityType === 'leads'));
 });

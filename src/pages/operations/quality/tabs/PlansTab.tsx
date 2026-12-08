@@ -56,7 +56,7 @@ export const PlansTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =
     setShowForm(true);
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const payload = {
       productId: form.productId || undefined, itemName: form.itemName, stage: form.stage,
@@ -65,15 +65,15 @@ export const PlansTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =
       acceptCriteria: form.acceptCriteria || undefined, rejectCriteria: form.rejectCriteria || undefined,
       notes: form.notes || undefined,
     };
-    if (editing) qms.updatePlan(editing.id, payload as any);
-    else qms.createPlan(payload as any);
+    if (editing) await qms.updatePlan(editing.id, payload as any);
+    else await qms.createPlan(payload as any);
     setShowForm(false); reload(); onChanged();
   };
 
-  const addChar = (e: React.FormEvent) => {
+  const addChar = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!charPlan || !charForm.name.trim()) return;
-    qms.addCharacteristic(charPlan.id, {
+    await qms.addCharacteristic(charPlan.id, {
       name: charForm.name, specMin: charForm.specMin ? Number(charForm.specMin) : null,
       specMax: charForm.specMax ? Number(charForm.specMax) : null, unit: charForm.unit || undefined,
       method: charForm.method || undefined, measurementToolId: charForm.measurementToolId || null,
@@ -128,10 +128,10 @@ export const PlansTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =
                       <button title="تعديل" onClick={() => openEdit(p)} className="rounded p-1 text-muted hover:bg-surface-muted hover:text-primary"><Pencil className="h-3.5 w-3.5" /></button>
                       <button title="الخصائص" onClick={() => { setCharPlan(qms.getPlan(p.id)); }} className="rounded p-1 text-muted hover:bg-surface-muted hover:text-primary"><Ruler className="h-3.5 w-3.5" /></button>
                       {p.status === 'DRAFT' && (
-                        <button title="اعتماد الخطة" onClick={() => { qms.setPlanStatus(p.id, 'ACTIVE'); reload(); onChanged(); }} className="rounded p-1 text-muted hover:bg-success-soft hover:text-success"><CheckCircle2 className="h-3.5 w-3.5" /></button>
+                        <button title="اعتماد الخطة" onClick={async () => { await qms.setPlanStatus(p.id, 'ACTIVE'); reload(); onChanged(); }} className="rounded p-1 text-muted hover:bg-success-soft hover:text-success"><CheckCircle2 className="h-3.5 w-3.5" /></button>
                       )}
                       {p.status !== 'RETIRED' && (
-                        <button title="إصدار نسخة جديدة" onClick={() => { qms.newPlanVersion(p.id); reload(); onChanged(); }} className="rounded p-1 text-muted hover:bg-surface-muted hover:text-primary"><Copy className="h-3.5 w-3.5" /></button>
+                        <button title="إصدار نسخة جديدة" onClick={async () => { await qms.newPlanVersion(p.id); reload(); onChanged(); }} className="rounded p-1 text-muted hover:bg-surface-muted hover:text-primary"><Copy className="h-3.5 w-3.5" /></button>
                       )}
                     </div>
                   </td>
@@ -163,7 +163,7 @@ export const PlansTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =
                       <td className="px-2 py-1.5">{c.method || '—'}</td>
                       <td className="px-2 py-1.5 text-center">{c.required ? 'نعم' : 'لا'}</td>
                       <td className="px-2 py-1.5">
-                        <button onClick={() => { qms.removeCharacteristic(c.id); setCharPlan(qms.getPlan(charPlan.id)); reload(); }} className="text-danger hover:opacity-70"><Trash2 className="h-3.5 w-3.5" /></button>
+                        <button onClick={async () => { await qms.removeCharacteristic(c.id); setCharPlan(qms.getPlan(charPlan.id)); reload(); }} className="text-danger hover:opacity-70"><Trash2 className="h-3.5 w-3.5" /></button>
                       </td>
                     </tr>
                   ))}

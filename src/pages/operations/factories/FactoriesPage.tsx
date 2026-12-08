@@ -20,11 +20,12 @@ import { useToast } from '../../../components/ui/Toast';
 import { SiteService, type OrgTreeCompany } from '../../../services/domains/organization/SiteService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
-import { EmployeeOrganizationService } from '../../../services/domains/hr/EmployeeOrganizationService';
+import { createRoutedEmployeeOrganizationService } from '../../../services/domains/hr/hrLanOps';
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
 import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { OperationsShiftService } from '../../../services/domains/operations/OperationsShiftService';
 import type { OrgSite, OrgSiteInput } from '../../../types';
+import { createRoutedOperationsShiftService } from '../../../services/domains/operations/operationsLanOps';
 
 interface FactoryForm {
   name: string;
@@ -72,9 +73,9 @@ const CHILD_LABELS: Record<ChildEntity, { title: string; button: string; icon: R
 
 export const FactoriesPage: React.FC = () => {
   const siteService = useMemo(() => new SiteService(), []);
-  const hrOrg = useMemo(() => new EmployeeOrganizationService(), []);
+  const hrOrg = useMemo(() => createRoutedEmployeeOrganizationService(), []);
   const manufacturing = useMemo(() => createRoutedManufacturingService(), []);
-  const shifts = useMemo(() => new OperationsShiftService(), []);
+  const shifts = useMemo(() => createRoutedOperationsShiftService(), []);
   const toast = useToast();
   const currentUser = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(currentUser, 'ui.branches.sites.create');
@@ -248,7 +249,7 @@ export const FactoriesPage: React.FC = () => {
         await Promise.resolve(hrOrg.createCostCenter({ code: childForm.code.trim(), name, branchId, siteId }));
         toast.success('تمت إضافة مركز التكلفة');
       } else {
-        await Promise.resolve(shifts.saveShiftDefinition({
+        await Promise.resolve(await shifts.saveShiftDefinition({
           name,
           branchId,
           location: structureSite.name,

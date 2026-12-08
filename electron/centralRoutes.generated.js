@@ -3,7 +3,7 @@
  * Source: central-server/routeManifest.js
  * Regenerate with: node central-server/scripts/generate-routes.mjs
  *
- * 263 allowlisted endpoint pattern(s).
+ * 275 allowlisted endpoint pattern(s).
  */
 
 const ROUTE_DEFINITIONS = [
@@ -622,6 +622,12 @@ const ROUTE_DEFINITIONS = [
     "pattern": "/api/v1/admin/integrations/restaurant/delivery-webhook/events",
     "methods": [
       "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/integrations/restaurant/payment-webhook/:gateway",
+    "methods": [
+      "_ALL"
     ]
   },
   {
@@ -1432,6 +1438,30 @@ const ROUTE_DEFINITIONS = [
     ]
   },
   {
+    "pattern": "/api/v1/tenant/v1/delivery-events",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/delivery-events/:id/ack",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/payment-events",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/payment-events/:id/ack",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
     "pattern": "/api/v1/tenant/v1/sync/push",
     "methods": [
       "POST"
@@ -1439,6 +1469,12 @@ const ROUTE_DEFINITIONS = [
   },
   {
     "pattern": "/api/v1/tenant/v1/sync/pull",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/sync/snapshot",
     "methods": [
       "GET"
     ]
@@ -1481,6 +1517,43 @@ const ROUTE_DEFINITIONS = [
   },
   {
     "pattern": "/api/v1/tenant/v1/erp/:entityType/:entityId/history",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/sales/invoices",
+    "methods": [
+      "GET",
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/sales/stock/import",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/sales/stock",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/sales/treasury",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/sales/journal",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/tenant/v1/sales/customers",
     "methods": [
       "GET"
     ]

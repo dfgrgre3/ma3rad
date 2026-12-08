@@ -13,6 +13,7 @@ import { ConfirmModal } from '../shared/ConfirmModal';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { createRoutedRestaurantMenuService } from '../../../services/domains/restaurant/restaurantMenuLanOps';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 
@@ -23,7 +24,7 @@ const emptyMod: ModForm = { name: '', price: 0, sortOrder: 0 };
 
 export const RestaurantModifiersPage: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new RestaurantMenuService(), []);
+  const service = useMemo(() => createRoutedRestaurantMenuService(), []);
   const [loading, setLoading] = useState(true);
   const [pendingConfirm, setPendingConfirm] = useState<{ title: string; message: string; run: () => void } | null>(null);
 
@@ -56,21 +57,21 @@ export const RestaurantModifiersPage: React.FC = () => {
   const selected = groups.find((g) => g.id === selectedId) ?? null;
   const linkedItems = selected ? menuItems.filter((m) => m.modifierGroupIds.includes(selected.id)) : [];
 
-  const saveLinks = () => {
+  const saveLinks = async () => {
     if (!selected) return;
     try {
-      service.setGroupMenuItems(selected.id, linkIds);
+      await service.setGroupMenuItems(selected.id, linkIds);
       toast.success('تم ربط المجموعة بالمنتجات');
       setLinkOpen(false); load();
     } catch (e: any) { toast.error('تعذر الربط', e?.message); }
   };
 
-  const saveGroup = () => {
+  const saveGroup = async () => {
     if (!groupForm) return;
     setBusy(true);
     try {
       const { selection, ...rest } = groupForm;
-      service.saveModifierGroup({
+      await service.saveModifierGroup({
         ...rest,
         // single choice = exactly one selectable option; multiple = caller-defined max (0 = unlimited)
         maxSelect: selection === 'SINGLE' ? 1 : rest.maxSelect === 1 ? 0 : rest.maxSelect,
@@ -82,11 +83,11 @@ export const RestaurantModifiersPage: React.FC = () => {
     finally { setBusy(false); }
   };
 
-  const saveMod = () => {
+  const saveMod = async () => {
     if (!modForm || !selectedId) return;
     setBusy(true);
     try {
-      service.saveModifier({ ...modForm, groupId: selectedId });
+      await service.saveModifier({ ...modForm, groupId: selectedId });
       toast.success('تم حفظ الإضافة');
       setModForm(null); load();
     } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
@@ -143,7 +144,7 @@ export const RestaurantModifiersPage: React.FC = () => {
                     <Button size="sm" variant="ghost" iconOnly title="تعديل المجموعة" leadingIcon={<Pencil size={14} />}
                       onClick={() => setGroupForm({ id: selected.id, name: selected.name, isRequired: selected.isRequired, selection: selected.maxSelect === 1 ? 'SINGLE' : 'MULTI', minSelect: selected.minSelect, maxSelect: selected.maxSelect, freeSelectCount: selected.freeSelectCount, sortOrder: selected.sortOrder })} />
                     <Button size="sm" variant="ghost" iconOnly title="حذف المجموعة" leadingIcon={<Trash2 size={14} className="text-danger" />}
-                      onClick={() => setPendingConfirm({ title: 'حذف مجموعة', message: `حذف المجموعة «${selected.name}» وكل إضافاتها؟`, run: () => { try { service.deleteModifierGroup(selected.id); setSelectedId(''); load(); } catch (e: any) { toast.error(e?.message); } } })} />
+                      onClick={() => setPendingConfirm({ title: 'حذف مجموعة', message: `حذف المجموعة «${selected.name}» وكل إضافاتها؟`, run: async () => { try { await service.deleteModifierGroup(selected.id); setSelectedId(''); load(); } catch (e: any) { toast.error(e?.message); } } })} />
                     <Button size="sm" variant="secondary" leadingIcon={<Link2 size={14} />} onClick={() => { setLinkIds(linkedItems.map((m) => m.id)); setLinkOpen(true); }}>ربط بمنتجات</Button>
                     <Button size="sm" variant="primary" leadingIcon={<Plus size={14} />} onClick={() => setModForm({ ...emptyMod, sortOrder: selected.modifiers.length })}>إضافة</Button>
                   </div>
@@ -166,7 +167,7 @@ export const RestaurantModifiersPage: React.FC = () => {
                         <td className="py-2 font-medium">{m.name}</td>
                         <td className="py-2">{m.priceMinor > 0 ? `+${currency.format(m.priceMinor / 100)}` : 'مجاني'}</td>
                         <td className="py-2">
-                          <button onClick={() => { try { service.saveModifier({ id: m.id, groupId: selected.id, name: m.name, price: m.priceMinor / 100, sortOrder: m.sortOrder, isActive: !m.isActive }); load(); } catch (e: any) { toast.error(e?.message); } }}>
+                          <button onClick={async () => { try { await service.saveModifier({ id: m.id, groupId: selected.id, name: m.name, price: m.priceMinor / 100, sortOrder: m.sortOrder, isActive: !m.isActive }); load(); } catch (e: any) { toast.error(e?.message); } }}>
                             {m.isActive ? <ToggleRight size={20} className="text-success" /> : <ToggleLeft size={20} className="text-muted" />}
                           </button>
                         </td>
@@ -175,7 +176,7 @@ export const RestaurantModifiersPage: React.FC = () => {
                             <Button size="sm" variant="ghost" iconOnly leadingIcon={<Pencil size={13} />}
                               onClick={() => setModForm({ id: m.id, name: m.name, price: m.priceMinor / 100, sortOrder: m.sortOrder })} />
                             <Button size="sm" variant="ghost" iconOnly leadingIcon={<Trash2 size={13} className="text-danger" />}
-                              onClick={() => setPendingConfirm({ title: 'حذف إضافة', message: `حذف الإضافة «${m.name}»؟`, run: () => { try { service.deleteModifier(m.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
+                              onClick={() => setPendingConfirm({ title: 'حذف إضافة', message: `حذف الإضافة «${m.name}»؟`, run: async () => { try { await service.deleteModifier(m.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
                           </div>
                         </td>
                       </tr>

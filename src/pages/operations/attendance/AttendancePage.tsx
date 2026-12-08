@@ -14,6 +14,7 @@ import {
   type AttendanceEntry,
   type AttendanceReportRow,
 } from '../../../services/domains/hr/AttendanceService';
+import { createRoutedAttendanceService } from '../../../services/domains/hr/hrLanOps';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { localDateString } from '../../../utils/shared/date';
@@ -109,6 +110,8 @@ function addOneDay(date: string): string {
   return next.toISOString().slice(0, 10);
 }
 
+const routedAttendance = createRoutedAttendanceService();
+
 export const AttendancePage: React.FC = () => {
   const [date, setDate] = useState(today());
   const [period, setPeriod] = useState(today().slice(0, 7));
@@ -172,12 +175,12 @@ export const AttendancePage: React.FC = () => {
     || PermissionService.can(AuthService.getCurrentUser(), 'ui.employees.employees.manage');
   const canExport = PermissionService.can(AuthService.getCurrentUser(), 'employees.attendance.export');
 
-  const runAction = (key: string, action: () => void, message?: string) => {
+  const runAction = async (key: string, action: () => unknown, message?: string) => {
     setBusy(key);
     setError(null);
     setNotice(null);
     try {
-      action();
+      await action();
       if (message) setNotice(message);
       load();
     } catch (reason) {
@@ -210,11 +213,11 @@ export const AttendancePage: React.FC = () => {
     notes: record?.notes ?? '',
   });
 
-  const saveManual = (employee: AttendanceEmployee, record?: AttendanceEntry) => {
+  const saveManual = async (employee: AttendanceEmployee, record?: AttendanceEntry) => {
     const form = getForm(employee.id, record);
     const checkInAt = form.checkIn ? `${date}T${form.checkIn}:00` : null;
     const checkOutDate = form.checkIn && form.checkOut && form.checkOut < form.checkIn ? addOneDay(date) : date;
-    const result = AttendanceService.saveManualRecord({
+    const result = await routedAttendance.saveManualRecord({
       employeeId: employee.id,
       date,
       status: form.status,
@@ -277,7 +280,7 @@ export const AttendancePage: React.FC = () => {
         checkIn: cells[indices.checkIn] ?? '',
         checkOut: cells[indices.checkOut] ?? '',
       }));
-      const result = AttendanceService.importPunches(rows);
+      const result = await routedAttendance.importPunches(rows);
       setNotice(`تم استيراد ${result.imported} سجل، وأُرسل ${result.pendingApproval} سجل للموافقة.`);
       setImportErrors(result.errors);
       load();
@@ -324,8 +327,8 @@ export const AttendancePage: React.FC = () => {
           title="الحضور والانصراف"
           description="سجل زمني، ورديات، استراحات وتصحيحات معتمدة"
           actions={tab === 'daily' && canManage && (
-            <ActivityGate element="check-in"><button onClick={() => filtered.filter((employee) => !recordsByEmployee.has(employee.id)).forEach((employee) => {
-              try { AttendanceService.saveManualRecord({ employeeId: employee.id, date, status: 'PRESENT' }); }
+            <ActivityGate element="check-in"><button onClick={() => filtered.filter((employee) => !recordsByEmployee.has(employee.id)).forEach(async (employee) => {
+              try { await routedAttendance.saveManualRecord({ employeeId: employee.id, date, status: 'PRESENT' }); }
               catch (reason) { setError(reason instanceof Error ? reason.message : 'تعذر تسجيل الموظفين.'); }
             })} className="px-4 py-2 bg-success hover:bg-success text-white rounded-xl text-sm font-bold">
               تسجيل غير المسجلين حاضرين
@@ -462,19 +465,19 @@ export const AttendancePage: React.FC = () => {
                         render: ({ employee, record }) => (
                           <div className="flex flex-wrap gap-1">
                             {!record?.checkInAt && <button disabled={!canManage || date !== today() || busy === employee.id}
-                              onClick={() => runAction(employee.id, () => AttendanceService.punchIn(employee.id))}
+                              onClick={() => runAction(employee.id, () => routedAttendance.punchIn(employee.id))}
                               className="px-2 py-1 rounded-lg bg-success-soft text-success text-[10px] font-bold disabled:opacity-40"><Clock3 className="inline w-3 h-3 ml-1" />دخول</button>}
                             {!!record?.checkInAt && !record.checkOutAt && <button disabled={!canManage || date !== today() || busy === employee.id}
-                              onClick={() => runAction(employee.id, () => AttendanceService.punchOut(employee.id))}
+                              onClick={() => runAction(employee.id, () => routedAttendance.punchOut(employee.id))}
                               className="px-2 py-1 rounded-lg bg-danger-soft text-danger text-[10px] font-bold disabled:opacity-40">انصراف</button>}
                             {!!record?.checkInAt && !record.checkOutAt && !record.activeBreak && <button disabled={!canManage || date !== today()}
-                              onClick={() => runAction(employee.id, () => AttendanceService.startBreak(employee.id))}
+                              onClick={() => runAction(employee.id, () => routedAttendance.startBreak(employee.id))}
                               className="px-2 py-1 rounded-lg bg-accent-soft text-primary text-[10px] font-bold disabled:opacity-40"><Coffee className="inline w-3 h-3 ml-1" />استراحة</button>}
                             {!!record?.activeBreak && <button disabled={!canManage || date !== today()}
-                              onClick={() => runAction(employee.id, () => AttendanceService.endBreak(employee.id))}
+                              onClick={() => runAction(employee.id, () => routedAttendance.endBreak(employee.id))}
                               className="px-2 py-1 rounded-lg bg-warning-soft text-warning text-[10px] font-bold disabled:opacity-40">إنهاء الاستراحة</button>}
                             {!!record?.overtimeMinutes && !record.overtimeApproved && canApprove && <button disabled={busy === record.id}
-                              onClick={() => runAction(record.id, () => AttendanceService.approveOvertime(record.id))}
+                              onClick={() => runAction(record.id, () => routedAttendance.approveOvertime(record.id))}
                               className="px-2 py-1 rounded-lg bg-accent-soft text-primary text-[10px] font-bold">اعتماد الإضافي</button>}
                           </div>
                         ),
@@ -557,8 +560,8 @@ export const AttendancePage: React.FC = () => {
                         {proposed.notes && <div className="text-xs text-muted">{proposed.notes}</div>}
                       </div>
                       {canApprove ? <div className="flex gap-2">
-                        <button onClick={() => runAction(request.id, () => AttendanceService.decideCorrection(request.id, true), 'تم اعتماد التصحيح.')} className="rounded-lg bg-success px-3 py-2 text-xs font-bold text-white"><ShieldCheck className="inline w-3 h-3 ml-1" />اعتماد</button>
-                        <button onClick={() => runAction(request.id, () => AttendanceService.decideCorrection(request.id, false), 'تم رفض التصحيح.')} className="rounded-lg bg-danger-soft px-3 py-2 text-xs font-bold text-danger">رفض</button>
+                        <button onClick={() => runAction(request.id, () => routedAttendance.decideCorrection(request.id, true), 'تم اعتماد التصحيح.')} className="rounded-lg bg-success px-3 py-2 text-xs font-bold text-white"><ShieldCheck className="inline w-3 h-3 ml-1" />اعتماد</button>
+                        <button onClick={() => runAction(request.id, () => routedAttendance.decideCorrection(request.id, false), 'تم رفض التصحيح.')} className="rounded-lg bg-danger-soft px-3 py-2 text-xs font-bold text-danger">رفض</button>
                       </div> : <span className="text-xs text-warning">يتطلب اعتماد مستخدم مخول</span>}
                     </div>;
                   })}

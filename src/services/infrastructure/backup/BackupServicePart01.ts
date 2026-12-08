@@ -321,10 +321,54 @@ public async restoreBackupFromFile(
       return this.db.readImportTablesBinary(bytes);
     }
 
+  /** Persists the offsite result and raises a notification when the copy is local-only. */
+  private recordOffsiteOutcome(
+    actions: Array<{ type: string; status: string; description: string }>,
+    path: string | null,
+  ): { status: 'COMPLETE' | 'FAILED' | 'NOT_CONFIGURED'; warning?: string } {
+    const external = actions.filter((a) => a.type === 'offsite' || a.type === 'external');
+    const done = external.some((a) => a.status === 'complete');
+    const failed = external.filter((a) => a.status === 'failed');
+    let outcome: { status: 'COMPLETE' | 'FAILED' | 'NOT_CONFIGURED'; warning?: string };
+    if (done && failed.length === 0) outcome = { status: 'COMPLETE' };
+    else if (failed.length > 0) outcome = { status: 'FAILED', warning: failed.map((a) => a.description).join(' ') };
+    else outcome = { status: 'NOT_CONFIGURED', warning: 'لم تُنسخ النسخة الاحتياطية خارج هذا الجهاز: لا توجد وجهة خارجية مهيأة.' };
+    try {
+      this.db.run(
+        `INSERT OR REPLACE INTO system_settings (key, value) VALUES ('lastBackupOffsite', ?)`,
+        [JSON.stringify({ ...outcome, path, at: new Date().toISOString() })],
+      );
+      if (outcome.status !== 'COMPLETE') {
+        const open = this.db.query<{ id: string }>(
+          `SELECT id FROM notifications WHERE type = 'BACKUP_OFFSITE_FAILED' AND is_read = 0 LIMIT 1`, [],
+        )[0];
+        if (!open) {
+          this.db.run(
+            `INSERT INTO notifications (id, user_id, type, title, message) VALUES (?, NULL, 'BACKUP_OFFSITE_FAILED', ?, ?)`,
+            [`ntf_${uuidv4().substring(0, 8)}`, 'النسخة الاحتياطية محلية فقط', outcome.warning || ''],
+          );
+        }
+      }
+    } catch (error) {
+      console.warn('Failed to record offsite backup outcome:', error);
+    }
+    return outcome;
+  }
+
+  /** Last recorded offsite outcome, or null if no backup ran yet. */
+  public getLastOffsiteOutcome(): { status: string; warning?: string; at?: string } | null {
+    try {
+      const raw = this.db.query<{ value: string }>(`SELECT value FROM system_settings WHERE key = 'lastBackupOffsite'`, [])[0]?.value;
+      return raw ? JSON.parse(raw) : null;
+    } catch { return null; }
+  }
+
   public async createLocalSnapshot(label = 'manual', actor?: { id: string; fullName: string }): Promise<{
     ok: boolean;
     path?: string;
     error?: string;
+    /** BACKUP-01: local success does not imply the copy left this device. */
+    offsite?: { status: 'COMPLETE' | 'FAILED' | 'NOT_CONFIGURED'; warning?: string };
     strategy?: {
       actions: Array<{ type: string; target: string | null; status: string; description: string }>;
       recommendations: Array<{ type: string; action: string }>;
@@ -334,7 +378,9 @@ public async restoreBackupFromFile(
     if (!api?.backup) return { ok: false, error: 'النسخ التلقائي متاح داخل تطبيق سطح المكتب فقط' };
 
     await this.db.flush();
-    const result = await api.backup(label);
+    const result = (await api.backup(label)) as Awaited<ReturnType<NonNullable<typeof api.backup>>> & {
+      offsite?: { status: 'COMPLETE' | 'FAILED' | 'NOT_CONFIGURED'; warning?: string };
+    };
     if (result?.ok) {
       this.db.run(
         `INSERT INTO backup_history (id, file_name, file_path, file_size_bytes, backup_type, status)
@@ -347,12 +393,13 @@ public async restoreBackupFromFile(
           label.toUpperCase(),
         ]
       );
+      result.offsite = this.recordOffsiteOutcome(result.strategy?.actions || [], result.path || null);
       new AuditService().log({
         userId: actor?.id || 'system',
         userName: actor?.fullName || 'النظام',
         action: 'نسخة احتياطية تلقائية',
         module: 'SYSTEM',
-        newValues: JSON.stringify({ path: result.path, bytes: result.bytes }),
+        newValues: JSON.stringify({ path: result.path, bytes: result.bytes, offsite: result.offsite?.status }),
       });
     } else {
       this.db.run(
@@ -377,6 +424,9 @@ public async runAutoBackupIfDue(intervalHours: number): Promise<{
         (action) => action.type === 'offsite' || action.type === 'external'
       ) || [];
       const failedExternalActions = externalActions.filter((action) => action.status !== 'complete');
+      if (result.ok && result.offsite && result.offsite.status !== 'COMPLETE' && !failedExternalActions.length) {
+        return { created: true, path: result.path, externalBackupWarning: result.offsite.warning };
+      }
       return {
         created: Boolean(result.ok),
         path: result.path,

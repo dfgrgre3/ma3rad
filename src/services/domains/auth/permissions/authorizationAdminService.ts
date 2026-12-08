@@ -15,6 +15,23 @@ export interface AmountLimit {
   onExceed: 'DENY' | 'REQUIRE_APPROVAL';
 }
 
+export interface PermissionCondition {
+  id: string;
+  permissionCode: string;
+  scopeType: 'ROLE' | 'USER';
+  scopeId: string;
+  allowedStatuses: string[];
+  blockedStatuses: string[];
+  daysOfWeek: number[];
+  timeFrom: string;
+  timeTo: string;
+  departmentIds: string[];
+  onViolation: 'DENY' | 'REQUIRE_APPROVAL';
+  overridePermission: string;
+  note: string;
+  isActive: boolean;
+}
+
 export interface WarehouseGrant {
   userId: string;
   warehouseId: string;
@@ -154,5 +171,104 @@ export class AuthorizationAdminService {
     return this.db().query<{ id: string; name: string }>(
       'SELECT id, name FROM warehouses ORDER BY name'
     );
+  }
+
+  // ── شروط السياق (حالة السجل / وقت العمل / القسم) ───────────────
+
+  private static parseList(raw: unknown): string[] {
+    try {
+      const parsed = JSON.parse(String(raw ?? '[]'));
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public static listConditions(scopeType?: 'ROLE' | 'USER', scopeId?: string): PermissionCondition[] {
+    const db = this.db();
+    try {
+      const clauses: string[] = [];
+      const params: string[] = [];
+      if (scopeType) { clauses.push('scope_type = ?'); params.push(scopeType); }
+      if (scopeId) { clauses.push('scope_id = ?'); params.push(scopeId); }
+      const rows = db.query<Record<string, any>>(
+        `SELECT * FROM permission_conditions ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
+         ORDER BY scope_type, scope_id, permission_code`,
+        params
+      );
+      return rows.map((r) => ({
+        id: r.id,
+        permissionCode: r.permission_code,
+        scopeType: r.scope_type,
+        scopeId: r.scope_id,
+        allowedStatuses: this.parseList(r.allowed_statuses),
+        blockedStatuses: this.parseList(r.blocked_statuses),
+        daysOfWeek: this.parseList(r.days_of_week).map(Number),
+        timeFrom: r.time_from ?? '',
+        timeTo: r.time_to ?? '',
+        departmentIds: this.parseList(r.department_ids),
+        onViolation: r.on_violation,
+        overridePermission: r.override_permission ?? '',
+        note: r.note ?? '',
+        isActive: Number(r.is_active) === 1,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  public static saveCondition(input: Omit<PermissionCondition, 'id' | 'isActive'> & { id?: string; isActive?: boolean }): string {
+    this.requireManage();
+    const code = input.permissionCode.trim();
+    if (!code) throw new Error('كود الصلاحية مطلوب.');
+    if (!input.scopeId) throw new Error('حدد الدور أو المستخدم.');
+    const hhmm = /^([01]?\d|2[0-3]):[0-5]\d$/;
+    const from = input.timeFrom.trim();
+    const to = input.timeTo.trim();
+    if ((from && !hhmm.test(from)) || (to && !hhmm.test(to))) throw new Error('صيغة الوقت HH:MM.');
+    if (Boolean(from) !== Boolean(to)) throw new Error('حدد بداية ونهاية وقت العمل معاً.');
+    const days = [...new Set(input.daysOfWeek.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))];
+    const list = (values: string[]) => {
+      const clean = [...new Set(values.map((v) => v.trim()).filter(Boolean))];
+      return clean.length ? JSON.stringify(clean) : null;
+    };
+    const allowed = list(input.allowedStatuses);
+    const blocked = list(input.blockedStatuses);
+    const departments = list(input.departmentIds);
+    if (!allowed && !blocked && !days.length && !from && !departments) {
+      throw new Error('أضف شرطاً واحداً على الأقل (حالة/أيام/وقت/قسم).');
+    }
+    const db = this.db();
+    const id = input.id || `cond_${uuidv4().substring(0, 8)}`;
+    const values = [
+      code, input.scopeType, input.scopeId, allowed, blocked,
+      days.length ? JSON.stringify(days.map(String)) : null,
+      from || null, to || null, departments, input.onViolation,
+      input.overridePermission.trim() || null, input.note.trim() || null, input.isActive === false ? 0 : 1,
+    ];
+    const exists = db.query('SELECT 1 FROM permission_conditions WHERE id = ?', [id]).length > 0;
+    if (exists) {
+      db.run(
+        `UPDATE permission_conditions SET permission_code=?, scope_type=?, scope_id=?, allowed_statuses=?, blocked_statuses=?,
+           days_of_week=?, time_from=?, time_to=?, department_ids=?, on_violation=?, override_permission=?, note=?, is_active=?
+         WHERE id = ?`,
+        [...values, id]
+      );
+    } else {
+      db.run(
+        `INSERT INTO permission_conditions (permission_code, scope_type, scope_id, allowed_statuses, blocked_statuses,
+           days_of_week, time_from, time_to, department_ids, on_violation, override_permission, note, is_active, id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [...values, id]
+      );
+    }
+    this.audit(exists ? 'تعديل شرط صلاحية' : 'إضافة شرط صلاحية', id, null, input);
+    return id;
+  }
+
+  public static deleteCondition(id: string): void {
+    this.requireManage();
+    this.db().run('DELETE FROM permission_conditions WHERE id = ?', [id]);
+    this.audit('حذف شرط صلاحية', id, null, null);
   }
 }

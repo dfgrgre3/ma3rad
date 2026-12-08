@@ -7,6 +7,9 @@ import {
   HrReportsService, REPORT_DEFINITIONS, REPORT_GROUPS,
   ReportFilters, ReportGroupId, ReportPreset, ReportResult, ReportSchedule,
 } from '../../../services/domains/hr/HrReportsService';
+import { createRoutedHrReportsService } from '../../../services/domains/hr/hrLanOps';
+
+const routedHrReportsService = createRoutedHrReportsService();
 
 export const HrReportsPage: React.FC = () => {
   const [activeGroup, setActiveGroup] = useState<ReportGroupId>('employees');
@@ -38,7 +41,7 @@ export const HrReportsPage: React.FC = () => {
     }
   };
 
-  const run = (repId = selectedReportId) => {
+  const run = async (repId = selectedReportId) => {
     setError(null);
     try {
       setResult(HrReportsService.runReport(repId, filters));
@@ -66,18 +69,18 @@ export const HrReportsPage: React.FC = () => {
     setNotice('تم تصدير التقرير بصيغة Excel/CSV.');
   };
 
-  const savePreset = () => {
+  const savePreset = async () => {
     const name = window.prompt('اسم إعداد التقرير المحفوظ:');
     if (!name?.trim()) return;
-    HrReportsService.savePreset(selectedReportId, name.trim(), filters);
+    await routedHrReportsService.savePreset(selectedReportId, name.trim(), filters);
     loadMeta();
     setNotice('تم حفظ إعداد التقرير.');
   };
 
-  const scheduleReport = () => {
+  const scheduleReport = async () => {
     const recipients = window.prompt('البريد الإلكتروني أو المستلمون:', 'hr@factory.com');
     if (!recipients?.trim()) return;
-    HrReportsService.createSchedule(selectedReportId, selectedReport?.title || selectedReportId, 'MONTHLY', recipients.trim(), new Date().toISOString().slice(0, 10));
+    await routedHrReportsService.createSchedule(selectedReportId, selectedReport?.title || selectedReportId, 'MONTHLY', recipients.trim(), new Date().toISOString().slice(0, 10));
     loadMeta();
     setNotice('تمت جدولة التقرير الدوري.');
   };

@@ -85,7 +85,7 @@ export function syncFromHost(): Promise<void> {
       if (pendingOfflineCount() > 0) throw new Error('توجد فواتير غير متصلة لم تُرسل بعد — لن تُستبدل البيانات المحلية قبل إرسالها.');
       const bytes = await api()?.snapshot?.();
       if (!bytes?.length) throw new Error('لم يُستلم أي بيانات من الجهاز الرئيسي.');
-      DatabaseManager.getInstance().importDatabaseBytes(new Uint8Array(bytes));
+      DatabaseManager.getInstance().importDatabaseBytes(new Uint8Array(bytes), { preserveLocal: true });
       lastSyncAt = new Date().toISOString();
       lastError = null;
       state = 'idle';

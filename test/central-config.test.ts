@@ -174,10 +174,10 @@ test('central config applier maps activity type and allowed modules into setting
   await DatabaseManager.getInstance().initialize();
   clearCentralConfig();
 
-  setCentralConfig({ activityType: 'electronics', allowedModules: ['sales'] });
+  setCentralConfig({ activityType: 'showroom', allowedModules: ['sales'] });
   CentralConfigApplier.apply();
 
-  assert.equal(SettingsService.getValue('businessType'), 'electronics');
+  assert.equal(SettingsService.getValue('businessType'), 'showroom');
   const enabled = JSON.parse(String(SettingsService.getValue('enabledModules') || '[]'));
   assert.ok(enabled.includes('sales'), 'allowed modules are enabled');
 

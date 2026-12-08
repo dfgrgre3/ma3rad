@@ -1,17 +1,17 @@
 import { Plus } from 'lucide-react';
 import type { FC } from 'react';
-import type { FinanceEnterpriseService } from '../../../../services/domains/finance/FinanceEnterpriseService';
+import type { RoutedFinanceEnterpriseService } from '../../../../services/domains/finance/financeLanOps';
 import type { PeriodCloseTask } from '../../../../services/domains/finance/FinancePeriodCloseService';
 import type { FiscalPeriod } from '../../../../types/finance';
 import { formatDate, priorityLabel, taskStatusLabel } from './utils';
 
-type RunAction = (action: () => void, successMessage: string, closeModal?: () => void) => void;
+type RunAction = (action: () => unknown, successMessage: string, closeModal?: () => void) => void;
 
 interface TasksTabProps {
   tasks: PeriodCloseTask[];
   canManage: boolean;
   selectedPeriod: FiscalPeriod | undefined;
-  service: FinanceEnterpriseService;
+  service: RoutedFinanceEnterpriseService;
   runAction: RunAction;
   onNewTask: () => void;
 }

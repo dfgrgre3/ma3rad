@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { Warehouse, Plus, Search, MapPin, Database, Loader2, AlertTriangle, Pencil, Power, Star, ArrowLeftRight } from 'lucide-react';
 import { OperationsService, WarehouseRow } from '../../../services/domains/operations/OperationsService';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -18,6 +19,7 @@ import { isWarehouseType, WAREHOUSE_TYPES, WAREHOUSE_TYPE_LABELS, type Warehouse
 import { getProductUnitLabel } from '../../../utils/products/productUnits';
 
 import { useToast } from '../../../components/ui/Toast';
+import { createRoutedOperationsService } from '../../../services/domains/operations/operationsLanOps';
 type WarehouseMetrics = {
   quantityByUnit: Record<string, number>;
   availableByUnit: Record<string, number>;
@@ -47,7 +49,7 @@ export const WarehousesPage: React.FC = () => {
   const pageCopy = useActivityPageCopy('inventory');
   const newWarehouseLabel = useBusinessTerm('actions.newWarehouse');
   const toast = useToast();
-  const service = new OperationsService();
+  const service = createRoutedOperationsService();
   const fieldService = new OperationalFieldService();
   const inventoryService = new InventoryService();
   const currentUser = AuthService.getCurrentUser();
@@ -164,26 +166,26 @@ export const WarehousesPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [warehouses]);
 
-  const handleSaveWarehouse = (e: React.FormEvent) => {
+  const handleSaveWarehouse = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
       const operation = editingWarehouse ? 'update' : 'create';
       fieldService.validateRecordValues('warehouses', values, operation);
       const saved = editingWarehouse
-        ? service.updateWarehouse(editingWarehouse.id, {
+        ? await service.updateWarehouse(editingWarehouse.id, {
           name: form.name,
           location: form.location,
           branchId: form.branchId || undefined,
           warehouseType: form.warehouseType,
         })
-        : service.createWarehouse({
+        : await service.createWarehouse({
           name: form.name,
           location: form.location || undefined,
           branchId: form.branchId || undefined,
           warehouseType: form.warehouseType,
         });
-      fieldService.setRecordValues('warehouses', saved.id, values, operation);
+      await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['warehouses', saved.id, values, operation]);
       setValues({});
       setModalOpen(false);
       setEditingWarehouse(null);
@@ -212,16 +214,16 @@ export const WarehousesPage: React.FC = () => {
     setModalOpen(true);
   };
 
-  const handleWarehouseActivation = (warehouse: WarehouseRow) => {
+  const handleWarehouseActivation = async (warehouse: WarehouseRow) => {
     try {
-      service.setWarehouseActive(warehouse.id, !warehouse.isActive);
+      await service.setWarehouseActive(warehouse.id, !warehouse.isActive);
       load();
     } catch (err: any) { toast.error(err?.message || 'تعذر تغيير حالة المخزن.'); }
   };
 
-  const handleSetDefault = (warehouse: WarehouseRow) => {
+  const handleSetDefault = async (warehouse: WarehouseRow) => {
     try {
-      service.setDefaultWarehouse(warehouse.id);
+      await service.setDefaultWarehouse(warehouse.id);
       load();
     } catch (err: any) { toast.error(err?.message || 'تعذر تعيين المخزن الافتراضي.'); }
   };
@@ -253,9 +255,9 @@ export const WarehousesPage: React.FC = () => {
     finally { setTransferSaving(false); }
   };
 
-  const handleWarehouseTypeChange = (warehouseId: string, warehouseType: WarehouseType) => {
+  const handleWarehouseTypeChange = async (warehouseId: string, warehouseType: WarehouseType) => {
     try {
-      service.updateWarehouseType(warehouseId, warehouseType);
+      await service.updateWarehouseType(warehouseId, warehouseType);
       setWarehouses((current) => current.map((warehouse) =>
         warehouse.id === warehouseId ? { ...warehouse, warehouseType } : warehouse
       ));
@@ -467,8 +469,8 @@ export const WarehousesPage: React.FC = () => {
                       fields={fields}
                       initialValues={valuesByWarehouse[w.id] || {}}
                       canEdit={canManage}
-                      onSave={(next) => {
-                        fieldService.setRecordValues('warehouses', w.id, next, 'update');
+                      onSave={async (next) => {
+                        await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['warehouses', w.id, next, 'update']);
                         setValuesByWarehouse((previous) => ({ ...previous, [w.id]: next }));
                       }}
                     />

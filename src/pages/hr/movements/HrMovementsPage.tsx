@@ -14,6 +14,7 @@ import {
   type MovementStatus,
   type MovementType,
 } from '../../../services/domains/hr/HrMovementsService';
+import { createRoutedHrMovementsService } from '../../../services/domains/hr/hrLanOps';
 
 const STATUS_COLORS: Record<MovementStatus, string> = {
   DRAFT:            'bg-surface-muted text-ink-muted border border-line',
@@ -43,6 +44,8 @@ const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, 
   </div>
 );
 const inp = 'w-full rounded-lg border border-line px-2.5 py-1.5 text-xs';
+
+const routedHrMovementsService = createRoutedHrMovementsService();
 
 export const HrMovementsPage: React.FC = () => {
   const toast = useToast();
@@ -77,10 +80,10 @@ export const HrMovementsPage: React.FC = () => {
 
   const empName = (id: string) => employees.find((e) => e.id === id)?.name || id;
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      HrMovementsService.createMovement(form);
+      await routedHrMovementsService.createMovement(form);
       setShowCreateModal(false);
       setForm(emptyForm());
       toast.success('تم إنشاء الحركة الوظيفية');
@@ -88,8 +91,8 @@ export const HrMovementsPage: React.FC = () => {
     } catch (err: any) { toast.error(err?.message || 'فشل الإنشاء'); }
   };
 
-  const act = (fn: () => void, msg: string) => {
-    try { fn(); toast.success(msg); load(); }
+  const act = async (fn: () => unknown, msg: string) => {
+    try { await fn(); toast.success(msg); load(); }
     catch (e: any) { toast.error(e?.message || 'فشل الإجراء'); }
   };
 
@@ -188,14 +191,14 @@ export const HrMovementsPage: React.FC = () => {
                         </button>
                         {/* Submit */}
                         {m.status === 'DRAFT' && (
-                          <button onClick={() => act(() => HrMovementsService.submitForApproval(m.id), 'تم الإرسال للاعتماد')}
+                          <button onClick={() => act(() => routedHrMovementsService.submitForApproval(m.id), 'تم الإرسال للاعتماد')}
                             className="rounded bg-warning/10 text-warning px-2 py-1 flex items-center gap-1">
                             <Send className="h-3 w-3" /> إرسال للاعتماد
                           </button>
                         )}
                         {/* Approve */}
                         {m.status === 'PENDING_APPROVAL' && (
-                          <button onClick={() => act(() => HrMovementsService.approve(m.id), 'تم الاعتماد')}
+                          <button onClick={() => act(() => routedHrMovementsService.approve(m.id), 'تم الاعتماد')}
                             className="rounded bg-success/10 text-success px-2 py-1 flex items-center gap-1">
                             <CheckCircle2 className="h-3 w-3" /> اعتماد
                           </button>
@@ -214,14 +217,14 @@ export const HrMovementsPage: React.FC = () => {
                         )}
                         {/* Execute */}
                         {m.status === 'APPROVED' && (
-                          <button onClick={() => act(() => HrMovementsService.execute(m.id), 'تم تنفيذ الحركة وتحديث ملف الموظف')}
+                          <button onClick={() => act(() => routedHrMovementsService.execute(m.id), 'تم تنفيذ الحركة وتحديث ملف الموظف')}
                             className="rounded bg-primary text-white px-2 py-1 flex items-center gap-1">
                             <Play className="h-3 w-3" /> تنفيذ
                           </button>
                         )}
                         {/* Cancel */}
                         {!['EXECUTED', 'CANCELLED'].includes(m.status) && (
-                          <button onClick={() => act(() => HrMovementsService.cancel(m.id), 'تم إلغاء الحركة')}
+                          <button onClick={() => act(() => routedHrMovementsService.cancel(m.id), 'تم إلغاء الحركة')}
                             className="rounded border border-line px-2 py-1 text-ink-muted">إلغاء</button>
                         )}
                         {/* Print */}
@@ -385,7 +388,7 @@ export const HrMovementsPage: React.FC = () => {
             <div className="flex justify-end gap-2">
               <button onClick={() => setShowRejectModal(null)} className="rounded-lg border border-line px-4 py-2">إلغاء</button>
               <button onClick={() => {
-                act(() => HrMovementsService.reject(showRejectModal.id, rejectionReason), 'تم رفض الحركة');
+                act(() => routedHrMovementsService.reject(showRejectModal.id, rejectionReason), 'تم رفض الحركة');
                 setShowRejectModal(null); setRejectionReason('');
               }} className="rounded-lg bg-danger px-4 py-2 font-bold text-white flex items-center gap-1">
                 <XCircle className="h-3.5 w-3.5" /> تأكيد الرفض
@@ -407,7 +410,7 @@ export const HrMovementsPage: React.FC = () => {
             <div className="flex justify-end gap-2">
               <button onClick={() => setShowEffectiveDateModal(null)} className="rounded-lg border border-line px-4 py-2">إلغاء</button>
               <button onClick={() => {
-                act(() => HrMovementsService.setEffectiveDate(showEffectiveDateModal.id, newEffectiveDate), 'تم تحديد تاريخ السريان');
+                act(() => routedHrMovementsService.setEffectiveDate(showEffectiveDateModal.id, newEffectiveDate), 'تم تحديد تاريخ السريان');
                 setShowEffectiveDateModal(null);
               }} className="rounded-lg bg-primary px-4 py-2 font-bold text-white">حفظ</button>
             </div>

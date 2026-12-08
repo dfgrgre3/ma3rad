@@ -32,6 +32,7 @@ import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { RestaurantProductBuilderModal } from './RestaurantProductBuilderModal';
+import { createRoutedRestaurantMenuService, createRoutedRestaurantProductBuilderService } from '../../../services/domains/restaurant/restaurantMenuLanOps';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 
@@ -62,12 +63,12 @@ const emptyCategory: CategoryForm = { allBranches: true, ownerBranchId: '', bran
 
 export const RestaurantMenuPage: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new RestaurantMenuService(), []);
+  const service = useMemo(() => createRoutedRestaurantMenuService(), []);
   const productsService = useMemo(() => new ProductService(), []);
   const recipeService = useMemo(() => new RestaurantRecipeService(), []);
   const unitsService = useMemo(() => new UnitsService(), []);
   const inventoryService = useMemo(() => new InventoryService(), []);
-  const productBuilderService = useMemo(() => new RestaurantProductBuilderService(), []);
+  const productBuilderService = useMemo(() => createRoutedRestaurantProductBuilderService(), []);
   const categoryService = useMemo(() => new CategoryService(), []);
   const brandService = useMemo(() => new BrandService(), []);
   const [tab, setTab] = useState<'items' | 'categories'>('items');
@@ -194,7 +195,7 @@ export const RestaurantMenuPage: React.FC = () => {
   };
 
   const saveBuilder = async (input: RestaurantProductBuilderInput) => {
-    productBuilderService.save(input);
+    await productBuilderService.save(input);
     toast.success(input.menu.publicationStatus === 'DRAFT'
       ? 'تم حفظ مسودة المنتج'
       : 'تم حفظ المنتج والمنيو والوصفة والإضافات ونشرها');
@@ -202,12 +203,12 @@ export const RestaurantMenuPage: React.FC = () => {
     load();
   };
 
-  const saveItem = (andNew = false) => {
+  const saveItem = async (andNew = false) => {
     if (!itemForm) return;
     if (!itemForm.productId) { toast.error('اختر المنتج'); return; }
     setBusy(true);
     try {
-      const saved = service.saveMenuItem({
+      const saved = await service.saveMenuItem({
         id: itemForm.id, productId: itemForm.productId,
         menuCategoryId: itemForm.menuCategoryId || null,
         unitPrice: itemForm.unitPrice, description: itemForm.description || undefined,
@@ -217,8 +218,8 @@ export const RestaurantMenuPage: React.FC = () => {
         imagePath: itemForm.imagePath, allergens: itemForm.allergens, sortOrder: itemForm.sortOrder,
         modifierGroupIds: itemForm.modifierGroupIds,
       });
-      service.setMenuItemBranches(saved.id, itemForm.branchIds);
-      const savedSizes = service.saveMenuItemSizes(saved.id, itemForm.sizes.map((z) => ({
+      await service.setMenuItemBranches(saved.id, itemForm.branchIds);
+      const savedSizes = await service.saveMenuItemSizes(saved.id, itemForm.sizes.map((z) => ({
         id: z.id, name: z.name, price: z.price, sku: z.sku, volumeMl: z.volumeMl === '' ? null : Number(z.volumeMl),
         isAvailable: z.isAvailable, isDefault: z.isDefault,
       })));
@@ -233,26 +234,26 @@ export const RestaurantMenuPage: React.FC = () => {
         if (slot === 'base' && savedSizes.length > 0) return;
         overrides.push({ branchId, sizeId, price: Number(raw) });
       });
-      service.saveMenuItemBranchPrices(saved.id, overrides);
-      service.setMenuItemAvailability(saved.id, itemForm.isAvailable);
-      service.setMenuItemHidden(saved.id, itemForm.isHidden);
+      await service.saveMenuItemBranchPrices(saved.id, overrides);
+      await service.setMenuItemAvailability(saved.id, itemForm.isAvailable);
+      await service.setMenuItemHidden(saved.id, itemForm.isHidden);
       toast.success('تم حفظ الصنف');
       setItemForm(andNew ? { ...emptyItem, menuCategoryId: itemForm.menuCategoryId } : null); load();
     } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
     finally { setBusy(false); }
   };
 
-  const applyBulk = () => {
+  const applyBulk = async () => {
     const v = Number(bulkValue);
     if (!Number.isFinite(v) || v === 0) { toast.error('أدخل قيمة صحيحة'); return; }
     try {
-      const n = service.bulkUpdatePrices(filtered.map((i) => i.id), bulkMode === 'percent' ? { percent: v } : { amount: v });
+      const n = await service.bulkUpdatePrices(filtered.map((i) => i.id), bulkMode === 'percent' ? { percent: v } : { amount: v });
       toast.success(`تم تعديل أسعار ${n} صنف`);
       setBulkOpen(false); setBulkValue(''); load();
     } catch (e: any) { toast.error('تعذر التعديل', e?.message); }
   };
 
-  const moveCategory = (c: RestaurantMenuCategory, dir: -1 | 1) => {
+  const moveCategory = async (c: RestaurantMenuCategory, dir: -1 | 1) => {
     const sorted = [...categories].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
     const idx = sorted.findIndex((x) => x.id === c.id);
     const other = sorted[idx + dir];
@@ -261,23 +262,23 @@ export const RestaurantMenuPage: React.FC = () => {
       // Re-number the whole list so ties never block reordering.
       const next = [...sorted];
       next[idx] = other; next[idx + dir] = c;
-      next.forEach((cat, n) => { if (cat.sortOrder !== n + 1) service.saveCategory(catInput(cat, { sortOrder: n + 1 })); });
+      for (const [n, cat] of next.entries()) { if (cat.sortOrder !== n + 1) await service.saveCategory(catInput(cat, { sortOrder: n + 1 })); }
       load(true);
     } catch (e: any) { toast.error('تعذر الترتيب', e?.message); }
   };
 
-  const saveCategory = () => {
+  const saveCategory = async () => {
     if (!catForm) return;
     setBusy(true);
     try {
-      const saved = service.saveCategory({
+      const saved = await service.saveCategory({
         id: catForm.id, name: catForm.name, nameEn: catForm.nameEn, sortOrder: catForm.sortOrder, isActive: catForm.isActive,
         icon: catForm.icon, availableFrom: catForm.availableFrom, availableUntil: catForm.availableUntil,
         // a new category with an explicit branch list is owned by the current branch; "all branches" has no owner
         branchId: catForm.id || branches.length <= 1 ? undefined : (catForm.allBranches ? null : (catForm.ownerBranchId || currentBranchId)),
       });
       if (branches.length > 1) {
-        service.setCategoryBranches(saved.id, catForm.allBranches ? { allBranches: true } : { allBranches: false, branchIds: catForm.branchIds });
+        await service.setCategoryBranches(saved.id, catForm.allBranches ? { allBranches: true } : { allBranches: false, branchIds: catForm.branchIds });
       }
       toast.success('تم حفظ الفئة');
       setCatForm(null); load();
@@ -319,15 +320,15 @@ export const RestaurantMenuPage: React.FC = () => {
           <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<Pencil size={14} />}
             onClick={() => openBuilder(i)} />
           <Button size="sm" variant="ghost" iconOnly title="نسخ الصنف" leadingIcon={<Copy size={14} />}
-            onClick={() => { try { service.duplicateMenuItem(i.id); toast.success('تم النسخ (الصنف الجديد مخفي)'); load(); } catch (e: any) { toast.error(e?.message); } }} />
+            onClick={async () => { try { await service.duplicateMenuItem(i.id); toast.success('تم النسخ (الصنف الجديد مخفي)'); load(); } catch (e: any) { toast.error(e?.message); } }} />
           <Button size="sm" variant="ghost" iconOnly title={i.isAvailable ? 'تعطيل (86)' : 'تفعيل'}
             leadingIcon={i.isAvailable ? <EyeOff size={14} className="text-danger" /> : <Eye size={14} className="text-success" />}
-            onClick={() => { try { service.setMenuItemAvailability(i.id, !i.isAvailable); load(); } catch (e: any) { toast.error(e?.message); } }} />
+            onClick={async () => { try { await service.setMenuItemAvailability(i.id, !i.isAvailable); load(); } catch (e: any) { toast.error(e?.message); } }} />
           <Button size="sm" variant="ghost" iconOnly title={i.isHidden ? 'إظهار' : 'إخفاء'}
             leadingIcon={i.isHidden ? <Eye size={14} /> : <EyeOff size={14} />}
-            onClick={() => { try { service.setMenuItemHidden(i.id, !i.isHidden); load(); } catch (e: any) { toast.error(e?.message); } }} />
+            onClick={async () => { try { await service.setMenuItemHidden(i.id, !i.isHidden); load(); } catch (e: any) { toast.error(e?.message); } }} />
           <Button size="sm" variant="ghost" iconOnly title="حذف" leadingIcon={<Trash2 size={14} className="text-danger" />}
-            onClick={() => setPendingConfirm({ title: 'حذف صنف', message: `حذف «${i.productName}» من المنيو؟`, run: () => { try { service.deleteMenuItem(i.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
+            onClick={() => setPendingConfirm({ title: 'حذف صنف', message: `حذف «${i.productName}» من المنيو؟`, run: async () => { try { await service.deleteMenuItem(i.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
     </div>
       ),
     },
@@ -349,9 +350,9 @@ export const RestaurantMenuPage: React.FC = () => {
           <Button size="sm" variant="ghost" iconOnly title="أعلى" leadingIcon={<ArrowUp size={14} />} onClick={() => moveCategory(c, -1)} />
           <Button size="sm" variant="ghost" iconOnly title="أسفل" leadingIcon={<ArrowDown size={14} />} onClick={() => moveCategory(c, 1)} />
           <Button size="sm" variant="ghost" iconOnly title={c.isActive ? 'إخفاء التصنيف' : 'تفعيل التصنيف'} leadingIcon={c.isActive ? <EyeOff size={14} /> : <Eye size={14} className="text-success" />}
-            onClick={() => { try { service.saveCategory(catInput(c, { isActive: !c.isActive })); load(true); } catch (e: any) { toast.error(e?.message); } }} />
+            onClick={async () => { try { await service.saveCategory(catInput(c, { isActive: !c.isActive })); load(true); } catch (e: any) { toast.error(e?.message); } }} />
           <Button size="sm" variant="ghost" iconOnly title="حذف" leadingIcon={<Trash2 size={14} className="text-danger" />}
-            onClick={() => setPendingConfirm({ title: 'حذف فئة', message: `حذف الفئة «${c.name}»؟`, run: () => { try { service.deleteCategory(c.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
+            onClick={() => setPendingConfirm({ title: 'حذف فئة', message: `حذف الفئة «${c.name}»؟`, run: async () => { try { await service.deleteCategory(c.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
     </div>
       ),
     },

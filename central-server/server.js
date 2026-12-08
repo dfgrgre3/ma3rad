@@ -13,6 +13,12 @@ const { startOpsWorker } = require('./lib/opsWorker');
 const { attachLiveChannel } = require('./lib/liveChannel');
 
 const PORT = process.env.PORT || 3001;
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+const HOST = process.env.HOST || (IS_PRODUCTION ? '0.0.0.0' : '127.0.0.1');
+if (!IS_PRODUCTION && !['127.0.0.1', 'localhost', '::1'].includes(HOST)) {
+  console.error('[FATAL] Refusing to expose the server on a non-loopback interface without NODE_ENV=production.');
+  process.exit(1);
+}
 
 /**
  * Daily sweep for licenses and subscriptions that are about to expire or have
@@ -160,7 +166,13 @@ async function checkExpiringLicensesAndSubscriptions() {
      WHERE t.status IN ('ACTIVE', 'TRIAL')
        AND s.status = 'SUSPENDED'
        AND s.end_date IS NOT NULL
-       AND date(s.end_date) < date('now')`
+       AND date(s.end_date) < date('now')
+       AND NOT EXISTS (
+         SELECT 1 FROM platform_subscriptions s2
+         WHERE s2.tenant_id = t.id
+           AND s2.status IN ('ACTIVE', 'TRIAL', 'PAST_DUE')
+           AND (s2.end_date IS NULL OR date(s2.end_date) >= date('now'))
+       )`
   );
   for (const tenant of suspendedTenants) {
     console.log(`Tenant ${tenant.name} (${tenant.id}) set to SUSPENDED due to expired subscription`);
@@ -250,7 +262,7 @@ async function start() {
 
     scheduleJobs();
 
-    const httpServer = app.listen(PORT, () => {
+    const httpServer = app.listen(PORT, HOST, () => {
       console.log(`Central server running on http://localhost:${PORT}`);
       console.log(`Health check: http://localhost:${PORT}/api/v1/health`);
       console.log('');

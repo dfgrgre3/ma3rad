@@ -6,8 +6,9 @@ import type {
 } from '../../../../services/domains/operations/CmmsService';
 import type { CmmsTabId } from '../MaintenanceHubPage';
 
+import type { RoutedCmmsService } from '../../../../services/domains/operations/cmmsLanOps';
 interface Props {
-  service: CmmsService;
+  service: RoutedCmmsService;
   refreshKey: number;
   onChanged: () => void;
   onNavigate: (tab: CmmsTabId) => void;
@@ -57,11 +58,11 @@ export const BreakdownsTab: React.FC<Props> = ({ service, refreshKey, onChanged,
 
   const filtered = useMemo(() => rows, [rows]);
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.description.trim()) return;
     const asset = assets.find((a) => a.id === form.assetId);
-    service.createBreakdown({
+    await service.createBreakdown({
       assetId: asset?.workCenterId ? undefined : (form.assetId || undefined),
       workCenterId: asset?.workCenterId || (!asset ? form.workCenterId || undefined : undefined),
       downtimeStart: form.downtimeStart || undefined,
@@ -74,10 +75,10 @@ export const BreakdownsTab: React.FC<Props> = ({ service, refreshKey, onChanged,
     setModal(false); setForm(emptyForm); onChanged();
   };
 
-  const doAssign = () => {
+  const doAssign = async () => {
     if (!assignTarget || !assignUser) return;
     const u = users.find((x) => x.id === assignUser);
-    service.assignBreakdown(assignTarget.id, assignUser, u?.name);
+    await service.assignBreakdown(assignTarget.id, assignUser, u?.name);
     setAssignTarget(null); setAssignUser(''); onChanged();
   };
 
@@ -128,7 +129,7 @@ export const BreakdownsTab: React.FC<Props> = ({ service, refreshKey, onChanged,
                   </span>
                 </td>
                 <td className="px-3 py-2.5">
-                  <select value={b.priority} onChange={(e) => { service.setBreakdownPriority(b.id, e.target.value as BreakdownPriority); onChanged(); }}
+                  <select value={b.priority} onChange={async (e) => { await service.setBreakdownPriority(b.id, e.target.value as BreakdownPriority); onChanged(); }}
                     className="rounded border border-line bg-surface-muted px-1.5 py-0.5 text-[10px]">
                     {Object.entries(PRI_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
@@ -145,11 +146,11 @@ export const BreakdownsTab: React.FC<Props> = ({ service, refreshKey, onChanged,
                           className="inline-flex items-center gap-1 rounded border border-line px-2 py-1 text-[10px] font-bold text-ink hover:bg-surface-muted">
                           <UserPlus className="h-3 w-3" /> إسناد
                         </button>
-                        <button type="button" onClick={() => { service.convertBreakdownToWorkOrder(b.id); onChanged(); onNavigate('workorders'); }}
+                        <button type="button" onClick={async () => { await service.convertBreakdownToWorkOrder(b.id); onChanged(); onNavigate('workorders'); }}
                           className="inline-flex items-center gap-1 rounded bg-primary px-2 py-1 text-[10px] font-bold text-white hover:opacity-90">
                           <ArrowLeftRight className="h-3 w-3" /> تحويل لأمر
                         </button>
-                        <button type="button" onClick={() => { const n = window.prompt('ملاحظات الإغلاق (اختياري):') ?? undefined; service.closeBreakdown(b.id, n || undefined); onChanged(); }}
+                        <button type="button" onClick={async () => { const n = window.prompt('ملاحظات الإغلاق (اختياري):') ?? undefined; await service.closeBreakdown(b.id, n || undefined); onChanged(); }}
                           className="inline-flex items-center gap-1 rounded border border-line px-2 py-1 text-[10px] font-bold text-success hover:bg-surface-muted">
                           <CheckCircle2 className="h-3 w-3" /> إغلاق
                         </button>

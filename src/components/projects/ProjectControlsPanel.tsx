@@ -20,6 +20,7 @@ import {
   type ProjectTimeEntry,
   type ProjectTimeSummary,
 } from '../../services/domains/projects/ProjectService';
+import { createRoutedProjectService } from '../../services/domains/projects/projectsLanOps';
 import {
   ProjectExecutionService,
   type ProjectExecutionSummary,
@@ -87,6 +88,7 @@ const inputClass = 'w-full rounded-lg border border-line bg-surface-muted px-2 p
 
 export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, canApprove }) => {
   const service = useMemo(() => new ProjectService(), []);
+  const routed = useMemo(() => createRoutedProjectService(), []);
   const toast = useToast();
   const [tab, setTab] = useState<Tab>('tasks');
   const [loading, setLoading] = useState(true);
@@ -147,11 +149,11 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
 
   useEffect(() => { load(); }, [load]);
 
-  const submitTask = (event: React.FormEvent) => {
+  const submitTask = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
     try {
-      service.createTask({
+      await routed.createTask({
         projectId,
         title: taskForm.title,
         assigneeName: taskForm.assigneeName,
@@ -169,19 +171,19 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
     }
   };
 
-  const setTaskStatus = (task: ProjectTask, status: ProjectTaskStatus) => {
+  const setTaskStatus = async (task: ProjectTask, status: ProjectTaskStatus) => {
     try {
-      service.updateTask(task.id, { status });
+      await routed.updateTask(task.id, { status });
       load();
     } catch (error: any) {
       fail(error, 'تعذر تحديث المهمة.');
     }
   };
 
-  const removeTask = (task: ProjectTask) => {
+  const removeTask = async (task: ProjectTask) => {
     if (!window.confirm(`حذف المهمة "${task.title}"؟ سيتم حذف تبعياتها أيضاً.`)) return;
     try {
-      service.deleteTask(task.id);
+      await routed.deleteTask(task.id);
       toast.success('تم حذف المهمة.');
       load();
     } catch (error: any) {
@@ -189,14 +191,14 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
     }
   };
 
-  const addDependency = (event: React.FormEvent) => {
+  const addDependency = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!dependencyForm.taskId || !dependencyForm.dependsOnTaskId) {
       toast.error('اختر المهمة والمهمة السابقة.');
       return;
     }
     try {
-      service.addTaskDependency({ projectId, ...dependencyForm });
+      await routed.addTaskDependency({ projectId, ...dependencyForm });
       setDependencyForm({ taskId: '', dependsOnTaskId: '' });
       toast.success('تمت إضافة التبعية.');
       load();
@@ -205,9 +207,9 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
     }
   };
 
-  const removeDependency = (taskId: string, dependsOnTaskId: string) => {
+  const removeDependency = async (taskId: string, dependsOnTaskId: string) => {
     try {
-      service.removeTaskDependencyByPair(projectId, taskId, dependsOnTaskId);
+      await routed.removeTaskDependencyByPair(projectId, taskId, dependsOnTaskId);
       toast.success('تم حذف التبعية.');
       load();
     } catch (error: any) {
@@ -215,10 +217,10 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
     }
   };
 
-  const submitBudget = (event: React.FormEvent) => {
+  const submitBudget = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
-      service.addBudgetLine({
+      await routed.addBudgetLine({
         projectId,
         category: budgetForm.category,
         description: budgetForm.description,
@@ -233,10 +235,10 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
     }
   };
 
-  const submitTime = (event: React.FormEvent) => {
+  const submitTime = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
-      service.addTimeEntry({
+      await routed.addTimeEntry({
         projectId,
         taskId: timeForm.taskId || undefined,
         employeeName: timeForm.employeeName,
@@ -253,10 +255,10 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
     }
   };
 
-  const submitRisk = (event: React.FormEvent) => {
+  const submitRisk = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
-      service.createRisk({
+      await routed.createRisk({
         projectId,
         title: riskForm.title,
         severity: riskForm.severity,
@@ -272,10 +274,10 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
     }
   };
 
-  const submitChange = (event: React.FormEvent) => {
+  const submitChange = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
-      service.createChangeRequest({
+      await routed.createChangeRequest({
         projectId,
         title: changeForm.title,
         costImpact: Number(changeForm.costImpact) || 0,
@@ -290,11 +292,11 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
     }
   };
 
-  const decideChange = (request: ProjectChangeRequest, decision: 'APPROVED' | 'REJECTED') => {
+  const decideChange = async (request: ProjectChangeRequest, decision: 'APPROVED' | 'REJECTED') => {
     const label = decision === 'APPROVED' ? 'اعتماد' : 'رفض';
     const note = window.prompt(`${label} طلب التغيير "${request.title}" — ملاحظة (اختياري):`) ?? '';
     try {
-      service.decideChangeRequest(request.id, decision, note);
+      await routed.decideChangeRequest(request.id, decision, note);
       toast.success(`تم ${label} طلب التغيير.`);
       load();
     } catch (error: any) {
@@ -302,10 +304,10 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
     }
   };
 
-  const submitDeliverable = (event: React.FormEvent) => {
+  const submitDeliverable = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
-      service.createDeliverable({
+      await routed.createDeliverable({
         projectId,
         title: deliverableForm.title,
         dueDate: deliverableForm.dueDate || undefined,
@@ -517,10 +519,10 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
                                 key: 'actual', header: 'الفعلي',
                                 render: (line) => canUpdate ? (
                                   <input type="number" min="0" step="0.01" defaultValue={line.actualAmount}
-                                    onBlur={(event) => {
+                                    onBlur={async (event) => {
                                       const value = Number(event.target.value);
                                       if (value !== line.actualAmount) {
-                                        try { service.updateBudgetLine(line.id, { actualAmount: value }); load(); }
+                                        try { await routed.updateBudgetLine(line.id, { actualAmount: value }); load(); }
                                         catch (error: any) { fail(error, 'تعذر تحديث المبلغ الفعلي.'); }
                                       }
                                     }}
@@ -530,9 +532,9 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
                               {
                                 key: 'actions', header: '',
                                 render: (line) => canUpdate ? (
-                                  <button onClick={() => {
+                                  <button onClick={async () => {
                                     if (!window.confirm(`حذف بند الميزانية "${line.category}"؟`)) return;
-                                    try { service.deleteBudgetLine(line.id); load(); } catch (error: any) { fail(error, 'تعذر حذف البند.'); }
+                                    try { await routed.deleteBudgetLine(line.id); load(); } catch (error: any) { fail(error, 'تعذر حذف البند.'); }
                                   }} className="rounded p-1 text-muted hover:bg-danger-soft hover:text-danger" title="حذف">
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
@@ -598,8 +600,8 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
                               {
                                 key: 'actions', header: '',
                                 render: (entry) => canUpdate ? (
-                                  <button onClick={() => {
-                                    try { service.deleteTimeEntry(entry.id); load(); } catch (error: any) { fail(error, 'تعذر حذف سجل الوقت.'); }
+                                  <button onClick={async () => {
+                                    try { await routed.deleteTimeEntry(entry.id); load(); } catch (error: any) { fail(error, 'تعذر حذف سجل الوقت.'); }
                                   }} className="rounded p-1 text-muted hover:bg-danger-soft hover:text-danger" title="حذف">
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
@@ -667,8 +669,8 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
                             key: 'status', header: 'الحالة',
                             render: (risk) => canUpdate ? (
                               <select value={risk.status}
-                                onChange={(event) => {
-                                  try { service.updateRisk(risk.id, { status: event.target.value as ProjectRiskStatus }); load(); }
+                                onChange={async (event) => {
+                                  try { await routed.updateRisk(risk.id, { status: event.target.value as ProjectRiskStatus }); load(); }
                                   catch (error: any) { fail(error, 'تعذر تحديث الخطر.'); }
                                 }}
                                 className="rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-bold">
@@ -681,9 +683,9 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
                           {
                             key: 'actions', header: '',
                             render: (risk) => canUpdate ? (
-                              <button onClick={() => {
+                              <button onClick={async () => {
                                 if (!window.confirm(`حذف الخطر "${risk.title}"؟`)) return;
-                                try { service.deleteRisk(risk.id); load(); } catch (error: any) { fail(error, 'تعذر حذف الخطر.'); }
+                                try { await routed.deleteRisk(risk.id); load(); } catch (error: any) { fail(error, 'تعذر حذف الخطر.'); }
                               }} className="rounded p-1 text-muted hover:bg-danger-soft hover:text-danger" title="حذف">
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -821,8 +823,8 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
                             key: 'status', header: 'الحالة',
                             render: (deliverable) => canUpdate ? (
                               <select value={deliverable.status}
-                                onChange={(event) => {
-                                  try { service.updateDeliverable(deliverable.id, { status: event.target.value as ProjectDeliverableStatus }); load(); }
+                                onChange={async (event) => {
+                                  try { await routed.updateDeliverable(deliverable.id, { status: event.target.value as ProjectDeliverableStatus }); load(); }
                                   catch (error: any) { fail(error, 'تعذر تحديث المخرج.'); }
                                 }}
                                 className="rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-bold">
@@ -835,9 +837,9 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
                           {
                             key: 'actions', header: '',
                             render: (deliverable) => canUpdate ? (
-                              <button onClick={() => {
+                              <button onClick={async () => {
                                 if (!window.confirm(`حذف المخرج "${deliverable.title}"؟`)) return;
-                                try { service.deleteDeliverable(deliverable.id); load(); } catch (error: any) { fail(error, 'تعذر حذف المخرج.'); }
+                                try { await routed.deleteDeliverable(deliverable.id); load(); } catch (error: any) { fail(error, 'تعذر حذف المخرج.'); }
                               }} className="rounded p-1 text-muted hover:bg-danger-soft hover:text-danger" title="حذف">
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -870,9 +872,9 @@ export const ProjectControlsPanel: React.FC<Props> = ({ projectId, canUpdate, ca
         <ProjectWbsGanttTab
           tasks={tasks}
           canUpdate={canUpdate}
-          onCreateTask={(input) => {
+          onCreateTask={async (input) => {
             try {
-              service.createTask({ projectId, ...input });
+              await routed.createTask({ projectId, ...input });
               load();
             } catch (error: any) {
               fail(error, 'تعذر إضافة المرحلة.');

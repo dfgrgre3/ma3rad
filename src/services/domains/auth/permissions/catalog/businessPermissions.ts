@@ -172,6 +172,10 @@ export const BUSINESS_PERMISSIONS: PermissionDef[] = [
   { code: 'restaurant.invoices.refund', name: 'استرداد فاتورة مطعم', module: 'RESTAURANT' },
   { code: 'restaurant.invoices.approve', name: 'اعتماد فواتير المطعم', module: 'RESTAURANT' },
   { code: 'restaurant.invoices.export', name: 'تصدير فواتير المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.invoices.cancel_request', name: 'طلب إلغاء فاتورة مطعم (يحتاج موافقة)', module: 'RESTAURANT' },
+  { code: 'restaurant.invoices.price_edit', name: 'تعديل سعر الصنف يدوياً في فاتورة المطعم', module: 'RESTAURANT' },
+  { code: 'restaurant.invoices.override', name: 'تجاوز قيود فواتير المطعم (حالة/وقت) بتفويض', module: 'RESTAURANT' },
+  { code: 'restaurant.invoices.print', name: 'طباعة فواتير المطعم', module: 'RESTAURANT' },
   // Discounts
   { code: 'restaurant.discounts.apply', name: 'تطبيق خصم على طلب مطعم', module: 'RESTAURANT' },
   { code: 'restaurant.discounts.approve', name: 'اعتماد خصومات المطعم الكبيرة', module: 'RESTAURANT' },

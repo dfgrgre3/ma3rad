@@ -6,7 +6,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
 
-export type LeakKind = 'CONSUMPTION_VARIANCE' | 'UNUSUAL_WASTE' | 'SUSPICIOUS_DISCOUNT' | 'SUSPICIOUS_RETURN' | 'MISSING_CONSUMPTION';
+export type LeakKind = 'CONSUMPTION_VARIANCE' | 'UNUSUAL_WASTE' | 'SUSPICIOUS_DISCOUNT' | 'SUSPICIOUS_RETURN' | 'MISSING_CONSUMPTION' | 'CASH_DIFFERENCE' | 'FREQUENT_CANCELLATIONS';
 export type LeakSeverity = 'INFO' | 'WARNING' | 'CRITICAL';
 export type LeakStatus = 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED' | 'DISMISSED';
 
@@ -16,6 +16,8 @@ export interface LeakThresholds {
   discountPct: number;
   returnAfterHours: number;
   minAlertAmount: number;
+  cashDifferenceAmount: number;
+  cancellationsPerUser: number;
 }
 
 export interface ProfitLeakAlert {
@@ -62,6 +64,8 @@ const KIND_LABEL: Record<LeakKind, string> = {
   SUSPICIOUS_DISCOUNT: 'خصم مشبوه',
   SUSPICIOUS_RETURN: 'مرتجع مشبوه',
   MISSING_CONSUMPTION: 'خصم وصفة مفقود',
+  CASH_DIFFERENCE: 'فرق صندوق',
+  FREQUENT_CANCELLATIONS: 'إلغاءات متكررة',
 };
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
@@ -91,7 +95,8 @@ export class RestaurantProfitLeakService {
     const row = this.db.query<any>(
       `SELECT consumption_variance_pct AS consumptionVariancePct, waste_value_pct AS wasteValuePct,
               discount_pct AS discountPct, return_after_hours AS returnAfterHours,
-              min_alert_amount AS minAlertAmount
+              min_alert_amount AS minAlertAmount,
+              cash_difference_amount AS cashDifferenceAmount, cancellations_per_user AS cancellationsPerUser
        FROM restaurant_profit_leak_settings WHERE id = 'rpls_default'`
     )[0];
     return {
@@ -100,6 +105,8 @@ export class RestaurantProfitLeakService {
       discountPct: Number(row?.discountPct ?? 20),
       returnAfterHours: Number(row?.returnAfterHours ?? 48),
       minAlertAmount: Number(row?.minAlertAmount ?? 0),
+      cashDifferenceAmount: Number(row?.cashDifferenceAmount ?? 50),
+      cancellationsPerUser: Number(row?.cancellationsPerUser ?? 5),
     };
   }
 
@@ -112,12 +119,15 @@ export class RestaurantProfitLeakService {
       discountPct: Number.isFinite(input.discountPct) ? Math.max(0, input.discountPct!) : current.discountPct,
       returnAfterHours: Number.isFinite(input.returnAfterHours) ? Math.max(0, input.returnAfterHours!) : current.returnAfterHours,
       minAlertAmount: Number.isFinite(input.minAlertAmount) ? Math.max(0, input.minAlertAmount!) : current.minAlertAmount,
+      cashDifferenceAmount: Number.isFinite(input.cashDifferenceAmount) ? Math.max(0, input.cashDifferenceAmount!) : current.cashDifferenceAmount,
+      cancellationsPerUser: Number.isFinite(input.cancellationsPerUser) ? Math.max(1, input.cancellationsPerUser!) : current.cancellationsPerUser,
     };
     this.db.run(
       `UPDATE restaurant_profit_leak_settings SET consumption_variance_pct = ?, waste_value_pct = ?,
-         discount_pct = ?, return_after_hours = ?, min_alert_amount = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+         discount_pct = ?, return_after_hours = ?, min_alert_amount = ?,
+         cash_difference_amount = ?, cancellations_per_user = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
        WHERE id = 'rpls_default'`,
-      [next.consumptionVariancePct, next.wasteValuePct, next.discountPct, next.returnAfterHours, next.minAlertAmount, actor.id]
+      [next.consumptionVariancePct, next.wasteValuePct, next.discountPct, next.returnAfterHours, next.minAlertAmount, next.cashDifferenceAmount, next.cancellationsPerUser, actor.id]
     );
     this.audit.record({
       actor, action: 'تعديل عتبات كشف تسريب الأرباح', recordId: 'rpls_default',
@@ -359,6 +369,63 @@ export class RestaurantProfitLeakService {
         details: `الطلب يحتوي ${row.recipeItems} أصناف بوصفات تخصم من المخزون دون سجل خصم`,
         referenceId: row.id, referenceType: 'restaurant_order', branchId: row.branchId,
         currencyAmount: 0,
+      });
+    }
+
+    // ── 6. Cash-register differences on closed shifts (shortage / overage) ──
+    const shiftScope = this.branchAccess.sqlScope('r.branch_id', undefined, actor);
+    const shiftRows = this.db.query<any>(
+      `SELECT s.id, s.shift_number AS shiftNumber, s.cash_difference AS diffMinor, s.difference_reason AS reason,
+              s.expected_ending_cash AS expectedMinor, s.actual_ending_cash AS actualMinor,
+              r.branch_id AS branchId, u.full_name AS userName
+       FROM cash_shifts s
+       JOIN cash_registers r ON r.id = s.register_id
+       LEFT JOIN users u ON u.id = s.user_id
+       WHERE s.status = 'CLOSED' AND s.cash_difference != 0 AND ${shiftScope.clause}
+         ${dateFrom ? 'AND date(s.closed_at) >= date(?)' : ''}
+         ${dateTo ? 'AND date(s.closed_at) <= date(?)' : ''}`,
+      [...shiftScope.params, ...(dateFrom ? [dateFrom] : []), ...(dateTo ? [dateTo] : [])]
+    );
+    for (const row of shiftRows) {
+      scanned += 1;
+      const diff = major(row.diffMinor);
+      if (Math.abs(diff) < thresholds.cashDifferenceAmount) continue;
+      push({
+        kind: 'CASH_DIFFERENCE',
+        severity: Math.abs(diff) >= thresholds.cashDifferenceAmount * 4 ? 'CRITICAL' : 'WARNING',
+        title: `${diff < 0 ? 'عجز' : 'زيادة'} في صندوق الوردية ${row.shiftNumber}`,
+        details: `المتوقع ${round2(major(row.expectedMinor))} مقابل الفعلي ${round2(major(row.actualMinor))} — الفرق ${round2(diff)}${row.userName ? ` (الكاشير: ${row.userName})` : ''}${row.reason ? ` — السبب: ${row.reason}` : ' — بدون سبب مسجل'}`,
+        referenceId: row.id, referenceType: 'cash_shift', branchId: row.branchId,
+        theoreticalValue: major(row.expectedMinor), actualValue: major(row.actualMinor),
+        thresholdValue: thresholds.cashDifferenceAmount, currencyAmount: diff,
+      });
+    }
+
+    // ── 7. Frequent cancellations per employee in the period ──
+    const cancelRows = this.db.query<any>(
+      `SELECT o.branch_id AS branchId, o.created_by AS userId, u.full_name AS userName,
+              COUNT(*) AS cnt,
+              COALESCE(SUM((SELECT SUM(ii.quantity * ii.unit_price_minor) FROM restaurant_order_items ii WHERE ii.order_id = o.id)), 0) AS valueMinor
+       FROM restaurant_orders o
+       LEFT JOIN users u ON u.id = o.created_by
+       WHERE o.status = 'CANCELLED' AND ${scope.clause}
+         ${dateFrom ? 'AND date(o.created_at) >= date(?)' : ''}
+         ${dateTo ? 'AND date(o.created_at) <= date(?)' : ''}
+       GROUP BY o.branch_id, o.created_by`,
+      [...scope.params, ...(dateFrom ? [dateFrom] : []), ...(dateTo ? [dateTo] : [])]
+    );
+    for (const row of cancelRows) {
+      scanned += 1;
+      const count = Number(row.cnt) || 0;
+      if (count < thresholds.cancellationsPerUser) continue;
+      push({
+        kind: 'FREQUENT_CANCELLATIONS',
+        severity: count >= thresholds.cancellationsPerUser * 2 ? 'CRITICAL' : 'WARNING',
+        title: `إلغاءات متكررة — ${row.userName ?? row.userId ?? 'غير محدد'}`,
+        details: `${count} طلب ملغي في الفترة (الحد ${thresholds.cancellationsPerUser}) بقيمة إجمالية ${round2(major(row.valueMinor))}`,
+        referenceId: `cancel:${row.branchId || 'unassigned'}:${row.userId ?? 'none'}`, referenceType: 'user_cancellations',
+        branchId: row.branchId ?? null,
+        actualValue: count, thresholdValue: thresholds.cancellationsPerUser, currencyAmount: major(row.valueMinor),
       });
     }
 

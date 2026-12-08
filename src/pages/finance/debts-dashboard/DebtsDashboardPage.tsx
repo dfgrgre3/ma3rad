@@ -205,7 +205,7 @@ export const DebtsDashboardPage: React.FC = () => {
     try {
       if (payment.invoiceId)
         await routeCall('sales.deleteInvoicePayment', new SalesService(), 'deleteInvoicePayment', [payment.id]);
-      else new CustomerService().deletePayment(payment.id);
+      else await routeCall('customers.deletePayment', new CustomerService(), 'deletePayment', [payment.id]);
       setCustomerDetails((prev) => {
         const next = { ...prev };
         delete next[customerId];

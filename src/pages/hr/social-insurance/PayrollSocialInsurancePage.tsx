@@ -10,6 +10,7 @@ import { useTabPermissions } from '../../../hooks/domains/auth/useTabPermissions
 import { StatCard as UiStatCard } from '../../../components/ui/Card';
 import { resolveActivitySubTabs } from '../../../config/activityElementSpec';
 import { PageHeader } from '../../../components/ui/PageHeader';
+import { createRoutedPayrollSocialInsuranceService } from '../../../services/domains/hr/hrLanOps';
 
 
 const statTone = (cls: string): 'default' | 'success' | 'danger' | 'warning' =>
@@ -77,6 +78,8 @@ const emptyEndOfServiceForm = (): EndOfServiceForm => ({
 });
 
 
+const routedPayrollSocialInsuranceService = createRoutedPayrollSocialInsuranceService();
+
 export const PayrollSocialInsurancePage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('insurance');
   const canTab = useTabPermissions<Tab>(TAB_PERMISSIONS);
@@ -118,11 +121,11 @@ export const PayrollSocialInsurancePage: React.FC = () => {
 
   useEffect(() => { if (anyTabAllowed) load(); }, [load, anyTabAllowed]);
 
-  const run = (action: () => void, success?: string) => {
+  const run = async (action: () => unknown, success?: string) => {
     setError(null);
     setNotice(null);
     try {
-      action();
+      await action();
       if (success) setNotice(success);
       load();
     } catch (e: any) {
@@ -174,8 +177,8 @@ export const PayrollSocialInsurancePage: React.FC = () => {
 
   const saveSi = () => {
     if (!siForm.name.trim()) { setError('اسم القاعدة مطلوب.'); return; }
-    run(() => {
-      PayrollSocialInsuranceService.saveSocialInsuranceRule({
+    run(async () => {
+      await routedPayrollSocialInsuranceService.saveSocialInsuranceRule({
         name: siForm.name.trim(),
         effectiveFrom: siForm.effectiveFrom,
         effectiveTo: siForm.effectiveTo || null,
@@ -194,8 +197,8 @@ export const PayrollSocialInsurancePage: React.FC = () => {
 
   const saveEos = () => {
     if (!eosForm.name.trim()) { setError('اسم القاعدة مطلوب.'); return; }
-    run(() => {
-      PayrollSocialInsuranceService.saveEndOfServiceRule({
+    run(async () => {
+      await routedPayrollSocialInsuranceService.saveEndOfServiceRule({
         systemType: eosForm.systemType,
         name: eosForm.name.trim(),
         effectiveFrom: eosForm.effectiveFrom,
@@ -307,7 +310,7 @@ export const PayrollSocialInsurancePage: React.FC = () => {
                         </div>
                         <div className="flex gap-1">
                           <button onClick={() => startEditSi(rule)} className="rounded border border-line px-2 py-1 text-[10px] font-bold text-ink-secondary hover:bg-surface-muted" aria-label="تعديل"><Pencil className="h-3 w-3" /></button>
-                          <button onClick={() => { if (window.confirm('حذف قاعدة التأمينات؟ سيتم حذف مساهماتها المرتبطة.')) run(() => PayrollSocialInsuranceService.deleteSocialInsuranceRule(rule.id), 'تم حذف القاعدة.'); }} className="rounded border border-danger-border px-2 py-1 text-[10px] font-bold text-danger hover:bg-danger-soft" aria-label="حذف"><Trash2 className="h-3 w-3" /></button>
+                          <button onClick={() => { if (window.confirm('حذف قاعدة التأمينات؟ سيتم حذف مساهماتها المرتبطة.')) run(() => routedPayrollSocialInsuranceService.deleteSocialInsuranceRule(rule.id), 'تم حذف القاعدة.'); }} className="rounded border border-danger-border px-2 py-1 text-[10px] font-bold text-danger hover:bg-danger-soft" aria-label="حذف"><Trash2 className="h-3 w-3" /></button>
                         </div>
                       </div>
                       <div className="mt-3 grid grid-cols-2 gap-2 text-[10px] sm:grid-cols-4">
@@ -384,7 +387,7 @@ export const PayrollSocialInsurancePage: React.FC = () => {
                         </div>
                         <div className="flex gap-1">
                           <button onClick={() => startEditEos(rule)} className="rounded border border-line px-2 py-1 text-[10px] font-bold text-ink-secondary hover:bg-surface-muted" aria-label="تعديل"><Pencil className="h-3 w-3" /></button>
-                          <button onClick={() => { if (window.confirm('حذف قاعدة نهاية الخدمة؟')) run(() => PayrollSocialInsuranceService.deleteEndOfServiceRule(rule.id), 'تم حذف القاعدة.'); }} className="rounded border border-danger-border px-2 py-1 text-[10px] font-bold text-danger hover:bg-danger-soft" aria-label="حذف"><Trash2 className="h-3 w-3" /></button>
+                          <button onClick={() => { if (window.confirm('حذف قاعدة نهاية الخدمة؟')) run(() => routedPayrollSocialInsuranceService.deleteEndOfServiceRule(rule.id), 'تم حذف القاعدة.'); }} className="rounded border border-danger-border px-2 py-1 text-[10px] font-bold text-danger hover:bg-danger-soft" aria-label="حذف"><Trash2 className="h-3 w-3" /></button>
                         </div>
                       </div>
                       <div className="mt-3 grid grid-cols-2 gap-2 text-[10px] sm:grid-cols-4">

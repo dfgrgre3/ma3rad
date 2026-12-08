@@ -67,7 +67,7 @@ const FIELD_TYPES = new Set<DynamicAttributeDataType>([
 /** Entity types whose records are created through Host RPC operations. */
 const HOST_OWNED_FIELD_ENTITIES = new Set([
   'customers', 'suppliers', 'products', 'purchase_orders', 'purchase_invoices', 'sales_invoices', 'sales_returns',
-  'orders', 'quotations',
+  'orders', 'quotations', 'employees',
 ]);
 
 export class OperationalFieldService {

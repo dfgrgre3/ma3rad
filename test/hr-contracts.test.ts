@@ -9,6 +9,8 @@ import { BranchAccessService } from '../src/services/domains/auth/BranchAccessSe
 import { EmployeeService } from '../src/services/domains/hr/EmployeeService.ts';
 import { AttendanceService } from '../src/services/domains/hr/AttendanceService.ts';
 import { ContractService } from '../src/services/domains/hr/ContractService.ts';
+import { EmployeeDocumentService } from '../src/services/domains/hr/EmployeeDocumentService.ts';
+import { ApprovalService } from '../src/services/domains/approvals/ApprovalService.ts';
 import { EmployeeOrganizationService } from '../src/services/domains/hr/EmployeeOrganizationService.ts';
 import { ModuleRegistryService } from '../src/services/domains/config/ModuleRegistryService.ts';
 import type { User } from '../src/types/auth/identity.ts';
@@ -528,4 +530,78 @@ test('payroll excludes employees whose recorded contracts ended before the perio
 
   const run = EmployeeService.calculatePayrollRun(isoOffset(0).slice(0, 7));
   assert.ok(!run.items.some((item) => item.employeeId === employeeId));
+});
+
+
+test('signed copy is linked to the contract through an employee document', async () => {
+  await boot();
+  asAdmin();
+  const service = new ContractService();
+  const docs = new EmployeeDocumentService();
+  const employeeId = createEmployee();
+  const otherEmployeeId = createEmployee();
+  const contract = draft(service, employeeId);
+  const mkDoc = (empId: string, type: 'CONTRACT' | 'IDENTITY', n: string) => docs.createDocument({
+    employeeId: empId, documentType: type, title: `doc ${n}`, confidentiality: 'CONFIDENTIAL',
+    attachment: {
+      fileName: 'signed.pdf', mimeType: 'application/pdf', fileSize: 1024, checksum: n.repeat(64).slice(0, 64),
+      storageName: `hrdoc_${n.repeat(32).slice(0, 32)}.pdf`, notes: null,
+    },
+  });
+
+  assert.throws(() => service.attachSignedDocument(contract.id, 'missing_doc'), /غير موجود/);
+  assert.throws(() => service.attachSignedDocument(contract.id, mkDoc(otherEmployeeId, 'CONTRACT', 'c').id), /لا يخص موظف/);
+  assert.throws(() => service.attachSignedDocument(contract.id, mkDoc(employeeId, 'IDENTITY', 'd').id), /نوع المستند/);
+
+  const doc = mkDoc(employeeId, 'CONTRACT', 'e');
+  const linked = service.attachSignedDocument(contract.id, doc.id, '2026-02-01');
+  assert.equal(linked.signedDocumentId, doc.id);
+  assert.equal(linked.signedDate, '2026-02-01');
+  const audit = DatabaseManager.getInstance().query<{ id: string }>(
+    `SELECT id FROM audit_logs WHERE record_id = ? AND action = 'إرفاق نسخة موقعة لعقد موظف'`, [contract.id]);
+  assert.equal(audit.length, 1);
+});
+
+test('attaching a signed copy requires contracts.manage', async () => {
+  await boot();
+  asAdmin();
+  const service = new ContractService();
+  const contract = draft(service, createEmployee());
+  asSales();
+  assert.throws(() => service.attachSignedDocument(contract.id, 'any'));
+  asAdmin();
+});
+
+test('send for review files a real approval request and approval approves the contract', async () => {
+  const db = await boot();
+  asAdmin();
+  const service = new ContractService();
+  const contract = draft(service, createEmployee());
+  const request = service.submitForReview(contract.id);
+  assert.equal(request.status, 'PENDING');
+  assert.equal(request.referenceType, 'EMPLOYEE_CONTRACT');
+  assert.equal(request.referenceId, contract.id);
+  assert.throws(() => service.submitForReview(contract.id), /قيد الانتظار/);
+  assert.equal(service.getReviewRequests(contract.id).length, 1);
+  const audit = db.query<{ id: string }>(
+    `SELECT id FROM audit_logs WHERE record_id = ? AND action = 'إرسال عقد موظف للمراجعة'`, [contract.id]);
+  assert.equal(audit.length, 1);
+  assert.equal(service.getContract(contract.id).approvedAt ?? null, null);
+
+  new ApprovalService().decide(request.id, true, 'ok');
+  const approved = service.getContract(contract.id);
+  assert.ok(approved.approvedAt);
+  assert.equal(approved.status, 'DRAFT');
+  assert.throws(() => service.submitForReview(contract.id), /معتمد بالفعل/);
+});
+
+test('a rejected review leaves the contract unapproved', async () => {
+  await boot();
+  asAdmin();
+  const service = new ContractService();
+  const contract = draft(service, createEmployee());
+  const request = service.submitForReview(contract.id);
+  new ApprovalService().decide(request.id, false, 'no');
+  assert.equal(service.getContract(contract.id).approvedAt ?? null, null);
+  assert.throws(() => service.submitForReview(contract.id), /سبق إنشاء طلب/);
 });

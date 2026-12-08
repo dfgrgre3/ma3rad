@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, Save } from 'lucide-react';
-import { CashierService } from '../../services/domains/finance/CashierService';
+import { createRoutedCashierService } from '../../services/domains/finance/financeLanOps';
 import { useToast } from '../ui/Toast';
 import type { PaymentType } from '../../types';
 import { useExpenseCategories } from '../../hooks/domains/daily/useExpenseCategories';
@@ -46,7 +46,7 @@ export const ExpenseModal: React.FC<{ initial?: any; onClose: () => void; onSave
     }
   }, [registers, form.registerId]);
 
-  const save = () => {
+  const save = async () => {
     if (saving) return;
     const amount = Number(form.amount);
     if (!form.category || !form.description.trim()) { toast.error('اختر البند واكتب البيان'); return; }
@@ -54,15 +54,15 @@ export const ExpenseModal: React.FC<{ initial?: any; onClose: () => void; onSave
     if (!form.registerId) { toast.error('اختر الخزينة'); return; }
     setSaving(true);
     try {
-      const service = new CashierService();
+      const service = createRoutedCashierService();
       if (initial?.id) {
-        service.updateExpense(initial.id, {
+        await service.updateExpense(initial.id, {
           category: form.category, amount, description: form.description,
           recipient: form.recipient, paymentType: form.paymentType, registerId: form.registerId,
         });
         toast.success('تم تعديل المصروف');
       } else {
-        service.addExpense(form.category, amount, form.description, form.registerId, undefined, form.paymentType, form.recipient, undefined, { attachment: attachment?.data ?? null, attachmentName: attachment?.name ?? null });
+        await service.addExpense(form.category, amount, form.description, form.registerId, undefined, form.paymentType, form.recipient, undefined, { attachment: attachment?.data ?? null, attachmentName: attachment?.name ?? null });
         toast.success('تم تسجيل المصروف');
       }
       onSaved();

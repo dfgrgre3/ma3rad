@@ -5,8 +5,9 @@ import type {
   CmmsService, CmmsUtilityMeter, CmmsUtilityReading, UtilityType,
 } from '../../../../services/domains/operations/CmmsService';
 
+import type { RoutedCmmsService } from '../../../../services/domains/operations/cmmsLanOps';
 interface Props {
-  service: CmmsService;
+  service: RoutedCmmsService;
   refreshKey: number;
   onChanged: () => void;
 }
@@ -56,11 +57,11 @@ export const UtilitiesTab: React.FC<Props> = ({ service, refreshKey, onChanged }
 
   useEffect(() => { reload(); }, [reload, refreshKey]);
 
-  const saveMeter = (e: React.FormEvent) => {
+  const saveMeter = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!meterForm.meterCode.trim() || !meterForm.name.trim()) return;
     const m = machines.find((x) => x.id === meterForm.workCenterId);
-    service.createUtilityMeter({
+    await service.createUtilityMeter({
       meterCode: meterForm.meterCode, name: meterForm.name,
       utilityType: meterForm.utilityType,
       workCenterId: m?.workCenterId || meterForm.workCenterId || null,
@@ -71,10 +72,10 @@ export const UtilitiesTab: React.FC<Props> = ({ service, refreshKey, onChanged }
     setModal('none'); setMeterForm(emptyMeter); onChanged();
   };
 
-  const saveReading = (e: React.FormEvent) => {
+  const saveReading = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!readingForm.meterId || readingForm.readingValue === '') return;
-    service.recordUtilityReading({
+    await service.recordUtilityReading({
       meterId: readingForm.meterId, readingDate: readingForm.readingDate || new Date().toISOString().slice(0, 10),
       readingValue: Number(readingForm.readingValue),
       unitCost: readingForm.unitCost === '' ? undefined : Number(readingForm.unitCost),

@@ -3,8 +3,9 @@ import { BookOpenCheck, Plus, ShieldCheck } from 'lucide-react';
 import { Modal } from '../../../../components/ui/Modal';
 import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 import {
-  WorkInstructionService, type WorkInstruction, type InstructionVersion,
+  type WorkInstruction, type InstructionVersion,
 } from '../../../../services/domains/manufacturing/ManufacturingService/workInstructions';
+import { createRoutedWorkInstructionService } from '../../../../services/domains/manufacturing/manufacturingLanOps';
 import type { TabProps } from './OverviewTab';
 
 const VERSION_LABEL: Record<InstructionVersion['status'], { label: string; cls: string }> = {
@@ -17,7 +18,7 @@ const VERSION_LABEL: Record<InstructionVersion['status'], { label: string; cls: 
 const emptyForm = { title: '', content: '', safetyNotes: '', productId: '', workCenterId: '', operationName: '', requiresTraining: false, trainingRef: '' };
 
 export const WorkInstructionsTab: React.FC<TabProps> = ({ data, toast }) => {
-  const service = useMemo(() => new WorkInstructionService(), []);
+  const service = useMemo(() => createRoutedWorkInstructionService(), []);
   const can = usePermission();
   const canManage = can('manufacturing.manage');
   const [items, setItems] = useState<WorkInstruction[]>([]);
@@ -36,8 +37,8 @@ export const WorkInstructionsTab: React.FC<TabProps> = ({ data, toast }) => {
 
   const active = items.find((i) => i.id === activeId) || null;
 
-  const run = (fn: () => void, ok?: string) => {
-    try { fn(); refresh(); if (ok) toast.success(ok); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); }
+  const run = async (fn: () => unknown, ok?: string) => {
+    try { await fn(); refresh(); if (ok) toast.success(ok); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); }
   };
 
   const openItem = (i: WorkInstruction) => {
@@ -76,7 +77,7 @@ export const WorkInstructionsTab: React.FC<TabProps> = ({ data, toast }) => {
       </section>
 
       <Modal open={showForm} onClose={() => setShowForm(false)} title="تعليمات تشغيل جديدة" size="lg">
-        <form onSubmit={(e) => { e.preventDefault(); run(() => { const created = service.createInstruction({ ...form, productId: form.productId || undefined, workCenterId: form.workCenterId || undefined }); setShowForm(false); openItem(created); }, 'تم إنشاء المسودة'); }} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <form onSubmit={(e) => { e.preventDefault(); run(async () => { const created = await service.createInstruction({ ...form, productId: form.productId || undefined, workCenterId: form.workCenterId || undefined }); setShowForm(false); openItem(created); }, 'تم إنشاء المسودة'); }} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <input required placeholder="العنوان" value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} className="rounded border border-line bg-surface-muted px-2.5 py-1.5 text-xs sm:col-span-2" />
           <select value={form.productId} onChange={(e) => setForm((f) => ({ ...f, productId: e.target.value }))} className="rounded border border-line bg-surface-muted px-2.5 py-1.5 text-xs">
             <option value="">كل المنتجات</option>

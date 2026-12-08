@@ -4,8 +4,9 @@ import type {
   CmmsService, FailureAction, FailureActionStatus, FailureAnalysis, FailureMethod,
 } from '../../../../services/domains/operations/CmmsService';
 
+import type { RoutedCmmsService } from '../../../../services/domains/operations/cmmsLanOps';
 interface Props {
-  service: CmmsService;
+  service: RoutedCmmsService;
   refreshKey: number;
   onChanged: () => void;
 }
@@ -29,9 +30,9 @@ export const FailureAnalysisTab: React.FC<Props> = ({ service, refreshKey, onCha
   }, [service, range.from, range.to]);
   useEffect(() => { reload(); }, [reload, refreshKey]);
 
-  const run = (fn: () => void) => {
+  const run = async (fn: () => void | Promise<unknown>) => {
     setError('');
-    try { fn(); reload(); onChanged(); } catch (e: any) { setError(e?.message || 'تعذر تنفيذ العملية'); }
+    try { await fn(); reload(); onChanged(); } catch (e: any) { setError(e?.message || 'تعذر تنفيذ العملية'); }
   };
 
   const maxCount = Math.max(1, ...(data?.pareto.map((p) => p.count) || [1]));
@@ -95,7 +96,7 @@ export const FailureAnalysisTab: React.FC<Props> = ({ service, refreshKey, onCha
 
       <section className="rounded-[2px] border border-line bg-surface p-3">
         <h3 className="mb-2 text-sm font-bold">إجراءات منع التكرار</h3>
-        <form onSubmit={(e) => { e.preventDefault(); run(() => { service.createFailureAction({ ...form, assetId: form.assetId || undefined }); setForm({ ...form, rootCause: '', action: '' }); }); }} className="mb-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+        <form onSubmit={(e) => { e.preventDefault(); run(async () => { await service.createFailureAction({ ...form, assetId: form.assetId || undefined }); setForm({ ...form, rootCause: '', action: '' }); }); }} className="mb-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
           <select value={form.assetId} onChange={(e) => setForm((f) => ({ ...f, assetId: e.target.value }))} className="rounded border border-line bg-surface-muted px-2 py-1 text-[11px]">
             <option value="">المعدة (اختياري)</option>
             {assets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
@@ -119,7 +120,7 @@ export const FailureAnalysisTab: React.FC<Props> = ({ service, refreshKey, onCha
               <span className="font-bold">{a.assetName || a.faultType}</span>
               <span className="flex-1 text-ink-secondary">{a.action}{a.rootCause ? ` — السبب: ${a.rootCause}` : ''}</span>
               <span className="text-muted">{a.ownerName || ''} {a.dueDate ? `• ${a.dueDate}` : ''}</span>
-              <select value={a.status} onChange={(e) => run(() => service.setFailureActionStatus(a.id, e.target.value as FailureActionStatus))} className="rounded border border-line bg-surface-muted px-1.5 py-1 text-[11px]">
+              <select value={a.status} onChange={(e) => run(async () => await service.setFailureActionStatus(a.id, e.target.value as FailureActionStatus))} className="rounded border border-line bg-surface-muted px-1.5 py-1 text-[11px]">
                 {(Object.keys(STATUS_LABEL) as FailureActionStatus[]).map((k) => <option key={k} value={k}>{STATUS_LABEL[k]}</option>)}
               </select>
             </li>

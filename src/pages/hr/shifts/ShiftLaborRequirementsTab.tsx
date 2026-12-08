@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { createRoutedShiftManagement } from '../../../services/domains/hr/hrLanOps';
 import { Plus, Calculator, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { DatabaseManager } from '../../../database/databaseManager';
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
 
 const db = DatabaseManager.getInstance();
+const routedShifts = createRoutedShiftManagement();
 const branchAccess = new BranchAccessService();
 import {
   getShiftTemplates,
@@ -39,10 +41,10 @@ export const ShiftLaborRequirementsTab: React.FC = () => {
     load();
   }, [workCenterId, shiftId]);
 
-  const handleAddRequirement = (e: React.FormEvent) => {
+  const handleAddRequirement = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!shiftId || !jobRole.trim()) return;
-    saveLaborRequirement(db, branchAccess, {
+    await routedShifts.saveLaborRequirement({
       workCenterId,
       workCenterName,
       shiftId,

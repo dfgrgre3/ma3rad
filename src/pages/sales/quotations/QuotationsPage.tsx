@@ -320,10 +320,10 @@ export const QuotationsPage: React.FC = () => {
       };
       if (editingId) {
         await routeCall('quotations.updateQuotation', service, 'updateQuotation', [editingId, { ...payload, expectedVersion: editingVersion }]);
-        fieldService.setRecordValues('quotations', editingId, operationalFieldValues, 'update');
+        await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['quotations', editingId, operationalFieldValues, 'update']);
       } else {
         const created = await routeCall('quotations.createQuotation', service, 'createQuotation', [payload]);
-        fieldService.setRecordValues('quotations', created.id, operationalFieldValues, 'create');
+        await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['quotations', created.id, operationalFieldValues, 'create']);
       }
       setOperationalFieldValues({});
       setFormOpen(false);
@@ -717,8 +717,8 @@ export const QuotationsPage: React.FC = () => {
         operationalFieldValues={detail ? fieldService.getRecordValues('quotations', detail.id) : operationalFieldValues}
         onOperationalFieldValuesChange={setOperationalFieldValues}
         canUpdateOperationalFields={canUpdate}
-        onSaveOperationalFields={(quotationId, values) => {
-          fieldService.setRecordValues('quotations', quotationId, values, 'update');
+        onSaveOperationalFields={async (quotationId, values) => {
+          await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['quotations', quotationId, values, 'update']);
           setValuesByQuotation((previous) => ({ ...previous, [quotationId]: values }));
         }}
       />

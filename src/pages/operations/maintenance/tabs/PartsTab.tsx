@@ -3,8 +3,9 @@ import { ArrowDownToLine, Link2, Plus, Search, Trash2 } from 'lucide-react';
 import { Modal } from '../../../../components/ui/Modal';
 import type { CmmsService, CmmsSparePart, CmmsPartMovement } from '../../../../services/domains/operations/CmmsService';
 
+import type { RoutedCmmsService } from '../../../../services/domains/operations/cmmsLanOps';
 interface Props {
-  service: CmmsService;
+  service: RoutedCmmsService;
   refreshKey: number;
   onChanged: () => void;
 }
@@ -71,18 +72,18 @@ export const PartsTab: React.FC<Props> = ({ service, refreshKey, onChanged }) =>
     setModal('form');
   };
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.code.trim() || !form.name.trim()) return;
     if (form.id) {
-      service.updateSparePart(form.id, {
+      await service.updateSparePart(form.id, {
         name: form.name, category: form.category || undefined, unit: form.unit || undefined,
         minStock: form.minStock === '' ? undefined : Number(form.minStock),
         unitPrice: form.unitPrice === '' ? undefined : Number(form.unitPrice),
         supplier: form.supplier || undefined, productId: form.productId || null,
       });
     } else {
-      service.createSparePart({
+      await service.createSparePart({
         code: form.code, name: form.name, category: form.category || undefined,
         unit: form.unit || undefined, minStock: form.minStock === '' ? undefined : Number(form.minStock),
         unitPrice: form.unitPrice === '' ? undefined : Number(form.unitPrice),
@@ -99,12 +100,12 @@ export const PartsTab: React.FC<Props> = ({ service, refreshKey, onChanged }) =>
     setModal('movements');
   };
 
-  const doAdjust = () => {
+  const doAdjust = async () => {
     if (!movPart || adjustQty === '') return;
     const qty = Number(adjustQty);
     if (!Number.isFinite(qty) || qty === 0) return;
     try {
-      service.adjustSparePartStock(movPart.id, qty, adjustNotes || undefined);
+      await service.adjustSparePartStock(movPart.id, qty, adjustNotes || undefined);
       setAdjustQty(''); setAdjustNotes('');
       setMovements(service.getPartMovements(movPart.id));
       onChanged();
@@ -117,10 +118,10 @@ export const PartsTab: React.FC<Props> = ({ service, refreshKey, onChanged }) =>
     setModal('link');
   };
 
-  const doLink = () => {
+  const doLink = async () => {
     if (!linkPart || !linkMachine) return;
     const m = machines.find((x) => x.id === linkMachine);
-    service.linkPartMachine(linkPart.id, m?.workCenterId || linkMachine, null);
+    await service.linkPartMachine(linkPart.id, m?.workCenterId || linkMachine, null);
     setLinkMachine('');
     setPartLinks(service.getPartMachineLinks(linkPart.id));
     onChanged();
@@ -306,7 +307,7 @@ export const PartsTab: React.FC<Props> = ({ service, refreshKey, onChanged }) =>
                   <tr key={l.id}>
                     <td className="py-1.5 font-bold">{l.machineName || '—'}</td>
                     <td>
-                      <button type="button" onClick={() => { service.unlinkPartMachine(l.id); setPartLinks(service.getPartMachineLinks(linkPart.id)); onChanged(); }}
+                      <button type="button" onClick={async () => { await service.unlinkPartMachine(l.id); setPartLinks(service.getPartMachineLinks(linkPart.id)); onChanged(); }}
                         className="rounded border border-line p-1 text-danger"><Trash2 className="h-3 w-3" /></button>
                     </td>
                   </tr>

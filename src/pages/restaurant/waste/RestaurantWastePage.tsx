@@ -21,6 +21,7 @@ import { localDateString } from '../../../utils/shared/date';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import { PromptModal } from '../shared/PromptModal';
 import { RestaurantExportBar, RESTAURANT_EXPORT_PERMISSION } from '../shared/RestaurantExportBar';
+import { createRoutedRestaurantWasteService } from '../../../services/domains/restaurant/restaurantRecipeWasteLanOps';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
@@ -47,7 +48,7 @@ export const RestaurantWastePage: React.FC = () => {
   const can = usePermission();
   const canManage = can('restaurant.waste.manage');
   const canApprove = can('restaurant.waste.approve');
-  const service = useMemo(() => new RestaurantWasteService(), []);
+  const service = useMemo(() => createRoutedRestaurantWasteService(), []);
   const inventory = useMemo(() => new InventoryService(), []);
   const productsService = useMemo(() => new ProductService(), []);
 
@@ -86,9 +87,9 @@ export const RestaurantWastePage: React.FC = () => {
   };
   useEffect(() => { load(); }, [filters]);
 
-  const run = (fn: () => void, okMessage: string) => {
+  const run = async (fn: () => void | Promise<unknown>, okMessage: string) => {
     setBusy(true);
-    try { fn(); toast.success(okMessage); load(); }
+    try { await fn(); toast.success(okMessage); load(); }
     catch (e: any) { toast.error('تعذر تنفيذ العملية', e?.message); }
     finally { setBusy(false); }
   };
@@ -112,12 +113,12 @@ export const RestaurantWastePage: React.FC = () => {
     employeeName: f.employeeName, notes: f.notes, attachment: f.attachment, attachmentName: f.attachmentName,
   });
 
-  const saveForm = (thenSubmit: boolean) => {
+  const saveForm = async (thenSubmit: boolean) => {
     if (!form) return;
     setBusy(true);
     try {
-      const saved = service.saveDraft(toInput(form), form.id);
-      if (thenSubmit) service.submitForApproval(saved.id);
+      const saved = await service.saveDraft(toInput(form), form.id);
+      if (thenSubmit) await service.submitForApproval(saved.id);
       toast.success(thenSubmit ? 'تم الحفظ والإرسال للموافقة' : 'تم حفظ المسودة');
       setForm(null); load();
     } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
@@ -128,7 +129,7 @@ export const RestaurantWastePage: React.FC = () => {
     title: 'اعتماد الهالك',
     message: `سيتم خصم ${r.quantity} من «${r.productName}» من مخزن ${r.warehouseName} وتسجيل قيمة الهالك ضمن تكلفة التشغيل. متابعة؟`,
     label: 'اعتماد',
-    run: () => run(() => { service.approve(r.id); setDetail(null); }, 'تم اعتماد الهالك وخصم المخزون'),
+    run: () => run(async () => { await service.approve(r.id); setDetail(null); }, 'تم اعتماد الهالك وخصم المخزون'),
   });
 
   const onFile = (file?: File) => {
@@ -194,7 +195,7 @@ export const RestaurantWastePage: React.FC = () => {
           )}
           {canManage && (r.status === 'DRAFT' || r.status === 'REJECTED') && (
             <Button size="sm" variant="ghost" iconOnly title="إرسال للموافقة" leadingIcon={<Send size={14} />}
-              onClick={() => run(() => service.submitForApproval(r.id), 'تم الإرسال للموافقة')} />
+              onClick={() => run(async () => await service.submitForApproval(r.id), 'تم الإرسال للموافقة')} />
           )}
           {canApprove && r.status === 'PENDING' && (
             <Button size="sm" variant="ghost" iconOnly title="اعتماد" leadingIcon={<CheckCircle2 size={14} className="text-success" />} onClick={() => approveNow(r)} />
@@ -204,7 +205,7 @@ export const RestaurantWastePage: React.FC = () => {
           )}
           {canManage && (r.status === 'DRAFT' || r.status === 'REJECTED') && (
             <Button size="sm" variant="ghost" iconOnly title="حذف" leadingIcon={<Trash2 size={14} className="text-danger" />}
-              onClick={() => setConfirm({ title: 'حذف', message: `حذف العملية ${r.wasteNumber}؟`, label: 'حذف', run: () => run(() => service.deleteDraft(r.id), 'تم الحذف') })} />
+              onClick={() => setConfirm({ title: 'حذف', message: `حذف العملية ${r.wasteNumber}؟`, label: 'حذف', run: () => run(async () => await service.deleteDraft(r.id), 'تم الحذف') })} />
           )}
         </div>
       ),
@@ -374,13 +375,13 @@ export const RestaurantWastePage: React.FC = () => {
           <div className="flex gap-2">
             <input className="flex-1 rounded-lg border px-2 py-1.5 text-sm" placeholder="سبب جديد" value={newReason} onChange={(e) => setNewReason(e.target.value)} />
             <Button variant="primary" leadingIcon={<Plus size={14} />} disabled={!newReason.trim()}
-              onClick={() => { try { service.addReason(newReason); setNewReason(''); load(); } catch (e: any) { toast.error('تعذرت الإضافة', e?.message); } }}>إضافة</Button>
+              onClick={async () => { try { await service.addReason(newReason); setNewReason(''); load(); } catch (e: any) { toast.error('تعذرت الإضافة', e?.message); } }}>إضافة</Button>
           </div>
           <ul className="space-y-1">
             {reasons.map((r) => (
               <li key={r.id} className="flex items-center justify-between rounded border px-2 py-1 text-sm">
                 <span className={r.isActive ? '' : 'text-[var(--cerami-muted)] line-through'}>{r.name}</span>
-                <Button size="sm" variant="ghost" onClick={() => { try { service.setReasonActive(r.id, !r.isActive); load(); } catch (e: any) { toast.error(e?.message); } }}>
+                <Button size="sm" variant="ghost" onClick={async () => { try { await service.setReasonActive(r.id, !r.isActive); load(); } catch (e: any) { toast.error(e?.message); } }}>
                   {r.isActive ? 'إيقاف' : 'تفعيل'}
                 </Button>
               </li>
@@ -391,7 +392,7 @@ export const RestaurantWastePage: React.FC = () => {
 
       <PromptModal open={!!rejecting} title="رفض عملية الهالك" label="سبب الرفض" required danger confirmLabel="رفض"
         onClose={() => setRejecting(null)}
-        onSubmit={(value: string) => { const r = rejecting; setRejecting(null); if (r) run(() => service.reject(r.id, value), 'تم رفض العملية'); }} />
+        onSubmit={async (value: string) => { const r = rejecting; setRejecting(null); if (r) run(async () => await service.reject(r.id, value), 'تم رفض العملية'); }} />
       <ConfirmModal open={!!confirm} title={confirm?.title ?? ''} message={confirm?.message ?? ''} confirmLabel={confirm?.label} busy={busy}
         onConfirm={() => { const c = confirm; setConfirm(null); c?.run(); }} onClose={() => setConfirm(null)} />
     </div>

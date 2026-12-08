@@ -68,9 +68,9 @@ export const InProcessTab: React.FC<Props> = ({ services, refreshKey, onChanged 
     } catch (err: any) { setError(err?.message || 'تعذر تحديث النتيجة'); }
   };
 
-  const openNc = (check: QualityCheck) => {
+  const openNc = async (check: QualityCheck) => {
     try {
-      qms.openNcFromCheck(check.id, 'HIGH');
+      await qms.openNcFromCheck(check.id, 'HIGH');
       reload(); onChanged();
     } catch (err: any) { setError(err?.message || 'تعذر فتح حالة عدم المطابقة'); }
   };

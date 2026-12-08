@@ -6,6 +6,7 @@ import {
   HrBenefitsService, HrAllowance, HrBenefit, HrLoan, HrLoanInstallment, HrLeaveSettlement,
 } from '../../../services/domains/hr/HrBenefitsService';
 import { useTabPermissions } from '../../../hooks/domains/auth/useTabPermissions';
+import { createRoutedHrBenefitsService } from '../../../services/domains/hr/hrLanOps';
 
 type Tab = 'allowances' | 'benefits' | 'loans' | 'installments' | 'settlements';
 
@@ -18,6 +19,8 @@ const BENEFITS_TAB_PERMISSIONS: Record<Tab, readonly string[]> = {
 };
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
+
+const routedHrBenefitsService = createRoutedHrBenefitsService();
 
 export const HrBenefitsPage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('allowances');
@@ -57,8 +60,8 @@ export const HrBenefitsPage: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const run = (fn: () => void) => {
-    try { fn(); load(); } catch (e: any) { setError(e?.message || 'حدث خطأ.'); }
+  const run = async (fn: () => unknown) => {
+    try { await fn(); load(); } catch (e: any) { setError(e?.message || 'حدث خطأ.'); }
   };
 
   const tabs: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
@@ -108,7 +111,7 @@ export const HrBenefitsPage: React.FC = () => {
                     <div key={a.id} className="rounded-lg border border-line px-3 py-2 text-xs">
                       <div className="font-bold">{a.allowanceType} • {a.amount} • {a.frequency}</div>
                       <div className="text-muted">{a.employeeId} • من {a.effectiveFrom}{a.effectiveTo ? ` إلى ${a.effectiveTo}` : ''} • {a.isActive ? 'نشط' : 'موقوف'}</div>
-                      {a.isActive && <button onClick={() => run(() => HrBenefitsService.deactivateAllowance(a.id))} className="text-danger font-bold">إيقاف</button>}
+                      {a.isActive && <button onClick={() => run(() => routedHrBenefitsService.deactivateAllowance(a.id))} className="text-danger font-bold">إيقاف</button>}
                     </div>
                   ))}
                 </div>
@@ -123,7 +126,7 @@ export const HrBenefitsPage: React.FC = () => {
                   </select>
                   <input type="date" value={allowanceForm.effectiveFrom} onChange={(e) => setAllowanceForm((p) => ({ ...p, effectiveFrom: e.target.value }))} className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
                   <input type="date" value={allowanceForm.effectiveTo} onChange={(e) => setAllowanceForm((p) => ({ ...p, effectiveTo: e.target.value }))} placeholder="تاريخ الانتهاء (اختياري)" className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
-                  <button onClick={() => run(() => HrBenefitsService.createAllowance({ ...allowanceForm, amount: Number(allowanceForm.amount) || 0, effectiveTo: allowanceForm.effectiveTo || null }))} className="w-full rounded-lg bg-success px-4 py-2.5 text-xs font-bold text-white">إضافة</button>
+                  <button onClick={() => run(() => routedHrBenefitsService.createAllowance({ ...allowanceForm, amount: Number(allowanceForm.amount) || 0, effectiveTo: allowanceForm.effectiveTo || null }))} className="w-full rounded-lg bg-success px-4 py-2.5 text-xs font-bold text-white">إضافة</button>
                   <p className="text-[10px] text-muted">البدلات الشهرية النشطة تدخل في إجمالي الراتب عند احتساب دورة الرواتب.</p>
                 </div>
               </div>
@@ -138,8 +141,8 @@ export const HrBenefitsPage: React.FC = () => {
  <div className="text-muted">{b.employeeId} • {b.startDate}{b.endDate ? ` إلى ${b.endDate}` : ''} • بوليصة {b.policyNumber || '—'} • {b.amount}</div>
                       {b.status === 'ACTIVE' && (
                         <div className="flex gap-2 mt-1">
-                          <button onClick={() => run(() => HrBenefitsService.updateBenefitStatus(b.id, 'EXPIRED'))} className="text-warning font-bold">انتهاء</button>
-                          <button onClick={() => run(() => HrBenefitsService.updateBenefitStatus(b.id, 'CANCELLED'))} className="text-danger font-bold">إلغاء</button>
+                          <button onClick={() => run(() => routedHrBenefitsService.updateBenefitStatus(b.id, 'EXPIRED'))} className="text-warning font-bold">انتهاء</button>
+                          <button onClick={() => run(() => routedHrBenefitsService.updateBenefitStatus(b.id, 'CANCELLED'))} className="text-danger font-bold">إلغاء</button>
                         </div>
                       )}
                     </div>
@@ -154,7 +157,7 @@ export const HrBenefitsPage: React.FC = () => {
                   <input type="date" value={benefitForm.startDate} onChange={(e) => setBenefitForm((p) => ({ ...p, startDate: e.target.value }))} className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
                   <input type="date" value={benefitForm.endDate} onChange={(e) => setBenefitForm((p) => ({ ...p, endDate: e.target.value }))} placeholder="تاريخ الانتهاء (اختياري)" className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
                   <input value={benefitForm.amount} onChange={(e) => setBenefitForm((p) => ({ ...p, amount: e.target.value }))} placeholder="التكلفة الشهرية/السنوية" className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
-                  <button onClick={() => run(() => HrBenefitsService.createBenefit({ ...benefitForm, amount: Number(benefitForm.amount) || 0, endDate: benefitForm.endDate || null }))} className="w-full rounded-lg bg-success px-4 py-2.5 text-xs font-bold text-white">إضافة</button>
+                  <button onClick={() => run(() => routedHrBenefitsService.createBenefit({ ...benefitForm, amount: Number(benefitForm.amount) || 0, endDate: benefitForm.endDate || null }))} className="w-full rounded-lg bg-success px-4 py-2.5 text-xs font-bold text-white">إضافة</button>
                 </div>
               </div>
             )}
@@ -177,7 +180,7 @@ export const HrBenefitsPage: React.FC = () => {
                   <input value={loanForm.installmentAmount} onChange={(e) => setLoanForm((p) => ({ ...p, installmentAmount: e.target.value }))} placeholder="قيمة القسط الشهري" className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
                   <input type="date" value={loanForm.startDate} onChange={(e) => setLoanForm((p) => ({ ...p, startDate: e.target.value }))} className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
                   <textarea value={loanForm.notes} onChange={(e) => setLoanForm((p) => ({ ...p, notes: e.target.value }))} placeholder="ملاحظات" className="w-full rounded-lg border border-line px-3 py-2 text-sm" rows={2} />
-                  <button onClick={() => run(() => HrBenefitsService.createLoan({ ...loanForm, principal: Number(loanForm.principal) || 0, installmentAmount: Number(loanForm.installmentAmount) || 0 }))} className="w-full rounded-lg bg-success px-4 py-2.5 text-xs font-bold text-white">إنشاء</button>
+                  <button onClick={() => run(() => routedHrBenefitsService.createLoan({ ...loanForm, principal: Number(loanForm.principal) || 0, installmentAmount: Number(loanForm.installmentAmount) || 0 }))} className="w-full rounded-lg bg-success px-4 py-2.5 text-xs font-bold text-white">إنشاء</button>
                   <p className="text-[10px] text-muted">تُخصم الأقساط المستحقة من صافي الراتب عند اعتماد وصرف دورة الرواتب.</p>
                 </div>
               </div>
@@ -205,7 +208,7 @@ export const HrBenefitsPage: React.FC = () => {
                     <div key={s.id} className="rounded-lg border border-line px-3 py-2 text-xs">
                       <div className="font-bold">{s.leaveDays} يوم • {s.amount} • {s.status}</div>
                       <div className="text-muted">{s.employeeId} • {s.settlementDate} • {s.notes || ''}</div>
-                      {s.status === 'PENDING' && <button onClick={() => run(() => HrBenefitsService.approveLeaveSettlement(s.id))} className="text-success font-bold">اعتماد وصرف</button>}
+                      {s.status === 'PENDING' && <button onClick={() => run(() => routedHrBenefitsService.approveLeaveSettlement(s.id))} className="text-success font-bold">اعتماد وصرف</button>}
                     </div>
                   ))}
                 </div>
@@ -216,7 +219,7 @@ export const HrBenefitsPage: React.FC = () => {
                   <input value={settlementForm.amount} onChange={(e) => setSettlementForm((p) => ({ ...p, amount: e.target.value }))} placeholder="قيمة التسوية" className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
                   <input type="date" value={settlementForm.settlementDate} onChange={(e) => setSettlementForm((p) => ({ ...p, settlementDate: e.target.value }))} className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
                   <textarea value={settlementForm.notes} onChange={(e) => setSettlementForm((p) => ({ ...p, notes: e.target.value }))} placeholder="ملاحظات" className="w-full rounded-lg border border-line px-3 py-2 text-sm" rows={2} />
-                  <button onClick={() => run(() => HrBenefitsService.createLeaveSettlement({ ...settlementForm, leaveDays: Number(settlementForm.leaveDays) || 0, amount: Number(settlementForm.amount) || 0 }))} className="w-full rounded-lg bg-success px-4 py-2.5 text-xs font-bold text-white">إنشاء</button>
+                  <button onClick={() => run(() => routedHrBenefitsService.createLeaveSettlement({ ...settlementForm, leaveDays: Number(settlementForm.leaveDays) || 0, amount: Number(settlementForm.amount) || 0 }))} className="w-full rounded-lg bg-success px-4 py-2.5 text-xs font-bold text-white">إنشاء</button>
                   <p className="text-[10px] text-muted">لا تُصرف التسوية إلا بعد الاعتماد؛ تُسجَّل حينها كإضافة (BONUS) تدخل دورة الرواتب.</p>
                 </div>
               </div>

@@ -6,8 +6,9 @@ import {
 import type { CmmsService, CmmsDashboard, CmmsBreakdown } from '../../../../services/domains/operations/CmmsService';
 import type { CmmsTabId } from '../MaintenanceHubPage';
 
+import type { RoutedCmmsService } from '../../../../services/domains/operations/cmmsLanOps';
 interface Props {
-  service: CmmsService;
+  service: RoutedCmmsService;
   refreshKey: number;
   onChanged: () => void;
   onNavigate: (tab: CmmsTabId) => void;

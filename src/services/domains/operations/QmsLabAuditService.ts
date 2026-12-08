@@ -228,7 +228,8 @@ export class QmsLabService {
   }
 
   /** Open an NC for a rejected / failed sample and link it back via notes. */
-  public openNcForSample(id: string, qms: QmsService) {
+  public openNcForSample(id: string) {
+    const qms = new QmsService();
     const sample = this.getSample(id);
     if (!sample) throw new Error('العينة غير موجودة.');
     const failed = sample.tests.filter((t) => t.passed === false).map((t) => t.testName).join('، ');
@@ -375,7 +376,8 @@ export class QmsAuditService {
   }
 
   /** Escalate a finding: MINOR/MAJOR open an NC, MAJOR additionally opens a CAPA. */
-  public escalateFinding(findingId: string, qms: QmsService): QmsAudit {
+  public escalateFinding(findingId: string): QmsAudit {
+    const qms = new QmsService();
     this.actor();
     const f = this.db.query<any>(
       `SELECT f.*, a.code AS auditCode, a.title AS auditTitle FROM qms_audit_findings f

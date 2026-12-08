@@ -10,25 +10,18 @@ import {
 import { getActivityRows } from '../src/config/activityCatalog.ts';
 
 test('sales invoice: offices lose counter-only actions', () => {
-  // Thermal receipts and goods returns don't apply to B2B office billing.
-  assert.equal(isDocElementHidden('/doc/sales_invoice', 'receipt-thermal', 'professional_services'), true);
-  assert.equal(isDocElementHidden('/doc/sales_invoice', 'receipt-thermal', 'healthcare_admin'), true);
-  assert.equal(isDocElementHidden('/doc/sales_invoice', 'receipt-thermal', 'education'), true);
-  assert.equal(isDocElementHidden('/doc/sales_invoice', 'receipt-thermal', 'construction'), true);
+  // `custom` belongs to the professional_services family (B2B office billing).
+  assert.equal(isDocElementHidden('/doc/sales_invoice', 'receipt-thermal', 'custom'), true);
   assert.equal(isDocElementHidden('/doc/sales_invoice', 'receipt-thermal', 'ceramics'), false);
-  assert.equal(isDocElementHidden('/doc/sales_invoice', 'receipt-thermal', 'hospitality'), false);
+  assert.equal(isDocElementHidden('/doc/sales_invoice', 'receipt-thermal', 'restaurant'), false);
 
   // Service activities can't return goods.
-  assert.equal(isDocElementHidden('/doc/sales_invoice', 'return', 'professional_services'), true);
-  assert.equal(isDocElementHidden('/doc/sales_invoice', 'return', 'healthcare_admin'), true);
-  assert.equal(isDocElementHidden('/doc/sales_invoice', 'return', 'education'), true);
-  // Construction sells materials — returns stay.
-  assert.equal(isDocElementHidden('/doc/sales_invoice', 'return', 'construction'), false);
+  assert.equal(isDocElementHidden('/doc/sales_invoice', 'return', 'custom'), true);
   assert.equal(isDocElementHidden('/doc/sales_invoice', 'return', 'ceramics'), false);
 
   // Universal actions stay visible everywhere.
   for (const id of ['preview', 'print-a4', 'statement', 'collect-payment', 'void']) {
-    for (const activity of ['ceramics', 'professional_services', 'healthcare_admin', 'education', 'hospitality']) {
+    for (const activity of ['ceramics', 'custom', 'restaurant', 'manufacturing', 'showroom']) {
       assert.equal(isDocElementHidden('/doc/sales_invoice', id, activity), false, `${id}/${activity}`);
     }
   }
@@ -36,28 +29,28 @@ test('sales invoice: offices lose counter-only actions', () => {
 
 test('quotation: convert-to-order hidden for service offices', () => {
   // Service offices quote services, not stocked orders.
-  assert.equal(isDocElementHidden('/doc/quotation', 'convert-to-order', 'professional_services'), true);
-  assert.equal(isDocElementHidden('/doc/quotation', 'convert-to-order', 'services'), true); // same family
-  assert.equal(isDocElementHidden('/doc/quotation', 'convert-to-order', 'healthcare_admin'), true);
-  assert.equal(isDocElementHidden('/doc/quotation', 'convert-to-order', 'education'), true);
+  assert.equal(isDocElementHidden('/doc/quotation', 'convert-to-order', 'custom'), true);
   assert.equal(isDocElementHidden('/doc/quotation', 'convert-to-order', 'ceramics'), false);
-  assert.equal(isDocElementHidden('/doc/quotation', 'convert-to-order', 'construction'), false);
+  assert.equal(isDocElementHidden('/doc/quotation', 'convert-to-order', 'manufacturing'), false);
   // convert-to-invoice stays available for everyone.
-  assert.equal(isDocElementHidden('/doc/quotation', 'convert-to-invoice', 'professional_services'), false);
+  assert.equal(isDocElementHidden('/doc/quotation', 'convert-to-invoice', 'custom'), false);
 });
 
 test('quotation send label adapts per activity', () => {
-  assert.equal(getDocElementLabel('/doc/quotation', 'send', 'hospitality'), 'إرسال للنزيل');
-  assert.equal(getDocElementLabel('/doc/quotation', 'send', 'healthcare_admin'), 'إرسال للمريض');
-  assert.equal(getDocElementLabel('/doc/quotation', 'send', 'education'), 'إرسال لولي الأمر');
-  assert.equal(getDocElementLabel('/doc/quotation', 'send', 'ceramics'), undefined);
+  // Per-activity send labels target activities that left the catalog; none remain.
+  for (const activity of ['ceramics', 'showroom', 'manufacturing', 'custom', 'restaurant']) {
+    assert.equal(getDocElementLabel('/doc/quotation', 'send', activity), undefined, activity);
+  }
 });
 
 test('sales order: delivery follows /deliveries route visibility', () => {
   // Activities without a delivery workflow lose "تسجيل تسليم".
-  assert.equal(isDocElementHidden('/doc/sales_order', 'delivery', 'healthcare_admin'), true);
-  assert.equal(isDocElementHidden('/doc/sales_order', 'delivery', 'education'), true);
-  assert.equal(isDocElementHidden('/doc/sales_order', 'delivery', 'ceramics'), false);
+  for (const activity of ['manufacturing', 'custom', 'restaurant']) {
+    assert.equal(isDocElementHidden('/doc/sales_order', 'delivery', activity), true, activity);
+  }
+  for (const activity of ['ceramics', 'showroom']) {
+    assert.equal(isDocElementHidden('/doc/sales_order', 'delivery', activity), false, activity);
+  }
 });
 
 test('purchase invoice: claims only for traders and producers', () => {
@@ -94,11 +87,20 @@ test('every catalog activity resolves doc rules without crashing', () => {
 });
 
 test('required fields: enforced per activity/family on create only', async () => {
-  const { isFieldRequiredByActivity } = await import('../src/config/activityDocumentSpec.ts');
-  assert.equal(isFieldRequiredByActivity('purchase_invoices', 'INCOTERM', 'import_export'), true);
-  assert.equal(isFieldRequiredByActivity('purchase_invoices', 'INCOTERM', 'ceramics'), false);
-  assert.equal(isFieldRequiredByActivity('projects', 'SITE_ADDRESS', 'construction'), true);
-  assert.equal(isFieldRequiredByActivity('projects', 'site_address', 'ceramics'), false);
+  const { isFieldRequiredByActivity, ACTIVITY_REQUIRED_FIELDS } = await import('../src/config/activityDocumentSpec.ts');
+  // No catalog activity currently declares required fields; exercise the mechanism directly.
+  ACTIVITY_REQUIRED_FIELDS.manufacturing = ['purchase_orders:VEHICLE_PLATE'];
+  ACTIVITY_REQUIRED_FIELDS.professional_services = ['projects:SITE_ADDRESS'];
+  try {
+    assert.equal(isFieldRequiredByActivity('purchase_orders', 'vehicle_plate', 'manufacturing'), true);
+    assert.equal(isFieldRequiredByActivity('purchase_orders', 'VEHICLE_PLATE', 'ceramics'), false);
+    // Family-scoped rule applies to member activities.
+    assert.equal(isFieldRequiredByActivity('projects', 'SITE_ADDRESS', 'custom'), true);
+    assert.equal(isFieldRequiredByActivity('projects', 'site_address', 'ceramics'), false);
+  } finally {
+    delete ACTIVITY_REQUIRED_FIELDS.manufacturing;
+    delete ACTIVITY_REQUIRED_FIELDS.professional_services;
+  }
 });
 
 test('workflow gate: manufacturing invoices only READY/PARTIAL orders', async () => {

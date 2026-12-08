@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Package, ShieldCheck, Trash2, X } from 'lucide-react';
+import type { RoutedOperationsService } from '../../../services/domains/operations/operationsLanOps';
 import { OperationsService, Delivery, DeliveryItem, ShipmentQcCheck } from '../../../services/domains/operations/OperationsService';
 import { useToast } from '../../../components/ui/Toast';
 
@@ -7,7 +8,7 @@ const inputCls = 'w-full rounded-lg border border-line px-2 py-1.5 text-xs';
 const labelCls = 'mb-1 block text-[10px] font-bold text-muted';
 
 interface Props {
-  service: OperationsService;
+  service: RoutedOperationsService;
   delivery: Delivery;
   products: Array<{ id: string; name: string }>;
   onClose: () => void;
@@ -41,10 +42,10 @@ export const DeliveryDetailModal: React.FC<Props> = ({ service, delivery, produc
     catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ الإجراء.'); }
   };
 
-  const addItem = (e: React.FormEvent) => {
+  const addItem = async (e: React.FormEvent) => {
     e.preventDefault();
-    run(() => {
-      service.addDeliveryItem(delivery.id, {
+    run(async () => {
+      await service.addDeliveryItem(delivery.id, {
         productId: itemForm.productId,
         quantityM2: Number(itemForm.quantityM2),
         boxesCount: itemForm.boxesCount === '' ? undefined : Number(itemForm.boxesCount),
@@ -55,10 +56,10 @@ export const DeliveryDetailModal: React.FC<Props> = ({ service, delivery, produc
     }, 'تمت إضافة بند التعبئة.');
   };
 
-  const submitQc = (e: React.FormEvent) => {
+  const submitQc = async (e: React.FormEvent) => {
     e.preventDefault();
-    run(() => {
-      service.recordShipmentQc(delivery.id, {
+    run(async () => {
+      await service.recordShipmentQc(delivery.id, {
         result: qcForm.result as any,
         packagingOk: qcForm.packagingOk,
         quantitiesOk: qcForm.quantitiesOk,
@@ -103,7 +104,7 @@ export const DeliveryDetailModal: React.FC<Props> = ({ service, delivery, produc
                     <td>{item.quantityM2}</td>
                     <td>{item.boxesCount || '—'}</td>
                     <td className="font-mono">{item.lotNumber || item.batchNumber || '—'}</td>
-                    {!locked && <td><button onClick={() => run(() => service.removeDeliveryItem(delivery.id, item.id), 'تم حذف البند.')} className="text-danger hover:text-danger"><Trash2 className="h-3.5 w-3.5" /></button></td>}
+                    {!locked && <td><button onClick={() => run(async () => await service.removeDeliveryItem(delivery.id, item.id), 'تم حذف البند.')} className="text-danger hover:text-danger"><Trash2 className="h-3.5 w-3.5" /></button></td>}
                   </tr>
                 ))}
               </tbody>
@@ -151,7 +152,7 @@ export const DeliveryDetailModal: React.FC<Props> = ({ service, delivery, produc
               {!locked && (
                 <label className="mb-2 flex items-center gap-1.5 text-[11px] font-bold text-ink-secondary">
                   <input type="checkbox" checked={!!delivery.requiresShipmentQc}
-                    onChange={(e) => run(() => service.setDeliveryShipmentQcRequired(delivery.id, e.target.checked), 'تم تحديث متطلب الفحص.')} />
+                    onChange={(e) => run(async () => await service.setDeliveryShipmentQcRequired(delivery.id, e.target.checked), 'تم تحديث متطلب الفحص.')} />
                   يتطلب فحص ما قبل الشحن قبل الإرسال
                 </label>
               )}

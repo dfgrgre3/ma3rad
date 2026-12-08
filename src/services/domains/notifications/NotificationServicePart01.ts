@@ -92,11 +92,18 @@ public createNotification(
     referenceId?: string
   ): void {
     const id = `ntf_${uuidv4().substring(0, 8)}`;
-    this.db.run(
-      `INSERT INTO notifications (id, user_id, type, title, message, is_read, reference_type, reference_id)
-       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
-      [id, userId || null, type, title, message, referenceType || null, referenceId || null]
-    );
+    try {
+      this.db.run(
+        `INSERT INTO notifications (id, user_id, type, title, message, is_read, reference_type, reference_id)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+        [id, userId || null, type, title, message, referenceType || null, referenceId || null]
+      );
+    } catch (error) {
+      // On a LAN client the notifications table is Host-owned: the Host raises the
+      // notification itself when the routed operation runs, so a local one is skipped.
+      if (error instanceof Error && error.message.includes('(notifications)')) return;
+      throw error;
+    }
     notificationBus.emitCreated({
       id,
       userId: userId || null,

@@ -1,5 +1,5 @@
 import { routeWrite, isLanClient, establishLanSession } from '../../../../services/domains/lan/LanClientService';
-import { useState, useEffect, useRef, useMemo, useContext, useCallback } from 'react';
+import { useState, useEffect, useRef, useMemo, useContext, useCallback, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ProductService, type ProductFacets } from '../../../../services/domains/products/ProductService';
 import { OperationalFieldService, type ProductGradeOption } from '../../../../services/domains/products/OperationalFieldService';
@@ -10,7 +10,7 @@ import { SalesService } from '../../../../services/domains/sales/SalesService';
 import { AuthService } from '../../../../services/domains/auth/AuthService';
 import { BatchService } from '../../../../services/domains/inventory/BatchService';
 import { ProductSerialService } from '../../../../services/domains/inventory/ProductSerialService';
-import { CashierService } from '../../../../services/domains/finance/CashierService';
+import { createRoutedCashierService } from '../../../../services/domains/finance/financeLanOps';
 import { HeldOrderService } from '../../../../services/domains/sales/HeldOrderService';
 import { PosDraftInvoiceService } from '../../../../services/domains/sales/PosDraftInvoiceService';
 import { LoyaltyService } from '../../../../services/domains/sales/LoyaltyService';
@@ -26,6 +26,7 @@ import {
 } from '../../../../types/pos';
 import { usePosCart } from './usePosCart';
 import { usePosBarcodeSearch } from './usePosBarcodeSearch';
+import { usePosScale } from './usePosScale';
 import { usePosCatalog } from './usePosCatalog';
 import { usePosCheckout } from './usePosCheckout';
 import { usePosCustomerDisplay } from './usePosCustomerDisplay';
@@ -42,6 +43,7 @@ import { OperationsService } from '../../../../services/domains/operations/Opera
 import { CrmService } from '../../../../services/domains/crm/CrmService';
 import { AppConfigService } from '../../../../services/domains/config/AppConfigService';
 import { CeramicMath } from '../../../../utils/products/ceramicMath';
+import { createRoutedOperationsService } from '../../../../services/domains/operations/operationsLanOps';
 
 export function usePosView() {
   const navigate = useNavigate();
@@ -139,7 +141,7 @@ export function usePosView() {
   const categoryService = useMemo(() => new CategoryService(), []);
   const salesService  = useMemo(() => new SalesService(), []);
   const batchService  = useMemo(() => new BatchService(), []);
-  const cashierService = useMemo(() => new CashierService(), []);
+  const cashierService = useMemo(() => createRoutedCashierService(), []);
   const heldOrderService = useMemo(() => new HeldOrderService(), []);
   const draftInvoiceService = useMemo(() => new PosDraftInvoiceService(), []);
   const loyaltyService = useMemo(() => new LoyaltyService(), []);
@@ -147,7 +149,7 @@ export function usePosView() {
   const pricingService = useMemo(() => new PricingService(), []);
   const financeEnterpriseService = useMemo(() => new FinanceEnterpriseService(), []);
   const procurementService = useMemo(() => new ProcurementService(), []);
-  const operationsService = useMemo(() => new OperationsService(), []);
+  const operationsService = useMemo(() => createRoutedOperationsService(), []);
   const crmService = useMemo(() => new CrmService(), []);
   const productSerialService = useMemo(() => new ProductSerialService(), []);
 
@@ -350,6 +352,19 @@ export function usePosView() {
     lookupSerial: lookupSerialProduct,
     onSerialMatch: (product, serial) => openSerialPicker(product, [serial]),
   });
+  const { scaleEnabled, readIntoLastLine: readScaleIntoLastLine, handleScaleBarcode } = usePosScale({
+    cart, addToCart, updateCartQuantity, lookupProduct: lookupScanProduct, notify,
+  });
+  const handleSearchSubmitWithScale = useCallback((event: FormEvent) => {
+    const term = searchQuery.trim();
+    if (term && handleScaleBarcode(term)) {
+      event.preventDefault();
+      setSearchQuery('');
+      barcodeInputRef.current?.focus();
+      return;
+    }
+    handleSearchSubmit(event);
+  }, [searchQuery, handleScaleBarcode, handleSearchSubmit, setSearchQuery, barcodeInputRef]);
   // Barcode scanned via the device camera: exact DB lookup first, otherwise
   // drop the code into the search box so suggestions can disambiguate.
   const handleScanCode = useCallback((code: string) => {
@@ -1085,7 +1100,8 @@ export function usePosView() {
     updateCartLineDiscount, applyLineDiscountToLines, removeCartLines, replaceCartItem,
     removeFromCart, recentlyRemoved, undoRemoveFromCart,
     costInfoByProductId, cartProfitSummary, canApplyDiscount, canViewCosts,
-    handleSearchSubmit, handleCreateCustomer, loadStock, loadInitialData,
+    handleSearchSubmit: handleSearchSubmitWithScale, handleCreateCustomer, loadStock, loadInitialData,
+    scaleEnabled, readScaleIntoLastLine,
     loadMoreProducts, loadMoreCustomers,
     lineSubtotal, lineDiscountTotal, taxAmount, totalAmount,
     remainingAmount, changeDue, expectedClosingCash, cartQuantitySummary,

@@ -13,8 +13,8 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
-import { FinanceExtrasService, Cheque, ChequeType } from '../../../services/domains/finance/FinanceExtrasService';
-import { FinanceEnterpriseService } from '../../../services/domains/finance/FinanceEnterpriseService';
+import { Cheque, ChequeType } from '../../../services/domains/finance/FinanceExtrasService';
+import { createRoutedChequeExtrasService, createRoutedChequeEnterpriseService } from '../../../services/domains/finance/financeLanOps';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { addLocalDays, localDateString } from '../../../utils/shared/date';
@@ -45,8 +45,8 @@ const today = () => localDateString();
 export const ChequesPage: React.FC = () => {
   const toast = useToast();
   const newChequeLabel = useBusinessTerm('actions.newCheque');
-  const service = useMemo(() => new FinanceExtrasService(), []);
-  const enterpriseService = useMemo(() => new FinanceEnterpriseService(), []);
+  const service = useMemo(() => createRoutedChequeExtrasService(), []);
+  const enterpriseService = useMemo(() => createRoutedChequeEnterpriseService(), []);
   const canManageCheques = PermissionService.can(AuthService.getCurrentUser(), 'ui.finance.cheques.approve');
 
   const [rows, setRows] = useState<Cheque[]>([]);
@@ -151,11 +151,11 @@ export const ChequesPage: React.FC = () => {
     setModal(true);
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      service.saveCheque({
+      await service.saveCheque({
         id: editing?.id,
         chequeNumber: form.chequeNumber,
         type: form.type,
@@ -177,11 +177,11 @@ export const ChequesPage: React.FC = () => {
     }
   };
 
-  const handleActionConfirm = () => {
+  const handleActionConfirm = async () => {
     if (!transitionTarget) return;
     setSaving(true);
     try {
-      enterpriseService.transitionChequeStatus(transitionTarget.cheque.id, transitionTarget.toStatus, {
+      await enterpriseService.transitionChequeStatus(transitionTarget.cheque.id, transitionTarget.toStatus, {
         bankAccountId: actionBankId,
         bounceReason: actionBounceReason,
         bounceFee: Number(actionBounceFee) || 0,
@@ -205,10 +205,10 @@ export const ChequesPage: React.FC = () => {
     }
   };
 
-  const remove = (row: Cheque) => {
+  const remove = async (row: Cheque) => {
     if (!confirm(`حذف الشيك ${row.chequeNumber}؟`)) return;
     try {
-      service.deleteCheque(row.id);
+      await service.deleteCheque(row.id);
       load();
     } catch (err: any) {
       toast.error(err?.message || 'تعذر حذف الشيك.');

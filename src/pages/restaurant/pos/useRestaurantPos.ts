@@ -14,7 +14,7 @@ import { CashierService } from '../../../services/domains/finance/CashierService
 import { SalesService } from '../../../services/domains/sales/SalesService';
 import { ElectronicInvoiceService } from '../../../services/domains/sales/ElectronicInvoiceService';
 import { PrintService } from '../../../services/shared/PrintService';
-import { printKitchenTicketsByStation, printKitchenModificationTicket } from '../../../services/domains/restaurant/kitchenTicketPrinter';
+import { printKitchenTicketsByStation, printKitchenModificationTicket, type KotPrintFailure } from '../../../services/domains/restaurant/kitchenTicketPrinter';
 import { stockPolicyService, type StockShortagePolicy } from '../../../services/domains/restaurant/StockPolicyService';
 import { paymentTransactionService, type PaymentTransaction } from '../../../services/domains/restaurant/payment/PaymentTransactionService';
 import { pullPaymentWebhookEvents } from '../../../services/domains/restaurant/PaymentWebhookClient';
@@ -110,6 +110,17 @@ const nextLineKey = () => `line-${Date.now()}-${++lineKeySeq}`;
 
 export function useRestaurantPos() {
   const toast = useToast();
+  const [kotFailures, setKotFailures] = useState<KotPrintFailure[]>([]);
+  const retryKotFailure = useCallback(async (f: KotPrintFailure) => {
+    const ok = await f.retry();
+    if (ok) {
+      setKotFailures((list) => list.filter((x) => x !== f));
+      toast.success(`تمت طباعة تذكرة ${f.stationName}`);
+    } else {
+      toast.error(`تعذرت طباعة تذكرة ${f.stationName}`, f.error);
+    }
+  }, [toast]);
+  const dismissKotFailure = useCallback((f: KotPrintFailure) => setKotFailures((list) => list.filter((x) => x !== f)), []);
   const restaurant = useMemo(() => new RestaurantService(), []);
   const menuService = useMemo(() => new RestaurantMenuService(), []);
   const deliveryService = useMemo(() => new RestaurantDeliveryService(), []);
@@ -673,7 +684,12 @@ export function useRestaurantPos() {
           notes: l.notes ?? null,
         })),
         stations: menuService.getStations(),
-      });
+      }).then((r) => {
+        if (r.failed.length) {
+          setKotFailures((list) => [...list, ...r.failed]);
+          toast.error('فشلت طباعة تذكرة المطبخ', r.failed.map((f) => `${f.stationName}: ${f.error}`).join(' | '));
+        }
+      }).catch((err) => toast.error('فشلت طباعة تذكرة المطبخ', err?.message));
     } catch (e: any) {
       toast.error('تعذر إرسال الطلب', e?.message);
     } finally {
@@ -1488,7 +1504,7 @@ export function useRestaurantPos() {
   // ── Exposed ──────────────────────────────────────────────────────────────
 
   return {
-    loading, toast,
+    loading, toast, kotFailures, retryKotFailure, dismissKotFailure,
     categories, menuItems, groups, tables, customers, warehouses, enabledModes,
     deliveryZones,
     servicePct, setServicePct, taxPct, setTaxPct,

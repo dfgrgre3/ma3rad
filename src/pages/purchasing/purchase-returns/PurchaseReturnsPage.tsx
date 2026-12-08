@@ -12,6 +12,7 @@ import {
   PurchaseReturnService, PurchaseReturnRow, ReturnablePurchaseItem, PurchaseReturnStats, PurchaseRefundMethod,
 } from '../../../services/domains/purchases/PurchaseReturnService';
 import { PurchaseService } from '../../../services/domains/purchases/PurchaseService';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { PrintService } from '../../../services/shared/PrintService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
@@ -144,7 +145,7 @@ export const PurchaseReturnsPage: React.FC = () => {
 
   const total = lines.reduce((sum, l) => sum + l.quantityM2 * l.unitCost, 0);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const selected = lines.filter((l) => l.quantityM2 > 0);
     if (!purchaseId) return toast.error(p.retToastPickInvoice);
@@ -155,14 +156,14 @@ export const PurchaseReturnsPage: React.FC = () => {
     setSaving(true);
     try {
       fieldService.validateRecordValues('purchase_returns', operationalFieldValues, 'create');
-      const created = service.createReturn({
+      const created = await routeCall('purchaseReturns.createReturn', service, 'createReturn', [{
         purchaseId,
         reason,
         refundMethod,
         items: selected.map((l) => ({ productId: l.productId, quantityM2: l.quantityM2 })),
         idempotencyKey: returnIdempotency.getKey(),
-      });
-      fieldService.setRecordValues('purchase_returns', created.id, operationalFieldValues, 'create');
+      }]);
+      await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['purchase_returns', created.id, operationalFieldValues, 'create']);
       returnIdempotency.resetKey();
       toast.success(p.retToastCreated);
       setModalOpen(false);
@@ -446,8 +447,8 @@ export const PurchaseReturnsPage: React.FC = () => {
           </div>
           {detail.reason && <div className="bg-danger-soft border border-danger-border rounded-xl p-3 text-[11px] text-danger mb-4"><b>{p.retReasonTitle}</b> {detail.reason}</div>}
           <OperationalFieldsSummary fields={operationalFields} values={fieldService.getRecordValues('purchase_returns', detail.id)} />
-          <OperationalFieldsRecordEditor recordLabel={detail.returnNumber} fields={operationalFields} initialValues={fieldService.getRecordValues('purchase_returns', detail.id)} canEdit={canReturn} onSave={(values) => {
-            fieldService.setRecordValues('purchase_returns', detail.id, values);
+          <OperationalFieldsRecordEditor recordLabel={detail.returnNumber} fields={operationalFields} initialValues={fieldService.getRecordValues('purchase_returns', detail.id)} canEdit={canReturn} onSave={async (values) => {
+            await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['purchase_returns', detail.id, values]);
             load();
           }} />
           <div className="border border-line rounded-xl overflow-x-auto mb-4">

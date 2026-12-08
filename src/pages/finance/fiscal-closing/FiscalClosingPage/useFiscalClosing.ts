@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { FinanceEnterpriseService } from '../../../../services/domains/finance/FinanceEnterpriseService';
+import { createRoutedFinanceEnterpriseService } from '../../../../services/domains/finance/financeLanOps';
 import type {
   FiscalCloseCheck,
   PeriodAdjustment,
@@ -28,7 +28,7 @@ import {
  * Pure extraction — behavior is identical to the previous inline component.
  */
 export function useFiscalClosingPage() {
-  const service = useMemo(() => new FinanceEnterpriseService(), []);
+  const service = useMemo(() => createRoutedFinanceEnterpriseService(), []);
   const toast = useToast();
   const actor = AuthService.getCurrentUser();
   const canViewFinance = PermissionService.canAny(actor, ['ui.finance.fiscal_closing.view', 'finance.fiscal_closing.view', 'finance.view']);
@@ -131,10 +131,10 @@ export function useFiscalClosingPage() {
     loadPeriodDetails(periodId);
   };
 
-  const runAction = (action: () => void, successMessage: string, closeModal?: () => void) => {
+  const runAction = async (action: () => unknown, successMessage: string, closeModal?: () => void) => {
     setActionBusy(true);
     try {
-      action();
+      await action();
       toast.success(successMessage);
       closeModal?.();
       reloadPeriod();
@@ -148,8 +148,8 @@ export function useFiscalClosingPage() {
   const handleCreateYear = (event: FormEvent) => {
     event.preventDefault();
     runAction(
-      () => {
-        const yearId = service.createFiscalYear({
+      async () => {
+        const yearId = await service.createFiscalYear({
           ...yearForm,
           previousYearId: yearForm.previousYearId || undefined,
         });
@@ -200,8 +200,8 @@ export function useFiscalClosingPage() {
   const generateYearOpenings = () => {
     if (!selectedYear) return;
     runAction(
-      () => {
-        const count = service.generateFiscalYearOpenings(selectedYear.id, selectedYear.previousYearId || undefined);
+      async () => {
+        const count = await service.generateFiscalYearOpenings(selectedYear.id, selectedYear.previousYearId || undefined);
         toast.success(`تم إنشاء ${count} حسابًا افتتاحيًا للسنة.`);
       },
       'تم إنشاء الأرصدة الافتتاحية.',

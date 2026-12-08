@@ -12,6 +12,7 @@ import {
   MenuEngineeringService,
   type MenuCategory, type MenuEngineeringReport, type MenuSuggestion,
 } from '../../../services/domains/restaurant/MenuEngineeringService';
+import { createRoutedMenuEngineeringService } from '../../../services/domains/restaurant/restaurantMenuLanOps';
 
 const CATEGORY_LABEL: Record<MenuCategory, string> = {
   STAR: 'نجم', PLOWHORSE: 'حصان عمل', PUZZLE: 'لغز', DOG: 'ضعيف',
@@ -29,7 +30,7 @@ const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 export const RestaurantMenuEngineeringPage: React.FC = () => {
   const toast = useToast();
   const canManage = usePermission()('restaurant.menu.manage');
-  const service = useMemo(() => new MenuEngineeringService(), []);
+  const service = useMemo(() => createRoutedMenuEngineeringService(), []);
   const [loading, setLoading] = useState(true);
   const [report, setReport] = useState<MenuEngineeringReport | null>(null);
   const [period, setPeriod] = useState({ from: '', to: '' });
@@ -49,10 +50,10 @@ export const RestaurantMenuEngineeringPage: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const applyPrice = (suggestion: MenuSuggestion) => {
+  const applyPrice = async (suggestion: MenuSuggestion) => {
     if (suggestion.suggestedPrice == null || !canManage) return;
     try {
-      service.applyPrice(suggestion.menuItemId, suggestion.suggestedPrice);
+      await service.applyPrice(suggestion.menuItemId, suggestion.suggestedPrice);
       setApplied((prev) => new Set(prev).add(suggestion.menuItemId));
       toast.success(`تم تطبيق السعر ${currency.format(suggestion.suggestedPrice)} — موثّق في سجل الرقابة`);
     } catch (e) {

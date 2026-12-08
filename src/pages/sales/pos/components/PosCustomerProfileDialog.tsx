@@ -1,3 +1,4 @@
+import type { RoutedOperationsService } from '../../../../services/domains/operations/operationsLanOps';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -47,7 +48,7 @@ export interface PosCustomerProfileDialogProps {
   customer: Customer;
   customerService: Pick<CustomerService, 'getCustomerStatement'>;
   loyaltyService: Pick<LoyaltyService, 'getCustomerLoyaltyByCustomerId' | 'getLoyaltyTransactions'>;
-  operationsService: Pick<OperationsService, 'getDeliveries' | 'createDelivery'>;
+  operationsService: Pick<RoutedOperationsService, 'getDeliveries' | 'createDelivery'>;
   crmService: Pick<CrmService, 'getCustomerActivities' | 'createActivity'>;
   onClose: () => void;
   notify?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
@@ -121,11 +122,11 @@ export const PosCustomerProfileDialog: React.FC<PosCustomerProfileDialogProps> =
     }
   }, [operationsService, customer.id]);
 
-  const createManualDelivery = () => {
+  const createManualDelivery = async () => {
     if (!dlvAddress.trim()) { notify?.(`أدخل ${copy.deliveryAddressLabel}`, 'warning'); return; }
     setDlvBusy(true);
     try {
-      const record = operationsService.createDelivery({
+      const record = await operationsService.createDelivery({
         customerId: customer.id,
         address: dlvAddress.trim(),
         city: dlvCity.trim() || undefined,

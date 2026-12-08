@@ -1,3 +1,4 @@
+import type { RoutedRestaurantMenuService } from '../../../services/domains/restaurant/restaurantMenuLanOps';
 import React, { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Modal } from '../../../components/ui/Modal';
@@ -10,7 +11,7 @@ import type { RestaurantMenuItem } from '../../../services/domains/restaurant/ty
 interface Props {
   open: boolean;
   onClose: () => void;
-  service: RestaurantMenuService;
+  service: RoutedRestaurantMenuService;
   items: RestaurantMenuItem[];
 }
 
@@ -55,13 +56,13 @@ export const PriceListsModal: React.FC<Props> = ({ open, onClose, service, items
     }
   }, [open, selectedId, service]);
 
-  const handleCreate = () => {
+  const handleCreate = async () => {
     if (!newName.trim()) {
       toast.error('أدخل اسم قائمة الأسعار');
       return;
     }
     try {
-      const created = service.createPriceList({
+      const created = await service.createPriceList({
         name: newName.trim(),
         channel: newChannel,
         startsAt: startsAt || null,
@@ -78,9 +79,9 @@ export const PriceListsModal: React.FC<Props> = ({ open, onClose, service, items
     }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     try {
-      service.deletePriceList(id);
+      await service.deletePriceList(id);
       reloadLists();
       toast.success('تم حذف القائمة');
     } catch (e: any) {
@@ -88,12 +89,12 @@ export const PriceListsModal: React.FC<Props> = ({ open, onClose, service, items
     }
   };
 
-  const handleSavePrice = (productId: string, priceStr: string) => {
+  const handleSavePrice = async (productId: string, priceStr: string) => {
     if (!selectedId) return;
     const num = Number(priceStr);
     if (!Number.isFinite(num) || num < 0) return;
     try {
-      service.upsertPriceListItem(selectedId, productId, num);
+      await service.upsertPriceListItem(selectedId, productId, num);
       setListItems((prev) => ({ ...prev, [productId]: num }));
       toast.success('تم حفظ السعر');
     } catch (e: any) {

@@ -10,6 +10,7 @@ import {
 } from '../../../../services/domains/operations/MaintenanceHubService';
 import { ManufacturingService } from '../../../../services/domains/manufacturing/ManufacturingService';
 import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../../services/domains/manufacturing/manufacturingLanOps';
+import { createRoutedMaintenanceHubService } from '../../../../services/domains/operations/operationsLanOps';
 
 const CAT_LABEL: Record<EquipmentCategory, string> = {
   FACTORY_MACHINE: 'ماكينة مصنع',
@@ -28,7 +29,7 @@ const MFG_STATUS_LABEL: Record<string, string> = {
 };
 
 export const LegacyTab: React.FC = () => {
-  const service = useMemo(() => new MaintenanceHubService(), []);
+  const service = useMemo(() => createRoutedMaintenanceHubService(), []);
   const navigate = useNavigate();
   const [tab, setTab] = useState<'orders' | 'equipment' | 'factory'>('orders');
   const [search, setSearch] = useState('');
@@ -71,10 +72,10 @@ export const LegacyTab: React.FC = () => {
     cost: '',
   });
 
-  const addEquipment = (e: React.FormEvent) => {
+  const addEquipment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!eqForm.name.trim()) return;
-    const created = service.addEquipment({
+    const created = await service.addEquipment({
       name: eqForm.name.trim(),
       category: eqForm.category,
       location: eqForm.location.trim() || '—',
@@ -93,10 +94,10 @@ export const LegacyTab: React.FC = () => {
     });
   };
 
-  const addOrder = (e: React.FormEvent) => {
+  const addOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ordForm.equipmentName.trim() || !ordForm.description.trim()) return;
-    const created = service.addOrder({
+    const created = await service.addOrder({
       equipmentName: ordForm.equipmentName.trim(),
       type: ordForm.type,
       description: ordForm.description.trim(),

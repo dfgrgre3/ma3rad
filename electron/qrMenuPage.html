@@ -66,6 +66,7 @@
   <h1 id="restName">القائمة</h1>
   <div class="sub" id="tableLabel"></div>
 </header>
+<div id="myOrder" style="display:none;align-items:center;justify-content:space-between;gap:.5rem;margin:.6rem 1rem 0;padding:.6rem .8rem;border-radius:12px;background:var(--primary-soft);color:var(--ink)"></div>
 <div class="wrap" id="app"><div class="empty">جارٍ تحميل المنيو…</div></div>
 
 <div class="cartbar" id="cartbar" style="display:none">
@@ -268,84 +269,137 @@
   document.getElementById('openCart').onclick = renderCart;
 
   var KSTAT = { NEW: 'جديد', PREPARING: 'قيد التحضير', READY: 'جاهز', SERVED: 'تم التقديم', VOID: 'ملغى' };
-  function renderSuccess(res) {
+  var STEPS = [
+    { key: 'RECEIVED', label: 'تم الاستلام' },
+    { key: 'PREPARING', label: 'قيد التحضير' },
+    { key: 'READY', label: 'جاهز' },
+    { key: 'SERVED', label: 'تم التقديم' }
+  ];
+  var LAST_KEY = 'qrmenu:last:' + token;
+  function saveLast(orderNumber) { try { localStorage.setItem(LAST_KEY, orderNumber); } catch (e) {} }
+  function loadLast() { try { return localStorage.getItem(LAST_KEY); } catch (e) { return null; } }
+  function clearLast() { try { localStorage.removeItem(LAST_KEY); } catch (e) {} }
+
+  /** Overall progress of the order: the slowest active item decides the step. */
+  function progressOf(st) {
+    var items = (st.items || []).filter(function (i) { return i.kitchenStatus !== 'VOID'; });
+    if (st.status === 'CANCELLED') return { cancelled: true, step: -1 };
+    if (!items.length) return { step: 0 };
+    var rank = { NEW: 0, PREPARING: 1, READY: 2, SERVED: 3 };
+    var min = 3;
+    items.forEach(function (i) { var r = rank[i.kitchenStatus]; if (r == null) r = 0; if (r < min) min = r; });
+    return { step: min };
+  }
+  function stepperHtml(pr) {
+    if (pr.cancelled) return '<span class="status-chip" style="background:#fde8e8;color:#b3261e">تم إلغاء الطلب</span>';
+    return '<div style="display:flex;gap:.25rem;margin:.2rem 0 .6rem">' + STEPS.map(function (s, n) {
+      var on = n <= pr.step;
+      return '<div style="flex:1;text-align:center"><div style="height:6px;border-radius:3px;background:' + (on ? 'var(--primary)' : '#e5e7eb') + '"></div>' +
+        '<div style="font-size:.7rem;margin-top:.25rem;color:' + (n === pr.step ? 'var(--primary)' : 'var(--muted)') + ';font-weight:' + (n === pr.step ? '800' : '500') + '">' + s.label + '</div></div>';
+    }).join('') + '</div>';
+  }
+
+  /** Order tracking sheet. The status block refreshes in place; payment and rating inputs are built once so polling never wipes them. */
+  function openTracking(orderNumber, appended) {
     var sheet = document.getElementById('sheet');
-    var html = '<div style="text-align:center;padding:1rem 0"><div style="font-size:3rem">✓</div>' +
-      '<h2>تم استلام طلبك</h2><div style="font-size:1.4rem;font-weight:800;color:var(--primary)">' + esc(res.orderNumber) + '</div>' +
-      (res.appended ? '<div style="color:var(--muted);font-size:.85rem;margin-top:.3rem">أُضيف إلى طلبك المفتوح على الطاولة</div>' : '') +
-      '<div style="margin-top:1rem" id="track"></div></div>';
-    html += '<div class="actions"><button class="btn ghost" id="sclose">إغلاق</button></div>';
-    sheet.innerHTML = html;
+    sheet.innerHTML = '<div style="text-align:center;padding:1rem 0"><div style="font-size:3rem">✓</div>' +
+      '<h2>' + (appended === null ? 'متابعة طلبك' : 'تم استلام طلبك') + '</h2><div style="font-size:1.4rem;font-weight:800;color:var(--primary)">' + esc(orderNumber) + '</div>' +
+      (appended ? '<div style="color:var(--muted);font-size:.85rem;margin-top:.3rem">أُضيف إلى طلبك المفتوح على الطاولة</div>' : '') +
+      '<div style="margin-top:1rem;text-align:start" id="trackStatus">جارٍ التحميل…</div>' +
+      '<div id="trackPay"></div>' +
+      '<div class="grp" style="margin-top:1rem"><div class="gt">قيّم تجربتك</div><div class="stars" id="stars">' +
+      [1,2,3,4,5].map(function(n){ return '<span data-r="'+n+'">★</span>'; }).join('') + '</div>' +
+      '<textarea id="fcomment" rows="2" placeholder="رأيك (اختياري)" style="margin-top:.5rem"></textarea>' +
+      '<button class="btn primary" id="fsend" style="margin-top:.6rem">إرسال التقييم</button></div></div>' +
+      '<div class="actions"><button class="btn ghost" id="sclose">إغلاق</button></div>';
     document.getElementById('overlay').classList.add('open');
-    document.getElementById('sclose').onclick = function () { closeSheet(); render(); };
+    function stopPoll() { if (state._poll) { clearInterval(state._poll); state._poll = null; } }
+    document.getElementById('sclose').onclick = function () { stopPoll(); closeSheet(); render(); renderMyOrder(); };
+
+    var rating = 0;
+    sheet.querySelectorAll('#stars span').forEach(function (sp) {
+      sp.onclick = function () { rating = Number(sp.getAttribute('data-r')); sheet.querySelectorAll('#stars span').forEach(function (x) { x.classList.toggle('on', Number(x.getAttribute('data-r')) <= rating); }); };
+    });
+    var fbtn = document.getElementById('fsend');
+    fbtn.onclick = function () {
+      if (!rating) { toast('اختر عدد النجوم'); return; }
+      api('/feedback', { method: 'POST', body: JSON.stringify({ orderNumber: orderNumber, rating: rating, comment: document.getElementById('fcomment').value || undefined }) })
+        .then(function () { fbtn.textContent = 'شكراً لك!'; fbtn.disabled = true; })
+        .catch(function () { toast('تعذر إرسال التقييم'); });
+    };
+
+    var payShown = false;
+    function showPay() {
+      if (payShown) return; payShown = true;
+      var host = document.getElementById('trackPay');
+      host.innerHTML = '<div style="margin-top:.8rem"><button class="btn primary" id="payonline" style="width:100%">طلب الدفع الإلكتروني</button></div>';
+      var payBtn = document.getElementById('payonline');
+      payBtn.onclick = function () {
+        payBtn.disabled = true;
+        api('/orders/' + encodeURIComponent(orderNumber) + '/pay', { method: 'POST', body: JSON.stringify({ provider: 'CARD' }) })
+          .then(function (r) {
+            if (!r.paymentUrl) { payBtn.textContent = r.message || 'تم إرسال طلب الدفع'; return; }
+            host.innerHTML = '<div style="margin-top:.6rem"><a class="btn primary" style="display:block;text-align:center;text-decoration:none" href="' + esc(r.paymentUrl) + '" target="_blank" rel="noopener">ادفع الآن</a>' +
+              '<div id="paywait" style="color:var(--muted);font-size:.8rem;margin-top:.5rem">بعد إتمام الدفع، ستظهر حالة «مدفوع» هنا تلقائياً…</div></div>';
+            var tries = 0;
+            var wait = setInterval(function () {
+              tries += 1;
+              api('/orders/' + encodeURIComponent(orderNumber) + '/pay').then(function (ps) {
+                var w = document.getElementById('paywait');
+                if (!w) { clearInterval(wait); return; }
+                if (ps.paid) { clearInterval(wait); w.innerHTML = '<b style="color:#1a7f37">' + esc(ps.message || 'تم استلام الدفع بنجاح') + '</b>'; }
+                else if (tries >= 60 || ps.status === 'FAILED') {
+                  clearInterval(wait);
+                  if (ps.status === 'FAILED') w.innerHTML = '<span style="color:#b3261e">' + esc(ps.message || 'فشل الدفع') + '</span>';
+                }
+              }).catch(function () {});
+            }, 10000);
+          })
+          .catch(function () { payBtn.disabled = false; toast('تعذر إرسال طلب الدفع'); });
+      };
+    }
+
     function poll() {
-      api('/orders/' + encodeURIComponent(res.orderNumber)).then(function (st) {
-        var el = document.getElementById('track');
-        if (!el) { if (state._poll) { clearInterval(state._poll); state._poll = null; } return; }
+      api('/orders/' + encodeURIComponent(orderNumber)).then(function (st) {
+        var el = document.getElementById('trackStatus');
+        if (!el) { stopPoll(); return; }
+        var pr = progressOf(st);
         var rows = st.items.map(function (i) {
           return '<div class="kstat"><b>' + esc(i.name) + '</b> ×' + i.quantity + ' — <b>' + (KSTAT[i.kitchenStatus] || i.kitchenStatus) + '</b></div>';
         }).join('');
-        el.innerHTML = '<div style="text-align:start"><span class="status-chip">' + (st.status === 'BILLED' ? 'تم التحصيل' : st.status === 'CANCELLED' ? 'ملغى' : 'قيد التنفيذ') + '</span><div style="margin-top:.6rem">' + rows + '</div></div>' +
-          (st.status === 'OPEN' ? '<div style="margin-top:.8rem"><button class="btn primary" id="payonline" style="width:100%">طلب الدفع الإلكتروني</button></div>' : '') +
-          '<div class="grp" style="margin-top:1rem"><div class="gt">قيّم تجربتك</div><div class="stars" id="stars">' +
-          [1,2,3,4,5].map(function(n){ return '<span data-r="'+n+'">★</span>'; }).join('') + '</div>' +
-          '<textarea id="fcomment" rows="2" placeholder="رأيك (اختياري)" style="margin-top:.5rem"></textarea>' +
-          '<button class="btn primary" id="fsend" style="margin-top:.6rem">إرسال التقييم</button></div>';
-        var payBtn = document.getElementById('payonline');
-        if (payBtn) {
-          payBtn.onclick = function () {
-            payBtn.disabled = true;
-            api('/orders/' + encodeURIComponent(res.orderNumber) + '/pay', { method: 'POST', body: JSON.stringify({ provider: 'CARD' }) })
-              .then(function (r) {
-                if (r.paymentUrl) {
-                  var wrap = document.createElement('div');
-                  wrap.style.marginTop = '.6rem';
-                  wrap.innerHTML = '<a class="btn primary" style="display:block;text-align:center;text-decoration:none" href="' + esc(r.paymentUrl) + '" target="_blank" rel="noopener">ادفع الآن</a>' +
-                    '<div id="paywait" style="color:var(--muted);font-size:.8rem;margin-top:.5rem">بعد إتمام الدفع، ستظهر حالة «مدفوع» هنا تلقائياً…</div>';
-                  payBtn.parentNode.replaceChild(wrap, payBtn);
-                  var tries = 0;
-                  var wait = setInterval(function () {
-                    tries += 1;
-                    api('/orders/' + encodeURIComponent(res.orderNumber) + '/pay').then(function (s) {
-                      if (s.paid) {
-                        clearInterval(wait);
-                        var w = document.getElementById('paywait');
-                        if (w) w.innerHTML = '<b style="color:#1a7f37">' + esc(s.message || 'تم استلام الدفع بنجاح') + '</b>';
-                      } else if (tries >= 60 || s.status === 'FAILED') {
-                        clearInterval(wait);
-                        var w2 = document.getElementById('paywait');
-                        if (w2 && s.status === 'FAILED') w2.innerHTML = '<span style="color:#b3261e">' + esc(s.message || 'فشل الدفع') + '</span>';
-                      }
-                    }).catch(function () {});
-                  }, 10000);
-                } else {
-                  payBtn.textContent = r.message || 'تم إرسال طلب الدفع';
-                }
-              })
-              .catch(function () { payBtn.disabled = false; toast('تعذر إرسال طلب الدفع'); });
-          };
-        }
-        var rating = 0;
-        el.querySelectorAll('#stars span').forEach(function (s) {
-          s.onclick = function () { rating = Number(s.getAttribute('data-r')); el.querySelectorAll('#stars span').forEach(function(x){ x.classList.toggle('on', Number(x.getAttribute('data-r')) <= rating); }); };
-        });
-        var fbtn = document.getElementById('fsend');
-        fbtn.onclick = function () {
-          if (!rating) { toast('اختر عدد النجوم'); return; }
-          api('/feedback', { method: 'POST', body: JSON.stringify({ orderNumber: res.orderNumber, rating: rating, comment: document.getElementById('fcomment').value || undefined }) })
-            .then(function () { fbtn.textContent = 'شكراً لك!'; fbtn.disabled = true; })
-            .catch(function () { toast('تعذر إرسال التقييم'); });
-        };
-      }).catch(function () {});
+        var note = st.status === 'BILLED' ? '<div style="color:#1a7f37;font-weight:700;margin-bottom:.4rem">تم التحصيل — شكراً لزيارتك</div>'
+          : (pr.step === 2 ? '<div style="color:var(--primary);font-weight:700;margin-bottom:.4rem">طلبك جاهز ويُقدَّم الآن</div>' : '');
+        el.innerHTML = note + stepperHtml(pr) + '<div>' + rows + '</div>';
+        if (st.status === 'OPEN') showPay();
+        else if (!payShown) document.getElementById('trackPay').innerHTML = '';
+        if (st.status === 'BILLED' || st.status === 'CANCELLED') { stopPoll(); clearLast(); }
+      }).catch(function () {
+        var el = document.getElementById('trackStatus');
+        if (el && el.textContent === 'جارٍ التحميل…') el.textContent = 'تعذر تحميل حالة الطلب، سنعيد المحاولة…';
+      });
     }
+    stopPoll();
     poll();
-    state._poll = setInterval(poll, 15000);
+    state._poll = setInterval(poll, 8000);
+  }
+  function renderSuccess(res) { saveLast(res.orderNumber); openTracking(res.orderNumber, res.appended); }
+
+  /** A returning guest (or one who closed the sheet) can reopen tracking of the last order. */
+  function renderMyOrder() {
+    var bar = document.getElementById('myOrder');
+    if (!bar) return;
+    var last = loadLast();
+    if (!last) { bar.style.display = 'none'; return; }
+    bar.style.display = 'flex';
+    bar.innerHTML = '<span>طلبك <b>' + esc(last) + '</b></span><button class="btn primary" id="myOrderBtn" style="padding:.3rem .9rem">تتبّع الطلب</button>';
+    document.getElementById('myOrderBtn').onclick = function () { openTracking(last, null); };
   }
 
   if (!token) {
     document.getElementById('app').innerHTML = '<div class="empty">رمز غير صالح — امسح رمز QR الخاص بالطاولة.</div>';
     return;
   }
+  renderMyOrder();
   loadMenu();
 })();
 </script>

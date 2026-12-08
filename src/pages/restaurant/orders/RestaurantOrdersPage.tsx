@@ -22,6 +22,7 @@ import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { ApprovalRetryModal, extractApprovalId, isApprovalRequiredError } from '../shared/ApprovalRetryModal';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
+import { createRoutedRestaurantRecipeService } from '../../../services/domains/restaurant/restaurantRecipeWasteLanOps';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const dateFmt = new Intl.DateTimeFormat('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
@@ -57,6 +58,7 @@ export const RestaurantOrdersPage: React.FC = () => {
   const canCreate = can('restaurant.orders.create');
   const canUpdate = can('restaurant.orders.update');
   const canCancel = can('restaurant.orders.cancel');
+  const canRequestCancel = !canCancel && can('restaurant.invoices.cancel_request');
   const canCollect = can('restaurant.invoices.create');
   const canRestore = can('restaurant.inventory.approve');
   const service = useMemo(() => new RestaurantService(), []);
@@ -70,10 +72,11 @@ export const RestaurantOrdersPage: React.FC = () => {
   const [paymentType, setPaymentType] = useState<PaymentType>('CASH');
   const [busy, setBusy] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelRequestOpen, setCancelRequestOpen] = useState(false);
   const [approvalRetry, setApprovalRetry] = useState<{
     kind: 'cancel' | 'bill'; approvalId: string; message: string; reason?: string;
   } | null>(null);
-  const recipeService = useMemo(() => new RestaurantRecipeService(), []);
+  const recipeService = useMemo(() => createRoutedRestaurantRecipeService(), []);
   const [restoreRows, setRestoreRows] = useState<RestorableConsumption[] | null>(null);
   const [restoreSel, setRestoreSel] = useState<Record<string, boolean>>({});
   const [noteOpen, setNoteOpen] = useState(false);
@@ -192,6 +195,16 @@ export const RestaurantOrdersPage: React.FC = () => {
     }
   };
 
+  const submitCancelRequest = async (reason: string) => {
+    if (!selected) return;
+    try {
+      await routeRestaurant(service, 'requestOrderCancellation', selected.id, reason);
+      toast.success('تم إرسال طلب الإلغاء للاعتماد');
+    } catch (e: any) {
+      toast.error('تعذر إرسال طلب الإلغاء', e?.message);
+    }
+  };
+
   const openRestore = () => {
     if (!selected) return;
     try {
@@ -201,12 +214,12 @@ export const RestaurantOrdersPage: React.FC = () => {
     } catch (e: any) { toast.error('تعذر قراءة خصومات المكونات', e?.message); }
   };
 
-  const doRestore = () => {
+  const doRestore = async () => {
     if (!selected || !restoreRows) return;
     const picks = restoreRows.filter((r) => restoreSel[r.consumptionId] && r.restorableFraction > 0)
       .map((r) => ({ consumptionId: r.consumptionId, fraction: r.restorableFraction }));
     try {
-      const res = recipeService.restoreConsumptions(selected.id, picks);
+      const res = await recipeService.restoreConsumptions(selected.id, picks);
       toast.success(`تم رد مكونات ${res.restoredLines} سطر إلى المخزون`);
       setRestoreRows(null);
       refreshSelected(selected.id);
@@ -294,6 +307,8 @@ export const RestaurantOrdersPage: React.FC = () => {
         )}
       </Card>
 
+      <PromptModal open={cancelRequestOpen} onClose={() => setCancelRequestOpen(false)} title="طلب إلغاء الطلب" label="سبب الإلغاء (مطلوب)" confirmLabel="إرسال الطلب"
+        onSubmit={(reason) => { if (!reason?.trim()) { toast.error('سبب الإلغاء مطلوب'); return; } setCancelRequestOpen(false); submitCancelRequest(reason.trim()); }} />
       <PromptModal open={cancelOpen} onClose={() => setCancelOpen(false)} title="إلغاء الطلب" label="سبب الإلغاء (اختياري)" confirmLabel="إلغاء الطلب" danger
         onSubmit={(reason) => { setCancelOpen(false); submitCancel(reason || undefined); }} />
 
@@ -362,6 +377,7 @@ export const RestaurantOrdersPage: React.FC = () => {
             {canUpdate && <Button variant="secondary" leadingIcon={<UserRound size={14} />} onClick={() => { setCustomerId(selected.customerId); setCustomerOpen(true); }}>تغيير العميل</Button>}
             {canUpdate && <Button variant="secondary" leadingIcon={<StickyNote size={14} />} onClick={() => setNoteOpen(true)}>إضافة ملاحظة</Button>}
             {canCancel && <Button variant="danger" leadingIcon={<Ban size={14} />} onClick={() => setCancelOpen(true)}>إلغاء الطلب</Button>}
+            {canRequestCancel && <Button variant="secondary" leadingIcon={<Ban size={14} />} onClick={() => setCancelRequestOpen(true)}>طلب إلغاء</Button>}
             {canCollect && <Button variant="primary" leadingIcon={<Banknote size={14} />} onClick={() => setPayOpen(true)}>تحصيل</Button>}
           </div>
         ) : (

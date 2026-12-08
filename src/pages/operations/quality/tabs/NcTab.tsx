@@ -58,10 +58,10 @@ export const NcTab: React.FC<Props> = ({ services, refreshKey, onChanged }) => {
     setShowForm(true);
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      qms.openNonconformance({
+      await qms.openNonconformance({
         productId: form.productId || undefined, itemName: form.itemName,
         productionOrderId: form.productionOrderId || undefined, batchRef: form.batchRef || undefined,
         detectionPoint: form.detectionPoint, description: form.description,
@@ -72,26 +72,26 @@ export const NcTab: React.FC<Props> = ({ services, refreshKey, onChanged }) => {
     } catch (err: any) { setError(err?.message || 'تعذر فتح الحالة'); }
   };
 
-  const setStatus = (id: string, status: NcStatus) => {
-    try { qms.updateNc(id, { status }); reload(); onChanged(); setActive(qms.getNonconformances().find((n) => n.id === id) || null); } catch (e: any) { setError(e.message); }
+  const setStatus = async (id: string, status: NcStatus) => {
+    try { await qms.updateNc(id, { status }); reload(); onChanged(); setActive(qms.getNonconformances().find((n) => n.id === id) || null); } catch (e: any) { setError(e.message); }
   };
 
-  const assign = () => {
+  const assign = async () => {
     if (!active || !assignName.trim()) return;
-    try { qms.updateNc(active.id, { ownerName: assignName.trim() }); setActive(qms.getNonconformances().find((n) => n.id === active.id) || null); reload(); onChanged(); setAssignName(''); } catch (e: any) { setError(e.message); }
+    try { await qms.updateNc(active.id, { ownerName: assignName.trim() }); setActive(qms.getNonconformances().find((n) => n.id === active.id) || null); reload(); onChanged(); setAssignName(''); } catch (e: any) { setError(e.message); }
   };
 
-  const approveDecision = () => {
+  const approveDecision = async () => {
     if (!active || !decision.trim()) return;
-    try { qms.updateNc(active.id, { decision: decision.trim(), status: 'UNDER_REVIEW' }); setActive(qms.getNonconformances().find((n) => n.id === active.id) || null); reload(); onChanged(); setDecision(''); } catch (e: any) { setError(e.message); }
+    try { await qms.updateNc(active.id, { decision: decision.trim(), status: 'UNDER_REVIEW' }); setActive(qms.getNonconformances().find((n) => n.id === active.id) || null); reload(); onChanged(); setDecision(''); } catch (e: any) { setError(e.message); }
   };
 
-  const holdQty = () => {
+  const holdQty = async () => {
     if (!active) return;
     const productId = active.productId;
     if (!productId) { setError('لا يمكن حجز الكمية — الحالة غير مرتبطة بصنف.'); return; }
     try {
-      qms.holdQuantity({ productId, quantity: active.affectedQty, reason: `حجز بسبب ${active.code}: ${active.description.slice(0, 80)}`, ncId: active.id });
+      await qms.holdQuantity({ productId, quantity: active.affectedQty, reason: `حجز بسبب ${active.code}: ${active.description.slice(0, 80)}`, ncId: active.id });
       reload(); onChanged();
     } catch (e: any) { setError(e.message); }
   };

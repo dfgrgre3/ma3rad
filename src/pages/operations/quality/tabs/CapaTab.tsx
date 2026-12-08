@@ -48,10 +48,10 @@ export const CapaTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =>
     setShowForm(true);
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const created = qms.createCapa({
+      const created = await qms.createCapa({
         ncId: form.ncId || undefined, problem: form.problem,
         rootCause: form.rootCause || undefined, correctiveAction: form.correctiveAction || undefined,
         preventiveAction: form.preventiveAction || undefined,
@@ -68,10 +68,10 @@ export const CapaTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =>
     reload(); onChanged();
   };
 
-  const addTask = (e: React.FormEvent) => {
+  const addTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!active || !taskForm.title.trim()) return;
-    qms.addCapaTask(active.id, taskForm.title, taskForm.assignee || undefined, taskForm.dueDate || undefined);
+    await qms.addCapaTask(active.id, taskForm.title, taskForm.assignee || undefined, taskForm.dueDate || undefined);
     setTaskForm({ title: '', assignee: '', dueDate: '' });
     refreshActive();
   };
@@ -192,10 +192,10 @@ export const CapaTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =>
               <ul className="mb-2 space-y-1">
                 {active.tasks.map((t) => (
                   <li key={t.id} className="flex items-center gap-2 text-xs">
-                    <input type="checkbox" checked={t.done} onChange={() => { qms.toggleCapaTask(t.id); refreshActive(); }} />
+                    <input type="checkbox" checked={t.done} onChange={async () => { await qms.toggleCapaTask(t.id); refreshActive(); }} />
                     <span className={t.done ? 'line-through text-muted' : 'font-bold'}>{t.title}</span>
                     <span className="text-muted">{t.assignee || ''} {t.dueDate ? `• ${t.dueDate}` : ''}</span>
-                    <button onClick={() => { qms.removeCapaTask(t.id); refreshActive(); }} className="mr-auto text-danger"><Trash2 className="h-3 w-3" /></button>
+                    <button onClick={async () => { await qms.removeCapaTask(t.id); refreshActive(); }} className="mr-auto text-danger"><Trash2 className="h-3 w-3" /></button>
                   </li>
                 ))}
                 {active.tasks.length === 0 && <li className="text-xs text-muted">لا توجد مهام.</li>}
@@ -212,24 +212,24 @@ export const CapaTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="rounded border border-line p-2">
                 <div className="mb-1 text-xs font-bold">إثبات التنفيذ</div>
-                <textarea defaultValue={active.evidence || ''} onBlur={(e) => { if (e.target.value !== (active.evidence || '')) { qms.updateCapa(active.id, { evidence: e.target.value }); refreshActive(); } }} className="w-full rounded border border-line bg-surface-muted px-2 py-1 text-[11px]" rows={2} placeholder="روابط / ملاحظات الإثبات" />
+                <textarea defaultValue={active.evidence || ''} onBlur={async (e) => { if (e.target.value !== (active.evidence || '')) { await qms.updateCapa(active.id, { evidence: e.target.value }); refreshActive(); } }} className="w-full rounded border border-line bg-surface-muted px-2 py-1 text-[11px]" rows={2} placeholder="روابط / ملاحظات الإثبات" />
               </div>
               <div className="rounded border border-line p-2">
                 <div className="mb-1 text-xs font-bold">فحص الفاعلية</div>
-                <textarea defaultValue={active.effectiveness || ''} onBlur={(e) => { if (e.target.value !== (active.effectiveness || '')) { qms.updateCapa(active.id, { effectiveness: e.target.value }); refreshActive(); } }} className="w-full rounded border border-line bg-surface-muted px-2 py-1 text-[11px]" rows={2} placeholder="كيف نتحقق أن المشكلة لن تتكرر" />
-                <input defaultValue={active.effectivenessResult || ''} onBlur={(e) => { if (e.target.value !== (active.effectivenessResult || '')) { qms.updateCapa(active.id, { effectivenessResult: e.target.value }); refreshActive(); } }} className="mt-1 w-full rounded border border-line bg-surface-muted px-2 py-1 text-[11px]" placeholder="نتيجة فحص الفاعلية" />
+                <textarea defaultValue={active.effectiveness || ''} onBlur={async (e) => { if (e.target.value !== (active.effectiveness || '')) { await qms.updateCapa(active.id, { effectiveness: e.target.value }); refreshActive(); } }} className="w-full rounded border border-line bg-surface-muted px-2 py-1 text-[11px]" rows={2} placeholder="كيف نتحقق أن المشكلة لن تتكرر" />
+                <input defaultValue={active.effectivenessResult || ''} onBlur={async (e) => { if (e.target.value !== (active.effectivenessResult || '')) { await qms.updateCapa(active.id, { effectivenessResult: e.target.value }); refreshActive(); } }} className="mt-1 w-full rounded border border-line bg-surface-muted px-2 py-1 text-[11px]" placeholder="نتيجة فحص الفاعلية" />
               </div>
             </div>
 
             {active.status !== 'CLOSED' && active.status !== 'CANCELLED' && (
               <div className="flex flex-wrap gap-2">
-                {active.status === 'OPEN' && <button onClick={() => { qms.updateCapa(active.id, { status: 'IN_PROGRESS' }); refreshActive(); }} className="rounded bg-info px-3 py-1.5 text-xs font-bold text-white"><Link2 className="ml-1 inline h-3.5 w-3.5" /> بدء التنفيذ</button>}
-                {active.status === 'IN_PROGRESS' && <button onClick={() => { qms.updateCapa(active.id, { status: 'VERIFYING' }); refreshActive(); }} className="rounded bg-primary px-3 py-1.5 text-xs font-bold text-white">إرسال للتحقق</button>}
+                {active.status === 'OPEN' && <button onClick={async () => { await qms.updateCapa(active.id, { status: 'IN_PROGRESS' }); refreshActive(); }} className="rounded bg-info px-3 py-1.5 text-xs font-bold text-white"><Link2 className="ml-1 inline h-3.5 w-3.5" /> بدء التنفيذ</button>}
+                {active.status === 'IN_PROGRESS' && <button onClick={async () => { await qms.updateCapa(active.id, { status: 'VERIFYING' }); refreshActive(); }} className="rounded bg-primary px-3 py-1.5 text-xs font-bold text-white">إرسال للتحقق</button>}
                 {(active.status === 'VERIFYING' || active.status === 'IN_PROGRESS') && (
-                  <button onClick={() => { qms.updateCapa(active.id, { status: 'CLOSED' }); refreshActive(); }} className="inline-flex items-center gap-1 rounded bg-success px-3 py-1.5 text-xs font-bold text-white"><ShieldCheck className="h-3.5 w-3.5" /> إغلاق بعد التحقق</button>
+                  <button onClick={async () => { await qms.updateCapa(active.id, { status: 'CLOSED' }); refreshActive(); }} className="inline-flex items-center gap-1 rounded bg-success px-3 py-1.5 text-xs font-bold text-white"><ShieldCheck className="h-3.5 w-3.5" /> إغلاق بعد التحقق</button>
                 )}
-                <button onClick={() => { qms.updateCapa(active.id, { status: 'CANCELLED' }); refreshActive(); }} className="inline-flex items-center gap-1 rounded border border-line px-3 py-1.5 text-xs font-bold text-muted"><XCircle className="h-3.5 w-3.5" /> إلغاء</button>
-                {active.status === 'OPEN' && <button onClick={() => { qms.updateCapa(active.id, { status: 'CLOSED' }); refreshActive(); }} className="inline-flex items-center gap-1 rounded bg-success px-3 py-1.5 text-xs font-bold text-white"><CheckCircle2 className="h-3.5 w-3.5" /> إغلاق مباشر</button>}
+                <button onClick={async () => { await qms.updateCapa(active.id, { status: 'CANCELLED' }); refreshActive(); }} className="inline-flex items-center gap-1 rounded border border-line px-3 py-1.5 text-xs font-bold text-muted"><XCircle className="h-3.5 w-3.5" /> إلغاء</button>
+                {active.status === 'OPEN' && <button onClick={async () => { await qms.updateCapa(active.id, { status: 'CLOSED' }); refreshActive(); }} className="inline-flex items-center gap-1 rounded bg-success px-3 py-1.5 text-xs font-bold text-white"><CheckCircle2 className="h-3.5 w-3.5" /> إغلاق مباشر</button>}
               </div>
             )}
           </div>

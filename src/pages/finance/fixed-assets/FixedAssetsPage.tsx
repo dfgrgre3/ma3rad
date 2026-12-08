@@ -6,7 +6,8 @@ import {
   ArrowDownUp, Building2, CalendarDays, Check, ClipboardList, Download, Loader2,
   MapPin, Pencil, Plus, Search, SlidersHorizontal, Trash2, TrendingDown, Wallet,
 } from 'lucide-react';
-import { FinanceExtrasService, type FixedAsset } from '../../../services/domains/finance/FinanceExtrasService';
+import { type FixedAsset } from '../../../services/domains/finance/FinanceExtrasService';
+import { createRoutedFinanceExtrasService } from '../../../services/domains/finance/financeLanOps';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { localDateString } from '../../../utils/shared/date';
@@ -59,7 +60,7 @@ const depreciationProgressOf = (asset: FixedAsset) => {
 
 export const FixedAssetsPage: React.FC = () => {
   const newAssetLabel = useBusinessTerm('actions.newFixedAsset');
-  const service = useMemo(() => new FinanceExtrasService(), []);
+  const service = useMemo(() => createRoutedFinanceExtrasService(), []);
   const user = AuthService.getCurrentUser();
   const canManage = PermissionService.can(user, 'ui.finance.assets.approve');
   const canExport = PermissionService.can(user, 'ui.finance.assets.export');
@@ -145,11 +146,11 @@ export const FixedAssetsPage: React.FC = () => {
     setModal(true);
   };
 
-  const submit = (event: React.FormEvent) => {
+  const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
     try {
-      service.saveFixedAsset({
+      await service.saveFixedAsset({
         id: editing?.id,
         name: form.name,
         category: form.category,
@@ -179,10 +180,10 @@ export const FixedAssetsPage: React.FC = () => {
     setWorkflowsOpen(true);
   };
 
-  const remove = (row: FixedAsset) => {
+  const remove = async (row: FixedAsset) => {
     if (!window.confirm(`حذف الأصل ${row.code} — ${row.name}؟`)) return;
     try {
-      service.deleteFixedAsset(row.id);
+      await service.deleteFixedAsset(row.id);
       load();
     } catch (cause) {
       window.alert(cause instanceof Error ? cause.message : 'تعذر حذف الأصل.');

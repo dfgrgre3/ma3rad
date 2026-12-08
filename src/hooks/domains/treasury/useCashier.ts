@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useContext } from 'react';
-import { CashierService } from '../../../services/domains/finance/CashierService';
+import { createRoutedCashierService } from '../../../services/domains/finance/financeLanOps';
 import {
   OperationsShiftService,
   type OperationShiftInstance,
@@ -7,9 +7,10 @@ import {
 import { CashRegister, CashShift, Expense, ExpenseCategory, PaymentType } from '../../../types';
 import { CeramicMath } from '../../../utils/products/ceramicMath';
 import { LayoutContext } from '../../../contexts/LayoutContext';
+import { createRoutedOperationsShiftService } from '../../../services/domains/operations/operationsLanOps';
 
-const cashierService = new CashierService();
-const operationsShiftService = new OperationsShiftService();
+const cashierService = createRoutedCashierService();
+const operationsShiftService = createRoutedOperationsShiftService();
 
 export function useCashier() {
   const { currentUser } = useContext(LayoutContext);
@@ -108,7 +109,7 @@ export function useCashier() {
     const operationShiftId = operationsShift && register?.branchId === operationsShift.branchId
       ? operationsShift.id
       : undefined;
-    cashierService.openShift(registerId, currentUser.id, openingBalance, operationShiftId);
+    await cashierService.openShift(registerId, currentUser.id, openingBalance, operationShiftId);
     setIsOpenShiftModal(false);
     await loadData();
     showNotification('success', 'تم فتح الوردية بنجاح.');
@@ -116,7 +117,7 @@ export function useCashier() {
 
   const closeShift = async (closingNotes: string) => {
     if (!activeShift) return;
-    cashierService.closeShift(activeShift.id, expectedEndingCash, closingNotes, currentUser?.id || activeShift.userId);
+    await cashierService.closeShift(activeShift.id, expectedEndingCash, closingNotes, currentUser?.id || activeShift.userId);
     setIsCloseShiftModal(false);
     await loadData();
     showNotification('success', `تم إغلاق الوردية. الرصيد المُرحّل: ${CeramicMath.formatCurrency(expectedEndingCash)}.`);
@@ -124,7 +125,7 @@ export function useCashier() {
 
   const addExpense = async (cat: string, amount: number, desc: string, recipient: string, paymentType: PaymentType) => {
     if (!activeShift) throw new Error('لا يمكن صرف مصروفات بدون فتح وردية نشطة.');
-    cashierService.addExpense(cat, amount, desc, activeShift.registerId, activeShift.id, paymentType, recipient, currentUser?.id || activeShift.userId);
+    await cashierService.addExpense(cat, amount, desc, activeShift.registerId, activeShift.id, paymentType, recipient, currentUser?.id || activeShift.userId);
     setIsExpenseModalOpen(false);
     await loadData();
     showNotification('success', 'تم تسجيل سند الصرف وخصمه من الخزينة.');

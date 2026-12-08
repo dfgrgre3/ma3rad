@@ -3,7 +3,7 @@ import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { CalendarDays, Download, Loader2, Paperclip, Pencil, Plus, Printer, RefreshCw, Search, Tag, Trash2, TrendingDown, Wallet } from 'lucide-react';
-import { CashierService } from '../../../services/domains/finance/CashierService';
+import { createRoutedCashierService } from '../../../services/domains/finance/financeLanOps';
 import { DailyOperationsService, type DailyExpenseResult } from '../../../services/domains/operations/DailyOperationsService';
 import { SettingsService } from '../../../services/domains/config/SettingsService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
@@ -38,7 +38,7 @@ const ExpenseStatCard: React.FC<{ label: string; value: React.ReactNode; hint?: 
 const ExpensesManagement: React.FC<{ dateMode: 'today' | 'range' }> = ({ dateMode }) => {
   const newExpenseLabel = useBusinessTerm('actions.newExpense');
   const toast = useToast();
-  const service = useMemo(() => new CashierService(), []);
+  const service = useMemo(() => createRoutedCashierService(), []);
   const dailyOps = useMemo(() => new DailyOperationsService(), []);
   const user = AuthService.getCurrentUser();
   const currency = useMemo(() => {
@@ -215,10 +215,10 @@ const ExpensesManagement: React.FC<{ dateMode: 'today' | 'range' }> = ({ dateMod
     setDateTo(value);
   };
 
-  const removeExpense = (expense: Expense) => {
+  const removeExpense = async (expense: Expense) => {
     if (!window.confirm(`حذف مصروف «${expense.description}»؟`)) return;
     try {
-      service.deleteExpense(expense.id);
+      await service.deleteExpense(expense.id);
       load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'تعذر حذف المصروف.');

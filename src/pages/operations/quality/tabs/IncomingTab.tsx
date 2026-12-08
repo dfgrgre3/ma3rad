@@ -50,16 +50,16 @@ export const IncomingTab: React.FC<Props> = ({ services, refreshKey, onChanged }
     } catch (e: any) { setError(e?.message || 'خطأ'); }
   };
 
-  const start = (grnId: string) => {
+  const start = async (grnId: string) => {
     try {
-      const insp = qms.startIncomingInspection(grnId);
+      const insp = await qms.startIncomingInspection(grnId);
       setActive(insp); reload(); onChanged(); setError('');
     } catch (e: any) { setError(e?.message || 'تعذر بدء الفحص'); }
   };
 
-  const saveMeta = () => {
+  const saveMeta = async () => {
     if (!active) return;
-    qms.updateIncomingMeta(active.id, {
+    await qms.updateIncomingMeta(active.id, {
       sampleSpecs: metaForm.sampleSpecs || undefined, results: metaForm.results || undefined,
       certificateRef: metaForm.certificateRef || undefined,
       conditionalExpiry: metaForm.conditionalExpiry || undefined,
@@ -69,22 +69,22 @@ export const IncomingTab: React.FC<Props> = ({ services, refreshKey, onChanged }
     setActive(qms.getIncomingInspection(active.id)); onChanged();
   };
 
-  const setItemResult = (itemId: string, result: 'PASS' | 'FAIL') => {
+  const setItemResult = async (itemId: string, result: 'PASS' | 'FAIL') => {
     if (!active) return;
-    qms.setIncomingItemResult(itemId, result);
+    await qms.setIncomingItemResult(itemId, result);
     setActive(qms.getIncomingInspection(active.id)); onChanged();
   };
 
-  const setItemDecision = (itemId: string, decision: 'ACCEPT' | 'CONDITIONAL' | 'REJECT') => {
+  const setItemDecision = async (itemId: string, decision: 'ACCEPT' | 'CONDITIONAL' | 'REJECT') => {
     if (!active) return;
-    qms.setIncomingItemDecision(itemId, decision);
+    await qms.setIncomingItemDecision(itemId, decision);
     setActive(qms.getIncomingInspection(active.id)); onChanged();
   };
 
-  const complete = () => {
+  const complete = async () => {
     if (!active) return;
     try {
-      const done = qms.completeIncomingInspection(active.id, completeForm.decision, {
+      const done = await qms.completeIncomingInspection(active.id, completeForm.decision, {
         certificateRef: completeForm.certificateRef || undefined,
         conditionalExpiry: completeForm.conditionalExpiry || undefined,
         conditionalApprovedBy: completeForm.conditionalApprovedBy || undefined,
@@ -94,10 +94,10 @@ export const IncomingTab: React.FC<Props> = ({ services, refreshKey, onChanged }
     } catch (e: any) { setError(e?.message || 'تعذر إتمام الفحص'); }
   };
 
-  const resample = () => {
+  const resample = async () => {
     if (!active) return;
     try {
-      const insp = qms.resampleIncomingInspection(active.id);
+      const insp = await qms.resampleIncomingInspection(active.id);
       setActive(insp); reload(); onChanged(); setError('');
     } catch (e: any) { setError(e?.message || 'تعذر إعادة العينة'); }
   };
@@ -277,11 +277,11 @@ export const ReadingsSection: React.FC<{ services: QmsServices; refType: 'MFG_CH
     try { setInstruments(qms.getInstruments()); } catch { setInstruments([]); }
   }, [qms, refType, refId]);
 
-  const add = (e: React.FormEvent) => {
+  const add = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.characteristic.trim()) return;
     const pass = form.pass === '' ? null : form.pass === '1';
-    qms.addReading({
+    await qms.addReading({
       refType, refId, characteristic: form.characteristic.trim(),
       measuredValue: form.measuredValue ? Number(form.measuredValue) : null,
       unit: form.unit || undefined, pass,

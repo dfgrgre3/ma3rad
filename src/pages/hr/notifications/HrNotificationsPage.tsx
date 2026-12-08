@@ -24,6 +24,7 @@ import { PageHeader } from '../../../components/ui/PageHeader';
 import { useToast } from '../../../components/ui/Toast';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { NotificationService, type Notification } from '../../../services/domains/notifications/NotificationService';
+import { createRoutedNotificationService } from '../../../services/domains/notifications/notificationLanOps';
 import { HrAlertsService } from '../../../services/domains/hr/HrAlertsService';
 
 export type HrEventType =
@@ -166,6 +167,7 @@ export const HrNotificationsPage: React.FC = () => {
   const toast = useToast();
   const navigate = useNavigate();
   const notificationService = useMemo(() => new NotificationService(), []);
+  const routedNotifications = useMemo(() => createRoutedNotificationService(), []);
   const alertsService = useMemo(() => new HrAlertsService(), []);
   const currentUser = AuthService.getCurrentUser();
 
@@ -251,18 +253,18 @@ export const HrNotificationsPage: React.FC = () => {
     }
   };
 
-  const handleMarkAsRead = (item: HrNotificationItem) => {
-    notificationService.markAsRead(item.id);
+  const handleMarkAsRead = async (item: HrNotificationItem) => {
+    await routedNotifications.markAsRead(item.id);
     loadNotifications();
   };
 
-  const handleMarkAllAsRead = () => {
-    notificationService.markAllAsRead();
+  const handleMarkAllAsRead = async () => {
+    await routedNotifications.markAllAsRead();
     loadNotifications();
     toast.success('تم تعليم جميع الإشعارات كمقروءة');
   };
 
-  const handleDecision = (item: HrNotificationItem, decision: 'APPROVED' | 'REJECTED') => {
+  const handleDecision = async (item: HrNotificationItem, decision: 'APPROVED' | 'REJECTED') => {
     const label = decision === 'APPROVED' ? 'اعتماد' : 'رفض';
     const nextHistory = [
       ...item.history,
@@ -273,12 +275,12 @@ export const HrNotificationsPage: React.FC = () => {
       },
     ];
     persistAction(item.id, { status: decision, history: nextHistory });
-    notificationService.markAsRead(item.id);
+    await routedNotifications.markAsRead(item.id);
     loadNotifications();
     toast.success(`تم ${label} الإشعار بنجاح`);
   };
 
-  const handleForwardSubmit = () => {
+  const handleForwardSubmit = async () => {
     if (!forwardTarget || !forwardToUser.trim()) {
       toast.error('يرجى تحديد المسؤول المحول إليه');
       return;
@@ -297,7 +299,7 @@ export const HrNotificationsPage: React.FC = () => {
       forwardedTo: forwardToUser.trim(),
       history: nextHistory,
     });
-    notificationService.markAsRead(forwardTarget.id);
+    await routedNotifications.markAsRead(forwardTarget.id);
     setForwardTarget(null);
     setForwardToUser('');
     setForwardNotes('');
@@ -305,9 +307,9 @@ export const HrNotificationsPage: React.FC = () => {
     toast.success('تم تحويل الإشعار للمسؤول بنجاح');
   };
 
-  const handleOpenRequest = (item: HrNotificationItem) => {
+  const handleOpenRequest = async (item: HrNotificationItem) => {
     const meta = HR_EVENT_CATALOG[item.eventType];
-    if (!item.isRead) notificationService.markAsRead(item.id);
+    if (!item.isRead) await routedNotifications.markAsRead(item.id);
     navigate(meta.route);
   };
 

@@ -1,7 +1,6 @@
 import React, { useId, useState } from 'react';
 import {
-  Calculator, Camera, ChevronDown, Layers, ListFilter, Package, Search, X,
-} from 'lucide-react';
+  Calculator, Camera, ChevronDown, Layers, ListFilter, Package, Search, X, Scale } from 'lucide-react';
 import type { Product, Warehouse } from '../../../../types';
 import type { CategoryWithCount } from '../../../../services/domains/products/CategoryService';
 import type { SortMode } from '../../../../types/pos';
@@ -17,6 +16,8 @@ export interface PosCatalogFiltersProps {
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
   onSearchSubmit: (event: React.FormEvent) => void;
+  /** Present only when an electronic scale is configured and available. */
+  onReadScale?: () => void;
   warehouses: Warehouse[];
   selectedWarehouseId: string;
   onWarehouseChange: (warehouseId: string) => void;
@@ -70,6 +71,7 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
   searchQuery,
   onSearchQueryChange,
   onSearchSubmit,
+  onReadScale,
   warehouses,
   selectedWarehouseId,
   onWarehouseChange,
@@ -188,6 +190,12 @@ export const PosCatalogFilters: React.FC<PosCatalogFiltersProps> = ({
               </button>
             )}
           </form>
+          {onReadScale && (
+            <button type="button" onClick={onReadScale} title="قراءة الوزن من الميزان وتطبيقه على آخر صنف"
+              className="absolute left-12 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 rounded-lg bg-primary/10 px-2 py-1 text-[11px] font-bold text-primary hover:bg-primary/20">
+              <Scale className="h-3.5 w-3.5" /> وزن
+            </button>
+          )}
           {suggestionsOpen && (
             <div id={suggestionListId} role="listbox" aria-label={copy.suggestionsAriaLabel} className="selection-list absolute z-30 mt-1.5 w-full max-h-80 overflow-y-auto">
               {suggestions.map((product, index) => (

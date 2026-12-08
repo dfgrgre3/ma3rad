@@ -1935,17 +1935,17 @@ async function migrateAuditChain() {
 async function bootstrapDefaults(options = {}) {
   const userCount = await db.get('SELECT COUNT(*) as count FROM platform_users');
   if (userCount.count === 0) {
-    if (process.env.NODE_ENV !== 'production') {
-      const initialPassword = options.initialPassword || process.env.INITIAL_ADMIN_PASSWORD || 'admin123';
+    const initialPassword = options.initialPassword || process.env.INITIAL_ADMIN_PASSWORD;
+    if (initialPassword && initialPassword.length >= 12) {
       const userId = `usr_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-      const passwordHash = await bcrypt.hash(initialPassword, 10);
+      const passwordHash = await bcrypt.hash(initialPassword, 12);
       await db.run(
         `INSERT INTO platform_users (id, username, password_hash, full_name, email, role) VALUES (?, ?, ?, ?, ?, ?)`,
         [userId, 'admin', passwordHash, 'System Administrator', 'admin@ceramisys.local', 'SUPER_ADMIN']
       );
-      console.warn(`[SECURITY WARNING] Initial platform user created in non-production mode (${initialPassword === 'admin123' ? 'default password used' : 'custom password'}). Set INITIAL_ADMIN_PASSWORD in production.`);
+      console.warn('[SECURITY NOTICE] Initial platform admin created from INITIAL_ADMIN_PASSWORD. Remove it from the environment and rotate the password.');
     } else {
-      console.warn('[SECURITY NOTICE] platform_users table is empty. Bootstrap required via secure onboarding.');
+      console.warn('[SECURITY NOTICE] platform_users is empty and INITIAL_ADMIN_PASSWORD (min 12 chars) is not set: no admin was created. No default credential exists.');
     }
   }
 

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createRoutedEmployeeDocumentService } from '../../../services/domains/hr/hrLanOps';
 import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
@@ -56,7 +57,7 @@ const emptyForm = {
 };
 
 export const EmployeeDocumentsPage: React.FC = () => {
-  const service = useMemo(() => new EmployeeDocumentService(), []);
+  const service = useMemo(() => createRoutedEmployeeDocumentService(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('hr.documents.manage');
@@ -157,13 +158,13 @@ export const EmployeeDocumentsPage: React.FC = () => {
         notes: form.notes,
       };
       if (editingDocument) {
-        service.updateDocument(editingDocument.id, values);
+        await service.updateDocument(editingDocument.id, values);
         toast.success('تم تحديث بيانات المستند.');
       } else {
         const attachment = imported;
         if (!attachment) throw new Error('يجب اختيار ملف قبل إنشاء سجل المستند.');
         const note = window.prompt('ملاحظة على النسخة الأولى (اختياري):') ?? '';
-        service.createDocument({
+        await service.createDocument({
           employeeId: form.employeeId,
           ...values,
           attachment,
@@ -213,7 +214,7 @@ export const EmployeeDocumentsPage: React.FC = () => {
       imported = await importEmployeeFile();
       if (!imported) return;
       const note = window.prompt(`ملاحظة على النسخة الجديدة من "${row.title}" (اختياري):`) ?? '';
-      service.addVersion(row.id, imported, note);
+      await service.addVersion(row.id, imported, note);
       await finalizeImportedFile(imported.storageName, true);
       toast.success('تمت إضافة نسخة جديدة مع حفظ النسخ السابقة.');
       load();
@@ -273,10 +274,10 @@ export const EmployeeDocumentsPage: React.FC = () => {
     }
   };
 
-  const archive = (row: EmployeeDocument) => {
+  const archive = async (row: EmployeeDocument) => {
     const note = window.prompt(`أرشفة مستند "${row.title}" — ملاحظة (اختياري):`) ?? '';
     try {
-      service.archiveDocument(row.id, note);
+      await service.archiveDocument(row.id, note);
       toast.success('تمت أرشفة المستند.');
       load();
     } catch (error: any) {

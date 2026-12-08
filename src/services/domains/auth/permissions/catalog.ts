@@ -6,12 +6,20 @@
 export { PERMISSIONS } from './catalog/permissions';
 export { BASE_PERMISSIONS } from './catalog/basePermissions';
 export { EMPLOYEE_PERMISSION_ALIASES } from './catalog/aliases';
+import {
+  ROLE_DEFAULTS as BASE_ROLE_DEFAULTS,
+  ROLE_NAMES as BASE_ROLE_NAMES,
+} from './catalog/roleDefaults';
+import { RESTAURANT_ROLE_DEFAULTS, RESTAURANT_ROLE_NAMES } from './catalog/restaurantRoles';
+
 export {
   ALL,
   MANAGER_RESTRICTED,
-  ROLE_DEFAULTS,
   EXPORT_PERMISSION_SOURCES,
   RECEIVABLE_PERMISSION_BACKFILL,
   PERMISSION_BACKFILL_SOURCES,
-  ROLE_NAMES,
 } from './catalog/roleDefaults';
+
+// الأدوار المدمجة + أدوار المطاعم/المنشآت متعددة الفروع (Permission Engine).
+export const ROLE_DEFAULTS: Record<string, string[]> = { ...BASE_ROLE_DEFAULTS, ...RESTAURANT_ROLE_DEFAULTS };
+export const ROLE_NAMES: Record<string, string> = { ...BASE_ROLE_NAMES, ...RESTAURANT_ROLE_NAMES };

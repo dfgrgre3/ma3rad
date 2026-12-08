@@ -14,6 +14,7 @@ import {
   type IncentiveProgram,
   type IncentiveType,
 } from '../../../services/domains/hr/HrIncentivesService';
+import { createRoutedHrIncentivesService } from '../../../services/domains/hr/hrLanOps';
 
 type MainTab = 'incentives' | 'bonuses';
 
@@ -41,6 +42,8 @@ const BONUS_STATUS_LABELS: Record<BonusRecord['disbursementStatus'], string> = {
   SENT_TO_PAYROLL: 'مرسلة للرواتب',
   PAID: 'تم الصرف',
 };
+
+const routedHrIncentivesService = createRoutedHrIncentivesService();
 
 export const HrIncentivesPage: React.FC = () => {
   const toast = useToast();
@@ -128,10 +131,10 @@ export const HrIncentivesPage: React.FC = () => {
     EmployeeService.getAllAsync().then((emps) => setEmployees(emps.map((e) => ({ id: e.id, name: e.name }))));
   }, [load]);
 
-  const handleCreateProgram = (e: React.FormEvent) => {
+  const handleCreateProgram = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const created = HrIncentivesService.createProgram({
+      const created = await routedHrIncentivesService.createProgram({
         ...programForm,
         maxLimit: Number(programForm.maxLimit) || 0,
       });
@@ -159,14 +162,14 @@ export const HrIncentivesPage: React.FC = () => {
     toast.success('تم سحب بيانات الإنتاج والجودة والتوقفات للوردية');
   };
 
-  const handleCalculateIncentive = () => {
+  const handleCalculateIncentive = async () => {
     const program = programs.find((p) => p.id === selectedProgramId);
     if (!program) {
       toast.error('يرجى اختيار برنامج حوافز أولاً');
       return;
     }
     try {
-      HrIncentivesService.createCalculation({
+      await routedHrIncentivesService.createCalculation({
         program,
         shiftName: prodForm.shiftName,
         productionLine: prodForm.productionLine,
@@ -201,22 +204,22 @@ export const HrIncentivesPage: React.FC = () => {
     setTestResult(res);
   };
 
-  const handleSaveFormula = () => {
+  const handleSaveFormula = async () => {
     if (!showFormulaModal) return;
-    HrIncentivesService.updateFormula(showFormulaModal.id, formulaText);
+    await routedHrIncentivesService.updateFormula(showFormulaModal.id, formulaText);
     setShowFormulaModal(null);
     toast.success('تم حفظ المعادلة');
     load();
   };
 
-  const handleCreateBonus = (e: React.FormEvent) => {
+  const handleCreateBonus = async (e: React.FormEvent) => {
     e.preventDefault();
     const emp = employees.find((x) => x.id === bonusForm.employeeId);
     if (!emp) {
       toast.error('يرجى اختيار الموظف');
       return;
     }
-    HrIncentivesService.createBonus({
+    await routedHrIncentivesService.createBonus({
       employeeId: emp.id,
       employeeName: emp.name,
       bonusType: bonusForm.bonusType,
@@ -401,19 +404,19 @@ export const HrIncentivesPage: React.FC = () => {
                         <td className="py-2 px-2">{CALC_STATUS_LABELS[c.status]}</td>
                         <td className="py-2 px-2 flex flex-wrap gap-1">
                           {c.status === 'CALCULATED' && (
-                            <button onClick={() => { HrIncentivesService.advanceCalculationStatus(c.id, 'REVIEWED'); load(); }} className="rounded bg-surface-muted border border-line px-2 py-1">مراجعة النتائج</button>
+                            <button onClick={async () => { await routedHrIncentivesService.advanceCalculationStatus(c.id, 'REVIEWED'); load(); }} className="rounded bg-surface-muted border border-line px-2 py-1">مراجعة النتائج</button>
                           )}
                           {c.status === 'REVIEWED' && (
-                            <button onClick={() => { HrIncentivesService.advanceCalculationStatus(c.id, 'SUPERVISOR_APPROVED'); load(); }} className="rounded bg-primary/10 text-primary px-2 py-1">اعتماد المشرف</button>
+                            <button onClick={async () => { await routedHrIncentivesService.advanceCalculationStatus(c.id, 'SUPERVISOR_APPROVED'); load(); }} className="rounded bg-primary/10 text-primary px-2 py-1">اعتماد المشرف</button>
                           )}
                           {c.status === 'SUPERVISOR_APPROVED' && (
-                            <button onClick={() => { HrIncentivesService.advanceCalculationStatus(c.id, 'PRODUCTION_APPROVED'); load(); }} className="rounded bg-primary/10 text-primary px-2 py-1">اعتماد مدير الإنتاج</button>
+                            <button onClick={async () => { await routedHrIncentivesService.advanceCalculationStatus(c.id, 'PRODUCTION_APPROVED'); load(); }} className="rounded bg-primary/10 text-primary px-2 py-1">اعتماد مدير الإنتاج</button>
                           )}
                           {c.status === 'PRODUCTION_APPROVED' && (
-                            <button onClick={() => { HrIncentivesService.advanceCalculationStatus(c.id, 'HR_APPROVED'); load(); }} className="rounded bg-success/10 text-success px-2 py-1">اعتماد HR</button>
+                            <button onClick={async () => { await routedHrIncentivesService.advanceCalculationStatus(c.id, 'HR_APPROVED'); load(); }} className="rounded bg-success/10 text-success px-2 py-1">اعتماد HR</button>
                           )}
                           {c.status === 'HR_APPROVED' && (
-                            <button onClick={() => { HrIncentivesService.advanceCalculationStatus(c.id, 'SENT_TO_PAYROLL'); load(); toast.success('تم إرسال الحافز للرواتب'); }} className="rounded bg-success text-white px-2 py-1 flex items-center gap-1"><Send className="h-3 w-3" /> إرسال للرواتب</button>
+                            <button onClick={async () => { await routedHrIncentivesService.advanceCalculationStatus(c.id, 'SENT_TO_PAYROLL'); load(); toast.success('تم إرسال الحافز للرواتب'); }} className="rounded bg-success text-white px-2 py-1 flex items-center gap-1"><Send className="h-3 w-3" /> إرسال للرواتب</button>
                           )}
                         </td>
                       </tr>
@@ -462,16 +465,16 @@ export const HrIncentivesPage: React.FC = () => {
                       <td className="py-2 px-2">{BONUS_STATUS_LABELS[b.disbursementStatus]}</td>
                       <td className="py-2 px-2 flex flex-wrap gap-1">
                         {b.disbursementStatus === 'DRAFT' && (
-                          <button onClick={() => { HrIncentivesService.updateBonusStatus(b.id, 'PENDING_APPROVAL'); load(); }} className="rounded bg-primary/10 text-primary px-2 py-1">إرسال للموافقة</button>
+                          <button onClick={async () => { await routedHrIncentivesService.updateBonusStatus(b.id, 'PENDING_APPROVAL'); load(); }} className="rounded bg-primary/10 text-primary px-2 py-1">إرسال للموافقة</button>
                         )}
                         {b.disbursementStatus === 'PENDING_APPROVAL' && (
                           <>
-                            <button onClick={() => { HrIncentivesService.updateBonusStatus(b.id, 'APPROVED'); load(); }} className="rounded bg-success/10 text-success px-2 py-1 flex items-center gap-1"><CheckCircle2 className="h-3 w-3" /> اعتماد</button>
-                            <button onClick={() => { HrIncentivesService.updateBonusStatus(b.id, 'REJECTED'); load(); }} className="rounded bg-danger/10 text-danger px-2 py-1">رفض</button>
+                            <button onClick={async () => { await routedHrIncentivesService.updateBonusStatus(b.id, 'APPROVED'); load(); }} className="rounded bg-success/10 text-success px-2 py-1 flex items-center gap-1"><CheckCircle2 className="h-3 w-3" /> اعتماد</button>
+                            <button onClick={async () => { await routedHrIncentivesService.updateBonusStatus(b.id, 'REJECTED'); load(); }} className="rounded bg-danger/10 text-danger px-2 py-1">رفض</button>
                           </>
                         )}
                         {b.disbursementStatus === 'APPROVED' && (
-                          <button onClick={() => { HrIncentivesService.updateBonusStatus(b.id, 'SENT_TO_PAYROLL'); load(); toast.success('تم الإرسال للرواتب'); }} className="rounded bg-success text-white px-2 py-1 flex items-center gap-1"><Send className="h-3 w-3" /> إرسال للرواتب</button>
+                          <button onClick={async () => { await routedHrIncentivesService.updateBonusStatus(b.id, 'SENT_TO_PAYROLL'); load(); toast.success('تم الإرسال للرواتب'); }} className="rounded bg-success text-white px-2 py-1 flex items-center gap-1"><Send className="h-3 w-3" /> إرسال للرواتب</button>
                         )}
                         <button onClick={() => handlePrintBonus(b)} className="rounded border border-line px-2 py-1 flex items-center gap-1"><Printer className="h-3 w-3" /> طباعة قرار المكافأة</button>
                       </td>

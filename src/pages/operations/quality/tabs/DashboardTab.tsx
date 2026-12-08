@@ -27,10 +27,10 @@ export const DashboardTab: React.FC<Props> = ({ services, refreshKey, onNavigate
     try { setInspections(legacy.getInspections()); } catch { setInspections([]); }
   }, [qms, legacy, refreshKey]);
 
-  const addQuick = (e: React.FormEvent) => {
+  const addQuick = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.itemName.trim()) return;
-    legacy.addInspection({
+    await legacy.addInspection({
       stage: form.stage, itemName: form.itemName.trim(),
       reference: form.reference.trim() || '—', result: form.result,
       notes: form.notes.trim() || '—',

@@ -112,7 +112,7 @@ export class HseModule {
         (id, branch_id, site_id, incident_date, incident_type, severity, description, location,
          work_center_id, production_order_id, injured_employee_id, lost_time_hours,
          corrective_action, status, reported_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)`,
       [
         id, branchId, siteId, input.incidentDate, incidentType, severity, input.description.trim(),
         input.location?.trim() || null, input.workCenterId || null, input.productionOrderId || null,

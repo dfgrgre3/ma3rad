@@ -6,6 +6,7 @@ import { PermissionService } from '../auth/PermissionService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { localDateString } from '../../../utils/shared/date';
 import { unscaleMoneyRow } from '../../../utils/money';
+import { createEtaIntegration } from './EtaIntegration';
 
 const INVOICE_MONEY_FIELDS = [
   'subtotal', 'discount_amount', 'tax_amount', 'shipping_cost', 'extra_fees',
@@ -47,12 +48,12 @@ export interface EtaInvoiceDocumentBuilder {
 
 /** ETA v1 API transport. Signing and legal-document mapping are deliberately injected separately. */
 export class EtaElectronicInvoiceProvider implements ElectronicInvoiceProvider {
-  private readonly config: { baseUrl: string; clientId: string; clientSecret: string; taxpayerId: string };
+  private readonly config: { baseUrl: string; clientId: string; clientSecret: string | (() => string | Promise<string>); taxpayerId: string };
   private readonly signDocument: (document: unknown) => Promise<unknown>;
   private readonly fetcher: typeof fetch;
 
   constructor(
-    config: { baseUrl: string; clientId: string; clientSecret: string; taxpayerId: string },
+    config: { baseUrl: string; clientId: string; clientSecret: string | (() => string | Promise<string>); taxpayerId: string },
     signDocument: (document: unknown) => Promise<unknown>,
     fetcher: typeof fetch = fetch,
   ) {
@@ -63,7 +64,8 @@ export class EtaElectronicInvoiceProvider implements ElectronicInvoiceProvider {
 
   private async token(): Promise<string> {
     const form = new URLSearchParams({ grant_type: 'client_credentials' });
-    const credentials = btoa(`${this.config.clientId}:${this.config.clientSecret}`);
+    const secret = typeof this.config.clientSecret === 'function' ? await this.config.clientSecret() : this.config.clientSecret;
+    const credentials = btoa(`${this.config.clientId}:${secret}`);
     const response = await this.fetcher(`${this.config.baseUrl.replace(/\/$/, '')}/connect/token`, {
       method: 'POST',
       headers: { Authorization: `Basic ${credentials}`, 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -148,9 +150,20 @@ export class ElectronicInvoiceService {
     providerFactory?: () => ElectronicInvoiceProvider,
     documentBuilder?: EtaInvoiceDocumentBuilder,
   ) {
-    this.providerFactory = providerFactory;
-    this.documentBuilder = documentBuilder;
+    // Explicit arguments win (tests, custom providers); otherwise use the configured ETA integration.
+    if (providerFactory || documentBuilder) {
+      this.providerFactory = providerFactory;
+      this.documentBuilder = documentBuilder;
+      this.missing = [];
+    } else {
+      const integration = createEtaIntegration();
+      this.providerFactory = integration.providerFactory;
+      this.documentBuilder = integration.documentBuilder;
+      this.missing = integration.missing;
+    }
   }
+
+  private readonly missing: string[];
 
   private scope(user: User) {
     return {
@@ -169,6 +182,7 @@ export class ElectronicInvoiceService {
     ready: boolean;
     providerConfigured: boolean;
     documentBuilderConfigured: boolean;
+    missing: string[];
   } {
     PermissionService.require(AuthService.requireAuth(), 'electronic_invoices.view');
     const providerConfigured = Boolean(this.providerFactory);
@@ -177,6 +191,7 @@ export class ElectronicInvoiceService {
       ready: providerConfigured && documentBuilderConfigured,
       providerConfigured,
       documentBuilderConfigured,
+      missing: this.missing,
     };
   }
 

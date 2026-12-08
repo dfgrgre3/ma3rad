@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { AttendanceDeviceService } from '../../services/domains/hr/AttendanceDeviceService';
+import { createRoutedAttendanceDeviceService } from '../../services/domains/hr/hrLanOps';
 import { DeviceLinkService, isDeviceBridgeAvailable, toDeviceEventType } from '../../services/shared/DeviceLinkService';
 
 /**
@@ -11,10 +11,11 @@ import { DeviceLinkService, isDeviceBridgeAvailable, toDeviceEventType } from '.
  */
 export const DevicePunchBridge: React.FC = () => {
   const startedRef = useRef(false);
+  const devices = useRef(createRoutedAttendanceDeviceService()).current;
 
   useEffect(() => {
     if (!isDeviceBridgeAvailable()) return;
-    const unsubPunch = window.ceramisys!.devices!.onPunch!((payload) => {
+    const unsubPunch = window.ceramisys!.devices!.onPunch!(async (payload) => {
       const { key, punch } = payload || {};
       if (!key || !punch) return;
       if (!punch.deviceTimestamp) {
@@ -22,7 +23,7 @@ export const DevicePunchBridge: React.FC = () => {
         return;
       }
       try {
-        const result = AttendanceDeviceService.importDeviceRecords({
+        const result = await devices.importDeviceRecords({
           deviceId: key.startsWith('hr:') ? key.slice(3) : key,
           records: [{
             employeeCode: punch.employeeCode ?? null,
@@ -45,7 +46,7 @@ export const DevicePunchBridge: React.FC = () => {
       void DeviceLinkService.autoStartAll();
     }
     return unsubPunch;
-  }, []);
+  }, [devices]);
 
   return null;
 };

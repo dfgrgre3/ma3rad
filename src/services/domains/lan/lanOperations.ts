@@ -11,17 +11,85 @@ import { SupplierService } from '../suppliers/SupplierService';
 import { ProcurementService } from '../procurement/ProcurementService';
 import { ApprovalService } from '../approvals/ApprovalService';
 import { PurchaseRequestService } from '../purchases/PurchaseRequestService';
+import { PurchaseReturnService } from '../purchases/PurchaseReturnService';
 import { PurchaseOrderService } from '../purchases/PurchaseOrderService';
 import { ProductService } from '../products/ProductService';
 import { importProductsWithServices } from '../../../components/products/ProductsView/productImportExport';
 import { ProductExtraService } from '../products/ProductExtraService';
 import { OperationalFieldService } from '../products/OperationalFieldService';
+import { RestaurantMenuService } from '../restaurant/RestaurantMenuService';
+import { RestaurantProductBuilderService } from '../restaurant/RestaurantProductBuilderService';
+import { MenuEngineeringService } from '../restaurant/MenuEngineeringService';
+import { RESTAURANT_MENU_LAN_OPS, RESTAURANT_PRODUCT_BUILDER_LAN_OPS, MENU_ENGINEERING_LAN_OPS } from '../restaurant/restaurantMenuLanOps';
+import { RestaurantWasteService } from '../restaurant/RestaurantWasteService';
+import { RESTAURANT_RECIPE_LAN_OPS, RESTAURANT_WASTE_LAN_OPS } from '../restaurant/restaurantRecipeWasteLanOps';
+import { RestaurantCrmService } from '../restaurant/RestaurantCrmService';
+import { RestaurantEngagementService } from '../restaurant/RestaurantEngagementService';
+import { RESTAURANT_CRM_LAN_OPS, RESTAURANT_ENGAGEMENT_LAN_OPS } from '../restaurant/restaurantCrmLanOps';
 import { RestaurantService } from '../restaurant/RestaurantService';
 import { RestaurantDeliveryService } from '../restaurant/RestaurantDeliveryService';
 import { RESTAURANT_LAN_OPS } from '../restaurant/restaurantLanOps';
 import { RestaurantRecipeService } from '../restaurant/RestaurantRecipeService';
 import { ManufacturingService } from '../manufacturing/ManufacturingService';
-import { MANUFACTURING_LAN_OPS } from '../manufacturing/manufacturingLanOps';
+import { QmsService } from '../operations/QmsService';
+import { QmsLabService, QmsAuditService } from '../operations/QmsLabAuditService';
+import { QualityHubService } from '../operations/QualityHubService';
+import { QMS_LAN_OPS, QMS_LAB_LAN_OPS, QMS_AUDIT_LAN_OPS, QUALITY_HUB_LAN_OPS } from '../operations/qmsLanOps';
+import { FacilityManagementService } from '../operations/FacilityManagementService';
+import { FacilityCleaningService } from '../operations/FacilityCleaningService';
+import { FacilityPredictiveMaintenanceService } from '../operations/FacilityPredictiveMaintenanceService';
+import { FacilitySafetyService } from '../operations/FacilitySafetyService';
+import { FacilityUtilityService } from '../operations/FacilityUtilityService';
+import { FacilityContractSLAService } from '../operations/FacilityContractSLAService';
+import { FACILITY_MGMT_LAN_OPS, FACILITY_CLEANING_LAN_OPS, FACILITY_PREDICTIVE_LAN_OPS, FACILITY_SAFETY_LAN_OPS, FACILITY_UTILITY_LAN_OPS, FACILITY_SLA_LAN_OPS } from '../operations/facilityLanOps';
+import { OperationsShiftService } from '../operations/OperationsShiftService';
+import { LogisticsService } from '../operations/LogisticsService';
+import { MaintenanceHubService } from '../operations/MaintenanceHubService';
+import { OPERATIONS_SHIFT_LAN_OPS, LOGISTICS_LAN_OPS, OPERATIONS_CORE_LAN_OPS, MAINTENANCE_HUB_LAN_OPS } from '../operations/operationsLanOps';
+import { CmmsService } from '../operations/CmmsService';
+import { CMMS_LAN_OPS } from '../operations/cmmsLanOps';
+import { MANUFACTURING_LAN_OPS, FORECAST_LAN_OPS, WORK_INSTRUCTION_LAN_OPS } from '../manufacturing/manufacturingLanOps';
+import { CASHIER_LAN_OPS, FINANCE_EXTRAS_LAN_OPS, INSTALLMENT_LAN_OPS, CHEQUE_EXTRAS_LAN_OPS, CHEQUE_ENTERPRISE_LAN_OPS, FINANCE_ENTERPRISE_LAN_OPS, CALENDAR_LAN_OPS, INTERCOMPANY_LAN_OPS } from '../finance/financeLanOps';
+import { FinancialCalendarEventsService } from '../finance/FinancialCalendarEventsService';
+import { IntercompanyService } from '../finance/IntercompanyService';
+import { EmployeeService } from '../hr/EmployeeService';
+import { EMPLOYEE_LAN_OPS, LEAVE_LAN_OPS, ATTENDANCE_LAN_OPS, ADVANCES_LOANS_LAN_OPS, RECRUITMENT_LAN_OPS, SHIFT_LAN_OPS, CONTRACT_LAN_OPS, EMPLOYEE_DOCUMENT_LAN_OPS, HR_DISCIPLINE_LAN_OPS, HR_COMPLAINTS_LAN_OPS, HR_INCENTIVES_LAN_OPS, HR_BENEFITS_LAN_OPS, HR_TRAINING_LAN_OPS, HR_PERFORMANCE_LAN_OPS, HR_WORKFORCE_LAN_OPS, HR_CLEARANCE_LAN_OPS, HR_MOVEMENTS_LAN_OPS, HR_HSE_LAN_OPS, HR_SOCIAL_INSURANCE_LAN_OPS, HR_REPORTS_LAN_OPS, HR_DEVICES_LAN_OPS, HR_ORGANIZATION_LAN_OPS, HR_RECORD_LAN_OPS } from '../hr/hrLanOps';
+import { HrRecordStoreService } from '../hr/HrRecordStoreService';
+import { EmployeeOrganizationService } from '../hr/EmployeeOrganizationService';
+import { NOTIFICATION_LAN_OPS } from '../notifications/notificationLanOps';
+import { NotificationService } from '../notifications/NotificationService';
+import { PROJECT_LAN_OPS, PROJECT_EXECUTION_LAN_OPS, PROJECT_ESTIMATE_LAN_OPS, PROJECT_BOQ_LAN_OPS, PROJECT_SITE_LAN_OPS } from '../projects/projectsLanOps';
+import { ProjectService } from '../projects/ProjectService';
+import { ProjectExecutionService } from '../projects/ProjectExecutionService';
+import { ApartmentEstimateService } from '../projects/ApartmentEstimateService';
+import { ProjectBoqService } from '../projects/ProjectBoqService';
+import { SiteManagementService } from '../projects/SiteManagementService';
+import { AttendanceDeviceService } from '../hr/AttendanceDeviceService';
+import { HrReportsService } from '../hr/HrReportsService';
+import { PayrollSocialInsuranceService } from '../hr/PayrollSocialInsuranceService';
+import { HrHseService } from '../hr/HrHseService';
+import { HrMovementsService } from '../hr/HrMovementsService';
+import { EmployeeClearanceService } from '../hr/EmployeeClearanceService';
+import { WorkforcePlanningService } from '../hr/WorkforcePlanningService';
+import { PerformanceService } from '../hr/PerformanceService';
+import { TrainingService } from '../hr/TrainingService';
+import { HrBenefitsService } from '../hr/HrBenefitsService';
+import { HrIncentivesService } from '../hr/HrIncentivesService';
+import { HrComplaintsService } from '../hr/HrComplaintsService';
+import { HrDisciplineService } from '../hr/HrDisciplineService';
+import { LeaveService } from '../hr/LeaveService';
+import { AttendanceService } from '../hr/AttendanceService';
+import { AdvancesLoansService } from '../hr/AdvancesLoansService';
+import { RecruitmentService } from '../hr/RecruitmentService';
+import { ShiftManagementFacade } from '../hr/ShiftManagementFacade';
+import { ContractService } from '../hr/ContractService';
+import { EmployeeDocumentService } from '../hr/EmployeeDocumentService';
+import { InstallmentService } from '../finance/InstallmentService';
+import { CashierService } from '../finance/CashierService';
+import { FinanceExtrasService } from '../finance/FinanceExtrasService';
+import { FinanceEnterpriseService } from '../finance/FinanceEnterpriseService';
+import { DemandForecastService } from '../manufacturing/ManufacturingService/forecast';
+import { WorkInstructionService } from '../manufacturing/ManufacturingService/workInstructions';
 import type { CreateSaleDTO, ReturnRequestItem } from '../../../types/sales/serviceTypes';
 import { registerLanOperation, notifyLanClients, type LanCallContext } from './LanHostBridge';
 import { runAsActor } from './lanActor';
@@ -197,6 +265,9 @@ export function registerSalesLanOperations(): void {
   forward('products.createProduct', 'product', () => new ProductService(), 'createProduct');
   forward('products.updateProduct', 'product', () => new ProductService(), 'updateProduct');
   forward('products.deleteProduct', 'product', () => new ProductService(), 'deleteProduct');
+  forward('products.setProductActive', 'product', () => new ProductService(), 'setProductActive');
+  forward('customers.deletePayment', 'customer', () => new CustomerService(), 'deletePayment');
+  forward('purchaseReturns.createReturn', 'purchase_return', () => new PurchaseReturnService(), 'createReturn');
 
   // Purchase requests.
   forward('purchaseRequests.createRequest', 'purchase_request', () => new PurchaseRequestService(), 'createRequest');
@@ -258,6 +329,127 @@ export function registerSalesLanOperations(): void {
   // Manufacturing: production orders, material issue/receipt, BOMs, quality, maintenance.
   for (const method of MANUFACTURING_LAN_OPS) {
     forward(`manufacturing.${method}`, 'manufacturing', () => new ManufacturingService(), method);
+  }
+  for (const method of CMMS_LAN_OPS) {
+    forward(`cmms.${method}`, 'cmms', () => new CmmsService(), method);
+  }
+  for (const method of QMS_LAN_OPS) forward(`qms.${method}`, 'qms', () => new QmsService(), method);
+  for (const method of QMS_LAB_LAN_OPS) forward(`qmsLab.${method}`, 'qms', () => new QmsLabService(), method);
+  for (const method of QMS_AUDIT_LAN_OPS) forward(`qmsAudit.${method}`, 'qms', () => new QmsAuditService(), method);
+  for (const method of QUALITY_HUB_LAN_OPS) forward(`qualityHub.${method}`, 'quality_hub', () => new QualityHubService(), method);
+  for (const method of FACILITY_MGMT_LAN_OPS) forward(`facility.${method}`, 'facility', () => new FacilityManagementService(), method);
+  for (const method of FACILITY_CLEANING_LAN_OPS) forward(`facilityCleaning.${method}`, 'facility', () => FacilityCleaningService, method);
+  for (const method of FACILITY_PREDICTIVE_LAN_OPS) forward(`facilityPredictive.${method}`, 'facility', () => FacilityPredictiveMaintenanceService, method);
+  for (const method of FACILITY_SAFETY_LAN_OPS) forward(`facilitySafety.${method}`, 'facility', () => FacilitySafetyService, method);
+  for (const method of FACILITY_UTILITY_LAN_OPS) forward(`facilityUtility.${method}`, 'facility', () => FacilityUtilityService, method);
+  for (const method of FACILITY_SLA_LAN_OPS) forward(`facilitySla.${method}`, 'facility', () => FacilityContractSLAService, method);
+  for (const method of OPERATIONS_SHIFT_LAN_OPS) forward(`operationsShift.${method}`, 'operation_shift', () => new OperationsShiftService(), method);
+  for (const method of LOGISTICS_LAN_OPS) forward(`logistics.${method}`, 'logistics', () => new LogisticsService(), method);
+  for (const method of OPERATIONS_CORE_LAN_OPS) forward(`operationsCore.${method}`, 'operations', () => new OperationsService(), method);
+  for (const method of MAINTENANCE_HUB_LAN_OPS) forward(`maintenanceHub.${method}`, 'maintenance_hub', () => new MaintenanceHubService(), method);
+  for (const method of RESTAURANT_MENU_LAN_OPS) forward(`restaurantMenu.${method}`, 'restaurant_menu', () => new RestaurantMenuService(), method);
+  for (const method of RESTAURANT_PRODUCT_BUILDER_LAN_OPS) forward(`restaurantProductBuilder.${method}`, 'restaurant_menu', () => new RestaurantProductBuilderService(), method);
+  for (const method of MENU_ENGINEERING_LAN_OPS) forward(`menuEngineering.${method}`, 'restaurant_menu', () => new MenuEngineeringService(), method);
+  for (const method of RESTAURANT_RECIPE_LAN_OPS) forward(`restaurantRecipes.${method}`, 'restaurant_recipe', () => new RestaurantRecipeService(), method);
+  for (const method of RESTAURANT_WASTE_LAN_OPS) forward(`restaurantWaste.${method}`, 'restaurant_waste', () => new RestaurantWasteService(), method);
+  for (const method of RESTAURANT_CRM_LAN_OPS) forward(`restaurantCrm.${method}`, 'restaurant_customer', () => new RestaurantCrmService(), method);
+  for (const method of RESTAURANT_ENGAGEMENT_LAN_OPS) forward(`restaurantEngagement.${method}`, 'restaurant_loyalty', () => new RestaurantEngagementService(), method);
+  for (const method of CASHIER_LAN_OPS) {
+    forward(`cashier.${method}`, 'cash_shift', () => new CashierService(), method);
+  }
+  for (const method of CALENDAR_LAN_OPS) {
+    forward(`financialCalendar.${method}`, 'financial_calendar', () => new FinancialCalendarEventsService(), method);
+  }
+  for (const method of INTERCOMPANY_LAN_OPS) {
+    forward(`intercompany.${method}`, 'intercompany', () => new IntercompanyService(), method);
+  }
+  for (const method of ADVANCES_LOANS_LAN_OPS) {
+    forward(`advancesLoans.${method}`, 'hr_advance', () => AdvancesLoansService, method);
+  }
+  for (const method of ATTENDANCE_LAN_OPS) {
+    forward(`attendance.${method}`, 'attendance', () => AttendanceService, method);
+  }
+  for (const method of LEAVE_LAN_OPS) {
+    forward(`leave.${method}`, 'leave', () => new LeaveService(), method);
+  }
+  for (const method of HR_DISCIPLINE_LAN_OPS) {
+    forward(`hrDiscipline.${method}`, 'hr_discipline', () => HrDisciplineService, method);
+  }
+  for (const method of HR_COMPLAINTS_LAN_OPS) {
+    forward(`hrComplaints.${method}`, 'hr_complaint', () => HrComplaintsService, method);
+  }
+  for (const method of HR_INCENTIVES_LAN_OPS) {
+    forward(`hrIncentives.${method}`, 'hr_incentive', () => HrIncentivesService, method);
+  }
+  for (const method of HR_BENEFITS_LAN_OPS) {
+    forward(`hrBenefits.${method}`, 'hr_benefit', () => HrBenefitsService, method);
+  }
+  for (const method of HR_TRAINING_LAN_OPS) {
+    forward(`hrTraining.${method}`, 'hr_training', () => TrainingService, method);
+  }
+  for (const method of HR_PERFORMANCE_LAN_OPS) {
+    forward(`hrPerformance.${method}`, 'hr_performance', () => PerformanceService, method);
+  }
+  for (const method of HR_WORKFORCE_LAN_OPS) {
+    forward(`hrWorkforce.${method}`, 'hr_workforce', () => WorkforcePlanningService, method);
+  }
+  for (const method of RECRUITMENT_LAN_OPS) {
+    forward(`recruitment.${method}`, 'recruitment', () => new RecruitmentService(), method);
+  }
+  for (const method of HR_CLEARANCE_LAN_OPS) {
+    forward(`hrClearance.${method}`, 'hr_clearance', () => EmployeeClearanceService, method);
+  }
+  for (const method of HR_MOVEMENTS_LAN_OPS) {
+    forward(`hrMovements.${method}`, 'hr_movement', () => HrMovementsService, method);
+  }
+  for (const method of HR_HSE_LAN_OPS) {
+    forward(`hrHse.${method}`, 'hr_hse', () => HrHseService, method);
+  }
+  for (const method of HR_SOCIAL_INSURANCE_LAN_OPS) {
+    forward(`hrSocialInsurance.${method}`, 'hr_social_insurance', () => PayrollSocialInsuranceService, method);
+  }
+  for (const method of HR_REPORTS_LAN_OPS) {
+    forward(`hrReports.${method}`, 'hr_report', () => HrReportsService, method);
+  }
+  for (const method of CONTRACT_LAN_OPS) {
+    forward(`hrContracts.${method}`, 'hr_contract', () => new ContractService(), method);
+  }
+  for (const method of EMPLOYEE_DOCUMENT_LAN_OPS) {
+    forward(`hrDocuments.${method}`, 'hr_document', () => new EmployeeDocumentService(), method);
+  }
+  for (const method of SHIFT_LAN_OPS) {
+    forward(`hrShifts.${method}`, 'hr_shift', () => new ShiftManagementFacade(), method);
+  }
+  for (const method of NOTIFICATION_LAN_OPS) forward(`notifications.${method}`, 'notification', () => new NotificationService(), method);
+  for (const method of PROJECT_LAN_OPS) forward(`projects.${method}`, 'project', () => new ProjectService(), method);
+  for (const method of PROJECT_EXECUTION_LAN_OPS) forward(`projectExecution.${method}`, 'project_execution', () => new ProjectExecutionService(), method);
+  for (const method of PROJECT_ESTIMATE_LAN_OPS) forward(`projectEstimates.${method}`, 'project_estimate', () => new ApartmentEstimateService(), method);
+  for (const method of PROJECT_BOQ_LAN_OPS) forward(`projectBoq.${method}`, 'project_boq', () => new ProjectBoqService(), method);
+  for (const method of PROJECT_SITE_LAN_OPS) forward(`projectSite.${method}`, 'project_site', () => new SiteManagementService(), method);
+  for (const method of HR_RECORD_LAN_OPS) forward(`hrRecords.${method}`, 'hr_record', () => HrRecordStoreService, method);
+  for (const method of HR_ORGANIZATION_LAN_OPS) {
+    forward(`hrOrganization.${method}`, 'hr_organization', () => new EmployeeOrganizationService(), method);
+  }
+  for (const method of HR_DEVICES_LAN_OPS) {
+    forward(`hrDevices.${method}`, 'hr_device', () => AttendanceDeviceService, method);
+  }
+  for (const method of EMPLOYEE_LAN_OPS) {
+    forward(`employees.${method}`, 'employee', () => EmployeeService, method);
+  }
+  for (const method of INSTALLMENT_LAN_OPS) {
+    forward(`installments.${method}`, 'installment', () => new InstallmentService(), method);
+  }
+  for (const method of FINANCE_EXTRAS_LAN_OPS) {
+    forward(`financeExtras.${method}`, 'finance_extras', () => new FinanceExtrasService(), method);
+  }
+  for (const method of FINANCE_ENTERPRISE_LAN_OPS) {
+    forward(`financeEnterprise.${method}`, 'cheque', () => new FinanceEnterpriseService(), method);
+  }
+  for (const method of FORECAST_LAN_OPS) {
+    forward(`manufacturingForecast.${method}`, 'manufacturing', () => new DemandForecastService(), method);
+  }
+  for (const method of WORK_INSTRUCTION_LAN_OPS) {
+    forward(`manufacturingInstructions.${method}`, 'manufacturing', () => new WorkInstructionService(), method);
   }
 
   mutation<{ invoiceId: string; reason: string }, unknown>('sales.voidInvoice', 'sales_invoice', (a) =>

@@ -3,7 +3,8 @@ import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { FileText, Plus, Loader2, X, Trash2, Scale, Search, ChevronDown, RotateCcw } from 'lucide-react';
-import { FinanceExtrasService, Account, JournalEntry, JournalLine } from '../../../services/domains/finance/FinanceExtrasService';
+import { Account, JournalEntry, JournalLine } from '../../../services/domains/finance/FinanceExtrasService';
+import { createRoutedFinanceExtrasService } from '../../../services/domains/finance/financeLanOps';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { localDateString } from '../../../utils/shared/date';
@@ -17,7 +18,7 @@ const emptyLine = (): DraftLine => ({ accountId: '', debit: '', credit: '', desc
 export const JournalEntriesPage: React.FC = () => {
   const toast = useToast();
   const newEntryLabel = useBusinessTerm('actions.newJournalEntry');
-  const service = useMemo(() => new FinanceExtrasService(), []);
+  const service = useMemo(() => createRoutedFinanceExtrasService(), []);
   const canManage = PermissionService.can(AuthService.getCurrentUser(), 'ui.finance.journal.approve');
   const [tab, setTab] = useState<'entries' | 'trial'>('entries');
   const [entries, setEntries] = useState<JournalEntry[]>([]);
@@ -60,11 +61,11 @@ export const JournalEntriesPage: React.FC = () => {
     }
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      service.createJournalEntry({
+      await service.createJournalEntry({
         date: form.date,
         description: form.description,
         createdBy: AuthService.getCurrentUser()?.id || 'usr_admin',
@@ -81,11 +82,11 @@ export const JournalEntriesPage: React.FC = () => {
   const isManualEntry = (entry: JournalEntry) =>
     !entry.referenceType || entry.referenceType === 'MANUAL_JOURNAL';
 
-  const reverseEntry = (entry: JournalEntry) => {
+  const reverseEntry = async (entry: JournalEntry) => {
     const reason = prompt(`سبب عكس القيد ${entry.entryNumber} (اختياري):`, 'تصحيح قيد');
     if (reason === null) return;
     try {
-      service.reverseJournalEntry(entry.id, { reason });
+      await service.reverseJournalEntry(entry.id, { reason });
       load();
     } catch (err: any) { toast.error(err?.message || 'تعذر عكس القيد.'); }
   };

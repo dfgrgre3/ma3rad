@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
+  Upload,
   Clock,
   Clock3,
   Download,
@@ -23,11 +24,11 @@ import {
   Send,
   ShieldCheck,
   Trash2,
-  Upload,
   XCircle,
 } from 'lucide-react';
-import { ContractService } from '../../../services/domains/hr/ContractService';
+import { createRoutedContractService, createRoutedEmployeeDocumentService } from '../../../services/domains/hr/hrLanOps';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
+import { EmployeeDocumentService } from '../../../services/domains/hr/EmployeeDocumentService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { useToast } from '../../../components/ui/Toast';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
@@ -173,6 +174,7 @@ function ContractDetailPanel({
   onShowHistory,
   onUploadSigned,
   onSendForReview,
+  onDownloadSigned,
   onPrint,
   canManage,
   canTerminate,
@@ -189,6 +191,7 @@ function ContractDetailPanel({
   onShowHistory: (c: EmployeeContract) => void;
   onUploadSigned: (c: EmployeeContract) => void;
   onSendForReview: (c: EmployeeContract) => void;
+  onDownloadSigned: (c: EmployeeContract) => void;
   onPrint: (c: EmployeeContract) => void;
   canManage: boolean;
   canTerminate: boolean;
@@ -296,6 +299,11 @@ function ContractDetailPanel({
 
         {/* Actions */}
         <footer className="flex flex-wrap gap-2 border-t border-line px-6 py-4">
+          {contract.signedDocumentId && (
+            <button className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-sm text-ink-secondary hover:bg-surface-sunken" onClick={() => onDownloadSigned(contract)}>
+              <Download className="h-4 w-4" /> تنزيل النسخة الموقّعة
+            </button>
+          )}
           {/* Draft actions */}
           {contract.status === 'DRAFT' && (
             <>
@@ -316,7 +324,7 @@ function ContractDetailPanel({
               )}
               {canManage && (
                 <button className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-sm text-ink-secondary hover:bg-surface-sunken" onClick={() => onUploadSigned(contract)}>
-                  <Upload className="h-4 w-4" /> رفع نسخة موقّعة
+                  <Upload className="h-4 w-4" /> النسخة الموقّعة
                 </button>
               )}
               {canManage && (
@@ -560,11 +568,13 @@ function UploadSignedModal({
   contract,
   onClose,
   onConfirm,
+  onUploadFile,
   saving,
 }: {
   contract: EmployeeContract;
   onClose: () => void;
   onConfirm: (signedDate: string) => void;
+  onUploadFile: (signedDate: string) => void;
   saving: boolean;
 }) {
   const [signedDate, setSignedDate] = useState(today());
@@ -572,33 +582,35 @@ function UploadSignedModal({
     <ModalOverlay onClose={onClose}>
       <ModalCard>
         <ModalHeader
-          title="رفع نسخة موقّعة"
+          title="النسخة الموقّعة من العقد"
           subtitle={`${contract.contractNumber} · ${contract.employeeName}`}
           onClose={onClose}
         />
         <div className="space-y-4 p-6">
-          <div className="flex flex-col items-center gap-3 rounded-xl border-2 border-dashed border-line p-8 text-center">
-            <Upload className="h-10 w-10 text-muted" />
-            <p className="text-sm text-ink-secondary">اسحب الملف هنا أو انقر للتصفح</p>
-            <p className="text-xs text-muted">PDF · DOCX · JPG (الحد الأقصى 10 MB)</p>
-            <button className="rounded-lg border border-line px-4 py-2 text-sm text-ink-secondary">
-              اختيار ملف
-            </button>
-          </div>
           <label className="block text-xs text-muted">
             تاريخ التوقيع
             <input type="date" className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm" value={signedDate} onChange={(e) => setSignedDate(e.target.value)} />
           </label>
+          <p className="rounded-lg bg-surface-sunken p-3 text-xs text-muted">
+            «رفع ملف» يحفظ نسخة PDF أو صورة (حتى 25 MB) مشفّرة في مستندات الموظف ويربطها بالعقد، ويتطلب صلاحية إدارة المستندات. «تسجيل التاريخ فقط» لا يحفظ أي ملف.
+          </p>
         </div>
-        <footer className="flex justify-end gap-2 border-t border-line px-6 py-4">
+        <footer className="flex flex-wrap justify-end gap-2 border-t border-line px-6 py-4">
           <button className="rounded-lg border border-line px-4 py-2 text-sm" onClick={onClose}>إلغاء</button>
           <button
             disabled={saving}
-            className="flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm text-white disabled:opacity-50"
+            className="rounded-lg border border-line px-4 py-2 text-sm disabled:opacity-50"
             onClick={() => onConfirm(signedDate)}
           >
+            تسجيل التاريخ فقط
+          </button>
+          <button
+            disabled={saving}
+            className="flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm text-white disabled:opacity-50"
+            onClick={() => onUploadFile(signedDate)}
+          >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-            رفع وتسجيل
+            رفع ملف وتسجيل
           </button>
         </footer>
       </ModalCard>
@@ -884,7 +896,7 @@ function ContractForm({
 export const EmployeeContractsPage: React.FC = () => {
   const newContractLabel = useBusinessTerm('actions.newContract');
   const [searchParams] = useSearchParams();
-  const service = useMemo(() => new ContractService(), []);
+  const service = useMemo(() => createRoutedContractService(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('hr.contracts.manage');
@@ -1015,7 +1027,7 @@ export const EmployeeContractsPage: React.FC = () => {
 
   // ── Actions ──────────────────────────────────────────────────────────────────
 
-  const submit = (event: React.FormEvent) => {
+  const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!form.employeeId || !form.jobTitle.trim() || !form.startDate) {
       toast.error('اختر الموظف وأدخل الوظيفة وتاريخ البداية.');
@@ -1023,7 +1035,7 @@ export const EmployeeContractsPage: React.FC = () => {
     }
     setSaving(true);
     try {
-      service.createContract({
+      await service.createContract({
         employeeId: form.employeeId,
         contractType: form.contractType,
         jobTitle: form.jobTitle,
@@ -1048,10 +1060,10 @@ export const EmployeeContractsPage: React.FC = () => {
     }
   };
 
-  const activate = (row: EmployeeContract) => {
+  const activate = async (row: EmployeeContract) => {
     if (!window.confirm(`تفعيل العقد ${row.contractNumber} للموظف ${row.employeeName}؟`)) return;
     try {
-      service.activateContract(row.id);
+      await service.activateContract(row.id);
       toast.success('تم تفعيل العقد.');
       load();
     } catch (error: any) {
@@ -1059,9 +1071,9 @@ export const EmployeeContractsPage: React.FC = () => {
     }
   };
 
-  const approve = (row: EmployeeContract) => {
+  const approve = async (row: EmployeeContract) => {
     try {
-      service.approveContract(row.id);
+      await service.approveContract(row.id);
       toast.success('تم اعتماد العقد، ويمكن تفعيله.');
       setDetailContract(null);
       load();
@@ -1070,11 +1082,11 @@ export const EmployeeContractsPage: React.FC = () => {
     }
   };
 
-  const handleTerminate = (data: { reason: string; terminationDate: string; employeeStatus: 'RESIGNED' | 'TERMINATED' }) => {
+  const handleTerminate = async (data: { reason: string; terminationDate: string; employeeStatus: 'RESIGNED' | 'TERMINATED' }) => {
     if (!terminateContract) return;
     setSaving(true);
     try {
-      service.terminateContract(terminateContract.id, {
+      await service.terminateContract(terminateContract.id, {
         reason: data.reason,
         terminationDate: data.terminationDate,
         employeeStatus: data.employeeStatus,
@@ -1090,11 +1102,11 @@ export const EmployeeContractsPage: React.FC = () => {
     }
   };
 
-  const handleRenew = (data: { startDate: string; endDate: string; salary?: number }) => {
+  const handleRenew = async (data: { startDate: string; endDate: string; salary?: number }) => {
     if (!renewContract) return;
     setSaving(true);
     try {
-      service.renewContract(renewContract.id, {
+      await service.renewContract(renewContract.id, {
         startDate: data.startDate,
         endDate: data.endDate,
         salary: data.salary,
@@ -1110,11 +1122,11 @@ export const EmployeeContractsPage: React.FC = () => {
     }
   };
 
-  const handleAddendum = (notes: string) => {
+  const handleAddendum = async (notes: string) => {
     if (!addendumContract) return;
     setSaving(true);
     try {
-      service.updateContract(addendumContract.id, {
+      await service.updateContract(addendumContract.id, {
         notes: [addendumContract.notes, `[ملحق ${today()}]: ${notes}`].filter(Boolean).join('\n'),
       });
       toast.success('تم حفظ الملحق.');
@@ -1128,11 +1140,11 @@ export const EmployeeContractsPage: React.FC = () => {
     }
   };
 
-  const handleUploadSigned = (signedDate: string) => {
+  const handleUploadSigned = async (signedDate: string) => {
     if (!uploadContract) return;
     setSaving(true);
     try {
-      service.updateContract(uploadContract.id, { signedDate });
+      await service.updateContract(uploadContract.id, { signedDate });
       toast.success('تم تسجيل تاريخ التوقيع.');
       setUploadContract(null);
       setDetailContract(null);
@@ -1144,18 +1156,92 @@ export const EmployeeContractsPage: React.FC = () => {
     }
   };
 
-  const handleSendForReview = (row: EmployeeContract) => {
-    toast.success(`تم إرسال العقد ${row.contractNumber} للمراجعة.`);
+  const docService = useMemo(() => createRoutedEmployeeDocumentService(), []);
+
+  const handleUploadSignedFile = async (signedDate: string) => {
+    if (!uploadContract) return;
+    const contract = uploadContract;
+    const bridge = window.ceramisys?.documents;
+    if (!bridge?.importFile) { toast.error('رفع الملفات غير متاح في هذه البيئة.'); return; }
+    setSaving(true);
+    let storageName: string | null = null;
+    try {
+      const result = await bridge.importFile({ purpose: 'employee' });
+      if (!result.ok) {
+        if (result.canceled) return;
+        throw new Error(result.error || 'تعذر رفع الملف.');
+      }
+      if (!result.storageName || !result.fileName || !result.mimeType || !result.fileSize || !result.checksum) {
+        throw new Error('لم تكتمل بيانات الملف المرفوع.');
+      }
+      storageName = result.storageName;
+      const doc = await docService.createDocument({
+        employeeId: contract.employeeId,
+        documentType: 'CONTRACT',
+        title: `عقد موقّع ${contract.contractNumber}`,
+        documentNumber: contract.contractNumber,
+        issuedAt: signedDate,
+        confidentiality: 'CONFIDENTIAL',
+        notes: null,
+        attachment: {
+          storageName: result.storageName, fileName: result.fileName, mimeType: result.mimeType,
+          fileSize: result.fileSize, checksum: result.checksum, notes: null,
+        },
+      });
+      const commit = await bridge.commitEmployeeImport?.(result.storageName);
+      if (!commit?.ok) throw new Error(commit?.error || 'تعذر تثبيت الملف المرفوع.');
+      storageName = null;
+      await service.attachSignedDocument(contract.id, doc.id, signedDate);
+      toast.success('تم رفع النسخة الموقّعة وربطها بالعقد.');
+      setUploadContract(null);
+      setDetailContract(null);
+      load();
+    } catch (error: any) {
+      if (storageName) {
+        try {
+          if (!docService.isVersionStorageAttached(storageName)) await bridge.discardEmployeeImport?.(storageName);
+        } catch { /* best-effort cleanup */ }
+      }
+      toast.error(error?.message || 'تعذر رفع النسخة الموقّعة.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDownloadSigned = async (row: EmployeeContract) => {
+    try {
+      if (!row.signedDocumentId) return;
+      const latest = docService.getVersions(row.signedDocumentId)[0];
+      if (!latest) throw new Error('لا توجد نسخة محفوظة لهذا العقد.');
+      const version = docService.getVersionForAccess(row.signedDocumentId, latest.id, 'DOWNLOAD');
+      const bridge = window.ceramisys?.documents;
+      if (!bridge?.downloadFile) throw new Error('تنزيل الملفات غير متاح في هذه البيئة.');
+      const result = await bridge.downloadFile(version.storageName, version.fileName);
+      if (result.canceled) return;
+      if (!result.ok) throw new Error(result.error || 'تعذر تنزيل الملف.');
+      toast.success('تم تنزيل النسخة الموقّعة.');
+    } catch (error: any) {
+      toast.error(error?.message || 'تعذر تنزيل النسخة الموقّعة.');
+    }
+  };
+
+  const handleSendForReview = async (row: EmployeeContract) => {
+    try {
+      const request = await service.submitForReview(row.id);
+      toast.success(`تم إنشاء طلب المراجعة ${request.requestNumber} في صندوق الموافقات.`);
+    } catch (error: any) {
+      toast.error(error?.message || 'تعذر إرسال العقد للمراجعة.');
+    }
   };
 
   const handlePrint = (row: EmployeeContract) => {
     window.print();
   };
 
-  const remove = (row: EmployeeContract) => {
+  const remove = async (row: EmployeeContract) => {
     if (!window.confirm(`حذف مسودة العقد ${row.contractNumber}؟`)) return;
     try {
-      service.deleteContract(row.id);
+      await service.deleteContract(row.id);
       toast.success('تم حذف المسودة.');
       setDetailContract(null);
       load();
@@ -1456,6 +1542,7 @@ export const EmployeeContractsPage: React.FC = () => {
           onShowHistory={(c) => { showHistory(c); setDetailContract(null); }}
           onUploadSigned={(c) => { setUploadContract(c); setDetailContract(null); }}
           onSendForReview={handleSendForReview}
+          onDownloadSigned={handleDownloadSigned}
           onPrint={handlePrint}
           canManage={canManage}
           canTerminate={canTerminate}
@@ -1495,6 +1582,7 @@ export const EmployeeContractsPage: React.FC = () => {
           contract={uploadContract}
           onClose={() => setUploadContract(null)}
           onConfirm={handleUploadSigned}
+          onUploadFile={(d) => void handleUploadSignedFile(d)}
           saving={saving}
         />
       )}

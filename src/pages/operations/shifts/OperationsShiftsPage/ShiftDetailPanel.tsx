@@ -41,7 +41,7 @@ export const ShiftDetailPanel: FC<ShiftDetailPanelProps> = ({ state }) => {
           {canManage && ['PLANNED', 'MISSED'].includes(detail.shift.status) && (
             <ActivityGate element="open">
               <button type="button" disabled={busy === 'open'}
-                onClick={() => run('open', () => service.openShift(detail.shift.id, {
+                onClick={() => run('open', async () => await service.openShift(detail.shift.id, {
                   supervisorId: openForm.supervisorId || null,
                   notes: openForm.notes,
                 }), 'تم فتح وردية التشغيل.')}
@@ -53,7 +53,7 @@ export const ShiftDetailPanel: FC<ShiftDetailPanelProps> = ({ state }) => {
           {canManage && detail.shift.status === 'OPEN' && (
             <ActivityGate element="close">
               <button type="button" disabled={busy === 'close'}
-                onClick={() => run('close', () => service.closeShift(detail.shift.id), 'تم إغلاق وردية التشغيل.')}
+                onClick={() => run('close', async () => await service.closeShift(detail.shift.id), 'تم إغلاق وردية التشغيل.')}
                 className="px-3 py-2 rounded-lg bg-primary text-white text-xs font-bold flex items-center gap-1">
                 <PauseCircle className="w-4 h-4" /> إغلاق مباشر
               </button>
@@ -61,7 +61,7 @@ export const ShiftDetailPanel: FC<ShiftDetailPanelProps> = ({ state }) => {
                 onClick={() => {
                   const reason = window.prompt('إغلاق استثنائي: أدخل سبب تجاوز شروط الإغلاق (سيُسجل في الملاحظات).');
                   if (reason === null) return;
-                  run('close-exceptional', () => service.closeShift(detail.shift.id, reason || 'إغلاق استثنائي', {
+                  run('close-exceptional', async () => await service.closeShift(detail.shift.id, reason || 'إغلاق استثنائي', {
                     allowOpenOrders: true,
                     allowOpenIncidents: true,
                     confirmNoActivity: true,
@@ -113,7 +113,7 @@ export const ShiftDetailPanel: FC<ShiftDetailPanelProps> = ({ state }) => {
                     .map((emp) => <option key={emp.id} value={emp.id}>{emp.name}</option>)}
                 </select>
                 <button type="button" disabled={!staffToAdd || busy === 'staff'}
-                  onClick={() => run('staff', () => service.addStaff(detail.shift.id, staffToAdd), 'تمت إضافة الموظف.')}
+                  onClick={() => run('staff', async () => await service.addStaff(detail.shift.id, staffToAdd), 'تمت إضافة الموظف.')}
                   className="px-2 py-1.5 rounded-lg bg-success text-white text-xs font-bold"><Plus className="w-3.5 h-3.5" /></button>
               </div>
             )}
@@ -136,12 +136,12 @@ export const ShiftDetailPanel: FC<ShiftDetailPanelProps> = ({ state }) => {
                   <div className="flex gap-1">
                     {!row.checkInAt && (
                       <button type="button" onClick={() => run(`in-${row.employeeId}`,
-                        () => service.recordStaffPresence(detail.shift.id, row.employeeId, 'IN'), 'تم تسجيل الحضور.')}
+                        async () => await service.recordStaffPresence(detail.shift.id, row.employeeId, 'IN'), 'تم تسجيل الحضور.')}
                         className="px-2 py-1 rounded bg-success-soft text-success text-[11px] font-bold">دخول</button>
                     )}
                     {row.checkInAt && !row.checkOutAt && (
                       <button type="button" onClick={() => run(`out-${row.employeeId}`,
-                        () => service.recordStaffPresence(detail.shift.id, row.employeeId, 'OUT'), 'تم تسجيل الانصراف.')}
+                        async () => await service.recordStaffPresence(detail.shift.id, row.employeeId, 'OUT'), 'تم تسجيل الانصراف.')}
                         className="px-2 py-1 rounded bg-warning-soft text-warning text-[11px] font-bold">خروج</button>
                     )}
                   </div>
@@ -161,7 +161,7 @@ export const ShiftDetailPanel: FC<ShiftDetailPanelProps> = ({ state }) => {
                   ) : canManage && period.status === 'CLOSED' ? (
                     <button type="button" disabled={busy === `overtime-${period.id}`}
                       onClick={() => run(`overtime-${period.id}`,
-                        () => service.approveShiftOvertime(period.id),
+                        async () => await service.approveShiftOvertime(period.id),
                         'تم اعتماد الإضافي وسيظهر في دورة الرواتب.')}
                       className="rounded-lg bg-success-soft px-2 py-1 text-success font-bold">اعتماد</button>
                   ) : (
@@ -207,8 +207,8 @@ export const ShiftDetailPanel: FC<ShiftDetailPanelProps> = ({ state }) => {
               <textarea value={incidentForm.description} onChange={(e) => setIncidentForm({ ...incidentForm, description: e.target.value })}
                 placeholder="الوصف" rows={2} className="col-span-2 rounded-lg border border-line px-2 py-2 text-xs" />
               <button type="button" disabled={!incidentForm.title || busy === 'incident'}
-                onClick={() => run('incident', () => {
-                  service.addIncident(detail.shift.id, incidentForm);
+                onClick={() => run('incident', async () => {
+                  await service.addIncident(detail.shift.id, incidentForm);
                   setIncidentForm({ type: 'NOTE', severity: 'MEDIUM', title: '', description: '' });
                 }, 'تم تسجيل الملاحظة.')}
                 className="col-span-2 rounded-lg bg-primary text-white text-xs font-bold py-2">تسجيل</button>
@@ -226,7 +226,7 @@ export const ShiftDetailPanel: FC<ShiftDetailPanelProps> = ({ state }) => {
                 {incident.description && <div className="text-muted mt-1">{incident.description}</div>}
                 {canManage && !incident.resolvedAt && (
                   <button type="button" onClick={() => run(`resolve-${incident.id}`,
-                    () => service.resolveIncident(incident.id), 'تمت معالجة الملاحظة.')}
+                    async () => await service.resolveIncident(incident.id), 'تمت معالجة الملاحظة.')}
                     className="mt-2 text-[11px] font-bold text-success">تحديد كمعالجة</button>
                 )}
               </div>
@@ -264,8 +264,8 @@ export const ShiftDetailPanel: FC<ShiftDetailPanelProps> = ({ state }) => {
                 onChange={(e) => setProductionForm({ ...productionForm, downtimeReason: e.target.value })}
                 placeholder="سبب التوقف" className="col-span-2 rounded-lg border border-line px-2 py-2 text-xs" />
               <button type="button" disabled={busy === 'production'}
-                onClick={() => run('production', () => {
-                  service.recordProduction(detail.shift.id, productionForm);
+                onClick={() => run('production', async () => {
+                  await service.recordProduction(detail.shift.id, productionForm);
                   setProductionForm({ ...productionForm, productionOrderId: '', targetQty: 0, producedQty: 0, goodQty: 0, scrapQty: 0, downtimeMinutes: 0, downtimeReason: '', notes: '' });
                 }, 'تم تسجيل إنتاج الوردية.')}
                 className="col-span-2 rounded-lg bg-primary text-white text-xs font-bold py-2">تسجيل الإنتاج</button>
@@ -295,7 +295,7 @@ export const ShiftDetailPanel: FC<ShiftDetailPanelProps> = ({ state }) => {
               {detail.handover.equipmentStatus && <div><span className="text-muted">المعدات: </span>{detail.handover.equipmentStatus}</div>}
               {canManage && detail.handover.status !== 'RECEIVED' && (
                 <button type="button" onClick={() => run('receive',
-                  () => service.confirmHandover(detail.shift.id), 'تم استلام الوردية وإغلاقها.')}
+                  async () => await service.confirmHandover(detail.shift.id), 'تم استلام الوردية وإغلاقها.')}
                   className="w-full rounded-lg bg-success text-white text-xs font-bold py-2">استلام وتأكيد الوردية</button>
               )}
             </div>
@@ -344,7 +344,7 @@ export const ShiftDetailPanel: FC<ShiftDetailPanelProps> = ({ state }) => {
                 </div>
               </div>
               <button type="button" disabled={busy === 'handover'}
-                onClick={() => run('handover', () => service.submitHandover(detail.shift.id, {
+                onClick={() => run('handover', async () => await service.submitHandover(detail.shift.id, {
                   ...handoverForm,
                   pendingOrders: handoverForm.pendingOrders.split(',').map((item) => item.trim()).filter(Boolean),
                 }), 'تم إرسال التسليم الإلكتروني.')}

@@ -17,7 +17,7 @@ const SOURCE_LABEL: Record<LabSourceType, string> = {
 };
 
 interface Props {
-  services: QmsServices & { lab: QmsLabService };
+  services: QmsServices;
   refreshKey: number;
   onChanged: () => void;
 }
@@ -45,26 +45,26 @@ export const LabTab: React.FC<Props> = ({ services, refreshKey, onChanged }) => 
   const active = useMemo(() => samples.find((s) => s.id === activeId) || null, [samples, activeId]);
   const visible = useMemo(() => samples.filter((s) => !filter || s.status === filter), [samples, filter]);
 
-  const run = (fn: () => void) => {
+  const run = async (fn: () => void | Promise<unknown>) => {
     setError('');
-    try { fn(); reload(); onChanged(); } catch (e: any) { setError(e?.message || 'تعذر تنفيذ العملية'); }
+    try { await fn(); reload(); onChanged(); } catch (e: any) { setError(e?.message || 'تعذر تنفيذ العملية'); }
   };
 
-  const submitSample = (e: React.FormEvent) => {
+  const submitSample = async (e: React.FormEvent) => {
     e.preventDefault();
-    run(() => {
-      const s = lab.registerSample({ ...form });
+    run(async () => {
+      const s = await lab.registerSample({ ...form });
       setShowForm(false);
       setForm({ itemName: '', sourceType: 'OTHER', reference: '', notes: '' });
       setActiveId(s.id);
     });
   };
 
-  const submitTest = (e: React.FormEvent) => {
+  const submitTest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!active) return;
-    run(() => {
-      lab.addTest(active.id, {
+    run(async () => {
+      await lab.addTest(active.id, {
         testName: testForm.testName, method: testForm.method, unit: testForm.unit,
         instrumentId: testForm.instrumentId || undefined,
         limitMin: testForm.limitMin === '' ? null : Number(testForm.limitMin),
@@ -156,10 +156,10 @@ export const LabTab: React.FC<Props> = ({ services, refreshKey, onChanged }) => 
                         {t.status === 'PENDING' ? (
                           <div className="flex gap-1">
                             <input value={results[t.id] ?? ''} onChange={(e) => setResults((r) => ({ ...r, [t.id]: e.target.value }))} placeholder="القيمة" className="w-24 rounded border border-line bg-surface-muted px-1.5 py-1 text-[11px]" />
-                            <button onClick={() => run(() => {
+                            <button onClick={() => run(async () => {
                               const raw = results[t.id] ?? '';
                               const isNum = raw.trim() !== '' && Number.isFinite(Number(raw));
-                              lab.recordResult(t.id, isNum ? { value: Number(raw) } : { text: raw });
+                              await lab.recordResult(t.id, isNum ? { value: Number(raw) } : { text: raw });
                             })} className="rounded bg-primary px-2 py-1 text-[10px] font-bold text-white">حفظ</button>
                           </div>
                         ) : (
@@ -170,7 +170,7 @@ export const LabTab: React.FC<Props> = ({ services, refreshKey, onChanged }) => 
                       </td>
                       <td className="px-2 py-1.5">{t.status === 'PENDING' ? 'بانتظار النتيجة' : t.status === 'DONE' ? 'بانتظار المراجعة' : 'تمت المراجعة'}</td>
                       <td className="px-2 py-1.5">
-                        {t.status === 'DONE' && <button onClick={() => run(() => lab.reviewTest(t.id))} className="rounded border border-primary px-2 py-1 text-[10px] font-bold text-primary">مراجعة</button>}
+                        {t.status === 'DONE' && <button onClick={() => run(async () => await lab.reviewTest(t.id))} className="rounded border border-primary px-2 py-1 text-[10px] font-bold text-primary">مراجعة</button>}
                       </td>
                     </tr>
                   ))}
@@ -195,12 +195,12 @@ export const LabTab: React.FC<Props> = ({ services, refreshKey, onChanged }) => 
 
             {active.status === 'REVIEWED' && (
               <div className="flex flex-wrap gap-2">
-                <button onClick={() => run(() => lab.decideSample(active.id, 'RELEASED'))} disabled={active.failedTests > 0} className="inline-flex items-center gap-1 rounded bg-success px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40"><CheckCircle2 className="h-3.5 w-3.5" /> إفراج</button>
-                <button onClick={() => run(() => lab.decideSample(active.id, 'REJECTED'))} className="inline-flex items-center gap-1 rounded bg-danger px-3 py-1.5 text-xs font-bold text-white"><XCircle className="h-3.5 w-3.5" /> رفض</button>
+                <button onClick={() => run(async () => await lab.decideSample(active.id, 'RELEASED'))} disabled={active.failedTests > 0} className="inline-flex items-center gap-1 rounded bg-success px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40"><CheckCircle2 className="h-3.5 w-3.5" /> إفراج</button>
+                <button onClick={() => run(async () => await lab.decideSample(active.id, 'REJECTED'))} className="inline-flex items-center gap-1 rounded bg-danger px-3 py-1.5 text-xs font-bold text-white"><XCircle className="h-3.5 w-3.5" /> رفض</button>
               </div>
             )}
             {(active.status === 'REJECTED' || active.failedTests > 0) && (
-              <button onClick={() => run(() => { const nc = lab.openNcForSample(active.id, qms); setError(`تم فتح ${nc.code}`); })} className="inline-flex items-center gap-1 rounded border border-warning px-3 py-1.5 text-xs font-bold text-warning"><ShieldAlert className="h-3.5 w-3.5" /> فتح عدم مطابقة</button>
+              <button onClick={() => run(async () => { const nc = await lab.openNcForSample(active.id); setError(`تم فتح ${nc.code}`); })} className="inline-flex items-center gap-1 rounded border border-warning px-3 py-1.5 text-xs font-bold text-warning"><ShieldAlert className="h-3.5 w-3.5" /> فتح عدم مطابقة</button>
             )}
           </div>
         </Modal>

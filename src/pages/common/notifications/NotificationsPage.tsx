@@ -7,6 +7,7 @@ import {
   ClipboardCheck, ShieldCheck, Wrench, Factory, CreditCard, CalendarClock, BellRing
 } from 'lucide-react';
 import { NotificationService, Notification, NotificationType } from '../../../services/domains/notifications/NotificationService';
+import { createRoutedNotificationService } from '../../../services/domains/notifications/notificationLanOps';
 import { HrAlertsService } from '../../../services/domains/hr/HrAlertsService';
 import { OpsAlertsService } from '../../../services/domains/notifications/OpsAlertsService';
 import { PayrollNotificationSettingsService, PayrollNotificationSettings } from '../../../services/domains/hr/PayrollNotificationSettingsService';
@@ -36,6 +37,7 @@ export const NotificationsPage: React.FC = () => {
   const [payrollSaving, setPayrollSaving] = useState<string | null>(null);
 
   const notificationService = useMemo(() => new NotificationService(), []);
+  const routedNotifications = useMemo(() => createRoutedNotificationService(), []);
   const can = usePermission();
   const canManageNotifications = can('notifications.manage');
   const canCheckStock = can('inventory.view');
@@ -93,24 +95,24 @@ export const NotificationsPage: React.FC = () => {
     }
   };
 
-  const handleMarkAsRead = (id: string) => {
-    notificationService.markAsRead(id);
+  const handleMarkAsRead = async (id: string) => {
+    await routedNotifications.markAsRead(id);
     loadData();
   };
 
-  const handleMarkAllAsRead = () => {
-    notificationService.markAllAsRead();
+  const handleMarkAllAsRead = async () => {
+    await routedNotifications.markAllAsRead();
     loadData();
   };
 
-  const handleDelete = (id: string) => {
-    notificationService.deleteNotification(id);
+  const handleDelete = async (id: string) => {
+    await routedNotifications.deleteNotification(id);
     loadData();
   };
 
-  const handleDeleteAll = () => {
+  const handleDeleteAll = async () => {
     if (confirm('هل أنت متأكد من حذف جميع الإشعارات؟')) {
-      notificationService.deleteAllNotifications();
+      await routedNotifications.deleteAllNotifications();
       loadData();
     }
   };
@@ -188,19 +190,19 @@ export const NotificationsPage: React.FC = () => {
     }
   };
 
-  const handleNavigateToCustomer = (notif: Notification) => {
-    if (!notif.isRead) notificationService.markAsRead(notif.id);
+  const handleNavigateToCustomer = async (notif: Notification) => {
+    if (!notif.isRead) await routedNotifications.markAsRead(notif.id);
     navigate(`/customers/${notif.referenceId}`);
   };
 
-  const handleSnooze = (id: string) => {
-    notificationService.snoozeNotification(id, 24);
+  const handleSnooze = async (id: string) => {
+    await routedNotifications.snoozeNotification(id, 24);
     toast.success('تم تأجيل التذكير لمدة 24 ساعة');
     loadData();
   };
 
-  const handleResolve = (id: string) => {
-    notificationService.resolveNotification(id);
+  const handleResolve = async (id: string) => {
+    await routedNotifications.resolveNotification(id);
     toast.success('تم إغلاق التنبيه');
     loadData();
   };
@@ -218,10 +220,10 @@ export const NotificationsPage: React.FC = () => {
     setAssignUserId('');
   };
 
-  const handleAssign = (notif: Notification) => {
+  const handleAssign = async (notif: Notification) => {
     const user = assignableUsers.find((u) => u.id === assignUserId);
     if (!user) return;
-    notificationService.assignNotification(notif.id, user.id, user.name);
+    await routedNotifications.assignNotification(notif.id, user.id, user.name);
     toast.success(`تم إسناد التنبيه إلى ${user.name}`);
     setAssigningId(null);
     loadData();
@@ -248,10 +250,10 @@ export const NotificationsPage: React.FC = () => {
     return builder ? builder(notif.referenceId) : null;
   };
 
-  const handleOpenSource = (notif: Notification) => {
+  const handleOpenSource = async (notif: Notification) => {
     const route = sourceRoute(notif);
     if (!route) return;
-    if (!notif.isRead) notificationService.markAsRead(notif.id);
+    if (!notif.isRead) await routedNotifications.markAsRead(notif.id);
     navigate(route);
   };
 

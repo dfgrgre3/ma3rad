@@ -17,9 +17,10 @@ import {
   type RestaurantStaffingCoverage,
   type RestaurantStaffingRequirement,
 } from '../../../services/domains/restaurant/RestaurantStaffService';
+import { StaffPlanningTab } from './StaffPlanningTab';
 import { localDateString } from '../../../utils/shared/date';
 
-type StaffTab = 'roster' | 'requirements';
+type StaffTab = 'roster' | 'requirements' | 'planning';
 
 interface RequirementForm {
   id?: string;
@@ -192,6 +193,7 @@ export const RestaurantStaffPage: React.FC = () => {
         <div className="flex gap-2">
           <Button variant={tab === 'roster' ? 'primary' : 'secondary'} onClick={() => setTab('roster')}>الموظفون والحضور</Button>
           <Button variant={tab === 'requirements' ? 'primary' : 'secondary'} onClick={() => setTab('requirements')}>احتياج العمالة</Button>
+          <Button variant={tab === 'planning' ? 'primary' : 'secondary'} onClick={() => setTab('planning')}>التخطيط الذكي</Button>
         </div>
         <label className="flex items-center gap-2 text-sm text-ink-secondary">
           التاريخ
@@ -204,7 +206,9 @@ export const RestaurantStaffPage: React.FC = () => {
         </label>
       </div>
 
-      {tab === 'roster' ? (
+      {tab === 'planning' ? (
+        <StaffPlanningTab canManage={canManage} onApplied={load} />
+      ) : tab === 'roster' ? (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[860px] text-right text-sm">

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Plus, RefreshCw } from 'lucide-react';
 import { AuthService } from '../../../services/domains/auth/AuthService';
-import { FinancialCalendarEventsService, type FinancialCalendarEvent, type OperationalMilestone } from '../../../services/domains/finance/FinancialCalendarEventsService';
+import { type FinancialCalendarEvent, type OperationalMilestone } from '../../../services/domains/finance/FinancialCalendarEventsService';
+import { createRoutedCalendarService } from '../../../services/domains/finance/financeLanOps';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { useToast } from '../../../components/ui/Toast';
 import { exportToExcel, exportToPdf } from '../../../utils/export/export';
@@ -37,7 +38,7 @@ import type {
 } from './FinancialEventsCalendar/types';
 
 export const FinancialEventsCalendar: React.FC = () => {
-  const service = useMemo(() => new FinancialCalendarEventsService(), []);
+  const service = useMemo(() => createRoutedCalendarService(), []);
   const toast = useToast();
   const actor = AuthService.getCurrentUser();
   const canView = Boolean(actor && PermissionService.can(actor, 'ui.finance.calendar.view'));
@@ -287,13 +288,13 @@ export const FinancialEventsCalendar: React.FC = () => {
     }
   };
 
-  const submitEvent = (event: React.FormEvent) => {
+  const submitEvent = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!form) return;
     setBusy(true);
     try {
       const { id, ...input } = form;
-      const savedId = service.saveEvent(input, id);
+      const savedId = await service.saveEvent(input, id);
       toast.success(id ? 'تم تحديث الحدث المالي.' : 'تمت إضافة الحدث المالي.');
       setForm(null);
       loadEvents();
@@ -305,12 +306,12 @@ export const FinancialEventsCalendar: React.FC = () => {
     }
   };
 
-  const submitPayment = (event: React.FormEvent) => {
+  const submitPayment = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!paymentTarget) return;
     setBusy(true);
     try {
-      service.recordPayment({
+      await service.recordPayment({
         eventId: paymentTarget.id,
         amount: Number(paymentForm.amount),
         paymentDate: paymentForm.paymentDate,
@@ -363,7 +364,7 @@ export const FinancialEventsCalendar: React.FC = () => {
         reader.onerror = () => reject(reader.error || new Error('تعذر قراءة الملف.'));
         reader.readAsDataURL(file);
       });
-      service.addAttachment(attachmentTarget.id, { fileName: file.name, mimeType: file.type, dataUrl });
+      await service.addAttachment(attachmentTarget.id, { fileName: file.name, mimeType: file.type, dataUrl });
       toast.success('تم إرفاق المستند.');
       setDetails(service.getEventDetails(attachmentTarget.id));
       setAttachmentTarget(null);
@@ -375,10 +376,10 @@ export const FinancialEventsCalendar: React.FC = () => {
     }
   };
 
-  const cancelEvent = (event: FinancialCalendarEvent) => {
+  const cancelEvent = async (event: FinancialCalendarEvent) => {
     if (!window.confirm(`هل تريد إلغاء الحدث «${event.title}»؟`)) return;
     try {
-      service.cancelEvent(event.id);
+      await service.cancelEvent(event.id);
       toast.success('تم إلغاء الحدث المالي.');
       setDetails(service.getEventDetails(event.id));
       loadEvents();

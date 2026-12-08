@@ -6,7 +6,8 @@ import {
   BookOpen, ChevronDown, ChevronLeft, ChevronsDownUp, ChevronsUpDown,
   Loader2, Pencil, Plus, Power, Printer, RotateCcw, ScrollText, Search, Trash2, X,
 } from 'lucide-react';
-import { FinanceExtrasService, Account, AccountType } from '../../../services/domains/finance/FinanceExtrasService';
+import { Account, AccountType } from '../../../services/domains/finance/FinanceExtrasService';
+import { createRoutedFinanceExtrasService } from '../../../services/domains/finance/financeLanOps';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 
@@ -86,7 +87,7 @@ const buildAccountTree = (accounts: Account[]): AccountTree => {
 export const ChartOfAccountsPage: React.FC = () => {
   const toast = useToast();
   const newAccountLabel = useBusinessTerm('actions.newAccount');
-  const service = useMemo(() => new FinanceExtrasService(), []);
+  const service = useMemo(() => createRoutedFinanceExtrasService(), []);
   const canManage = PermissionService.can(AuthService.getCurrentUser(), 'ui.finance.accounts.approve');
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [search, setSearch] = useState('');
@@ -206,11 +207,11 @@ export const ChartOfAccountsPage: React.FC = () => {
     });
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      if (editing) service.updateAccount(editing.id, { name: form.name, notes: form.notes });
-      else service.createAccount({ code: form.code, name: form.name, type: form.type, parentCode: form.parentCode || undefined, notes: form.notes });
+      if (editing) await service.updateAccount(editing.id, { name: form.name, notes: form.notes });
+      else await service.createAccount({ code: form.code, name: form.name, type: form.type, parentCode: form.parentCode || undefined, notes: form.notes });
       setModal(false);
       setEditing(null);
       setForm({ code: '', name: '', type: 'ASSET', parentCode: '', notes: '' });
@@ -236,14 +237,14 @@ export const ChartOfAccountsPage: React.FC = () => {
     setModal(true);
   };
 
-  const toggle = (account: Account) => {
-    try { service.updateAccount(account.id, { isActive: !account.isActive }); load(); }
+  const toggle = async (account: Account) => {
+    try { await service.updateAccount(account.id, { isActive: !account.isActive }); load(); }
     catch (err: any) { toast.error(err?.message || 'تعذر تحديث الحساب.'); }
   };
 
-  const remove = (account: Account) => {
+  const remove = async (account: Account) => {
     if (!confirm(`حذف الحساب ${account.code} — ${account.name}؟`)) return;
-    try { service.deleteAccount(account.id); load(); }
+    try { await service.deleteAccount(account.id); load(); }
     catch (err: any) { toast.error(err?.message || 'تعذر حذف الحساب.'); }
   };
 

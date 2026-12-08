@@ -15,6 +15,7 @@ import {
   LoanStatus,
 } from '../../../services/domains/hr/AdvancesLoansService';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
+import { createRoutedAdvancesLoansService } from '../../../services/domains/hr/hrLanOps';
 import { useTabPermissions } from '../../../hooks/domains/auth/useTabPermissions';
 
 type Tab = 'advances' | 'loans';
@@ -52,6 +53,8 @@ const installmentStatusLabel: Record<string, string> = {
   PAID: 'مسدد',
   DEFERRED: 'مؤجل',
 };
+
+const routedAdvances = createRoutedAdvancesLoansService();
 
 export const AdvancesLoansPage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('advances');
@@ -112,11 +115,11 @@ export const AdvancesLoansPage: React.FC = () => {
     load();
   }, [load]);
 
-  const runAction = (fn: () => void, successMsg: string) => {
+  const runAction = async (fn: () => unknown, successMsg: string) => {
     setError(null);
     setNotice(null);
     try {
-      fn();
+      await fn();
       setNotice(successMsg);
       load();
     } catch (e: any) {
@@ -252,8 +255,8 @@ export const AdvancesLoansPage: React.FC = () => {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                runAction(() => {
-                  AdvancesLoansService.requestAdvance({
+                runAction(async () => {
+                  await routedAdvances.requestAdvance({
                     employeeId: advForm.employeeId,
                     employeeName: advForm.employeeName,
                     requestDate: advForm.requestDate,
@@ -427,7 +430,7 @@ export const AdvancesLoansPage: React.FC = () => {
                           {adv.status === 'PENDING' && (
                             <button
                               type="button"
-                              onClick={() => runAction(() => AdvancesLoansService.approveManager(adv.id), 'تمت موافقة المدير.')}
+                              onClick={() => runAction(() => routedAdvances.approveManager(adv.id), 'تمت موافقة المدير.')}
                               className="rounded-lg bg-surface-alt px-2 py-1 text-xs font-semibold hover:bg-primary/10"
                             >
                               موافقة المدير
@@ -436,7 +439,7 @@ export const AdvancesLoansPage: React.FC = () => {
                           {(adv.status === 'PENDING' || adv.status === 'MANAGER_APPROVED') && (
                             <button
                               type="button"
-                              onClick={() => runAction(() => AdvancesLoansService.approveHr(adv.id), 'تمت موافقة HR.')}
+                              onClick={() => runAction(() => routedAdvances.approveHr(adv.id), 'تمت موافقة HR.')}
                               className="rounded-lg bg-surface-alt px-2 py-1 text-xs font-semibold hover:bg-primary/10"
                             >
                               موافقة HR
@@ -445,7 +448,7 @@ export const AdvancesLoansPage: React.FC = () => {
                           {['PENDING', 'MANAGER_APPROVED', 'HR_APPROVED'].includes(adv.status) && (
                             <button
                               type="button"
-                              onClick={() => runAction(() => AdvancesLoansService.approveFinance(adv.id), 'تمت موافقة المالية.')}
+                              onClick={() => runAction(() => routedAdvances.approveFinance(adv.id), 'تمت موافقة المالية.')}
                               className="rounded-lg bg-surface-alt px-2 py-1 text-xs font-semibold hover:bg-primary/10"
                             >
                               موافقة المالية
@@ -454,7 +457,7 @@ export const AdvancesLoansPage: React.FC = () => {
                           {!adv.disbursedAt && adv.status !== 'REJECTED' && (
                             <button
                               type="button"
-                              onClick={() => runAction(() => AdvancesLoansService.disburseAdvance(adv.id), 'تم صرف السلفة وترحيلها للخزينة وتوليد الأقساط.')}
+                              onClick={() => runAction(() => routedAdvances.disburseAdvance(adv.id), 'تم صرف السلفة وترحيلها للخزينة وتوليد الأقساط.')}
                               className="rounded-lg bg-success-soft px-2 py-1 text-xs font-bold text-success"
                             >
                               صرف السلفة
@@ -464,21 +467,21 @@ export const AdvancesLoansPage: React.FC = () => {
                             <>
                               <button
                                 type="button"
-                                onClick={() => runAction(() => AdvancesLoansService.recordAdvanceInstallment(adv.id), 'تم تسجيل سداد القسط.')}
+                                onClick={() => runAction(() => routedAdvances.recordAdvanceInstallment(adv.id), 'تم تسجيل سداد القسط.')}
                                 className="rounded-lg bg-primary/10 px-2 py-1 text-xs font-bold text-primary"
                               >
                                 تسجيل قسط
                               </button>
                               <button
                                 type="button"
-                                onClick={() => runAction(() => AdvancesLoansService.deferAdvanceInstallment(adv.id), 'تم تأجيل القسط شهراً.')}
+                                onClick={() => runAction(() => routedAdvances.deferAdvanceInstallment(adv.id), 'تم تأجيل القسط شهراً.')}
                                 className="rounded-lg bg-warning-soft px-2 py-1 text-xs font-bold text-warning"
                               >
                                 تأجيل قسط
                               </button>
                               <button
                                 type="button"
-                                onClick={() => runAction(() => AdvancesLoansService.earlySettleAdvance(adv.id), 'تمت التسوية المبكرة للسلفة.')}
+                                onClick={() => runAction(() => routedAdvances.earlySettleAdvance(adv.id), 'تمت التسوية المبكرة للسلفة.')}
                                 className="rounded-lg bg-success-soft px-2 py-1 text-xs font-bold text-success"
                               >
                                 تسوية مبكرة
@@ -488,7 +491,7 @@ export const AdvancesLoansPage: React.FC = () => {
                           {adv.status !== 'CLOSED' && (
                             <button
                               type="button"
-                              onClick={() => runAction(() => AdvancesLoansService.closeAdvance(adv.id), 'تم إنهاء السلفة.')}
+                              onClick={() => runAction(() => routedAdvances.closeAdvance(adv.id), 'تم إنهاء السلفة.')}
                               className="rounded-lg border border-border px-2 py-1 text-xs font-semibold text-text-muted hover:text-text"
                             >
                               إنهاء السلفة
@@ -520,8 +523,8 @@ export const AdvancesLoansPage: React.FC = () => {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                runAction(() => {
-                  AdvancesLoansService.createLoan({
+                runAction(async () => {
+                  await routedAdvances.createLoan({
                     employeeId: loanForm.employeeId,
                     employeeName: loanForm.employeeName,
                     principal: Number(loanForm.principal),
@@ -692,7 +695,7 @@ export const AdvancesLoansPage: React.FC = () => {
                           {loan.status === 'ACTIVE' && (
                             <button
                               type="button"
-                              onClick={() => runAction(() => AdvancesLoansService.recordLoanInstallment(loan.id), 'تم تسجيل قسط القرض.')}
+                              onClick={() => runAction(() => routedAdvances.recordLoanInstallment(loan.id), 'تم تسجيل قسط القرض.')}
                               className="rounded-lg bg-primary/10 px-2 py-1 text-xs font-bold text-primary"
                             >
                               تسجيل قسط

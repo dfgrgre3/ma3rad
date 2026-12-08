@@ -1,9 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ClipboardCheck } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
-import { QmsService } from '../../../services/domains/operations/QmsService';
-import { QmsLabService, QmsAuditService } from '../../../services/domains/operations/QmsLabAuditService';
-import { QualityHubService } from '../../../services/domains/operations/QualityHubService';
+import { createRoutedQmsService, createRoutedQmsLabService, createRoutedQmsAuditService, createRoutedQualityHubService, type RoutedQmsService, type RoutedQmsLabService, type RoutedQmsAuditService, type RoutedQualityHubService } from '../../../services/domains/operations/qmsLanOps';
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
 import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { DashboardTab } from './tabs/DashboardTab';
@@ -37,19 +35,19 @@ const TABS: Array<{ id: QmsTabId; label: string }> = [
 ];
 
 export interface QmsServices {
-  qms: QmsService;
-  legacy: QualityHubService;
-  lab: QmsLabService;
-  audit: QmsAuditService;
+  qms: RoutedQmsService;
+  legacy: RoutedQualityHubService;
+  lab: RoutedQmsLabService;
+  audit: RoutedQmsAuditService;
   mfg: RoutedManufacturingService | null;
 }
 
 export const QualityHubPage: React.FC = () => {
   const services = useMemo<QmsServices>(() => ({
-    qms: new QmsService(),
-    legacy: new QualityHubService(),
-    lab: new QmsLabService(),
-    audit: new QmsAuditService(),
+    qms: createRoutedQmsService(),
+    legacy: createRoutedQualityHubService(),
+    lab: createRoutedQmsLabService(),
+    audit: createRoutedQmsAuditService(),
     mfg: (() => { try { return createRoutedManufacturingService(); } catch { return null; } })(),
   }), []);
   const [tab, setTab] = useState<QmsTabId>('dashboard');

@@ -218,7 +218,7 @@ export const PurchasesView: React.FC = () => {
         isNoNumberSupplier: dto.isNoNumberSupplier,
       }]);
 
-      fieldService.setRecordValues('purchase_invoices', created.id, operationalFieldValues, 'create');
+      await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['purchase_invoices', created.id, operationalFieldValues, 'create']);
       setIsModalOpen(false);
       setOperationalFieldValues({});
       loadData();
@@ -316,8 +316,8 @@ export const PurchasesView: React.FC = () => {
                 <div className="text-[11px] text-[var(--cerami-muted)]"><strong>{p.invNotesLabel}:</strong> {expandedDetails.notes}</div>
               )}
               <OperationalFieldsSummary fields={operationalFields} values={valuesByPurchase[inv.id] || {}} />
-              <OperationalFieldsRecordEditor recordLabel={inv.invoice_number} fields={operationalFields} initialValues={valuesByPurchase[inv.id] || {}} canEdit={canUpdatePurchase} onSave={(next) => {
-                fieldService.setRecordValues('purchase_invoices', inv.id, next, 'update');
+              <OperationalFieldsRecordEditor recordLabel={inv.invoice_number} fields={operationalFields} initialValues={valuesByPurchase[inv.id] || {}} canEdit={canUpdatePurchase} onSave={async (next) => {
+                await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['purchase_invoices', inv.id, next, 'update']);
                 setValuesByPurchase((previous) => ({ ...previous, [inv.id]: next }));
               }} />
             </div>

@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
+import { createRoutedEmployeeService } from '../../../services/domains/hr/hrLanOps';
 import { EmployeeOrganizationService } from '../../../services/domains/hr/EmployeeOrganizationService';
+import { createRoutedEmployeeOrganizationService } from '../../../services/domains/hr/hrLanOps';
 import { exportToExcel } from '../../../utils/export/export';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
@@ -32,6 +34,8 @@ import {
 
 import { useToast } from '../../../components/ui/Toast';
 import { usePageAccess } from '../../../hooks/domains/licensing/usePageAccess';
+const routedEmployees = createRoutedEmployeeService();
+
 export const EmployeesPage: React.FC = () => {
   const toast = useToast();
   const [searchParams] = useSearchParams();
@@ -306,11 +310,11 @@ export const EmployeesPage: React.FC = () => {
     setIsEmployeeModalOpen(true);
   };
 
-  const handleCreateDepartment = () => {
+  const handleCreateDepartment = async () => {
     const name = window.prompt('اسم القسم الجديد:');
     if (!name?.trim()) return;
     try {
-      const department = new EmployeeOrganizationService().createDepartment({
+      const department = await createRoutedEmployeeOrganizationService().createDepartment({
         name,
         branchId: empForm.branchId,
       });
@@ -322,7 +326,7 @@ export const EmployeesPage: React.FC = () => {
     }
   };
 
-  const handleUpdateDepartment = () => {
+  const handleUpdateDepartment = async () => {
     const department = departments.find((item) => item.id === empForm.departmentId);
     if (!department) {
       setEmployeeFormError('اختر قسماً صالحاً لتعديله.');
@@ -331,7 +335,7 @@ export const EmployeesPage: React.FC = () => {
     const name = window.prompt('اسم القسم:', department.name);
     if (!name?.trim()) return;
     try {
-      const updated = new EmployeeOrganizationService().updateDepartment(department.id, {
+      const updated = await createRoutedEmployeeOrganizationService().updateDepartment(department.id, {
         name,
         description: department.description || undefined,
       });
@@ -341,11 +345,11 @@ export const EmployeesPage: React.FC = () => {
     }
   };
 
-  const handleDeactivateDepartment = () => {
+  const handleDeactivateDepartment = async () => {
     const department = departments.find((item) => item.id === empForm.departmentId);
     if (!department || !window.confirm(`تعطيل القسم «${department.name}»؟ سيظل القسم محفوظاً في السجلات السابقة.`)) return;
     try {
-      new EmployeeOrganizationService().deactivateDepartment(department.id);
+      await createRoutedEmployeeOrganizationService().deactivateDepartment(department.id);
       setDepartments((current) => current.filter((item) => item.id !== department.id));
       setEmpForm((current) => ({ ...current, departmentId: '' }));
       setJobTitles(new EmployeeOrganizationService().getJobTitles());
@@ -354,11 +358,11 @@ export const EmployeesPage: React.FC = () => {
     }
   };
 
-  const handleCreateJobTitle = () => {
+  const handleCreateJobTitle = async () => {
     const title = window.prompt('المسمى الوظيفي الجديد:');
     if (!title?.trim()) return;
     try {
-      const jobTitle = new EmployeeOrganizationService().createJobTitle({
+      const jobTitle = await createRoutedEmployeeOrganizationService().createJobTitle({
         title,
         departmentId: empForm.departmentId || null,
       });
@@ -369,7 +373,7 @@ export const EmployeesPage: React.FC = () => {
     }
   };
 
-  const handleUpdateJobTitle = () => {
+  const handleUpdateJobTitle = async () => {
     const jobTitle = jobTitles.find((item) =>
       item.title === empForm.role
       && (item.departmentId === empForm.departmentId || item.departmentId === null)
@@ -381,7 +385,7 @@ export const EmployeesPage: React.FC = () => {
     const title = window.prompt('المسمى الوظيفي:', jobTitle.title);
     if (!title?.trim()) return;
     try {
-      const updated = new EmployeeOrganizationService().updateJobTitle(jobTitle.id, title);
+      const updated = await createRoutedEmployeeOrganizationService().updateJobTitle(jobTitle.id, title);
       setJobTitles((current) => current.map((item) => item.id === updated.id ? updated : item));
       setEmpForm((current) => ({ ...current, role: updated.title }));
     } catch (error: any) {
@@ -389,21 +393,21 @@ export const EmployeesPage: React.FC = () => {
     }
   };
 
-  const handleDeactivateJobTitle = () => {
+  const handleDeactivateJobTitle = async () => {
     const jobTitle = jobTitles.find((item) =>
       item.title === empForm.role
       && (item.departmentId === empForm.departmentId || item.departmentId === null)
     );
     if (!jobTitle || !window.confirm(`تعطيل المسمى «${jobTitle.title}»؟ سيظل محفوظاً في ملفات الموظفين السابقة.`)) return;
     try {
-      new EmployeeOrganizationService().deactivateJobTitle(jobTitle.id);
+      await createRoutedEmployeeOrganizationService().deactivateJobTitle(jobTitle.id);
       setJobTitles((current) => current.filter((item) => item.id !== jobTitle.id));
     } catch (error: any) {
       setEmployeeFormError(error?.message || 'تعذر تعطيل المسمى الوظيفي.');
     }
   };
 
-  const handleSaveEmployee = (e: React.FormEvent) => {
+  const handleSaveEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isEmployeeSaving) return;
     if (!empForm.name.trim() || !empForm.role.trim()) {
@@ -424,10 +428,10 @@ export const EmployeesPage: React.FC = () => {
         const status = ['RESIGNED', 'TERMINATED'].includes(editingEmployee.status)
           ? undefined
           : empForm.status;
-        EmployeeService.update(editingEmployee.id, { ...empForm, status });
+        await routedEmployees.update(editingEmployee.id, { ...empForm, status });
         new OperationalFieldService().setRecordValues('employees', editingEmployee.id, operationalFieldValues, 'update');
       } else {
-        const created = EmployeeService.create(empForm);
+        const created = await routedEmployees.create(empForm);
         new OperationalFieldService().setRecordValues('employees', created.id, operationalFieldValues, 'create');
       }
       setOperationalFieldValues({});
@@ -446,11 +450,11 @@ export const EmployeesPage: React.FC = () => {
     setIsEmployeeModalOpen(false);
   };
 
-  const handleAddTransaction = (e: React.FormEvent) => {
+  const handleAddTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEmpForTx || txForm.amount <= 0) return;
     try {
-      EmployeeService.addTransaction({
+      await routedEmployees.addTransaction({
         employeeId: selectedEmpForTx,
         type: txForm.type,
         amount: txForm.amount,
@@ -600,15 +604,15 @@ export const EmployeesPage: React.FC = () => {
               onEditEmployee={handleOpenEditEmployee}
               onOpenHistory={handleOpenHistory}
               onViewProfile={(emp) => setProfileEmployee(emp)}
-              onQuickAction={(emp, action) => {
+              onQuickAction={async (emp, action) => {
                 if (action === 'TRANSFER' || action === 'ROLE') {
                   handleOpenEditEmployee(emp);
                 } else if (action === 'SUSPEND') {
-                  EmployeeService.update(emp.id, { status: 'SUSPENDED' });
+                  await routedEmployees.update(emp.id, { status: 'SUSPENDED' });
                   toast.success(`تم إيقاف ${emp.name} مؤقتاً`);
                   loadAll();
                 } else if (action === 'TERMINATE') {
-                  EmployeeService.update(emp.id, { status: 'TERMINATED' });
+                  await routedEmployees.update(emp.id, { status: 'TERMINATED' });
                   toast.success(`تم بدء إجراءات إنهاء خدمة ${emp.name}`);
                   loadAll();
                 } else if (action === 'PRINT_CARD' || action === 'PRINT_FILE') {
@@ -744,17 +748,17 @@ export const EmployeesPage: React.FC = () => {
           setProfileEmployee(null);
           handleOpenTransaction(empId);
         }}
-        onQuickAction={(emp, action) => {
+        onQuickAction={async (emp, action) => {
           if (action === 'TRANSFER' || action === 'ROLE') {
             setProfileEmployee(null);
             handleOpenEditEmployee(emp);
           } else if (action === 'SUSPEND') {
-            EmployeeService.update(emp.id, { status: 'SUSPENDED' });
+            await routedEmployees.update(emp.id, { status: 'SUSPENDED' });
             toast.success(`تم تعليق التعاملات للموظف ${emp.name}`);
             setProfileEmployee(null);
             loadAll();
           } else if (action === 'TERMINATE') {
-            EmployeeService.update(emp.id, { status: 'TERMINATED' });
+            await routedEmployees.update(emp.id, { status: 'TERMINATED' });
             toast.success(`تم بدء إنهاء خدمة ${emp.name}`);
             setProfileEmployee(null);
             loadAll();

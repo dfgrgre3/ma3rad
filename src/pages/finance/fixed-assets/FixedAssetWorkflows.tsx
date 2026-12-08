@@ -3,12 +3,13 @@ import { Download, ExternalLink, FileUp, Printer, X } from 'lucide-react';
 import QRCode from 'qrcode';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import {
-  FinanceExtrasService, type FixedAsset, type FixedAssetCountCampaign,
+  type FixedAsset, type FixedAssetCountCampaign,
   type FixedAssetCountAudit, type FixedAssetCountObservation, type FixedAssetCountSnapshot,
   type FixedAssetAttachment, type FixedAssetDepreciationPeriod, type FixedAssetDepreciationRequest,
   type FixedAssetDisposal, type FixedAssetSettlementSource,
   type FixedAssetMaintenance, type FixedAssetTimelineEvent, type FixedAssetTransfer,
 } from '../../../services/domains/finance/FinanceExtrasService';
+import type { RoutedFinanceExtrasService } from '../../../services/domains/finance/financeLanOps';
 import { localDateString } from '../../../utils/shared/date';
 import { exportToExcel, exportToPdf } from '../../../utils/export/export';
 
@@ -25,7 +26,7 @@ const attachmentTypeLabels: Record<FixedAssetAttachment['documentType'], string>
 const inputClass = 'w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink ';
 
 interface Props {
-  service: FinanceExtrasService;
+  service: RoutedFinanceExtrasService;
   assets: FixedAsset[];
   initialAssetId?: string;
   initialWorkflow?: Workflow;
@@ -123,11 +124,11 @@ export const FixedAssetWorkflows: React.FC<Props> = ({
     catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر تحميل سجل الجرد.'); }
   }, [campaignId, service]);
 
-  const run = (action: () => void, success: string) => {
+  const run = async (action: () => unknown, success: string) => {
     setError('');
     setMessage('');
     try {
-      action();
+      await action();
       setMessage(success);
       refresh();
       onChanged();
@@ -172,7 +173,7 @@ export const FixedAssetWorkflows: React.FC<Props> = ({
         return;
       }
       if (!file.storageName || !file.fileName || !file.fileSize) throw new Error('لم يُرجع التخزين المحلي بيانات ملف مكتملة.');
-      service.addFixedAssetAttachment({
+      await service.addFixedAssetAttachment({
         assetId, documentType: attachmentType, fileName: file.fileName,
         mimeType: file.mimeType, fileSize: file.fileSize, checksum: file.checksum, storageName: file.storageName,
       });
@@ -293,8 +294,8 @@ export const FixedAssetWorkflows: React.FC<Props> = ({
             event.preventDefault();
             const data = new FormData(event.currentTarget);
             if (!window.confirm('اعتماد الاستبعاد؟ سيتم إنشاء قيد محاسبي وترحيل حالة الأصل إلى مستبعد.')) return;
-            run(() => {
-              const result = service.disposeFixedAsset({
+            run(async () => {
+              const result = await service.disposeFixedAsset({
                 assetId, date: String(data.get('date')), reason: String(data.get('reason')),
                 proceeds: Number(data.get('proceeds')), expenses: Number(data.get('expenses') || 0), buyer: String(data.get('buyer') || ''),
                 settlementType: String(data.get('settlement')).split(':')[0] as 'CASH_REGISTER' | 'BANK_ACCOUNT',
@@ -330,7 +331,7 @@ export const FixedAssetWorkflows: React.FC<Props> = ({
             <p className="text-xs leading-5 text-ink-secondary ">لن يُنشأ قيد يومية أو صف إهلاك مرحّل حتى يوافق مستخدم آخر على الطلب.</p>
             <form className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => {
               event.preventDefault();
-              run(() => { service.requestFixedAssetDepreciation(assetId, period, usage === '' ? undefined : Number(usage)); },
+              run(async () => { await service.requestFixedAssetDepreciation(assetId, period, usage === '' ? undefined : Number(usage)); },
                 `تم حفظ طلب إهلاك الفترة ${period} بحالة قيد المراجعة دون قيد يومية.`);
             }}>
               <label className="text-xs font-bold">الفترة<input className={`${inputClass} mt-1`} type="month" value={period} onChange={(event) => setPeriod(event.target.value)} required /></label>
@@ -352,7 +353,7 @@ export const FixedAssetWorkflows: React.FC<Props> = ({
                     const ownRequest = Boolean(currentActorId && request.requestedBy === currentActorId);
                     const actorUnavailable = !currentActorId;
                     return <button type="button" disabled={!canManage || ownRequest || actorUnavailable}
-                    onClick={() => run(() => { service.approveFixedAssetDepreciationRequest(request.id); }, 'تم اعتماد الطلب وترحيل القيد والفترة ذريًا.')}
+                    onClick={() => run(async () => { await service.approveFixedAssetDepreciationRequest(request.id); }, 'تم اعتماد الطلب وترحيل القيد والفترة ذريًا.')}
                     title={ownRequest ? 'يجب أن يعتمد الطلب مستخدم مختلف عن مقدمه.' : undefined}
                     className="rounded-lg bg-success px-3 py-2 font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
                     {ownRequest ? 'لا يمكنك اعتماد طلبك' : actorUnavailable ? 'تعذر التحقق من المعتمد' : 'مراجعة واعتماد'}
@@ -403,8 +404,8 @@ export const FixedAssetWorkflows: React.FC<Props> = ({
             <form className="grid gap-3 sm:grid-cols-3" onSubmit={(event) => {
               event.preventDefault();
               const data = new FormData(event.currentTarget);
-              run(() => {
-                const id = service.createFixedAssetCountCampaign({ branchId: String(data.get('branch')), location: String(data.get('location') || ''), date: String(data.get('date')) });
+              run(async () => {
+                const id = await service.createFixedAssetCountCampaign({ branchId: String(data.get('branch')), location: String(data.get('location') || ''), date: String(data.get('date')) });
                 setCampaignId(id);
               }, 'تم إنشاء حملة الجرد وحفظ لقطة الأصول المسجلة.');
             }}>

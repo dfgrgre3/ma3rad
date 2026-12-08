@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useEffect, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { DataTable } from '../../../components/ui/DataTable';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -6,6 +7,7 @@ import {
   MapPin, Package, Plus, Trash2, User, Wallet, Activity,
 } from 'lucide-react';
 import { ProjectService, Project, ProjectUnit, ProjectProduct, ProjectStatus } from '../../../services/domains/projects/ProjectService';
+import { createRoutedProjectService } from '../../../services/domains/projects/projectsLanOps';
 import { ProjectControlsPanel } from '../../../components/projects/ProjectControlsPanel';
 import { ProductService } from '../../../services/domains/products/ProductService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
@@ -39,6 +41,7 @@ export const ProjectDetailPage: React.FC = () => {
   const projectsLabel = useBusinessTerm('entities.projects.plural');
   const { label: businessProfileLabel } = useBusinessProfileMeta();
   const service = new ProjectService();
+  const routed = useMemo(() => createRoutedProjectService(), []);
   const fieldService = new OperationalFieldService();
   const user = AuthService.getCurrentUser();
   const canUpdate = PermissionService.can(user, 'ui.projects.detail.update');
@@ -80,15 +83,15 @@ export const ProjectDetailPage: React.FC = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [id]);
 
-  const changeStatus = (status: ProjectStatus) => {
-    try { service.updateProject(id, { status }); load(); } catch (e: any) { toast.warning(e?.message); }
+  const changeStatus = async (status: ProjectStatus) => {
+    try { await routed.updateProject(id, { status }); load(); } catch (e: any) { toast.warning(e?.message); }
   };
 
-  const addUnit = (e: React.FormEvent) => {
+  const addUnit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      service.createUnit({
+      await routed.createUnit({
         projectId: id,
         name: unitForm.name,
         unitType: unitForm.unitType as any,
@@ -104,21 +107,21 @@ export const ProjectDetailPage: React.FC = () => {
     }
   };
 
-  const setUnitStatus = (unit: ProjectUnit, status: ProjectUnit['status']) => {
-    try { service.updateUnit(unit.id, { status }); load(); } catch (e: any) { toast.warning(e?.message); }
+  const setUnitStatus = async (unit: ProjectUnit, status: ProjectUnit['status']) => {
+    try { await routed.updateUnit(unit.id, { status }); load(); } catch (e: any) { toast.warning(e?.message); }
   };
 
-  const removeUnit = (unit: ProjectUnit) => {
+  const removeUnit = async (unit: ProjectUnit) => {
     if (!confirm(`حذف الوحدة "${unit.name}"؟`)) return;
-    try { service.deleteUnit(unit.id); load(); } catch (e: any) { toast.warning(e?.message); }
+    try { await routed.deleteUnit(unit.id); load(); } catch (e: any) { toast.warning(e?.message); }
   };
 
-  const addProduct = (e: React.FormEvent) => {
+  const addProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!productForm.productId) { toast.warning('اختر المنتج.'); return; }
     setSaving(true);
     try {
-      service.addProjectProduct({
+      await routed.addProjectProduct({
         projectId: id,
         productId: productForm.productId,
         unitId: productForm.unitId || undefined,
@@ -134,9 +137,9 @@ export const ProjectDetailPage: React.FC = () => {
     }
   };
 
-  const removeProduct = (item: ProjectProduct) => {
+  const removeProduct = async (item: ProjectProduct) => {
     if (!confirm(`حذف البند "${item.productName}"؟`)) return;
-    try { service.deleteProjectProduct(item.id); load(); } catch (e: any) { toast.warning(e?.message); }
+    try { await routed.deleteProjectProduct(item.id); load(); } catch (e: any) { toast.warning(e?.message); }
   };
 
   if (loading) {
@@ -334,10 +337,10 @@ export const ProjectDetailPage: React.FC = () => {
                   render: (p) => canUpdate ? (
                     <input
                       type="number" min="0" step="0.01" defaultValue={p.deliveredQuantityM2}
-                      onBlur={(e) => {
+                      onBlur={async (e) => {
                         const v = Number(e.target.value);
                         if (v !== p.deliveredQuantityM2) {
-                          try { service.updateProjectProduct(p.id, { deliveredQuantityM2: v }); load(); } catch (err: any) { toast.error(err?.message); }
+                          try { await routed.updateProjectProduct(p.id, { deliveredQuantityM2: v }); load(); } catch (err: any) { toast.error(err?.message); }
                         }
                       }}
                       className="w-20 px-2 py-1 bg-surface border border-line rounded-lg font-mono"
@@ -448,8 +451,8 @@ export const ProjectDetailPage: React.FC = () => {
             fields={operationalFields}
             initialValues={operationalFieldValues}
             canEdit={canUpdate}
-            onSave={(values) => {
-              fieldService.setRecordValues('projects', id, values, 'update');
+            onSave={async (values) => {
+              await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['projects', id, values, 'update']);
               setOperationalFieldValues(values);
             }}
           />

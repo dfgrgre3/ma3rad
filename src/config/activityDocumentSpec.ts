@@ -97,12 +97,7 @@ export const DOC_ELEMENT_RULES: Record<string, DocElementRules> = {
  * A field is only enforced if its definition exists for the tenant (presets
  * seed them), so this never blocks on a field the tenant has removed.
  */
-export const ACTIVITY_REQUIRED_FIELDS: Record<string, string[]> = {
-  import_export: ['purchase_invoices:INCOTERM', 'purchase_orders:INCOTERM'],
-  logistics: ['purchase_orders:VEHICLE_PLATE'],
-  construction: ['projects:CONTRACT_VALUE', 'projects:SITE_ADDRESS'],
-  food: ['purchase_invoices:EXPIRY_DATE'],
-};
+export const ACTIVITY_REQUIRED_FIELDS: Record<string, string[]> = {};
 
 /** True when the activity (or its family) requires this field on create. */
 export function isFieldRequiredByActivity(

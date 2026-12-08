@@ -331,7 +331,7 @@ export const RestaurantIntegrationsPage: React.FC = () => {
             {editing.category === 'PAYMENT' && editing.webhookBaseUrl?.trim() && (
               <p className="rounded-lg bg-surface-sunken p-2 text-[11px] text-[var(--cerami-muted)]" dir="ltr">
                 Callback URL:{' '}
-                {`${editing.webhookBaseUrl.trim().replace(/\/+$/, '')}/api/v1/integrations/restaurant/payment-webhook/${editing.id}${tenantQuery()}`}
+                {`${editing.webhookBaseUrl.trim().replace(/\/+$/, '')}/api/v1/admin/integrations/restaurant/payment-webhook/${editing.id}${tenantQuery()}`}
               </p>
             )}
             {editing.category === 'DELIVERY' && (

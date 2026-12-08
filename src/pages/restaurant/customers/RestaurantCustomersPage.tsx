@@ -16,6 +16,7 @@ import { ConfirmModal } from '../shared/ConfirmModal';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { createRoutedRestaurantCrmService, createRoutedRestaurantEngagementService } from '../../../services/domains/restaurant/restaurantCrmLanOps';
 
 type DetailTab = 'info' | 'orders' | 'invoices' | 'favorites' | 'loyalty' | 'contacts';
 const TABS: Array<[DetailTab, string]> = [
@@ -37,8 +38,8 @@ const inputCls = 'w-full rounded-lg border px-2 py-1.5';
 
 export const RestaurantCustomersPage: React.FC = () => {
   const toast = useToast();
-  const crm = useMemo(() => new RestaurantCrmService(), []);
-  const engagement = useMemo(() => new RestaurantEngagementService(), []);
+  const crm = useMemo(() => createRoutedRestaurantCrmService(), []);
+  const engagement = useMemo(() => createRoutedRestaurantEngagementService(), []);
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState<CrmCustomerRow[]>([]);
   const [search, setSearch] = useState('');
@@ -67,48 +68,48 @@ export const RestaurantCustomersPage: React.FC = () => {
   };
   const refreshDetail = () => { if (detail) openDetail(detail.customer.id, tab); };
 
-  const saveCustomer = () => {
+  const saveCustomer = async () => {
     if (!form) return;
     try {
-      if (form.id) crm.updateCustomer(form.id, form); else crm.createCustomer(form);
+      if (form.id) await crm.updateCustomer(form.id, form); else await crm.createCustomer(form);
       toast.success(form.id ? 'تم تحديث العميل.' : 'تمت إضافة العميل.');
       setForm(null); load(); refreshDetail();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل الحفظ.'); }
   };
 
-  const applyToggle = () => {
+  const applyToggle = async () => {
     if (!toggleTarget) return;
     try {
-      crm.setCustomerActive(toggleTarget.id, !toggleTarget.isActive);
+      await crm.setCustomerActive(toggleTarget.id, !toggleTarget.isActive);
       toast.success(toggleTarget.isActive ? 'تم إخفاء العميل.' : 'تم إظهار العميل.');
       load();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل.'); }
     finally { setToggleTarget(null); }
   };
 
-  const applyPoints = () => {
+  const applyPoints = async () => {
     if (!pointsForm) return;
     try {
-      engagement.adjustPoints(pointsForm.customerId, Math.abs(pointsForm.points), pointsForm.type, pointsForm.notes || undefined);
+      await engagement.adjustPoints(pointsForm.customerId, Math.abs(pointsForm.points), pointsForm.type, pointsForm.notes || undefined);
       toast.success(pointsForm.type === 'EARN' ? 'تمت إضافة النقاط.' : 'تم خصم النقاط.');
       setPointsForm(null); load(); refreshDetail();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل تحديث النقاط.'); }
   };
 
-  const redeemReward = () => {
+  const redeemReward = async () => {
     if (!rewardTarget || !detail) return;
     try {
-      engagement.redeemReward(detail.customer.id, rewardTarget.id);
+      await engagement.redeemReward(detail.customer.id, rewardTarget.id);
       toast.success(`تم استبدال "${rewardTarget.name}".`);
       load(); refreshDetail();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل الاستبدال.'); }
     finally { setRewardTarget(null); }
   };
 
-  const sendMessage = () => {
+  const sendMessage = async () => {
     if (!msg) return;
     try {
-      crm.logContact(msg.customerId, msg.channel, msg.subject, msg.message);
+      await crm.logContact(msg.customerId, msg.channel, msg.subject, msg.message);
       const phone = msg.phone.replace(/[^\d]/g, '');
       if (msg.channel === 'WHATSAPP' && phone) window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg.message)}`, '_blank');
       else if (msg.channel === 'SMS' && msg.phone) window.open(`sms:${msg.phone}?body=${encodeURIComponent(msg.message)}`);

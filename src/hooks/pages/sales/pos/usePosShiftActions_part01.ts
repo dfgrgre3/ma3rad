@@ -1,6 +1,6 @@
 import { type Dispatch, type SetStateAction } from 'react';
 import type { CashShift } from '../../../../types';
-import type { CashierService } from '../../../../services/domains/finance/CashierService';
+import type { RoutedCashierService } from '../../../../services/domains/finance/financeLanOps';
 import type { Toast } from '../../../../types/pos';
 
 export const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
@@ -14,7 +14,7 @@ export const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>"
 export interface UsePosShiftActionsOptions {
   can: (permission: string) => boolean;
   notify: (message: string, type?: Toast['type']) => void;
-  cashierService: CashierService;
+  cashierService: RoutedCashierService;
   registerId: string;
   openingBalance: number;
   setOpeningBalance: Dispatch<SetStateAction<number>>;

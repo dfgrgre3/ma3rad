@@ -10,7 +10,7 @@ import type { RestaurantService } from './RestaurantService';
 export const RESTAURANT_LAN_OPS = [
   'createOrder', 'addItemsToOrder', 'replaceOrderItem', 'updateItemQuantity', 'updateItemNotes',
   'removeOrderItem', 'voidOrderItem', 'updateOrderItem', 'assignOrderToTable', 'updateOrderDetails',
-  'requestBill', 'clearBillRequest', 'cancelOrder', 'mergeOrders', 'updateKitchenStatus',
+  'requestBill', 'clearBillRequest', 'cancelOrder', 'requestOrderCancellation', 'mergeOrders', 'updateKitchenStatus',
   'logKitchenEvent', 'logOrderReprint', 'addOrderNote', 'changeOrderCustomer', 'acceptExternalOrder',
   'setTableWaiter', 'setTableCleaning', 'setTableState', 'splitTable', 'mergeSplitTableBack',
 ] as const;

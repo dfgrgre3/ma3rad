@@ -14,6 +14,7 @@ import {
 import { useTabPermissions } from '../../../hooks/domains/auth/useTabPermissions';
 import { useToast } from '../../../components/ui/Toast';
 import { PerformanceTemplatesPanel, FactoryPerformanceDashboardPanel } from './PerformanceFactoryPanels';
+import { createRoutedPerformanceService } from '../../../services/domains/hr/hrLanOps';
 
 type Tab = 'cycles' | 'kpis' | 'goals' | 'evaluations' | 'pips' | 'rewards' | 'templates' | 'factory_dashboard';
 
@@ -90,6 +91,8 @@ const inp = 'w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm t
 const btn = (cls = '') => `w-full rounded-lg px-4 py-2.5 text-xs font-bold ${cls}`;
 
 /* ══════════════════════════════════════════════════════════════════ */
+const routedPerformanceService = createRoutedPerformanceService();
+
 export const PerformancePage: React.FC = () => {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>('cycles');
@@ -143,43 +146,43 @@ export const PerformancePage: React.FC = () => {
   useEffect(() => { if (anyTabAllowed) load(); }, [load, anyTabAllowed]);
 
   /* ── actions ── */
-  const createCycle = () => {
-    try { PerformanceService.createCycle(cycleForm); setCycleForm({ name: '', periodType: 'MONTHLY', startDate: new Date().toISOString().slice(0, 10), endDate: new Date().toISOString().slice(0, 10), status: 'DRAFT' }); load(); setShowCycleModal(false); toast.success('تم إنشاء الدورة.'); }
+  const createCycle = async () => {
+    try { await routedPerformanceService.createCycle(cycleForm); setCycleForm({ name: '', periodType: 'MONTHLY', startDate: new Date().toISOString().slice(0, 10), endDate: new Date().toISOString().slice(0, 10), status: 'DRAFT' }); load(); setShowCycleModal(false); toast.success('تم إنشاء الدورة.'); }
     catch (e: any) { setError(e?.message); }
   };
-  const createKpi = () => {
-    try { PerformanceService.createKpi({ name: kpiForm.name, jobTitle: kpiForm.jobTitle || null, defaultWeight: Number(kpiForm.defaultWeight) || 1, unit: kpiForm.unit || null, description: kpiForm.description }); setKpiForm({ name: '', jobTitle: '', defaultWeight: '1', unit: '', description: '' }); load(); setShowKpiModal(false); toast.success('تم إضافة المؤشر.'); }
+  const createKpi = async () => {
+    try { await routedPerformanceService.createKpi({ name: kpiForm.name, jobTitle: kpiForm.jobTitle || null, defaultWeight: Number(kpiForm.defaultWeight) || 1, unit: kpiForm.unit || null, description: kpiForm.description }); setKpiForm({ name: '', jobTitle: '', defaultWeight: '1', unit: '', description: '' }); load(); setShowKpiModal(false); toast.success('تم إضافة المؤشر.'); }
     catch (e: any) { setError(e?.message); }
   };
-  const createGoal = () => {
-    try { PerformanceService.createGoal({ employeeId: goalForm.employeeId, cycleId: goalForm.cycleId || null, title: goalForm.title, weight: Number(goalForm.weight) || 1, targetValue: goalForm.targetValue ? Number(goalForm.targetValue) : null }); setGoalForm({ employeeId: '', cycleId: '', title: '', weight: '1', targetValue: '' }); load(); setShowGoalModal(false); toast.success('تم إضافة الهدف.'); }
+  const createGoal = async () => {
+    try { await routedPerformanceService.createGoal({ employeeId: goalForm.employeeId, cycleId: goalForm.cycleId || null, title: goalForm.title, weight: Number(goalForm.weight) || 1, targetValue: goalForm.targetValue ? Number(goalForm.targetValue) : null }); setGoalForm({ employeeId: '', cycleId: '', title: '', weight: '1', targetValue: '' }); load(); setShowGoalModal(false); toast.success('تم إضافة الهدف.'); }
     catch (e: any) { setError(e?.message); }
   };
-  const createEvaluation = () => {
-    try { PerformanceService.createEvaluation({ employeeId: evaluationForm.employeeId, cycleId: evaluationForm.cycleId, evaluatorType: evaluationForm.evaluatorType, notes: evaluationForm.notes }); setEvaluationForm({ employeeId: '', cycleId: '', evaluatorType: 'MANAGER', notes: '' }); load(); setShowEvalModal(false); toast.success('تم إنشاء التقييم.'); }
+  const createEvaluation = async () => {
+    try { await routedPerformanceService.createEvaluation({ employeeId: evaluationForm.employeeId, cycleId: evaluationForm.cycleId, evaluatorType: evaluationForm.evaluatorType, notes: evaluationForm.notes }); setEvaluationForm({ employeeId: '', cycleId: '', evaluatorType: 'MANAGER', notes: '' }); load(); setShowEvalModal(false); toast.success('تم إنشاء التقييم.'); }
     catch (e: any) { setError(e?.message); }
   };
-  const createPip = () => {
-    try { PerformanceService.createPip({ employeeId: pipForm.employeeId, startDate: pipForm.startDate, endDate: pipForm.endDate, reason: pipForm.reason, goals: pipForm.goals }); setPipForm({ employeeId: '', startDate: new Date().toISOString().slice(0, 10), endDate: new Date().toISOString().slice(0, 10), reason: '', goals: '' }); load(); setShowPipModal(false); toast.success('تم إنشاء خطة التحسين.'); }
+  const createPip = async () => {
+    try { await routedPerformanceService.createPip({ employeeId: pipForm.employeeId, startDate: pipForm.startDate, endDate: pipForm.endDate, reason: pipForm.reason, goals: pipForm.goals }); setPipForm({ employeeId: '', startDate: new Date().toISOString().slice(0, 10), endDate: new Date().toISOString().slice(0, 10), reason: '', goals: '' }); load(); setShowPipModal(false); toast.success('تم إنشاء خطة التحسين.'); }
     catch (e: any) { setError(e?.message); }
   };
-  const createReward = () => {
-    try { PerformanceService.createReward({ employeeId: rewardForm.employeeId, evaluationId: rewardForm.evaluationId || null, rewardType: rewardForm.rewardType, amount: Number(rewardForm.amount) || 0, notes: rewardForm.notes }); setRewardForm({ employeeId: '', evaluationId: '', rewardType: 'BONUS', amount: '0', notes: '' }); load(); setShowRewardModal(false); toast.success('تم تسجيل المكافأة.'); }
+  const createReward = async () => {
+    try { await routedPerformanceService.createReward({ employeeId: rewardForm.employeeId, evaluationId: rewardForm.evaluationId || null, rewardType: rewardForm.rewardType, amount: Number(rewardForm.amount) || 0, notes: rewardForm.notes }); setRewardForm({ employeeId: '', evaluationId: '', rewardType: 'BONUS', amount: '0', notes: '' }); load(); setShowRewardModal(false); toast.success('تم تسجيل المكافأة.'); }
     catch (e: any) { setError(e?.message); }
   };
-  const autoCreate = (type: 'MANAGER' | 'SELF') => {
+  const autoCreate = async (type: 'MANAGER' | 'SELF') => {
     if (!autoCycleId.trim()) return;
-    try { const count = PerformanceService.autoCreateEvaluations(autoCycleId.trim(), type); setError(null); toast.success(`تم إنشاء ${count} تقييم (${type}).`); load(); setShowAutoModal(false); }
+    try { const count = await routedPerformanceService.autoCreateEvaluations(autoCycleId.trim(), type); setError(null); toast.success(`تم إنشاء ${count} تقييم (${type}).`); load(); setShowAutoModal(false); }
     catch (e: any) { setError(e?.message || 'تعذر إنشاء التقييمات.'); }
   };
-  const syncAttendance = () => {
+  const syncAttendance = async () => {
     if (!syncForm.evaluationId.trim() || !syncForm.employeeId.trim()) return;
-    try { const score = PerformanceService.syncAttendanceKpi(syncForm.evaluationId.trim(), syncForm.employeeId.trim(), syncForm.from, syncForm.to); setError(null); toast.warning(`تمت مزامنة KPI الحضور. الدرجة: ${score}`); load(); setShowSyncModal(false); }
+    try { const score = await routedPerformanceService.syncAttendanceKpi(syncForm.evaluationId.trim(), syncForm.employeeId.trim(), syncForm.from, syncForm.to); setError(null); toast.warning(`تمت مزامنة KPI الحضور. الدرجة: ${score}`); load(); setShowSyncModal(false); }
     catch (e: any) { setError(e?.message || 'تعذر المزامنة.'); }
   };
-  const syncAllAttendance = () => {
+  const syncAllAttendance = async () => {
     if (!autoCycleId.trim()) return;
-    try { const count = PerformanceService.autoScoreAllAttendance(autoCycleId.trim(), syncForm.from, syncForm.to); setError(null); toast.warning(`تمت مزامنة ${count} تقييم.`); load(); setShowSyncModal(false); }
+    try { const count = await routedPerformanceService.autoScoreAllAttendance(autoCycleId.trim(), syncForm.from, syncForm.to); setError(null); toast.warning(`تمت مزامنة ${count} تقييم.`); load(); setShowSyncModal(false); }
     catch (e: any) { setError(e?.message || 'تعذر المزامنة.'); }
   };
 

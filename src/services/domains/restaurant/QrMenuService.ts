@@ -397,7 +397,7 @@ export class QrMenuService {
     ok: true;
     orderNumber: string;
     provider: string;
-    status: 'PAYMENT_INITIATED';
+    status: 'PAYMENT_INITIATED' | 'CASHIER_BILL_REQUESTED';
     paymentUrl?: string;
     message: string;
   }> {
@@ -479,7 +479,7 @@ export class QrMenuService {
         ok: true,
         orderNumber: num,
         provider: String(provider || 'CARD').toUpperCase(),
-        status: 'PAYMENT_INITIATED',
+        status: 'CASHIER_BILL_REQUESTED',
         message: 'تعذر إنشاء رابط الدفع الإلكتروني. سيقوم الكاشير بتأكيد الفاتورة.',
       };
     }

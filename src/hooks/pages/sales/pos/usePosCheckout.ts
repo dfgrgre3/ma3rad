@@ -5,9 +5,9 @@ import type { BatchService } from '../../../../services/domains/inventory/BatchS
 import { ExpiryService } from '../../../../services/domains/inventory/ExpiryService';
 import { AppConfigService } from '../../../../services/domains/config/AppConfigService';
 import { ApprovalService } from '../../../../services/domains/approvals/ApprovalService';
-import type { CashierService } from '../../../../services/domains/finance/CashierService';
+import type { RoutedCashierService } from '../../../../services/domains/finance/financeLanOps';
 import type { LoyaltyService } from '../../../../services/domains/sales/LoyaltyService';
-import type { OperationsService } from '../../../../services/domains/operations/OperationsService';
+import type { RoutedOperationsService } from '../../../../services/domains/operations/operationsLanOps';
 import type { AppliedPromotion } from '../../../../services/domains/sales/PricingService';
 import { evaluateManualDiscountPolicy } from '../../../../services/domains/sales/discountPolicy';
 import type { SalesService } from '../../../../services/domains/sales/SalesService';
@@ -75,10 +75,10 @@ interface UsePosCheckoutOptions {
   setToneConflicts: Dispatch<SetStateAction<ToneMixingConflict[]>>;
   setIsToneWarningOpen: Dispatch<SetStateAction<boolean>>;
   salesService: SalesService;
-  cashierService: CashierService;
+  cashierService: RoutedCashierService;
   batchService: BatchService;
   loyaltyService: LoyaltyService;
-  operationsService?: OperationsService | null;
+  operationsService?: RoutedOperationsService | null;
   /** Optional delivery request captured at checkout; creates a deliveries record linked to the invoice. */
   delivery?: { enabled: boolean; address: string; city: string; scheduledAt: string };
   resetDelivery?: () => void;
@@ -468,7 +468,7 @@ export const usePosCheckout = ({
       // failure surfaces as a warning instead of blocking the invoice.
       if (delivery?.enabled && delivery.address.trim() && operationsService) {
         try {
-          const deliveryRecord = operationsService.createDelivery({
+          const deliveryRecord = await operationsService.createDelivery({
             customerId: selectedCustomer.id,
             address: delivery.address.trim(),
             city: delivery.city.trim() || undefined,

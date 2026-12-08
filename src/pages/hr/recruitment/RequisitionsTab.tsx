@@ -3,7 +3,7 @@ import {
   ArrowRightLeft, CheckCircle2, Clock3, Edit3, FileText, Plus, RotateCcw, Send, X, XCircle,
 } from 'lucide-react';
 import { DataTable } from '../../../components/ui/DataTable';
-import { RecruitmentService } from '../../../services/domains/hr/RecruitmentService';
+import { createRoutedRecruitmentService } from '../../../services/domains/hr/hrLanOps';
 import { useToast } from '../../../components/ui/Toast';
 import { localDateString } from '../../../utils/shared/date';
 import type {
@@ -74,7 +74,7 @@ export const RequisitionsTab: React.FC<Props> = ({
     if (type === 'success') toast.success(msg);
     else toast.error(msg);
   };
-  const service = useMemo(() => new RecruitmentService(), []);
+  const service = useMemo(() => createRoutedRecruitmentService(), []);
   const [statusFilter, setStatusFilter] = useState<RecruitmentRequisitionStatus | 'ALL'>('ALL');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -114,7 +114,7 @@ export const RequisitionsTab: React.FC<Props> = ({
     setModalOpen(true);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
@@ -134,10 +134,10 @@ export const RequisitionsTab: React.FC<Props> = ({
         requesterName: form.requesterName.trim(),
       };
       if (editingId) {
-        service.updateRequisition(editingId, payload);
+        await service.updateRequisition(editingId, payload);
         showToast('تم تعديل طلب التعيين بنجاح.', 'success');
       } else {
-        service.createRequisition(payload);
+        await service.createRequisition(payload);
         showToast('تم إنشاء طلب التعيين بنجاح.', 'success');
       }
       setModalOpen(false);

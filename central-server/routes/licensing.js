@@ -53,6 +53,10 @@ async function resolveTenantLicense(db, tenantId) {
   return db.get(
     `SELECT * FROM platform_licenses
      WHERE tenant_id = ? AND status IN ('ACTIVE','ISSUED')
+       AND (subscription_id IS NULL OR subscription_id IN (
+         SELECT id FROM platform_subscriptions
+         WHERE status IN ('ACTIVE','TRIAL','PAST_DUE')
+           AND (end_date IS NULL OR date(end_date) >= date('now'))))
      ORDER BY CASE status WHEN 'ACTIVE' THEN 0 ELSE 1 END, created_at DESC
      LIMIT 1`,
     [tenantId]
@@ -108,6 +112,10 @@ async function requireValidDevice(db, deviceId, deviceCredential) {
     return { error: 'Tenant subscription is not active', status: 403 };
   }
   const license = await resolveTenantLicense(db, device.tenant_id);
+  if (!license) {
+    const any = await db.get('SELECT 1 AS x FROM platform_licenses WHERE tenant_id = ? LIMIT 1', [device.tenant_id]);
+    if (any) return { error: 'No license backed by an active subscription', status: 403 };
+  }
   if (licenseExpired(license)) return { error: 'License expired', status: 403 };
   return { device, tenant, license };
 }

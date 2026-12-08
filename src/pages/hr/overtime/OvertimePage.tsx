@@ -13,9 +13,7 @@ type ActiveTab = 'requests' | 'execution';
 export const OvertimePage: React.FC = () => {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<ActiveTab>('requests');
-  const [requests, setRequests] = useState<OvertimeRequestRecord[]>(() =>
-    loadOvertimeRequests()
-  );
+  const [requests, setRequests] = useState<OvertimeRequestRecord[]>([]);
   const [employees, setEmployees] = useState<Array<{ id: string; name: string }>>([]);
 
   useEffect(() => {
@@ -38,9 +36,19 @@ export const OvertimePage: React.FC = () => {
     };
   }, []);
 
-  const handleChange = (next: OvertimeRequestRecord[]) => {
+  const reload = () => loadOvertimeRequests().then(setRequests).catch(() => setRequests([]));
+
+  useEffect(() => { void reload(); }, []);
+
+  const handleChange = async (next: OvertimeRequestRecord[]) => {
+    const previous = requests;
     setRequests(next);
-    saveOvertimeRequests(next);
+    try {
+      await saveOvertimeRequests(next);
+    } catch (error: any) {
+      setRequests(previous);
+      toast.error(error?.message || 'تعذر حفظ طلبات العمل الإضافي.');
+    }
   };
 
   const notify = (msg: string, type: 'success' | 'error' | 'info' = 'info') => {

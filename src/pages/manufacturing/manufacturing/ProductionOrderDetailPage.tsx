@@ -3,8 +3,9 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   Ban, ClipboardCheck, Factory, FileSpreadsheet, GitBranch,
   History, PackageCheck, Paperclip, Pencil, Play, Receipt,
-  Send, ShieldCheck, StickyNote, User, Wrench,
+  Printer, Send, ShieldCheck, StickyNote, User, Wrench,
 } from 'lucide-react';
+import { printWorkOrder, printMaterialIssueSlip, printFinishedGoodsReceipt } from '../../../utils/manufacturing/printProductionDocs';
 import {
   ManufacturingService, type ProductionOrder, type ProductionOrderRelatedDocument,
 } from '../../../services/domains/manufacturing/ManufacturingService';
@@ -320,6 +321,12 @@ export const ProductionOrderDetailPage: React.FC = () => {
       {
         id: 'export', label: 'تصدير', icon: FileSpreadsheet, tone: 'neutral',
         visible: canExport, onClick: exportOrder,
+      },
+      { id: 'print-work-order', label: 'طباعة أمر التشغيل', icon: Printer, tone: 'neutral', onClick: () => printWorkOrder(order) },
+      { id: 'print-material-issue', label: 'إذن صرف المواد', icon: Printer, tone: 'neutral', onClick: () => printMaterialIssueSlip(order) },
+      {
+        id: 'print-fg-receipt', label: 'إذن استلام منتج تام', icon: Printer, tone: 'neutral',
+        visible: s === 'COMPLETED' || (order.producedQty || 0) > 0, onClick: () => printFinishedGoodsReceipt(order),
       },
       {
         id: 'edit', label: 'تعديل', icon: Pencil, tone: 'neutral',

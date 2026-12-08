@@ -1,3 +1,54 @@
+import { EscPosService } from '../../shared/EscPosService';
+import { SettingsService } from '../config/SettingsService';
+
+export interface KotPrintFailure {
+  stationId: string;
+  stationName: string;
+  error: string;
+  /** Re-sends exactly the same bytes to the same printer. */
+  retry: () => Promise<boolean>;
+}
+
+export interface KotPrintResult {
+  printed: number;
+  failed: KotPrintFailure[];
+}
+
+type RawPrintResult = { ok?: boolean; error?: string } | undefined | void;
+type RawPrintFn = (bytes: number[], printerName: string, options: { transport: 'network' | 'system'; host?: string; port?: number }) => Promise<RawPrintResult>;
+
+/** Resolves a station printerTarget into the options object expected by preload `printing.raw`. */
+export function resolveKotPrinterOptions(target: string): { printerName: string; options: { transport: 'network' | 'system'; host?: string; port?: number } } {
+  const m = /^(?:tcp:\/\/)?(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?\/?$/i.exec(target.trim());
+  if (m) {
+    return { printerName: target, options: { transport: 'network', host: m[1], port: m[2] ? Number(m[2]) : 9100 } };
+  }
+  return { printerName: target, options: { transport: 'system' } };
+}
+
+function getRawPrint(): RawPrintFn | undefined {
+  const fn = typeof window !== 'undefined' ? (window as any).ceramisys?.printing?.raw : undefined;
+  return typeof fn === 'function' ? fn : undefined;
+}
+
+/** Builds ESC/POS bytes: init + codepage select + CP1256 text + partial cut. */
+function buildKotBytes(text: string): number[] {
+  let codepage = 54;
+  try { codepage = Math.min(255, Math.max(0, Math.floor(SettingsService.getSettings().thermalCodepage ?? 54))); } catch { /* default */ }
+  return [0x1b, 0x40, 0x1b, 0x74, codepage, ...EscPosService.encodeCp1256(text), 0x1d, 0x56, 0x01];
+}
+
+/** Sends bytes and returns an error message, or null on confirmed success. */
+async function sendKot(rawPrint: RawPrintFn, bytes: number[], target: string): Promise<string | null> {
+  const { printerName, options } = resolveKotPrinterOptions(target);
+  try {
+    const res = await rawPrint(bytes, printerName, options);
+    if (res && (res as any).ok === true) return null;
+    return (res as any)?.error || 'لم تؤكد الطابعة استلام التذكرة';
+  } catch (e: any) {
+    return e?.message || 'تعذر الاتصال بالطابعة';
+  }
+}
 export interface KotStation {
   id: string;
   name: string;
@@ -23,11 +74,12 @@ export interface KotPrintInput {
 
 /**
  * Formats and sends Kitchen Order Tickets (KOT) to each station's configured `printerTarget`
- * via `window.ceramisys.printing.raw`. Best-effort: never throws if no printer is connected.
+ * via `window.ceramisys.printing.raw`. Never throws; failures are returned in `failed` (with a retry callback) and must be surfaced to the user.
  */
-export async function printKitchenTicketsByStation(input: KotPrintInput): Promise<number> {
-  const rawPrint = typeof window !== 'undefined' ? (window as any).ceramisys?.printing?.raw : undefined;
-  if (typeof rawPrint !== 'function' || !input.items.length) return 0;
+export async function printKitchenTicketsByStation(input: KotPrintInput): Promise<KotPrintResult> {
+  const result: KotPrintResult = { printed: 0, failed: [] };
+  const rawPrint = getRawPrint();
+  if (!rawPrint || !input.items.length) return result;
 
   const stationMap = new Map<string, KotStation>();
   for (const st of input.stations) {
@@ -35,7 +87,7 @@ export async function printKitchenTicketsByStation(input: KotPrintInput): Promis
       stationMap.set(st.id, st);
     }
   }
-  if (stationMap.size === 0) return 0;
+  if (stationMap.size === 0) return result;
 
   const grouped = new Map<string, KotLineItem[]>();
   for (const item of input.items) {
@@ -46,8 +98,6 @@ export async function printKitchenTicketsByStation(input: KotPrintInput): Promis
     grouped.set(sid, list);
   }
 
-  let printedCount = 0;
-  const encoder = new TextEncoder();
   const now = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
 
   for (const [stationId, items] of grouped.entries()) {
@@ -69,23 +119,22 @@ export async function printKitchenTicketsByStation(input: KotPrintInput): Promis
       '--------------------------------\n\n\n',
     ].filter(Boolean);
 
-    // ESC @ (init) + text + GS V 1 (partial cut)
-    const textBytes = encoder.encode(lines.join('\n'));
-    const bytes = new Uint8Array(2 + textBytes.length + 3);
-    bytes.set([0x1b, 0x40], 0);
-    bytes.set(textBytes, 2);
-    bytes.set([0x1d, 0x56, 0x01], 2 + textBytes.length);
-
-    const isNetwork = target.startsWith('tcp://') || /^\d+\.\d+\.\d+\.\d+/.test(target);
-    try {
-      await rawPrint(Array.from(bytes), target, isNetwork);
-      printedCount += 1;
-    } catch {
-      // Best-effort: do not block POS flow if a kitchen printer is offline.
+    const bytes = buildKotBytes(lines.join('\n'));
+    const error = await sendKot(rawPrint, bytes, target);
+    if (error === null) {
+      result.printed += 1;
+    } else {
+      console.error(`[KOT] print failed for station "${station.name}" (${target}):`, error);
+      result.failed.push({
+        stationId,
+        stationName: station.name,
+        error,
+        retry: async () => (await sendKot(rawPrint, bytes, target)) === null,
+      });
     }
   }
 
-  return printedCount;
+  return result;
 }
 
 export interface KotModificationInput {
@@ -105,7 +154,7 @@ export interface KotModificationInput {
  * station printer is configured.
  */
 export async function printKitchenModificationTicket(input: KotModificationInput): Promise<number> {
-  const rawPrint = typeof window !== 'undefined' ? (window as any).ceramisys?.printing?.raw : undefined;
+  const rawPrint = getRawPrint();
   const station = input.stations.find((s) => s.id === input.item.kitchenStationId && s.isActive !== false);
   const target = station?.printerTarget?.trim();
 
@@ -123,17 +172,11 @@ export async function printKitchenModificationTicket(input: KotModificationInput
     '--------------------------------\n\n\n',
   ].filter(Boolean);
 
-  if (typeof rawPrint === 'function' && target) {
-    const textBytes = new TextEncoder().encode(itemLines.join('\n'));
-    const bytes = new Uint8Array(2 + textBytes.length + 3);
-    bytes.set([0x1b, 0x40], 0);
-    bytes.set(textBytes, 2);
-    bytes.set([0x1d, 0x56, 0x01], 2 + textBytes.length);
-    const isNetwork = target.startsWith('tcp://') || /^\d+\.\d+\.\d+\.\d+/.test(target);
-    try {
-      await rawPrint(Array.from(bytes), target, isNetwork);
-      return 1;
-    } catch { /* fall through to browser print */ }
+  if (rawPrint && target) {
+    const error = await sendKot(rawPrint, buildKotBytes(itemLines.join('\n')), target);
+    if (error === null) return 1;
+    console.error(`[KOT] modification print failed (${target}):`, error);
+    // fall through to browser print so the change still reaches the kitchen
   }
 
   // Fallback: open a small print window so the modification still reaches the kitchen.

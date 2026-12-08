@@ -1078,6 +1078,8 @@ export class RestaurantService {
     const actor = this.requirePermission('restaurant.orders.cancel');
     const order = this.getOrder(orderId);
     if (!order) throw new Error('طلب المطعم غير موجود.');
+    // شروط السياق (حالة الطلب/وقت العمل/override) قبل أي قاعدة أخرى.
+    PermissionService.require(actor, 'restaurant.orders.cancel', undefined, { recordStatus: order.status });
     if (order.status !== 'OPEN') throw new Error('لا يمكن إلغاء طلب مغلق.');
     const approvalId = this.resolveOperationApproval({
       operationCode: 'restaurant.order.cancel',
@@ -1092,6 +1094,33 @@ export class RestaurantService {
       dedupeKey: `restaurant-cancel:${orderId}`,
     });
     this.cancelOrderInternal(orderId, actor, reason, approvalId);
+  }
+
+  /**
+   * طلب إلغاء بدل الإلغاء المباشر (الكاشير/الكابتن): ينشئ طلب اعتماد بنفس
+   * رمز عملية restaurant.order.cancel، فيجده المدير صاحب restaurant.orders.cancel
+   * ويعتمده ثم ينفّذ cancelOrder دون طلب جديد. idempotent لكل طلب.
+   */
+  public requestOrderCancellation(orderId: string, reason: string): string {
+    const actor = this.requirePermission('restaurant.invoices.cancel_request');
+    const order = this.getOrder(orderId);
+    if (!order) throw new Error('طلب المطعم غير موجود.');
+    if (order.status !== 'OPEN') throw new Error('لا يمكن طلب إلغاء طلب مغلق.');
+    if (!reason?.trim()) throw new Error('سبب الإلغاء مطلوب.');
+    PermissionService.require(actor, 'restaurant.invoices.cancel_request', undefined, { recordStatus: order.status });
+    const operationCode = 'restaurant.order.cancel';
+    const matchDetails = { orderId, orderNumber: order.orderNumber, total: order.total };
+    const requestId = new OperationApprovalGate(this.db).requestApproval({
+      operationCode,
+      requestType: 'OTHER',
+      title: `طلب إلغاء طلب مطعم ${order.orderNumber}`,
+      description: `سبب الإلغاء: ${reason.trim()}`,
+      branchId: order.branchId,
+      requestedValue: order.total,
+      details: { ...matchDetails, dedupeKey: `restaurant-cancel:${orderId}`, policy: new ApprovalPolicyService().getPolicy(operationCode) },
+    });
+    this.audit(actor.id, actor.fullName, 'طلب إلغاء طلب مطعم', orderId, { reason: reason.trim(), approvalId: requestId });
+    return requestId;
   }
 
   private cancelOrderInternal(

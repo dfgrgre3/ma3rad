@@ -388,6 +388,8 @@ router.post(
       const planCycle = ['MONTHLY', 'QUARTERLY', 'YEARLY', 'LIFETIME'].includes(plan.billing_cycle) ? plan.billing_cycle : 'YEARLY';
       const effectiveEnd = planCycle === 'LIFETIME' && !body.endDate ? null : end.toISOString();
 
+      // BILL-02: license/tenant state is derived from the subscription status.
+      const licenseStatus = status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE';
       const subscriptionId = `sub_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       const licenseId = `lic_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       const licenseKey = generateLicenseKey();
@@ -426,7 +428,7 @@ router.post(
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'FULL', ?)`,
           [
             licenseId, tenantId, subscriptionId, planId, licenseKey,
-            'ACTIVE',
+            licenseStatus,
             start.toISOString(), start.toISOString(), effectiveEnd,
             seats, deviceLimit, branchesLimit,
             JSON.stringify(modules), JSON.stringify(features),
@@ -437,10 +439,11 @@ router.post(
         );
 
         await db.run(
-          `UPDATE platform_tenants SET status = 'ACTIVE', plan_id = ?, subscription_started_at = ?,
+          `UPDATE platform_tenants SET status = CASE WHEN ? = 'SUSPENDED' THEN status ELSE 'ACTIVE' END,
+             plan_id = ?, subscription_started_at = ?,
              subscription_expires_at = ?, seats_limit = ?, branches_limit = ?, devices_limit = ?, updated_at = ?
            WHERE id = ?`,
-          [planId, start.toISOString(), effectiveEnd, seats, branchesLimit, deviceLimit, now, tenantId]
+          [licenseStatus, planId, start.toISOString(), effectiveEnd, seats, branchesLimit, deviceLimit, now, tenantId]
         );
 
         await db.exec('COMMIT');
@@ -646,23 +649,30 @@ router.post(
       if (!(await assertTenantAccess(req, res, tenantId))) return;
 
       const subs = await db.all(
-        `SELECT id FROM platform_subscriptions WHERE tenant_id = ? AND status = 'SUSPENDED'`,
+        `SELECT id FROM platform_subscriptions
+         WHERE tenant_id = ? AND status = 'SUSPENDED'
+           AND (end_date IS NULL OR date(end_date) >= date('now'))`,
         [tenantId]
       );
-      if (subs.length === 0) return res.status(400).json({ error: 'No suspended subscription to resume' });
+      if (subs.length === 0) {
+        return res.status(400).json({ error: 'No resumable subscription (suspended subscriptions past their end date must be renewed or recreated)' });
+      }
 
       const now = nowIso();
       await db.exec('BEGIN TRANSACTION');
       try {
         await db.run(
           `UPDATE platform_subscriptions SET status = 'ACTIVE', updated_at = ?
-           WHERE tenant_id = ? AND status = 'SUSPENDED'`,
+           WHERE tenant_id = ? AND status = 'SUSPENDED'
+             AND (end_date IS NULL OR date(end_date) >= date('now'))`,
           [now, tenantId]
         );
         await db.run(
           `UPDATE platform_licenses SET status = 'ACTIVE', updated_at = ?
-           WHERE tenant_id = ? AND status = 'SUSPENDED'`,
-          [now, tenantId]
+           WHERE tenant_id = ? AND status = 'SUSPENDED'
+             AND subscription_id IN (SELECT id FROM platform_subscriptions WHERE tenant_id = ? AND status = 'ACTIVE')
+             AND (expires_at IS NULL OR date(expires_at) >= date('now'))`,
+          [now, tenantId, tenantId]
         );
         await db.exec('COMMIT');
       } catch (err) {

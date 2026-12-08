@@ -21,6 +21,8 @@ const KIND_LABEL: Record<LeakKind, string> = {
   SUSPICIOUS_DISCOUNT: 'خصم مشبوه',
   SUSPICIOUS_RETURN: 'مرتجع مشبوه',
   MISSING_CONSUMPTION: 'خصم وصفة مفقود',
+  CASH_DIFFERENCE: 'فرق صندوق',
+  FREQUENT_CANCELLATIONS: 'إلغاءات متكررة',
 };
 const STATUS_LABEL: Record<LeakStatus, string> = {
   OPEN: 'مفتوح', ACKNOWLEDGED: 'قيد المعالجة', RESOLVED: 'معالج', DISMISSED: 'مستبعد',
@@ -197,6 +199,8 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
           <FormField label="نسبة الهالك القصوى من المبيعات (%)"><input type="number" min={0} step={0.5} className="w-full rounded-lg border px-3 py-2" value={thresholds.wasteValuePct} onChange={(e) => setThresholds({ ...thresholds, wasteValuePct: Number(e.target.value) })} /></FormField>
           <FormField label="الخصم المشبوه من قيمة الطلب (%)"><input type="number" min={0} step={1} className="w-full rounded-lg border px-3 py-2" value={thresholds.discountPct} onChange={(e) => setThresholds({ ...thresholds, discountPct: Number(e.target.value) })} /></FormField>
           <FormField label="المرتجع المشبوه بعد (ساعة)"><input type="number" min={0} step={1} className="w-full rounded-lg border px-3 py-2" value={thresholds.returnAfterHours} onChange={(e) => setThresholds({ ...thresholds, returnAfterHours: Number(e.target.value) })} /></FormField>
+          <FormField label="فرق الصندوق المسموح (قيمة)"><input type="number" min={0} step={1} className="w-full rounded-lg border px-3 py-2" value={thresholds.cashDifferenceAmount} onChange={(e) => setThresholds({ ...thresholds, cashDifferenceAmount: Number(e.target.value) })} /></FormField>
+          <FormField label="الإلغاءات المشبوهة لكل موظف (عدد)"><input type="number" min={1} step={1} className="w-full rounded-lg border px-3 py-2" value={thresholds.cancellationsPerUser} onChange={(e) => setThresholds({ ...thresholds, cancellationsPerUser: Number(e.target.value) })} /></FormField>
           <FormField label="أقل قيمة تنبيه"><input type="number" min={0} step={1} className="w-full rounded-lg border px-3 py-2" value={thresholds.minAlertAmount} onChange={(e) => setThresholds({ ...thresholds, minAlertAmount: Number(e.target.value) })} /></FormField>
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setThresholdsOpen(false)}>إلغاء</Button>

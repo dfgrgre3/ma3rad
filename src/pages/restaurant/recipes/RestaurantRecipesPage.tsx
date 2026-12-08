@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChefHat, Plus, Pencil, Trash2, AlertTriangle, Percent } from 'lucide-react';
+import { ChefHat, Plus, Pencil, Trash2, AlertTriangle, Percent, Building2 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, StatCard } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -9,7 +9,8 @@ import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { routeCall } from '../../../services/domains/lan/LanClientService';
-import { RestaurantRecipeService, type FailedRecipeConsumption, type RestaurantRecipe } from '../../../services/domains/restaurant/RestaurantRecipeService';
+import { RestaurantRecipeService, type BranchStandardRow, type FailedRecipeConsumption, type RestaurantRecipe } from '../../../services/domains/restaurant/RestaurantRecipeService';
+import { RestaurantFoodCostService, type FoodCostReport, type FoodCostSettings } from '../../../services/domains/restaurant/RestaurantFoodCostService';
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
 import { ProductService } from '../../../services/domains/products/ProductService';
 import type { RestaurantMenuItem } from '../../../services/domains/restaurant/types';
@@ -18,9 +19,14 @@ import { ConfirmModal } from '../shared/ConfirmModal';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { createRoutedRestaurantRecipeService } from '../../../services/domains/restaurant/restaurantRecipeWasteLanOps';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 
+interface BranchOverrideForm {
+  recipe: RestaurantRecipe; branchId: string;
+  items: Array<{ productId: string; standardQuantity: number | null; quantity: string; removed: boolean }>;
+}
 interface SizePlanForm { sizeId: string; sizeName: string; multiplier: number; overrides: Record<string, string> }
 interface RecipeForm {
   deductStock: boolean;
@@ -32,7 +38,13 @@ const emptyForm: RecipeForm = { deductStock: false, sizePlans: [], menuItemId: '
 
 export const RestaurantRecipesPage: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new RestaurantRecipeService(), []);
+  const service = useMemo(() => createRoutedRestaurantRecipeService(), []);
+  const foodCostService = useMemo(() => new RestaurantFoodCostService(), []);
+  const [branches, setBranches] = useState<Array<{ id: string; name: string; isCurrent: boolean }>>([]);
+  const [standards, setStandards] = useState<BranchStandardRow[]>([]);
+  const [branchForm, setBranchForm] = useState<BranchOverrideForm | null>(null);
+  const [fcSettings, setFcSettings] = useState<FoodCostSettings | null>(null);
+  const [foodCost, setFoodCost] = useState<FoodCostReport | null>(null);
   const menuService = useMemo(() => new RestaurantMenuService(), []);
   const productsService = useMemo(() => new ProductService(), []);
   const [loading, setLoading] = useState(true);
@@ -53,6 +65,8 @@ export const RestaurantRecipesPage: React.FC = () => {
     try {
       setRecipes(service.getRecipes());
       setFailedDeductions(service.getFailedConsumptions());
+      try { setFoodCost(foodCostService.getReport(30)); } catch { setFoodCost(null); }
+      try { setBranches(menuService.getBranchOptions()); setStandards(service.getBranchStandards()); } catch { setStandards([]); }
       setMissing(service.getItemsWithoutRecipe());
       setMenuItems(menuService.getMenuItems({ availableOnly: true }));
       setProducts(productsService.getAllProducts());
@@ -83,7 +97,7 @@ export const RestaurantRecipesPage: React.FC = () => {
       sizePlans: plansFor(recipe.menuItemId, recipe.sizePlans),
       menuItemId: recipe.menuItemId, yieldQuantity: recipe.yieldQuantity, yieldUnit: recipe.yieldUnit,
       notes: recipe.notes ?? '',
-      items: recipe.items.map((i) => ({ productId: i.productId, quantity: i.quantity, unit: i.unit ?? '', notes: i.notes ?? '' })),
+      items: recipe.baseItems.map((i) => ({ productId: i.productId, quantity: i.quantity, unit: i.unit ?? '', notes: i.notes ?? '' })),
     });
   };
 
@@ -91,21 +105,21 @@ export const RestaurantRecipesPage: React.FC = () => {
     setForm({ ...emptyForm, menuItemId: menuItemId ?? '', items: [{ productId: '', quantity: 1, unit: '', notes: '' }] });
   };
 
-  const save = () => {
+  const save = async () => {
     if (!form) return;
     if (!form.menuItemId) { toast.error('اختر صنف المنيو'); return; }
     if (form.items.some((i) => !i.productId || !(i.quantity > 0))) { toast.error('أكمل بيانات المكونات'); return; }
     setBusy(true);
     try {
       const hasSizes = form.sizePlans.length > 0;
-      service.saveRecipe({
+      await service.saveRecipe({
         menuItemId: form.menuItemId, yieldQuantity: form.yieldQuantity, yieldUnit: form.yieldUnit,
         notes: form.notes || undefined, deductStock: form.deductStock,
         items: form.items.map((i) => ({ productId: i.productId, quantity: i.quantity, unit: i.unit || undefined, notes: i.notes || undefined })),
       });
       if (hasSizes) {
         const ingredientIds = new Set(form.items.map((i) => i.productId));
-        service.saveRecipeSizePlans(form.menuItemId, form.sizePlans.map((p) => ({
+        await service.saveRecipeSizePlans(form.menuItemId, form.sizePlans.map((p) => ({
           sizeId: p.sizeId,
           multiplier: p.multiplier,
           overrides: Object.entries(p.overrides)
@@ -117,6 +131,40 @@ export const RestaurantRecipesPage: React.FC = () => {
       setForm(null); load();
     } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
     finally { setBusy(false); }
+  };
+
+  /** Opens the branch customisation editor, seeded with the branch's current deviations. */
+  const openBranchForm = (recipe: RestaurantRecipe, branchId: string) => {
+    const overrides = service.getBranchRecipeOverrides(recipe.menuItemId, branchId);
+    const items = recipe.baseItems.map((b) => {
+      const o = overrides.find((x) => x.productId === b.productId);
+      return { productId: b.productId, standardQuantity: b.quantity as number | null, quantity: String(o && !o.removed ? o.quantity : b.quantity), removed: !!o?.removed };
+    });
+    for (const o of overrides) {
+      if (o.standardQuantity == null && !o.removed) items.push({ productId: o.productId, standardQuantity: null, quantity: String(o.quantity), removed: false });
+    }
+    setBranchForm({ recipe, branchId, items });
+  };
+
+  const saveBranchForm = async () => {
+    if (!branchForm) return;
+    setBusy(true);
+    try {
+      await service.saveBranchRecipeOverride(branchForm.recipe.menuItemId, branchForm.branchId, branchForm.items.map((i) => ({
+        productId: i.productId, quantity: Number(i.quantity), removed: i.removed,
+      })));
+      toast.success('تم حفظ تخصيص الفرع');
+      setBranchForm(null); load();
+    } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
+    finally { setBusy(false); }
+  };
+
+  const resetBranch = async (menuItemId: string, branchId: string) => {
+    try {
+      await service.resetBranchToStandard(menuItemId, branchId, { recipe: true, prices: true });
+      toast.success('أُعيد الفرع إلى المعيار الموحد');
+      setBranchForm(null); load();
+    } catch (e: any) { toast.error('تعذر إعادة الفرع', e?.message); }
   };
 
   const shownRecipes = recipes.filter((r) => {
@@ -154,9 +202,10 @@ export const RestaurantRecipesPage: React.FC = () => {
       key: 'actions', header: '', render: (r) => (
         <div className="flex gap-1">
           <Button size="sm" variant="ghost" iconOnly title="عرض المكونات" leadingIcon={<ChefHat size={14} />} onClick={() => setExpanded(expanded === r.id ? null : r.id)} />
+          {branches.length > 1 && <Button size="sm" variant="ghost" iconOnly title="تخصيص حسب الفرع" leadingIcon={<Building2 size={14} />} onClick={() => openBranchForm(r, branches.find((b) => !b.isCurrent)?.id ?? branches[0].id)} />}
           <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<Pencil size={14} />} onClick={() => openEdit(r)} />
           <Button size="sm" variant="ghost" iconOnly title="حذف" leadingIcon={<Trash2 size={14} className="text-danger" />}
-            onClick={() => setPendingConfirm({ title: 'حذف وصفة', message: `حذف وصفة «${r.productName}»؟`, run: () => { try { service.deleteRecipe(r.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
+            onClick={() => setPendingConfirm({ title: 'حذف وصفة', message: `حذف وصفة «${r.productName}»؟`, run: async () => { try { await service.deleteRecipe(r.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
         </div>
       ),
     },
@@ -182,6 +231,7 @@ export const RestaurantRecipesPage: React.FC = () => {
               rows={shownRecipes.map((r) => ({ item: r.productName, cat: r.menuCategoryName ?? '', components: r.items.length, cost: r.totalCost,
                 price: r.sellingPrice, margin: Number(r.marginPercent.toFixed(1)) }))}
             />
+            <Button variant="secondary" onClick={() => { try { setFcSettings(foodCostService.getSettings()); } catch (e: any) { toast.error(e?.message); } }}>عتبات التكلفة</Button>
             <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => openNew()}>وصفة جديدة</Button>
           </div>
         )} />
@@ -229,6 +279,66 @@ export const RestaurantRecipesPage: React.FC = () => {
         <StatCard label="أصناف بلا وصفة" value={missing.length} icon={<AlertTriangle size={18} />} tone={missing.length ? 'warning' : 'default'} />
         <StatCard label="متوسط الهامش" value={`${recipes.length ? (recipes.reduce((s, r) => s + r.marginPercent, 0) / recipes.length).toFixed(0) : 0}%`} icon={<Percent size={18} />} />
       </div>
+
+      {foodCost && (foodCost.changes.length > 0 || foodCost.lowMarginRecipes.length > 0) && (
+        <Card className="p-4 space-y-3">
+          <div className="font-semibold">ذكاء تكلفة الوجبات (آخر {foodCost.days} يوم)</div>
+          {foodCost.lowMarginRecipes.length > 0 && (
+            <div className="text-sm">
+              <div className="mb-1 text-warning">وجبات هامشها أقل من {foodCost.settings.minMarginPct}%:</div>
+              <ul className="list-disc pr-5">
+                {foodCost.lowMarginRecipes.map((r) => (
+                  <li key={r.recipeId}>{r.productName} — الهامش {currency.format(r.marginPct)}% (التكلفة {currency.format(r.totalCost)} من السعر {currency.format(r.sellingPrice)})</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {foodCost.changes.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead><tr className="text-right text-muted"><th className="py-1">المكوّن</th><th>التكلفة السابقة</th><th>التكلفة الحالية</th><th>التغير</th><th>الوصفات المتأثرة (الهامش قبل ← بعد)</th></tr></thead>
+                <tbody>
+                  {foodCost.changes.map((c) => (
+                    <tr key={c.productId} className="border-t">
+                      <td className="py-1 font-medium">{c.productName}</td>
+                      <td>{currency.format(c.oldCost)}</td>
+                      <td>{currency.format(c.newCost)}</td>
+                      <td className={c.changePct > 0 ? 'text-danger' : 'text-success'}>{c.changePct > 0 ? '+' : ''}{currency.format(c.changePct)}%</td>
+                      <td>{c.affectedRecipes.length === 0 ? '—' : c.affectedRecipes.map((a) => `${a.productName} (${currency.format(a.marginBeforePct)}% ← ${currency.format(a.marginAfterPct)}%)`).join('، ')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {standards.some((r) => r.priceDeviationPct !== 0 || r.recipeOverrides > 0) && (
+        <Card className="p-4">
+          <div className="mb-2 font-semibold">المعيار الموحد مقابل الفروع</div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr className="text-right text-muted"><th className="py-1">الصنف</th><th>الفرع</th><th>السعر القياسي</th><th>سعر الفرع</th><th>الانحراف</th><th>تخصيصات الوصفة</th><th>الهامش القياسي</th><th>هامش الفرع</th><th></th></tr></thead>
+              <tbody>
+                {standards.filter((r) => r.priceDeviationPct !== 0 || r.recipeOverrides > 0).map((r) => (
+                  <tr key={`${r.menuItemId}|${r.branchId}`} className="border-t">
+                    <td className="py-1 font-medium">{r.productName}</td>
+                    <td>{r.branchName}</td>
+                    <td>{currency.format(r.standardPrice)}</td>
+                    <td>{currency.format(r.price)}</td>
+                    <td className={r.priceDeviationPct === 0 ? '' : 'font-semibold text-warning'}>{r.priceDeviationPct > 0 ? '+' : ''}{currency.format(r.priceDeviationPct)}%</td>
+                    <td>{r.recipeOverrides || '—'}</td>
+                    <td>{currency.format(r.standardMarginPct)}%</td>
+                    <td className={r.marginPct < r.standardMarginPct - 5 ? 'font-semibold text-danger' : ''}>{currency.format(r.marginPct)}%</td>
+                    <td><Button size="sm" variant="ghost" onClick={() => setPendingConfirm({ title: 'إعادة إلى المعيار', message: `إعادة «${r.productName}» في فرع «${r.branchName}» إلى السعر والوصفة القياسيين؟`, run: () => resetBranch(r.menuItemId, r.branchId) })}>إعادة للمعيار</Button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
       <Card className="p-4">
         {loading ? <LoadingState /> : (
@@ -416,6 +526,66 @@ export const RestaurantRecipesPage: React.FC = () => {
                 </div>
               </div>
             )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!branchForm} onClose={() => setBranchForm(null)} title={`تخصيص وصفة «${branchForm?.recipe.productName ?? ''}» حسب الفرع`} size="lg"
+        footer={<>
+          <Button variant="secondary" onClick={() => setBranchForm(null)}>إلغاء</Button>
+          {branchForm && <Button variant="ghost" onClick={() => resetBranch(branchForm.recipe.menuItemId, branchForm.branchId)}>إعادة للمعيار</Button>}
+          <Button variant="primary" loading={busy} onClick={saveBranchForm}>حفظ</Button>
+        </>}>
+        {branchForm && (
+          <div className="space-y-3">
+            <FormField label="الفرع">
+              <select className="w-full rounded-lg border px-2 py-1.5" value={branchForm.branchId} onChange={(e) => openBranchForm(branchForm.recipe, e.target.value)}>
+                {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </FormField>
+            <p className="text-xs text-[var(--cerami-muted)]">الوصفة القياسية هي الأساس. غيّر الكمية أو استبعد مكوّناً أو أضف مكوّناً خاصاً بهذا الفرع؛ ما يطابق المعيار لا يُحفظ كتخصيص.</p>
+            <div className="space-y-2">
+              {branchForm.items.map((i, idx) => {
+                const name = products.find((p) => p.id === i.productId)?.name ?? i.productId;
+                const patch = (v: Partial<typeof i>) => setBranchForm({ ...branchForm, items: branchForm.items.map((x, n) => (n === idx ? { ...x, ...v } : x)) });
+                return (
+                  <div key={i.productId} className="grid grid-cols-12 items-center gap-2 text-sm">
+                    <div className="col-span-5">{name}{i.standardQuantity == null && <span className="text-xs text-warning"> (خاص بالفرع)</span>}</div>
+                    <div className="col-span-3 text-xs text-[var(--cerami-muted)]">{i.standardQuantity == null ? '—' : `القياسي ${Number(i.standardQuantity.toFixed(3))}`}</div>
+                    <input type="number" min={0.001} step="0.001" disabled={i.removed} className="col-span-2 rounded-lg border px-2 py-1" value={i.quantity} onChange={(e) => patch({ quantity: e.target.value })} />
+                    <label className="col-span-2 flex items-center gap-1 text-xs"><input type="checkbox" checked={i.removed} onChange={(e) => patch({ removed: e.target.checked })} />استبعاد</label>
+                  </div>
+                );
+              })}
+            </div>
+            <select className="rounded-lg border px-2 py-1 text-xs" value="" onChange={(e) => {
+              if (!e.target.value || branchForm.items.some((x) => x.productId === e.target.value)) return;
+              setBranchForm({ ...branchForm, items: [...branchForm.items, { productId: e.target.value, standardQuantity: null, quantity: '1', removed: false }] });
+            }}>
+              <option value="">+ إضافة مكوّن خاص بالفرع…</option>
+              {products.filter((p) => p.isActive).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!fcSettings} onClose={() => setFcSettings(null)} title="عتبات تكلفة الوجبات" size="md"
+        footer={<><Button variant="secondary" onClick={() => setFcSettings(null)}>إلغاء</Button><Button variant="primary" onClick={() => {
+          if (!fcSettings) return;
+          try { foodCostService.setSettings(fcSettings); toast.success('تم حفظ العتبات'); setFcSettings(null); load(); }
+          catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
+        }}>حفظ</Button></>}>
+        {fcSettings && (
+          <div className="space-y-3">
+            <FormField label="الحد الأدنى لهامش الوجبة (%)">
+              <input type="number" min={0} max={100} step={1} className="w-full rounded-lg border px-3 py-2" value={fcSettings.minMarginPct}
+                onChange={(e) => setFcSettings({ ...fcSettings, minMarginPct: Number(e.target.value) })} />
+            </FormField>
+            <FormField label="ارتفاع تكلفة المكوّن المنبّه (%)">
+              <input type="number" min={0} step={1} className="w-full rounded-lg border px-3 py-2" value={fcSettings.ingredientRisePct}
+                onChange={(e) => setFcSettings({ ...fcSettings, ingredientRisePct: Number(e.target.value) })} />
+            </FormField>
+            <p className="text-xs text-[var(--cerami-muted)]">وجبة هامشها أقل من الحد الأول، أو مكوّن ارتفعت تكلفته بالنسبة الثانية خلال 7 أيام، يظهران في مركز التنبيهات.</p>
           </div>
         )}
       </Modal>

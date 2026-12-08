@@ -306,7 +306,7 @@ export const SupplierDetailPage: React.FC = () => {
         paymentTermsDays: Number(editFormData.paymentTermsDays),
         notes: editFormData.notes || undefined,
       }]);
-      operationalFieldService.setRecordValues('suppliers', supplier.id, operationalFieldValues, 'update');
+      await routeCall('operationalFields.setRecordValues', operationalFieldService, 'setRecordValues', ['suppliers', supplier.id, operationalFieldValues, 'update']);
       setIsEditModalOpen(false);
       loadSupplierData();
     } catch (err: any) {

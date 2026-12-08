@@ -162,10 +162,31 @@ export class PaymentTransactionService {
     }
 
     // Verify with gateway
-    const result = await verifyPayment(transaction.gatewayId, transaction.gatewayReference, {
+    let result = await verifyPayment(transaction.gatewayId, transaction.gatewayReference, {
       intentId: transaction.intentId,
       merchantOrderId: transaction.orderId,
     });
+
+    // PAY-02: no gateway answer (timeout/network error) is not a final failure; keep the
+    // transaction retryable instead of marking it FAILED.
+    if (!result.success && !result.gatewayResponse) {
+      return { ...result, error: result.error || 'Payment verification could not reach the gateway; retry later' };
+    }
+
+    // PAY-01: never accept success unless amount and currency match the recorded transaction.
+    if (result.success) {
+      const gwAmount = result.amount === undefined || result.amount === null ? NaN : Number(result.amount);
+      const amountOk = Number.isFinite(gwAmount) && Math.abs(gwAmount - Number(transaction.amount)) < 0.5;
+      const currencyOk = !!result.currency
+        && String(result.currency).toUpperCase() === String(transaction.currency).toUpperCase();
+      if (!amountOk || !currencyOk) {
+        result = {
+          ...result,
+          success: false,
+          error: 'Gateway amount/currency does not match the recorded transaction',
+        };
+      }
+    }
 
     // Update transaction status
     const newStatus = result.success ? 'SUCCEEDED' : 'FAILED';

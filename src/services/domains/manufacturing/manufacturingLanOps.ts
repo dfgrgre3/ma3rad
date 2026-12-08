@@ -1,5 +1,8 @@
 import { routeCall } from '../lan/LanClientService';
 import { ManufacturingService } from './ManufacturingService';
+import { createRoutedByOps, type Routed } from '../lan/routedService';
+import { DemandForecastService } from './ManufacturingService/forecast';
+import { WorkInstructionService } from './ManufacturingService/workInstructions';
 
 /**
  * Every manufacturing write that changes protected tables (production orders,
@@ -48,4 +51,17 @@ export function createRoutedManufacturingService(): RoutedManufacturingService {
       return typeof value === 'function' ? value.bind(target) : value;
     },
   }) as unknown as RoutedManufacturingService;
+}
+
+/** Demand-forecast writes (forecast + MPS conversion). Served by the Host as `manufacturingForecast.<method>`. */
+export const FORECAST_LAN_OPS = ['generate', 'adjustLine', 'importLines', 'approve', 'convertToMps'] as const satisfies readonly (keyof DemandForecastService)[];
+/** Work-instruction writes. Served by the Host as `manufacturingInstructions.<method>`. */
+export const WORK_INSTRUCTION_LAN_OPS = ['createInstruction', 'saveDraft', 'publishVersion', 'withdraw', 'acknowledge'] as const satisfies readonly (keyof WorkInstructionService)[];
+
+export function createRoutedForecastService(): Routed<DemandForecastService, typeof FORECAST_LAN_OPS[number]> {
+  return createRoutedByOps(new DemandForecastService(), 'manufacturingForecast', FORECAST_LAN_OPS) as never;
+}
+
+export function createRoutedWorkInstructionService(): Routed<WorkInstructionService, typeof WORK_INSTRUCTION_LAN_OPS[number]> {
+  return createRoutedByOps(new WorkInstructionService(), 'manufacturingInstructions', WORK_INSTRUCTION_LAN_OPS) as never;
 }

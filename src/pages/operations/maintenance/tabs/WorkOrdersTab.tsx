@@ -6,8 +6,9 @@ import type {
 } from '../../../../services/domains/operations/CmmsService';
 import type { CmmsTabId } from '../MaintenanceHubPage';
 
+import type { RoutedCmmsService } from '../../../../services/domains/operations/cmmsLanOps';
 interface Props {
-  service: CmmsService;
+  service: RoutedCmmsService;
   refreshKey: number;
   onChanged: () => void;
   onNavigate: (tab: CmmsTabId) => void;
@@ -65,11 +66,11 @@ export const WorkOrdersTab: React.FC<Props> = ({ service, refreshKey, onChanged 
 
   const openForm = () => { setForm(emptyForm); setModal('form'); };
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title.trim()) return;
     const asset = assets.find((a) => a.id === form.assetId);
-    service.createWorkOrder({
+    await service.createWorkOrder({
       title: form.title, problem: form.problem || undefined,
       orderType: form.orderType, priority: form.priority,
       assetId: asset?.workCenterId ? undefined : (form.assetId || undefined),
@@ -99,15 +100,15 @@ export const WorkOrdersTab: React.FC<Props> = ({ service, refreshKey, onChanged 
     onChanged();
   };
 
-  const act = (action: Parameters<CmmsService['transitionWorkOrder']>[1]) => {
+  const act = async (action: Parameters<CmmsService['transitionWorkOrder']>[1]) => {
     if (!detail) return;
-    service.transitionWorkOrder(detail.id, action);
+    await service.transitionWorkOrder(detail.id, action);
     refreshDetail();
   };
 
-  const saveCosts = () => {
+  const saveCosts = async () => {
     if (!detail) return;
-    service.updateWorkOrder(detail.id, {
+    await service.updateWorkOrder(detail.id, {
       workHours: workHours === '' ? undefined : Number(workHours),
       laborCost: laborCost === '' ? undefined : Number(laborCost),
       otherCost: otherCost === '' ? undefined : Number(otherCost),
@@ -271,7 +272,7 @@ export const WorkOrdersTab: React.FC<Props> = ({ service, refreshKey, onChanged 
               <ul className="space-y-1">
                 {detail.tasks.map((t) => (
                   <li key={t.id} className="flex items-center gap-2">
-                    <input type="checkbox" checked={t.done} onChange={() => { service.toggleWoTask(t.id); refreshDetail(); }} />
+                    <input type="checkbox" checked={t.done} onChange={async () => { await service.toggleWoTask(t.id); refreshDetail(); }} />
                     <span className={t.done ? 'line-through text-muted' : ''}>{t.description}</span>
                   </li>
                 ))}
@@ -280,7 +281,7 @@ export const WorkOrdersTab: React.FC<Props> = ({ service, refreshKey, onChanged 
               <div className="mt-2 flex gap-1">
                 <input value={newTask} onChange={(e) => setNewTask(e.target.value)} placeholder="مهمة جديدة..."
                   className="flex-1 rounded border border-line bg-surface-muted px-2 py-1" />
-                <button type="button" onClick={() => { if (newTask.trim()) { service.addWoTask(detail.id, newTask); setNewTask(''); refreshDetail(); } }}
+                <button type="button" onClick={async () => { if (newTask.trim()) { await service.addWoTask(detail.id, newTask); setNewTask(''); refreshDetail(); } }}
                   className="rounded bg-primary px-2 py-1 text-[10px] font-bold text-white"><Plus className="h-3 w-3" /></button>
               </div>
             </div>
@@ -299,12 +300,12 @@ export const WorkOrdersTab: React.FC<Props> = ({ service, refreshKey, onChanged 
                       <td>{p.issued ? `مصروفة ${p.issuedAt?.slice(0, 10) || ''}` : '—'}</td>
                       <td>
                         <div className="flex gap-1">
-                          {!p.reserved && !p.issued && <button type="button" onClick={() => { service.reserveWoPart(p.id); refreshDetail(); }} className="rounded border border-line px-1.5 py-0.5 text-[10px]">حجز</button>}
+                          {!p.reserved && !p.issued && <button type="button" onClick={async () => { await service.reserveWoPart(p.id); refreshDetail(); }} className="rounded border border-line px-1.5 py-0.5 text-[10px]">حجز</button>}
                           {p.reserved && !p.issued && <>
-                            <button type="button" onClick={() => { service.issueWoPart(p.id); refreshDetail(); }} className="rounded bg-success px-1.5 py-0.5 text-[10px] font-bold text-white">صرف</button>
-                            <button type="button" onClick={() => { service.releaseWoPart(p.id); refreshDetail(); }} className="rounded border border-line px-1.5 py-0.5 text-[10px]">تحرير</button>
+                            <button type="button" onClick={async () => { await service.issueWoPart(p.id); refreshDetail(); }} className="rounded bg-success px-1.5 py-0.5 text-[10px] font-bold text-white">صرف</button>
+                            <button type="button" onClick={async () => { await service.releaseWoPart(p.id); refreshDetail(); }} className="rounded border border-line px-1.5 py-0.5 text-[10px]">تحرير</button>
                           </>}
-                          <button type="button" onClick={() => { service.removeWoPart(p.id); refreshDetail(); }} className="rounded border border-line p-0.5 text-danger"><X className="h-3 w-3" /></button>
+                          <button type="button" onClick={async () => { await service.removeWoPart(p.id); refreshDetail(); }} className="rounded border border-line p-0.5 text-danger"><X className="h-3 w-3" /></button>
                         </div>
                       </td>
                     </tr>
@@ -320,7 +321,7 @@ export const WorkOrdersTab: React.FC<Props> = ({ service, refreshKey, onChanged 
                 </select>
                 <input type="number" min={0.01} step="any" value={newPartQty} onChange={(e) => setNewPartQty(e.target.value)}
                   className="w-20 rounded border border-line bg-surface-muted px-2 py-1" placeholder="كمية" />
-                <button type="button" onClick={() => { if (newPartId) { service.addWoPart(detail.id, newPartId, Number(newPartQty) || 1); setNewPartId(''); setNewPartQty('1'); refreshDetail(); } }}
+                <button type="button" onClick={async () => { if (newPartId) { await service.addWoPart(detail.id, newPartId, Number(newPartQty) || 1); setNewPartId(''); setNewPartQty('1'); refreshDetail(); } }}
                   className="inline-flex items-center gap-1 rounded bg-primary px-2 py-1 text-[10px] font-bold text-white"><PackagePlus className="h-3 w-3" /> إضافة</button>
               </div>
             </div>

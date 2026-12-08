@@ -5,7 +5,7 @@ import { Loader2 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { PricingService } from '../../../services/domains/sales/PricingService';
 import { OrderService, Order, OrderStatus, OrderStats, OrderStatusEntry } from '../../../services/domains/sales/OrderService';
-import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { ProductService } from '../../../services/domains/products/ProductService';
@@ -48,7 +48,7 @@ export const OrdersPage: React.FC = () => {
   const productService = useMemo(() => new ProductService(), []);
   const inventoryService = useMemo(() => new InventoryService(), []);
   const printService = useMemo(() => new PrintService(), []);
-  const manufacturingService = useMemo(() => new ManufacturingService(), []);
+  const manufacturingService = useMemo(() => createRoutedManufacturingService(), []);
   const operationalFieldService = useMemo(() => new OperationalFieldService(), []);
   const user = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(user, 'ui.orders.orders.create');
@@ -284,10 +284,10 @@ export const OrdersPage: React.FC = () => {
       };
       if (editingId) {
         await routeCall('orders.updateOrder', service, 'updateOrder', [editingId, { ...payload, expectedVersion: editingVersion }]);
-        operationalFieldService.setRecordValues('orders', editingId, operationalFieldValues, 'update');
+        await routeCall('operationalFields.setRecordValues', operationalFieldService, 'setRecordValues', ['orders', editingId, operationalFieldValues, 'update']);
       } else {
         const created = await routeCall('orders.createOrder', service, 'createOrder', [payload]);
-        operationalFieldService.setRecordValues('orders', created.id, operationalFieldValues, 'create');
+        await routeCall('operationalFields.setRecordValues', operationalFieldService, 'setRecordValues', ['orders', created.id, operationalFieldValues, 'create']);
       }
       setFormOpen(false);
       load();
@@ -453,7 +453,7 @@ export const OrdersPage: React.FC = () => {
   };
 
   /** Sends each order line's production need to manufacturing (dedup handled by the service). */
-  const sendNeedsToProduction = (order: Order) => {
+  const sendNeedsToProduction = async (order: Order) => {
     const full = service.getOrder(order.id) || order;
     let created = 0;
     let skipped = 0;
@@ -461,7 +461,7 @@ export const OrdersPage: React.FC = () => {
     const errors: string[] = [];
     for (const item of full.items || []) {
       try {
-        manufacturingService.createProductionOrderFromSalesItem(item.id, {
+        await manufacturingService.createProductionOrderFromSalesItem(item.id, {
           dueDate: full.expectedDeliveryDate || undefined,
         });
         created += 1;

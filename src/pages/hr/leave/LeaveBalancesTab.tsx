@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, Eye, Printer, RefreshCw, Plus, SlidersHorizontal, ArrowRightLeft, X } from 'lucide-react';
 import type { LeaveBalanceSummary, LeaveBalanceTransaction } from '../../../services/domains/hr/LeaveService';
-import { LeaveService } from '../../../services/domains/hr/LeaveService';
+import type { RoutedLeaveService } from '../../../services/domains/hr/hrLanOps';
 import { useToast } from '../../../components/ui/Toast';
 
 interface LeaveBalancesTabProps {
   employees: Array<{ id: string; name: string }>;
-  service: LeaveService;
+  service: RoutedLeaveService;
   canApprove: boolean;
   onRefresh: () => void;
 }
@@ -81,13 +81,13 @@ export const LeaveBalancesTab: React.FC<LeaveBalancesTabProps> = ({
     setEffectiveDate(new Date().toISOString().slice(0, 10));
   };
 
-  const submitAdjustment = () => {
+  const submitAdjustment = async () => {
     if (!modalMode || !selectedEmpId || !daysDelta || !reason.trim()) {
       toast.error('يرجى تحديد الموظف وعدد الأيام وسبب الحركة.');
       return;
     }
     try {
-      service.adjustAnnualBalance({
+      await service.adjustAnnualBalance({
         employeeId: selectedEmpId,
         year,
         daysDelta: Number(daysDelta),

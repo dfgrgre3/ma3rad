@@ -22,6 +22,7 @@ import {
 import { CompanyService } from '../../../services/domains/organization/CompanyService';
 import { BranchService } from '../../../services/domains/organization/BranchService';
 import { EmployeeService, type Employee } from '../../../services/domains/hr/EmployeeService';
+import { createRoutedEmployeeService, createRoutedEmployeeOrganizationService } from '../../../services/domains/hr/hrLanOps';
 import type { Company } from '../../../types';
 import type { Branch } from '../../../types';
 import { resolveActivitySubTabs } from '../../../config/activityElementSpec';
@@ -55,6 +56,7 @@ const ALL_TABS: Tab[] = [
 ];
 
 const service = new EmployeeOrganizationService();
+const routedOrg = createRoutedEmployeeOrganizationService();
 const companyService = new CompanyService();
 const branchService = new BranchService();
 
@@ -149,8 +151,8 @@ export const HrOrganizationPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const run = useCallback((fn: () => void) => {
-    try { fn(); } catch (e: any) { setError(e?.message || 'تعذر تنفيذ العملية.'); }
+  const run = useCallback(async (fn: () => unknown) => {
+    try { await fn(); } catch (e: any) { setError(e?.message || 'تعذر تنفيذ العملية.'); }
   }, []);
 
   const load = useCallback(() => {
@@ -269,13 +271,13 @@ export const HrOrganizationPage: React.FC = () => {
     alternateManagerEmployeeId: '', managerEffectiveDate: '', requiredHeadcount: '0', costCenterId: '',
   });
 
-  const createDepartment = () => run(() => {
-    const created = service.createDepartment({
+  const createDepartment = () => run(async () => {
+    const created = await routedOrg.createDepartment({
       name: departmentForm.name, code: departmentForm.code || undefined,
       description: departmentForm.description || undefined,
       branchId: departmentForm.branchId || undefined,
     });
-    service.updateDepartmentStructure(created.id, {
+    await routedOrg.updateDepartmentStructure(created.id, {
       parentId: departmentForm.parentId || null,
       branchId: departmentForm.branchId || undefined,
       managerEmployeeId: departmentForm.managerEmployeeId || null,
@@ -301,13 +303,13 @@ export const HrOrganizationPage: React.FC = () => {
     });
   };
 
-  const saveDepartment = () => run(() => {
+  const saveDepartment = () => run(async () => {
     if (!editingDepartmentId) return;
-    service.updateDepartment(editingDepartmentId, {
+    await routedOrg.updateDepartment(editingDepartmentId, {
       name: departmentForm.name, code: departmentForm.code || undefined,
       description: departmentForm.description || undefined,
     });
-    service.updateDepartmentStructure(editingDepartmentId, {
+    await routedOrg.updateDepartmentStructure(editingDepartmentId, {
       parentId: departmentForm.parentId || null,
       branchId: departmentForm.branchId || null,
       managerEmployeeId: departmentForm.managerEmployeeId || null,
@@ -359,12 +361,12 @@ export const HrOrganizationPage: React.FC = () => {
     permissionLevel: jobTitleForm.permissionLevel || null,
   });
 
-  const saveJobTitle = () => run(() => {
+  const saveJobTitle = () => run(async () => {
     const payload = jobTitlePayload();
     if (editingJobTitleId) {
-      service.updateJobTitleDetails(editingJobTitleId, payload);
+      await routedOrg.updateJobTitleDetails(editingJobTitleId, payload);
     } else {
-      service.createJobTitle(payload);
+      await routedOrg.createJobTitle(payload);
     }
     resetJobTitleForm();
     load();
@@ -402,8 +404,8 @@ export const HrOrganizationPage: React.FC = () => {
     });
   };
 
-  const createGrade = () => run(() => {
-    service.createJobGrade({
+  const createGrade = () => run(async () => {
+    await routedOrg.createJobGrade({
       name: gradeForm.name, level: Number(gradeForm.level) || 1,
       minSalary: Number(gradeForm.minSalary) || 0, maxSalary: Number(gradeForm.maxSalary) || 0,
       description: gradeForm.description,
@@ -418,15 +420,15 @@ export const HrOrganizationPage: React.FC = () => {
     setEditingCostCenterId(null);
   };
 
-  const saveCostCenter = () => run(() => {
+  const saveCostCenter = () => run(async () => {
     if (editingCostCenterId) {
-      service.updateCostCenter(editingCostCenterId, {
+      await routedOrg.updateCostCenter(editingCostCenterId, {
         code: costCenterForm.code, name: costCenterForm.name,
         departmentId: costCenterForm.departmentId || null,
         description: costCenterForm.description || null,
       });
     } else {
-      service.createCostCenter({
+      await routedOrg.createCostCenter({
         code: costCenterForm.code, name: costCenterForm.name,
         departmentId: costCenterForm.departmentId || null,
         description: costCenterForm.description || null,
@@ -442,11 +444,11 @@ export const HrOrganizationPage: React.FC = () => {
   };
 
   // ── managers actions ─────────────────────────────────────────────
-  const saveDepartmentManager = (departmentId: string) => run(() => {
+  const saveDepartmentManager = (departmentId: string) => run(async () => {
     const form = managerFormFor(departmentId);
     const dept = departments.find((d) => d.id === departmentId);
     if (!dept) return;
-    service.updateDepartmentStructure(departmentId, {
+    await routedOrg.updateDepartmentStructure(departmentId, {
       parentId: dept.parentId || null,
       managerEmployeeId: form.managerEmployeeId || null,
       alternateManagerEmployeeId: form.alternateManagerEmployeeId || null,
@@ -457,14 +459,14 @@ export const HrOrganizationPage: React.FC = () => {
     load();
   });
 
-  const saveApprovalChain = (departmentId: string) => run(() => {
-    service.setApprovalChain(departmentId, managerFormFor(departmentId).approvalChain);
+  const saveApprovalChain = (departmentId: string) => run(async () => {
+    await routedOrg.setApprovalChain(departmentId, managerFormFor(departmentId).approvalChain);
     load();
   });
 
-  const setDirectManager = () => run(() => {
+  const setDirectManager = () => run(async () => {
     if (!directManagerForm.employeeId) return;
-    EmployeeService.update(directManagerForm.employeeId, {
+    await createRoutedEmployeeService().update(directManagerForm.employeeId, {
       managerEmployeeId: directManagerForm.managerEmployeeId || null,
     });
     setDirectManagerForm({ employeeId: '', managerEmployeeId: '' });
@@ -472,8 +474,8 @@ export const HrOrganizationPage: React.FC = () => {
   });
 
   // ── lifecycle tab actions (unchanged behavior) ───────────────────
-  const createTransfer = () => run(() => {
-    service.transferEmployee({
+  const createTransfer = () => run(async () => {
+    await routedOrg.transferEmployee({
       employeeId: transferForm.employeeId,
       toDepartmentId: transferForm.toDepartmentId || null,
       toJobTitle: transferForm.toJobTitle || null,
@@ -492,9 +494,9 @@ export const HrOrganizationPage: React.FC = () => {
     } catch (e: any) { setError(e?.message || 'تعذر تحميل أحداث دورة الحياة.'); }
   };
 
-  const addLifecycle = () => run(() => {
+  const addLifecycle = () => run(async () => {
     if (!lifecycleEmployeeId.trim()) return;
-    service.addLifecycleEvent({
+    await routedOrg.addLifecycleEvent({
       employeeId: lifecycleEmployeeId.trim(),
       eventType: lifecycleForm.eventType,
       eventDate: lifecycleForm.eventDate,
@@ -516,15 +518,15 @@ export const HrOrganizationPage: React.FC = () => {
     } catch (e: any) { setError(e?.message || 'تعذر تحميل الإجراءات.'); }
   };
 
-  const createOnboarding = () => run(() => {
+  const createOnboarding = () => run(async () => {
     if (!procedureEmployeeId.trim()) return;
-    service.createOnboardingChecklist(procedureEmployeeId.trim());
+    await routedOrg.createOnboardingChecklist(procedureEmployeeId.trim());
     loadProcedures();
   });
 
-  const addCustody = () => run(() => {
+  const addCustody = () => run(async () => {
     if (!procedureEmployeeId.trim() || !custodyForm.itemName.trim()) return;
-    service.assignCustodyItem({
+    await routedOrg.assignCustodyItem({
       employeeId: procedureEmployeeId.trim(),
       itemName: custodyForm.itemName,
       itemType: custodyForm.itemType,
@@ -535,9 +537,9 @@ export const HrOrganizationPage: React.FC = () => {
     loadProcedures();
   });
 
-  const addProbation = () => run(() => {
+  const addProbation = () => run(async () => {
     if (!procedureEmployeeId.trim()) return;
-    service.createProbationReview({
+    await routedOrg.createProbationReview({
       employeeId: procedureEmployeeId.trim(),
       reviewDate: probationForm.reviewDate,
       score: Number(probationForm.score) || 0,
@@ -549,15 +551,15 @@ export const HrOrganizationPage: React.FC = () => {
     loadProcedures();
   });
 
-  const requestOffboarding = () => run(() => {
+  const requestOffboarding = () => run(async () => {
     if (!procedureEmployeeId.trim()) return;
-    service.requestOffboardingApproval({ employeeId: procedureEmployeeId.trim(), reason: 'طلب إخلاء طرف' });
+    await routedOrg.requestOffboardingApproval({ employeeId: procedureEmployeeId.trim(), reason: 'طلب إخلاء طرف' });
     toast.success('تم إنشاء طلب اعتماد إخلاء الطرف.');
   });
 
-  const finalizeOffboarding = () => run(() => {
+  const finalizeOffboarding = () => run(async () => {
     if (!procedureEmployeeId.trim()) return;
-    service.finalizeOffboarding(procedureEmployeeId.trim(), new Date().toISOString().slice(0, 10), 'إنهاء خدمة');
+    await routedOrg.finalizeOffboarding(procedureEmployeeId.trim(), new Date().toISOString().slice(0, 10), 'إنهاء خدمة');
     loadProcedures();
   });
 
@@ -821,7 +823,7 @@ export const HrOrganizationPage: React.FC = () => {
                             <button onClick={() => toggleDepartmentEmployees(dept.id)} className="text-primary font-bold">الموظفون</button>
                             <button onClick={() => setShowDepartmentCost(showDepartmentCost === dept.id ? null : dept.id)} className="text-warning font-bold">التكلفة</button>
                             <button onClick={() => startEditDepartment(dept)} className="text-primary font-bold">تعديل</button>
-                            <button onClick={() => { try { service.deactivateDepartment(dept.id); load(); } catch (e: any) { setError(e?.message); } }} className="text-danger font-bold">تعطيل</button>
+                            <button onClick={async () => { try { await routedOrg.deactivateDepartment(dept.id); load(); } catch (e: any) { setError(e?.message); } }} className="text-danger font-bold">تعطيل</button>
                           </div>
                         </div>
                         <div className="text-muted">
@@ -895,7 +897,7 @@ export const HrOrganizationPage: React.FC = () => {
                           <div className="flex gap-2 shrink-0">
                             <button onClick={() => copyJobTitle(jt)} className="text-primary font-bold">نسخ</button>
                             <button onClick={() => startEditJobTitle(jt)} className="text-primary font-bold">تعديل</button>
-                            <button onClick={() => { try { service.deactivateJobTitle(jt.id); load(); } catch (e: any) { setError(e?.message); } }} className="text-danger font-bold">إيقاف</button>
+                            <button onClick={async () => { try { await routedOrg.deactivateJobTitle(jt.id); load(); } catch (e: any) { setError(e?.message); } }} className="text-danger font-bold">إيقاف</button>
                           </div>
                         </div>
                         <div className="text-muted">
@@ -982,7 +984,7 @@ export const HrOrganizationPage: React.FC = () => {
                         <span className="font-bold">{cc.code} - {cc.name}</span>
                         <div className="flex gap-2">
                           <button onClick={() => startEditCostCenter(cc)} className="text-primary font-bold">تعديل</button>
-                          <button onClick={() => { try { service.deactivateCostCenter(cc.id); load(); } catch (e: any) { setError(e?.message); } }} className="text-danger font-bold">تعطيل</button>
+                          <button onClick={async () => { try { await routedOrg.deactivateCostCenter(cc.id); load(); } catch (e: any) { setError(e?.message); } }} className="text-danger font-bold">تعطيل</button>
                         </div>
                       </div>
                       <div className="text-muted">
@@ -1190,7 +1192,7 @@ export const HrOrganizationPage: React.FC = () => {
                     <div key={task.id} className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-xs">
                       <span className={task.status === 'COMPLETED' ? 'line-through text-muted' : 'font-bold'}>{task.taskName}</span>
                       {task.status !== 'COMPLETED' && (
-                        <button onClick={() => { try { service.completeOnboardingTask(task.id); loadProcedures(); } catch (e: any) { setError(e?.message); } }} className="text-success font-bold">إكمال</button>
+                        <button onClick={async () => { try { await routedOrg.completeOnboardingTask(task.id); loadProcedures(); } catch (e: any) { setError(e?.message); } }} className="text-success font-bold">إكمال</button>
                       )}
                     </div>
                   ))}
@@ -1220,7 +1222,7 @@ export const HrOrganizationPage: React.FC = () => {
                     <div key={item.id} className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-xs">
                       <span className="font-bold">{item.itemName} ({item.status})</span>
                       {item.status === 'ASSIGNED' && (
-                        <button onClick={() => { try { service.returnCustodyItem(item.id, 'RETURNED'); loadProcedures(); } catch (e: any) { setError(e?.message); } }} className="text-success font-bold">إرجاع</button>
+                        <button onClick={async () => { try { await routedOrg.returnCustodyItem(item.id, 'RETURNED'); loadProcedures(); } catch (e: any) { setError(e?.message); } }} className="text-success font-bold">إرجاع</button>
                       )}
                     </div>
                   ))}

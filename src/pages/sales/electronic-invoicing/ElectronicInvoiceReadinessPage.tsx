@@ -1,10 +1,13 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileWarning, XCircle } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
+import { EtaSettingsPanel } from './EtaSettingsPanel';
 import { ElectronicInvoiceService } from '../../../services/domains/sales/ElectronicInvoiceService';
 
 export const ElectronicInvoiceReadinessPage: React.FC = () => {
-  const service = useMemo(() => new ElectronicInvoiceService(), []);
+  const [version, setVersion] = useState(0);
+  // Re-create the service after settings are saved so readiness reflects the new config.
+  const service = useMemo(() => new ElectronicInvoiceService(), [version]);
   const readiness = service.getIntegrationReadiness();
   const checks = [
     { label: 'موفر الاتصال بواجهة ETA', ready: readiness.providerConfigured },
@@ -52,10 +55,16 @@ export const ElectronicInvoiceReadinessPage: React.FC = () => {
             </li>
           ))}
         </ul>
+        {readiness.missing.length > 0 && (
+          <ul className="mt-4 list-disc space-y-1 ps-5 text-xs text-danger">
+            {readiness.missing.map((item) => <li key={item}>ينقص: {item}</li>)}
+          </ul>
+        )}
         <p className="mt-4 border-t border-line pt-3 text-xs leading-5 text-muted ">
           يتطلب التفعيل أيضًا بيانات المنشأة والفرع، وتصنيفات ETA للمنتجات والوحدات والضرائب، وشهادة توقيع معتمدة.
         </p>
       </section>
+      <EtaSettingsPanel onSaved={() => setVersion((v) => v + 1)} />
     </div>
   );
 };

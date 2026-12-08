@@ -8,7 +8,7 @@ import { PermissionService } from '../src/services/domains/auth/PermissionServic
 import { SupplierService } from '../src/services/domains/suppliers/SupplierService.ts';
 import { AnalyticsService } from '../src/services/domains/reports/AnalyticsService.ts';
 import { ProcurementService } from '../src/services/domains/procurement/ProcurementService.ts';
-import { runExecutiveQueries } from '../src/hooks/domains/dashboard/useExecutiveQueries.ts';
+import { dashboardMetricsService } from '../src/services/domains/dashboard/DashboardMetricsService.ts';
 import { queryFinanceOverviewMetrics } from '../src/services/domains/dashboard/DashboardQueryScopeService.ts';
 import { DebtService } from '../src/services/domains/finance/DebtService.ts';
 import { InventoryValuationService } from '../src/services/domains/inventory/InventoryValuationService.ts';
@@ -177,7 +177,7 @@ test('inventory, report and party pages only expose data from accessible branche
 
   AuthService.setCurrentUser(assignedUser);
 
-  const executive = await runExecutiveQueries(today, today);
+  const executive = (await dashboardMetricsService.getExecutiveDashboardData(today, today))!;
   assert.equal(executive.total, 500, 'executive sales KPI excludes branch B');
   assert.equal(executive.totalPurchases, 200, 'executive purchasing KPI excludes branch B');
   assert.equal(executive.totalDebt, 50, 'executive receivables exclude branch B');

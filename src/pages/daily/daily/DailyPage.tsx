@@ -9,7 +9,7 @@ import { DailyOperationsService } from '../../../services/domains/operations/Dai
 import { SettingsService } from '../../../services/domains/config/SettingsService';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { SalesService } from '../../../services/domains/sales/SalesService';
-import { CashierService } from '../../../services/domains/finance/CashierService';
+import { createRoutedCashierService } from '../../../services/domains/finance/financeLanOps';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { useNavigate } from 'react-router-dom';
@@ -450,10 +450,10 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
     [filteredRows, safePage, pageSize],
   );
 
-  const deleteExpense = (row: any) => {
+  const deleteExpense = async (row: any) => {
     if (!window.confirm(`حذف مصروف «${row.description}» بمبلغ ${fmt(row.amount)} وعكس أثره على الخزينة؟`)) return;
     try {
-      new CashierService().deleteExpense(row.id);
+      await createRoutedCashierService().deleteExpense(row.id);
       toast.success('تم حذف المصروف');
       load();
     } catch (e: any) {
@@ -465,7 +465,7 @@ const DailyPage: React.FC<{ kind: DailyKind }> = ({ kind }) => {
     if (!window.confirm(`حذف سند التحصيل ${row.receiptNumber} بمبلغ ${fmt(row.amount)}؟`)) return;
     try {
       if (row.invoiceId) await routeCall('sales.deleteInvoicePayment', new SalesService(), 'deleteInvoicePayment', [row.id]);
-      else new CustomerService().deletePayment(row.id);
+      else await routeCall('customers.deletePayment', new CustomerService(), 'deletePayment', [row.id]);
       toast.success('تم حذف سند التحصيل');
       load();
     } catch (e: any) {

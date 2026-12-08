@@ -3,6 +3,7 @@ import { Wallet, Loader2, Trash2, Users, Banknote, Calculator, CheckCircle2, Fil
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { EmployeeService, Employee, PayrollTransaction, PayrollTxType, PayrollRun, PayrollRunItem, PayrollPayOptions, PayrollPaymentMethod, PayrollPaymentReconciliation } from '../../../services/domains/hr/EmployeeService';
+import { createRoutedEmployeeService } from '../../../services/domains/hr/hrLanOps';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { usePageAccess } from '../../../hooks/domains/licensing/usePageAccess';
@@ -37,6 +38,8 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({
 }[char]!));
 
 const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
+
+const routedEmployees = createRoutedEmployeeService();
 
 export const PayrollPage: React.FC = () => {
   const toast = useToast();
@@ -100,14 +103,14 @@ export const PayrollPage: React.FC = () => {
     setForm({ type, amount: '', date: today(), notes: '' });
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!target) return;
     const amount = Number(form.amount);
     if (!(amount > 0)) { toast.warning('أدخل مبلغاً صحيحاً.'); return; }
     setSaving(true);
     try {
-      EmployeeService.addTransaction({
+      await routedEmployees.addTransaction({
         employeeId: target.id,
         type: form.type,
         amount,
@@ -121,23 +124,23 @@ export const PayrollPage: React.FC = () => {
     finally { setSaving(false); }
   };
 
-  const removeTx = (tx: PayrollTransaction) => {
+  const removeTx = async (tx: PayrollTransaction) => {
     if (!confirm('حذف حركة الرواتب هذه؟')) return;
-    try { EmployeeService.deleteTransaction(tx.id); load(); }
+    try { await routedEmployees.deleteTransaction(tx.id); load(); }
     catch (err: any) { toast.error(err?.message || 'تعذر حذف الحركة.'); }
   };
 
-  const calculateRun = () => {
+  const calculateRun = async () => {
     setSaving(true);
-    try { setRun(EmployeeService.calculatePayrollRun(period)); setError(null); }
+    try { setRun(await routedEmployees.calculatePayrollRun(period)); setError(null); }
     catch (err: any) { setError(err?.message || 'تعذر احتساب دورة الرواتب.'); }
     finally { setSaving(false); }
   };
 
-  const approveRun = () => {
+  const approveRun = async () => {
     if (!run || !confirm(`اعتماد كشف رواتب ${run.period}؟ بعد الاعتماد لن يمكن تعديل بيانات الفترة.`)) return;
     setSaving(true);
-    try { setRun(EmployeeService.approvePayrollRun(run.id)); setError(null); }
+    try { setRun(await routedEmployees.approvePayrollRun(run.id)); setError(null); }
     catch (err: any) { setError(err?.message || 'تعذر اعتماد دورة الرواتب.'); }
     finally { setSaving(false); }
   };
@@ -153,11 +156,11 @@ export const PayrollPage: React.FC = () => {
     })();
   };
 
-  const submitPayout = (payout: PayrollPayOptions) => {
+  const submitPayout = async (payout: PayrollPayOptions) => {
     if (!run) return;
     setSaving(true);
     try {
-      const paid = EmployeeService.payPayrollRun(run.id, payout);
+      const paid = await routedEmployees.payPayrollRun(run.id, payout);
       setRun(paid);
       setReconciliation(EmployeeService.getPayrollPaymentReconciliation(paid.id));
       setPayoutOpen(false);
@@ -166,10 +169,10 @@ export const PayrollPage: React.FC = () => {
     finally { setSaving(false); }
   };
 
-  const closeRun = () => {
+  const closeRun = async () => {
     if (!run || !confirm(`إغلاق دورة رواتب ${run.period} نهائياً؟`)) return;
     setSaving(true);
-    try { setRun(EmployeeService.closePayrollRun(run.id)); setError(null); }
+    try { setRun(await routedEmployees.closePayrollRun(run.id)); setError(null); }
     catch (err: any) { setError(err?.message || 'تعذر إغلاق دورة الرواتب.'); }
     finally { setSaving(false); }
   };

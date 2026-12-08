@@ -270,8 +270,8 @@ export class DatabaseManager {
    * Sostituisce il database in memoria con i bytes forniti (es. ricevuti da un Web Worker).
    * Dopo questa chiamata tutte le query successive lavoreranno sul nuovo stato.
    */
-  public importDatabaseBytes(bytes: Uint8Array): void {
-    importDatabaseBytes(this, bytes);
+  public importDatabaseBytes(bytes: Uint8Array, options: { preserveLocal?: boolean } = {}): void {
+    importDatabaseBytes(this, bytes, options);
   }
 
   // ============================================================================

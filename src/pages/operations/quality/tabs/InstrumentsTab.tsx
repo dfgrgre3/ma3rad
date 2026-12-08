@@ -46,19 +46,19 @@ export const InstrumentsTab: React.FC<Props> = ({ services, refreshKey, onChange
 
   const alerts = instruments.filter((i) => i.status === 'ACTIVE' && (i.calibrationStatus === 'EXPIRED' || i.calibrationStatus === 'DUE_SOON' || i.calibrationStatus === 'NEVER'));
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      qms.addInstrument({ name: form.name, category: form.category, location: form.location || undefined, approvedBody: form.approvedBody || undefined, certificateRef: form.certificateRef || undefined, notes: form.notes || undefined });
+      await qms.addInstrument({ name: form.name, category: form.category, location: form.location || undefined, approvedBody: form.approvedBody || undefined, certificateRef: form.certificateRef || undefined, notes: form.notes || undefined });
       setShowForm(false); setForm({ name: '', category: 'GENERAL', location: '', approvedBody: '', certificateRef: '', notes: '' });
       reload(); onChanged();
     } catch (err: any) { setError(err?.message || 'تعذر إضافة الجهاز'); }
   };
 
-  const saveCalib = () => {
+  const saveCalib = async () => {
     if (!calibTarget || !calibForm.calibrationDate) return;
     try {
-      qms.recordCalibration(calibTarget.id, {
+      await qms.recordCalibration(calibTarget.id, {
         calibrationDate: calibForm.calibrationDate, nextDueDate: calibForm.nextDueDate || undefined,
         certificateRef: calibForm.certificateRef || undefined, approvedBody: calibForm.approvedBody || undefined,
         results: calibForm.results || undefined, attachmentRef: calibForm.attachmentRef || undefined,
@@ -69,10 +69,10 @@ export const InstrumentsTab: React.FC<Props> = ({ services, refreshKey, onChange
     } catch (err: any) { setError(err?.message || 'تعذر حفظ المعايرة'); }
   };
 
-  const toggleBlock = (inst: QmsInstrument) => {
+  const toggleBlock = async (inst: QmsInstrument) => {
     try {
-      if (inst.status === 'BLOCKED') qms.setInstrumentStatus(inst.id, 'ACTIVE');
-      else qms.setInstrumentStatus(inst.id, 'BLOCKED', blockReason || 'محظورة من نظام الجودة');
+      if (inst.status === 'BLOCKED') await qms.setInstrumentStatus(inst.id, 'ACTIVE');
+      else await qms.setInstrumentStatus(inst.id, 'BLOCKED', blockReason || 'محظورة من نظام الجودة');
       setBlockReason(''); reload(); onChanged();
     } catch (err: any) { setError(err?.message); }
   };

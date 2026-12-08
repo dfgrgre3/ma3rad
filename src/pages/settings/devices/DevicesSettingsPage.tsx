@@ -59,6 +59,34 @@ export const DevicesSettingsPage: React.FC = () => {
 
   const reload = () => setDevices(hub.getDevices());
 
+  // Electronic scale (per workstation; stored locally because COM port / IP differ per machine).
+  const [scaleCfg, setScaleCfg] = useState(() => hub.getScaleConfig());
+  const [serialPorts, setSerialPorts] = useState<string[]>([]);
+  const [scaleTest, setScaleTest] = useState<string | null>(null);
+  const [scaleBusy, setScaleBusy] = useState(false);
+  const scaleBridge = typeof window !== 'undefined' ? (window as any).ceramisys : undefined;
+  const patchScale = (patch: Partial<typeof scaleCfg>) => setScaleCfg((c) => ({ ...c, ...patch }));
+  const saveScale = () => {
+    try { setScaleCfg(hub.saveScaleConfig(scaleCfg)); toast.success('تم حفظ إعدادات الميزان.'); }
+    catch (e: any) { toast.error(e?.message || 'تعذر حفظ إعدادات الميزان.'); }
+  };
+  const loadPorts = async () => {
+    try {
+      const res = await scaleBridge?.devices?.listSerialPorts?.();
+      const list = Array.isArray(res) ? res : (res?.ports || []);
+      setSerialPorts(list.map((p: any) => (typeof p === 'string' ? p : p.path)).filter(Boolean));
+    } catch { setSerialPorts([]); }
+  };
+  const testScale = async () => {
+    setScaleBusy(true); setScaleTest(null);
+    try {
+      const saved = hub.saveScaleConfig(scaleCfg);
+      setScaleCfg(saved);
+      const res = await hub.readScaleWeight(saved);
+      setScaleTest(res.ok ? `قراءة ثابتة: ${res.weightKg} كجم` : res.error);
+    } finally { setScaleBusy(false); }
+  };
+
   const onScan = (code: string) => {
     try {
       const hit = hub.resolveScannedCode(code);
@@ -226,13 +254,86 @@ export const DevicesSettingsPage: React.FC = () => {
           ))}
         </section>
 
+        {/* Electronic scale */}
+        <section className="bg-surface border border-line rounded-2xl p-4 space-y-3">
+          <h3 className="text-sm font-black flex items-center gap-2"><Scale className="h-4 w-4 text-primary" /> الميزان الإلكتروني (هذا الجهاز)</h3>
+          {!scaleBridge?.scale && <p className="text-[11px] text-warning">قراءة الميزان متاحة في تطبيق سطح المكتب فقط.</p>}
+          <label className="flex items-center gap-2 text-xs font-bold">
+            <input type="checkbox" disabled={!canManage} checked={scaleCfg.enabled} onChange={(e) => patchScale({ enabled: e.target.checked })} />
+            تفعيل زر «وزن» في شاشة نقطة البيع
+          </label>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label className={labelCls}>الاتصال</label>
+              <select className={inputCls} disabled={!canManage} value={scaleCfg.transport} onChange={(e) => patchScale({ transport: e.target.value as 'serial' | 'tcp' })}>
+                <option value="serial">منفذ تسلسلي (COM/USB)</option>
+                <option value="tcp">شبكة (TCP)</option>
+              </select>
+            </div>
+            {scaleCfg.transport === 'serial' ? (
+              <>
+                <div>
+                  <label className={labelCls}>المنفذ</label>
+                  <input className={inputCls} dir="ltr" list="scale-ports" disabled={!canManage} placeholder="COM3" value={scaleCfg.path}
+                    onFocus={() => void loadPorts()} onChange={(e) => patchScale({ path: e.target.value })} />
+                  <datalist id="scale-ports">{serialPorts.map((p) => <option key={p} value={p} />)}</datalist>
+                </div>
+                <div>
+                  <label className={labelCls}>سرعة الاتصال (Baud)</label>
+                  <input className={inputCls} dir="ltr" type="number" disabled={!canManage} value={scaleCfg.baudRate} onChange={(e) => patchScale({ baudRate: Number(e.target.value) })} />
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <label className={labelCls}>عنوان الميزان</label>
+                  <input className={inputCls} dir="ltr" disabled={!canManage} placeholder="192.168.1.50" value={scaleCfg.host} onChange={(e) => patchScale({ host: e.target.value })} />
+                </div>
+                <div>
+                  <label className={labelCls}>المنفذ</label>
+                  <input className={inputCls} dir="ltr" type="number" disabled={!canManage} value={scaleCfg.port} onChange={(e) => patchScale({ port: Number(e.target.value) })} />
+                </div>
+              </>
+            )}
+            <div>
+              <label className={labelCls}>الوحدة الافتراضية</label>
+              <select className={inputCls} disabled={!canManage} value={scaleCfg.defaultUnit} onChange={(e) => patchScale({ defaultUnit: e.target.value as 'kg' | 'g' | 'lb' })}>
+                <option value="kg">كجم</option><option value="g">جرام</option><option value="lb">رطل</option>
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>أمر الاستدعاء (اختياري)</label>
+              <input className={inputCls} dir="ltr" disabled={!canManage} placeholder="W\r\n" value={scaleCfg.pollCommand} onChange={(e) => patchScale({ pollCommand: e.target.value })} />
+            </div>
+            <div>
+              <label className={labelCls}>قراءات متطابقة للثبات</label>
+              <input className={inputCls} dir="ltr" type="number" min={2} max={10} disabled={!canManage} value={scaleCfg.requiredRepeats} onChange={(e) => patchScale({ requiredRepeats: Number(e.target.value) })} />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs font-bold">
+            <input type="checkbox" disabled={!canManage} checked={scaleCfg.barcodeEnabled} onChange={(e) => patchScale({ barcodeEnabled: e.target.checked })} />
+            قراءة باركود ملصقات الميزان (EAN-13 يبدأ بـ 2، يحتوي رقم الصنف والوزن)
+          </label>
+          {scaleCfg.barcodeEnabled && (
+            <p className="text-[10px] text-muted">رقم الصنف (PLU) في الملصق يجب أن يطابق باركود أو SKU الصنف، ووحدة أساس الصنف كيلوجرام. ملصقات «السعر المضمّن» غير مدعومة بعد.</p>
+          )}
+          {canManage && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={saveScale} className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:opacity-90">حفظ</button>
+              <button type="button" disabled={scaleBusy || !scaleBridge?.scale} onClick={() => void testScale()}
+                className="px-4 py-2 rounded-lg border border-line text-xs font-bold disabled:opacity-50">{scaleBusy ? 'جارٍ القراءة…' : 'اختبار القراءة'}</button>
+              {scaleTest && <span className="text-xs font-bold text-ink">{scaleTest}</span>}
+            </div>
+          )}
+        </section>
+
         {/* Adapter roadmap */}
         <section className="bg-surface border border-line rounded-2xl p-4">
           <h3 className="text-sm font-black flex items-center gap-2 mb-2"><Cpu className="h-4 w-4 text-primary" /> حالة محوّلات الأجهزة</h3>
           <ul className="text-[11px] text-muted space-y-1.5 leading-relaxed">
             <li>• <b className="text-ink">ماسح الباركود:</b> يعمل الآن — وضع Keyboard Wedge  أي برنامج إضافي.</li>
             <li>• <b className="text-ink">طابعات الإيصالات/الملصقات:</b> ESC/POS و Code128/GS1-128 مُولَّدان محلياً — الربط عبر الطباعة النظامية.</li>
-            <li>• <b className="text-ink">الميزان:</b> جاهز للتسجيل؛ قراءة الوزن التلقائية تحتاج جسر (Serial/USB HID).</li>
+            <li>• <b className="text-ink">الميزان:</b> قراءة الوزن عبر Serial/TCP تعمل بالصيغ النصية الشائعة؛ يلزم اختبار كل موديل على الجهاز الفعلي قبل اعتماده.</li>
             <li>• <b className="text-ink">جهاز البصمة:</b> الربط المباشر يعمل — ADMS/TCP/HTTP/SERIAL (COM أو شبكة). أعد الجهاز في «أجهزة الحضور» ثم اربطه من تبويب «الربط المباشر».</li>
             <li>• <b className="text-ink">درج النقدية:</b> يُفتح بأمر ESC/POS عبر طابعة الإيصالات.</li>
           </ul>

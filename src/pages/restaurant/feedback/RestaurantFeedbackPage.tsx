@@ -13,6 +13,7 @@ import type { RestaurantFeedback, RestaurantComplaintCategory, RestaurantComplai
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { createRoutedRestaurantEngagementService } from '../../../services/domains/restaurant/restaurantCrmLanOps';
 
 const Stars = ({ rating }: { rating: number }) => (
   <span className="text-warning">{'★'.repeat(rating)}{'☆'.repeat(5 - rating)}</span>
@@ -30,7 +31,7 @@ type StatusFilter = 'ALL' | 'COMPLAINTS' | 'UNANSWERED';
 export const RestaurantFeedbackPage: React.FC = () => {
   const toast = useToast();
   const navigate = useNavigate();
-  const service = useMemo(() => new RestaurantEngagementService(), []);
+  const service = useMemo(() => createRoutedRestaurantEngagementService(), []);
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<RestaurantFeedback[]>([]);
   const [replyTo, setReplyTo] = useState<RestaurantFeedback | null>(null);
@@ -85,9 +86,9 @@ export const RestaurantFeedbackPage: React.FC = () => {
   const avg = items.length ? (items.reduce((s, f) => s + f.rating, 0) / items.length).toFixed(1) : '—';
   const hasFilters = !!(stars || search || from || to || filter !== 'ALL');
 
-  const submitNew = () => {
+  const submitNew = async () => {
     try {
-      service.saveFeedback({
+      await service.saveFeedback({
         rating: newRating,
         customerName: newCustomer.trim() || undefined,
         comment: newComment.trim() || undefined,
@@ -101,22 +102,22 @@ export const RestaurantFeedbackPage: React.FC = () => {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل تسجيل التقييم.'); }
   };
 
-  const act = (fn: () => void, ok: string) => {
-    try { fn(); toast.success(ok); load(); } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذر تنفيذ العملية.'); }
+  const act = async (fn: () => void | Promise<unknown>, ok: string) => {
+    try { await fn(); toast.success(ok); load(); } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذر تنفيذ العملية.'); }
   };
-  const submitComp = () => {
+  const submitComp = async () => {
     if (!compFor) return;
-    act(() => {
-      const coupon = service.grantCompensation(compFor.id, { type: compType, value: Number(compValue), note: compNote });
+    act(async () => {
+      const coupon = await service.grantCompensation(compFor.id, { type: compType, value: Number(compValue), note: compNote });
       if (coupon) toast.success('تم إنشاء الكوبون', coupon);
       setCompFor(null); setCompValue(''); setCompNote('');
     }, 'تم صرف التعويض.');
   };
 
-  const submitReply = () => {
+  const submitReply = async () => {
     if (!replyTo || !replyText.trim()) return;
     try {
-      service.respondToFeedback(replyTo.id, replyText.trim());
+      await service.respondToFeedback(replyTo.id, replyText.trim());
       toast.success('تم إرسال الرد.');
       setReplyTo(null);
       setReplyText('');
@@ -220,11 +221,11 @@ export const RestaurantFeedbackPage: React.FC = () => {
                 {f.isComplaint && (
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                     <select className="rounded-lg border px-2 py-1" value={f.status}
-                      onChange={(e) => act(() => service.updateComplaint(f.id, { status: e.target.value as RestaurantComplaintStatus }), 'تم تحديث الحالة.')}>
+                      onChange={(e) => act(async () => await service.updateComplaint(f.id, { status: e.target.value as RestaurantComplaintStatus }), 'تم تحديث الحالة.')}>
                       {Object.entries(STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                     </select>
                     <select className="rounded-lg border px-2 py-1" value={f.category ?? ''}
-                      onChange={(e) => e.target.value && act(() => service.updateComplaint(f.id, { category: e.target.value as RestaurantComplaintCategory }), 'تم تحديث السبب.')}>
+                      onChange={(e) => e.target.value && act(async () => await service.updateComplaint(f.id, { category: e.target.value as RestaurantComplaintCategory }), 'تم تحديث السبب.')}>
                       <option value="">السبب…</option>
                       {Object.entries(CATEGORIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                     </select>
@@ -234,7 +235,7 @@ export const RestaurantFeedbackPage: React.FC = () => {
                     {(f.status === 'RESOLVED' || f.status === 'CLOSED') && (f.followUpRating
                       ? <span className="text-muted">تقييم بعد الحل: <Stars rating={f.followUpRating} /></span>
                       : <span className="flex items-center gap-1 text-muted">تقييم العميل بعد الحل:
-                          {[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" className="text-lg text-muted/50 hover:text-warning" onClick={() => act(() => service.recordFollowUp(f.id, n), 'تم تسجيل التقييم.')}>★</button>)}
+                          {[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" className="text-lg text-muted/50 hover:text-warning" onClick={() => act(async () => await service.recordFollowUp(f.id, n), 'تم تسجيل التقييم.')}>★</button>)}
                         </span>)}
                   </div>
                 )}

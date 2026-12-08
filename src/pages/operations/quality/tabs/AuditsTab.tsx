@@ -19,7 +19,7 @@ const RESULT_LABEL: Record<ChecklistResult, string> = {
 const SEV_LABEL: Record<FindingSeverity, string> = { OBSERVATION: 'ملاحظة', MINOR: 'ثانوية', MAJOR: 'رئيسية' };
 
 interface Props {
-  services: QmsServices & { audit: QmsAuditService };
+  services: QmsServices;
   refreshKey: number;
   onChanged: () => void;
 }
@@ -43,15 +43,15 @@ export const AuditsTab: React.FC<Props> = ({ services, refreshKey, onChanged }) 
   const active = useMemo(() => audits.find((a) => a.id === activeId) || null, [audits, activeId]);
   const locked = !active || active.status === 'CLOSED' || active.status === 'CANCELLED';
 
-  const run = (fn: () => void) => {
+  const run = async (fn: () => void | Promise<unknown>) => {
     setError('');
-    try { fn(); reload(); onChanged(); } catch (e: any) { setError(e?.message || 'تعذر تنفيذ العملية'); }
+    try { await fn(); reload(); onChanged(); } catch (e: any) { setError(e?.message || 'تعذر تنفيذ العملية'); }
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    run(() => {
-      const a = audit.createAudit({
+    run(async () => {
+      const a = await audit.createAudit({
         ...form, questions: form.questions.split('\n'),
       });
       setShowForm(false);
@@ -125,15 +125,15 @@ export const AuditsTab: React.FC<Props> = ({ services, refreshKey, onChanged }) 
                 {active.checklist.map((c) => (
                   <li key={c.id} className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="flex-1 font-bold">{c.question}</span>
-                    <select disabled={locked} value={c.result} onChange={(e) => run(() => audit.setChecklistResult(c.id, e.target.value as ChecklistResult))} className="rounded border border-line bg-surface-muted px-1.5 py-1 text-[11px]">
+                    <select disabled={locked} value={c.result} onChange={(e) => run(async () => await audit.setChecklistResult(c.id, e.target.value as ChecklistResult))} className="rounded border border-line bg-surface-muted px-1.5 py-1 text-[11px]">
                       {(Object.keys(RESULT_LABEL) as ChecklistResult[]).map((k) => <option key={k} value={k}>{RESULT_LABEL[k]}</option>)}
                     </select>
-                    <input disabled={locked} defaultValue={c.evidence || ''} placeholder="الدليل" onBlur={(e) => { if (e.target.value !== (c.evidence || '')) run(() => audit.setChecklistResult(c.id, c.result, e.target.value)); }} className="w-44 rounded border border-line bg-surface-muted px-1.5 py-1 text-[11px]" />
+                    <input disabled={locked} defaultValue={c.evidence || ''} placeholder="الدليل" onBlur={async (e) => { if (e.target.value !== (c.evidence || '')) run(async () => await audit.setChecklistResult(c.id, c.result, e.target.value)); }} className="w-44 rounded border border-line bg-surface-muted px-1.5 py-1 text-[11px]" />
                   </li>
                 ))}
               </ul>
               {!locked && (
-                <form onSubmit={(e) => { e.preventDefault(); run(() => { audit.addChecklistItem(active.id, question); setQuestion(''); }); }} className="mt-2 flex gap-1.5">
+                <form onSubmit={async (e) => { e.preventDefault(); run(async () => { await audit.addChecklistItem(active.id, question); setQuestion(''); }); }} className="mt-2 flex gap-1.5">
                   <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="بند جديد" className="flex-1 rounded border border-line bg-surface-muted px-2 py-1 text-[11px]" />
                   <button type="submit" className="rounded bg-primary px-2 py-1 text-[11px] font-bold text-white"><Plus className="h-3 w-3" /></button>
                 </form>
@@ -152,8 +152,8 @@ export const AuditsTab: React.FC<Props> = ({ services, refreshKey, onChanged }) 
                     {f.capaCode && <span className="font-mono text-primary">{f.capaCode}</span>}
                     {f.status === 'OPEN' && !locked && (
                       <>
-                        {f.severity !== 'OBSERVATION' && !f.ncId && <button onClick={() => run(() => audit.escalateFinding(f.id, qms))} className="inline-flex items-center gap-1 rounded border border-warning px-2 py-1 text-[10px] font-bold text-warning"><ShieldAlert className="h-3 w-3" />تصعيد NC{f.severity === 'MAJOR' ? '/CAPA' : ''}</button>}
-                        <button onClick={() => run(() => audit.closeFinding(f.id))} className="rounded border border-success px-2 py-1 text-[10px] font-bold text-success">إغلاق</button>
+                        {f.severity !== 'OBSERVATION' && !f.ncId && <button onClick={() => run(async () => await audit.escalateFinding(f.id))} className="inline-flex items-center gap-1 rounded border border-warning px-2 py-1 text-[10px] font-bold text-warning"><ShieldAlert className="h-3 w-3" />تصعيد NC{f.severity === 'MAJOR' ? '/CAPA' : ''}</button>}
+                        <button onClick={() => run(async () => await audit.closeFinding(f.id))} className="rounded border border-success px-2 py-1 text-[10px] font-bold text-success">إغلاق</button>
                       </>
                     )}
                     {f.status === 'CLOSED' && <span className="text-success">مغلقة</span>}
@@ -161,7 +161,7 @@ export const AuditsTab: React.FC<Props> = ({ services, refreshKey, onChanged }) 
                 ))}
               </ul>
               {!locked && (
-                <form onSubmit={(e) => { e.preventDefault(); run(() => { audit.addFinding(active.id, findingForm); setFindingForm({ severity: 'MINOR', description: '', dueDate: '' }); }); }} className="mt-2 flex flex-wrap gap-1.5">
+                <form onSubmit={async (e) => { e.preventDefault(); run(async () => { await audit.addFinding(active.id, findingForm); setFindingForm({ severity: 'MINOR', description: '', dueDate: '' }); }); }} className="mt-2 flex flex-wrap gap-1.5">
                   <select value={findingForm.severity} onChange={(e) => setFindingForm((f) => ({ ...f, severity: e.target.value as FindingSeverity }))} className="rounded border border-line bg-surface-muted px-2 py-1 text-[11px]">
                     {(Object.keys(SEV_LABEL) as FindingSeverity[]).map((k) => <option key={k} value={k}>{SEV_LABEL[k]}</option>)}
                   </select>
@@ -176,9 +176,9 @@ export const AuditsTab: React.FC<Props> = ({ services, refreshKey, onChanged }) 
               <div className="space-y-2">
                 <textarea value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="ملخص تقرير التدقيق" rows={2} className="w-full rounded border border-line bg-surface-muted px-2 py-1 text-[11px]" />
                 <div className="flex flex-wrap gap-2">
-                  {active.status !== 'COMPLETED' && <button onClick={() => run(() => audit.setStatus(active.id, 'COMPLETED', summary))} className="rounded bg-primary px-3 py-1.5 text-xs font-bold text-white">إنهاء التدقيق</button>}
-                  {active.status === 'COMPLETED' && <button onClick={() => run(() => audit.setStatus(active.id, 'CLOSED', summary))} className="rounded bg-success px-3 py-1.5 text-xs font-bold text-white">إغلاق التدقيق</button>}
-                  <button onClick={() => run(() => audit.setStatus(active.id, 'CANCELLED'))} className="rounded border border-line px-3 py-1.5 text-xs font-bold text-muted">إلغاء</button>
+                  {active.status !== 'COMPLETED' && <button onClick={() => run(async () => await audit.setStatus(active.id, 'COMPLETED', summary))} className="rounded bg-primary px-3 py-1.5 text-xs font-bold text-white">إنهاء التدقيق</button>}
+                  {active.status === 'COMPLETED' && <button onClick={() => run(async () => await audit.setStatus(active.id, 'CLOSED', summary))} className="rounded bg-success px-3 py-1.5 text-xs font-bold text-white">إغلاق التدقيق</button>}
+                  <button onClick={() => run(async () => await audit.setStatus(active.id, 'CANCELLED'))} className="rounded border border-line px-3 py-1.5 text-xs font-bold text-muted">إلغاء</button>
                 </div>
               </div>
             )}

@@ -14,6 +14,7 @@ import { PageHeader } from '../../../components/ui/PageHeader';
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
 import { useTabPermissions } from '../../../hooks/domains/auth/useTabPermissions';
 import { StatCard as UiStatCard } from '../../../components/ui/Card';
+import { createRoutedWorkforcePlanningService } from '../../../services/domains/hr/hrLanOps';
 
 
 const statTone = (cls: string): 'default' | 'success' | 'danger' | 'warning' =>
@@ -64,6 +65,8 @@ const statusTone = (status: string): string => {
 
 const money = (value: number) => Number(value || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 });
 
+
+const routedWorkforcePlanningService = createRoutedWorkforcePlanningService();
 
 export const WorkforcePlanningPage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('plans');
@@ -142,11 +145,11 @@ export const WorkforcePlanningPage: React.FC = () => {
     }
   }, [tab, comparisonMonth]);
 
-  const run = (action: () => void, success?: string) => {
+  const run = async (action: () => unknown, success?: string) => {
     setError(null);
     setNotice(null);
     try {
-      action();
+      await action();
       if (success) setNotice(success);
       load();
     } catch (e: any) {
@@ -195,8 +198,8 @@ export const WorkforcePlanningPage: React.FC = () => {
       setError('يجب تحديد فترة الخطة.');
       return;
     }
-    run(() => {
-      WorkforcePlanningService.saveWorkforcePlan({
+    run(async () => {
+      await routedWorkforcePlanningService.saveWorkforcePlan({
         branchId: planForm.branchId,
         departmentId: planForm.departmentId,
         periodMonth: planForm.periodMonth,
@@ -223,8 +226,8 @@ export const WorkforcePlanningPage: React.FC = () => {
       setError('يجب اختيار الفرع والقسم وإدخال المسمى الوظيفي.');
       return;
     }
-    run(() => {
-      WorkforcePlanningService.createHiringRequisition({
+    run(async () => {
+      await routedWorkforcePlanningService.createHiringRequisition({
         branchId: reqForm.branchId,
         departmentId: reqForm.departmentId,
         jobTitle: reqForm.jobTitle.trim(),
@@ -247,7 +250,7 @@ export const WorkforcePlanningPage: React.FC = () => {
       if (!entered?.trim()) return;
       note = entered.trim();
     }
-    run(() => WorkforcePlanningService.decideHiringRequisition(req.id, approve, note),
+    run(() => routedWorkforcePlanningService.decideHiringRequisition(req.id, approve, note),
       approve ? 'تم اعتماد طلب التوظيف.' : 'تم رفض طلب التوظيف.');
   };
 
@@ -378,12 +381,12 @@ export const WorkforcePlanningPage: React.FC = () => {
                                                 {plan.status === 'DRAFT' && (
                                                   <>
                                                     <button onClick={() => startEdit(plan)} className="rounded border border-line px-2 py-1 text-[10px] font-bold text-ink hover:bg-surface-muted">تعديل</button>
-                                                    <button onClick={() => run(() => WorkforcePlanningService.approveWorkforcePlan(plan.id), 'تم اعتماد الخطة.')} className="rounded border border-success-border px-2 py-1 text-[10px] font-bold text-success hover:bg-success-soft">اعتماد</button>
-                                                    <button onClick={() => { if (window.confirm('حذف خطة القوى العاملة؟')) run(() => WorkforcePlanningService.deleteWorkforcePlan(plan.id), 'تم حذف الخطة.'); }} className="rounded border border-danger-border px-2 py-1 text-[10px] font-bold text-danger hover:bg-danger-soft" aria-label="حذف"><Trash2 className="h-3 w-3" /></button>
+                                                    <button onClick={() => run(() => routedWorkforcePlanningService.approveWorkforcePlan(plan.id), 'تم اعتماد الخطة.')} className="rounded border border-success-border px-2 py-1 text-[10px] font-bold text-success hover:bg-success-soft">اعتماد</button>
+                                                    <button onClick={() => { if (window.confirm('حذف خطة القوى العاملة؟')) run(() => routedWorkforcePlanningService.deleteWorkforcePlan(plan.id), 'تم حذف الخطة.'); }} className="rounded border border-danger-border px-2 py-1 text-[10px] font-bold text-danger hover:bg-danger-soft" aria-label="حذف"><Trash2 className="h-3 w-3" /></button>
                                                   </>
                                                 )}
                                                 {plan.status !== 'CLOSED' && (
-                                                  <button onClick={() => { if (window.confirm('إغلاق الخطة؟ لن يمكن تعديلها بعد ذلك.')) run(() => WorkforcePlanningService.closeWorkforcePlan(plan.id), 'تم إغلاق الخطة.'); }} className="rounded border border-line px-2 py-1 text-[10px] font-bold text-ink-secondary hover:bg-surface-muted">إغلاق</button>
+                                                  <button onClick={() => { if (window.confirm('إغلاق الخطة؟ لن يمكن تعديلها بعد ذلك.')) run(() => routedWorkforcePlanningService.closeWorkforcePlan(plan.id), 'تم إغلاق الخطة.'); }} className="rounded border border-line px-2 py-1 text-[10px] font-bold text-ink-secondary hover:bg-surface-muted">إغلاق</button>
                                                 )}
                                               </div>
                                             ),
@@ -500,7 +503,7 @@ export const WorkforcePlanningPage: React.FC = () => {
                                                   </>
                                                 )}
                                                 {(req.status === 'APPROVED' || req.status === 'REJECTED') && (
-                                                  <button onClick={() => run(() => WorkforcePlanningService.closeHiringRequisition(req.id), 'تم إغلاق الطلب.')} className="rounded border border-line px-2 py-1 text-[10px] font-bold text-ink-secondary hover:bg-surface-muted">إغلاق</button>
+                                                  <button onClick={() => run(() => routedWorkforcePlanningService.closeHiringRequisition(req.id), 'تم إغلاق الطلب.')} className="rounded border border-line px-2 py-1 text-[10px] font-bold text-ink-secondary hover:bg-surface-muted">إغلاق</button>
                                                 )}
                                               </div>
                                             ),
@@ -569,7 +572,7 @@ export const WorkforcePlanningPage: React.FC = () => {
                     </div>
                   )}
                   <button
-                    onClick={() => run(() => WorkforcePlanningService.generateShortageSurplusAlerts(comparisonMonth), 'تم توليد تنبيهات النقص والفائض.')}
+                    onClick={() => run(() => routedWorkforcePlanningService.generateShortageSurplusAlerts(comparisonMonth), 'تم توليد تنبيهات النقص والفائض.')}
                     className="ms-auto rounded-lg border border-accent-border bg-accent-soft px-3 py-2 text-xs font-bold text-primary hover:bg-accent-soft"
                   >
                     توليد التنبيهات

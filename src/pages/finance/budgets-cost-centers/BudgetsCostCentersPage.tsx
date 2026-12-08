@@ -13,7 +13,7 @@ import {
   CheckCircle2,
   Target,
 } from 'lucide-react';
-import { FinanceEnterpriseService } from '../../../services/domains/finance/FinanceEnterpriseService';
+import { createRoutedFinanceEnterpriseService } from '../../../services/domains/finance/financeLanOps';
 import { FinanceExtrasService } from '../../../services/domains/finance/FinanceExtrasService';
 import type { CostCenter, Budget, FiscalYear } from '../../../types/finance';
 import { useToast } from '../../../components/ui/Toast';
@@ -22,7 +22,7 @@ import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
 
 export const BudgetsCostCentersPage: React.FC = () => {
   const newBudgetLabel = useBusinessTerm('actions.newBudget');
-  const service = useMemo(() => new FinanceEnterpriseService(), []);
+  const service = useMemo(() => createRoutedFinanceEnterpriseService(), []);
   const extrasService = useMemo(() => new FinanceExtrasService(), []);
   const toast = useToast();
   const canManage = usePermission()('finance.budgets.manage');
@@ -85,7 +85,7 @@ export const BudgetsCostCentersPage: React.FC = () => {
     }
   }, [selectedBudgetId, service, toast]);
 
-  const handleCreateBudget = (e: React.FormEvent) => {
+  const handleCreateBudget = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage) return;
     try {
@@ -101,7 +101,7 @@ export const BudgetsCostCentersPage: React.FC = () => {
         return;
       }
 
-      const id = service.saveBudget({
+      const id = await service.saveBudget({
         name: budgetForm.name,
         fiscalYearId: budgetForm.fiscalYearId,
         costCenterId: budgetForm.costCenterId || undefined,

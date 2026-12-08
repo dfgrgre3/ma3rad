@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Wrench } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
-import { CmmsService } from '../../../services/domains/operations/CmmsService';
+import { createRoutedCmmsService } from '../../../services/domains/operations/cmmsLanOps';
 import { CmmsDashboardTab } from './tabs/CmmsDashboardTab';
 import { AssetsTab } from './tabs/AssetsTab';
 import { PmTab } from './tabs/PmTab';
@@ -30,7 +30,7 @@ const TABS: Array<{ id: CmmsTabId; label: string }> = [
 ];
 
 export const MaintenanceHubPage: React.FC = () => {
-  const service = useMemo(() => new CmmsService(), []);
+  const service = useMemo(() => createRoutedCmmsService(), []);
   const [searchParams] = useSearchParams();
   const initialTab = TABS.some((t) => t.id === searchParams.get('tab'))
     ? (searchParams.get('tab') as CmmsTabId)

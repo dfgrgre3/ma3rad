@@ -53,14 +53,14 @@ export const FinalTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =
     } catch (e: any) { setError(e?.message || 'تعذر تسجيل القرار'); }
   };
 
-  const releaseHold = (holdId: string) => {
-    try { qms.resolveHold(holdId, 'RELEASED'); reload(); onChanged(); } catch (e: any) { setError(e?.message); }
+  const releaseHold = async (holdId: string) => {
+    try { await qms.resolveHold(holdId, 'RELEASED'); reload(); onChanged(); } catch (e: any) { setError(e?.message); }
   };
 
-  const issueCert = (e: React.FormEvent) => {
+  const issueCert = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      qms.issueCertificate({
+      await qms.issueCertificate({
         productName: certForm.productName, batchRef: certForm.batchRef || undefined,
         validUntil: certForm.validUntil || undefined, notes: certForm.notes || undefined,
       });
@@ -69,10 +69,10 @@ export const FinalTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =
     } catch (err: any) { setError(err?.message || 'تعذر إصدار الشهادة'); }
   };
 
-  const createHold = (e: React.FormEvent) => {
+  const createHold = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      qms.holdQuantity({
+      await qms.holdQuantity({
         productId: holdForm.productId, quantity: Number(holdForm.quantity) || 0,
         reason: holdForm.reason, warehouseId: holdForm.warehouseId || undefined,
       });

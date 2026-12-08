@@ -8,6 +8,7 @@ import type { User } from '../../../types';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { useToast } from '../../../components/ui/Toast';
 import type { Role } from '../../../types';
+import { PermissionConditionsPanel } from './PermissionConditionsPanel';
 
 const inputCls =
   'w-full px-3 py-2 bg-surface-muted rounded-xl border border-line text-ink text-xs focus:outline-none focus:ring-2 focus:ring-primary/30';
@@ -590,6 +591,14 @@ export const AdminRolesTab: React.FC = () => {
             </>
           )}
         </div>
+      )}
+
+      {selected && canManage && (
+        <PermissionConditionsPanel
+          scopeType={limitScopeType}
+          scopeId={limitScopeId}
+          permissionCodes={catalog.map((p) => p.code)}
+        />
       )}
 
       {modal && (

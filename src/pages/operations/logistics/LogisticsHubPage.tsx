@@ -10,6 +10,7 @@ import {
   LogisticsService, SHIPMENT_STATUS_LABEL,
   type LogisticsShipment, type LogisticsSummary, type PodRecord, type ShipmentDelivery,
 } from '../../../services/domains/operations/LogisticsService';
+import { createRoutedLogisticsService, type RoutedLogisticsService } from '../../../services/domains/operations/operationsLanOps';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 0 }).format(n || 0) + ' ج';
 const fmtQty = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(n || 0);
@@ -27,7 +28,7 @@ const inputCls = 'w-full rounded-lg border border-line bg-surface-muted px-2 py-
 const labelCls = 'mb-1 block text-[10px] font-bold text-muted';
 
 export const LogisticsHubPage: React.FC = () => {
-  const service = useMemo(() => new LogisticsService(), []);
+  const service = useMemo(() => createRoutedLogisticsService(), []);
   const navigate = useNavigate();
   const [tab, setTab] = useState<'dashboard' | 'shipments' | 'pod'>('dashboard');
   const [summary, setSummary] = useState<LogisticsSummary | null>(null);
@@ -197,7 +198,7 @@ const DashboardTab: React.FC<{ summary: LogisticsSummary | null; shipments: Logi
 
 // ── Tab 74: الشحنات ─────────────────────────────────────────────────────────
 
-const ShipmentsTab: React.FC<{ service: LogisticsService; shipments: LogisticsShipment[]; refs: RefData; reload: () => void }> = ({ service, shipments, refs, reload }) => {
+const ShipmentsTab: React.FC<{ service: RoutedLogisticsService; shipments: LogisticsShipment[]; refs: RefData; reload: () => void }> = ({ service, shipments, refs, reload }) => {
   const toast = useToast();
   const [detail, setDetail] = useState<LogisticsShipment | null>(null);
   const [deliveries, setDeliveries] = useState<ShipmentDelivery[]>([]);
@@ -221,10 +222,10 @@ const ShipmentsTab: React.FC<{ service: LogisticsService; shipments: LogisticsSh
     setPermit(s.loadingPermitNumber || '');
   };
 
-  const create = (e: React.FormEvent) => {
+  const create = async (e: React.FormEvent) => {
     e.preventDefault();
-    run(() => {
-      service.createShipment({
+    run(async () => {
+      await service.createShipment({
         plannedDepartureAt: form.plannedDepartureAt || undefined,
         plannedArrivalAt: form.plannedArrivalAt || undefined,
         notes: form.notes || undefined,
@@ -305,7 +306,7 @@ const ShipmentsTab: React.FC<{ service: LogisticsService; shipments: LogisticsSh
                         <td className="py-1.5 font-mono font-bold text-primary">{d.deliveryNumber}</td>
                         <td>{d.customerName}</td>
                         <td className="text-muted">{d.address}</td>
-                        <td>{editable && <button type="button" onClick={() => run(() => service.removeDeliveryFromShipment(detail.id, d.deliveryId), 'تم إزالة الأمر.')} className="text-danger">✕</button>}</td>
+                        <td>{editable && <button type="button" onClick={() => run(async () => await service.removeDeliveryFromShipment(detail.id, d.deliveryId), 'تم إزالة الأمر.')} className="text-danger">✕</button>}</td>
                       </tr>
                     ))}
                     {deliveries.length === 0 && <tr><td className="py-3 text-center text-muted">لا توجد أوامر مرتبطة.</td></tr>}
@@ -318,7 +319,7 @@ const ShipmentsTab: React.FC<{ service: LogisticsService; shipments: LogisticsSh
                       {available.map((d) => <option key={d.id} value={d.id}>{d.deliveryNumber} — {d.customerName}</option>)}
                     </select>
                     <button type="button" disabled={!addDeliveryId}
-                      onClick={() => run(() => { service.addDeliveryToShipment(detail.id, addDeliveryId); setAddDeliveryId(''); }, 'تمت إضافة الأمر.')}
+                      onClick={() => run(async () => { await service.addDeliveryToShipment(detail.id, addDeliveryId); setAddDeliveryId(''); }, 'تمت إضافة الأمر.')}
                       className="rounded-lg bg-primary px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-40">إضافة</button>
                   </div>
                 )}
@@ -337,7 +338,7 @@ const ShipmentsTab: React.FC<{ service: LogisticsService; shipments: LogisticsSh
                       {refs.drivers.map((d) => <option key={d.id} value={d.id}>{d.fullName}</option>)}
                     </select>
                     <button type="button" className="col-span-2 rounded-lg border border-line px-3 py-1.5 text-[11px] font-bold text-primary hover:bg-surface-muted"
-                      onClick={() => run(() => service.assignVehicleDriver(detail.id, assign.vehicleId || undefined, assign.driverId || undefined), 'تم التخصيص.')}>
+                      onClick={() => run(async () => await service.assignVehicleDriver(detail.id, assign.vehicleId || undefined, assign.driverId || undefined), 'تم التخصيص.')}>
                       حفظ التخصيص
                     </button>
                   </div>
@@ -358,25 +359,25 @@ const ShipmentsTab: React.FC<{ service: LogisticsService; shipments: LogisticsSh
                     <div className="flex gap-2">
                       <input className={inputCls} placeholder="رقم إذن التحميل" value={permit} onChange={(e) => setPermit(e.target.value)} />
                       <button type="button" disabled={!permit.trim()}
-                        onClick={() => run(() => service.issueLoadingPermit(detail.id, permit), 'تم إصدار إذن التحميل.')}
+                        onClick={() => run(async () => await service.issueLoadingPermit(detail.id, permit), 'تم إصدار إذن التحميل.')}
                         className="rounded-lg bg-warning px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-40">إصدار الإذن</button>
                     </div>
                   )}
                   <div className="flex flex-wrap gap-2">
                     {['DRAFT', 'LOADING'].includes(detail.status) && (
-                      <button type="button" onClick={() => run(() => service.startTrip(detail.id), 'بدأت الرحلة — الأوامر في الطريق.')}
+                      <button type="button" onClick={() => run(async () => await service.startTrip(detail.id), 'بدأت الرحلة — الأوامر في الطريق.')}
                         className="rounded-lg bg-primary px-3 py-1.5 text-[11px] font-bold text-white">بدء الرحلة</button>
                     )}
                     {detail.status === 'IN_TRANSIT' && (
-                      <button type="button" onClick={() => run(() => service.recordArrival(detail.id), 'تم تسجيل الوصول.')}
+                      <button type="button" onClick={() => run(async () => await service.recordArrival(detail.id), 'تم تسجيل الوصول.')}
                         className="rounded-lg bg-info px-3 py-1.5 text-[11px] font-bold text-white">تسجيل الوصول</button>
                     )}
                     {['ARRIVED', 'IN_TRANSIT'].includes(detail.status) && (
-                      <button type="button" onClick={() => run(() => service.closeShipment(detail.id), 'تم إغلاق الشحنة.')}
+                      <button type="button" onClick={() => run(async () => await service.closeShipment(detail.id), 'تم إغلاق الشحنة.')}
                         className="rounded-lg bg-success px-3 py-1.5 text-[11px] font-bold text-white">إغلاق الشحنة</button>
                     )}
                     {editable && (
-                      <button type="button" onClick={() => { if (confirm('إلغاء الشحنة؟ ستعود الأوامر للمجمع.')) run(() => service.cancelShipment(detail.id), 'تم إلغاء الشحنة.'); }}
+                      <button type="button" onClick={async () => { if (confirm('إلغاء الشحنة؟ ستعود الأوامر للمجمع.')) run(async () => await service.cancelShipment(detail.id), 'تم إلغاء الشحنة.'); }}
                         className="rounded-lg border border-danger/30 px-3 py-1.5 text-[11px] font-bold text-danger">إلغاء</button>
                     )}
                   </div>
@@ -397,7 +398,7 @@ const ShipmentsTab: React.FC<{ service: LogisticsService; shipments: LogisticsSh
 
 // ── Tab 76: إثبات التسليم POD ───────────────────────────────────────────────
 
-const PodTab: React.FC<{ service: LogisticsService; pending: any[]; reload: () => void }> = ({ service, pending, reload }) => {
+const PodTab: React.FC<{ service: RoutedLogisticsService; pending: any[]; reload: () => void }> = ({ service, pending, reload }) => {
   const toast = useToast();
   const [selected, setSelected] = useState<any | null>(null);
   const [items, setItems] = useState<any[]>([]);
@@ -417,7 +418,7 @@ const PodTab: React.FC<{ service: LogisticsService; pending: any[]; reload: () =
     setForm({ receiverName: '', receiverPhone: '', signatureData: '', proofImageData: '', notes: '', returnCaseNote: '' });
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected) return;
     try {
@@ -427,7 +428,7 @@ const PodTab: React.FC<{ service: LogisticsService; pending: any[]; reload: () =
         rejectedM2: Number(qty[it.id]?.rejected ?? 0) || 0,
         rejectionReason: qty[it.id]?.reason || undefined,
       }));
-      const rec = service.recordPod(selected.id, {
+      const rec = await service.recordPod(selected.id, {
         receiverName: form.receiverName || undefined,
         receiverPhone: form.receiverPhone || undefined,
         signatureData: form.signatureData || undefined,

@@ -57,7 +57,58 @@ export function exportReplicaSnapshotBytes(host: DatabaseManager): Uint8Array {
  * Sostituisce il database in memoria con i bytes forniti (es. ricevuti da un Web Worker).
  * Dopo questa chiamata tutte le query successive lavoreranno sul nuovo stato.
  */
-export function importDatabaseBytes(host: DatabaseManager, bytes: Uint8Array): void {
+/**
+ * Tables whose rows are written on a LAN client by design and must survive a
+ * Host snapshot import (otherwise in-progress POS state, audit trail and
+ * per-user preferences vanish on every sync). Rows are merged back with
+ * INSERT OR IGNORE so Host rows win on id conflicts.
+ */
+export const REPLICA_LOCAL_PRESERVED_TABLES = [
+  'held_orders', 'pos_invoice_drafts', 'lan_idempotency',
+  'audit_logs', 'login_history', 'user_sessions',
+  'notification_preferences', 'dashboard_user_preferences',
+  'restaurant_dashboard_layouts', 'product_form_field_preferences',
+];
+/** system_settings keys with these prefixes are device-local and are preserved. */
+export const REPLICA_LOCAL_SETTING_PREFIXES = ['device.', 'local.'];
+
+type Row = unknown[];
+function readRows(db: Database, sql: string, params: unknown[] = []): { columns: string[]; rows: Row[] } | null {
+  try {
+    const res = db.exec(sql, params as never[])[0];
+    return res ? { columns: res.columns, rows: res.values as Row[] } : null;
+  } catch { return null; } // table missing on this side
+}
+
+function captureLocalRows(db: Database): Array<{ table: string; columns: string[]; rows: Row[] }> {
+  const out: Array<{ table: string; columns: string[]; rows: Row[] }> = [];
+  for (const table of REPLICA_LOCAL_PRESERVED_TABLES) {
+    const r = readRows(db, `SELECT * FROM "${table}"`);
+    if (r && r.rows.length) out.push({ table, ...r });
+  }
+  const where = REPLICA_LOCAL_SETTING_PREFIXES.map(() => 'key LIKE ?').join(' OR ');
+  const s = readRows(db, `SELECT * FROM system_settings WHERE ${where}`, REPLICA_LOCAL_SETTING_PREFIXES.map((p) => `${p}%`));
+  if (s && s.rows.length) out.push({ table: 'system_settings', ...s });
+  return out;
+}
+
+function restoreLocalRows(db: Database, captured: ReturnType<typeof captureLocalRows>): void {
+  for (const { table, columns, rows } of captured) {
+    const target = readRows(db, `PRAGMA table_info("${table}")`);
+    if (!target) continue;
+    const known = new Set(target.rows.map((r) => String(r[1])));
+    const idx = columns.map((c, i) => (known.has(c) ? i : -1)).filter((i) => i >= 0);
+    if (!idx.length) continue;
+    // system_settings: local keys override the Host's value (INSERT OR REPLACE).
+    const verb = table === 'system_settings' ? 'INSERT OR REPLACE' : 'INSERT OR IGNORE';
+    const sql = `${verb} INTO "${table}" (${idx.map((i) => `"${columns[i]}"`).join(',')}) VALUES (${idx.map(() => '?').join(',')})`;
+    for (const row of rows) {
+      try { db.run(sql, idx.map((i) => row[i]) as never[]); } catch { /* FK/constraint: skip the row, never block the sync */ }
+    }
+  }
+}
+
+export function importDatabaseBytes(host: DatabaseManager, bytes: Uint8Array, options: { preserveLocal?: boolean } = {}): void {
   const h = host as unknown as DatabaseManagerInternals;
   if (!h.SQL) throw new Error('SQL engine not loaded');
   const candidate = new h.SQL.Database(bytes);
@@ -82,6 +133,9 @@ export function importDatabaseBytes(host: DatabaseManager, bytes: Uint8Array): v
     );
     if (violationCount > 0) {
       throw new Error(`Imported database contains ${violationCount} foreign key violation(s)`);
+    }
+    if (options.preserveLocal && h.db) {
+      restoreLocalRows(candidate, captureLocalRows(h.db));
     }
   } catch (error) {
     candidate.close();

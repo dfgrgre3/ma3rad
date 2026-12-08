@@ -10,6 +10,51 @@ const adapterRegistry = createDefaultAdapterRegistry();
 
 const router = express.Router();
 
+/**
+ * Fail-closed webhook authentication. A missing server-side secret rejects the
+ * request (503) instead of silently accepting unauthenticated traffic.
+ */
+function verifyWebhookSecret(req, res, envName, { allowQuery = false } = {}) {
+  const crypto = require('node:crypto');
+  const expected = process.env[envName];
+  const fail = (status, code, error, message) => {
+    res.status(status).json({ success: false, data: null, error, message, code, requestId: req.requestId, meta: {} });
+    return false;
+  };
+  if (!expected || expected.length < 16) {
+    console.error(`[SECURITY] ${envName} is not configured (min 16 chars); webhook rejected`);
+    return fail(503, 'WEBHOOK_NOT_CONFIGURED', 'webhook secret not configured', 'استقبال الإشعارات غير مفعّل: لم يتم ضبط مفتاح التحقق');
+  }
+  let provided = req.headers['x-webhook-secret'] || req.headers['x-api-key'] || (allowQuery ? req.query.secret : '') || '';
+  provided = String(provided);
+  const a = crypto.createHash('sha256').update(provided).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  if (!crypto.timingSafeEqual(a, b)) {
+    return fail(401, 'UNAUTHORIZED', 'invalid webhook secret', 'مفتاح التحقق غير صالح');
+  }
+  return true;
+}
+
+/** Tenant must exist in platform_tenants; never trust a bare id from the caller. */
+async function tenantExists(tenantId) {
+  if (!tenantId) return false;
+  const row = await getDb().get('SELECT id FROM platform_tenants WHERE id = ?', [String(tenantId)]);
+  return Boolean(row);
+}
+
+function badRequest(req, res, error, message) {
+  return res.status(400).json({ success: false, data: null, error, message, code: 'VALIDATION_ERROR', requestId: req.requestId, meta: {} });
+}
+
+function storageFailure(req, res) {
+  // 503 makes the platform/gateway retry instead of treating the event as delivered.
+  return res.status(503).json({
+    success: false, data: null, error: 'event storage failed',
+    message: 'تعذر حفظ الإشعار، أعد المحاولة', code: 'STORAGE_UNAVAILABLE',
+    requestId: req.requestId, meta: {},
+  });
+}
+
 router.get('/webhooks', authenticatePlatformUser, requirePlatformPermission(['platform.integrations.view']), async (req, res, next) => {
   try {
     const db = getDb();
@@ -252,21 +297,7 @@ router.post('/restaurant/delivery-webhook/:platform', async (req, res, next) => 
       });
     }
 
-    const expectedSecret = process.env.RESTAURANT_DELIVERY_WEBHOOK_SECRET;
-    if (expectedSecret) {
-      const provided = req.headers['x-webhook-secret'] || req.headers['x-api-key'];
-      if (provided !== expectedSecret) {
-        return res.status(401).json({
-          success: false,
-          data: null,
-          error: 'invalid webhook secret',
-          message: 'مفتاح التحقق غير صالح',
-          code: 'UNAUTHORIZED',
-          requestId: req.requestId,
-          meta: {},
-        });
-      }
-    }
+    if (!verifyWebhookSecret(req, res, 'RESTAURANT_DELIVERY_WEBHOOK_SECRET')) return;
 
     const body = req.body || {};
     const externalOrderId = body.externalOrderId || body.orderId || body.id;
@@ -282,16 +313,35 @@ router.post('/restaurant/delivery-webhook/:platform', async (req, res, next) => 
       });
     }
 
+    const rawTenant = req.query.tenant || body.tenantId;
+    if (!(await tenantExists(rawTenant))) {
+      return badRequest(req, res, 'unknown tenant', 'المستأجر غير معروف');
+    }
+    if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 200) {
+      return badRequest(req, res, 'items must be a non-empty array', 'أصناف الطلب غير صالحة');
+    }
+    const total = Number(body.total ?? body.amount);
+    if (!Number.isFinite(total) || total < 0 || total > 1e8) {
+      return badRequest(req, res, 'invalid total', 'إجمالي الطلب غير صالح');
+    }
+    for (const it of body.items) {
+      const q = Number(it?.quantity ?? it?.qty ?? 1);
+      const pr = Number(it?.price ?? it?.unitPrice ?? 0);
+      if (!it || typeof it !== 'object' || !Number.isFinite(q) || q <= 0 || q > 10000 || !Number.isFinite(pr) || pr < 0) {
+        return badRequest(req, res, 'invalid item', 'بيانات صنف غير صالحة');
+      }
+    }
+
     const normalized = {
       id: `extwh_${uuidv4().replace(/-/g, '').slice(0, 12)}`,
       platform: platform.toUpperCase(),
       externalOrderId: String(externalOrderId),
-      tenantId: body.tenantId ? String(body.tenantId) : null,
+      tenantId: String(rawTenant),
       customerName: body.customerName || body.customer?.name || null,
       customerPhone: body.customerPhone || body.customer?.phone || null,
       deliveryAddress: body.deliveryAddress || body.address || null,
-      items: Array.isArray(body.items) ? body.items : [],
-      total: Number(body.total ?? body.amount ?? 0) || 0,
+      items: body.items,
+      total,
       status: String(body.status || 'NEW').toUpperCase(),
       receivedAt: new Date().toISOString(),
     };
@@ -324,9 +374,8 @@ router.post('/restaurant/delivery-webhook/:platform', async (req, res, next) => 
         ]
       );
     } catch (storeErr) {
-      // Never reject the platform's webhook because our queue write failed —
-      // the audit event above still records the payload.
       console.error('delivery webhook store failed:', storeErr?.message || storeErr);
+      return storageFailure(req, res);
     }
 
     res.status(202).json({
@@ -357,17 +406,7 @@ router.all('/restaurant/payment-webhook/:gateway', async (req, res, next) => {
       });
     }
 
-    const expectedSecret = process.env.RESTAURANT_PAYMENT_WEBHOOK_SECRET;
-    if (expectedSecret) {
-      const provided = req.headers['x-webhook-secret'] || req.headers['x-api-key'] || req.query.secret;
-      if (provided !== expectedSecret) {
-        return res.status(401).json({
-          success: false, data: null, error: 'invalid webhook secret',
-          message: 'مفتاح التحقق غير صالح', code: 'UNAUTHORIZED',
-          requestId: req.requestId, meta: {},
-        });
-      }
-    }
+    if (!verifyWebhookSecret(req, res, 'RESTAURANT_PAYMENT_WEBHOOK_SECRET', { allowQuery: true })) return;
 
     const query = req.query || {};
     const body = (req.body && typeof req.body === 'object') ? req.body : {};
@@ -389,6 +428,9 @@ router.all('/restaurant/payment-webhook/:gateway', async (req, res, next) => {
 
     const transactionRef = refs[0] || `hash_${require('crypto').createHash('sha256').update(JSON.stringify({ q: query, b: body })).digest('hex').slice(0, 24)}`;
     const tenantId = pick('tenant', 'tenant_id', 'tenantId') ? String(pick('tenant', 'tenant_id', 'tenantId')) : null;
+    if (!(await tenantExists(tenantId))) {
+      return badRequest(req, res, 'unknown tenant', 'المستأجر غير معروف');
+    }
 
     const normalized = {
       id: `paywh_${uuidv4().replace(/-/g, '').slice(0, 12)}`,
@@ -432,6 +474,7 @@ router.all('/restaurant/payment-webhook/:gateway', async (req, res, next) => {
       );
     } catch (storeErr) {
       console.error('payment webhook store failed:', storeErr?.message || storeErr);
+      return storageFailure(req, res);
     }
 
     res.status(202).json({

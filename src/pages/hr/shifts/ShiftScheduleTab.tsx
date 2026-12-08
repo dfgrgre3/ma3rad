@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createRoutedShiftManagement } from '../../../services/domains/hr/hrLanOps';
 import {
   CalendarPlus,
   Wand2,
@@ -35,6 +36,7 @@ import {
 } from '../../../services/domains/hr/ShiftManagementService';
 
 const db = DatabaseManager.getInstance();
+const routedShifts = createRoutedShiftManagement();
 const branchAccess = new BranchAccessService();
 
 type CalendarView = 'daily' | 'weekly' | 'monthly';
@@ -203,25 +205,22 @@ export const ShiftScheduleTab: React.FC = () => {
     return map;
   }, [entries, dates]);
 
-  const handleCreateSchedule = (e: React.FormEvent) => {
+  const handleCreateSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
-    const created = createShiftSchedule(db, branchAccess, { name: newName, startDate, endDate });
+    const created = await routedShifts.createShiftSchedule({ name: newName, startDate, endDate });
     setNewName('');
     loadSchedules();
     setSelectedScheduleId(created.id);
     showNotice('تم إنشاء الجدول بنجاح.');
   };
 
-  const handleAutoDistribute = () => {
+  const handleAutoDistribute = async () => {
     if (!activeSchedule || templates.length === 0) return;
     const activeEmps = AttendanceService.getEmployees()
       .filter((employee) => employee.status === 'ACTIVE')
       .slice(0, 100);
-    const count = autoDistributeSchedule(
-      db,
-      branchAccess,
-      activeSchedule.id,
+    const count = await routedShifts.autoDistributeSchedule(activeSchedule.id,
       activeEmps.map((employee) => employee.id),
       templates.map((t) => t.id),
       dates,
@@ -232,7 +231,7 @@ export const ShiftScheduleTab: React.FC = () => {
     showNotice(`تم التوزيع التلقائي لـ ${count} سجل مع مراعاة الحد الأقصى للساعات (${maxWeeklyHours} ساعة).`);
   };
 
-  const handleCopyWeekPattern = () => {
+  const handleCopyWeekPattern = async () => {
     if (!activeSchedule || dates.length < 2) return;
     const sourceDates = dates.slice(0, Math.min(7, dates.length));
     const targetDates = dates.slice(sourceDates.length);
@@ -240,12 +239,12 @@ export const ShiftScheduleTab: React.FC = () => {
       showNotice('اختر العرض الشهري أو فترة أطول من أسبوع لنسخ نمط الأسبوع الأول.');
       return;
     }
-    const copied = copySchedulePattern(db, branchAccess, activeSchedule.id, sourceDates, targetDates);
+    const copied = await routedShifts.copySchedulePattern(activeSchedule.id, sourceDates, targetDates);
     setEntries(getShiftScheduleEntries(db, branchAccess, activeSchedule.id));
     showNotice(`تم نسخ نمط الأسبوع الأول إلى ${copied} سجل في باقي الفترة.`);
   };
 
-  const handleSwapEmployees = () => {
+  const handleSwapEmployees = async () => {
     if (!activeSchedule || !swapDate || !swapEmpA || !swapEmpB || swapEmpA === swapEmpB) return;
     const e1 = entries.find((e) => e.employeeId === swapEmpA && e.workDate === swapDate);
     const e2 = entries.find((e) => e.employeeId === swapEmpB && e.workDate === swapDate);
@@ -253,7 +252,7 @@ export const ShiftScheduleTab: React.FC = () => {
       showNotice('يجب أن يكون لكلا الموظفين سجل في التاريخ المحدد لإتمام التبديل.');
       return;
     }
-    swapScheduleEntries(db, branchAccess, e1.id, e2.id);
+    await routedShifts.swapScheduleEntries(e1.id, e2.id);
     setEntries(getShiftScheduleEntries(db, branchAccess, activeSchedule.id));
     setShowSwapBar(false);
     showNotice('تم تبديل الوردية بين الموظفين بنجاح.');
@@ -400,8 +399,8 @@ export const ShiftScheduleTab: React.FC = () => {
           {activeSchedule && activeSchedule.status === 'draft' && (
             <button
               type="button"
-              onClick={() => {
-                updateScheduleStatus(db, branchAccess, activeSchedule.id, 'approved');
+              onClick={async () => {
+                await routedShifts.updateScheduleStatus(activeSchedule.id, 'approved');
                 loadSchedules();
                 showNotice('تم اعتماد الجدول.');
               }}
@@ -414,8 +413,8 @@ export const ShiftScheduleTab: React.FC = () => {
           {activeSchedule && activeSchedule.status === 'approved' && (
             <button
               type="button"
-              onClick={() => {
-                updateScheduleStatus(db, branchAccess, activeSchedule.id, 'published');
+              onClick={async () => {
+                await routedShifts.updateScheduleStatus(activeSchedule.id, 'published');
                 loadSchedules();
                 showNotice('تم نشر الجدول.');
               }}
@@ -428,9 +427,9 @@ export const ShiftScheduleTab: React.FC = () => {
           {activeSchedule && activeSchedule.status !== 'cancelled' && (
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 if (!window.confirm(`إلغاء الجدول «${activeSchedule.name}»؟ لن يمكن اعتماده أو نشره بعد الإلغاء.`)) return;
-                updateScheduleStatus(db, branchAccess, activeSchedule.id, 'cancelled');
+                await routedShifts.updateScheduleStatus(activeSchedule.id, 'cancelled');
                 loadSchedules();
                 showNotice('تم إلغاء الجدول.');
               }}
@@ -549,10 +548,10 @@ export const ShiftScheduleTab: React.FC = () => {
                         <div className="flex flex-col items-center gap-1">
                           <select
                             value={entry?.isRest ? 'REST' : entry?.shiftId || ''}
-                            onChange={(e) => {
+                            onChange={async (e) => {
                               if (!activeSchedule) return;
                               const val = e.target.value;
-                              upsertScheduleEntry(db, branchAccess, {
+                              await routedShifts.upsertScheduleEntry({
                                 scheduleId: activeSchedule.id,
                                 employeeId: emp.id,
                                 workDate: d,
@@ -595,9 +594,9 @@ export const ShiftScheduleTab: React.FC = () => {
                           {entry && !entry.isRest && entry.shiftId && workCenters.length > 0 && (
                             <select
                               value={entry.workCenterId || ''}
-                              onChange={(e) => {
+                              onChange={async (e) => {
                                 if (!activeSchedule) return;
-                                upsertScheduleEntry(db, branchAccess, {
+                                await routedShifts.upsertScheduleEntry({
                                   scheduleId: activeSchedule.id,
                                   employeeId: emp.id,
                                   workDate: d,

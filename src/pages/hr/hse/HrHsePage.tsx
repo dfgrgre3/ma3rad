@@ -12,6 +12,7 @@ import {
   type PpeRecord,
   type WorkIncident,
 } from '../../../services/domains/hr/HrHseService';
+import { createRoutedHrHseService } from '../../../services/domains/hr/hrLanOps';
 
 type Tab = 'medical' | 'incidents' | 'ppe';
 
@@ -40,6 +41,8 @@ const PPE_STATUS_LABELS: Record<PpeRecord['status'], string> = {
 
 const today = () => new Date().toISOString().slice(0, 10);
 const nowDT = () => new Date().toISOString().slice(0, 16);
+
+const routedHrHseService = createRoutedHrHseService();
 
 export const HrHsePage: React.FC = () => {
   const toast = useToast();
@@ -95,20 +98,20 @@ export const HrHsePage: React.FC = () => {
 
   const empName = (id: string) => employees.find((e) => e.id === id)?.name || id;
 
-  const handleCreateMedical = (ev: React.FormEvent) => {
+  const handleCreateMedical = async (ev: React.FormEvent) => {
     ev.preventDefault();
     try {
-      HrHseService.createMedicalFitness({ ...medForm, nextExamDate: medForm.nextExamDate || undefined });
+      await routedHrHseService.createMedicalFitness({ ...medForm, nextExamDate: medForm.nextExamDate || undefined });
       setShowMedModal(false);
       toast.success('تم تسجيل فحص اللياقة المهنية');
       load();
     } catch (e: any) { toast.error(e?.message || 'فشل التسجيل'); }
   };
 
-  const handleCreateIncident = (ev: React.FormEvent) => {
+  const handleCreateIncident = async (ev: React.FormEvent) => {
     ev.preventDefault();
     try {
-      HrHseService.createIncident({
+      await routedHrHseService.createIncident({
         ...incidentForm,
         machineOrEquipment: incidentForm.machineOrEquipment || undefined,
         witnesses: incidentForm.witnesses || undefined,
@@ -120,9 +123,9 @@ export const HrHsePage: React.FC = () => {
     } catch (e: any) { toast.error(e?.message || 'فشل التسجيل'); }
   };
 
-  const handleSaveInvestigation = () => {
+  const handleSaveInvestigation = async () => {
     if (!showInvestigationModal) return;
-    HrHseService.updateIncidentInvestigation(showInvestigationModal.id, investigationForm.result, investigationForm.corrective);
+    await routedHrHseService.updateIncidentInvestigation(showInvestigationModal.id, investigationForm.result, investigationForm.corrective);
     setShowInvestigationModal(null);
     toast.success('تم تسجيل نتيجة التحقيق والإجراءات التصحيحية');
     load();
@@ -149,10 +152,10 @@ export const HrHsePage: React.FC = () => {
     win.document.close(); win.print();
   };
 
-  const handleCreatePpe = (ev: React.FormEvent) => {
+  const handleCreatePpe = async (ev: React.FormEvent) => {
     ev.preventDefault();
     try {
-      HrHseService.createPpe({
+      await routedHrHseService.createPpe({
         employeeId: ppeForm.employeeId,
         ppeType: ppeForm.ppeType,
         quantity: Number(ppeForm.quantity) || 1,
@@ -261,11 +264,11 @@ export const HrHsePage: React.FC = () => {
                       <td className="py-2 px-3">{r.reportStatus === 'APPROVED' ? 'معتمد' : r.reportStatus === 'UPLOADED' ? 'مرفوع' : 'بانتظار'}</td>
                       <td className="py-2 px-3 flex flex-wrap gap-1">
                         {r.reportStatus === 'PENDING' && (
-                          <button onClick={() => { HrHseService.uploadFitnessReport(r.id); load(); toast.success('تم رفع التقرير'); }}
+                          <button onClick={async () => { await routedHrHseService.uploadFitnessReport(r.id); load(); toast.success('تم رفع التقرير'); }}
                             className="rounded bg-primary/10 text-primary px-2 py-1">رفع تقرير</button>
                         )}
                         {r.reportStatus === 'UPLOADED' && (
-                          <button onClick={() => { HrHseService.approveFitness(r.id); load(); toast.success('تم اعتماد حالة اللياقة'); }}
+                          <button onClick={async () => { await routedHrHseService.approveFitness(r.id); load(); toast.success('تم اعتماد حالة اللياقة'); }}
                             className="rounded bg-success/10 text-success px-2 py-1 flex items-center gap-1">
                             <CheckCircle2 className="h-3 w-3" /> اعتماد اللياقة
                           </button>
@@ -327,7 +330,7 @@ export const HrHsePage: React.FC = () => {
                           <ClipboardList className="h-3 w-3" /> إنشاء تحقيق
                         </button>
                         {inc.status !== 'CLOSED' && (
-                          <button onClick={() => { HrHseService.closeIncident(inc.id); load(); toast.success('تم إغلاق التحقيق'); }}
+                          <button onClick={async () => { await routedHrHseService.closeIncident(inc.id); load(); toast.success('تم إغلاق التحقيق'); }}
                             className="rounded bg-success/10 text-success px-2 py-1">إغلاق</button>
                         )}
                         <button onClick={() => handlePrintIncident(inc)}
@@ -390,17 +393,17 @@ export const HrHsePage: React.FC = () => {
                       <td className="py-2 px-3">{p.receiptSignature || <span className="text-danger">غير موقع</span>}</td>
                       <td className="py-2 px-3 flex flex-wrap gap-1">
                         {!p.receiptSignature && (
-                          <button onClick={() => { HrHseService.recordPpeReceipt(p.id, `وقّع ${empName(p.employeeId)}`); load(); toast.success('تم تسجيل استلام المهمة'); }}
+                          <button onClick={async () => { await routedHrHseService.recordPpeReceipt(p.id, `وقّع ${empName(p.employeeId)}`); load(); toast.success('تم تسجيل استلام المهمة'); }}
                             className="rounded bg-success/10 text-success px-2 py-1 flex items-center gap-1">
                             <UserCheck className="h-3 w-3" /> تسجيل استلام
                           </button>
                         )}
                         {p.status === 'ISSUED' && (
-                          <button onClick={() => { HrHseService.requestPpeReplacement(p.id); load(); toast.success('تم تقديم طلب الاستبدال'); }}
+                          <button onClick={async () => { await routedHrHseService.requestPpeReplacement(p.id); load(); toast.success('تم تقديم طلب الاستبدال'); }}
                             className="rounded bg-warning/10 text-warning px-2 py-1">طلب استبدال</button>
                         )}
                         {p.status !== 'RETURNED' && (
-                          <button onClick={() => { HrHseService.returnPpe(p.id); load(); toast.info('تم تسجيل إرجاع المهمة'); }}
+                          <button onClick={async () => { await routedHrHseService.returnPpe(p.id); load(); toast.info('تم تسجيل إرجاع المهمة'); }}
                             className="rounded border border-line px-2 py-1">إرجاع</button>
                         )}
                       </td>

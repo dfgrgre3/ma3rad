@@ -19,6 +19,7 @@ import { EmployeeService, Employee } from '../../../services/domains/hr/Employee
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { useTabPermissions } from '../../../hooks/domains/auth/useTabPermissions';
 import { StatCard as UiStatCard } from '../../../components/ui/Card';
+import { createRoutedEmployeeClearanceService } from '../../../services/domains/hr/hrLanOps';
 
 
 const statTone = (cls: string): 'default' | 'success' | 'danger' | 'warning' =>
@@ -82,6 +83,8 @@ const categoryLabel: Record<string, string> = {
   ADMINISTRATIVE: 'إدارية',
 };
 
+
+const routedEmployeeClearanceService = createRoutedEmployeeClearanceService();
 
 export const EmployeeClearancePage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('requests');
@@ -149,11 +152,11 @@ export const EmployeeClearancePage: React.FC = () => {
     }
   }, [selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const run = (action: () => void, success?: string) => {
+  const run = async (action: () => unknown, success?: string) => {
     setError(null);
     setNotice(null);
     try {
-      action();
+      await action();
       if (success) setNotice(success);
       load();
     } catch (e: any) {
@@ -169,8 +172,8 @@ export const EmployeeClearancePage: React.FC = () => {
   const createClearance = () => {
     if (!form.employeeId) { setError('يجب اختيار الموظف.'); return; }
     if (!form.reason.trim()) { setError('سبب إنهاء الخدمة مطلوب.'); return; }
-    run(() => {
-      const created = EmployeeClearanceService.createEmployeeClearance({
+    run(async () => {
+      const created = await routedEmployeeClearanceService.createEmployeeClearance({
         employeeId: form.employeeId,
         terminationDate: form.terminationDate,
         reason: form.reason.trim(),
@@ -182,7 +185,7 @@ export const EmployeeClearancePage: React.FC = () => {
 
   const updateItem = (item: ClearanceChecklistItem, status: ClearanceItemStatus) => {
     if (!selected) return;
-    run(() => EmployeeClearanceService.updateChecklistItem(selected.id, item.id, {
+    run(() => routedEmployeeClearanceService.updateChecklistItem(selected.id, item.id, {
       status,
       notes: notesDraft[item.id] || undefined,
     }), 'تم تحديث بند قائمة التحقق.');
@@ -190,7 +193,7 @@ export const EmployeeClearancePage: React.FC = () => {
 
   const saveItemNotes = (item: ClearanceChecklistItem) => {
     if (!selected) return;
-    run(() => EmployeeClearanceService.updateChecklistItem(selected.id, item.id, {
+    run(() => routedEmployeeClearanceService.updateChecklistItem(selected.id, item.id, {
       status: item.status,
       notes: notesDraft[item.id] || undefined,
     }), 'تم حفظ الملاحظات.');
@@ -199,32 +202,32 @@ export const EmployeeClearancePage: React.FC = () => {
   const approve = () => {
     if (!selected) return;
     if (!window.confirm('اعتماد إخلاء الطرف نهائياً؟')) return;
-    run(() => EmployeeClearanceService.approveClearance(selected.id), 'تم اعتماد إخلاء الطرف.');
+    run(() => routedEmployeeClearanceService.approveClearance(selected.id), 'تم اعتماد إخلاء الطرف.');
   };
 
   const reject = () => {
     if (!selected) return;
     const reason = window.prompt('سبب رفض إخلاء الطرف:');
     if (!reason?.trim()) return;
-    run(() => EmployeeClearanceService.rejectClearance(selected.id, reason.trim()), 'تم رفض الطلب.');
+    run(() => routedEmployeeClearanceService.rejectClearance(selected.id, reason.trim()), 'تم رفض الطلب.');
   };
 
   const cancel = () => {
     if (!selected) return;
     if (!window.confirm('إلغاء طلب إخلاء الطرف؟')) return;
-    run(() => EmployeeClearanceService.cancelClearance(selected.id), 'تم إلغاء الطلب.');
+    run(() => routedEmployeeClearanceService.cancelClearance(selected.id), 'تم إلغاء الطلب.');
   };
 
   const issueCertificate = () => {
     if (!selected) return;
     if (!window.confirm('إصدار شهادة إخلاء الطرف؟')) return;
-    run(() => EmployeeClearanceService.issueClearanceCertificate(selected.id), 'تم إصدار الشهادة.');
+    run(() => routedEmployeeClearanceService.issueClearanceCertificate(selected.id), 'تم إصدار الشهادة.');
   };
 
   const saveInterview = () => {
     if (!selected) return;
     if (!interviewForm.interviewerId) { setError('يجب اختيار مسؤول المقابلة.'); return; }
-    run(() => EmployeeClearanceService.createExitInterview({
+    run(() => routedEmployeeClearanceService.createExitInterview({
       clearanceId: selected.id,
       interviewerId: interviewForm.interviewerId,
       interviewDate: interviewForm.interviewDate,
@@ -344,10 +347,10 @@ export const EmployeeClearancePage: React.FC = () => {
                         <span className="flex flex-wrap gap-1">
                           <button onClick={() => openFollowup(clearance)} className="rounded border border-success-border px-2 py-1 text-[10px] font-bold text-success hover:bg-success-soft">متابعة</button>
                           {clearance.status === 'CLEARED' && !clearance.clearanceCertificateIssued && (
-                            <button onClick={() => { setSelectedId(clearance.id); run(() => EmployeeClearanceService.issueClearanceCertificate(clearance.id), 'تم إصدار الشهادة.'); }} className="rounded border border-success-border px-2 py-1 text-[10px] font-bold text-success hover:bg-success-soft">شهادة</button>
+                            <button onClick={() => { setSelectedId(clearance.id); run(() => routedEmployeeClearanceService.issueClearanceCertificate(clearance.id), 'تم إصدار الشهادة.'); }} className="rounded border border-success-border px-2 py-1 text-[10px] font-bold text-success hover:bg-success-soft">شهادة</button>
                           )}
                           {clearance.status !== 'CLEARED' && clearance.status !== 'CANCELLED' && (
-                            <button onClick={() => { if (window.confirm('إلغاء الطلب؟')) run(() => EmployeeClearanceService.cancelClearance(clearance.id), 'تم إلغاء الطلب.'); }} className="rounded border border-danger-border px-2 py-1 text-[10px] font-bold text-danger hover:bg-danger-soft" aria-label="إلغاء"><Trash2 className="h-3 w-3" /></button>
+                            <button onClick={() => { if (window.confirm('إلغاء الطلب؟')) run(() => routedEmployeeClearanceService.cancelClearance(clearance.id), 'تم إلغاء الطلب.'); }} className="rounded border border-danger-border px-2 py-1 text-[10px] font-bold text-danger hover:bg-danger-soft" aria-label="إلغاء"><Trash2 className="h-3 w-3" /></button>
                           )}
                         </span>
                       ),

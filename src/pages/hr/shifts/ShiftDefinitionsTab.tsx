@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { createRoutedShiftManagement } from '../../../services/domains/hr/hrLanOps';
 import { Plus, Copy, CheckCircle, PauseCircle, Edit2, Clock } from 'lucide-react';
 import { DatabaseManager } from '../../../database/databaseManager';
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
 
 const db = DatabaseManager.getInstance();
+const routedShifts = createRoutedShiftManagement();
 const branchAccess = new BranchAccessService();
 import {
   getShiftTemplates,
@@ -45,12 +47,12 @@ export const ShiftDefinitionsTab: React.FC = () => {
     load();
   }, []);
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing?.name || !editing.startTime || !editing.endTime) return;
     try {
       setError(null);
-      saveShiftTemplate(db, branchAccess, {
+      await routedShifts.saveShiftTemplate({
         ...editing,
         name: editing.name,
         startTime: editing.startTime,
@@ -269,8 +271,8 @@ export const ShiftDefinitionsTab: React.FC = () => {
                       <button
                         type="button"
                         title="تكرار قالب"
-                        onClick={() => {
-                          duplicateShiftTemplate(db, branchAccess, t.id);
+                        onClick={async () => {
+                          await routedShifts.duplicateShiftTemplate(t.id);
                           load();
                         }}
                         className="p-1.5 rounded hover:bg-surface-muted text-ink-secondary"
@@ -281,8 +283,8 @@ export const ShiftDefinitionsTab: React.FC = () => {
                         <button
                           type="button"
                           title="اعتماد"
-                          onClick={() => {
-                            updateShiftTemplateStatus(db, branchAccess, t.id, 'approved');
+                          onClick={async () => {
+                            await routedShifts.updateShiftTemplateStatus(t.id, 'approved');
                             load();
                           }}
                           className="p-1.5 rounded hover:bg-success-soft text-success"
@@ -294,8 +296,8 @@ export const ShiftDefinitionsTab: React.FC = () => {
                         <button
                           type="button"
                           title="إيقاف قالب"
-                          onClick={() => {
-                            updateShiftTemplateStatus(db, branchAccess, t.id, 'inactive');
+                          onClick={async () => {
+                            await routedShifts.updateShiftTemplateStatus(t.id, 'inactive');
                             load();
                           }}
                           className="p-1.5 rounded hover:bg-danger-soft text-danger"

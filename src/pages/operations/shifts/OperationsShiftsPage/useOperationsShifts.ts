@@ -120,10 +120,11 @@ export function useOperationsShifts() {
     setSwapRequests(service.getShiftSwapRequests(currentScheduleRange.from, currentScheduleRange.to));
   }, [currentScheduleRange]);
 
-  const loadAll = useCallback(() => {
+  const loadAll = useCallback(async () => {
     try {
       setLoading(true);
-      service.syncShiftLifecycle();
+      // Best-effort: on a LAN client this runs on the Host; an unreachable Host must not block loading the board.
+      try { await service.syncShiftLifecycle(); } catch { /* keep showing the last snapshot */ }
       loadBoard();
       loadSettings();
     } catch (e: any) {
@@ -142,10 +143,10 @@ export function useOperationsShifts() {
     catch (reason) { notify(reason instanceof Error ? reason.message : 'تعذر تحميل الجدول.', true); }
   }, [loadSchedule, notify, tab]);
 
-  const run = useCallback(async (key: string, action: () => void, success: string) => {
+  const run = useCallback(async (key: string, action: () => void | Promise<unknown>, success: string) => {
     try {
       setBusy(key);
-      action();
+      await action();
       notify(success);
       loadBoard();
       loadSettings();
@@ -200,8 +201,8 @@ export function useOperationsShifts() {
   }), [shifts]);
 
   const saveDefinition = () => {
-    run('definition', () => {
-      service.saveShiftDefinition({
+    run('definition', async () => {
+      await service.saveShiftDefinition({
         id: definitionForm.id || undefined,
         name: definitionForm.name,
         department: definitionForm.department,
@@ -223,8 +224,8 @@ export function useOperationsShifts() {
   };
 
   const saveAssignment = () => {
-    run('assignment', () => {
-      service.assignEmployee({
+    run('assignment', async () => {
+      await service.assignEmployee({
         definitionId: assignmentForm.definitionId,
         employeeId: assignmentForm.employeeId,
         role: assignmentForm.role,
@@ -235,8 +236,8 @@ export function useOperationsShifts() {
     }, 'تم تعيين الموظف على الوردية.');
   };
 
-  const generateSchedule = () => run('schedule', () => {
-    setScheduleResult(service.generateWorkforceSchedule(
+  const generateSchedule = () => run('schedule', async () => {
+    setScheduleResult(await service.generateWorkforceSchedule(
       currentScheduleRange.from,
       currentScheduleRange.to
     ));
@@ -244,8 +245,8 @@ export function useOperationsShifts() {
 
   const replaceAbsentStaff = () => {
     if (!detail || !replacementForm.absentEmployeeId || !replacementForm.replacementEmployeeId) return;
-    run('replacement', () => {
-      service.replaceAbsentStaff(
+    run('replacement', async () => {
+      await service.replaceAbsentStaff(
         detail.shift.id,
         replacementForm.absentEmployeeId,
         replacementForm.replacementEmployeeId,
@@ -255,8 +256,8 @@ export function useOperationsShifts() {
     }, 'تم تعيين البديل وربط حضوره بالوردية.');
   };
 
-  const submitSwapRequest = () => run('swap-request', () => {
-    service.requestShiftSwap(swapForm);
+  const submitSwapRequest = () => run('swap-request', async () => {
+    await service.requestShiftSwap(swapForm);
     setSwapForm(initialSwapForm());
   }, 'تم إرسال طلب التبديل للموافقة.');
 

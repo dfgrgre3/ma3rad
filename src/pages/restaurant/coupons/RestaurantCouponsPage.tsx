@@ -14,6 +14,7 @@ import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { createRoutedRestaurantEngagementService } from '../../../services/domains/restaurant/restaurantCrmLanOps';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 
@@ -35,7 +36,7 @@ interface CouponForm {
 
 export const RestaurantCouponsPage: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new RestaurantEngagementService(), []);
+  const service = useMemo(() => createRoutedRestaurantEngagementService(), []);
   const [loading, setLoading] = useState(true);
   const [coupons, setCoupons] = useState<RestaurantCoupon[]>([]);
   const [form, setForm] = useState<CouponForm | null>(null);
@@ -52,10 +53,10 @@ export const RestaurantCouponsPage: React.FC = () => {
   useEffect(() => { load(); }, []);
   const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
 
-  const save = () => {
+  const save = async () => {
     if (!form?.code.trim()) { toast.error('كود الكوبون مطلوب.'); return; }
     try {
-      service.saveCoupon({
+      await service.saveCoupon({
         id: form.id, code: form.code, type: form.type,
         percentValue: form.type === 'PERCENT' ? form.percentValue : undefined,
         value: form.type === 'FIXED' ? form.value : undefined,
@@ -95,9 +96,9 @@ export const RestaurantCouponsPage: React.FC = () => {
             value: c.value, minOrder: c.minOrder, maxUses: c.maxUses,
             startsAt: c.startsAt ?? '', endsAt: c.endsAt ?? '', isActive: c.isActive,
           })}><Pencil className="h-3.5 w-3.5" /></Button>
-          <Button size="sm" variant="ghost" onClick={() => {
+          <Button size="sm" variant="ghost" onClick={async () => {
             try {
-              service.saveCoupon({
+              await service.saveCoupon({
                 id: c.id, code: c.code, type: c.type, percentValue: c.percentValue ?? undefined,
                 value: c.value, minOrder: c.minOrder, maxUses: c.maxUses,
                 startsAt: c.startsAt ?? undefined, endsAt: c.endsAt ?? undefined, isActive: !c.isActive,
@@ -221,11 +222,11 @@ export const RestaurantCouponsPage: React.FC = () => {
         message={`حذف الكوبون ${deleteTarget?.code ?? ''}؟`}
         confirmLabel="حذف"
         onClose={() => setDeleteTarget(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           const target = deleteTarget;
           setDeleteTarget(null);
           if (!target) return;
-          try { service.deleteCoupon(target.id); toast.success('تم الحذف.'); load(); }
+          try { await service.deleteCoupon(target.id); toast.success('تم الحذف.'); load(); }
           catch (e) { toast.error(e instanceof Error ? e.message : 'فشل الحذف.'); }
         }}
       />

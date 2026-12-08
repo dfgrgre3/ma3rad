@@ -10,6 +10,8 @@ const { createFileLogger, registerProcessErrorHandlers } = require('./diagnostic
 try { app.commandLine.appendSwitch('enable-logging'); } catch { /* app may be unavailable */ }
 const safeStorageCompat = require('./safeStorageCompat');
 const { registerPrintingHandlers } = require('./printing');
+const { registerEtaSignerHandlers } = require('./etaSigner');
+const { registerScaleHandlers } = require('./scaleReader');
 const {
   registerDatabaseHandlers,
   decryptDatabaseBytes,
@@ -435,6 +437,8 @@ registerDocumentHandlers({
   ipcMain, validateIpcSender, path, fs, fsSync, shell, dialog, app, safeStorage, appDataDir: APP_DATA_DIR,
 });
 registerPrintingHandlers({ ipcMain, validateIpcSender, appDataDir: APP_DATA_DIR, MAX_PRINT_DATA });
+registerEtaSignerHandlers({ ipcMain, validateIpcSender, appDataDir: APP_DATA_DIR });
+registerScaleHandlers({ ipcMain, validateIpcSender });
 registerNotificationHandlers({ ipcMain, validateIpcSender });
 registerDeviceHubHandlers({
   ipcMain,

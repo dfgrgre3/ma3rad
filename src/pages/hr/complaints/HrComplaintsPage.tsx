@@ -20,6 +20,7 @@ import {
   type InvestigationRecord,
   type InvestigationStatus,
 } from '../../../services/domains/hr/HrComplaintsService';
+import { createRoutedHrComplaintsService } from '../../../services/domains/hr/hrLanOps';
 
 type MainTab = 'complaints' | 'investigations';
 
@@ -57,6 +58,8 @@ const RESP_TYPE_LABELS = {
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
+
+const routedHrComplaintsService = createRoutedHrComplaintsService();
 
 export const HrComplaintsPage: React.FC = () => {
   const toast = useToast();
@@ -135,49 +138,49 @@ export const HrComplaintsPage: React.FC = () => {
     }
   };
 
-  const handleCreateComplaint = (e: React.FormEvent) => {
+  const handleCreateComplaint = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      HrComplaintsService.createComplaint(complaintForm);
+      await routedHrComplaintsService.createComplaint(complaintForm);
       setShowComplaintModal(false);
       toast.success('تم تقديم الشكوى بنجاح');
       load();
     } catch (err: any) { toast.error(err?.message || 'فشل إنشاء الشكوى'); }
   };
 
-  const handleAssign = () => {
+  const handleAssign = async () => {
     if (!showAssignModal || !assignTo.trim()) return;
-    HrComplaintsService.assignComplaint(showAssignModal.id, assignTo.trim());
+    await routedHrComplaintsService.assignComplaint(showAssignModal.id, assignTo.trim());
     setShowAssignModal(null); setAssignTo('');
     toast.success('تم تعيين المسؤول عن الشكوى'); load();
   };
 
-  const handleRefer = () => {
+  const handleRefer = async () => {
     if (!showReferModal || !referTo.trim()) return;
-    HrComplaintsService.updateComplaintStatus(showReferModal.id, 'REFERRED', { referredTo: referTo.trim() });
+    await routedHrComplaintsService.updateComplaintStatus(showReferModal.id, 'REFERRED', { referredTo: referTo.trim() });
     setShowReferModal(null); setReferTo('');
     toast.success('تم تحويل الشكوى للإدارة المختصة'); load();
   };
 
-  const handleSettle = () => {
+  const handleSettle = async () => {
     if (!showSettleModal || !settlementNotes.trim()) return;
-    HrComplaintsService.updateComplaintStatus(showSettleModal.id, 'RESOLVED', { settlementNotes: settlementNotes.trim() });
+    await routedHrComplaintsService.updateComplaintStatus(showSettleModal.id, 'RESOLVED', { settlementNotes: settlementNotes.trim() });
     setShowSettleModal(null); setSettlementNotes('');
     toast.success('تم اعتماد تسوية الشكوى'); load();
   };
 
-  const handleAddResponse = () => {
+  const handleAddResponse = async () => {
     if (!showResponseModal || !responseText.trim()) return;
-    HrComplaintsService.addResponse({ complaintId: showResponseModal.id, responseText: responseText.trim(), responseType });
+    await routedHrComplaintsService.addResponse({ complaintId: showResponseModal.id, responseText: responseText.trim(), responseType });
     setResponses((prev) => ({ ...prev, [showResponseModal.id]: HrComplaintsService.getResponses(showResponseModal.id) }));
     setShowResponseModal(null); setResponseText('');
     toast.success('تم إضافة الرد');
   };
 
-  const handleCreateInvestigation = (e: React.FormEvent) => {
+  const handleCreateInvestigation = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      HrComplaintsService.createInvestigation({
+      await routedHrComplaintsService.createInvestigation({
         complaintId: invForm.complaintId || undefined,
         parties: invForm.parties,
         responsibleName: invForm.responsibleName,
@@ -189,15 +192,15 @@ export const HrComplaintsPage: React.FC = () => {
     } catch (err: any) { toast.error(err?.message || 'فشل إنشاء التحقيق'); }
   };
 
-  const handleSaveInvDetail = () => {
+  const handleSaveInvDetail = async () => {
     if (!showInvDetailModal) return;
-    HrComplaintsService.updateInvestigationDetails(showInvDetailModal.id, invDetail);
+    await routedHrComplaintsService.updateInvestigationDetails(showInvDetailModal.id, invDetail);
     setShowInvDetailModal(null);
     toast.success('تم حفظ تفاصيل التحقيق'); load();
   };
 
-  const handleApproveInvestigation = (id: string) => {
-    HrComplaintsService.approveInvestigation(id);
+  const handleApproveInvestigation = async (id: string) => {
+    await routedHrComplaintsService.approveInvestigation(id);
     toast.success('تم الاعتماد النهائي للتحقيق'); load();
   };
 
@@ -291,15 +294,15 @@ export const HrComplaintsPage: React.FC = () => {
                             )}
                             {/* Info request */}
                             {!['CLOSED', 'RESOLVED'].includes(c.status) && (
-                              <button onClick={() => {
-                                HrComplaintsService.updateComplaintStatus(c.id, 'INFO_REQUESTED');
+                              <button onClick={async () => {
+                                await routedHrComplaintsService.updateComplaintStatus(c.id, 'INFO_REQUESTED');
                                 load(); toast.info('تم إرسال طلب المعلومات الإضافية');
                               }} className="rounded border border-line px-2 py-1">طلب معلومات</button>
                             )}
                             {/* Investigate */}
                             {!['CLOSED', 'RESOLVED'].includes(c.status) && (
-                              <button onClick={() => {
-                                HrComplaintsService.updateComplaintStatus(c.id, 'INVESTIGATING');
+                              <button onClick={async () => {
+                                await routedHrComplaintsService.updateComplaintStatus(c.id, 'INVESTIGATING');
                                 setInvForm((prev) => ({ ...prev, complaintId: c.id }));
                                 setShowInvModal(true);
                                 load();
@@ -328,15 +331,15 @@ export const HrComplaintsPage: React.FC = () => {
                             )}
                             {/* Close */}
                             {c.status === 'RESOLVED' && (
-                              <button onClick={() => {
-                                HrComplaintsService.updateComplaintStatus(c.id, 'CLOSED');
+                              <button onClick={async () => {
+                                await routedHrComplaintsService.updateComplaintStatus(c.id, 'CLOSED');
                                 load(); toast.success('تم إغلاق الشكوى');
                               }} className="rounded bg-surface-muted border border-line px-2 py-1">إغلاق</button>
                             )}
                             {/* Reopen */}
                             {c.status === 'CLOSED' && (
-                              <button onClick={() => {
-                                HrComplaintsService.updateComplaintStatus(c.id, 'REOPENED');
+                              <button onClick={async () => {
+                                await routedHrComplaintsService.updateComplaintStatus(c.id, 'REOPENED');
                                 load(); toast.info('تم إعادة فتح الشكوى');
                               }} className="rounded bg-danger/10 text-danger px-2 py-1 flex items-center gap-1">
                                 <RefreshCw className="h-3 w-3" /> إعادة فتح

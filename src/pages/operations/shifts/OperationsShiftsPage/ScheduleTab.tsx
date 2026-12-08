@@ -178,10 +178,10 @@ export const ScheduleTab: FC<ScheduleTabProps> = ({ state }) => {
               {canManage && request.status === 'PENDING' && (
                 <span className="flex gap-2">
                   <button type="button" onClick={() => run(`swap-${request.id}`,
-                    () => service.decideShiftSwap(request.id, true), 'تم اعتماد التبديل.')}
+                    async () => await service.decideShiftSwap(request.id, true), 'تم اعتماد التبديل.')}
                     className="rounded bg-success-soft px-2 py-1 text-success font-bold">اعتماد</button>
                   <button type="button" onClick={() => run(`swap-${request.id}`,
-                    () => service.decideShiftSwap(request.id, false), 'تم رفض الطلب.')}
+                    async () => await service.decideShiftSwap(request.id, false), 'تم رفض الطلب.')}
                     className="rounded bg-danger-soft px-2 py-1 text-danger font-bold">رفض</button>
                 </span>
               )}

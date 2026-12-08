@@ -57,7 +57,9 @@ export interface AuditDiscrepancy {
 
 export interface CheckResult {
   check: string;
-  status: 'PASS' | 'DISCREPANCY' | 'ERROR';
+  status: 'PASS' | 'DISCREPANCY' | 'ERROR' | 'SKIPPED';
+  /** BRANCH: filtered to the run's branch. GLOBAL: company-wide ledger, not branch-filterable. */
+  scope?: 'BRANCH' | 'GLOBAL';
   scanned: number;
   discrepancies: AuditDiscrepancy[];
   error?: string;
@@ -102,6 +104,9 @@ export class ConsistencyAuditService {
     const actor = this.requireView();
     const runType = options.runType || 'FULL';
     const branchId = options.branchId ?? this.branchAccess.getCurrentBranchId(actor);
+    if (branchId) this.branchAccess.requireBranchAuthorization(branchId, actor);
+    // Users limited to specific branches must not see company-wide ledger results.
+    const restricted = this.branchAccess.getAccessibleBranchIds(actor) !== null;
     const warehouseId = options.warehouseId || null;
     const startedAt = new Date().toISOString();
     const runId = `rr_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
@@ -122,7 +127,7 @@ export class ConsistencyAuditService {
       checks.push(() => this.checkJournalBalanceIntegrity(branchId));
     }
     if (runType === 'FULL' || runType === 'GL_VS_JOURNAL') {
-      checks.push(() => this.checkGlVsJournal(branchId));
+      checks.push(() => restricted ? this.skippedGlobal('GL_VS_JOURNAL') : this.markScope(this.checkGlVsJournal(branchId), 'GLOBAL'));
     }
     if (runType === 'FULL' || runType === 'STOCK_VS_TRANSACTIONS') {
       checks.push(() => this.checkStockVsTransactions(branchId, warehouseId));
@@ -131,20 +136,21 @@ export class ConsistencyAuditService {
       checks.push(() => this.checkStockVsBatches(branchId, warehouseId));
     }
     if (runType === 'FULL' || runType === 'INVENTORY_VS_GL') {
-      checks.push(() => this.checkInventoryVsGl(warehouseId));
+      checks.push(() => restricted ? this.skippedGlobal('INVENTORY_VS_GL') : this.markScope(this.checkInventoryVsGl(warehouseId), 'GLOBAL'));
     }
 
     const applicable = getApplicableAuditChecks();
     const wants = (type: AuditRunType) => applicable.includes(type) && (runType === 'FULL' || runType === type);
     if (wants('SALES_INVOICE_BALANCE')) checks.push(() => this.checkSalesInvoiceBalance(branchId));
     if (wants('PURCHASE_INVOICE_BALANCE')) checks.push(() => this.checkPurchaseInvoiceBalance(branchId));
-    if (wants('INSTALLMENT_PLAN_INTEGRITY')) checks.push(() => this.checkInstallmentPlans());
+    if (wants('INSTALLMENT_PLAN_INTEGRITY')) checks.push(() => this.checkInstallmentPlans(branchId));
     if (wants('PRODUCTION_ORDER_INTEGRITY')) checks.push(() => this.checkProductionOrders(branchId));
 
     const discrepancies: AuditDiscrepancy[] = [];
     for (const run of checks) {
       try {
         const result = run();
+        if (!result.scope) result.scope = 'BRANCH';
         results[result.check] = result;
         discrepancies.push(...result.discrepancies);
       } catch (error) {
@@ -211,31 +217,52 @@ export class ConsistencyAuditService {
     }
   }
   public listRuns(limit = 50): Array<Record<string, unknown>> {
-    this.requireView();
+    const actor = this.requireView();
+    const runScope = this.runVisibilityScope(actor);
     return this.db.query<Record<string, unknown>>(
       `SELECT id, run_type AS runType, scope, branch_id AS branchId, warehouse_id AS warehouseId,
               started_at AS startedAt, finished_at AS finishedAt, status,
               LENGTH(discrepancies_json) AS discrepancyBytes, triggered_by AS triggeredBy
-       FROM reconciliation_runs ORDER BY created_at DESC LIMIT ?`,
-      [Math.max(1, Math.min(500, limit))],
+       FROM reconciliation_runs WHERE ${runScope.clause} ORDER BY created_at DESC LIMIT ?`,
+      [...runScope.params, Math.max(1, Math.min(500, limit))],
     );
   }
 
   public getRun(id: string): Record<string, unknown> | null {
-    this.requireView();
+    const actor = this.requireView();
+    const runScope = this.runVisibilityScope(actor);
     const row = this.db.query<Record<string, unknown>>(
       `SELECT id, run_type AS runType, scope, branch_id AS branchId, warehouse_id AS warehouseId,
               started_at AS startedAt, finished_at AS finishedAt, status,
               summary_json AS summaryJson, discrepancies_json AS discrepanciesJson,
               triggered_by AS triggeredBy, created_at AS createdAt
-       FROM reconciliation_runs WHERE id = ?`,
-      [id],
+       FROM reconciliation_runs WHERE id = ? AND ${runScope.clause}`,
+      [id, ...runScope.params],
     )[0];
     if (!row) return null;
     return {
       ...row,
       summary: row.summaryJson ? JSON.parse(String(row.summaryJson)) : {},
       discrepancies: row.discrepanciesJson ? JSON.parse(String(row.discrepanciesJson)) : [],
+    };
+  }
+
+  /** Unrestricted users see every run; branch-limited users only runs of their branches. */
+  private runVisibilityScope(actor: ReturnType<typeof AuthService.getCurrentUser> & object): { clause: string; params: string[] } {
+    const allowed = this.branchAccess.getAccessibleBranchIds(actor as never);
+    if (allowed === null) return { clause: '1 = 1', params: [] };
+    if (!allowed.length) return { clause: '1 = 0', params: [] };
+    return { clause: `branch_id IN (${allowed.map(() => '?').join(', ')})`, params: allowed };
+  }
+
+  private markScope(result: CheckResult, scope: 'BRANCH' | 'GLOBAL'): CheckResult {
+    return { ...result, scope };
+  }
+
+  private skippedGlobal(check: string): CheckResult {
+    return {
+      check, status: 'SKIPPED', scope: 'GLOBAL', scanned: 0, discrepancies: [],
+      error: 'فحص على مستوى الشركة غير متاح لمستخدم مقيّد بفروع محددة',
     };
   }
 
@@ -269,11 +296,15 @@ export class ConsistencyAuditService {
 
   /** Open balance on a supplier invoice must equal total - paid. */
   private checkPurchaseInvoiceBalance(branchId: string | null): CheckResult {
-    void branchId;
     const rows = this.db.query<Record<string, unknown>>(
-      `SELECT id, invoice_number AS invoiceNumber, total_amount / 100.0 AS total,
-              paid_amount / 100.0 AS paid, remaining_amount / 100.0 AS remaining
-       FROM purchase_invoices`,
+      `SELECT pi.id, pi.invoice_number AS invoiceNumber, pi.total_amount / 100.0 AS total,
+              pi.paid_amount / 100.0 AS paid, pi.remaining_amount / 100.0 AS remaining
+       FROM purchase_invoices pi
+       JOIN warehouses w ON w.id = pi.warehouse_id
+       WHERE 1 = 1 ${branchId
+         ? 'AND (w.branch_id = ? OR EXISTS (SELECT 1 FROM branch_warehouses bw WHERE bw.warehouse_id = w.id AND bw.branch_id = ?))'
+         : ''}`,
+      branchId ? [branchId, branchId] : [],
     );
     const discrepancies: AuditDiscrepancy[] = [];
     for (const r of rows) {
@@ -291,12 +322,14 @@ export class ConsistencyAuditService {
   }
 
   /** Plan paid amount must equal the sum of its installments' paid amounts. */
-  private checkInstallmentPlans(): CheckResult {
+  private checkInstallmentPlans(branchId: string | null): CheckResult {
     const rows = this.db.query<Record<string, unknown>>(
       `SELECT p.id, p.plan_number AS planNumber, p.paid_amount / 100.0 AS planPaid,
               COALESCE((SELECT SUM(i.paid_amount) FROM installments i WHERE i.plan_id = p.id), 0) / 100.0 AS installmentsPaid
        FROM installment_plans p
-       WHERE p.status != 'CANCELLED'`,
+       WHERE p.status != 'CANCELLED'
+       ${branchId ? 'AND p.invoice_id IN (SELECT id FROM sales_invoices WHERE branch_id = ?)' : ''}`,
+      branchId ? [branchId] : [],
     );
     const discrepancies: AuditDiscrepancy[] = [];
     for (const r of rows) {
@@ -445,7 +478,7 @@ export class ConsistencyAuditService {
        LEFT JOIN (
          SELECT it.warehouse_id, it.product_id, SUM(${balanceSql}) AS ledgerQty
          FROM inventory_transactions it
-         AND COALESCE(it.reference_type, '') NOT IN ('SPECIAL_STOCK_SALE', 'SPECIAL_STOCK_SALE_VOID', 'SPECIAL_STOCK_RETURN', 'SPECIAL_STOCK_RETURN_HOLD')
+         WHERE COALESCE(it.reference_type, '') NOT IN ('SPECIAL_STOCK_SALE', 'SPECIAL_STOCK_SALE_VOID', 'SPECIAL_STOCK_RETURN', 'SPECIAL_STOCK_RETURN_HOLD')
          GROUP BY it.warehouse_id, it.product_id
        ) m ON m.warehouse_id = ws.warehouse_id AND m.product_id = ws.product_id
        WHERE 1 = 1 ${whBranchClause} ${whFilter}`,
@@ -480,7 +513,7 @@ export class ConsistencyAuditService {
        FROM (
          SELECT it.warehouse_id, it.product_id, SUM(${balanceSql}) AS ledgerQty
          FROM inventory_transactions it
-         AND COALESCE(it.reference_type, '') NOT IN ('SPECIAL_STOCK_SALE', 'SPECIAL_STOCK_SALE_VOID', 'SPECIAL_STOCK_RETURN', 'SPECIAL_STOCK_RETURN_HOLD')
+         WHERE COALESCE(it.reference_type, '') NOT IN ('SPECIAL_STOCK_SALE', 'SPECIAL_STOCK_SALE_VOID', 'SPECIAL_STOCK_RETURN', 'SPECIAL_STOCK_RETURN_HOLD')
          GROUP BY it.warehouse_id, it.product_id
        ) m
        JOIN warehouses w ON w.id = m.warehouse_id

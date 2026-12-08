@@ -255,7 +255,7 @@ export class DataAdminTransferService extends DataAdminBaseService {
         }
         if (primaryKeys.length > 0) {
           const keyValues = primaryKeys.map((column) => row[column.name]);
-          if (keyValues.some((value) => value === null || value === undefined || value === '')) {
+          if (keyValues.some((value) => value === null || value === undefined)) {
             throw new Error(`المفتاح الأساسي مفقود في أحد سجلات الورقة «${sheet.name}».`);
           }
           const key = JSON.stringify(keyValues);

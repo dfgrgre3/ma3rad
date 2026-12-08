@@ -9,7 +9,7 @@ import {
 import {
   OrderService, Order, OrderStatus, OrderStatusEntry,
 } from '../../../services/domains/sales/OrderService';
-import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { ApprovalService, type ApprovalRequest } from '../../../services/domains/approvals/ApprovalService';
 import { DocumentCommentsService, type DocumentComment } from '../../../services/domains/documents/DocumentCommentsService';
 import { DocumentService } from '../../../services/domains/documents/DocumentService';
@@ -67,7 +67,7 @@ export const OrderDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const toast = useToast();
   const service = useMemo(() => new OrderService(), []);
-  const manufacturingService = useMemo(() => new ManufacturingService(), []);
+  const manufacturingService = useMemo(() => createRoutedManufacturingService(), []);
   const approvalService = useMemo(() => new ApprovalService(), []);
   const commentsService = useMemo(() => new DocumentCommentsService(), []);
   const documentService = useMemo(() => new DocumentService(), []);
@@ -330,14 +330,14 @@ export const OrderDetailPage: React.FC = () => {
     }
   };
 
-  const sendNeedsToProduction = () => {
+  const sendNeedsToProduction = async () => {
     if (!order) return;
     const full = service.getOrder(order.id) || order;
     let created = 0, skipped = 0, failed = 0;
     const errors: string[] = [];
     for (const item of full.items || []) {
       try {
-        manufacturingService.createProductionOrderFromSalesItem(item.id, {
+        await manufacturingService.createProductionOrderFromSalesItem(item.id, {
           dueDate: full.expectedDeliveryDate || undefined,
         });
         created += 1;

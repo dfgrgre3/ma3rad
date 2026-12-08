@@ -7,7 +7,7 @@ import {
   Search, UserRound, UserRoundCheck, Users, X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { RecruitmentService } from '../../../services/domains/hr/RecruitmentService';
+import { createRoutedRecruitmentService } from '../../../services/domains/hr/hrLanOps';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { usePageAccess } from '../../../hooks/domains/licensing/usePageAccess';
 import { useToast } from '../../../components/ui/Toast';
@@ -141,7 +141,7 @@ function SummaryCard({ label, value, icon: Icon, tone }: {
 export const RecruitmentPage: React.FC = () => {
   const newJobLabel = useBusinessTerm('actions.newJobPosting');
   const newCandidateLabel = useBusinessTerm('actions.newCandidate');
-  const service = useMemo(() => new RecruitmentService(), []);
+  const service = useMemo(() => createRoutedRecruitmentService(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('hr.recruitment.manage');
@@ -228,11 +228,11 @@ export const RecruitmentPage: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const submitJob = (event: React.FormEvent) => {
+  const submitJob = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
     try {
-      service.createJob({
+      await service.createJob({
         title: jobForm.title,
         department: jobForm.department,
         location: jobForm.location,
@@ -289,7 +289,7 @@ export const RecruitmentPage: React.FC = () => {
     event.preventDefault();
     setSaving(true);
     try {
-      service.createCandidate({ ...candidateForm, resume });
+      await service.createCandidate({ ...candidateForm, resume });
       if (resume) {
         const result = await window.ceramisys?.documents?.commitEmployeeImport?.(resume.storageName);
         if (!result?.ok) {
@@ -310,9 +310,9 @@ export const RecruitmentPage: React.FC = () => {
     }
   };
 
-  const changeJobStatus = (job: RecruitmentJob, status: RecruitmentJobStatus) => {
+  const changeJobStatus = async (job: RecruitmentJob, status: RecruitmentJobStatus) => {
     try {
-      service.setJobStatus(job.id, status);
+      await service.setJobStatus(job.id, status);
       toast.success(`تم تحديث حالة الوظيفة إلى «${jobStatusLabels[status]}».`);
       load();
     } catch (error) {
@@ -320,9 +320,9 @@ export const RecruitmentPage: React.FC = () => {
     }
   };
 
-  const changeCandidateStatus = (candidate: RecruitmentCandidate, status: RecruitmentCandidateStatus) => {
+  const changeCandidateStatus = async (candidate: RecruitmentCandidate, status: RecruitmentCandidateStatus) => {
     try {
-      service.setCandidateStatus(candidate.id, status);
+      await service.setCandidateStatus(candidate.id, status);
       toast.success('تم تحديث مرحلة المرشح.');
       load();
     } catch (error) {
@@ -330,9 +330,9 @@ export const RecruitmentPage: React.FC = () => {
     }
   };
 
-  const changeJobApproval = (job: RecruitmentJob, approved: boolean) => {
+  const changeJobApproval = async (job: RecruitmentJob, approved: boolean) => {
     try {
-      service.approveJob(job.id, approved);
+      await service.approveJob(job.id, approved);
       toast.success(approved ? 'تم اعتماد طلب الاحتياج الوظيفي.' : 'تم رفض طلب الاحتياج الوظيفي.');
       load();
     } catch (error) {
@@ -340,9 +340,9 @@ export const RecruitmentPage: React.FC = () => {
     }
   };
 
-  const changeJobPublication = (job: RecruitmentJob, published: boolean) => {
+  const changeJobPublication = async (job: RecruitmentJob, published: boolean) => {
     try {
-      service.setJobPublished(job.id, published);
+      await service.setJobPublished(job.id, published);
       toast.success(published ? 'تم نشر إعلان الوظيفة واستقبال الطلبات.' : 'تم إيقاف استقبال الطلبات.');
       load();
     } catch (error) {
@@ -377,11 +377,11 @@ export const RecruitmentPage: React.FC = () => {
     }
   };
 
-  const submitInterview = (event: React.FormEvent) => {
+  const submitInterview = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!workflowCandidate) return;
     try {
-      service.scheduleInterview(workflowCandidate.id, {
+      await service.scheduleInterview(workflowCandidate.id, {
         scheduledAt: interviewForm.scheduledAt,
         interviewer: interviewForm.interviewer,
         location: interviewForm.location,
@@ -394,14 +394,14 @@ export const RecruitmentPage: React.FC = () => {
     }
   };
 
-  const submitInterviewEvaluation = (event: React.FormEvent) => {
+  const submitInterviewEvaluation = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!interviewForm.selectedInterviewId) {
       toast.error('اختر المقابلة المراد تقييمها.');
       return;
     }
     try {
-      service.evaluateInterview(interviewForm.selectedInterviewId, {
+      await service.evaluateInterview(interviewForm.selectedInterviewId, {
         score: Number(interviewForm.score),
         result: interviewForm.result,
         evaluation: interviewForm.evaluation,
@@ -414,11 +414,11 @@ export const RecruitmentPage: React.FC = () => {
     }
   };
 
-  const submitOffer = (event: React.FormEvent) => {
+  const submitOffer = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!workflowCandidate) return;
     try {
-      const offer = workflowOffer || service.createOffer(workflowCandidate.id, {
+      const offer = workflowOffer || await service.createOffer(workflowCandidate.id, {
         salary: Number(offerForm.salary),
         salaryType: offerForm.salaryType,
         offeredAt: offerForm.offeredAt,
@@ -426,9 +426,9 @@ export const RecruitmentPage: React.FC = () => {
         terms: offerForm.terms,
       });
       const next = offer.status === 'DRAFT'
-        ? service.setOfferStatus(workflowCandidate.id, 'SENT')
+        ? await service.setOfferStatus(workflowCandidate.id, 'SENT')
         : offer.status === 'SENT'
-          ? service.setOfferStatus(workflowCandidate.id, 'ACCEPTED')
+          ? await service.setOfferStatus(workflowCandidate.id, 'ACCEPTED')
           : offer;
       toast.success(next.status === 'SENT' ? 'تم إرسال العرض الوظيفي.' : 'تم تسجيل قبول العرض.');
       setWorkflowCandidate(null);
@@ -469,12 +469,12 @@ export const RecruitmentPage: React.FC = () => {
     }
   };
 
-  const submitHire = (event: React.FormEvent) => {
+  const submitHire = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!candidateToHire) return;
     setSaving(true);
     try {
-      const hired = service.hireCandidate(candidateToHire.id, {
+      const hired = await service.hireCandidate(candidateToHire.id, {
         ...hireForm,
         baseSalary: Number(hireForm.baseSalary),
       });

@@ -8,7 +8,7 @@ import type { RestaurantExternalStatus } from './types';
  * Mrsool / Careem) from the central server's webhook queue.
  *
  * Flow: the platform POSTs to
- * `POST {central}/api/v1/integrations/restaurant/delivery-webhook/:platform`,
+ * `POST {central}/api/v1/admin/integrations/restaurant/delivery-webhook/:platform`,
  * central stores the normalized event in `delivery_webhook_events`, and this
  * client polls `GET /api/v1/tenant/v1/delivery-events` with the tenant's `pk_`
  * API key (stored encrypted in the delivery integration config), imports each

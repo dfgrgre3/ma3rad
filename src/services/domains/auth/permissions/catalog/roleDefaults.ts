@@ -101,7 +101,7 @@ export const ROLE_DEFAULTS: Record<string, string[]> = {
     'customers.view', 'customers.create', 'customers.payment',
     'cashier.view', 'cashier.expense', 'cashier.shift', 'cashier.shift.open', 'cashier.shift.close',
     'restaurant.view', 'restaurant.orders.create', 'restaurant.orders.update', 'restaurant.menu.view',
-    'restaurant.tasks.view', 'restaurant.tasks.submit',
+    'restaurant.tasks.view', 'restaurant.tasks.submit', 'restaurant.invoices.cancel_request', 'restaurant.invoices.print',
     'approvals.create', 'crm.view', 'notifications.view',
     'documents.view', 'hr.leave.view', 'loyalty.view',
     'hr.selfservice.view', 'hr.selfservice.request',
@@ -306,6 +306,8 @@ export const RECEIVABLE_PERMISSION_BACKFILL: Record<string, string[]> = {
 };
 
 export const PERMISSION_BACKFILL_SOURCES: Record<string, string[]> = {
+  'restaurant.invoices.cancel_request': ['restaurant.orders.create'],
+  'restaurant.invoices.print': ['restaurant.invoices.view'],
   'partners.view': ['finance.view'],
   'partners.manage': ['finance.approve'],
   'partners.transactions': ['finance.approve'],

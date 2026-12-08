@@ -30,12 +30,12 @@ export const TraceTab: React.FC<Props> = ({ services }) => {
     } catch (err: any) { setError(err?.message || 'خطأ في البحث'); }
   };
 
-  const startRecall = () => {
+  const startRecall = async () => {
     if (!result || !recallReason.trim()) return;
     try {
       const scope = result.queryType === 'ORDER' ? 'ORDER' : result.queryType === 'GRN' ? 'GRN' : 'PRODUCT';
       const refId = result.matchedOrderId || result.matchedGrnId || result.matchedBatchIds?.[0] || query;
-      const r = qms.startRecall({ scope: scope as any, refId, reason: recallReason });
+      const r = await qms.startRecall({ scope: scope as any, refId, reason: recallReason });
       setRecallOpen(false); setRecallReason('');
       alert(`تم بدء السحب — ${r.affectedBatches} تشغيلة محجوزة.`);
     } catch (err: any) { setError(err?.message || 'تعذر بدء السحب'); }

@@ -48,6 +48,27 @@ const DEVICE_TYPES: IntegrationDeviceType[] = [
 ];
 const CONNECTIONS: IntegrationConnection[] = ['USB', 'BLUETOOTH', 'NETWORK', 'SERIAL'];
 
+export interface ScaleConfig {
+  enabled: boolean;
+  transport: 'serial' | 'tcp';
+  path: string;
+  baudRate: number;
+  host: string;
+  port: number;
+  /** Command sent to scales that only answer when polled, e.g. "W\\r\\n". */
+  pollCommand: string;
+  defaultUnit: 'kg' | 'g' | 'lb';
+  requiredRepeats: number;
+  /** Treat EAN-13 starting with 2 as price/weight-embedded scale labels (weight only). */
+  barcodeEnabled: boolean;
+}
+
+export const DEFAULT_SCALE_CONFIG: ScaleConfig = {
+  enabled: false, transport: 'serial', path: '', baudRate: 9600, host: '', port: 4001,
+  pollCommand: '', defaultUnit: 'kg', requiredRepeats: 3, barcodeEnabled: false,
+};
+const SCALE_KEY = 'ceramisys.integration.scale';
+
 const DEFAULT_SCANNER: ScannerConfig = { minLength: 4, maxIntervalMs: 150 };
 
 /**
@@ -163,6 +184,41 @@ export class IntegrationHubService {
     next.maxIntervalMs = Math.max(20, Math.min(2000, Math.round(next.maxIntervalMs)));
     this.writeJsonSetting(SCANNER_SETTING_KEY, SCANNER_KEY, next);
     return next;
+  }
+
+  /** Scale connection is per workstation (COM port / IP differ per machine) so it is kept in localStorage. */
+  public getScaleConfig(): ScaleConfig {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem(SCALE_KEY) : null;
+      return { ...DEFAULT_SCALE_CONFIG, ...(raw ? JSON.parse(raw) : {}) };
+    } catch {
+      return { ...DEFAULT_SCALE_CONFIG };
+    }
+  }
+
+  public saveScaleConfig(config: Partial<ScaleConfig>): ScaleConfig {
+    AuthService.requireAuth();
+    const next = { ...this.getScaleConfig(), ...config };
+    if (next.transport === 'tcp') {
+      if (next.host && !/^[A-Za-z0-9.\-]+$/.test(next.host)) throw new Error('عنوان الميزان غير صالح.');
+      if (!Number.isInteger(next.port) || next.port < 1 || next.port > 65535) throw new Error('منفذ الميزان غير صالح.');
+    }
+    next.baudRate = Math.max(1200, Math.min(115200, Math.round(next.baudRate) || 9600));
+    next.requiredRepeats = Math.max(2, Math.min(10, Math.round(next.requiredRepeats) || 3));
+    if (typeof window !== 'undefined') window.localStorage.setItem(SCALE_KEY, JSON.stringify(next));
+    return next;
+  }
+
+  /** Reads one stable weight (kg) through the desktop bridge. */
+  public async readScaleWeight(config: ScaleConfig = this.getScaleConfig()): Promise<{ ok: true; weightKg: number } | { ok: false; error: string }> {
+    const bridge = typeof window !== 'undefined' ? (window as any).ceramisys?.scale : undefined;
+    if (!bridge?.read) return { ok: false, error: 'قراءة الميزان متاحة في تطبيق سطح المكتب فقط.' };
+    if (config.transport === 'serial' ? !config.path : !config.host) return { ok: false, error: 'لم يُضبط اتصال الميزان في إعدادات الأجهزة.' };
+    const res = await bridge.read({
+      transport: config.transport, path: config.path, baudRate: config.baudRate, host: config.host, port: config.port,
+      pollCommand: config.pollCommand, defaultUnit: config.defaultUnit, requiredRepeats: config.requiredRepeats,
+    });
+    return res?.ok ? { ok: true, weightKg: Number(res.weightKg) } : { ok: false, error: res?.error || 'تعذرت قراءة الميزان.' };
   }
 
   /** Whether at least one enabled scanner is registered (informational). */

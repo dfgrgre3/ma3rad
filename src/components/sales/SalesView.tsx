@@ -665,9 +665,9 @@ export const SalesView: React.FC = () => {
         operationalFields={operationalFields}
         operationalFieldValues={selected ? operationalFieldService.getRecordValues('sales_invoices', selected.id) : {}}
         canUpdateOperationalFields={canUpdateInvoice}
-        onSaveOperationalFields={(values) => {
+        onSaveOperationalFields={async (values) => {
           if (!selected) return;
-          operationalFieldService.setRecordValues('sales_invoices', selected.id, values, 'update');
+          await routeCall('operationalFields.setRecordValues', operationalFieldService, 'setRecordValues', ['sales_invoices', selected.id, values, 'update']);
           setOperationalValuesByInvoice((previous) => ({ ...previous, [selected.id]: values }));
         }}
       />

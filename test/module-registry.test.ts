@@ -6,6 +6,7 @@ import { AuthService } from '../src/services/domains/auth/AuthService.ts';
 import { PermissionService } from '../src/services/domains/auth/PermissionService.ts';
 import { ModuleRegistryService } from '../src/services/domains/config/ModuleRegistryService.ts';
 import { NavigationService } from '../src/services/domains/config/NavigationService.ts';
+import { getProfileModuleIds } from '../src/config/businessProfiles.ts';
 import {
   MODULE_REGISTRY,
   getModulePathOwner,
@@ -75,11 +76,11 @@ test('module activation lifecycle is persisted, audited and dependency-guarded',
   AuthService.setCurrentUser(admin);
   PermissionService.invalidate(admin);
 
-  // Defaults come from the ceramics profile: every module is enabled except the
-  // restaurant module, which only ships with the restaurant activity.
+  // Defaults come from the ceramics profile's enabledByDefault list; restaurant
+  // sub-modules, branches and warehouses are optional there (see ceramics.json).
   assert.deepEqual(
     [...ModuleRegistryService.getEnabledModuleIds()].sort(),
-    MODULE_REGISTRY.map((module) => module.id).filter((id) => id !== 'restaurant').sort()
+    [...getProfileModuleIds('ceramics')].sort()
   );
 
   // A pending approval prevents deactivation of the approvals module.

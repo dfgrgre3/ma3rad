@@ -18,6 +18,7 @@ import {
 import { DataTable } from '../../../components/ui/DataTable';
 import { useToast } from '../../../components/ui/Toast';
 import { STATUS_LABEL } from './deliveryStatus';
+import { createRoutedOperationsService } from '../../../services/domains/operations/operationsLanOps';
 
 const fmtMoney = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج';
 const fmtQty = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 3 }).format(Number(n) || 0);
@@ -43,7 +44,7 @@ export const DeliveryDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const toast = useToast();
-  const service = useMemo(() => new OperationsService(), []);
+  const service = useMemo(() => createRoutedOperationsService(), []);
   const productService = useMemo(() => new ProductService(), []);
   const user = AuthService.getCurrentUser();
 
@@ -109,17 +110,17 @@ export const DeliveryDetailPage: React.FC = () => {
     catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ الإجراء.'); }
   };
 
-  const setStatus = (status: Delivery['status'], failureReason?: string) => {
+  const setStatus = async (status: Delivery['status'], failureReason?: string) => {
     if (!delivery) return;
-    try { service.updateDeliveryStatus(delivery.id, status, failureReason); load(); }
+    try { await service.updateDeliveryStatus(delivery.id, status, failureReason); load(); }
     catch (e: any) { toast.error(e?.message || 'تعذر تحديث حالة أمر التسليم.'); }
   };
 
-  const addItem = (e: React.FormEvent) => {
+  const addItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!delivery) return;
-    run(() => {
-      service.addDeliveryItem(delivery.id, {
+    run(async () => {
+      await service.addDeliveryItem(delivery.id, {
         productId: itemForm.productId,
         quantityM2: Number(itemForm.quantityM2),
         boxesCount: itemForm.boxesCount === '' ? undefined : Number(itemForm.boxesCount),
@@ -130,16 +131,16 @@ export const DeliveryDetailPage: React.FC = () => {
     }, 'تمت إضافة بند التعبئة.');
   };
 
-  const removeItem = (itemId: string) => {
+  const removeItem = async (itemId: string) => {
     if (!delivery) return;
-    run(() => service.removeDeliveryItem(delivery.id, itemId), 'تم حذف البند.');
+    run(async () => await service.removeDeliveryItem(delivery.id, itemId), 'تم حذف البند.');
   };
 
-  const submitQc = (e: React.FormEvent) => {
+  const submitQc = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!delivery) return;
-    run(() => {
-      service.recordShipmentQc(delivery.id, {
+    run(async () => {
+      await service.recordShipmentQc(delivery.id, {
         result: qcForm.result as any,
         packagingOk: qcForm.packagingOk,
         quantitiesOk: qcForm.quantitiesOk,
@@ -315,7 +316,7 @@ export const DeliveryDetailPage: React.FC = () => {
         {canManage && !locked && (
           <label className="flex items-center gap-1.5 text-[11px] font-bold text-ink-secondary">
             <input type="checkbox" checked={!!delivery.requiresShipmentQc}
-              onChange={(e) => run(() => service.setDeliveryShipmentQcRequired(delivery.id, e.target.checked), 'تم تحديث متطلب الفحص.')} />
+              onChange={(e) => run(async () => await service.setDeliveryShipmentQcRequired(delivery.id, e.target.checked), 'تم تحديث متطلب الفحص.')} />
             يتطلب فحص ما قبل الشحن قبل الإرسال
           </label>
         )}

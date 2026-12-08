@@ -2,6 +2,7 @@ import { isActivityPathHidden } from '../../../config/activityPageVisibility';
 import { ExpiryService } from '../inventory/ExpiryService';
 import { PurchaseRequestService } from '../purchases/PurchaseRequestService';
 import { MenuEngineeringService } from './MenuEngineeringService';
+import { RestaurantFoodCostService } from './RestaurantFoodCostService';
 import { RestaurantDashboardLiveService } from './RestaurantDashboardLiveService';
 import { RestaurantRecipeService } from './RestaurantRecipeService';
 import { RestaurantReportsService } from './RestaurantReportsService';
@@ -55,6 +56,7 @@ export class RestaurantAlertsService {
   private expiry = new ExpiryService();
   private requests = new PurchaseRequestService();
   private recipes = new RestaurantRecipeService();
+  private foodCost = new RestaurantFoodCostService();
 
   public scan(options: AlertScanOptions = {}): AlertScan {
     const unavailable: string[] = [];
@@ -76,6 +78,7 @@ export class RestaurantAlertsService {
     const pending = read('طلبات الشراء', () => this.requests.getRequests('', 'PENDING').length);
     const counts = read('الجرد', () => this.live.getCountVariances(dateFrom, dateTo));
     const cash = read('الخزينة', () => this.live.getCashVariances(dateFrom, dateTo));
+    const foodCost = read('تكلفة الوجبات', () => this.foodCost.getReport(7));
     const failedDeductions = read('خصم مكونات الوصفات', () => this.recipes.getFailedConsumptions());
 
     const list: DashboardAlert[] = [];
@@ -217,6 +220,25 @@ export class RestaurantAlertsService {
         id: 'negative-margin', severity: 'WARNING', title: 'أصناف تباع بخسارة',
         detail: losing.slice(0, 3).map((i) => i.productName).join('، '),
         owner: 'مدير المنيو', actionLabel: 'فتح محلل المنيو', actionPath: '/restaurant/menu-engineering',
+      });
+    }
+
+    if (foodCost && foodCost.significantChanges.length > 0) {
+      const top = foodCost.significantChanges.slice(0, 3);
+      list.push({
+        id: 'ingredient-cost-rise', severity: 'WARNING', title: 'ارتفاع تكلفة مكونات في الوصفات',
+        detail: top.map((c) => `${c.productName} (+${major2(c.changePct)}%)`).join('، ')
+          + (foodCost.significantChanges.length > 3 ? ` و${foodCost.significantChanges.length - 3} أخرى` : ''),
+        owner: 'مدير المطبخ / المشتريات', actionLabel: 'مراجعة الوصفات', actionPath: '/restaurant/recipes',
+      });
+    }
+    if (foodCost && foodCost.lowMarginRecipes.length > 0) {
+      const low = foodCost.lowMarginRecipes;
+      list.push({
+        id: 'low-recipe-margin', severity: 'WARNING', title: `وجبات هامشها أقل من ${foodCost.settings.minMarginPct}%`,
+        detail: low.slice(0, 3).map((r) => `${r.productName} (${major2(r.marginPct)}%)`).join('، ')
+          + (low.length > 3 ? ` و${low.length - 3} أخرى` : ''),
+        owner: 'مدير المنيو', actionLabel: 'مراجعة الوصفات', actionPath: '/restaurant/recipes',
       });
     }
 

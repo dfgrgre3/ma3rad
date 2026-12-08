@@ -9,10 +9,11 @@ import { PermissionService } from '../../../services/domains/auth/PermissionServ
 
 import { useToast } from '../../../components/ui/Toast';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
+import { createRoutedOperationsService } from '../../../services/domains/operations/operationsLanOps';
 export const DriversPage: React.FC = () => {
   const toast = useToast();
   const newDriverLabel = useBusinessTerm('actions.newDriver');
-  const service = new OperationsService();
+  const service = createRoutedOperationsService();
   const currentUser = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(currentUser, 'ui.drivers.drivers.create');
   const canUpdate = PermissionService.can(currentUser, 'ui.drivers.drivers.update');
@@ -35,11 +36,11 @@ export const DriversPage: React.FC = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, []);
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      service.createDriver({
+      await service.createDriver({
         fullName: form.fullName, phone: form.phone,
         licenseNumber: form.licenseNumber || undefined,
         licenseExpiresAt: form.licenseExpiresAt || undefined,
@@ -52,8 +53,8 @@ export const DriversPage: React.FC = () => {
     finally { setSaving(false); }
   };
 
-  const toggle = (d: Driver) => {
-    try { service.toggleDriver(d.id, !d.isActive); load(); } catch (e: any) { toast.warning(e?.message); }
+  const toggle = async (d: Driver) => {
+    try { await service.toggleDriver(d.id, !d.isActive); load(); } catch (e: any) { toast.warning(e?.message); }
   };
 
   return (

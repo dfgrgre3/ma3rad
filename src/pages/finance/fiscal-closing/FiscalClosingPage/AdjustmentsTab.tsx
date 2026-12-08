@@ -1,16 +1,16 @@
 import { Plus } from 'lucide-react';
 import type { FC } from 'react';
-import type { FinanceEnterpriseService } from '../../../../services/domains/finance/FinanceEnterpriseService';
+import type { RoutedFinanceEnterpriseService } from '../../../../services/domains/finance/financeLanOps';
 import type { PeriodAdjustment } from '../../../../services/domains/finance/FinancePeriodCloseService';
 import { adjustmentTypeLabel, formatMoney } from './utils';
 
-type RunAction = (action: () => void, successMessage: string, closeModal?: () => void) => void;
+type RunAction = (action: () => unknown, successMessage: string, closeModal?: () => void) => void;
 
 interface AdjustmentsTabProps {
   adjustments: PeriodAdjustment[];
   canManage: boolean;
   canClose: boolean;
-  service: FinanceEnterpriseService;
+  service: RoutedFinanceEnterpriseService;
   runAction: RunAction;
   onNewAdjustment: () => void;
 }

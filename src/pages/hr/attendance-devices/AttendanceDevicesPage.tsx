@@ -20,6 +20,7 @@ import {
   DevicePunchEvent, DEVICE_LINK_PROTOCOLS, deviceLinkKey, deviceLinkProtocolLabel,
   isDeviceBridgeAvailable, toDeviceEventType,
 } from '../../../services/shared/DeviceLinkService';
+import { createRoutedAttendanceDeviceService } from '../../../services/domains/hr/hrLanOps';
 
 
 const statTone = (cls: string): 'default' | 'success' | 'danger' | 'warning' =>
@@ -89,6 +90,8 @@ const emptyDeviceForm = (): AttendanceDeviceInput & { port: number | null } => (
   ipAddress: '', port: null, locationLat: '', locationLng: '',
   geoFenceRadiusMeters: 0, isActive: true,
 });
+
+const routedAttendanceDeviceService = createRoutedAttendanceDeviceService();
 
 export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const [tab, setTab] = useState<Tab>('devices');
@@ -272,11 +275,11 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
     loadLiveLinks();
   };
 
-  const run = (action: () => void, success?: string) => {
+  const run = async (action: () => unknown, success?: string) => {
     setError(null);
     setNotice(null);
     try {
-      action();
+      await action();
       if (success) setNotice(success);
       load();
     } catch (e: any) {
@@ -310,7 +313,7 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
       setError('الفرع واسم الجهاز ورمز الجهاز مطلوبة.');
       return;
     }
-    run(() => {
+    run(async () => {
       const payload: AttendanceDeviceInput = {
         branchId: deviceForm.branchId,
         deviceName: deviceForm.deviceName.trim(),
@@ -323,17 +326,17 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
         geoFenceRadiusMeters: Number(deviceForm.geoFenceRadiusMeters) || 0,
         isActive: deviceForm.isActive !== false,
       };
-      if (editingDeviceId) AttendanceDeviceService.updateAttendanceDevice(editingDeviceId, payload);
-      else AttendanceDeviceService.createAttendanceDevice(payload);
+      if (editingDeviceId) await routedAttendanceDeviceService.updateAttendanceDevice(editingDeviceId, payload);
+      else await routedAttendanceDeviceService.createAttendanceDevice(payload);
       resetDeviceForm();
     }, editingDeviceId ? 'تم تحديث بيانات الجهاز.' : 'تمت إضافة الجهاز.');
   };
 
-  const processPending = () => {
+  const processPending = async () => {
     setError(null);
     setNotice(null);
     try {
-      const result = AttendanceDeviceService.processPendingRecords({
+      const result = await routedAttendanceDeviceService.processPendingRecords({
         deviceId: recordFilter.deviceId || undefined,
         from: recordFilter.from || undefined,
         to: recordFilter.to ? `${recordFilter.to}T23:59:59` : undefined,
@@ -346,7 +349,7 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
     }
   };
 
-  const importRecords = () => {
+  const importRecords = async () => {
     setError(null);
     setNotice(null);
     setImportSummary(null);
@@ -365,7 +368,7 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
           rawData: rest.length ? rest.join(',') : line,
         };
       });
-      const result = AttendanceDeviceService.importDeviceRecords({ deviceId: importForm.deviceId, records: parsed });
+      const result = await routedAttendanceDeviceService.importDeviceRecords({ deviceId: importForm.deviceId, records: parsed });
       setImportSummary(`تم العثور على ${result.recordsFound} سجل، مستورد ${result.recordsNew}، مكرر ${result.recordsDuplicate}، قيد المعالجة ${result.recordsNew}، متخطى ${result.recordsSkipped}، أخطاء ${result.recordsError}.`);
       setNotice('تم استيراد سجلات البصمة.');
       loadRecords();
@@ -375,13 +378,13 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
     }
   };
 
-  const createMobileSession = () => {
+  const createMobileSession = async () => {
     if (!mobileForm.employeeId || !mobileForm.branchId) { setError('اختر الموظف والفرع.'); return; }
     if (!mobileForm.latitude || !mobileForm.longitude) { setError('إحداثيات الموقع مطلوبة.'); return; }
     setError(null);
     setNotice(null);
     try {
-      AttendanceDeviceService.createMobileAttendanceSession({
+      await routedAttendanceDeviceService.createMobileAttendanceSession({
         employeeId: mobileForm.employeeId,
         branchId: mobileForm.branchId,
         sessionType: mobileForm.sessionType,
@@ -399,7 +402,7 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
     }
   };
 
-  const decideMobile = (session: MobileAttendanceSession, approve: boolean) => {
+  const decideMobile = async (session: MobileAttendanceSession, approve: boolean) => {
     let reason: string | null = null;
     if (!approve) {
       const entered = window.prompt('سبب رفض جلسة الحضور:');
@@ -409,7 +412,7 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
     setError(null);
     setNotice(null);
     try {
-      AttendanceDeviceService.verifyMobileSession(session.id, approve, reason);
+      await routedAttendanceDeviceService.verifyMobileSession(session.id, approve, reason);
       setNotice(approve ? 'تم اعتماد جلسة الحضور.' : 'تم رفض جلسة الحضور.');
       loadMobile();
     } catch (e: any) {
@@ -472,8 +475,8 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
                         ربط كود الجهاز بالموظف
                       </button>
                       <button
-                        onClick={() => run(() => {
-                          const res = AttendanceDeviceService.retryUnsyncedRecords();
+                        onClick={() => run(async () => {
+                          const res = await routedAttendanceDeviceService.retryUnsyncedRecords();
                           setNotice(`تمت إعادة إرسال غير المزامن: ${res.processed} معالَج، ${res.errors} أخطاء.`);
                         })}
                         className="rounded-lg border border-accent-border bg-accent-soft px-3 py-1.5 text-xs font-bold text-primary hover:bg-accent-soft/80"
@@ -535,8 +538,8 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
                                                   اختبار الاتصال
                                                 </button>
                                                 <button
-                                                  onClick={() => run(() => {
-                                                    const res = AttendanceDeviceService.retryUnsyncedRecords(device.id);
+                                                  onClick={() => run(async () => {
+                                                    const res = await routedAttendanceDeviceService.retryUnsyncedRecords(device.id);
                                                     setNotice(`مزامنة ${device.deviceName}: ${res.processed} معالَج.`);
                                                   })}
                                                   className="rounded border border-accent-border px-2 py-1 text-[10px] font-bold text-primary hover:bg-accent-soft"
@@ -549,8 +552,8 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
                                                 >
                                                   سجل الأعطال
                                                 </button>
-                                                <button onClick={() => run(() => AttendanceDeviceService.updateAttendanceDevice(device.id, { isActive: !device.isActive }), device.isActive ? 'تم تعطيل الجهاز.' : 'تم تفعيل الجهاز.')} className="rounded border border-accent-border px-2 py-1 text-[10px] font-bold text-primary hover:bg-accent-soft">{device.isActive ? 'تعطيل' : 'تفعيل'}</button>
-                                                <button onClick={() => { if (window.confirm('حذف الجهاز؟')) run(() => AttendanceDeviceService.deleteAttendanceDevice(device.id), 'تم حذف الجهاز.'); }} className="rounded border border-danger-border px-2 py-1 text-[10px] font-bold text-danger hover:bg-danger-soft" aria-label="حذف"><Trash2 className="h-3 w-3" /></button>
+                                                <button onClick={() => run(() => routedAttendanceDeviceService.updateAttendanceDevice(device.id, { isActive: !device.isActive }), device.isActive ? 'تم تعطيل الجهاز.' : 'تم تفعيل الجهاز.')} className="rounded border border-accent-border px-2 py-1 text-[10px] font-bold text-primary hover:bg-accent-soft">{device.isActive ? 'تعطيل' : 'تفعيل'}</button>
+                                                <button onClick={() => { if (window.confirm('حذف الجهاز؟')) run(() => routedAttendanceDeviceService.deleteAttendanceDevice(device.id), 'تم حذف الجهاز.'); }} className="rounded border border-danger-border px-2 py-1 text-[10px] font-bold text-danger hover:bg-danger-soft" aria-label="حذف"><Trash2 className="h-3 w-3" /></button>
                                               </div>
                                             ),
                                           },
@@ -1013,8 +1016,8 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
                 <button
                   onClick={() => {
                     if (!mapCodeForm.employeeId || !mapCodeForm.employeeCode.trim()) return;
-                    run(() => {
-                      AttendanceDeviceService.mapEmployeeDeviceCode(mapCodeForm.employeeId, mapCodeForm.employeeCode);
+                    run(async () => {
+                      await routedAttendanceDeviceService.mapEmployeeDeviceCode(mapCodeForm.employeeId, mapCodeForm.employeeCode);
                       setMapCodeOpen(false);
                       setMapCodeForm({ employeeId: '', employeeCode: '' });
                     }, 'تم ربط كود الجهاز بالموظف.');
@@ -1053,8 +1056,8 @@ export const AttendanceDevicesPage: React.FC<{ embedded?: boolean }> = ({ embedd
                   <button
                     onClick={() => {
                       if (!linkEmployeeId) return;
-                      run(() => {
-                        AttendanceDeviceService.linkRecordToEmployee(selectedRawRecord.id, linkEmployeeId);
+                      run(async () => {
+                        await routedAttendanceDeviceService.linkRecordToEmployee(selectedRawRecord.id, linkEmployeeId);
                         setSelectedRawRecord(null);
                         setLinkEmployeeId('');
                         loadRecords();

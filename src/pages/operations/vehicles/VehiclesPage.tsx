@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { Truck, Plus, Search, Loader2, X, Calendar, Fuel } from 'lucide-react';
 import { OperationsService, Vehicle, Driver } from '../../../services/domains/operations/OperationsService';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -13,6 +14,7 @@ import { OperationalFieldsFilter, matchesOperationalFieldFilters, type Operation
 
 import { useToast } from '../../../components/ui/Toast';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
+import { createRoutedOperationsService } from '../../../services/domains/operations/operationsLanOps';
 const STATUS_LABEL: Record<Vehicle['status'], string> = {
   AVAILABLE: 'متاحة', ON_DELIVERY: 'في رحلة', MAINTENANCE: 'صيانة', OUT_OF_SERVICE: 'خارج الخدمة',
 };
@@ -26,7 +28,7 @@ const STATUS_STYLE: Record<Vehicle['status'], string> = {
 export const VehiclesPage: React.FC = () => {
   const toast = useToast();
   const newVehicleLabel = useBusinessTerm('actions.newVehicle');
-  const service = useMemo(() => new OperationsService(), []);
+  const service = useMemo(() => createRoutedOperationsService(), []);
   const fieldService = useMemo(() => new OperationalFieldService(), []);
   const currentUser = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(currentUser, 'ui.vehicles.vehicles.create');
@@ -63,12 +65,12 @@ export const VehiclesPage: React.FC = () => {
 
   useEffect(() => { load(''); }, [load]);
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
       fieldService.validateRecordValues('vehicles', values, 'create');
-      const created = service.createVehicle({
+      const created = await service.createVehicle({
         plateNumber: form.plateNumber,
         make: form.make || undefined,
         model: form.model || undefined,
@@ -78,7 +80,7 @@ export const VehiclesPage: React.FC = () => {
         licenseExpiresAt: form.licenseExpiresAt || undefined,
         insuranceExpiresAt: form.insuranceExpiresAt || undefined,
       });
-      fieldService.setRecordValues('vehicles', created.id, values, 'create');
+      await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['vehicles', created.id, values, 'create']);
       setValues({});
       setModalOpen(false);
       setForm({ plateNumber: '', make: '', model: '', year: '', capacityKg: '', assignedDriverId: '', licenseExpiresAt: '', insuranceExpiresAt: '' });
@@ -87,8 +89,8 @@ export const VehiclesPage: React.FC = () => {
     finally { setSaving(false); }
   };
 
-  const changeStatus = (v: Vehicle, status: Vehicle['status']) => {
-    try { service.updateVehicleStatus(v.id, status); load(search); } catch (e: any) { toast.warning(e?.message); }
+  const changeStatus = async (v: Vehicle, status: Vehicle['status']) => {
+    try { await service.updateVehicleStatus(v.id, status); load(search); } catch (e: any) { toast.warning(e?.message); }
   };
 
   return (
@@ -137,8 +139,8 @@ export const VehiclesPage: React.FC = () => {
                   fields={fields}
                   initialValues={valuesByVehicle[v.id] || {}}
                   canEdit={canUpdate || canManage}
-                  onSave={(next) => {
-                    fieldService.setRecordValues('vehicles', v.id, next, 'update');
+                  onSave={async (next) => {
+                    await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['vehicles', v.id, next, 'update']);
                     setValuesByVehicle((previous) => ({ ...previous, [v.id]: next }));
                   }}
                 />

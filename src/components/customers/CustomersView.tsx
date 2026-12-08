@@ -179,7 +179,7 @@ export const CustomersView: React.FC = () => {
         initialBalance: formData.initialBalance,
         notes: formData.notes
       }]);
-      operationalFieldService.setRecordValues('customers', customer.id, operationalFieldValues, 'create');
+      await routeCall('operationalFields.setRecordValues', operationalFieldService, 'setRecordValues', ['customers', customer.id, operationalFieldValues, 'create']);
       setIsAddModalOpen(false);
       setOperationalFieldValues({});
       loadCustomers();

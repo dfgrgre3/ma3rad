@@ -135,6 +135,21 @@ contextBridge.exposeInMainWorld('ceramisys', {
     }),
     rawCups: (bytes, printerName) => ipcRenderer.invoke('print:rawCups', { bytes: Array.from(bytes || []), printerName }),
   },
+  scale: {
+    /** Resolves { ok, weightKg, stable } or { ok:false, error }. config: { transport:'serial'|'tcp', path|host+port, baudRate, ... } */
+    read: (config) => ipcRenderer.invoke('scale:read', config || {}),
+  },
+  eta: {
+    signerStatus: () => ipcRenderer.invoke('eta:signer-status'),
+    configureSigner: (options) => ipcRenderer.invoke('eta:signer-configure', { libPath: options?.libPath, slotIndex: options?.slotIndex }),
+    setPin: (pin) => ipcRenderer.invoke('eta:signer-set-pin', { pin }),
+    /** Resolves to the signed document; rejects with the signer's error message. */
+    sign: async (document) => {
+      const res = await ipcRenderer.invoke('eta:sign', document);
+      if (!res?.ok) throw new Error(res?.error || 'تعذر توقيع المستند.');
+      return res.document;
+    },
+  },
   documents: {
     importFile: (options) => ipcRenderer.invoke('documents:import', options),
     openFile: (storageName) => ipcRenderer.invoke('documents:open', storageName),

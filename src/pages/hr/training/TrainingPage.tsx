@@ -13,6 +13,7 @@ import { PageHeader } from '../../../components/ui/PageHeader';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { useTabPermissions } from '../../../hooks/domains/auth/useTabPermissions';
 import { TrainingPlanPanel, SkillsMatrixPanel } from './TrainingPlanAndMatrixPanels';
+import { createRoutedTrainingService } from '../../../services/domains/hr/hrLanOps';
 
 type Tab = 'trainers' | 'courses' | 'enrollments' | 'skills' | 'gaps' | 'certificates' | 'expenses' | 'annual_plan' | 'skills_matrix';
 
@@ -82,6 +83,8 @@ const inp = 'w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm t
 const btn = (cls = '') => `w-full rounded-lg px-4 py-2.5 text-xs font-bold ${cls}`;
 
 /* ══════════════════════════════════════════════════════════════════ */
+const routedTrainingService = createRoutedTrainingService();
+
 export const TrainingPage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('courses');
   const canTab = useTabPermissions<Tab>(TAB_PERMISSIONS);
@@ -151,20 +154,20 @@ export const TrainingPage: React.FC = () => {
   useEffect(() => { if (anyTabAllowed) load(); }, [load, anyTabAllowed]);
 
   /* ── actions ── */
-  const createTrainer = () => { try { TrainingService.createTrainer(trainerForm); setTrainerForm({ name: '', specialty: '', contact: '' }); load(); setShowTrainerModal(false); } catch (e: any) { setError(e?.message); } };
-  const createCourse  = () => { try { TrainingService.createCourse({ name: courseForm.name, description: courseForm.description, trainerId: courseForm.trainerId || null, startDate: courseForm.startDate || null, endDate: courseForm.endDate || null, cost: Number(courseForm.cost) || 0, status: courseForm.status }); setCourseForm({ name: '', description: '', trainerId: '', startDate: '', endDate: '', cost: '0', status: 'PLANNED' }); load(); setShowCourseModal(false); } catch (e: any) { setError(e?.message); } };
-  const createSkill   = () => { try { TrainingService.createSkill(skillForm); setSkillForm({ name: '', category: '' }); load(); setShowSkillModal(false); } catch (e: any) { setError(e?.message); } };
-  const addJobSkill   = () => { try { TrainingService.addJobSkill({ jobTitle: jobSkillForm.jobTitle, skillId: jobSkillForm.skillId, requiredLevel: Number(jobSkillForm.requiredLevel) || 1 }); setJobSkillForm({ jobTitle: '', skillId: '', requiredLevel: '1' }); load(); setShowJobSkillModal(false); } catch (e: any) { setError(e?.message); } };
-  const enroll        = () => { try { TrainingService.enroll({ courseId: enrollmentForm.courseId, employeeId: enrollmentForm.employeeId, notes: enrollmentForm.notes }); setEnrollmentForm({ courseId: '', employeeId: '', notes: '' }); load(); setShowEnrollModal(false); } catch (e: any) { setError(e?.message); } };
+  const createTrainer = async () => { try { await routedTrainingService.createTrainer(trainerForm); setTrainerForm({ name: '', specialty: '', contact: '' }); load(); setShowTrainerModal(false); } catch (e: any) { setError(e?.message); } };
+  const createCourse  = async () => { try { await routedTrainingService.createCourse({ name: courseForm.name, description: courseForm.description, trainerId: courseForm.trainerId || null, startDate: courseForm.startDate || null, endDate: courseForm.endDate || null, cost: Number(courseForm.cost) || 0, status: courseForm.status }); setCourseForm({ name: '', description: '', trainerId: '', startDate: '', endDate: '', cost: '0', status: 'PLANNED' }); load(); setShowCourseModal(false); } catch (e: any) { setError(e?.message); } };
+  const createSkill   = async () => { try { await routedTrainingService.createSkill(skillForm); setSkillForm({ name: '', category: '' }); load(); setShowSkillModal(false); } catch (e: any) { setError(e?.message); } };
+  const addJobSkill   = async () => { try { await routedTrainingService.addJobSkill({ jobTitle: jobSkillForm.jobTitle, skillId: jobSkillForm.skillId, requiredLevel: Number(jobSkillForm.requiredLevel) || 1 }); setJobSkillForm({ jobTitle: '', skillId: '', requiredLevel: '1' }); load(); setShowJobSkillModal(false); } catch (e: any) { setError(e?.message); } };
+  const enroll        = async () => { try { await routedTrainingService.enroll({ courseId: enrollmentForm.courseId, employeeId: enrollmentForm.employeeId, notes: enrollmentForm.notes }); setEnrollmentForm({ courseId: '', employeeId: '', notes: '' }); load(); setShowEnrollModal(false); } catch (e: any) { setError(e?.message); } };
   const loadGaps      = () => { if (!gapJobTitle.trim()) return; try { setGaps(TrainingService.getTrainingGaps(gapJobTitle.trim())); setError(null); } catch (e: any) { setError(e?.message); } };
-  const recordExpense = () => {
+  const recordExpense = async () => {
     try {
-      TrainingService.recordExpense({ courseId: expenseForm.courseId || null, amount: Number(expenseForm.amount) || 0, expenseDate: expenseForm.expenseDate, description: expenseForm.description, paymentMethod: expenseForm.paymentMethod, registerId: expenseForm.registerId || null, bankAccountId: expenseForm.bankAccountId || null });
+      await routedTrainingService.recordExpense({ courseId: expenseForm.courseId || null, amount: Number(expenseForm.amount) || 0, expenseDate: expenseForm.expenseDate, description: expenseForm.description, paymentMethod: expenseForm.paymentMethod, registerId: expenseForm.registerId || null, bankAccountId: expenseForm.bankAccountId || null });
       setExpenseForm({ courseId: '', amount: '0', expenseDate: new Date().toISOString().slice(0, 10), description: '', paymentMethod: 'CASH', registerId: '', bankAccountId: '' });
       load(); setShowExpenseModal(false);
     } catch (e: any) { setError(e?.message); }
   };
-  const postCourseCost = (courseId: string) => { try { TrainingService.postCourseCost(courseId); load(); } catch (e: any) { setError(e?.message); } };
+  const postCourseCost = async (courseId: string) => { try { await routedTrainingService.postCourseCost(courseId); load(); } catch (e: any) { setError(e?.message); } };
 
   /* ── tabs ── */
   const tabs: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [

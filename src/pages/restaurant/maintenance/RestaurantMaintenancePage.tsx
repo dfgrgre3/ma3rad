@@ -7,6 +7,7 @@ import { Button } from '../../../components/ui/Button';
 import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { FacilityManagementService } from '../../../services/domains/operations/FacilityManagementService';
+import { createRoutedFacilityManagementService } from '../../../services/domains/operations/facilityLanOps';
 
 /** Standard recurring checks for a restaurant kitchen / hall. */
 const PRESETS: { title: string; description: string; days: number }[] = [
@@ -22,7 +23,7 @@ const PRESETS: { title: string; description: string; days: number }[] = [
 
 export const RestaurantMaintenancePage: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new FacilityManagementService(), []);
+  const service = useMemo(() => createRoutedFacilityManagementService(), []);
   const [locations, setLocations] = useState<{ id: string; name: string; branchName: string }[]>([]);
   const [locationId, setLocationId] = useState('');
   const [existing, setExisting] = useState<{ title: string; nextDueDate: string; locationId: string }[]>([]);
@@ -44,9 +45,9 @@ export const RestaurantMaintenancePage: React.FC = () => {
     return d.toISOString().slice(0, 10);
   };
   const exists = (title: string) => existing.some((s) => s.locationId === locationId && s.title === title);
-  const add = (p: typeof PRESETS[number]) => {
+  const add = async (p: typeof PRESETS[number]) => {
     try {
-      service.createWorkOrder({
+      await service.createWorkOrder({
         locationId, requestType: 'PREVENTIVE', title: p.title, description: p.description, priority: 'MEDIUM',
         nextMaintenanceDate: dueIn(p.days), scheduledDate: dueIn(p.days), repeatIntervalDays: p.days,
       });

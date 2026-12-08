@@ -272,65 +272,11 @@ export const ACTIVITY_MASTER_FIELD_PRESETS: Record<string, ActivityFieldPreset[]
     f('leads', 'PROJECT_TYPE', 'نوع المشروع', 'SELECT', { options: ['سكني', 'تجاري', 'فيلا', 'تشطيب شقة'], isFilterable: true }),
     f('leads', 'ESTIMATED_AREA_M2', 'المساحة التقديرية (م²)', 'NUMBER'),
   ],
-  building_materials: [
-    f('leads', 'PROJECT_TYPE', 'نوع المشروع', 'TEXT', { isFilterable: true }),
-    f('vehicles', 'LOAD_CAPACITY_KG', 'حمولة المركبة (كجم)', 'NUMBER'),
-  ],
-  import_export: [
-    f('leads', 'TARGET_MARKET', 'السوق المستهدف', 'TEXT', { isFilterable: true }),
-    f('leads', 'EXPECTED_VOLUME', 'الحجم المتوقع', 'NUMBER'),
-    f('warehouses', 'BONDED', 'مخزن جمركي', 'BOOLEAN'),
-  ],
-  logistics: [
-    f('vehicles', 'LOAD_CAPACITY_KG', 'حمولة المركبة (كجم)', 'NUMBER'),
-    f('vehicles', 'LICENSE_EXPIRY', 'انتهاء رخصة المركبة', 'DATE'),
-    f('vehicles', 'INSURANCE_EXPIRY', 'انتهاء التأمين', 'DATE'),
-    f('employees', 'DRIVING_LICENSE_NO', 'رقم رخصة القيادة', 'TEXT'),
-    f('employees', 'DRIVING_LICENSE_EXPIRY', 'انتهاء رخصة القيادة', 'DATE'),
-    f('warehouses', 'BONDED', 'مخزن جمركي', 'BOOLEAN'),
-  ],
   manufacturing: [
     f('branches', 'FACTORY_LICENSE_NO', 'رقم ترخيص المصنع', 'TEXT'),
     f('employees', 'PRODUCTION_LINE', 'خط الإنتاج', 'TEXT', { isFilterable: true }),
     f('employees', 'SHIFT_PATTERN', 'نظام الوردية', 'SELECT', { options: ['صباحية', 'مسائية', 'ليلية', 'متناوبة'] }),
     f('warehouses', 'STORES_RAW_MATERIAL', 'يخزّن خامات', 'BOOLEAN'),
-  ],
-  construction: [
-    f('employees', 'TRADE', 'الحرفة / التخصص', 'TEXT', { isFilterable: true }),
-    f('employees', 'ASSIGNED_SITE', 'موقع العمل الحالي', 'TEXT'),
-    f('vehicles', 'ASSIGNED_SITE', 'موقع العمل الحالي', 'TEXT'),
-    f('warehouses', 'SITE_STORE', 'مخزن موقع', 'BOOLEAN'),
-  ],
-  workshop: [
-    f('employees', 'TECH_SPECIALTY', 'تخصص الفني', 'TEXT', { isFilterable: true }),
-    f('vehicles', 'PLATE_NUMBER', 'رقم اللوحة', 'TEXT', { isFilterable: true }),
-    f('vehicles', 'LICENSE_EXPIRY', 'انتهاء رخصة المركبة', 'DATE'),
-  ],
-  food: [
-    f('warehouses', 'COLD_STORAGE', 'تخزين مبرّد', 'BOOLEAN'),
-    f('vehicles', 'REFRIGERATED', 'مركبة مبرّدة', 'BOOLEAN'),
-  ],
-  hospitality: [
-    f('branches', 'ROOM_COUNT', 'عدد الغرف', 'NUMBER'),
-    f('employees', 'HEALTH_CARD_EXPIRY', 'انتهاء الكارنيه الصحي', 'DATE'),
-    f('employees', 'DEPARTMENT_SHIFT', 'وردية القسم', 'SELECT', { options: ['صباحية', 'مسائية', 'ليلية'] }),
-  ],
-  healthcare_admin: [
-    f('branches', 'FACILITY_LICENSE_NO', 'رقم ترخيص المنشأة', 'TEXT'),
-    f('employees', 'PROFESSIONAL_LICENSE_NO', 'رقم ترخيص المزاولة', 'TEXT'),
-    f('employees', 'PROFESSIONAL_LICENSE_EXPIRY', 'انتهاء ترخيص المزاولة', 'DATE'),
-  ],
-  education: [
-    f('branches', 'STUDENT_CAPACITY', 'الطاقة الاستيعابية (طلاب)', 'NUMBER'),
-    f('employees', 'TEACHING_SUBJECT', 'المادة الدراسية', 'TEXT', { isFilterable: true }),
-    f('employees', 'GRADE_LEVELS', 'المراحل الدراسية', 'MULTI_SELECT', { options: ['ابتدائي', 'إعدادي', 'ثانوي', 'جامعي'] }),
-  ],
-  professional_services: [
-    f('employees', 'BILLING_RATE_HOURLY', 'سعر الساعة', 'NUMBER'),
-    f('leads', 'SERVICE_INTEREST', 'الخدمة المطلوبة', 'TEXT', { isFilterable: true }),
-  ],
-  services: [
-    f('leads', 'SERVICE_INTEREST', 'الخدمة المطلوبة', 'TEXT', { isFilterable: true }),
   ],
 };
 

@@ -173,3 +173,30 @@ test('subscription endpoints reject missing tenant or plan', async () => {
   });
   assert.equal(badTenant.status, 404);
 });
+
+test('BILL-02: SUSPENDED subscription issues a SUSPENDED license and keeps tenant inactive', async () => {
+  const tenantId = await createTenant('Sub Suspended', 'BILLTWO');
+  const res = await api(server.base, '/api/v1/admin/subscriptions', {
+    method: 'POST', token, body: { tenantId, planId, status: 'SUSPENDED' },
+  });
+  assert.equal(res.status, 201, res.text);
+  const db = getDb();
+  const lic = await db.get('SELECT status FROM platform_licenses WHERE id = ?', [res.body.data.licenseId]);
+  assert.equal(lic.status, 'SUSPENDED');
+  const tenant = await db.get('SELECT status FROM platform_tenants WHERE id = ?', [tenantId]);
+  assert.notEqual(tenant.status, 'ACTIVE');
+});
+
+test('BILL-03: resume refuses subscriptions past their end date', async () => {
+  const tenantId = await createTenant('Sub Expired Resume', 'BILLTHREE');
+  const res = await api(server.base, '/api/v1/admin/subscriptions', {
+    method: 'POST', token, body: { tenantId, planId, status: 'SUSPENDED' },
+  });
+  assert.equal(res.status, 201, res.text);
+  const db = getDb();
+  await db.run(`UPDATE platform_subscriptions SET end_date = '2000-01-01T00:00:00.000Z' WHERE id = ?`, [res.body.data.subscriptionId]);
+  const resumed = await api(server.base, `/api/v1/admin/subscriptions/${tenantId}/resume`, { method: 'POST', token, body: {} });
+  assert.equal(resumed.status, 400, resumed.text);
+  const sub = await db.get('SELECT status FROM platform_subscriptions WHERE id = ?', [res.body.data.subscriptionId]);
+  assert.equal(sub.status, 'SUSPENDED');
+});

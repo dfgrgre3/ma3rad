@@ -35,7 +35,18 @@ class IntegrationAdapter {
     if (!check.valid) {
       return { ok: false, error: check.error };
     }
-    return { ok: true, adapter: this.type };
+    // Shape-only validation: no network/device call is made here. Callers must
+    // not present this as a successful connection.
+    return {
+      ok: true,
+      adapter: this.type,
+      stage: 'CONFIG_VALID',
+      configValid: true,
+      networkReachable: null,
+      authenticated: null,
+      dataVerified: null,
+      message: 'الإعدادات صحيحة شكليًا فقط — لم يتم اختبار اتصال فعلي',
+    };
   }
 
   /** Normalize an incoming payload into a uniform integration event. */

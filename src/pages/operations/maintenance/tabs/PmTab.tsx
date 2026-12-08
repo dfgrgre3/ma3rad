@@ -4,8 +4,9 @@ import { Modal } from '../../../../components/ui/Modal';
 import type { CmmsService, CmmsPmPlan, PmTrigger } from '../../../../services/domains/operations/CmmsService';
 import type { CmmsTabId } from '../MaintenanceHubPage';
 
+import type { RoutedCmmsService } from '../../../../services/domains/operations/cmmsLanOps';
 interface Props {
-  service: CmmsService;
+  service: RoutedCmmsService;
   refreshKey: number;
   onChanged: () => void;
   onNavigate: (tab: CmmsTabId) => void;
@@ -63,7 +64,7 @@ export const PmTab: React.FC<Props> = ({ service, refreshKey, onChanged }) => {
     setModal(true);
   };
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) return;
     const tasks = form.tasks.split('\n').map((t) => t.trim()).filter(Boolean);
@@ -78,10 +79,10 @@ export const PmTab: React.FC<Props> = ({ service, refreshKey, onChanged }) => {
       nextDueDate: form.nextDueDate || undefined, tasks,
     };
     if (form.id) {
-      service.updatePmPlan(form.id, payload);
+      await service.updatePmPlan(form.id, payload);
     } else {
       const asset = assets.find((a) => a.id === form.assetId);
-      service.createPmPlan({
+      await service.createPmPlan({
         ...payload,
         assetId: asset?.workCenterId ? undefined : form.assetId || undefined,
         workCenterId: asset?.workCenterId || (form.assetId && !form.assetId.startsWith('wc-') ? undefined : form.assetId) || undefined,
@@ -90,9 +91,9 @@ export const PmTab: React.FC<Props> = ({ service, refreshKey, onChanged }) => {
     setModal(false); onChanged();
   };
 
-  const generate = (plan: CmmsPmPlan) => {
+  const generate = async (plan: CmmsPmPlan) => {
     try {
-      service.generateWorkOrderFromPlan(plan.id);
+      await service.generateWorkOrderFromPlan(plan.id);
       onChanged();
     } catch { /* surfaced via refresh */ }
   };
@@ -156,7 +157,7 @@ export const PmTab: React.FC<Props> = ({ service, refreshKey, onChanged }) => {
                       <button type="button" onClick={() => openForm(p)}
                         className="rounded border border-line px-2 py-1 text-[10px] font-bold text-ink hover:bg-surface-muted">تعديل</button>
                       <button type="button"
-                        onClick={() => { service.suspendPmPlan(p.id, p.status === 'ACTIVE'); onChanged(); }}
+                        onClick={async () => { await service.suspendPmPlan(p.id, p.status === 'ACTIVE'); onChanged(); }}
                         className="inline-flex items-center gap-1 rounded border border-line px-2 py-1 text-[10px] font-bold text-ink hover:bg-surface-muted">
                         {p.status === 'ACTIVE' ? <><Pause className="h-3 w-3" /> تعليق</> : <><Play className="h-3 w-3" /> تفعيل</>}
                       </button>

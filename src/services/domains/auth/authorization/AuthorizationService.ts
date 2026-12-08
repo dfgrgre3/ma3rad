@@ -20,7 +20,7 @@ import { screenRequirementFor } from '../../../../config/screenRegistry';
  * الحالية (~مئات المواضع) تستفيد من الأبعاد الجديدة دون تغيير توقيع.
  */
 
-export type AuthDimension = 'central' | 'screen' | 'scope' | 'grant' | 'amount' | 'sensitivity';
+export type AuthDimension = 'central' | 'screen' | 'scope' | 'grant' | 'amount' | 'sensitivity' | 'status' | 'time' | 'department';
 
 export interface AuthContext {
   /** مسار الصفحة الحالي — يُستخدم للقيود المركزية ولكود الشاشة لاحقاً. */
@@ -40,6 +40,12 @@ export interface AuthContext {
   currency?: string;
   /** كود العملية التي يُقيَّم عليها حد المبلغ (قد يختلف عن كود الصلاحية). */
   operation?: string;
+  /** حالة السجل الحالية (DRAFT/PAID/POSTED…) — تُقارن بشروط permission_conditions. */
+  recordStatus?: string;
+  /** القسم المعني بالعملية — يُقارن بقائمة الأقسام المسموحة في الشرط. */
+  departmentId?: string;
+  /** لحظة العملية لتقييم وقت العمل/الوردية (الافتراضي: الآن). */
+  at?: Date;
 }
 
 export type Decision =
@@ -387,6 +393,175 @@ export class AuthorizationService {
     return deny(`المبلغ ${ctx.amount} يتجاوز الحد المسموح ${limit.max_amount}`, operation, 'amount');
   }
 
+  private static parseJsonList(raw: unknown): string[] | null {
+    if (raw == null || raw === '') return null;
+    try {
+      const parsed = JSON.parse(String(raw));
+      return Array.isArray(parsed) ? parsed.map((v) => String(v)) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** HH:MM → دقائق؛ null عند صيغة غير صالحة. */
+  private static toMinutes(value: unknown): number | null {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? '').trim());
+    if (!match) return null;
+    const minutes = Number(match[1]) * 60 + Number(match[2]);
+    return minutes >= 0 && minutes < 1440 ? minutes : null;
+  }
+
+  /**
+   * شروط السياق (المرحلة 5): حالة السجل، أيام/ساعات العمل أو الوردية، القسم.
+   * الصف يصف متى تكون الصلاحية مسموحة؛ خرقه = رفض، أو طلب موافقة، ويُعفى
+   * منه صاحب كود override_permission (تجاوز بتفويض محدد). USER يتقدم على ROLE.
+   * بُعد غير مُمرَّر في السياق (حالة/قسم) لا يُقيَّم — فلا تتأثر الاستدعاءات
+   * القائمة؛ أما الوقت فيُقيَّم دائماً.
+   */
+  private static checkConditions(user: User, requiredCode: string, ctx: AuthContext): Decision | null {
+    if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') return null;
+    interface ConditionRow {
+      id: string;
+      scope_type: string;
+      allowed_statuses: string | null;
+      blocked_statuses: string | null;
+      days_of_week: string | null;
+      time_from: string | null;
+      time_to: string | null;
+      department_ids: string | null;
+      on_violation: string;
+      override_permission: string | null;
+      note: string | null;
+    }
+    const db = DatabaseManager.getInstance();
+    let rows: ConditionRow[] = [];
+    try {
+      const table = db.query<{ name: string }>(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'permission_conditions' LIMIT 1`
+      );
+      if (table.length === 0) return null; // قواعد قديمة بلا سياسة شروط = لا شروط.
+      rows = db.query<ConditionRow>(
+        `SELECT id, scope_type, allowed_statuses, blocked_statuses, days_of_week, time_from, time_to,
+                department_ids, on_violation, override_permission, note
+         FROM permission_conditions
+         WHERE is_active = 1 AND permission_code = ?
+           AND ((scope_type = 'USER' AND scope_id = ?) OR (scope_type = 'ROLE' AND scope_id = ?))`,
+        [requiredCode, user.id, user.role]
+      );
+    } catch {
+      return deny('تعذر تحميل شروط الصلاحية', requiredCode, 'status'); // fail-closed
+    }
+    if (rows.length === 0) return null;
+
+    const userRows = rows.filter((row) => row.scope_type === 'USER');
+    const effective = userRows.length > 0 ? userRows : rows;
+    const at = ctx.at ?? new Date();
+    const minutesNow = at.getHours() * 60 + at.getMinutes();
+
+    for (const row of effective) {
+      let violation: { reason: string; dimension: AuthDimension } | null = null;
+
+      const allowedStatuses = AuthorizationService.parseJsonList(row.allowed_statuses);
+      const blockedStatuses = AuthorizationService.parseJsonList(row.blocked_statuses);
+      if (ctx.recordStatus) {
+        const status = ctx.recordStatus.toUpperCase();
+        if (blockedStatuses?.some((s) => s.toUpperCase() === status)) {
+          violation = { reason: `العملية غير مسموحة على سجل بحالة «${ctx.recordStatus}»`, dimension: 'status' };
+        } else if (allowedStatuses && !allowedStatuses.some((s) => s.toUpperCase() === status)) {
+          violation = { reason: `العملية غير مسموحة على سجل بحالة «${ctx.recordStatus}»`, dimension: 'status' };
+        }
+      }
+
+      if (!violation) {
+        const days = AuthorizationService.parseJsonList(row.days_of_week);
+        if (days && !days.includes(String(at.getDay()))) {
+          violation = { reason: 'العملية خارج أيام العمل المسموحة', dimension: 'time' };
+        }
+      }
+      if (!violation) {
+        const from = AuthorizationService.toMinutes(row.time_from);
+        const to = AuthorizationService.toMinutes(row.time_to);
+        if (from !== null && to !== null) {
+          const inside = from <= to
+            ? minutesNow >= from && minutesNow <= to
+            : minutesNow >= from || minutesNow <= to; // وردية تعبر منتصف الليل
+          if (!inside) violation = { reason: `العملية خارج وقت العمل/الوردية (${row.time_from} – ${row.time_to})`, dimension: 'time' };
+        }
+      }
+      if (!violation && ctx.departmentId) {
+        const departments = AuthorizationService.parseJsonList(row.department_ids);
+        if (departments && !departments.includes(ctx.departmentId)) {
+          violation = { reason: 'القسم المطلوب خارج نطاق صلاحياتك', dimension: 'department' };
+        }
+      }
+      if (!violation) continue;
+
+      // Override: تجاوز القيد بتفويض صريح.
+      if (row.override_permission && PermissionChecker.hasRoleGrant(user, row.override_permission)) continue;
+
+      if (row.on_violation === 'REQUIRE_APPROVAL') {
+        const operation = `cond:${requiredCode}`;
+        if (AuthorizationService.consumeApprovedAmountRequest(user, ctx, operation)) continue;
+        const approvalRequestId = AuthorizationService.createConditionApprovalRequest(user, ctx, operation, requiredCode, violation.reason);
+        return deny(`${violation.reason} — يتطلب موافقة`, requiredCode, violation.dimension, true, approvalRequestId ?? undefined);
+      }
+      return deny(row.note ? `${violation.reason} (${row.note})` : violation.reason, requiredCode, violation.dimension);
+    }
+    return null;
+  }
+
+  private static createConditionApprovalRequest(
+    user: User,
+    ctx: AuthContext,
+    operation: string,
+    requiredCode: string,
+    reason: string
+  ): string | null {
+    const db = DatabaseManager.getInstance();
+    try {
+      const marker = `"operationCode":"${operation}"`;
+      const existing = db.query<{ id: string }>(
+        `SELECT id FROM approval_requests
+         WHERE request_type = 'OTHER' AND status = 'PENDING' AND requested_by = ? AND payload LIKE ?
+         ORDER BY created_at DESC LIMIT 1`,
+        [user.id, `%${marker}%`]
+      )[0];
+      if (existing) return existing.id;
+      const branchId =
+        ctx.branchId
+        ?? db.query<{ branch_id: string }>('SELECT branch_id FROM users_branches WHERE user_id = ? LIMIT 1', [user.id])[0]?.branch_id
+        ?? db.query<{ id: string }>('SELECT id FROM branches LIMIT 1')[0]?.id
+        ?? null;
+      if (!branchId) return null;
+      const id = `apr_${uuidv4().substring(0, 8)}`;
+      db.run(
+        `INSERT INTO approval_requests (
+          id, request_number, request_type, reference_type, reference_id, branch_id,
+          title, description, requested_value, payload, priority, requested_by
+        ) VALUES (?, ?, 'OTHER', 'AUTH_AMOUNT_LIMIT', NULL, ?, ?, ?, NULL, ?, 'HIGH', ?)`,
+        [
+          id,
+          db.nextNumber('APR'),
+          branchId,
+          `اعتماد استثناء صلاحية: ${requiredCode}`,
+          reason,
+          JSON.stringify({
+            kind: 'AUTH_CONDITION',
+            operationCode: operation,
+            permissionCode: requiredCode,
+            recordStatus: ctx.recordStatus ?? null,
+            branchId: ctx.branchId ?? null,
+          }),
+          user.id,
+        ]
+      );
+      return id;
+    } catch (error) {
+      console.warn('[AuthorizationService] condition approval request creation failed:', error);
+      return null;
+    }
+  }
+
   /**
    * يبحث عن طلب AUTH_AMOUNT_LIMIT معتمد يغطي (user, operation, amount)
    * ويستهلكه بتعيين reference_id — الطلب الواحد لا يُستخدم إلا مرة واحدة.
@@ -683,6 +858,10 @@ export class AuthorizationService {
     // 4) حدود المبالغ.
     const amountDecision = AuthorizationService.checkAmountLimit(user, ctx);
     if (amountDecision) return amountDecision;
+
+    // 4ب) شروط السياق: حالة السجل / وقت العمل والوردية / القسم (+ override).
+    const conditionDecision = AuthorizationService.checkConditions(user, requiredCode, ctx);
+    if (conditionDecision) return conditionDecision;
 
     // 5) رؤية التكلفة/الربح.
     const sensitivityDecision = AuthorizationService.checkSensitivity(user, requiredCode);

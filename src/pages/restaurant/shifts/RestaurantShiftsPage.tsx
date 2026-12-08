@@ -8,7 +8,7 @@ import { Modal } from '../../../components/ui/Modal';
 import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
-import { CashierService } from '../../../services/domains/finance/CashierService';
+import { createRoutedCashierService } from '../../../services/domains/finance/financeLanOps';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
 import {
   restaurantSettingsService,
@@ -30,7 +30,7 @@ interface MoveForm { shiftId: string; direction: 'IN' | 'OUT'; amount: number; n
 
 export const RestaurantShiftsPage: React.FC = () => {
   const toast = useToast();
-  const cashier = useMemo(() => new CashierService(), []);
+  const cashier = useMemo(() => createRoutedCashierService(), []);
   const restaurantService = useMemo(() => new RestaurantService(), []);
   const [loading, setLoading] = useState(true);
   const [registers, setRegisters] = useState<CashRegister[]>([]);
@@ -98,20 +98,20 @@ export const RestaurantShiftsPage: React.FC = () => {
   const activeShifts = shifts.filter((s) => s.status === 'OPEN');
   const actor = AuthService.getCurrentUser?.() ?? null;
 
-  const openShift = () => {
+  const openShift = async () => {
     if (!openForm) return;
     setBusy(true);
     try {
       const userId = actor?.id;
       if (!userId) throw new Error('يجب تسجيل الدخول');
-      cashier.openShift(openForm.registerId, userId, openForm.openingBalance);
+      await cashier.openShift(openForm.registerId, userId, openForm.openingBalance);
       toast.success('تم فتح الوردية');
       setOpenForm(null); load();
     } catch (e: any) { toast.error('تعذر فتح الوردية', e?.message); }
     finally { setBusy(false); }
   };
 
-  const closeShift = () => {
+  const closeShift = async () => {
     if (!closeForm) return;
     // Block closing while restaurant operations on this branch are still open.
     if (closeForm.shift.branchId) {
@@ -125,7 +125,7 @@ export const RestaurantShiftsPage: React.FC = () => {
     }
     setBusy(true);
     try {
-      cashier.closeShift(
+      await cashier.closeShift(
         closeForm.shift.id,
         closeForm.blind ? null : closeForm.actualEndingCash,
         closeForm.notes,
@@ -143,11 +143,11 @@ export const RestaurantShiftsPage: React.FC = () => {
     finally { setBusy(false); }
   };
 
-  const recordMove = () => {
+  const recordMove = async () => {
     if (!moveForm) return;
     setBusy(true);
     try {
-      cashier.recordCashMovement(moveForm.shiftId, moveForm.direction, moveForm.amount, moveForm.notes);
+      await cashier.recordCashMovement(moveForm.shiftId, moveForm.direction, moveForm.amount, moveForm.notes);
       toast.success('تم تسجيل الحركة');
       setMoveForm(null); load();
     } catch (e: any) { toast.error('تعذر التسجيل', e?.message); }

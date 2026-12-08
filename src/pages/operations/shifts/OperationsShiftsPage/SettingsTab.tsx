@@ -27,7 +27,7 @@ export const SettingsTab: FC<SettingsTabProps> = ({ state }) => {
               {WORK_MODES.map((mode) => <option key={mode.value} value={mode.value}>{mode.label}</option>)}
             </select>
             <button type="button" disabled={!canManage || busy === 'mode'}
-              onClick={() => run('mode', () => service.saveWorkMode(workMode), 'تم حفظ نظام العمل.')}
+              onClick={() => run('mode', async () => await service.saveWorkMode(workMode), 'تم حفظ نظام العمل.')}
               className="px-4 py-2 rounded-lg bg-success text-white text-sm font-bold">حفظ</button>
           </div>
         </div>
@@ -132,7 +132,7 @@ export const SettingsTab: FC<SettingsTabProps> = ({ state }) => {
               className="flex-1 rounded-lg bg-success text-white text-sm font-bold py-2">حفظ الوردية</button>
             {definitionForm.id && (
               <button type="button" disabled={!canManage}
-                onClick={() => run('deactivate', () => service.deactivateShiftDefinition(definitionForm.id), 'تم إيقاف الوردية.')}
+                onClick={() => run('deactivate', async () => await service.deactivateShiftDefinition(definitionForm.id), 'تم إيقاف الوردية.')}
                 className="px-3 rounded-lg border border-danger-border text-danger text-sm font-bold">إيقاف</button>
             )}
           </div>

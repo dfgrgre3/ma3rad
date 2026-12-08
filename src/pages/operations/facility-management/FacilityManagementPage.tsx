@@ -10,6 +10,7 @@ import {
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { FacilityManagementService } from '../../../services/domains/operations/FacilityManagementService';
+import { createRoutedFacilityManagementService } from '../../../services/domains/operations/facilityLanOps';
 
 type TabKey = 'locations' | 'assets' | 'machines' | 'maintenance' | 'contracts' | 'safety';
 type LocationRow = ReturnType<FacilityManagementService['getLocations']>[number];
@@ -49,7 +50,7 @@ const formatDate = (value?: string | null) => value ? new Date(`${value.slice(0,
 const amountLabel = (value: number) => `${formatNumber(value)} ج`;
 
 export const FacilityManagementPage: React.FC = () => {
-  const service = useMemo(() => new FacilityManagementService(), []);
+  const service = useMemo(() => createRoutedFacilityManagementService(), []);
   const user = AuthService.getCurrentUser();
   const canManage = PermissionService.can(user, 'operations.update');
   const [activeTab, setActiveTab] = useState<TabKey>('locations');
@@ -192,14 +193,14 @@ export const FacilityManagementPage: React.FC = () => {
     ],
   };
 
-  const submit = (event: React.FormEvent) => {
+  const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
     setError('');
     try {
-      if (activeTab === 'locations') service.createLocation(form as never);
-      if (activeTab === 'assets') service.createAsset(form as never);
-      if (activeTab === 'machines') service.createAsset({
+      if (activeTab === 'locations') await service.createLocation(form as never);
+      if (activeTab === 'assets') await service.createAsset(form as never);
+      if (activeTab === 'machines') await service.createAsset({
         locationId: form.locationId,
         code: form.code,
         name: form.name,
@@ -220,9 +221,9 @@ export const FacilityManagementPage: React.FC = () => {
         warrantyExpiresAt: form.warrantyExpiresAt || undefined,
         notes: form.notes || undefined,
       });
-      if (activeTab === 'maintenance') service.createWorkOrder(form as never);
-      if (activeTab === 'contracts') service.createContract(form as never);
-      if (activeTab === 'safety') service.createSafetyRecord(form as never);
+      if (activeTab === 'maintenance') await service.createWorkOrder(form as never);
+      if (activeTab === 'contracts') await service.createContract(form as never);
+      if (activeTab === 'safety') await service.createSafetyRecord(form as never);
       setModalOpen(false);
       setForm({});
       setNotice('تم حفظ السجل.');
@@ -234,14 +235,14 @@ export const FacilityManagementPage: React.FC = () => {
     }
   };
 
-  const submitEdit = (event: React.FormEvent) => {
+  const submitEdit = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
     setError('');
     try {
       if (!editingId) throw new Error('لا يوجد سجل محدد للتعديل.');
       if (activeTab === 'locations') {
-        service.updateLocation({
+        await service.updateLocation({
           id: editingId,
           name: editForm.name || undefined,
           code: editForm.code || undefined,
@@ -252,7 +253,7 @@ export const FacilityManagementPage: React.FC = () => {
         });
       }
       if (activeTab === 'assets') {
-        service.updateAsset({
+        await service.updateAsset({
           id: editingId,
           name: editForm.name || undefined,
           code: editForm.code || undefined,
@@ -264,7 +265,7 @@ export const FacilityManagementPage: React.FC = () => {
         });
       }
       if (activeTab === 'machines') {
-        service.updateAsset({
+        await service.updateAsset({
           id: editingId,
           name: editForm.name || undefined,
           code: editForm.code || undefined,
@@ -286,7 +287,7 @@ export const FacilityManagementPage: React.FC = () => {
         });
       }
       if (activeTab === 'maintenance') {
-        service.updateWorkOrder({
+        await service.updateWorkOrder({
           id: editingId,
           title: editForm.title || undefined,
           description: editForm.description || undefined,
@@ -301,7 +302,7 @@ export const FacilityManagementPage: React.FC = () => {
         });
       }
       if (activeTab === 'contracts') {
-        service.updateContract({
+        await service.updateContract({
           id: editingId,
           title: editForm.title || undefined,
           vendorName: editForm.vendorName || undefined,
@@ -315,7 +316,7 @@ export const FacilityManagementPage: React.FC = () => {
         });
       }
       if (activeTab === 'safety') {
-        service.updateSafetyRecord({
+        await service.updateSafetyRecord({
           id: editingId,
           title: editForm.title || undefined,
           checklistName: editForm.checklistName || undefined,
@@ -426,9 +427,9 @@ export const FacilityManagementPage: React.FC = () => {
                       <div className="flex flex-wrap justify-center gap-1">
                         <button onClick={() => openEdit('locations', item.id)} className="rounded border border-line px-2 py-1 text-xs text-ink-secondary hover:bg-surface-muted" title="تعديل"><Edit3 size={14} /></button>
                         {item.archivedAt ? (
-                          <button onClick={() => { service.restoreLocation(item.id); load(); }} className="rounded border border-success-border px-2 py-1 text-xs text-success hover:bg-success-soft" title="استعادة"><Store size={14} /></button>
+                          <button onClick={async () => { await service.restoreLocation(item.id); load(); }} className="rounded border border-success-border px-2 py-1 text-xs text-success hover:bg-success-soft" title="استعادة"><Store size={14} /></button>
                         ) : (
-                          <button onClick={() => { service.archiveLocation(item.id); load(); }} className="rounded border border-danger-border px-2 py-1 text-xs text-danger hover:bg-danger-soft" title="أرشفة"><Archive size={14} /></button>
+                          <button onClick={async () => { await service.archiveLocation(item.id); load(); }} className="rounded border border-danger-border px-2 py-1 text-xs text-danger hover:bg-danger-soft" title="أرشفة"><Archive size={14} /></button>
                         )}
                       </div>
                     ) : null,
@@ -469,11 +470,11 @@ export const FacilityManagementPage: React.FC = () => {
                       <div className="flex flex-wrap justify-center gap-1">
                         <button onClick={() => openEdit('assets', item.id)} className="rounded border border-line px-2 py-1 text-xs text-ink-secondary hover:bg-surface-muted" title="تعديل"><Edit3 size={14} /></button>
                         {item.status === 'RETIRED' ? (
-                          <button onClick={() => { service.restoreAsset(item.id); load(); }} className="rounded border border-success-border px-2 py-1 text-xs text-success hover:bg-success-soft" title="استعادة"><Store size={14} /></button>
+                          <button onClick={async () => { await service.restoreAsset(item.id); load(); }} className="rounded border border-success-border px-2 py-1 text-xs text-success hover:bg-success-soft" title="استعادة"><Store size={14} /></button>
                         ) : (
                           <>
-                            <button onClick={() => { service.archiveAsset(item.id); load(); }} className="rounded border border-danger-border px-2 py-1 text-xs text-danger hover:bg-danger-soft" title="أرشفة"><Archive size={14} /></button>
-                            <button onClick={() => { service.retireAsset(item.id); load(); }} className="rounded border border-line px-2 py-1 text-xs text-ink-secondary hover:bg-surface-muted" title="استبعاد"><Trash2 size={14} /></button>
+                            <button onClick={async () => { await service.archiveAsset(item.id); load(); }} className="rounded border border-danger-border px-2 py-1 text-xs text-danger hover:bg-danger-soft" title="أرشفة"><Archive size={14} /></button>
+                            <button onClick={async () => { await service.retireAsset(item.id); load(); }} className="rounded border border-line px-2 py-1 text-xs text-ink-secondary hover:bg-surface-muted" title="استبعاد"><Trash2 size={14} /></button>
                           </>
                         )}
                       </div>
@@ -564,7 +565,7 @@ export const FacilityManagementPage: React.FC = () => {
                     <button onClick={() => openEdit('machines', item.id)} className="rounded border border-line px-2 py-1 text-xs text-ink-secondary hover:bg-surface-muted" title="تعديل"><Edit3 size={14} /></button>
                     {item.status !== 'RETIRED' && (
                       <button
-                        onClick={() => { try { service.setMachineRunState(item.id, item.status !== 'ACTIVE'); load(); } catch (e: any) { setError(e?.message || 'تعذر تغيير حالة الماكينة.'); } }}
+                        onClick={async () => { try { await service.setMachineRunState(item.id, item.status !== 'ACTIVE'); load(); } catch (e: any) { setError(e?.message || 'تعذر تغيير حالة الماكينة.'); } }}
                         className={`rounded border px-2 py-1 text-xs ${item.status === 'ACTIVE' ? 'border-line text-ink-secondary hover:bg-surface-muted' : 'border-success text-success hover:bg-success-soft'}`}
                         title={item.status === 'ACTIVE' ? 'إيقاف الماكينة' : 'تشغيل الماكينة'}
                       >{item.status === 'ACTIVE' ? 'إيقاف' : 'تشغيل'}</button>
@@ -621,9 +622,9 @@ export const FacilityManagementPage: React.FC = () => {
             <div className="flex flex-wrap gap-1 justify-end lg:justify-start">
               {canManage && !['COMPLETED', 'CANCELLED'].includes(item.status) && (
                 <>
-                  <button onClick={() => { service.approveWorkOrder(item.id); load(); }} className="rounded border border-accent-border px-2 py-1 text-xs font-bold text-primary hover:bg-accent-soft" disabled={item.status !== 'OPEN'} title="اعتماد">{item.status === 'OPEN' ? 'اعتماد' : '—'}</button>
+                  <button onClick={async () => { await service.approveWorkOrder(item.id); load(); }} className="rounded border border-accent-border px-2 py-1 text-xs font-bold text-primary hover:bg-accent-soft" disabled={item.status !== 'OPEN'} title="اعتماد">{item.status === 'OPEN' ? 'اعتماد' : '—'}</button>
                   <button onClick={() => { setWoDetailId(item.id); loadWoDetail(item.id); }} className="rounded border border-line px-2 py-1 text-xs text-ink-secondary hover:bg-surface-muted" title="تفاصيل الدورة"><History size={14} /></button>
-                  <button onClick={() => { service.startWorkOrder(item.id); load(); }} className="rounded border border-accent-border px-2 py-1 text-xs font-bold text-primary hover:bg-accent-soft" disabled={item.status !== 'APPROVED'} title="بدء التنفيذ">بدء</button>
+                  <button onClick={async () => { await service.startWorkOrder(item.id); load(); }} className="rounded border border-accent-border px-2 py-1 text-xs font-bold text-primary hover:bg-accent-soft" disabled={item.status !== 'APPROVED'} title="بدء التنفيذ">بدء</button>
                   <button onClick={() => { setWoDetailId(item.id); loadWoDetail(item.id); }} className="rounded border border-success-border px-2 py-1 text-xs font-bold text-success hover:bg-success-soft" disabled={item.status !== 'IN_PROGRESS'} title="إكمال مع فحص جودة">إكمال</button>
                 </>
               )}
@@ -631,7 +632,7 @@ export const FacilityManagementPage: React.FC = () => {
                 <button onClick={() => { setWoDetailId(item.id); loadWoDetail(item.id); }} className="rounded border border-danger-border px-2 py-1 text-xs font-bold text-danger hover:bg-danger-soft" title="إعادة فتح"><RotateCcw size={14} /></button>
               )}
               {canManage && !item.archivedAt && (
-                <button onClick={() => { service.archiveAsset(item.id); load(); }} className="rounded border border-line px-2 py-1 text-xs text-ink-secondary hover:bg-surface-muted" title="أرشفة"><Archive size={14} /></button>
+                <button onClick={async () => { await service.archiveAsset(item.id); load(); }} className="rounded border border-line px-2 py-1 text-xs text-ink-secondary hover:bg-surface-muted" title="أرشفة"><Archive size={14} /></button>
               )}
             </div>
           </article>
@@ -678,7 +679,7 @@ export const FacilityManagementPage: React.FC = () => {
             <div className="text-sm"><div className="text-xs text-muted">الإجراء التصحيحي</div><div>{item.correctiveAction || 'لا يوجد'}</div></div>
             <div className="text-sm"><div className="text-xs text-muted">موعد المتابعة</div><div>{formatDate(item.dueDate)}</div></div>
             <div className="text-sm"><div className="text-xs text-muted">مسجل بواسطة</div><div>{item.recorderName}</div></div>
-            {canManage && item.result !== 'CLOSED' && <button onClick={() => { service.closeSafetyRecord(item.id); load(); }} className="inline-flex items-center gap-1 rounded border border-success-border px-2.5 py-1.5 text-xs font-bold text-success hover:bg-success-soft"><Check size={14} /> إغلاق</button>}
+            {canManage && item.result !== 'CLOSED' && <button onClick={async () => { await service.closeSafetyRecord(item.id); load(); }} className="inline-flex items-center gap-1 rounded border border-success-border px-2.5 py-1.5 text-xs font-bold text-success hover:bg-success-soft"><Check size={14} /> إغلاق</button>}
           </article>
         ))}
       </div>
@@ -720,7 +721,7 @@ export const FacilityManagementPage: React.FC = () => {
 
       {activeTab === 'maintenance' && maintenanceSchedules.length > 0 && <section className="border border-success-border bg-success-soft/50 p-4">
         <div className="mb-3 flex items-center justify-between"><h2 className="font-bold text-ink">جداول الصيانة الوقائية</h2><span className="text-xs text-muted">{formatNumber(maintenanceSchedules.length)} جدول</span></div>
-        <div className="grid gap-2 md:grid-cols-2">{maintenanceSchedules.map((schedule) => <article key={schedule.id} className="flex flex-wrap items-center justify-between gap-3 border border-success-border bg-surface p-3"><div><div className="font-bold text-ink">{schedule.title}</div><div className="mt-1 text-xs text-muted">{schedule.locationName}{schedule.assetName ? ` · ${schedule.assetName}` : ''} · كل {formatNumber(schedule.intervalDays)} يوم · التالي {formatDate(schedule.nextDueDate)}</div></div>{canManage && schedule.nextDueDate <= new Date().toISOString().slice(0, 10) && <button onClick={() => { try { service.createDueScheduleWorkOrder(schedule.id); setNotice('تم إنشاء أمر الصيانة الوقائية المستحق.'); load(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر إنشاء أمر الصيانة.'); } }} className="border border-success px-3 py-1.5 text-xs font-bold text-success hover:bg-success-soft">إنشاء أمر مستحق</button>}</article>)}</div>
+        <div className="grid gap-2 md:grid-cols-2">{maintenanceSchedules.map((schedule) => <article key={schedule.id} className="flex flex-wrap items-center justify-between gap-3 border border-success-border bg-surface p-3"><div><div className="font-bold text-ink">{schedule.title}</div><div className="mt-1 text-xs text-muted">{schedule.locationName}{schedule.assetName ? ` · ${schedule.assetName}` : ''} · كل {formatNumber(schedule.intervalDays)} يوم · التالي {formatDate(schedule.nextDueDate)}</div></div>{canManage && schedule.nextDueDate <= new Date().toISOString().slice(0, 10) && <button onClick={async () => { try { await service.createDueScheduleWorkOrder(schedule.id); setNotice('تم إنشاء أمر الصيانة الوقائية المستحق.'); load(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر إنشاء أمر الصيانة.'); } }} className="border border-success px-3 py-1.5 text-xs font-bold text-success hover:bg-success-soft">إنشاء أمر مستحق</button>}</article>)}</div>
       </section>}
 
       {activeTab === 'maintenance' && workOrders.some((item) => item.expenseId || item.inventoryTransactionId) && <section className="border border-line bg-surface p-4">
@@ -793,7 +794,7 @@ export const FacilityManagementPage: React.FC = () => {
                   {woAttachments.map((att) => (
                     <div key={att.id} className="flex items-center justify-between gap-2 text-xs text-ink-secondary">
                       <span>{att.fileName}</span>
-                      <button onClick={() => { service.removeWorkOrderAttachment(att.id); loadWoDetail(item.id); load(); }} className="text-danger hover:text-danger"><Trash2 size={14} /></button>
+                      <button onClick={async () => { await service.removeWorkOrderAttachment(att.id); loadWoDetail(item.id); load(); }} className="text-danger hover:text-danger"><Trash2 size={14} /></button>
                     </div>
                   ))}
                 </div>
@@ -815,10 +816,10 @@ export const FacilityManagementPage: React.FC = () => {
                 </div>
               </div>
               <div className="flex gap-2">
-                {canManage && item.status === 'OPEN' && <button onClick={() => { service.approveWorkOrder(item.id); setWoDetailId(null); load(); }} className="rounded border border-accent-border px-3 py-1.5 text-xs font-bold text-primary hover:bg-accent-soft">اعتماد الأمر</button>}
-                {canManage && item.status === 'APPROVED' && <button onClick={() => { service.startWorkOrder(item.id); setWoDetailId(null); load(); }} className="rounded border border-accent-border px-3 py-1.5 text-xs font-bold text-primary hover:bg-accent-soft">بدء التنفيذ</button>}
+                {canManage && item.status === 'OPEN' && <button onClick={async () => { await service.approveWorkOrder(item.id); setWoDetailId(null); load(); }} className="rounded border border-accent-border px-3 py-1.5 text-xs font-bold text-primary hover:bg-accent-soft">اعتماد الأمر</button>}
+                {canManage && item.status === 'APPROVED' && <button onClick={async () => { await service.startWorkOrder(item.id); setWoDetailId(null); load(); }} className="rounded border border-accent-border px-3 py-1.5 text-xs font-bold text-primary hover:bg-accent-soft">بدء التنفيذ</button>}
                 {canManage && item.status === 'IN_PROGRESS' && <button onClick={() => { setWoDetailId(null); load(); }} className="rounded border border-success-border px-3 py-1.5 text-xs font-bold text-success hover:bg-success-soft">إكمال الأمر مع فحص الجودة</button>}
-                {canManage && (item.status === 'COMPLETED' || item.status === 'CANCELLED') && <button onClick={() => { const reason = window.prompt('سبب إعادة الفتح:'); if (reason !== null) { service.reopenWorkOrder({ id: item.id, reason }); setWoDetailId(null); load(); } }} className="rounded border border-danger-border px-3 py-1.5 text-xs font-bold text-danger hover:bg-danger-soft">إعادة فتح الأمر</button>}
+                {canManage && (item.status === 'COMPLETED' || item.status === 'CANCELLED') && <button onClick={async () => { const reason = window.prompt('سبب إعادة الفتح:'); if (reason !== null) { await service.reopenWorkOrder({ id: item.id, reason }); setWoDetailId(null); load(); } }} className="rounded border border-danger-border px-3 py-1.5 text-xs font-bold text-danger hover:bg-danger-soft">إعادة فتح الأمر</button>}
                 <button onClick={() => { setWoDetailId(null); setWoAttachments([]); setWoHistory([]); }} className="rounded border border-line px-3 py-1.5 text-xs text-ink-secondary hover:bg-surface-muted">إغلاق</button>
               </div>
             </div>

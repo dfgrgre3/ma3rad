@@ -381,8 +381,8 @@ export const QuotationDetailPage: React.FC = () => {
           fields={operationalFields}
           initialValues={operationalFieldValues}
           canEdit={canUpdate}
-          onSave={(values) => {
-            fieldService.setRecordValues('quotations', quotation.id, values, 'update');
+          onSave={async (values) => {
+            await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['quotations', quotation.id, values, 'update']);
             setOperationalFieldValues(values);
           }}
         />

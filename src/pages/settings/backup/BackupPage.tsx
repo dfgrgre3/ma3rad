@@ -60,8 +60,12 @@ export const BackupPage: React.FC = () => {
     setCentralBackups(backups.slice(0, 10));
   }, [centralAppBackupService]);
 
+  const [offsiteWarning, setOffsiteWarning] = useState<string | null>(null);
+
   const loadHistory = useCallback(() => {
     try {
+      const last = backupService.getLastOffsiteOutcome();
+      setOffsiteWarning(last && last.status !== 'COMPLETE' ? (last.warning || 'آخر نسخة احتياطية محلية فقط.') : null);
       const rows = backupService.getBackupHistory();
       setHistory(rows || []);
     } catch (e) {
@@ -345,6 +349,13 @@ export const BackupPage: React.FC = () => {
           )}
         />
       </div>
+
+      {offsiteWarning && (
+        <div className="mx-6 mt-4 p-3.5 rounded-xl text-xs flex items-center gap-2 bg-danger/10 border border-danger/30 text-danger">
+          <AlertTriangle className="w-4 h-4" />
+          <span>تنبيه: آخر نسخة احتياطية محفوظة على هذا الجهاز فقط. {offsiteWarning}</span>
+        </div>
+      )}
 
       {message && (
         <div

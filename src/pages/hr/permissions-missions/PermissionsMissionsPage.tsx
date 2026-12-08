@@ -13,8 +13,8 @@ type ActiveTab = 'permissions' | 'missions';
 export const PermissionsMissionsPage: React.FC = () => {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<ActiveTab>('permissions');
-  const [permissions, setPermissions] = useState<PermissionRecord[]>(() => loadPermissions());
-  const [missions, setMissions] = useState<MissionRecord[]>(() => loadMissions());
+  const [permissions, setPermissions] = useState<PermissionRecord[]>([]);
+  const [missions, setMissions] = useState<MissionRecord[]>([]);
   const [employees, setEmployees] = useState<Array<{ id: string; name: string }>>([]);
 
   useEffect(() => {
@@ -37,14 +37,31 @@ export const PermissionsMissionsPage: React.FC = () => {
     };
   }, []);
 
-  const handlePermissionsChange = (next: PermissionRecord[]) => {
+  useEffect(() => {
+    loadPermissions().then(setPermissions).catch(() => setPermissions([]));
+    loadMissions().then(setMissions).catch(() => setMissions([]));
+  }, []);
+
+  const handlePermissionsChange = async (next: PermissionRecord[]) => {
+    const previous = permissions;
     setPermissions(next);
-    savePermissions(next);
+    try {
+      await savePermissions(next);
+    } catch (error: any) {
+      setPermissions(previous);
+      toast.error(error?.message || 'تعذر حفظ الأذونات.');
+    }
   };
 
-  const handleMissionsChange = (next: MissionRecord[]) => {
+  const handleMissionsChange = async (next: MissionRecord[]) => {
+    const previous = missions;
     setMissions(next);
-    saveMissions(next);
+    try {
+      await saveMissions(next);
+    } catch (error: any) {
+      setMissions(previous);
+      toast.error(error?.message || 'تعذر حفظ المأموريات.');
+    }
   };
 
   const notify = (msg: string, type: 'success' | 'error' | 'info' = 'info') => {

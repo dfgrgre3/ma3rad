@@ -166,7 +166,7 @@ export class ApprovalDecisionService {
 
       const applied = row.requestType === 'STOCK_ADJUSTMENT'
         ? (approved ? applyRegisteredApprovalEffect(row, actor, db) : applyRegisteredRejectionEffect(row, actor, db))
-        : approved ? this.applyApprovedEffect(row, db) : null;
+        : approved ? this.applyApprovedEffect(row, db, actor.id) : null;
       db.run(`INSERT OR IGNORE INTO approval_decisions (id, approval_request_id, decision, decided_by, notes) VALUES (?, ?, ?, ?, ?)`,
         [`apd_${uuidv4().substring(0, 8)}`, id, approved ? 'APPROVED' : 'REJECTED', actor.id, notes || null]);
       db.run(
@@ -220,7 +220,7 @@ export class ApprovalDecisionService {
     return Boolean(step.approverEmployeeId) && actorEmployeeId === step.approverEmployeeId;
   }
 
-  private applyApprovedEffect(row: ApprovalRequest, db: DatabaseManager): string | null {
+  private applyApprovedEffect(row: ApprovalRequest, db: DatabaseManager, actorId?: string): string | null {
     if (row.referenceType === 'CONTRACT' && row.referenceId) {
       const contract = db.query<{ status: string; startDate: string | null; endDate: string | null }>(
         `SELECT status, start_date AS startDate, end_date AS endDate FROM enterprise_contracts WHERE id = ?`,
@@ -238,6 +238,16 @@ export class ApprovalDecisionService {
         return `تم تفعيل العقد ${row.referenceId}`;
       }
       return null;
+    }
+
+    if (row.referenceType === 'EMPLOYEE_CONTRACT' && row.referenceId) {
+      const now = new Date().toISOString();
+      db.run(
+        `UPDATE employee_contracts SET approved_by = ?, approved_at = ?, updated_at = ?
+         WHERE id = ? AND status = 'DRAFT' AND approved_at IS NULL`,
+        [actorId || row.requestedBy, now, now, row.referenceId]
+      );
+      return `تم اعتماد العقد ${row.referenceId}`;
     }
 
     if (row.referenceType === 'DOCUMENT' && row.referenceId) {

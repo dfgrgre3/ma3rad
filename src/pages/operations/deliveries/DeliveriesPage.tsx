@@ -12,12 +12,13 @@ import { DeliveryCreateModal } from './DeliveryCreateModal';
 import { useToast } from '../../../components/ui/Toast';
 import { SavedFiltersMenu } from '../../../components/ui/SavedFiltersMenu';
 import { useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
+import { createRoutedOperationsService } from '../../../services/domains/operations/operationsLanOps';
 type Customer = { id: string; name: string; phone?: string | null; address?: string | null; city?: string | null };
 export const DeliveriesPage: React.FC = () => {
   const toast = useToast();
   const navigate = useNavigate();
   const newDeliveryLabel = useBusinessTerm('actions.newDelivery');
-  const service = useMemo(() => new OperationsService(), []);
+  const service = useMemo(() => createRoutedOperationsService(), []);
   const currentUser = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(currentUser, 'ui.deliveries.deliveries.create');
   const _canManage = PermissionService.can(currentUser, 'ui.deliveries.deliveries.manage');
@@ -63,11 +64,11 @@ export const DeliveriesPage: React.FC = () => {
     setForm((f) => ({ ...f, customerId: id, address: f.address || c?.address || '', city: f.city || c?.city || '' }));
   };
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      service.createDelivery({
+      await service.createDelivery({
         customerId: form.customerId, address: form.address, city: form.city || undefined,
         driverId: form.driverId || undefined, vehicleId: form.vehicleId || undefined,
         scheduledAt: form.scheduledAt || undefined,
@@ -81,18 +82,18 @@ export const DeliveriesPage: React.FC = () => {
     finally { setSaving(false); }
   };
 
-  const advance = (d: Delivery) => {
+  const advance = async (d: Delivery) => {
     const map: Partial<Record<Delivery['status'], Delivery['status']>> = {
       PENDING: 'IN_TRANSIT', SCHEDULED: 'IN_TRANSIT', IN_TRANSIT: 'DELIVERED',
     };
     const next = map[d.status];
     if (!next) return;
-    try { service.updateDeliveryStatus(d.id, next); load(); } catch (e: any) { toast.warning(e?.message); }
+    try { await service.updateDeliveryStatus(d.id, next); load(); } catch (e: any) { toast.warning(e?.message); }
   };
 
-  const cancel = (d: Delivery) => {
+  const cancel = async (d: Delivery) => {
     if (!confirm(`إلغاء أمر التسليم ${d.deliveryNumber}؟`)) return;
-    try { service.updateDeliveryStatus(d.id, 'CANCELLED'); load(); } catch (e: any) { toast.warning(e?.message); }
+    try { await service.updateDeliveryStatus(d.id, 'CANCELLED'); load(); } catch (e: any) { toast.warning(e?.message); }
   };
 
   return (

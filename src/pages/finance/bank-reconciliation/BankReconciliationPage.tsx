@@ -8,7 +8,7 @@ import {
   Loader2,
   Scale,
 } from 'lucide-react';
-import { FinanceEnterpriseService } from '../../../services/domains/finance/FinanceEnterpriseService';
+import { createRoutedFinanceEnterpriseService } from '../../../services/domains/finance/financeLanOps';
 import type { BankAccount, BankReconciliation } from '../../../types/finance';
 import { localDateString } from '../../../utils/shared/date';
 import { useToast } from '../../../components/ui/Toast';
@@ -17,7 +17,7 @@ import { usePermission } from '../../../hooks/domains/auth/usePermission';
 
 export const BankReconciliationPage: React.FC = () => {
   const newBankAccountLabel = useBusinessTerm('actions.newBankAccount');
-  const service = useMemo(() => new FinanceEnterpriseService(), []);
+  const service = useMemo(() => createRoutedFinanceEnterpriseService(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('finance.bank_reconciliation.manage');
@@ -124,11 +124,11 @@ export const BankReconciliationPage: React.FC = () => {
     }
   };
 
-  const handleCreateBank = (e: React.FormEvent) => {
+  const handleCreateBank = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageAccounts) return;
     try {
-      const id = service.saveBankAccount({
+      const id = await service.saveBankAccount({
         accountName: bankForm.accountName,
         bankName: bankForm.bankName,
         accountNumber: bankForm.accountNumber,
@@ -147,12 +147,12 @@ export const BankReconciliationPage: React.FC = () => {
     }
   };
 
-  const handleReconcile = () => {
+  const handleReconcile = async () => {
     if (!canManage || !selectedBankId) return;
     setSaving(true);
     try {
       const clearedList = unreconciledItems.filter((i) => clearedIds.has(i.id));
-      service.createBankReconciliation({
+      await service.createBankReconciliation({
         bankAccountId: selectedBankId,
         statementDate,
         statementBalance: numStatementBalance,

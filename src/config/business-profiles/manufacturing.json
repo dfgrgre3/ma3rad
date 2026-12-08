@@ -61,7 +61,7 @@
     "productionModule": "available",
     "industrySpecificWorkflows": "partially-implemented",
     "industrySpecificReports": "implemented",
-    "industrySpecificDocumentTemplates": "partially-implemented",
+    "industrySpecificDocumentTemplates": "implemented-production-order-documents",
     "typedCustomFieldStorage": "implemented-for-profile-declared-fields"
   },
   "printTemplates": [

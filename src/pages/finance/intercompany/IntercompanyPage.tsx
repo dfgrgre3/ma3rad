@@ -3,10 +3,10 @@ import { ArrowLeftRight, Building2, CheckCircle2, Plus } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { CompanyService } from '../../../services/domains/organization/CompanyService';
 import {
-  IntercompanyService,
   type IntercompanyTx,
   type IntercompanyTxType,
 } from '../../../services/domains/finance/IntercompanyService';
+import { createRoutedIntercompanyService } from '../../../services/domains/finance/financeLanOps';
 import type { Company } from '../../../types';
 import { useActivityElements } from '../../../hooks/domains/config/useActivityUi';
 import { Link } from 'react-router-dom';
@@ -31,7 +31,7 @@ export const IntercompanyLedgerPanel: React.FC<{ embedded?: boolean }> = ({ embe
     }
   }, []);
 
-  const service = useMemo(() => new IntercompanyService(), []);
+  const service = useMemo(() => createRoutedIntercompanyService(), []);
   const el = useActivityElements('/finance/intercompany');
   const typeLabel = (t: IntercompanyTx['type']) => el[`type-${t}`]?.label ?? TYPE_LABEL[t];
   const allowedTypes = (Object.keys(TYPE_LABEL) as IntercompanyTx['type'][]).filter((t) => el[`type-${t}`]?.visible !== false);
@@ -56,7 +56,7 @@ export const IntercompanyLedgerPanel: React.FC<{ embedded?: boolean }> = ({ embe
     amount: '',
   });
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const amount = Number(form.amount) || 0;
     if (!form.fromCompanyId || !form.toCompanyId || amount <= 0) return;
@@ -67,7 +67,7 @@ export const IntercompanyLedgerPanel: React.FC<{ embedded?: boolean }> = ({ embe
     setFormError('');
     const fromName = companies.find((c) => c.id === form.fromCompanyId)?.name || form.fromCompanyId;
     const toName = companies.find((c) => c.id === form.toCompanyId)?.name || form.toCompanyId;
-    const created = service.create({
+    const created = await service.create({
       fromCompanyId: form.fromCompanyId,
       fromCompanyName: fromName,
       toCompanyId: form.toCompanyId,
@@ -279,8 +279,8 @@ export const IntercompanyLedgerPanel: React.FC<{ embedded?: boolean }> = ({ embe
                     {t.status !== 'SETTLED' && (
                       <button
                         type="button"
-                        onClick={() => {
-                          service.settle(t.id);
+                        onClick={async () => {
+                          await service.settle(t.id);
                           setTxs((prev) =>
                             prev.map((x) => (x.id === t.id ? { ...x, status: 'SETTLED' } : x))
                           );

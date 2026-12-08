@@ -5,7 +5,7 @@ import {
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
-import { InstallmentService } from '../../../services/domains/finance/InstallmentService';
+import { createRoutedInstallmentService } from '../../../services/domains/finance/financeLanOps';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
@@ -74,7 +74,7 @@ export const InstallmentsPage: React.FC = () => {
   const [startDate, setStartDate] = useState(localDateString());
 
   const customerService = useMemo(() => new CustomerService(), []);
-  const installmentService = useMemo(() => new InstallmentService(), []);
+  const installmentService = useMemo(() => createRoutedInstallmentService(), []);
   const actor = AuthService.getCurrentUser();
   const canManage = PermissionService.can(actor, 'ui.finance.installments.manage');
 
@@ -176,10 +176,10 @@ export const InstallmentsPage: React.FC = () => {
     load();
   }, [load]);
 
-  const handleCreatePlan = (e: React.FormEvent) => {
+  const handleCreatePlan = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const { planNumber, downPaymentReceipt } = installmentService.createPlan({ customerId: selectedCustomerId, invoiceId: selectedInvoiceId, totalAmount: totalFinanced, downPayment, installmentsCount: monthsCount, startDate });
+      const { planNumber, downPaymentReceipt } = await installmentService.createPlan({ customerId: selectedCustomerId, invoiceId: selectedInvoiceId, totalAmount: totalFinanced, downPayment, installmentsCount: monthsCount, startDate });
       toast.success(`تم إنشاء خطة التقسيط رقم ${planNumber} بنجاح (${monthsCount} أقساط شهرية).${downPaymentReceipt ? ` إيصال المقدم: ${downPaymentReceipt}` : ''}`);
       setShowCreateModal(false);
       load();
@@ -190,12 +190,12 @@ export const InstallmentsPage: React.FC = () => {
 
   const customerInvoices = openInvoices.filter((invoice) => invoice.customerId === selectedCustomerId);
 
-  const handlePayInstallment = (inst: InstallmentRow) => {
+  const handlePayInstallment = async (inst: InstallmentRow) => {
     if (inst.status === 'PAID') { toast.warning('هذا القسط مسدد بالفعل.'); return; }
     const confirmPay = window.confirm(`تأكيد استلام وسداد القسط رقم (${inst.sequenceNumber} من ${inst.totalInstallments}) بقيمة ${inst.amount} ج من العميل: ${inst.customerName}؟`);
     if (!confirmPay) return;
     try {
-      const result = installmentService.payInstallment(inst.id);
+      const result = await installmentService.payInstallment(inst.id);
       toast.success(`تم تسجيل سداد القسط بنجاح!\nرقم الإيصال: ${result.receiptNumber}\nتم إضافة ${result.amount} ج إلى الخزينة.`);
       load();
     } catch (err: any) {
@@ -203,11 +203,11 @@ export const InstallmentsPage: React.FC = () => {
     }
   };
 
-  const handleReverseInstallment = (inst: InstallmentRow) => {
+  const handleReverseInstallment = async (inst: InstallmentRow) => {
     if (!canManage || inst.status !== 'PAID') return;
     if (!window.confirm(`عكس سند سداد القسط ${inst.sequenceNumber} من خطة ${inst.planNumber}؟ سيتم إعادة الدين إلى رصيد العميل.`)) return;
     try {
-      const result = installmentService.reverseInstallmentPayment(inst.id);
+      const result = await installmentService.reverseInstallmentPayment(inst.id);
       toast.success(`تم عكس الإيصال ${result.receiptNumber} وإعادة ${fmt(result.amount)} إلى رصيد العميل.`);
       load();
     } catch (err: any) {
@@ -215,11 +215,11 @@ export const InstallmentsPage: React.FC = () => {
     }
   };
 
-  const handleCancelPlan = (inst: InstallmentRow) => {
+  const handleCancelPlan = async (inst: InstallmentRow) => {
     if (!canManage || inst.sequenceNumber !== 1) return;
     if (!window.confirm(`إلغاء خطة ${inst.planNumber}؟ يجب عكس الأقساط المحصلة أولًا.`)) return;
     try {
-      const result = installmentService.cancelPlan(inst.planId);
+      const result = await installmentService.cancelPlan(inst.planId);
       toast.success(`تم إلغاء خطة ${result.planNumber} وعكس المقدم إن وجد.`);
       load();
     } catch (err: any) {

@@ -27,6 +27,8 @@ export interface EmployeeContract {
   status: ContractStatus;
   effectiveStatus?: ContractEffectiveStatus;
   signedDate: string | null;
+  /** employee_documents.id of the uploaded signed copy, if any. */
+  signedDocumentId?: string | null;
   renewalNoticeDays: number;
   terminatedAt: string | null;
   terminationReason: string | null;

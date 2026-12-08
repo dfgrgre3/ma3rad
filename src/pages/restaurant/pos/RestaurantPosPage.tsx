@@ -91,6 +91,15 @@ export const RestaurantPosPage: React.FC = () => {
 
   return (
     <div id="restaurant-pos-root" className="flex h-full min-h-0 flex-col gap-2 p-2" dir="rtl" style={{ touchAction: 'manipulation', WebkitTapHighlightColor: 'transparent' }}>
+      {vm.kotFailures.map((f, i) => (
+        <div key={`${f.stationId}-${i}`} role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-[var(--cerami-danger)] bg-[var(--cerami-surface)] px-3 py-2 text-sm">
+          <span>لم تصل تذكرة المطبخ ({f.stationName}): {f.error}</span>
+          <span className="flex gap-2">
+            <button type="button" className="rounded-md border px-2 py-1" onClick={() => void vm.retryKotFailure(f)}>إعادة المحاولة</button>
+            <button type="button" className="rounded-md border px-2 py-1" onClick={() => vm.dismissKotFailure(f)}>إخفاء</button>
+          </span>
+        </div>
+      ))}
       <PosHeaderBar
         orderNumber={order?.orderNumber ?? null}
         orderStatus={order?.status ?? null}

@@ -17,6 +17,7 @@ import {
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { useTabPermissions } from '../../../hooks/domains/auth/useTabPermissions';
 import { useToast } from '../../../components/ui/Toast';
+import { createRoutedHrDisciplineService } from '../../../services/domains/hr/hrLanOps';
 
 type Tab = 'violations' | 'warnings' | 'penalties' | 'complaints' | 'appeals' | 'attachments';
 
@@ -50,6 +51,8 @@ const SEVERITY_LABELS: Record<string, string> = {
   SEVERE: 'خطيرة',
   CRITICAL: 'حرجة',
 };
+
+const routedHrDisciplineService = createRoutedHrDisciplineService();
 
 export const HrDisciplinePage: React.FC = () => {
   const toast = useToast();
@@ -100,28 +103,28 @@ export const HrDisciplinePage: React.FC = () => {
     EmployeeService.getAllAsync().then((emps) => setEmployees(emps.map((e) => ({ id: e.id, name: e.name }))));
   }, []);
 
-  const createViolation = () => {
-    try { HrDisciplineService.createViolation(violationForm); setViolationForm({ employeeId: '', violationType: '', description: '', occurredAt: new Date().toISOString().slice(0, 10), severity: 'MINOR' }); setShowAddModal(false); load(); toast.success('تم تسجيل المخالفة.'); }
+  const createViolation = async () => {
+    try { await routedHrDisciplineService.createViolation(violationForm); setViolationForm({ employeeId: '', violationType: '', description: '', occurredAt: new Date().toISOString().slice(0, 10), severity: 'MINOR' }); setShowAddModal(false); load(); toast.success('تم تسجيل المخالفة.'); }
     catch (e: any) { setError(e?.message); }
   };
-  const issueWarning = () => {
-    try { HrDisciplineService.issueWarning({ employeeId: warningForm.employeeId, violationId: warningForm.violationId || null, warningType: warningForm.warningType, issuedAt: warningForm.issuedAt, notes: warningForm.notes }); setWarningForm({ employeeId: '', violationId: '', warningType: 'WRITTEN', issuedAt: new Date().toISOString().slice(0, 10), notes: '' }); setShowAddModal(false); load(); toast.success('تم إصدار الإنذار.'); }
+  const issueWarning = async () => {
+    try { await routedHrDisciplineService.issueWarning({ employeeId: warningForm.employeeId, violationId: warningForm.violationId || null, warningType: warningForm.warningType, issuedAt: warningForm.issuedAt, notes: warningForm.notes }); setWarningForm({ employeeId: '', violationId: '', warningType: 'WRITTEN', issuedAt: new Date().toISOString().slice(0, 10), notes: '' }); setShowAddModal(false); load(); toast.success('تم إصدار الإنذار.'); }
     catch (e: any) { setError(e?.message); }
   };
-  const createPenalty = () => {
-    try { HrDisciplineService.createPenalty({ employeeId: penaltyForm.employeeId, violationId: penaltyForm.violationId || null, penaltyType: penaltyForm.penaltyType, amount: Number(penaltyForm.amount) || 0, notes: penaltyForm.notes }); setPenaltyForm({ employeeId: '', violationId: '', penaltyType: 'FINANCIAL', amount: '0', notes: '' }); setShowAddModal(false); load(); toast.success('تم تسجيل الجزاء.'); }
+  const createPenalty = async () => {
+    try { await routedHrDisciplineService.createPenalty({ employeeId: penaltyForm.employeeId, violationId: penaltyForm.violationId || null, penaltyType: penaltyForm.penaltyType, amount: Number(penaltyForm.amount) || 0, notes: penaltyForm.notes }); setPenaltyForm({ employeeId: '', violationId: '', penaltyType: 'FINANCIAL', amount: '0', notes: '' }); setShowAddModal(false); load(); toast.success('تم تسجيل الجزاء.'); }
     catch (e: any) { setError(e?.message); }
   };
-  const createComplaint = () => {
-    try { HrDisciplineService.createComplaint({ employeeId: complaintForm.employeeId, subject: complaintForm.subject, description: complaintForm.description, assignedTo: complaintForm.assignedTo || undefined }); setComplaintForm({ employeeId: '', subject: '', description: '', assignedTo: '' }); setShowAddModal(false); load(); toast.success('تم تسجيل الشكوى.'); }
+  const createComplaint = async () => {
+    try { await routedHrDisciplineService.createComplaint({ employeeId: complaintForm.employeeId, subject: complaintForm.subject, description: complaintForm.description, assignedTo: complaintForm.assignedTo || undefined }); setComplaintForm({ employeeId: '', subject: '', description: '', assignedTo: '' }); setShowAddModal(false); load(); toast.success('تم تسجيل الشكوى.'); }
     catch (e: any) { setError(e?.message); }
   };
-  const createAppeal = () => {
-    try { HrDisciplineService.createAppeal({ referenceType: appealForm.referenceType, referenceId: appealForm.referenceId, employeeId: appealForm.employeeId, reason: appealForm.reason }); setAppealForm({ referenceType: 'HR_PENALTY', referenceId: '', employeeId: '', reason: '' }); setShowAddModal(false); load(); toast.success('تم تسجيل التظلم.'); }
+  const createAppeal = async () => {
+    try { await routedHrDisciplineService.createAppeal({ referenceType: appealForm.referenceType, referenceId: appealForm.referenceId, employeeId: appealForm.employeeId, reason: appealForm.reason }); setAppealForm({ referenceType: 'HR_PENALTY', referenceId: '', employeeId: '', reason: '' }); setShowAddModal(false); load(); toast.success('تم تسجيل التظلم.'); }
     catch (e: any) { setError(e?.message); }
   };
-  const addAttachment = () => {
-    try { HrDisciplineService.addAttachment({ referenceType: attachmentForm.referenceType, referenceId: attachmentForm.referenceId, fileName: attachmentForm.fileName, filePath: attachmentForm.filePath }); setAttachmentForm({ referenceType: 'HR_VIOLATION', referenceId: '', fileName: '', filePath: '' }); setShowAddModal(false); load(); toast.success('تم إضافة المرفق.'); }
+  const addAttachment = async () => {
+    try { await routedHrDisciplineService.addAttachment({ referenceType: attachmentForm.referenceType, referenceId: attachmentForm.referenceId, fileName: attachmentForm.fileName, filePath: attachmentForm.filePath }); setAttachmentForm({ referenceType: 'HR_VIOLATION', referenceId: '', fileName: '', filePath: '' }); setShowAddModal(false); load(); toast.success('تم إضافة المرفق.'); }
     catch (e: any) { setError(e?.message); }
   };
 

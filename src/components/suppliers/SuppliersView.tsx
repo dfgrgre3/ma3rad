@@ -156,7 +156,7 @@ export const SuppliersView: React.FC = () => {
       operationalFieldService.validateRecordValues('suppliers', operationalFieldValues, editingSupplier ? 'update' : 'create', editingSupplier?.id);
       if (editingSupplier) {
         const updated = await routeCall('suppliers.updateSupplier', supplierService, 'updateSupplier', [editingSupplier.id, { ...formData, expectedVersion: editingVersion }]);
-        operationalFieldService.setRecordValues('suppliers', updated.id, operationalFieldValues, 'update');
+        await routeCall('operationalFields.setRecordValues', operationalFieldService, 'setRecordValues', ['suppliers', updated.id, operationalFieldValues, 'update']);
         setSelectedSupplier(updated);
         if (canViewFinancials) setStatement(supplierService.getSupplierStatement(updated.id, statementFrom, statementTo));
       } else {
@@ -182,7 +182,7 @@ export const SuppliersView: React.FC = () => {
           paymentTermsDays: formData.paymentTermsDays,
           notes: formData.notes
         }]);
-        operationalFieldService.setRecordValues('suppliers', created.id, operationalFieldValues, 'create');
+        await routeCall('operationalFields.setRecordValues', operationalFieldService, 'setRecordValues', ['suppliers', created.id, operationalFieldValues, 'create']);
       }
       setIsAddModalOpen(false);
       setEditingSupplier(null);

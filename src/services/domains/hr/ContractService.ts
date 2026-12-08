@@ -6,6 +6,8 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { EmployeeDepartmentAccessService } from '../auth/EmployeeDepartmentAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { LeaveService } from './LeaveService';
+import { ApprovalService } from '../approvals/ApprovalService';
+import type { ApprovalRequest } from '../approvals/approvalTypes';
 import { localDateString } from '../../../utils/shared/date';
 import { unscaleMoneyRow } from '../../../utils/money';
 const CONTRACT_MONEY_FIELDS = ['salary'] as const;
@@ -311,6 +313,64 @@ export class ContractService {
     );
     this.audit('اعتماد عقد موظف', id, { approvedBy: actor.id });
     return this.requireContract(actor, id);
+  }
+
+  /**
+   * Links an already-uploaded employee document (type CONTRACT, same employee)
+   * as the signed copy of a contract and records the signing date.
+   */
+  public attachSignedDocument(contractId: string, documentId: string, signedDate?: string): EmployeeContract {
+    this.guardWrites();
+    const actor = this.require('hr.contracts.manage');
+    const existing = this.requireContract(actor, contractId);
+    if (!['DRAFT', 'ACTIVE'].includes(existing.status)) {
+      throw new Error('يمكن إرفاق النسخة الموقعة للعقد المسودة أو النشط فقط.');
+    }
+    assertDate(signedDate, 'تاريخ التوقيع');
+    const doc = this.db.query<{ employeeId: string; documentType: string; status: string }>(
+      'SELECT employee_id AS employeeId, document_type AS documentType, status FROM employee_documents WHERE id = ?',
+      [documentId]
+    )[0];
+    if (!doc || doc.status !== 'ACTIVE') throw new Error('مستند العقد الموقّع غير موجود.');
+    if (doc.employeeId !== existing.employeeId) throw new Error('المستند لا يخص موظف هذا العقد.');
+    if (doc.documentType !== 'CONTRACT') throw new Error('نوع المستند يجب أن يكون عقدًا.');
+    const finalDate = signedDate || existing.signedDate || localDateString();
+    this.db.run(
+      'UPDATE employee_contracts SET signed_document_id = ?, signed_date = ?, updated_at = ? WHERE id = ?',
+      [documentId, finalDate, new Date().toISOString(), contractId]
+    );
+    this.audit('إرفاق نسخة موقعة لعقد موظف', contractId, { documentId, signedDate: finalDate });
+    return this.requireContract(actor, contractId);
+  }
+
+  /** Files a real approval request (approvals engine) for a draft contract. */
+  public submitForReview(id: string): ApprovalRequest {
+    this.guardWrites();
+    const actor = this.require('hr.contracts.manage');
+    const existing = this.requireContract(actor, id);
+    if (existing.status !== 'DRAFT') throw new Error('يمكن إرسال المسودة فقط للمراجعة.');
+    if (existing.approvedAt) throw new Error('العقد معتمد بالفعل.');
+    const approvals = new ApprovalService();
+    const prior = approvals.getRequestsForRecord(id).find((r) => r.referenceType === 'EMPLOYEE_CONTRACT' && r.status !== 'CANCELLED');
+    if (prior?.status === 'PENDING') throw new Error(`يوجد طلب مراجعة قيد الانتظار لهذا العقد (${prior.requestNumber}).`);
+    if (prior) throw new Error(`سبق إنشاء طلب مراجعة لهذا العقد (${prior.requestNumber}، الحالة: ${prior.status}). عدّل المسودة أو أنشئ عقدًا جديدًا.`);
+    const request = approvals.createRequest({
+      requestType: 'OTHER',
+      referenceType: 'EMPLOYEE_CONTRACT',
+      referenceId: id,
+      branchId: existing.branchId,
+      title: `مراجعة عقد موظف ${existing.contractNumber}`,
+      description: `${existing.employeeName || ''} — ${existing.jobTitle}`.trim(),
+      details: { contractId: id, employeeId: existing.employeeId },
+    });
+    this.audit('إرسال عقد موظف للمراجعة', id, { approvalRequestId: request.id, requestNumber: request.requestNumber });
+    return request;
+  }
+
+  public getReviewRequests(id: string): ApprovalRequest[] {
+    const actor = this.require('hr.contracts.view');
+    this.requireContract(actor, id);
+    return new ApprovalService().getRequestsForRecord(id).filter((r) => r.referenceType === 'EMPLOYEE_CONTRACT');
   }
 
   public activateContract(id: string, signedDate?: string): EmployeeContract {

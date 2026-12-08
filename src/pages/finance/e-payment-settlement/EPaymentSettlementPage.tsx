@@ -10,7 +10,7 @@ import {
   Receipt,
   ArrowRightLeft,
 } from 'lucide-react';
-import { FinanceEnterpriseService } from '../../../services/domains/finance/FinanceEnterpriseService';
+import { createRoutedFinanceEnterpriseService } from '../../../services/domains/finance/financeLanOps';
 import type { PaymentGateway, PaymentGatewaySettlement, BankAccount } from '../../../types/finance';
 import { localDateString } from '../../../utils/shared/date';
 import { useToast } from '../../../components/ui/Toast';
@@ -19,7 +19,7 @@ import { usePermission } from '../../../hooks/domains/auth/usePermission';
 
 export const EPaymentSettlementPage: React.FC = () => {
   const newGatewayLabel = useBusinessTerm('actions.newPaymentGateway');
-  const service = useMemo(() => new FinanceEnterpriseService(), []);
+  const service = useMemo(() => createRoutedFinanceEnterpriseService(), []);
   const toast = useToast();
   const canManage = usePermission()('finance.epayments.settle');
 
@@ -80,11 +80,11 @@ export const EPaymentSettlementPage: React.FC = () => {
     loadData();
   }, [loadData]);
 
-  const handleCreateGateway = (e: React.FormEvent) => {
+  const handleCreateGateway = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage) return;
     try {
-      service.savePaymentGateway({
+      await service.savePaymentGateway({
         name: gatewayForm.name,
         providerCode: gatewayForm.providerCode,
         glAccountId: gatewayForm.glAccountId,
@@ -108,11 +108,11 @@ export const EPaymentSettlementPage: React.FC = () => {
     }
   };
 
-  const handleRecordSettlement = (e: React.FormEvent) => {
+  const handleRecordSettlement = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage) return;
     try {
-      service.recordGatewaySettlement({
+      await service.recordGatewaySettlement({
         gatewayId: settleForm.gatewayId,
         settlementDate: settleForm.settlementDate,
         grossAmount: Number(settleForm.grossAmount),

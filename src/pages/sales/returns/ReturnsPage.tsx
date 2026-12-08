@@ -362,7 +362,7 @@ export const ReturnsPage: React.FC = () => {
             productId: n.productId, soldBy: 'PIECE', quantityM2: n.quantityM2, boxesCount: n.boxesCount,
             piecesCount: 0, unitPrice: n.unitPrice, unitCost: 0, discountAmount: 0,
           })), AuthService.getCurrentUser()?.id || 'usr_admin', { warehouseId: invoiceInfo?.warehouseId }]);
-        fieldService.setRecordValues('sales_returns', exchanged.return.id, operationalFieldValues, 'create');
+        await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['sales_returns', exchanged.return.id, operationalFieldValues, 'create']);
       } else {
         const cashRefund = refundCash && refundMethod === 'CASH' && Number(invoiceInfo?.paidAmount || 0) > 0;
         const activeShift = cashRefund
@@ -389,7 +389,7 @@ export const ReturnsPage: React.FC = () => {
           () => service.returnSale(invoiceId, returnItemsArg, returnRefundFlag, returnPerformedBy, returnOptions),
           returnOptions.idempotencyKey,
         );
-        fieldService.setRecordValues('sales_returns', returned.id, operationalFieldValues, 'create');
+        await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['sales_returns', returned.id, operationalFieldValues, 'create']);
         returnIdempotency.resetKey();
       }
       const hint = recipeService.getInvoiceRestoreHint(invoiceId);
@@ -852,8 +852,8 @@ export const ReturnsPage: React.FC = () => {
           {detail.reason && <div className="bg-danger-soft border border-danger-border rounded-xl p-3 text-[11px] text-danger mb-4"><b>{ret.detailReasonPrefix}:</b> {detail.reason}</div>}
           <div className="mb-4 space-y-2">
             <OperationalFieldsSummary fields={operationalFields} values={fieldService.getRecordValues('sales_returns', detail.id)} />
-            <OperationalFieldsRecordEditor recordLabel={detail.returnNumber} fields={operationalFields} initialValues={fieldService.getRecordValues('sales_returns', detail.id)} canEdit={canRefund} onSave={(values) => {
-              fieldService.setRecordValues('sales_returns', detail.id, values, 'update');
+            <OperationalFieldsRecordEditor recordLabel={detail.returnNumber} fields={operationalFields} initialValues={fieldService.getRecordValues('sales_returns', detail.id)} canEdit={canRefund} onSave={async (values) => {
+              await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['sales_returns', detail.id, values, 'update']);
               setValuesByReturn((previous) => ({ ...previous, [detail.id]: values }));
             }} />
           </div>

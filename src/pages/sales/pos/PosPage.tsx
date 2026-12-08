@@ -62,7 +62,7 @@ export const PosView: React.FC = () => {
     openCartSerialEditor, productSerialService, serialPicker, setSerialPicker, confirmSerialPicker,
     removeFromCart, recentlyRemoved, undoRemoveFromCart,
     costInfoByProductId, cartProfitSummary, canApplyDiscount,
-    handleSearchSubmit, loadStock,
+    handleSearchSubmit, loadStock, scaleEnabled, readScaleIntoLastLine,
     loadMoreProducts, loadMoreCustomers,
     lineSubtotal, lineDiscountTotal, taxAmount, totalAmount,
     remainingAmount, changeDue, cartQuantitySummary,
@@ -107,6 +107,7 @@ export const PosView: React.FC = () => {
           searchQuery={searchQuery}
           onSearchQueryChange={setSearchQuery}
           onSearchSubmit={handleSearchSubmit}
+          onReadScale={scaleEnabled ? () => void readScaleIntoLastLine() : undefined}
           searchSuggestions={filteredProducts}
           onSelectSuggestion={(product) => {
             requestAddProduct(product);

@@ -7,6 +7,7 @@ import {
   EmployeeClearanceService,
 } from '../../../services/domains/hr/EmployeeClearanceService';
 import { Employee } from '../../../services/domains/hr/EmployeeService';
+import { createRoutedEmployeeClearanceService } from '../../../services/domains/hr/hrLanOps';
 
 /* ───────────────────────────────────────────
    Shared Helpers
@@ -80,6 +81,8 @@ export interface TerminationRequestPanelProps {
   onToast: ToastFn;
 }
 
+const routedEmployeeClearanceService = createRoutedEmployeeClearanceService();
+
 export const TerminationRequestPanel: React.FC<TerminationRequestPanelProps> = ({ employees, onToast }) => {
   const [requests, setRequests] = useState<TerminationRequest[]>([]);
   const [showForm, setShowForm] = useState(false);
@@ -131,10 +134,10 @@ export const TerminationRequestPanel: React.FC<TerminationRequestPanelProps> = (
     onToast(msg, 'success');
   };
 
-  const startClearance = (req: TerminationRequest) => {
+  const startClearance = async (req: TerminationRequest) => {
     if (req.status !== 'APPROVED') { onToast('يجب اعتماد الطلب أولاً.', 'error'); return; }
     try {
-      const created = EmployeeClearanceService.createEmployeeClearance({
+      const created = await routedEmployeeClearanceService.createEmployeeClearance({
         employeeId: req.employeeId,
         terminationDate: req.terminationDate,
         reason: `${TERMINATION_TYPE_LABEL[req.terminationType]}: ${req.reason}`,

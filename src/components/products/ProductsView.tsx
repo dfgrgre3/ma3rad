@@ -336,11 +336,13 @@ export const ProductsView: React.FC = () => {
       : [...new Set([...current, ...pageIds])]);
   };
 
-  const handleBulkStatus = (active: boolean) => {
+  const handleBulkStatus = async (active: boolean) => {
     const label = active ? 'تفعيل' : 'إيقاف';
     if (selectedProductIds.length === 0 || !confirm(prodTpl(pc.confirmBulkTemplate, { action: label, count: selectedProductIds.length }))) return;
     try {
-      selectedProductIds.forEach((id) => productService.setProductActive(id, active));
+      for (const id of selectedProductIds) {
+        await routeCall('products.setProductActive', productService, 'setProductActive', [id, active]);
+      }
       setSelectedProductIds([]);
       loadProducts();
       loadStats();
@@ -418,9 +420,9 @@ export const ProductsView: React.FC = () => {
     }
   };
 
-  const handleToggleActive = (product: Product) => {
+  const handleToggleActive = async (product: Product) => {
     try {
-      productService.setProductActive(product.id, !product.isActive);
+      await routeCall('products.setProductActive', productService, 'setProductActive', [product.id, !product.isActive]);
       loadProducts();
       loadStats();
     } catch (err: any) {

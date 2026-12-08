@@ -6,7 +6,7 @@ import { paymentTransactionService } from './payment/PaymentTransactionService';
  * central server's webhook queue.
  *
  * Flow: the gateway POSTs its transaction callback to
- * `POST {central}/api/v1/integrations/restaurant/payment-webhook/:gateway`
+ * `POST {central}/api/v1/admin/integrations/restaurant/payment-webhook/:gateway`
  * (the callback URL configured in the gateway dashboard should include
  * `?tenant=<tenantId>`), central stores the event in
  * `payment_webhook_events`, and this client polls
@@ -90,17 +90,24 @@ export async function pullPaymentWebhookEvents(): Promise<PaymentWebhookPullResu
       }
       result.matched += 1;
 
+      // PAY-04: only ack once the transaction reached a terminal state. A transient
+      // verification error leaves the event queued so it is retried on the next pull.
+      let settled = false;
       try {
         const verification = await paymentTransactionService.verifyTransaction(tx.id);
         if (verification.success) result.verified += 1;
         else result.failed += 1;
+        const after = paymentTransactionService.getTransaction(tx.id);
+        settled = !!after && ['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(after.status);
+        if (!settled && verification.error) {
+          result.errors.push(`${gatewayId}/${tx.orderNumber}: ${verification.error}`);
+        }
       } catch (e) {
         result.failed += 1;
         result.errors.push(`${gatewayId}/${tx.orderNumber}: ${e instanceof Error ? e.message : 'فشل التحقق'}`);
       }
+      if (!settled) continue;
 
-      // Ack after local handling (matched or verified) — the event has been
-      // consumed by this tenant.
       try {
         await fetch(`${base}/api/v1/tenant/v1/payment-events/${encodeURIComponent(ev.id)}/ack`, {
           method: 'POST',

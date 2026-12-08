@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useEffect, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { Boxes, Plus, Calendar, User, DollarSign, Search, Loader2, X, Wallet, TrendingUp, CheckCircle2 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ProjectService, Project, ProjectStatus } from '../../../services/domains/projects/ProjectService';
+import { createRoutedProjectService } from '../../../services/domains/projects/projectsLanOps';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
@@ -31,6 +33,7 @@ export const ProjectsPage: React.FC = () => {
   const newProjectLabel = useBusinessTerm('actions.newProject');
   const toast = useToast();
   const service = new ProjectService();
+  const routed = useMemo(() => createRoutedProjectService(), []);
   const fieldService = new OperationalFieldService();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -86,12 +89,12 @@ export const ProjectsPage: React.FC = () => {
   const totalValue = projects.reduce((s, p) => s + (p.contractValue || 0), 0);
   const totalSold = projects.reduce((s, p) => s + (p.totalSold || 0), 0);
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
       fieldService.validateRecordValues('projects', values, 'create');
-      const project = service.createProject({
+      const project = await routed.createProject({
         name: form.name,
         customerId: form.customerId,
         projectType: form.projectType as any,
@@ -103,7 +106,7 @@ export const ProjectsPage: React.FC = () => {
         contractValue: Number(form.contractValue) || 0,
         notes: form.notes || undefined,
       });
-      fieldService.setRecordValues('projects', project.id, values, 'create');
+      await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['projects', project.id, values, 'create']);
       setValues({});
       setModalOpen(false);
       setForm({ name: '', customerId: '', projectType: 'BUILDING', contractorName: '', engineerName: '', city: '', startDate: '', expectedEndDate: '', contractValue: '', notes: '' });
@@ -208,8 +211,8 @@ export const ProjectsPage: React.FC = () => {
                     fields={fields}
                     initialValues={valuesByProject[project.id] || {}}
                     canEdit={PermissionService.can(user, 'ui.projects.list.update')}
-                    onSave={(next) => {
-                      fieldService.setRecordValues('projects', project.id, next, 'update');
+                    onSave={async (next) => {
+                      await routeCall('operationalFields.setRecordValues', fieldService, 'setRecordValues', ['projects', project.id, next, 'update']);
                       setValuesByProject((previous) => ({ ...previous, [project.id]: next }));
                     }}
                   />

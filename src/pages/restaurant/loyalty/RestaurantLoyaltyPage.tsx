@@ -22,6 +22,7 @@ import { ConfirmModal } from '../shared/ConfirmModal';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { createRoutedRestaurantEngagementService, createRoutedRestaurantCrmService } from '../../../services/domains/restaurant/restaurantCrmLanOps';
 
 type Tier = 'BRONZE' | 'SILVER' | 'GOLD';
 const TIER_LABEL: Record<Tier, string> = { BRONZE: 'برونزي', SILVER: 'فضي', GOLD: 'ذهبي' };
@@ -39,8 +40,8 @@ type StatusFilter = 'ALL' | 'ACTIVE' | 'FROZEN';
 
 export const RestaurantLoyaltyPage: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new RestaurantEngagementService(), []);
-  const crm = useMemo(() => new RestaurantCrmService(), []);
+  const service = useMemo(() => createRoutedRestaurantEngagementService(), []);
+  const crm = useMemo(() => createRoutedRestaurantCrmService(), []);
   const hasPermission = usePermission();
   const canManage = hasPermission('restaurant.loyalty.manage');
   const navigate = useNavigate();
@@ -98,11 +99,11 @@ export const RestaurantLoyaltyPage: React.FC = () => {
     }
   };
 
-  const createPersonalOffer = (candidate: RestaurantOfferCandidate) => {
+  const createPersonalOffer = async (candidate: RestaurantOfferCandidate) => {
     if (!selected) return;
     try {
       const expiresAt = new Date(Date.now() + offerExpiryDays * 24 * 60 * 60 * 1000).toISOString();
-      const offer = service.createPersonalizedOffer({
+      const offer = await service.createPersonalizedOffer({
         customerId: selected.customerId,
         productId: candidate.productId,
         discountPct: offerDiscountPct,
@@ -115,10 +116,10 @@ export const RestaurantLoyaltyPage: React.FC = () => {
     }
   };
 
-  const applyPoints = () => {
+  const applyPoints = async () => {
     if (!pointsForm) return;
     try {
-      service.adjustPoints(pointsForm.customerId, pointsForm.points, pointsForm.type, pointsForm.notes || undefined);
+      await service.adjustPoints(pointsForm.customerId, pointsForm.points, pointsForm.type, pointsForm.notes || undefined);
       toast.success('تم تحديث النقاط.');
       setPointsForm(null);
       load();
@@ -126,11 +127,11 @@ export const RestaurantLoyaltyPage: React.FC = () => {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل التحديث.'); }
   };
 
-  const guard = (fn: () => void, ok: string) => {
-    try { fn(); toast.success(ok); load(); } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل التنفيذ.'); }
+  const guard = async (fn: () => void | Promise<unknown>, ok: string) => {
+    try { await fn(); toast.success(ok); load(); } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل التنفيذ.'); }
   };
-  const saveReward = () => { if (!rewardForm) return; guard(() => { crm.saveReward(rewardForm); setRewardForm(null); }, 'تم حفظ المكافأة.'); };
-  const saveTier = () => { if (!tierForm) return; guard(() => { crm.saveTier(tierForm); setTierForm(null); }, 'تم حفظ المستوى.'); };
+  const saveReward = async () => { if (!rewardForm) return; guard(async () => { await crm.saveReward(rewardForm); setRewardForm(null); }, 'تم حفظ المكافأة.'); };
+  const saveTier = async () => { if (!tierForm) return; guard(async () => { await crm.saveTier(tierForm); setTierForm(null); }, 'تم حفظ المستوى.'); };
   const saveRules = () => {
     if (!rules) return;
     if (!(rules.rate >= 0) || !(rules.value >= 0)) { toast.error('قيم غير صالحة.'); return; }
@@ -140,9 +141,9 @@ export const RestaurantLoyaltyPage: React.FC = () => {
     }, 'تم حفظ قواعد النقاط.');
   };
 
-  const runExpiry = () => {
+  const runExpiry = async () => {
     try {
-      const r = service.expireInactivePoints(policy.loyaltyExpiryDays);
+      const r = await service.expireInactivePoints(policy.loyaltyExpiryDays);
       toast.success(r.accounts ? `انتهت صلاحية ${r.points} نقطة في ${r.accounts} حساب.` : 'لا توجد حسابات منتهية الصلاحية.');
       load();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل تطبيق انتهاء الصلاحية.'); }
@@ -164,8 +165,8 @@ export const RestaurantLoyaltyPage: React.FC = () => {
 
   const customTier = (balance: number) =>
     tiers.filter((t) => t.isActive && t.minPoints <= balance).sort((a, b) => b.minPoints - a.minPoints)[0];
-  const redeemFor = (a: RestaurantLoyaltyAccount, r: LoyaltyReward) => guard(() => {
-    service.redeemReward(a.customerId, r.id);
+  const redeemFor = (a: RestaurantLoyaltyAccount, r: LoyaltyReward) => guard(async () => {
+    await service.redeemReward(a.customerId, r.id);
     openAccount({ ...a, pointsBalance: a.pointsBalance - r.pointsCost });
   }, `تم استبدال "${r.name}".`);
 
@@ -181,8 +182,8 @@ export const RestaurantLoyaltyPage: React.FC = () => {
         <div className="flex gap-1">
           <Button size="sm" variant="secondary" onClick={() => openAccount(a)}>السجل</Button>
           <Button size="sm" variant="ghost" title="تعديل النقاط" onClick={() => setPointsForm({ customerId: a.customerId, points: 0, type: 'ADJUST', notes: '' })}><Plus className="h-3.5 w-3.5" /></Button>
-          <Button size="sm" variant="ghost" title={a.isFrozen ? 'تفعيل' : 'تجميد'} onClick={() => {
-            try { service.setLoyaltyFrozen(a.customerId, !a.isFrozen); toast.success(a.isFrozen ? 'تم تفعيل الحساب.' : 'تم تجميد الحساب.'); load(); }
+          <Button size="sm" variant="ghost" title={a.isFrozen ? 'تفعيل' : 'تجميد'} onClick={async () => {
+            try { await service.setLoyaltyFrozen(a.customerId, !a.isFrozen); toast.success(a.isFrozen ? 'تم تفعيل الحساب.' : 'تم تجميد الحساب.'); load(); }
             catch (e) { toast.error(e instanceof Error ? e.message : 'فشل.'); }
           }}>{a.isFrozen ? <Sun className="h-3.5 w-3.5 text-warning" /> : <Snowflake className="h-3.5 w-3.5 text-primary" />}</Button>
         </div>
@@ -266,14 +267,14 @@ export const RestaurantLoyaltyPage: React.FC = () => {
             { key: 'x', header: 'معامل الكسب', align: 'end', render: (t) => `×${t.earnMultiplier}` },
             { key: 'a', header: '', render: (t) => (<div className="flex gap-1">
               <Button size="sm" variant="ghost" onClick={() => setTierForm({ id: t.id, name: t.name, minPoints: t.minPoints, earnMultiplier: t.earnMultiplier })}>تعديل</Button>
-              <Button size="sm" variant="ghost" onClick={() => guard(() => crm.setTierActive(t.id, !t.isActive), 'تم التحديث.')}>{t.isActive ? 'إيقاف' : 'تفعيل'}</Button></div>) },
+              <Button size="sm" variant="ghost" onClick={() => guard(async () => await crm.setTierActive(t.id, !t.isActive), 'تم التحديث.')}>{t.isActive ? 'إيقاف' : 'تفعيل'}</Button></div>) },
           ]} />
           <DataTable ariaLabel="مكافآت الولاء" rows={rewards} rowKey={(r) => r.id} emptyTitle="لا توجد مكافآت" columns={[
             { key: 'n', header: 'المكافأة', render: (r) => <span className={r.isActive ? 'font-bold' : 'text-muted line-through'}>{r.name}</span> },
             { key: 'c', header: 'التكلفة (نقطة)', align: 'end', render: (r) => r.pointsCost },
             { key: 'a', header: '', render: (r) => (<div className="flex gap-1">
               <Button size="sm" variant="ghost" onClick={() => setRewardForm({ id: r.id, name: r.name, description: r.description ?? '', pointsCost: r.pointsCost })}>تعديل</Button>
-              <Button size="sm" variant="ghost" onClick={() => guard(() => crm.setRewardActive(r.id, !r.isActive), 'تم التحديث.')}>{r.isActive ? 'إيقاف' : 'تفعيل'}</Button></div>) },
+              <Button size="sm" variant="ghost" onClick={() => guard(async () => await crm.setRewardActive(r.id, !r.isActive), 'تم التحديث.')}>{r.isActive ? 'إيقاف' : 'تفعيل'}</Button></div>) },
           ]} />
         </div>
       </Card>

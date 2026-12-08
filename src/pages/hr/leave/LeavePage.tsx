@@ -6,7 +6,7 @@ import {
   CalendarDays, Check, ChevronLeft, ChevronRight,
   GitBranch, Loader2, Plus, RefreshCw, Users, X, CheckCircle2, FileWarning, RotateCcw,
 } from 'lucide-react';
-import { LeaveService } from '../../../services/domains/hr/LeaveService';
+import { createRoutedLeaveService } from '../../../services/domains/hr/hrLanOps';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { useToast } from '../../../components/ui/Toast';
@@ -93,7 +93,7 @@ const MAIN_TABS: Array<{ id: MainTab; label: string }> = [
 
 export const LeavePage: React.FC = () => {
   const newLeaveLabel = useBusinessTerm('actions.newLeaveRequest');
-  const service = useMemo(() => new LeaveService(), []);
+  const service = useMemo(() => createRoutedLeaveService(), []);
   const toast = useToast();
   const can = usePermission();
   const canRequest = can('hr.leave.request');
@@ -210,7 +210,7 @@ export const LeavePage: React.FC = () => {
     }
   }, [balanceForm.employeeId, balanceForm.year, service, toast]);
 
-  const submit = (isDraft = false) => {
+  const submit = async (isDraft = false) => {
     if (!form.employeeId || !form.startDate || !form.endDate) {
       toast.error('اختر الموظف وتاريخ البداية والنهاية.');
       return;
@@ -238,10 +238,10 @@ export const LeavePage: React.FC = () => {
         attachmentDataUrl: form.attachmentDataUrl || undefined,
       };
       if (editingRequestId) {
-        if (isDraft) service.saveDraft(editingRequestId, requestInput);
-        else service.resubmitRequest(editingRequestId, requestInput);
+        if (isDraft) await service.saveDraft(editingRequestId, requestInput);
+        else await service.resubmitRequest(editingRequestId, requestInput);
       } else {
-        service.requestLeave({ ...requestInput, isDraft });
+        await service.requestLeave({ ...requestInput, isDraft });
       }
       toast.success(isDraft ? 'تم حفظ الطلب كمسودة.' : 'تم إرسال طلب الإجازة للموافقة.');
       setForm(emptyForm);
@@ -255,11 +255,11 @@ export const LeavePage: React.FC = () => {
     }
   };
 
-  const decide = (row: EmployeeLeaveRequest, decision: 'APPROVED' | 'REJECTED') => {
+  const decide = async (row: EmployeeLeaveRequest, decision: 'APPROVED' | 'REJECTED') => {
     const label = decision === 'APPROVED' ? 'اعتماد' : 'رفض';
     const note = window.prompt(`${label} إجازة ${row.employeeName} — ملاحظة (اختياري):`) ?? '';
     try {
-      const updated = service.decide(row.id, decision, note);
+      const updated = await service.decide(row.id, decision, note);
       toast.success(
         decision === 'REJECTED'
           ? 'تم رفض الطلب.'
@@ -293,7 +293,7 @@ export const LeavePage: React.FC = () => {
     setShowForm(true);
   };
 
-  const requestWorkflowAction = (
+  const requestWorkflowAction = async (
     row: EmployeeLeaveRequest,
     action: 'DOCUMENT_REQUESTED' | 'RETURNED_FOR_EDIT'
   ) => {
@@ -301,8 +301,8 @@ export const LeavePage: React.FC = () => {
     const note = window.prompt(`${label} — اكتب المطلوب من الموظف:`) ?? '';
     if (!note.trim()) return;
     try {
-      if (action === 'DOCUMENT_REQUESTED') service.requestDocuments(row.id, note);
-      else service.returnForEdit(row.id, note);
+      if (action === 'DOCUMENT_REQUESTED') await service.requestDocuments(row.id, note);
+      else await service.returnForEdit(row.id, note);
       toast.success(action === 'DOCUMENT_REQUESTED' ? 'تم تسجيل طلب المستند.' : 'تمت إعادة الطلب للتعديل.');
       setWorkflowRow(null);
       load();
@@ -328,10 +328,10 @@ export const LeavePage: React.FC = () => {
     }
   };
 
-  const cancel = (row: EmployeeLeaveRequest) => {
+  const cancel = async (row: EmployeeLeaveRequest) => {
     if (!window.confirm(`إلغاء إجازة ${row.employeeName}؟`)) return;
     try {
-      service.cancel(row.id);
+      await service.cancel(row.id);
       toast.success('تم إلغاء الطلب.');
       load();
     } catch (error: any) {
@@ -339,9 +339,9 @@ export const LeavePage: React.FC = () => {
     }
   };
 
-  const adjustBalance = () => {
+  const adjustBalance = async () => {
     try {
-      service.adjustAnnualBalance({
+      await service.adjustAnnualBalance({
         employeeId: balanceForm.employeeId,
         year: Number(balanceForm.year),
         daysDelta: Number(balanceForm.daysDelta),
@@ -358,10 +358,10 @@ export const LeavePage: React.FC = () => {
     }
   };
 
-  const savePolicy = (leaveType: LeaveType) => {
+  const savePolicy = async (leaveType: LeaveType) => {
     try {
       const value = policyDraft[leaveType].trim();
-      service.saveTypePolicy(leaveType, value ? Number(value) : null);
+      await service.saveTypePolicy(leaveType, value ? Number(value) : null);
       toast.success(`تم تحديث الحد السنوي: ${typeLabels[leaveType]}.`);
       load();
     } catch (error: any) {
@@ -391,9 +391,9 @@ export const LeavePage: React.FC = () => {
     }
   };
 
-  const saveAnnualPolicy = () => {
+  const saveAnnualPolicy = async () => {
     try {
-      service.saveAnnualAccrualPolicy({
+      await service.saveAnnualAccrualPolicy({
         employeeId: annualPolicyDraft.employeeId || undefined,
         effectiveFrom: `${annualPolicyDraft.effectiveFrom}-01`,
         annualEntitlementDays: annualPolicyDraft.inheritBranchPolicy

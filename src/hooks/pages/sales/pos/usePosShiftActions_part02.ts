@@ -23,13 +23,13 @@ export const usePosShiftActions = ({
   setIsOpenShiftModalOpen,
   setIsCloseShiftModalOpen,
 }: UsePosShiftActionsOptions) => {
-  const handleOpenShift = () => {
+  const handleOpenShift = async () => {
     if (!can('cashier.shift.open')) {
       notify('غير مصرح لك بفتح وردية كاشير', 'error');
       return;
     }
     try {
-      const shift = cashierService.openShift(
+      const shift = await cashierService.openShift(
         registerId,
         currentUserId || 'usr_admin',
         openingBalance || 0
@@ -43,14 +43,14 @@ export const usePosShiftActions = ({
     }
   };
 
-  const handleCloseShift = () => {
+  const handleCloseShift = async () => {
     if (!activeShift) return;
     if (!can('cashier.shift.close')) {
       notify('غير مصرح لك بإغلاق وردية الكاشير', 'error');
       return;
     }
     try {
-      cashierService.closeShift(
+      await cashierService.closeShift(
         activeShift.id,
         Math.max(0, closingCash),
         closingNotes,

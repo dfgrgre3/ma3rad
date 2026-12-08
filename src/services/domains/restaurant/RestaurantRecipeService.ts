@@ -83,7 +83,37 @@ export interface FailedRecipeConsumption {
   lines: Array<{ productId: string; productName: string; quantity: number }>;
 }
 
+export interface BranchRecipeOverride {
+  productId: string;
+  productName: string;
+  /** Standard quantity (null when the ingredient exists only in this branch). */
+  standardQuantity: number | null;
+  quantity: number;
+  unit: string | null;
+  wastePercent: number;
+  removed: boolean;
+}
+
+export interface BranchStandardRow {
+  menuItemId: string;
+  productName: string;
+  branchId: string;
+  branchName: string;
+  standardPrice: number;
+  price: number;
+  priceDeviationPct: number;
+  recipeOverrides: number;
+  standardCost: number;
+  cost: number;
+  standardMarginPct: number;
+  marginPct: number;
+}
+
 export interface RestaurantRecipe {
+  /** Ingredients as defined by the standard recipe (before this branch's overrides). */
+  baseItems: RestaurantRecipeItem[];
+  /** True when the current branch customises this recipe. */
+  hasBranchOverride: boolean;
   /** When true, billing deducts this recipe's ingredients from stock (opt-in). */
   deductStock: boolean;
   sizePlans: RestaurantRecipeSizePlan[];
@@ -114,6 +144,44 @@ export class RestaurantRecipeService {
     return actor;
   }
 
+
+  private toItem(i: any): RestaurantRecipeItem {
+    const wastePercent = Number(i.wastePercent ?? 0);
+    return {
+      id: i.id, productId: i.productId, productName: i.productName,
+      productSku: i.productSku ?? null, quantity: Number(i.quantity), unit: i.unit ?? null, notes: i.notes ?? null,
+      wastePercent,
+      unitCost: Number(i.unitCostMinor) / 100,
+      lineCost: (Number(i.unitCostMinor) / 100) * Number(i.quantity) * (1 + wastePercent / 100),
+    };
+  }
+
+  /** Standard ingredients with one branch's deviations applied (removed / changed / branch-only). */
+  private applyBranchOverrides(recipeId: string, branchId: string, base: RestaurantRecipeItem[]): { items: RestaurantRecipeItem[]; overridden: boolean } {
+    const rows = this.db.query<any>(
+      `SELECT o.product_id AS productId, p.name AS productName, p.sku AS productSku, o.quantity, o.unit,
+              o.waste_percent AS wastePercent, o.is_removed AS removed, COALESCE(p.cost_price, 0) AS unitCostMinor
+       FROM restaurant_recipe_branch_items o JOIN products p ON p.id = o.product_id
+       WHERE o.recipe_id = ? AND o.branch_id = ?`,
+      [recipeId, branchId]
+    );
+    if (rows.length === 0) return { items: base, overridden: false };
+    const byProduct = new Map<string, any>(rows.map((r: any) => [r.productId, r]));
+    const items: RestaurantRecipeItem[] = [];
+    for (const b of base) {
+      const o = byProduct.get(b.productId);
+      if (!o) { items.push(b); continue; }
+      if (o.removed === 1) continue;
+      items.push(this.toItem({ ...b, quantity: o.quantity, unit: o.unit ?? b.unit, wastePercent: o.wastePercent, unitCostMinor: Math.round(b.unitCost * 100) }));
+    }
+    const baseIds = new Set(base.map((b) => b.productId));
+    for (const o of rows) {
+      if (baseIds.has(o.productId) || o.removed === 1) continue;
+      items.push(this.toItem({ id: `branch_${o.productId}`, ...o, notes: 'خاص بالفرع' }));
+    }
+    return { items, overridden: true };
+  }
+
   private readonly SELECT = `
     SELECT r.id, r.menu_item_id AS menuItemId, p.name AS productName,
            mc.name AS menuCategoryName, r.yield_quantity AS yieldQuantity,
@@ -126,7 +194,7 @@ export class RestaurantRecipeService {
   `;
 
   private hydrate(row: any): RestaurantRecipe {
-    const items = this.db.query<any>(
+    let items = this.db.query<any>(
       `SELECT ri.id, ri.product_id AS productId, p.name AS productName,
               p.sku AS productSku, ri.quantity, ri.unit, ri.waste_percent AS wastePercent, ri.notes,
               COALESCE(p.cost_price, 0) AS unitCostMinor
@@ -134,18 +202,18 @@ export class RestaurantRecipeService {
        JOIN products p ON p.id = ri.product_id
        WHERE ri.recipe_id = ?`,
       [row.id]
-    ).map((i: any) => ({
-      id: i.id, productId: i.productId, productName: i.productName,
-      productSku: i.productSku, quantity: i.quantity, unit: i.unit, notes: i.notes,
-      wastePercent: Number(i.wastePercent ?? 0),
-      unitCost: i.unitCostMinor / 100,
-      lineCost: (i.unitCostMinor / 100) * i.quantity * (1 + Number(i.wastePercent ?? 0) / 100),
-    }));
+    ).map((i: any) => this.toItem(i));
+    const baseItems = items;
+    const branchId = this.branchAccess.getCurrentBranchId();
+    const effective = this.applyBranchOverrides(row.id, branchId, baseItems);
+    const hasBranchOverride = effective.overridden;
+    items = effective.items;
     const totalCost = items.reduce((s, i) => s + i.lineCost, 0) / (row.yieldQuantity || 1);
     const sellingPrice = (row.unitPriceMinor ?? 0) / 100;
     const margin = sellingPrice - totalCost;
     const sizePlans = this.buildSizePlans(row, items);
     return {
+      baseItems, hasBranchOverride,
       deductStock: row.deductFlag === 1,
       sizePlans,
       id: row.id, menuItemId: row.menuItemId, productName: row.productName,
@@ -516,8 +584,9 @@ export class RestaurantRecipeService {
   public getRecipes(filters: { menuItemId?: string; onlyActive?: boolean } = {}): RestaurantRecipe[] {
     const actor = this.requirePermission('restaurant.view');
     const scope = this.branchAccess.sqlScope('r.branch_id', undefined, actor);
-    const clauses = [scope.clause];
-    const params: unknown[] = [...scope.params];
+    // A menu item shared with this branch must bring its recipe along (cost, stock check, deduction).
+    const clauses = [`(${scope.clause} OR EXISTS (SELECT 1 FROM restaurant_menu_item_branches vb WHERE vb.menu_item_id = r.menu_item_id AND vb.branch_id = ?))`];
+    const params: unknown[] = [...scope.params, this.branchAccess.getCurrentBranchId(actor)];
     if (filters.menuItemId) { clauses.push('r.menu_item_id = ?'); params.push(filters.menuItemId); }
     if (filters.onlyActive) clauses.push('r.is_active = 1');
     const rows = this.db.query<any>(
@@ -651,6 +720,148 @@ export class RestaurantRecipeService {
     }
   }
 
+
+  // ── Per-branch customisation of the standard recipe ─────────────────────────
+
+  private requireStandardRecipe(menuItemId: string, actor: ReturnType<RestaurantRecipeService['requirePermission']>) {
+    const recipe = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_recipes WHERE menu_item_id = ?`, [menuItemId]
+    )[0];
+    if (!recipe) throw new Error('لا توجد وصفة قياسية لهذا الصنف.');
+    this.branchAccess.requireBranchAccess(recipe.branchId, actor);
+    return recipe;
+  }
+
+  private requireManageableBranch(branchId: string, actor: ReturnType<RestaurantRecipeService['requirePermission']>): string {
+    const branch = this.branchAccess.getSelectableBranches(actor).find((b) => b.id === branchId);
+    if (!branch) throw new Error('لا تملك صلاحية على الفرع المختار.');
+    return branch.name;
+  }
+
+  /** Deviations of one branch from the standard recipe. */
+  public getBranchRecipeOverrides(menuItemId: string, branchId: string): BranchRecipeOverride[] {
+    this.requirePermission('restaurant.view');
+    const recipe = this.db.query<{ id: string }>(`SELECT id FROM restaurant_recipes WHERE menu_item_id = ?`, [menuItemId])[0];
+    if (!recipe) return [];
+    const standard = new Map(this.db.query<{ productId: string; quantity: number }>(
+      `SELECT product_id AS productId, quantity FROM restaurant_recipe_items WHERE recipe_id = ?`, [recipe.id]
+    ).map((r) => [r.productId, r.quantity]));
+    return this.db.query<any>(
+      `SELECT o.product_id AS productId, p.name AS productName, o.quantity, o.unit, o.waste_percent AS wastePercent, o.is_removed AS removed
+       FROM restaurant_recipe_branch_items o JOIN products p ON p.id = o.product_id
+       WHERE o.recipe_id = ? AND o.branch_id = ? ORDER BY p.name`,
+      [recipe.id, branchId]
+    ).map((r: any) => ({
+      productId: r.productId, productName: r.productName,
+      standardQuantity: standard.get(r.productId) ?? null,
+      quantity: Number(r.quantity), unit: r.unit ?? null, wastePercent: Number(r.wastePercent ?? 0), removed: r.removed === 1,
+    }));
+  }
+
+  /**
+   * Replaces a branch's deviations from the standard recipe. An item equal to the
+   * standard is not stored, so a branch with no real deviation has no override.
+   */
+  public saveBranchRecipeOverride(
+    menuItemId: string, branchId: string,
+    items: Array<{ productId: string; quantity?: number; unit?: string | null; wastePercent?: number; removed?: boolean }>
+  ): { overrides: number } {
+    const actor = this.requirePermission('restaurant.recipes.manage');
+    const recipe = this.requireStandardRecipe(menuItemId, actor);
+    const branchName = this.requireManageableBranch(branchId, actor);
+    const standard = new Map(this.db.query<any>(
+      `SELECT product_id AS productId, quantity, unit, waste_percent AS wastePercent FROM restaurant_recipe_items WHERE recipe_id = ?`, [recipe.id]
+    ).map((r: any) => [r.productId, r]));
+    const rows: Array<{ productId: string; quantity: number; unit: string | null; wastePercent: number; removed: number }> = [];
+    const seen = new Set<string>();
+    for (const item of items) {
+      if (!item.productId || seen.has(item.productId)) throw new Error('مكوّن مكرر أو غير صالح.');
+      seen.add(item.productId);
+      const std = standard.get(item.productId);
+      if (item.removed) {
+        if (!std) continue; // removing a branch-only ingredient = simply not adding it
+        rows.push({ productId: item.productId, quantity: 0, unit: null, wastePercent: 0, removed: 1 });
+        continue;
+      }
+      const quantity = Number(item.quantity);
+      const wastePercent = item.wastePercent ?? std?.wastePercent ?? 0;
+      if (!(quantity > 0)) throw new Error('كمية المكوّن يجب أن تكون أكبر من صفر.');
+      if (!Number.isFinite(wastePercent) || wastePercent < 0 || wastePercent > 100) throw new Error('نسبة الهالك يجب أن تكون بين 0 و100%.');
+      const product = this.db.query<{ name: string }>(`SELECT name FROM products WHERE id = ? AND is_active = 1`, [item.productId])[0];
+      if (!product) throw new Error(`المكوّن ${item.productId} غير موجود.`);
+      const normalized = this.units.normalizeRecipeQuantity(item.productId, quantity, item.unit ?? std?.unit, product.name);
+      if (std && Math.abs(normalized.quantity - std.quantity) < 1e-9 && Math.abs(wastePercent - (std.wastePercent ?? 0)) < 1e-9) continue;
+      rows.push({ productId: item.productId, quantity: normalized.quantity, unit: normalized.unit ?? null, wastePercent, removed: 0 });
+    }
+    this.db.executeTransaction((db) => {
+      db.run(`DELETE FROM restaurant_recipe_branch_items WHERE recipe_id = ? AND branch_id = ?`, [recipe.id, branchId]);
+      for (const r of rows) {
+        db.run(
+          `INSERT INTO restaurant_recipe_branch_items (recipe_id, branch_id, product_id, quantity, unit, waste_percent, is_removed)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [recipe.id, branchId, r.productId, r.quantity, r.unit, r.wastePercent, r.removed]
+        );
+      }
+      this.auditIn(db, actor.id, actor.fullName, 'تخصيص وصفة لفرع', recipe.id, { menuItemId, branchId, branchName, overrides: rows.length });
+    });
+    return { overrides: rows.length };
+  }
+
+  /** Puts a branch back on the standard recipe and/or the standard price. */
+  public resetBranchToStandard(menuItemId: string, branchId: string, scope: { recipe?: boolean; prices?: boolean } = { recipe: true, prices: true }): void {
+    const actor = this.requirePermission('restaurant.recipes.manage');
+    const recipe = this.requireStandardRecipe(menuItemId, actor);
+    const branchName = this.requireManageableBranch(branchId, actor);
+    this.db.executeTransaction((db) => {
+      if (scope.recipe) db.run(`DELETE FROM restaurant_recipe_branch_items WHERE recipe_id = ? AND branch_id = ?`, [recipe.id, branchId]);
+      if (scope.prices) db.run(`DELETE FROM restaurant_menu_branch_prices WHERE menu_item_id = ? AND branch_id = ?`, [menuItemId, branchId]);
+      this.auditIn(db, actor.id, actor.fullName, 'إعادة فرع إلى المعيار الموحد', recipe.id, { menuItemId, branchId, branchName, ...scope });
+    });
+  }
+
+  /**
+   * Standard vs. branch view: for every menu item that has a standard recipe (in the
+   * current branch) and every branch it is sold in, the effective price, cost and margin.
+   */
+  public getBranchStandards(): BranchStandardRow[] {
+    const actor = this.requirePermission('restaurant.view');
+    const selectable = new Map(this.branchAccess.getSelectableBranches(actor).map((b) => [b.id, b.name]));
+    const recipes = this.getRecipes();
+    const out: BranchStandardRow[] = [];
+    for (const r of recipes) {
+      const home = this.db.query<{ branchId: string; priceMinor: number }>(
+        `SELECT branch_id AS branchId, unit_price_minor AS priceMinor FROM restaurant_menu_items WHERE id = ?`, [r.menuItemId]
+      )[0];
+      if (!home) continue;
+      const branchIds = new Set([home.branchId, ...this.db.query<{ b: string }>(
+        `SELECT branch_id AS b FROM restaurant_menu_item_branches WHERE menu_item_id = ?`, [r.menuItemId]).map((x) => x.b)]);
+      const standardPrice = home.priceMinor / 100;
+      const yieldQty = r.yieldQuantity || 1;
+      const costOf = (items: RestaurantRecipeItem[]) => items.reduce((sum, i) => sum + i.unitCost * i.quantity * (1 + i.wastePercent / 100), 0) / yieldQty;
+      const standardCost = costOf(r.baseItems);
+      for (const branchId of branchIds) {
+        if (!selectable.has(branchId)) continue;
+        const priceRow = this.db.query<{ p: number }>(
+          `SELECT price_minor AS p FROM restaurant_menu_branch_prices WHERE menu_item_id = ? AND branch_id = ? AND size_id = ''`, [r.menuItemId, branchId]
+        )[0];
+        const price = priceRow ? priceRow.p / 100 : standardPrice;
+        const eff = this.applyBranchOverrides(r.id, branchId, r.baseItems);
+        const cost = costOf(eff.items);
+        out.push({
+          menuItemId: r.menuItemId, productName: r.productName, branchId, branchName: selectable.get(branchId)!,
+          standardPrice, price,
+          priceDeviationPct: standardPrice > 0 ? Math.round(((price - standardPrice) / standardPrice) * 10000) / 100 : 0,
+          recipeOverrides: eff.overridden ? this.db.query<{ c: number }>(
+            `SELECT COUNT(*) AS c FROM restaurant_recipe_branch_items WHERE recipe_id = ? AND branch_id = ?`, [r.id, branchId])[0].c : 0,
+          standardCost, cost,
+          standardMarginPct: standardPrice > 0 ? ((standardPrice - standardCost) / standardPrice) * 100 : 0,
+          marginPct: price > 0 ? ((price - cost) / price) * 100 : 0,
+        });
+      }
+    }
+    return out;
+  }
+
   public deleteRecipe(id: string): void {
     const actor = this.requirePermission('restaurant.recipes.manage');
     const row = this.db.query<{ id: string; branchId: string }>(
@@ -667,6 +878,7 @@ export class RestaurantRecipeService {
       db.run(`DELETE FROM restaurant_recipe_items WHERE recipe_id = ?`, [id]);
       db.run(`DELETE FROM restaurant_recipe_size_factors WHERE recipe_id = ?`, [id]);
       db.run(`DELETE FROM restaurant_recipe_size_items WHERE recipe_id = ?`, [id]);
+      db.run(`DELETE FROM restaurant_recipe_branch_items WHERE recipe_id = ?`, [id]);
       db.run(`DELETE FROM restaurant_recipes WHERE id = ?`, [id]);
     });
   }
