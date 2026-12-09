@@ -5,6 +5,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { ProcurementService } from '../procurement/ProcurementService';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
+import { round2 } from './restaurantMoney';
 
 export interface SupplierContractPrice { productId: string; productName: string; unitPrice: number }
 export interface SupplierContract {
@@ -20,7 +21,6 @@ export interface QuoteVsContractRow {
   verdict: 'BELOW_CONTRACT' | 'AT_CONTRACT' | 'ABOVE_CONTRACT' | 'NO_CONTRACT';
 }
 
-const round2 = (v: number) => Math.round(v * 100) / 100;
 
 /**
  * Supplier price contracts: agreed unit prices per product with an expiry date,

@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { useToast } from '../../../components/ui/Toast';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import {
   Activity, Layers, ShieldCheck, Target, Zap,
 } from 'lucide-react';
@@ -28,6 +30,7 @@ const inputCls = 'w-full rounded-xl border border-line bg-surface-muted px-3 py-
 
 export const ConfigurationStudioPage: React.FC = () => {
   const can = usePermission();
+  const toast = useToast();
   const state = useAppConfig();
   const [activeTab, setActiveTab] = useState<TabId>('actions');
   const [selectedActionId, setSelectedActionId] = useState(ACTION_REGISTRY[0]?.id ?? '');
@@ -62,7 +65,7 @@ export const ConfigurationStudioPage: React.FC = () => {
     [selectedFeatureId, admin],
   );
 
-  const saveAction = () => {
+  const saveAction = async () => {
     if (!canUpdate) return;
     const entry = {
       domain: 'action' as const,
@@ -72,17 +75,26 @@ export const ConfigurationStudioPage: React.FC = () => {
       value: '',
       props: { confirm: actionConfirm },
     };
-    AppConfigService.upsertEntry(entry as any, 'تحديث إجراء', admin);
+    try {
+      await routeCall('appConfig.upsertEntry', AppConfigService, 'upsertEntry', [entry as any, 'تحديث إجراء', admin]);
+    } catch (error) {
+      toast.error('تعذر حفظ الإجراء', error instanceof Error ? error.message : String(error));
+    }
   };
 
-  const saveFeatureEntitlement = (entitled: boolean) => {
+  const saveFeatureEntitlement = async (entitled: boolean) => {
     if (!canUpdate) return;
-    FeatureService.setEntitled(selectedFeatureId, entitled, admin);
+    try {
+      await routeCall('features.setEntitled', FeatureService, 'setEntitled', [selectedFeatureId, entitled, admin]);
+    } catch (error) {
+      toast.error('تعذر حفظ الصلاحية', error instanceof Error ? error.message : String(error));
+    }
   };
 
-  const saveScope = () => {
+  const saveScope = async () => {
     if (!canUpdate || !scopeId.trim()) return;
-    AppConfigService.saveScopeEntry(
+    try {
+    await routeCall('appConfig.saveScopeEntry', AppConfigService, 'saveScopeEntry', [
       scopeType,
       scopeId.trim(),
       {
@@ -95,7 +107,10 @@ export const ConfigurationStudioPage: React.FC = () => {
       } as any,
       'تحديث إعداد النطاق',
       admin,
-    );
+    ]);
+    } catch (error) {
+      toast.error('تعذر حفظ إعداد النطاق', error instanceof Error ? error.message : String(error));
+    }
   };
 
   return (

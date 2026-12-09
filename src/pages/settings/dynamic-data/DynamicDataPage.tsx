@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { dynamicDataDomain } from '../../../services/domains/lan/routedDomains';
 import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Link } from 'react-router-dom';
@@ -8,7 +9,7 @@ import { DynamicDataService, DynamicEntity, DynamicField, DynamicRecord } from '
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 
 export const DynamicDataPage: React.FC = () => {
-  const service=useMemo(()=>new DynamicDataService(),[]);
+  const service=useMemo(()=>dynamicDataDomain.create(),[]);
   const canManage=usePermission()('settings.dynamic_data.manage');
   const canExport=usePermission()('settings.dynamic_data.export')||canManage;
   const [entities,setEntities]=useState<DynamicEntity[]>([]); const [entityId,setEntityId]=useState('');
@@ -29,11 +30,11 @@ export const DynamicDataPage: React.FC = () => {
   const sorted=useMemo(()=>{const list=records.filter(r=>!filterKey||String(r.values[filterKey]??'').toLocaleLowerCase().includes(filterValue.toLocaleLowerCase()));if(sortKey)list.sort((a,b)=>{const av=a.values[sortKey],bv=b.values[sortKey];const cmp=String(av??'').localeCompare(String(bv??''),undefined,{numeric:true,sensitivity:'base'});return sortDesc?-cmp:cmp;});return list;},[records,sortKey,sortDesc,filterKey,filterValue]);
   const exportRows=()=>{if(!selected||!canExport)return;try{const all=service.listAllRecords(entityId);const rows=all.map(r=>Object.fromEntries(selected.fields.map(f=>[f.label,r.values[f.key]??''])));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),selected.name.slice(0,31));XLSX.writeFile(wb,`${selected.name}.xlsx`);}catch(e:any){setMessage(e?.message||'تعذر تصدير السجلات.');}};
   const beginEdit=(record:DynamicRecord)=>{if(!canManage)return;setEditing(record.id);setDraft({...record.values});};
-  const saveEdit=()=>{if(!canManage||!editing)return;try{if(editing==='__new__')service.createRecord(entityId,draft);else service.updateRecord(editing,draft);setMessage('تم حفظ السجل.');setEditing(null);setDraft({});loadRecords();refresh();}catch(e:any){setMessage(e.message);}};
-  const deleteRecord=(record:DynamicRecord)=>{if(!canManage)return;if(!window.confirm('حذف هذا السجل؟ لا يمكن التراجع عن حذف سجل مفرد.'))return;try{service.deleteRecord(record.id);loadRecords();setMessage('تم حذف السجل.');}catch(e:any){setMessage(e.message);}};
-  const addField=()=>{if(!canManage||!selected||!newField.label.trim())return;try{service.addField(selected.id,{...newField,required:newField.required});refresh();setNewField({label:'',type:'text',required:false});setMessage('تمت إضافة الحقل.');}catch(e:any){setMessage(e.message);}};
-  const addRelation=()=>{if(!canManage||!selected||!newRelation.name.trim()||!newRelation.sourceField||!newRelation.targetEntityId)return;try{const next=[...selected.relations,{...newRelation}];service.updateEntityRelations(selected.id,next);refresh();setNewRelation({name:'',sourceField:'',targetEntityId:'',targetField:''});setMessage('تم حفظ تعريف العلاقة.');}catch(e:any){setMessage(e.message);}};
-  const rollback=(batchId:string)=>{if(!canManage)return;if(!window.confirm('سيتم حذف كل السجلات التي أضافتها هذه الدفعة. متابعة؟'))return;try{const count=service.rollbackBatch(batchId);setMessage(`تم التراجع عن الدفعة وحذف ${count} سجل.`);loadRecords();setBatches(service.getBatches(entityId));refresh();}catch(e:any){setMessage(e.message);}};
+  const saveEdit=async()=>{if(!canManage||!editing)return;try{if(editing==='__new__')await service.createRecord(entityId,draft);else await service.updateRecord(editing,draft);setMessage('تم حفظ السجل.');setEditing(null);setDraft({});loadRecords();refresh();}catch(e:any){setMessage(e.message);}};
+  const deleteRecord=async(record:DynamicRecord)=>{if(!canManage)return;if(!window.confirm('حذف هذا السجل؟ لا يمكن التراجع عن حذف سجل مفرد.'))return;try{await service.deleteRecord(record.id);loadRecords();setMessage('تم حذف السجل.');}catch(e:any){setMessage(e.message);}};
+  const addField=async()=>{if(!canManage||!selected||!newField.label.trim())return;try{await service.addField(selected.id,{...newField,required:newField.required});refresh();setNewField({label:'',type:'text',required:false});setMessage('تمت إضافة الحقل.');}catch(e:any){setMessage(e.message);}};
+  const addRelation=async()=>{if(!canManage||!selected||!newRelation.name.trim()||!newRelation.sourceField||!newRelation.targetEntityId)return;try{const next=[...selected.relations,{...newRelation}];await service.updateEntityRelations(selected.id,next);refresh();setNewRelation({name:'',sourceField:'',targetEntityId:'',targetField:''});setMessage('تم حفظ تعريف العلاقة.');}catch(e:any){setMessage(e.message);}};
+  const rollback=async(batchId:string)=>{if(!canManage)return;if(!window.confirm('سيتم حذف كل السجلات التي أضافتها هذه الدفعة. متابعة؟'))return;try{const count=await service.rollbackBatch(batchId);setMessage(`تم التراجع عن الدفعة وحذف ${count} سجل.`);loadRecords();setBatches(service.getBatches(entityId));refresh();}catch(e:any){setMessage(e.message);}};
 
   return <div className="w-full space-y-5 p-4 md:p-8">
     {/* Sub Navigation Bar */}

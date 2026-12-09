@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { ArrowUp, ArrowDown, Eye, EyeOff, Save, RotateCcw, GripVertical, Plus, X } from 'lucide-react';
 import { NavigationService, type NavOverrides } from '../../../services/domains/config/NavigationService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
@@ -122,9 +123,9 @@ export const AdminNavigationTab: React.FC = () => {
     toast.success('تم إنشاء القائمة');
   };
 
-  const save = () => {
+  const save = async () => {
     try {
-      NavigationService.saveOverrides(overrides, AuthService.getCurrentUser());
+      await routeCall('navigation.saveOverrides', NavigationService, 'saveOverrides', [overrides, AuthService.getCurrentUser()]);
       setDirty(false);
       toast.success('تم حفظ تخصيص القوائم.');
     } catch (error: any) {

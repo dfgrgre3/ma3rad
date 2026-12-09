@@ -5,6 +5,7 @@ import type { DatabaseManagerInternals } from './internals';
 import { markDirty, notifyDatabaseReplaced } from './mutationSync';
 import { exportSnapshot, saveToStorage } from './persistence';
 import { clearQueryCache } from './queries';
+import { REPLICA_LOCAL_SETTING_PREFIXES } from './constants';
 
 /**
  * Whole-database binary export/import, backup-table extraction for merge
@@ -70,7 +71,7 @@ export const REPLICA_LOCAL_PRESERVED_TABLES = [
   'restaurant_dashboard_layouts', 'product_form_field_preferences',
 ];
 /** system_settings keys with these prefixes are device-local and are preserved. */
-export const REPLICA_LOCAL_SETTING_PREFIXES = ['device.', 'local.'];
+export { REPLICA_LOCAL_SETTING_PREFIXES };
 
 type Row = unknown[];
 function readRows(db: Database, sql: string, params: unknown[] = []): { columns: string[]; rows: Row[] } | null {

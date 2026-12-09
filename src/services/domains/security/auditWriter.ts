@@ -30,8 +30,21 @@ export interface AuditWriteEntry {
  * Every write is linked to its predecessor with a SHA-256 hash chain
  * (migration 346), so deleting or editing history breaks verification.
  */
+type AuditForwarder = (entry: AuditWriteEntry) => boolean;
+let auditForwarder: AuditForwarder | null = null;
+
+/**
+ * A LAN client replica is overwritten by the Host snapshot, so a locally written audit row would
+ * vanish. The client registers a forwarder that ships the entry to the Host, which appends it to its
+ * own hash chain. Returning true means the entry was handed off and must not be written locally.
+ */
+export function setAuditForwarder(forwarder: AuditForwarder | null): void {
+  auditForwarder = forwarder;
+}
+
 export function writeAuditLog(entry: AuditWriteEntry): void {
   try {
+    if (auditForwarder?.(entry)) return;
     const db = DatabaseManager.getInstance();
     const id = `aud_${uuidv4().substring(0, 10)}`;
     const createdAt = new Date().toISOString();

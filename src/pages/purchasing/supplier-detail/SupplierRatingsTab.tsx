@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { supplierExtrasDomain } from '../../../services/domains/lan/routedDomains';
 import { DataTable } from '../../../components/ui/DataTable';
 import { Star, Plus } from 'lucide-react';
 import { SupplierService } from '../../../services/domains/suppliers/SupplierService';
@@ -23,7 +24,7 @@ const Stars: React.FC<{ value: number }> = ({ value }) => (
 
 export const SupplierRatingsTab: React.FC<SupplierRatingsTabProps> = ({ supplier, canUpdate, canViewFinancials }) => {
   const toast = useToast();
-  const service = useMemo(() => new SupplierService(), []);
+  const service = useMemo(() => supplierExtrasDomain.create(), []);
   const [history, setHistory] = useState<SupplierRatingEntry[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({
@@ -46,10 +47,10 @@ export const SupplierRatingsTab: React.FC<SupplierRatingsTabProps> = ({ supplier
     });
   }, [supplier.ratingQuality, supplier.ratingDelivery, supplier.evaluationNotes]);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      service.recordSupplierRating(supplier.id, {
+      await service.recordSupplierRating(supplier.id, {
         qualityRating: Number(form.qualityRating),
         deliveryRating: Number(form.deliveryRating),
         notes: form.notes,

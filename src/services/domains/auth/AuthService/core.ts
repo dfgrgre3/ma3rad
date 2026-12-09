@@ -5,6 +5,7 @@ import { PermissionService } from '../PermissionService';
 import { authSession } from '../session';
 import { OperationApprovalGate } from '../../approvals/OperationApprovalGate';
 import { SESSION_ID_KEY } from './shared';
+import { writeAuditLog } from '../../security/auditWriter';
 
 /**
  * Base class for AuthService. Holds the shared database handle, the thin
@@ -94,23 +95,18 @@ export class AuthServiceCore {
     try {
       let sessionId: string | null = null;
       try { sessionId = localStorage.getItem(SESSION_ID_KEY); } catch { /* non-browser */ }
-      this.db.run(
-        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, old_values, new_values, page, reason, session_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          `aud_${uuidv4().substring(0, 10)}`,
-          actor.id,
-          actor.fullName,
-          action,
-          module,
-          recordId,
-          oldValues == null ? null : JSON.stringify(oldValues),
-          newValues == null ? null : JSON.stringify(newValues),
-          meta?.page || null,
-          meta?.reason || null,
-          sessionId,
-        ]
-      );
+      writeAuditLog({
+        userId: actor.id,
+        userName: actor.fullName,
+        action,
+        module,
+        recordId,
+        oldValues: oldValues == null ? undefined : JSON.stringify(oldValues),
+        newValues: newValues == null ? undefined : JSON.stringify(newValues),
+        page: meta?.page,
+        reason: meta?.reason,
+        sessionId: sessionId ?? undefined,
+      });
     } catch {
       // audit must never break the operation
     }

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
+import { localDateString } from '../../../utils/shared/date';
 import { Globe, Plus, RefreshCw, Link2, Trash2, Upload } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
@@ -20,10 +22,11 @@ import type {
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
-import { processPendingSyncUpdates, getUnsupportedDeliveryPlatforms } from '../../../services/domains/restaurant/delivery/DeliverySyncWorker';
+import { processPendingSyncUpdates } from '../../../services/domains/restaurant/delivery/DeliverySyncWorker';
 // Import adapters to register them
 import '../../../services/domains/restaurant/delivery';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
+import { createRoutedRestaurantDeliveryService } from '../../../services/domains/restaurant/restaurantDeliveryLanOps';
 
 const STATUS_LABEL: Record<RestaurantExternalStatus, string> = {
   NEW: 'جديد', ACCEPTED: 'مقبول', REJECTED: 'مرفوض', PREPARING: 'قيد التحضير',
@@ -43,12 +46,12 @@ const SYNC_STATUS_LABEL: Record<RestaurantExternalSyncLogEntry['status'], string
   PENDING: 'قيد الانتظار', SENT: 'تم الإرسال', FAILED: 'فشل',
 };
 
-const today = () => new Date().toISOString().slice(0, 10);
-const monthAgo = () => { const d = new Date(); d.setDate(d.getDate() - 30); return d.toISOString().slice(0, 10); };
+const today = () => localDateString();
+const monthAgo = () => { const d = new Date(); d.setDate(d.getDate() - 30); return localDateString(d); };
 
 export const RestaurantExternalDeliveryPage: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new RestaurantDeliveryService(), []);
+  const service = useMemo(() => createRoutedRestaurantDeliveryService(), []);
   const restaurantService = useMemo(() => new RestaurantService(), []);
   const can = usePermission();
   const canAccept = can('restaurant.orders.create');
@@ -81,11 +84,18 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
+  // A guest placed an order on the public online page — show it immediately.
+  useEffect(() => {
+    const onOnline = () => { load(true); toast.success('طلب أونلاين جديد', 'بانتظار القبول أو الرفض'); };
+    window.addEventListener('restaurant:online-order', onOnline);
+    return () => window.removeEventListener('restaurant:online-order', onOnline);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusFilter]);
 
-  const importOrder = () => {
+  const importOrder = async () => {
     if (!form?.platform.trim() || !form.externalRef.trim()) { toast.error('المنصة والمرجع مطلوبان.'); return; }
     try {
-      service.importExternalOrder({
+      await service.importExternalOrder({
         platform: form.platform.trim(), externalRef: form.externalRef.trim(),
         customerName: form.customerName || undefined, phone: form.phone || undefined,
         address: form.address || undefined, itemsJson: form.itemsJson.trim() || undefined,
@@ -96,9 +106,9 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل الاستيراد.'); }
   };
 
-  const setStatus = (o: RestaurantExternalOrder, status: RestaurantExternalStatus) => {
+  const setStatus = async (o: RestaurantExternalOrder, status: RestaurantExternalStatus) => {
     try {
-      service.updateExternalStatus(o.id, status);
+      await service.updateExternalStatus(o.id, status);
       toast.success(`تم تحديث الحالة إلى: ${STATUS_LABEL[status]}.`);
       load();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل التحديث.'); }
@@ -131,9 +141,9 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
     }
   };
 
-  const queueSync = (o: RestaurantExternalOrder) => {
+  const queueSync = async (o: RestaurantExternalOrder) => {
     try {
-      service.queueExternalStatusUpdate(o.id);
+      await service.queueExternalStatusUpdate(o.id);
       toast.success('تمت إضافة تحديث الحالة إلى طابور المزامنة.');
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل جدولة المزامنة.'); }
   };
@@ -165,13 +175,13 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذر تحميل الربط.'); }
   };
 
-  const saveMapping = () => {
+  const saveMapping = async () => {
     if (!mappingForm?.platform.trim() || !mappingForm.externalName.trim() || !mappingForm.menuItemId) {
       toast.error('المنصة واسم الصنف الخارجي وصنف القائمة مطلوبة.');
       return;
     }
     try {
-      service.saveExternalMenuMapping({
+      await service.saveExternalMenuMapping({
         platform: mappingForm.platform.trim(),
         externalName: mappingForm.externalName.trim(),
         menuItemId: mappingForm.menuItemId,
@@ -182,9 +192,9 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل حفظ الربط.'); }
   };
 
-  const deleteMapping = (m: RestaurantExternalMenuMapping) => {
+  const deleteMapping = async (m: RestaurantExternalMenuMapping) => {
     try {
-      service.deleteExternalMenuMapping(m.id);
+      await service.deleteExternalMenuMapping(m.id);
       toast.success('تم حذف الربط.');
       loadMappings();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل حذف الربط.'); }
@@ -261,12 +271,7 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
 
   return (
     <div className="space-y-4 p-4" dir="rtl">
-      {getUnsupportedDeliveryPlatforms().length > 0 && (
-        <div className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs font-bold text-warning">
-          تحديث حالة الطلب إلى المنصة غير مدعوم بعد لـ: {getUnsupportedDeliveryPlatforms().join('، ')}.
-          الطلبات تُستورد وتُدار داخل النظام فقط، ولا تُرسل الحالة إلى هذه المنصات. محوّل طلبات (Talabat) قالب أولي ولم يُتحقق منه مع وثائق التاجر.
-        </div>
-      )}
+      <RestaurantTabStrip group="delivery" />
       <PageHeader
         title="طلبات التوصيل الخارجية"
         description="داشبورد تكامل Talabat / HungerStation — استيراد ومزامنة الحالات"
@@ -429,7 +434,7 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
         {mappingForm && (
           <div className="space-y-3">
             <FormField label="المنصة" required>
-              <input className="w-full rounded-lg border px-2 py-1.5" placeholder="Talabat / Jahez / HungerStation" value={mappingForm.platform} onChange={(e) => setMappingForm({ ...mappingForm, platform: e.target.value })} />
+              <input className="w-full rounded-lg border px-2 py-1.5" placeholder="Talabat / HungerStation" value={mappingForm.platform} onChange={(e) => setMappingForm({ ...mappingForm, platform: e.target.value })} />
             </FormField>
             <FormField label="اسم الصنف في المنصة" required>
               <input className="w-full rounded-lg border px-2 py-1.5" placeholder="كما يظهر في قائمة المنصة" value={mappingForm.externalName} onChange={(e) => setMappingForm({ ...mappingForm, externalName: e.target.value })} />
@@ -450,7 +455,7 @@ export const RestaurantExternalDeliveryPage: React.FC = () => {
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <FormField label="المنصة" required>
-                <input className="w-full rounded-lg border px-2 py-1.5" placeholder="Talabat / HungerStation / Jahez" value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })} />
+                <input className="w-full rounded-lg border px-2 py-1.5" placeholder="Talabat / HungerStation" value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })} />
               </FormField>
               <FormField label="المرجع الخارجي" required>
                 <input className="w-full rounded-lg border px-2 py-1.5" value={form.externalRef} onChange={(e) => setForm({ ...form, externalRef: e.target.value })} />

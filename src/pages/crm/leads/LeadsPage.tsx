@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { crmDomain } from '../../../services/domains/lan/routedDomains';
 import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { UserRound, Plus, Search, Filter, Phone, Mail, Building2, Tag, Calendar, X, Loader2, ArrowLeftRight, Trash2 } from 'lucide-react';
 import { CrmService, Lead, LeadStage } from '../../../services/domains/crm/CrmService';
@@ -49,7 +50,7 @@ const fmt = (n: number) => new Intl.NumberFormat('ar-EG').format(n) + ' ج';
 export const LeadsPage: React.FC = () => {
   const toast = useToast();
   const newLeadLabel = useBusinessTerm('actions.newLead');
-  const service = new CrmService();
+  const service = crmDomain.create();
   const fieldService = new OperationalFieldService();
   const user = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(user, 'ui.crm.leads.create');
@@ -101,7 +102,7 @@ export const LeadsPage: React.FC = () => {
     setSaving(true);
     try {
       fieldService.validateRecordValues('leads', values, 'create');
-      const created = service.createLead({
+      const created = await service.createLead({
         name: form.name,
         phone: form.phone,
         email: form.email || undefined,
@@ -123,29 +124,29 @@ export const LeadsPage: React.FC = () => {
     }
   };
 
-  const handleStage = (lead: Lead, stage: LeadStage) => {
+  const handleStage = async (lead: Lead, stage: LeadStage) => {
     try {
-      service.updateLead(lead.id, { stage });
+      await service.updateLead(lead.id, { stage });
       load();
     } catch (err: any) {
       toast.error(err?.message || 'تعذر تحديث المرحلة.');
     }
   };
 
-  const handleDelete = (lead: Lead) => {
+  const handleDelete = async (lead: Lead) => {
     if (!confirm(`هل أنت متأكد من حذف العميل المحتمل "${lead.name}"؟`)) return;
     try {
-      service.deleteLead(lead.id);
+      await service.deleteLead(lead.id);
       load();
     } catch (err: any) {
       toast.error(err?.message || 'تعذر حذف العميل.');
     }
   };
 
-  const handleConvert = (lead: Lead) => {
+  const handleConvert = async (lead: Lead) => {
     if (!confirm(`تحويل "${lead.name}" إلى عميل مسجل؟`)) return;
     try {
-      service.convertLeadToCustomer(lead.id);
+      await service.convertLeadToCustomer(lead.id);
       load();
     } catch (err: any) {
       toast.error(err?.message || 'تعذر تحويل العميل.');

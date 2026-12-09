@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { routeCall } from '../../services/domains/lan/LanClientService';
 import { DataTable } from '../ui/DataTable';
 import {
   Building2, Copy, Check, KeyRound, Link2, Loader2, Plus, RefreshCw,
@@ -83,9 +84,9 @@ export const AccountLinksPanel: React.FC = () => {
     }
   };
 
-  const changeMode = (next: ChangeApprovalMode) => {
+  const changeMode = async (next: ChangeApprovalMode) => {
     try {
-      pending.setMode(next);
+      await routeCall('pendingChanges.setMode', pending, 'setMode', [next]);
       setMode(next);
       toast.success('تم تحديث سياسة اعتماد التعديلات.');
     } catch (error) {

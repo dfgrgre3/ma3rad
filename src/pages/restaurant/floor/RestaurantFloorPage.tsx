@@ -97,14 +97,14 @@ export const RestaurantFloorPage: React.FC = () => {
     setPositions((p) => ({ ...p, [t.id]: { x, y } }));
   };
 
-  const endDrag = (e: React.PointerEvent<HTMLDivElement>, t: RestaurantTable) => {
+  const endDrag = async (e: React.PointerEvent<HTMLDivElement>, t: RestaurantTable) => {
     const d = dragRef.current;
     if (!d || d.id !== t.id) return;
     dragRef.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     if (!d.started) { setDetail(t); return; }
     try {
-      service.updateTablePosition(t.id, d.lastX, d.lastY);
+      await routeRestaurant(service, 'updateTablePosition', t.id, d.lastX, d.lastY);
       toast.success(`تم حفظ موقع ${t.label ?? `طاولة ${t.tableNumber}`}`);
       setPositions((p) => ({ ...p, [t.id]: { x: d.lastX, y: d.lastY } }));
     } catch (err: any) {

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useIsLanClient } from '../../../hooks/domains/lan/useIsLanClient';
+import { REPLICA_RAW_ADMIN_MESSAGE } from '../../../services/domains/admin/DataAdminService';
 import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import {
@@ -27,7 +29,8 @@ const ROW_PAGE_SIZE = 50;
 export const DataDeletionPage: React.FC = () => {
   const toast = useToast();
   const can = usePermission();
-  const allowed = can('admin.data.delete');
+  const isLanClientDevice = useIsLanClient();
+  const allowed = can('admin.data.delete') && !isLanClientDevice;
   const service = useMemo(() => new DataAdminService(), []);
 
   const [mode, setMode] = useState<Mode>('all');
@@ -226,7 +229,7 @@ export const DataDeletionPage: React.FC = () => {
             <ShieldAlert className="h-8 w-8 text-danger" />
           </div>
           <h2 className="text-lg font-black text-ink ">الصفحة غير متاحة</h2>
-          <p className="text-sm text-muted">تحتاج صلاحية حذف بيانات النظام (admin.data.delete) للوصول إلى أدوات الحذف.</p>
+          <p className="text-sm text-muted">{isLanClientDevice ? REPLICA_RAW_ADMIN_MESSAGE : 'تحتاج صلاحية حذف بيانات النظام (admin.data.delete) للوصول إلى أدوات الحذف.'}</p>
         </div>
       </div>
     );

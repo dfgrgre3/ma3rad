@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { crmDomain } from '../../../services/domains/lan/routedDomains';
 import { Activity, Plus, Search, CheckCircle2, Clock, AlertCircle, Loader2 } from 'lucide-react';
 import { CrmService, CrmActivity } from '../../../services/domains/crm/CrmService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
@@ -14,7 +15,7 @@ import { ActivityGate } from '../../../components/ui/ActivityGate';
 export const CrmActivitiesPage: React.FC = () => {
   const toast = useToast();
   const newActivityLabel = useBusinessTerm('actions.newCrmActivity');
-  const service = new CrmService();
+  const service = crmDomain.create();
   const user = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(user, 'ui.crm.activities.create');
   const canUpdate = PermissionService.can(user, 'ui.crm.activities.update');
@@ -46,12 +47,12 @@ export const CrmActivitiesPage: React.FC = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, []);
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.leadId) { toast.warning('يرجى اختيار العميل المحتمل.'); return; }
     setSaving(true);
     try {
-      service.createActivity({
+      await service.createActivity({
         leadId: form.leadId,
         activityType: form.activityType,
         subject: form.subject,
@@ -68,8 +69,8 @@ export const CrmActivitiesPage: React.FC = () => {
     }
   };
 
-  const markDone = (id: string) => {
-    try { service.completeActivity(id); load(); } catch (err: any) { toast.error(err?.message); }
+  const markDone = async (id: string) => {
+    try { await service.completeActivity(id); load(); } catch (err: any) { toast.error(err?.message); }
   };
 
   return (

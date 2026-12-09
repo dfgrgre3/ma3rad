@@ -1,4 +1,6 @@
 import { routeCall } from '../../../services/domains/lan/LanClientService';
+import { localDateString } from '../../../utils/shared/date';
+import { VoidItemModal, type VoidItemSubmit } from '../shared/VoidItemModal';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ClipboardList, Eye, Ban, Banknote, Printer, Bike, UserRound, StickyNote } from 'lucide-react';
@@ -14,6 +16,7 @@ import { useToast } from '../../../components/ui/Toast';
 import type { PaymentType } from '../../../types';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
+import { SERVICE_MODE_LABELS, READY_STATUS_LABELS, tracksReadiness } from '../../../services/domains/restaurant/restaurantConstants';
 import type { RestaurantKitchenStatus, RestaurantOrder, RestaurantServiceMode } from '../../../services/domains/restaurant/types';
 import { PromptModal } from '../shared/PromptModal';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
@@ -38,9 +41,7 @@ const KITCHEN_COLOR: Record<RestaurantKitchenStatus, string> = {
   NEW: 'bg-accent-soft text-accent-text', PREPARING: 'bg-warning-soft text-warning',
   READY: 'bg-success-soft text-success', SERVED: 'bg-surface-muted text-muted', VOID: 'bg-danger-soft text-danger',
 };
-const MODE_LABEL: Record<RestaurantServiceMode, string> = {
-  DINE_IN: 'صالة', TAKEAWAY: 'سفري', DELIVERY: 'توصيل', COUNTER: 'كاونتر',
-};
+const MODE_LABEL: Record<RestaurantServiceMode, string> = SERVICE_MODE_LABELS;
 
 const TABS = [
   { key: 'OPEN', label: 'نشطة' },
@@ -94,7 +95,7 @@ export const RestaurantOrdersPage: React.FC = () => {
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
     try {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localDateString();
       const filters = tab === 'TODAY'
         ? { status: 'ALL' as const, dateFrom: today, dateTo: today, search: search || undefined }
         : tab === 'CANCELLED'
@@ -140,7 +141,16 @@ export const RestaurantOrdersPage: React.FC = () => {
       </span>
     ) },
     { key: 'customer', header: 'العميل', render: (o) => <>{o.customerName}{o.tableNumber ? <span className="text-[var(--cerami-muted)]"> — ط{o.tableNumber}</span> : ''}</> },
-    { key: 'mode', header: 'النمط', render: (o) => MODE_LABEL[o.serviceMode] },
+    { key: 'mode', header: 'النمط', render: (o) => (
+      <span>
+        {MODE_LABEL[o.serviceMode]}
+        {o.status === 'OPEN' && tracksReadiness(o.serviceMode) && (
+          <span className={`ms-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${o.typeDetails.readyStatus === 'READY' ? 'bg-success/20 text-success' : o.typeDetails.readyStatus === 'HANDED_OVER' ? 'bg-surface-sunken text-ink-secondary' : 'bg-warning/20 text-warning'}`}>
+            {READY_STATUS_LABELS[o.typeDetails.readyStatus]}
+          </span>
+        )}
+      </span>
+    ) },
     { key: 'pay', header: 'الدفع', render: (o) => o.status === 'BILLED' ? 'مدفوع' : o.status === 'CANCELLED' ? '—' : 'غير مدفوع' },
     { key: 'waiter', header: 'الموظف', render: (o) => o.waiterName ?? '—' },
     { key: 'items', header: 'الأصناف', render: (o) => o.items.filter((i) => i.kitchenStatus !== 'VOID').length },
@@ -233,6 +243,14 @@ export const RestaurantOrdersPage: React.FC = () => {
     refreshSelected(selected.id);
   };
 
+  const [voidTarget, setVoidTarget] = useState<{ id: string; name: string } | null>(null);
+  const submitVoid = async (v: VoidItemSubmit) => {
+    if (!voidTarget) return;
+    await routeRestaurant(service, 'voidOrderItem', voidTarget.id, v.reason || undefined, { reasonCode: v.reasonCode, approvalId: v.approvalId });
+    toast.success('تم إلغاء البند');
+    refreshSelected();
+  };
+
   const act = async (fn: () => Promise<unknown>, success: string) => {
     try { await fn(); toast.success(success); refreshSelected(); }
     catch (e: any) { toast.error('تعذر تنفيذ العملية', e?.message); }
@@ -311,6 +329,8 @@ export const RestaurantOrdersPage: React.FC = () => {
         onSubmit={(reason) => { if (!reason?.trim()) { toast.error('سبب الإلغاء مطلوب'); return; } setCancelRequestOpen(false); submitCancelRequest(reason.trim()); }} />
       <PromptModal open={cancelOpen} onClose={() => setCancelOpen(false)} title="إلغاء الطلب" label="سبب الإلغاء (اختياري)" confirmLabel="إلغاء الطلب" danger
         onSubmit={(reason) => { setCancelOpen(false); submitCancel(reason || undefined); }} />
+
+      <VoidItemModal open={!!voidTarget} itemName={voidTarget?.name} onClose={() => setVoidTarget(null)} onSubmit={submitVoid} />
 
       <ApprovalRetryModal
         open={!!approvalRetry}
@@ -438,7 +458,7 @@ export const RestaurantOrdersPage: React.FC = () => {
                     <td className="py-2"><span className={`rounded-full px-2 py-0.5 text-xs ${KITCHEN_COLOR[i.kitchenStatus]}`}>{KITCHEN_LABEL[i.kitchenStatus]}</span></td>
                     <td className="py-2">
                       {selected.status === 'OPEN' && i.kitchenStatus !== 'VOID' && i.kitchenStatus !== 'SERVED' && (
-                        <Button size="sm" variant="ghost" onClick={() => act(() => routeRestaurant(service, 'voidOrderItem', i.id, 'إلغاء من شاشة الطلبات'), 'تم إلغاء البند')}>إلغاء البند</Button>
+                        <Button size="sm" variant="ghost" onClick={() => setVoidTarget({ id: i.id, name: i.productName })}>إلغاء البند</Button>
                       )}
                     </td>
                   </tr>

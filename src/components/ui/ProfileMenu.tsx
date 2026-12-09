@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { routeCall } from '../../services/domains/lan/LanClientService';
 import { Bell, Building2, Check, ChevronDown, ChevronLeft, KeyRound, LogOut, Moon, Power, Sun, User as UserIcon, Users, X, ShieldAlert } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { User } from '../../types';
@@ -118,7 +119,7 @@ export const ProfileMenu: React.FC<ProfileMenuProps> = ({
     }
     setBusy(true);
     try {
-      await new AuthService().requestOwnLoginPinChange(requestedPin);
+      await routeCall('users.requestOwnLoginPinChange', new AuthService(), 'requestOwnLoginPinChange', [requestedPin]);
       setPinStatus((status) => ({ hasPin: status?.hasPin ?? false, pending: true }));
       setRequestedPin('');
       setConfirmedPin('');

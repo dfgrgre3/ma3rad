@@ -1,0 +1,289 @@
+import { v4 as uuidv4 } from 'uuid';
+import { DatabaseManager } from '../../../database/repositories/databaseManager';
+import { postLedgerEntry, paymentAccountCode } from '../../../database/repositories/ledger';
+import { AuthService } from '../auth/AuthService';
+import { BranchAccessService } from '../auth/BranchAccessService';
+import { PermissionService } from '../auth/PermissionService';
+import { localDateString } from '../../../utils/shared/date';
+import { writeAuditLog } from '../security/auditWriter';
+
+const audit = (actor: { id: string; fullName: string }, action: string, recordId: string, values: object) =>
+  writeAuditLog({ userId: actor.id, userName: actor.fullName, action, module: 'RESTAURANT', recordId, newValues: JSON.stringify(values), source: 'RESTAURANT' });
+
+/** حساب التزامات بطاقات الهدايا (يُنشأ بالترحيل 374). */
+export const GIFT_CARD_LIABILITY_ACCOUNT = '2108';
+/** الاستبدال على فاتورة المطعم يُسجَّل كسطر دفع WALLET مرجعه GC:<code>. */
+export const GIFT_CARD_REFERENCE_PREFIX = 'GC:';
+
+const minor = (v: number) => Math.round(v * 100);
+const major = (v: number | null | undefined) => Number(v || 0) / 100;
+
+export type GiftCardStatus = 'ACTIVE' | 'REDEEMED' | 'CANCELLED';
+export interface GiftCard {
+  id: string; code: string; branchId: string; initialAmount: number; balance: number; status: GiftCardStatus;
+  expiresAt: string | null; recipientName: string | null; purchaserName: string | null;
+  issueMethod: 'CASH' | 'CARD'; notes: string | null; createdAt: string; expired: boolean;
+}
+export interface GiftCardTxn {
+  id: string; cardId: string; type: 'ISSUE' | 'REDEEM' | 'CANCEL'; amount: number; balanceAfter: number;
+  orderId: string | null; invoiceId: string | null; notes: string | null; createdAt: string;
+}
+export interface IssueGiftCardInput {
+  amount: number; method: 'CASH' | 'CARD'; expiresAt?: string | null;
+  recipientName?: string; purchaserName?: string; notes?: string; branchId?: string;
+}
+
+const CARD_SELECT = `SELECT id, code, branch_id AS branchId, initial_minor AS initialMinor, balance_minor AS balanceMinor, status,
+  expires_at AS expiresAt, recipient_name AS recipientName, purchaser_name AS purchaserName, issue_method AS issueMethod,
+  notes, created_at AS createdAt FROM restaurant_gift_cards`;
+
+/**
+ * بطاقات هدايا المطعم: البيع = التزام (مدين نقد/بنك، دائن 2108)،
+ * والاستبدال = تسوية الالتزام مقابل سطر دفع WALLET على الفاتورة.
+ */
+export class RestaurantGiftCardService {
+  private db = DatabaseManager.getInstance();
+  private branchAccess = new BranchAccessService();
+
+  private mapCard(r: any): GiftCard {
+    return {
+      id: r.id, code: r.code, branchId: r.branchId, initialAmount: major(r.initialMinor), balance: major(r.balanceMinor),
+      status: r.status, expiresAt: r.expiresAt ?? null, recipientName: r.recipientName ?? null, purchaserName: r.purchaserName ?? null,
+      issueMethod: r.issueMethod, notes: r.notes ?? null, createdAt: r.createdAt,
+      expired: !!r.expiresAt && r.expiresAt < localDateString(),
+    };
+  }
+
+  private requireManage() {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'restaurant.coupons.manage');
+    return actor;
+  }
+
+  private normalizeCode(code: string): string {
+    return String(code ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  }
+
+  private newCode(): string {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const bytes = uuidv4().replace(/-/g, '');
+      let part = '';
+      for (let i = 0; i < 8; i++) part += alphabet[parseInt(bytes.slice(i * 2, i * 2 + 2), 16) % alphabet.length];
+      const code = `GC-${part.slice(0, 4)}-${part.slice(4)}`;
+      if (!this.db.query(`SELECT 1 FROM restaurant_gift_cards WHERE code = ?`, [code])[0]) return code;
+    }
+    throw new Error('تعذر توليد كود بطاقة فريد.');
+  }
+
+  private openShift(actorId: string): { id: string; registerId: string } {
+    const shift = this.db.query<{ id: string; registerId: string }>(
+      `SELECT id, register_id AS registerId FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [actorId]
+    )[0];
+    if (!shift) throw new Error('افتح وردية كاشير أولاً — البيع/الاسترداد النقدي يُسجَّل على الوردية.');
+    return shift;
+  }
+
+  public issue(input: IssueGiftCardInput): GiftCard {
+    const actor = this.requireManage();
+    const amount = Math.round(Number(input.amount) * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('قيمة البطاقة يجب أن تكون أكبر من صفر.');
+    if (amount > 1_000_000) throw new Error('قيمة البطاقة تتجاوز الحد المسموح.');
+    if (input.method !== 'CASH' && input.method !== 'CARD') throw new Error('طريقة دفع البطاقة غير مدعومة (نقدي أو بطاقة).');
+    const expiresAt = input.expiresAt?.trim() || null;
+    if (expiresAt && (!/^\d{4}-\d{2}-\d{2}$/.test(expiresAt) || expiresAt <= localDateString())) {
+      throw new Error('تاريخ الانتهاء يجب أن يكون في المستقبل.');
+    }
+    const branchId = input.branchId || this.branchAccess.getCurrentBranchId(actor);
+    this.branchAccess.requireBranchAccess(branchId, actor);
+    const shift = input.method === 'CASH' ? this.openShift(actor.id) : null;
+    const id = `gc_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    const code = this.newCode();
+    const date = localDateString();
+
+    this.db.executeTransaction((tx) => {
+      tx.run(
+        `INSERT INTO restaurant_gift_cards (id, code, branch_id, initial_minor, balance_minor, status, expires_at,
+           recipient_name, purchaser_name, issue_method, notes, issued_by)
+         VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?)`,
+        [id, code, branchId, minor(amount), minor(amount), expiresAt, input.recipientName?.trim() || null,
+          input.purchaserName?.trim() || null, input.method, input.notes?.trim() || null, actor.id]
+      );
+      tx.run(
+        `INSERT INTO restaurant_gift_card_txns (id, card_id, type, amount_minor, balance_after_minor, notes, created_by)
+         VALUES (?, ?, 'ISSUE', ?, ?, ?, ?)`,
+        [`gct_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, minor(amount), minor(amount), `بيع بطاقة ${code}`, actor.id]
+      );
+      postLedgerEntry(tx.getDatabase(), {
+        date, description: `بيع بطاقة هدية ${code}`, referenceType: 'GIFT_CARD_ISSUE', referenceId: id, createdBy: actor.id, branchId,
+        lines: [
+          { accountCode: paymentAccountCode(input.method), debit: amount, credit: 0 },
+          { accountCode: GIFT_CARD_LIABILITY_ACCOUNT, debit: 0, credit: amount },
+        ],
+      });
+      if (shift) {
+        tx.run('UPDATE cash_registers SET current_balance = current_balance + ? WHERE id = ?', [minor(amount), shift.registerId]);
+        tx.run('UPDATE cash_shifts SET total_customer_payments = total_customer_payments + ? WHERE id = ?', [minor(amount), shift.id]);
+      }
+    });
+    audit(actor, 'بيع بطاقة هدية مطعم', id, { code, amount, method: input.method });
+    return this.getByCode(code)!;
+  }
+
+  public getByCode(code: string): GiftCard | null {
+    const row = this.db.query<any>(`${CARD_SELECT} WHERE code = ?`, [this.normalizeCode(code)])[0];
+    return row ? this.mapCard(row) : null;
+  }
+
+  /** بحث برصيد بطاقة (الكاشير أو مدير البطاقات). */
+  public lookup(code: string): GiftCard {
+    const actor = AuthService.requireAuth();
+    PermissionService.requireAny(actor, ['restaurant.orders.create', 'restaurant.orders.update', 'restaurant.coupons.manage']);
+    const card = this.getByCode(code);
+    if (!card) throw new Error('بطاقة الهدية غير موجودة.');
+    return card;
+  }
+
+  /** يتحقق قبل إصدار الفاتورة أن البطاقة صالحة وتكفي المبلغ. */
+  public assertRedeemable(code: string, amount: number): GiftCard {
+    const card = this.getByCode(code);
+    if (!card) throw new Error('بطاقة الهدية غير موجودة.');
+    if (card.status !== 'ACTIVE') throw new Error(`بطاقة الهدية غير فعالة (${card.status === 'REDEEMED' ? 'مستنفدة' : 'ملغاة'}).`);
+    if (card.expired) throw new Error('بطاقة الهدية منتهية الصلاحية.');
+    if (minor(amount) > minor(card.balance)) throw new Error(`رصيد البطاقة (${card.balance}) لا يكفي المبلغ المطلوب (${amount}).`);
+    return card;
+  }
+
+  /** يخصم الرصيد ويسوّي الالتزام بعد صدور الفاتورة (سطر WALLET). */
+  public redeem(code: string, amount: number, ctx: { orderId: string; invoiceId: string; branchId: string; actorId: string }): GiftCard {
+    return this.redeemReserved(code, amount, ctx).card;
+  }
+
+  /**
+   * Redeems before the invoice exists (invoiceId may be empty and linked later with `linkInvoice`).
+   * If the bill then fails, `releaseRedeem` puts the balance and the liability back.
+   */
+  public redeemReserved(code: string, amount: number, ctx: { orderId: string; invoiceId: string; branchId: string; actorId: string }): { card: GiftCard; txnId: string } {
+    const card = this.assertRedeemable(code, amount);
+    let txnId = '';
+    const amountMinor = minor(amount);
+    const after = minor(card.balance) - amountMinor;
+    this.db.executeTransaction((tx) => {
+      tx.run(`UPDATE restaurant_gift_cards SET balance_minor = ?, status = ? WHERE id = ?`, [after, after === 0 ? 'REDEEMED' : 'ACTIVE', card.id]);
+      txnId = `gct_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+      tx.run(
+        `INSERT INTO restaurant_gift_card_txns (id, card_id, type, amount_minor, balance_after_minor, order_id, invoice_id, notes, created_by)
+         VALUES (?, ?, 'REDEEM', ?, ?, ?, ?, ?, ?)`,
+        [txnId, card.id, amountMinor, after, ctx.orderId, ctx.invoiceId || null, `استبدال على فاتورة`, ctx.actorId]
+      );
+      // سطر WALLET على الفاتورة رفع 1107؛ نسوّيه مقابل الالتزام.
+      postLedgerEntry(tx.getDatabase(), {
+        date: localDateString(), description: `استبدال بطاقة هدية ${card.code}`, referenceType: 'GIFT_CARD_REDEEM', referenceId: txnId,
+        createdBy: ctx.actorId, branchId: ctx.branchId,
+        lines: [
+          { accountCode: GIFT_CARD_LIABILITY_ACCOUNT, debit: amount, credit: 0 },
+          { accountCode: paymentAccountCode('WALLET'), debit: 0, credit: amount },
+        ],
+      });
+    });
+    return { card: this.getByCode(card.code)!, txnId };
+  }
+
+  public linkInvoice(txnId: string, invoiceId: string): void {
+    this.db.run(`UPDATE restaurant_gift_card_txns SET invoice_id = ? WHERE id = ? AND type = 'REDEEM'`, [invoiceId, txnId]);
+  }
+
+  /** Undoes a reserved redemption of a bill that never produced an invoice. */
+  public releaseRedeem(txnId: string, actorId: string, branchId: string): void {
+    const row = this.db.query<{ cardId: string; amountMinor: number; code: string }>(
+      `SELECT t.card_id AS cardId, t.amount_minor AS amountMinor, c.code AS code
+       FROM restaurant_gift_card_txns t JOIN restaurant_gift_cards c ON c.id = t.card_id
+       WHERE t.id = ? AND t.type = 'REDEEM'`, [txnId]
+    )[0];
+    if (!row) return;
+    this.db.executeTransaction((tx) => {
+      tx.run(`UPDATE restaurant_gift_cards SET balance_minor = balance_minor + ?, status = 'ACTIVE' WHERE id = ?`, [row.amountMinor, row.cardId]);
+      tx.run(`DELETE FROM restaurant_gift_card_txns WHERE id = ?`, [txnId]);
+      postLedgerEntry(tx.getDatabase(), {
+        date: localDateString(), description: `عكس استبدال بطاقة هدية ${row.code} (تعذّرت الفوترة)`, referenceType: 'GIFT_CARD_REDEEM_REVERSAL', referenceId: txnId,
+        createdBy: actorId, branchId,
+        lines: [
+          { accountCode: paymentAccountCode('WALLET'), debit: row.amountMinor / 100, credit: 0 },
+          { accountCode: GIFT_CARD_LIABILITY_ACCOUNT, debit: 0, credit: row.amountMinor / 100 },
+        ],
+      });
+    });
+  }
+
+  /** إلغاء بطاقة لم تُستخدم واسترداد ثمنها بنفس طريقة الشراء. */
+  public cancel(cardId: string, reason: string): GiftCard {
+    const actor = this.requireManage();
+    if (!reason?.trim()) throw new Error('سبب الإلغاء مطلوب.');
+    const row = this.db.query<any>(`${CARD_SELECT} WHERE id = ?`, [cardId])[0];
+    if (!row) throw new Error('بطاقة الهدية غير موجودة.');
+    const card = this.mapCard(row);
+    this.branchAccess.requireBranchAccess(card.branchId, actor);
+    if (card.status !== 'ACTIVE') throw new Error('لا يمكن إلغاء بطاقة غير فعالة.');
+    if (minor(card.balance) !== minor(card.initialAmount)) throw new Error('لا يمكن إلغاء بطاقة استُخدم جزء من رصيدها.');
+    const shift = card.issueMethod === 'CASH' ? this.openShift(actor.id) : null;
+    this.db.executeTransaction((tx) => {
+      tx.run(`UPDATE restaurant_gift_cards SET balance_minor = 0, status = 'CANCELLED' WHERE id = ?`, [card.id]);
+      const txnId = `gct_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+      tx.run(
+        `INSERT INTO restaurant_gift_card_txns (id, card_id, type, amount_minor, balance_after_minor, notes, created_by)
+         VALUES (?, ?, 'CANCEL', ?, 0, ?, ?)`,
+        [txnId, card.id, minor(card.balance), reason.trim(), actor.id]
+      );
+      postLedgerEntry(tx.getDatabase(), {
+        date: localDateString(), description: `إلغاء بطاقة هدية ${card.code}`, referenceType: 'GIFT_CARD_CANCEL', referenceId: txnId,
+        createdBy: actor.id, branchId: card.branchId,
+        lines: [
+          { accountCode: GIFT_CARD_LIABILITY_ACCOUNT, debit: card.balance, credit: 0 },
+          { accountCode: paymentAccountCode(card.issueMethod), debit: 0, credit: card.balance },
+        ],
+      });
+      if (shift) {
+        tx.run('UPDATE cash_registers SET current_balance = current_balance - ? WHERE id = ?', [minor(card.balance), shift.registerId]);
+        tx.run('UPDATE cash_shifts SET total_customer_payments = total_customer_payments - ? WHERE id = ?', [minor(card.balance), shift.id]);
+      }
+    });
+    audit(actor, 'إلغاء بطاقة هدية مطعم', card.id, { code: card.code, refunded: card.balance, reason: reason.trim() });
+    return this.getByCode(card.code)!;
+  }
+
+  public list(filter: { status?: GiftCardStatus | 'ALL'; search?: string } = {}): GiftCard[] {
+    const actor = AuthService.requireAuth();
+    PermissionService.requireAny(actor, ['restaurant.coupons.manage', 'restaurant.coupons.view', 'restaurant.manage']);
+    const scope = this.branchAccess.sqlScope('branch_id', undefined, actor);
+    const clauses = [scope.clause];
+    const params: unknown[] = [...scope.params];
+    if (filter.status && filter.status !== 'ALL') { clauses.push('status = ?'); params.push(filter.status); }
+    if (filter.search?.trim()) {
+      clauses.push('(code LIKE ? OR recipient_name LIKE ? OR purchaser_name LIKE ?)');
+      const q = `%${filter.search.trim()}%`; params.push(q, q, q);
+    }
+    return this.db.query<any>(`${CARD_SELECT} WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT 500`, params).map((r) => this.mapCard(r));
+  }
+
+  public getTransactions(cardId: string): GiftCardTxn[] {
+    const actor = AuthService.requireAuth();
+    PermissionService.requireAny(actor, ['restaurant.coupons.manage', 'restaurant.coupons.view', 'restaurant.manage']);
+    return this.db.query<any>(
+      `SELECT id, card_id AS cardId, type, amount_minor AS amountMinor, balance_after_minor AS balanceAfterMinor,
+              order_id AS orderId, invoice_id AS invoiceId, notes, created_at AS createdAt
+       FROM restaurant_gift_card_txns WHERE card_id = ? ORDER BY created_at ASC, rowid ASC`, [cardId]
+    ).map((r) => ({ id: r.id, cardId: r.cardId, type: r.type, amount: major(r.amountMinor), balanceAfter: major(r.balanceAfterMinor),
+      orderId: r.orderId ?? null, invoiceId: r.invoiceId ?? null, notes: r.notes ?? null, createdAt: r.createdAt }));
+  }
+
+  /** إجمالي الالتزام القائم على البطاقات الفعالة (لمطابقة حساب 2108). */
+  public getOutstandingLiability(): { activeCards: number; outstanding: number } {
+    const actor = AuthService.requireAuth();
+    PermissionService.requireAny(actor, ['restaurant.coupons.manage', 'restaurant.coupons.view', 'restaurant.manage']);
+    const scope = this.branchAccess.sqlScope('branch_id', undefined, actor);
+    const r = this.db.query<{ n: number; s: number | null }>(
+      `SELECT COUNT(*) AS n, SUM(balance_minor) AS s FROM restaurant_gift_cards WHERE status = 'ACTIVE' AND ${scope.clause}`, scope.params
+    )[0];
+    return { activeCards: Number(r?.n ?? 0), outstanding: major(r?.s ?? 0) };
+  }
+}

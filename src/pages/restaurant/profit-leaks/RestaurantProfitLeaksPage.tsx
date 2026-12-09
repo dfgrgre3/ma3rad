@@ -14,6 +14,7 @@ import {
   RestaurantProfitLeakService,
   type LeakKind, type LeakStatus, type LeakThresholds, type ProfitLeakAlert,
 } from '../../../services/domains/restaurant/RestaurantProfitLeakService';
+import { createRoutedRestaurantProfitLeakService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
 
 const KIND_LABEL: Record<LeakKind, string> = {
   CONSUMPTION_VARIANCE: 'انحراف استهلاك',
@@ -42,7 +43,7 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
   const toast = useToast();
   const can = usePermission();
   const canManage = can('restaurant.leaks.manage');
-  const service = useMemo(() => new RestaurantProfitLeakService(), []);
+  const service = useMemo(() => createRoutedRestaurantProfitLeakService(), []);
 
   const [loading, setLoading] = useState(true);
   const [alerts, setAlerts] = useState<ProfitLeakAlert[]>([]);
@@ -73,10 +74,10 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const detect = () => {
+  const detect = async () => {
     setDetecting(true);
     try {
-      const result = service.runDetection(period.from || undefined, period.to || undefined);
+      const result = await service.runDetection(period.from || undefined, period.to || undefined);
       toast.success(`اكتمل الفحص: ${result.scanned} سجلاً، ${result.created} تنبيه جديد`);
       load();
     } catch (e) {
@@ -86,9 +87,9 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
     }
   };
 
-  const changeStatus = (row: ProfitLeakAlert, status: LeakStatus) => {
+  const changeStatus = async (row: ProfitLeakAlert, status: LeakStatus) => {
     try {
-      service.updateStatus(row.id, status);
+      await service.updateStatus(row.id, status);
       toast.success('تم تحديث حالة التنبيه');
       load();
     } catch (e) {
@@ -96,10 +97,10 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
     }
   };
 
-  const saveThresholds = () => {
+  const saveThresholds = async () => {
     if (!thresholds) return;
     try {
-      setThresholds(service.setThresholds(thresholds));
+      setThresholds(await service.setThresholds(thresholds));
       setThresholdsOpen(false);
       toast.success('تم حفظ عتبات الكشف');
     } catch (e) {

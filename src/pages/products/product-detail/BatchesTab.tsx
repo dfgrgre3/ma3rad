@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { batchDomain } from '../../../services/domains/lan/routedDomains';
 import { DataTable } from '../../../components/ui/DataTable';
 import { Palette, Plus, X, Trash2, Loader2 } from 'lucide-react';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
@@ -17,7 +18,7 @@ interface BatchesTabProps {
 
 export const BatchesTab: React.FC<BatchesTabProps> = ({ productId, canEdit, canViewCosts, canUpdatePricing }) => {
   const toast = useToast();
-  const batchService = useMemo(() => new BatchService(), []);
+  const batchService = useMemo(() => batchDomain.create(), []);
   const db = useMemo(() => DatabaseManager.getInstance(), []);
   const branchAccess = useMemo(() => new BranchAccessService(), []);
   const [batches, setBatches] = useState<ProductBatch[]>([]);
@@ -47,12 +48,12 @@ export const BatchesTab: React.FC<BatchesTabProps> = ({ productId, canEdit, canV
 
   useEffect(() => { load(); }, [load]);
 
-  const handleAdd = (e: React.FormEvent) => {
+  const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.warehouseId || !form.batchNumber.trim() || !form.toneShade.trim() || !Number(form.quantityM2)) return;
     setSaving(true);
     try {
-      batchService.createBatch({
+      await batchService.createBatch({
         productId,
         warehouseId:     form.warehouseId,
         batchNumber:     form.batchNumber.trim(),
@@ -72,9 +73,9 @@ export const BatchesTab: React.FC<BatchesTabProps> = ({ productId, canEdit, canV
     finally { setSaving(false); }
   };
 
-  const handleDelete = (id: string, batchNumber: string) => {
+  const handleDelete = async (id: string, batchNumber: string) => {
     if (!confirm(`حذف الدفعة "${batchNumber}"؟`)) return;
-    try { batchService.deleteBatch(id); load(); } catch (err: any) { toast.error(err?.message); }
+    try { await batchService.deleteBatch(id); load(); } catch (err: any) { toast.error(err?.message); }
   };
 
   // تجميع الدفعات حسب مجموعات النغمة/العيار/الفرز لعرض الملخص

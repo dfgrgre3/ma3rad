@@ -131,6 +131,7 @@ export const NAV_GROUPS_02: NavGroupDef[] = [
       { label: 'عملاء المطعم (CRM)', to: '/restaurant/customers', icon: UserRound, anyPerms: ['restaurant.view', 'restaurant.manage'] },
       { label: 'نقاط الولاء', to: '/restaurant/loyalty', icon: Star, anyPerms: ['restaurant.loyalty.manage', 'restaurant.view'] },
       { label: 'الكوبونات', to: '/restaurant/coupons', icon: Percent, anyPerms: ['restaurant.coupons.manage', 'restaurant.view'] },
+      { label: 'بطاقات الهدايا', to: '/restaurant/gift-cards', icon: Gift, anyPerms: ['restaurant.coupons.manage', 'restaurant.coupons.view', 'restaurant.manage'] },
       { label: 'تقييمات العملاء', to: '/restaurant/feedback', icon: MessageCircle, anyPerms: ['restaurant.feedback.manage', 'restaurant.view'] },
       { label: 'تقارير المطعم', to: '/restaurant/reports', icon: BarChart3, anyPerms: ['restaurant.reports.view', 'restaurant.view', 'reports.view'] },
       { label: 'إعدادات المطعم', to: '/restaurant/settings', icon: Settings, anyPerms: ['restaurant.settings.manage', 'restaurant.manage', 'restaurant.view'] },

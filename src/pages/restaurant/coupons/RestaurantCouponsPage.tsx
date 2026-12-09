@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
 import { Ticket, Plus, Pencil, Trash2, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
@@ -124,6 +125,7 @@ export const RestaurantCouponsPage: React.FC = () => {
 
   return (
     <div className="space-y-4 p-4" dir="rtl">
+      <RestaurantTabStrip group="promotions" />
       <PageHeader
         title="كوبونات وعروض"
         description="إنشاء كوبونات خصم نسبة/مبلغ مع حدود الاستخدام وفترات السريان"

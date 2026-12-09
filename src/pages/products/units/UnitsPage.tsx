@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { Ruler, Plus, Pencil, Power, Trash2, RefreshCw, Search, Link2, Calculator, Loader2, Star } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Button } from '../../../components/ui/Button';
@@ -145,10 +146,10 @@ export const UnitsPage: React.FC = () => {
         notes: form.notes || undefined,
       };
       if (editing) {
-        service.updateUnit(editing.id, input);
+        await routeCall('units.updateUnit', service, 'updateUnit', [editing.id, input]);
         toast.success('تم تحديث الوحدة');
       } else {
-        service.createUnit(input);
+        await routeCall('units.createUnit', service, 'createUnit', [input]);
         toast.success('تمت إضافة الوحدة');
       }
       setModalOpen(false);
@@ -160,9 +161,9 @@ export const UnitsPage: React.FC = () => {
     }
   };
 
-  const toggleActive = (unit: UnitOfMeasure) => {
+  const toggleActive = async (unit: UnitOfMeasure) => {
     try {
-      service.setActive(unit.id, !unit.isActive);
+      await routeCall('units.setActive', service, 'setActive', [unit.id, !unit.isActive]);
       toast.success(unit.isActive ? 'تم تعطيل الوحدة' : 'تم تفعيل الوحدة');
       load();
     } catch (error) {
@@ -170,10 +171,10 @@ export const UnitsPage: React.FC = () => {
     }
   };
 
-  const remove = (unit: UnitOfMeasure) => {
+  const remove = async (unit: UnitOfMeasure) => {
     if (!window.confirm(`حذف الوحدة «${unit.nameAr}» (${unit.code})؟`)) return;
     try {
-      service.deleteUnit(unit.id);
+      await routeCall('units.deleteUnit', service, 'deleteUnit', [unit.id]);
       toast.success('تم حذف الوحدة');
       load();
     } catch (error) {

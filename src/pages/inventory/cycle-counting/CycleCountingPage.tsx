@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { warehouseOpsDomain } from '../../../services/domains/lan/routedDomains';
 import { useNavigate } from 'react-router-dom';
 import { CalendarClock, CheckCircle2, PauseCircle, PlayCircle, Plus, Trash2 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -69,7 +70,7 @@ export const CycleCountingPage: React.FC = () => {
   const handleAddPlan = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await warehouseOpsService.createCycleCountPlan({
+      await warehouseOpsDomain.create().createCycleCountPlan({
         name,
         warehouseId,
         abcScope,
@@ -86,7 +87,7 @@ export const CycleCountingPage: React.FC = () => {
 
   const markExecuted = async (id: string) => {
     try {
-      await warehouseOpsService.markCycleCountExecuted(id);
+      await warehouseOpsDomain.create().markCycleCountExecuted(id);
       toast.success('تم تسجيل تنفيذ الجرد وتحديث الموعد القادم');
       await loadData();
     } catch (err: any) {
@@ -96,7 +97,7 @@ export const CycleCountingPage: React.FC = () => {
 
   const toggleStatus = async (plan: CycleCountPlan) => {
     try {
-      await warehouseOpsService.setCycleCountPlanStatus(plan.id, plan.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE');
+      await warehouseOpsDomain.create().setCycleCountPlanStatus(plan.id, plan.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE');
       await loadData();
     } catch (err: any) {
       toast.error('تعذر تحديث حالة الخطة', err?.message || String(err));
@@ -105,7 +106,7 @@ export const CycleCountingPage: React.FC = () => {
 
   const deletePlan = async (id: string) => {
     try {
-      await warehouseOpsService.deleteCycleCountPlan(id);
+      await warehouseOpsDomain.create().deleteCycleCountPlan(id);
       toast.success('تم حذف خطة الجرد');
       await loadData();
     } catch (err: any) {

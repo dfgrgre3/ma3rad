@@ -4,6 +4,7 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
+import { round2 } from './restaurantMoney';
 
 export interface BranchMetrics {
   branchId: string;
@@ -35,7 +36,6 @@ export interface BranchComparison {
   generatedAt: string;
 }
 
-const round2 = (value: number) => Math.round(value * 100) / 100;
 const major = (value: number | null | undefined) => Number(value || 0) / 100;
 
 /**

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
 import { BarChart3, TrendingUp, Clock, AlertTriangle, Users } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, StatCard } from '../../../components/ui/Card';
@@ -176,6 +177,7 @@ export const RestaurantReportsPage: React.FC = () => {
 
   return (
     <div className="space-y-4 p-6" dir="rtl">
+      <RestaurantTabStrip group="analytics" />
       <PageHeader title="تقارير المطعم" description="مبيعات وأصناف ومطبخ وطاولات وسائقين وولاء"
         actions={
           <div className="flex items-center gap-2">

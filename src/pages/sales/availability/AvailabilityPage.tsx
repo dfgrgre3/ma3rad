@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { availabilityDomain } from '../../../services/domains/lan/routedDomains';
 import { CalendarCheck, Lock, RefreshCw, Unlock } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useToast } from '../../../components/ui/Toast';
@@ -14,7 +15,7 @@ const KIND_LABEL: Record<string, string> = { ON_HAND: 'رصيد متاح', PURCH
 const STATUS_LABEL: Record<AvailabilityCheck['status'], string> = { ESTIMATE: 'تقدير', HOLD: 'حجز مبدئي', RELEASED: 'محرَّر' };
 
 export const AvailabilityPage: React.FC = () => {
-  const service = useMemo(() => new AvailabilityPromiseService(), []);
+  const service = useMemo(() => availabilityDomain.create(), []);
   const toast = useToast();
   const [warehouses, setWarehouses] = useState<Array<{ id: string; name: string }>>([]);
   const [checks, setChecks] = useState<AvailabilityCheck[]>([]);
@@ -31,8 +32,8 @@ export const AvailabilityPage: React.FC = () => {
     warehouseId: form.warehouseId || undefined,
   });
 
-  const run = (fn: () => void, ok?: string) => {
-    try { fn(); if (ok) toast.success(ok); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); }
+  const run = async (fn: () => unknown, ok?: string) => {
+    try { await fn(); if (ok) toast.success(ok); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); }
   };
 
   return (
@@ -98,8 +99,8 @@ export const AvailabilityPage: React.FC = () => {
           {result.notes.map((n, i) => <p key={i} className="text-[11px] text-muted">• {n}</p>)}
 
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => run(() => { service.save(input()); refresh(); }, 'تم حفظ الوعد')} className="rounded border border-primary px-3 py-1.5 text-xs font-bold text-primary">حفظ الوعد</button>
-            <button disabled={!form.warehouseId || result.availableNow <= 0} title={form.warehouseId ? '' : 'اختر مخزنًا'} onClick={() => run(() => { service.save({ ...input(), hold: true }); refresh(); }, 'تم الحجز المبدئي (3 أيام)')} className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40"><Lock className="h-3.5 w-3.5" />حجز مبدئي للمتاح</button>
+            <button onClick={() => run(async () => { await service.save(input()); refresh(); }, 'تم حفظ الوعد')} className="rounded border border-primary px-3 py-1.5 text-xs font-bold text-primary">حفظ الوعد</button>
+            <button disabled={!form.warehouseId || result.availableNow <= 0} title={form.warehouseId ? '' : 'اختر مخزنًا'} onClick={() => run(async () => { await service.save({ ...input(), hold: true }); refresh(); }, 'تم الحجز المبدئي (3 أيام)')} className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40"><Lock className="h-3.5 w-3.5" />حجز مبدئي للمتاح</button>
           </div>
         </section>
       )}
@@ -115,7 +116,7 @@ export const AvailabilityPage: React.FC = () => {
                 <td className="px-3 py-2">{BASIS_LABEL[c.basis]}</td><td className="px-3 py-2">{STATUS_LABEL[c.status]}</td>
                 <td className="flex gap-1 px-3 py-2">
                   <button title="إعادة حساب" onClick={() => run(() => setResult(service.recalc(c.id)))} className="rounded border border-line p-1"><RefreshCw className="h-3.5 w-3.5" /></button>
-                  {c.status === 'HOLD' && <button title="تحرير الحجز" onClick={() => run(() => { service.releaseHold(c.id); refresh(); }, 'تم تحرير الحجز')} className="rounded border border-warning p-1 text-warning"><Unlock className="h-3.5 w-3.5" /></button>}
+                  {c.status === 'HOLD' && <button title="تحرير الحجز" onClick={() => run(async () => { await service.releaseHold(c.id); refresh(); }, 'تم تحرير الحجز')} className="rounded border border-warning p-1 text-warning"><Unlock className="h-3.5 w-3.5" /></button>}
                 </td>
               </tr>
             ))}

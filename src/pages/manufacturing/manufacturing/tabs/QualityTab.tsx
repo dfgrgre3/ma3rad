@@ -80,9 +80,9 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
     }
   };
 
-  const deactivateDefect = (code: any) => {
+  const deactivateDefect = async (code: any) => {
     try {
-      service.deactivateDefectCode(code.id);
+      await service.deactivateDefectCode(code.id);
       toast.success('تم إيقاف كود العيب.');
       reload();
     } catch (error: any) {

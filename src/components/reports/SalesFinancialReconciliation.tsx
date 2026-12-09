@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { salesReconciliationDomain } from '../../services/domains/lan/routedDomains';
 import { DataTable } from '../ui/DataTable';
 import { AlertCircle, CheckCircle2, ClipboardCheck, Loader2, RefreshCw, Scale } from 'lucide-react';
 import { AuthService } from '../../services/domains/auth/AuthService';
@@ -17,7 +18,7 @@ const fmt = (value: number) => new Intl.NumberFormat('ar-EG', {
 }).format(value);
 
 export function SalesFinancialReconciliation({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }) {
-  const service = useMemo(() => new SalesFinancialReconciliationService(), []);
+  const service = useMemo(() => salesReconciliationDomain.create(), []);
   const user = AuthService.getCurrentUser();
   const canView = PermissionService.can(user, 'ui.finance.overview.view');
   const [centralClosureAccess, setCentralClosureAccess] = useState(false);
@@ -52,11 +53,11 @@ export function SalesFinancialReconciliation({ dateFrom, dateTo }: { dateFrom: s
 
   useEffect(() => { load(); }, [load]);
 
-  const closeReview = () => {
+  const closeReview = async () => {
     setSaving(true);
     setError(null);
     try {
-      const result = service.closeReconciliation(dateFrom, dateTo, reasons);
+      const result = await service.closeReconciliation(dateFrom, dateTo, reasons);
       setClosure(result);
       setChecks(result.checks);
       setReasons({});

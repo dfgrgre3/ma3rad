@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { productionCloseDomain } from '../../../../services/domains/lan/routedDomains';
 import { AlertTriangle, CheckCircle2, Lock, RotateCcw, XCircle } from 'lucide-react';
 import { Modal } from '../../../../components/ui/Modal';
 import { usePermission } from '../../../../hooks/domains/auth/usePermission';
@@ -8,7 +9,7 @@ import {
 import type { TabProps } from './OverviewTab';
 
 export const CloseReviewTab: React.FC<TabProps> = ({ reload, toast, siteId }) => {
-  const service = useMemo(() => new ProductionCloseService(), []);
+  const service = useMemo(() => productionCloseDomain.create(), []);
   const can = usePermission();
   const canClose = can('manufacturing.manage') || can('manufacturing.orders.execute');
   const canReopen = can('manufacturing.manage');
@@ -27,8 +28,8 @@ export const CloseReviewTab: React.FC<TabProps> = ({ reload, toast, siteId }) =>
     try { setActive(service.getCloseReadiness(orderId)); setNote(''); setReason(''); } catch (e: any) { toast.error(e?.message || 'تعذر فحص الأمر'); }
   };
 
-  const act = (fn: () => CloseReadiness, okMessage: string) => {
-    try { setActive(fn()); refresh(); reload(); toast.success(okMessage); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); }
+  const act = async (fn: () => CloseReadiness | Promise<CloseReadiness>, okMessage: string) => {
+    try { setActive(await fn()); refresh(); reload(); toast.success(okMessage); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); }
   };
 
   const visible = rows.filter((r) => filter === 'all' || (filter === 'closed' ? r.isClosed : !r.isClosed));

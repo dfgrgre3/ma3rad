@@ -7,6 +7,7 @@ import { RestaurantMenuService } from './RestaurantMenuService';
 import { RestaurantRecipeService } from './RestaurantRecipeService';
 import { reportFilterClauses, type RestaurantReportFilters } from './reportFilters';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
+import { round2 } from './restaurantMoney';
 
 export type MenuCategory = 'STAR' | 'PLOWHORSE' | 'PUZZLE' | 'DOG' | 'COST_UNKNOWN';
 export type SuggestionKind = 'MAINTAIN' | 'RAISE_PRICE' | 'LOWER_PRICE' | 'PROMOTE' | 'BUNDLE' | 'REPLACE' | 'REVIEW_RECIPE';
@@ -48,7 +49,6 @@ export interface MenuEngineeringReport {
   generatedAt: string;
 }
 
-const round2 = (value: number) => Math.round(value * 100) / 100;
 const major = (value: number | null | undefined) => Number(value || 0) / 100;
 const hasCost = (item: MenuEngineeringItem): item is MenuEngineeringItem & {
   unitCost: number; totalCost: number; margin: number; marginPct: number;
@@ -160,17 +160,6 @@ export class MenuEngineeringService {
       },
     });
     return report;
-  }
-
-  public getLeastProfitable(dateFrom?: string, dateTo?: string, limit = 10): MenuEngineeringItem[] {
-    return this.analyze(dateFrom, dateTo).items
-      .filter((item) => item.margin != null)
-      .sort((a, b) => (a.margin ?? 0) - (b.margin ?? 0))
-      .slice(0, limit);
-  }
-
-  public getTopSellers(dateFrom?: string, dateTo?: string, limit = 10): MenuEngineeringItem[] {
-    return this.analyze(dateFrom, dateTo).items.sort((a, b) => b.quantity - a.quantity).slice(0, limit);
   }
 
   /** Category → concrete, number-backed recommendation. */

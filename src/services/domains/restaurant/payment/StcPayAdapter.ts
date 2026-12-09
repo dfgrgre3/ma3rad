@@ -47,7 +47,7 @@ export class StcPayAdapter extends BasePaymentGatewayAdapter {
 
       if (!response.ok) {
         const errorText = await response.text();
-        throw new Error(`STC Pay payment creation failed: ${response.status} ${errorText}`);
+        throw new Error(`فشل إنشاء دفعة STC Pay: ${response.status} ${errorText}`);
       }
 
       const data = await response.json();
@@ -56,7 +56,7 @@ export class StcPayAdapter extends BasePaymentGatewayAdapter {
       const intentId = data?.payment_reference || data?.reference;
 
       if (!paymentUrl || !intentId) {
-        throw new Error('STC Pay did not return payment URL or reference');
+        throw new Error('لم تُرجع STC Pay رابط الدفع أو المرجع');
       }
 
       return {
@@ -71,7 +71,7 @@ export class StcPayAdapter extends BasePaymentGatewayAdapter {
       if (error instanceof Error) {
         throw error;
       }
-      throw new Error('Failed to create STC Pay payment intent');
+      throw new Error('تعذّر إنشاء عملية الدفع عبر STC Pay');
     }
   }
 
@@ -90,7 +90,7 @@ export class StcPayAdapter extends BasePaymentGatewayAdapter {
 
       if (!response.ok) {
         const errorText = await response.text();
-        throw new Error(`STC Pay payment verification failed: ${response.status} ${errorText}`);
+        throw new Error(`فشل التحقق من دفعة STC Pay: ${response.status} ${errorText}`);
       }
 
       const data = await response.json();
@@ -115,7 +115,7 @@ export class StcPayAdapter extends BasePaymentGatewayAdapter {
       }
       return {
         success: false,
-        error: 'Failed to verify STC Pay payment',
+        error: 'تعذّر التحقق من الدفع عبر STC Pay',
       };
     }
   }

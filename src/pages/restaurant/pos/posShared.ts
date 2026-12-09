@@ -1,3 +1,5 @@
+import { SERVICE_MODE_LABELS } from '../../../services/domains/restaurant/restaurantConstants';
+import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
 import type {
   RestaurantMenuItem,
   RestaurantModifierGroup,
@@ -17,6 +19,9 @@ export interface PosModifierSelection {
 
 export type PosCourse = 'APPETIZER' | 'MAIN' | 'DESSERT' | 'DRINK';
 
+/** Suggested group names; the cashier can also type any other label. */
+export const GROUP_PRESETS = ['وجبة 1', 'وجبة 2', 'مشروب إضافي', 'حلوى', 'طلب منفصل'];
+
 export const COURSE_LABELS: Record<PosCourse, string> = {
   APPETIZER: 'مقبلات',
   MAIN: 'رئيسي',
@@ -30,6 +35,8 @@ export interface PosCartLine {
   menuItem: RestaurantMenuItem;
   quantity: number;
   modifiers: PosModifierSelection[];
+  /** Names of ingredients left out (independent from add-ons, free). */
+  exclusions?: string[];
   notes: string;
   seatNo: number | null;
   /** Flat line discount in major currency units. */
@@ -38,11 +45,35 @@ export interface PosCartLine {
   unitPrice?: number;
   /** Optional course tag for Hold & Fire kitchen pacing. */
   course?: PosCourse;
+  /** Urgent preparation priority. */
+  priority?: boolean;
+  /** Group label («وجبة 1», «حلوى»…). */
+  groupLabel?: string;
   /** When true, this line is held in the cart and not sent to kitchen until fired. */
   hold?: boolean;
 }
 
+/** Form state of the order-type specific fields (strings for inputs, converted on submit). */
+export interface PosTypeDetailsDraft {
+  scheduledAt: string;
+  vehicleInfo: string;
+  roomNumber: string;
+  eventGuests: number;
+  deposit: number;
+  packagingNotes: string;
+  /** Packaging fee in major units. */
+  packagingFee: number;
+  deliveryInstructions: string;
+  readyStatus: 'PREPARING' | 'READY' | 'HANDED_OVER';
+}
+
+export const EMPTY_TYPE_DETAILS: PosTypeDetailsDraft = {
+  scheduledAt: '', vehicleInfo: '', roomNumber: '', eventGuests: 0, deposit: 0,
+  packagingNotes: '', packagingFee: 0, deliveryInstructions: '', readyStatus: 'PREPARING',
+};
+
 export interface PosDraft {
+  typeDetails: PosTypeDetailsDraft;
   mode: RestaurantServiceMode;
   tableId: string;
   customerId: string;
@@ -71,12 +102,7 @@ export const HELD_POS_KEY = 'restaurant_pos_held_v1';
 /** system_settings key backing held POS orders (see RestaurantSettingsService). */
 const HELD_ORDERS_DOC_KEY = RestaurantSettingsService.DOC_KEYS.posHeldOrders;
 
-export const MODE_LABELS: Record<RestaurantServiceMode, string> = {
-  DINE_IN: 'صالة',
-  TAKEAWAY: 'سفري',
-  DELIVERY: 'توصيل',
-  COUNTER: 'كاونتر',
-};
+export const MODE_LABELS: Record<RestaurantServiceMode, string> = SERVICE_MODE_LABELS;
 
 export const KITCHEN_STATUS_LABELS: Record<string, string> = {
   NEW: 'جديد',
@@ -131,6 +157,10 @@ export function cartToItemInputs(lines: PosCartLine[]) {
     unitPrice: line.unitPrice,
     discount: line.discount || undefined,
     notes: line.notes || undefined,
+    exclusions: (line.exclusions ?? []).map((name) => ({ name })),
+    priority: line.priority ? 1 : 0,
+    course: line.course ?? null,
+    groupLabel: line.groupLabel ?? null,
     seatNo: line.seatNo ?? undefined,
     modifiers: line.modifiers.map((m) => ({
       modifierId: m.modifierId,
@@ -164,14 +194,14 @@ export function loadHeldOrders(): HeldPosOrder[] {
 }
 
 export function saveHeldOrders(list: HeldPosOrder[]): void {
-  try {
-    restaurantSettingsService.saveJsonDoc(HELD_ORDERS_DOC_KEY, list, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.staff);
-    try { localStorage.removeItem(HELD_POS_KEY); } catch { /* ignore */ }
-    return;
-  } catch { /* service unavailable — fall back to localStorage */ }
-  try {
-    localStorage.setItem(HELD_POS_KEY, JSON.stringify(list));
-  } catch { /* storage full/blocked — held orders are best-effort */ }
+  const fallback = () => {
+    try { localStorage.setItem(HELD_POS_KEY, JSON.stringify(list)); } catch { /* storage full/blocked — held orders are best-effort */ }
+  };
+  // Routed so a LAN client writes the shared document on the Host; any failure keeps the list locally.
+  restaurantSettingsRouted
+    .saveJsonDoc(HELD_ORDERS_DOC_KEY, list, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.staff)
+    .then(() => { try { localStorage.removeItem(HELD_POS_KEY); } catch { /* ignore */ } })
+    .catch(fallback);
 }
 
 export function orderItemToCartLine(item: RestaurantOrderItem, menuItem?: RestaurantMenuItem): PosCartLine {
@@ -190,6 +220,10 @@ export function orderItemToCartLine(item: RestaurantOrderItem, menuItem?: Restau
     quantity: item.quantity,
     modifiers: item.modifiers.map((m) => ({ modifierId: m.modifierId ?? undefined, name: m.name, priceMinor: m.priceMinor })),
     notes: item.notes ?? '',
+    exclusions: (item.exclusions ?? []).map((x) => x.name),
+    priority: item.priority > 0,
+    course: item.course ?? undefined,
+    groupLabel: item.groupLabel ?? undefined,
     seatNo: item.seatNo,
     discount: item.discountMinor / 100,
     unitPrice: item.unitPrice,

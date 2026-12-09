@@ -1,5 +1,6 @@
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { DEFAULT_SETTINGS } from '../../../database/migrations/settings';
+import { DEVICE_LOCAL_SETTING_KEYS, deviceSettingKey } from './deviceSettings';
 import { AuthService } from '../auth/AuthService';
 import { PermissionService } from '../auth/PermissionService';
 import { AuditService } from '../security/AuditService';
@@ -42,6 +43,11 @@ export class SettingsService {
     const rows = SettingsService.db().query<{ key: string; value: string }>('SELECT key, value FROM system_settings');
     const map: Record<string, string> = { ...DEFAULT_SETTINGS };
     for (const r of rows) map[r.key] = r.value;
+    // Device-local values (printers…) override the legacy global row when present.
+    for (const logical of DEVICE_LOCAL_SETTING_KEYS) {
+      const local = rows.find((r) => r.key === deviceSettingKey(logical));
+      if (local) map[logical] = local.value;
+    }
     return map;
   }
 
@@ -219,6 +225,12 @@ export class SettingsService {
   }
 
   public static getValue(key: string): string | undefined {
+    if (DEVICE_LOCAL_SETTING_KEYS.has(key)) {
+      const local = SettingsService.db().query<{ value: string }>(
+        'SELECT value FROM system_settings WHERE key = ?', [deviceSettingKey(key)]
+      )[0]?.value;
+      if (local !== undefined) return local;
+    }
     const rows = SettingsService.db().query<{ value: string }>(
       'SELECT value FROM system_settings WHERE key = ?',
       [key]
@@ -259,11 +271,10 @@ export class SettingsService {
     const before: Record<string, string> = {};
     const after: Record<string, string> = {};
     for (const [key, value] of Object.entries(validated)) {
-      const row = db.query<{ value: string }>('SELECT value FROM system_settings WHERE key = ?', [key])[0];
-      const oldValue = row?.value ?? DEFAULT_SETTINGS[key];
+      const oldValue = SettingsService.getValue(key);
       const newValue = String(value);
       if (oldValue === newValue) continue;
-      before[key] = oldValue;
+      before[key] = oldValue as string;
       after[key] = newValue;
     }
 
@@ -290,7 +301,9 @@ export class SettingsService {
         }
       }
       for (const [key, value] of Object.entries(after)) {
-        db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [key, value]);
+        db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
+          DEVICE_LOCAL_SETTING_KEYS.has(key) ? deviceSettingKey(key) : key, value,
+        ]);
       }
     });
 
@@ -323,8 +336,7 @@ export class SettingsService {
     const db = SettingsService.db();
     const changedKeys: string[] = [];
     for (const [key, value] of Object.entries(patch)) {
-      const row = db.query<{ value: string }>('SELECT value FROM system_settings WHERE key = ?', [key])[0];
-      const oldValue = row?.value ?? DEFAULT_SETTINGS[key];
+      const oldValue = SettingsService.getValue(key);
       if (oldValue === value) continue;
       changedKeys.push(key);
     }
@@ -333,7 +345,9 @@ export class SettingsService {
     // كتابة ذرّية: إما تُطبَّق كل قيم المنصة المركزية أو لا شيء.
     db.executeTransaction((tx) => {
       for (const key of changedKeys) {
-        tx.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [key, patch[key]]);
+        tx.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
+          DEVICE_LOCAL_SETTING_KEYS.has(key) ? deviceSettingKey(key) : key, patch[key],
+        ]);
       }
     });
     try {

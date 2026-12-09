@@ -524,6 +524,7 @@
           { "path": "/restaurant/reports", "order": 23 },
           { "path": "/restaurant/settings", "order": 24 },
           { "path": "/restaurant/settings/stock-policy", "order": 25 },
+          { "path": "/restaurant/gift-cards", "order": 26 },
           { "path": "/restaurant/audit", "order": 26 },
           { "path": "/restaurant/profit-leaks", "order": 27 },
           { "path": "/restaurant/branch-comparison", "order": 28 },

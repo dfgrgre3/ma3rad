@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { materialIssueDomain } from '../../../services/domains/lan/routedDomains';
 import { ArrowLeftRight, CheckCircle2, FileText, Package, Plus, RefreshCw, XCircle } from 'lucide-react';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -23,7 +24,7 @@ const inputCls = 'ui-input w-full';
 const selectCls = inputCls;
 
 export const MaterialIssuePage: React.FC = () => {
-  const service = useMemo(() => new MaterialIssueService(), []);
+  const service = useMemo(() => materialIssueDomain.create(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('inventory.issue');
@@ -56,8 +57,8 @@ export const MaterialIssuePage: React.FC = () => {
     notes?: string;
   }>>([]);
 
-  const run = useCallback((fn: () => void) => {
-    try { fn(); } catch (e: any) { toast.error('خطأ', e?.message || 'حدث خطأ'); }
+  const run = useCallback(async (fn: () => unknown) => {
+    try { await fn(); } catch (e: any) { toast.error('خطأ', e?.message || 'حدث خطأ'); }
   }, [toast]);
 
   const load = useCallback(() => {
@@ -126,7 +127,7 @@ export const MaterialIssuePage: React.FC = () => {
   };
 
   const handleCreateIssue = () => {
-    run(() => {
+    run(async () => {
       if (!issueForm.requestorName.trim()) {
         toast.error('خطأ', 'اسم الجهة الطالبة مطلوب');
         return;
@@ -144,7 +145,7 @@ export const MaterialIssuePage: React.FC = () => {
         return;
       }
 
-      service.createIssue({
+      await service.createIssue({
         requestorType: issueForm.requestorType,
         requestorName: issueForm.requestorName,
         warehouseId: issueForm.warehouseId,
@@ -161,32 +162,32 @@ export const MaterialIssuePage: React.FC = () => {
   };
 
   const handleApprove = (issueId: string) => {
-    run(() => {
-      service.approveIssue(issueId);
+    run(async () => {
+      await service.approveIssue(issueId);
       toast.success('تم اعتماد إذن الصرف');
       load();
     });
   };
 
   const handleReject = (issueId: string) => {
-    run(() => {
-      service.rejectIssue(issueId);
+    run(async () => {
+      await service.rejectIssue(issueId);
       toast.success('تم رفض إذن الصرف');
       load();
     });
   };
 
   const handlePost = (issueId: string) => {
-    run(() => {
-      service.postIssue(issueId);
+    run(async () => {
+      await service.postIssue(issueId);
       toast.success('تم ترحيل إذن الصرف وتحديث المخزون');
       load();
     });
   };
 
   const handleCancel = (issueId: string) => {
-    run(() => {
-      service.cancelIssue(issueId);
+    run(async () => {
+      await service.cancelIssue(issueId);
       toast.success('تم إلغاء إذن الصرف');
       load();
     });

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
 import { Gift, Plus, Snowflake, Sun, RefreshCw, TimerOff, Ticket, Award } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -135,8 +136,8 @@ export const RestaurantLoyaltyPage: React.FC = () => {
   const saveRules = () => {
     if (!rules) return;
     if (!(rules.rate >= 0) || !(rules.value >= 0)) { toast.error('قيم غير صالحة.'); return; }
-    guard(() => {
-      restaurantSettingsService.saveSettings({ ...restaurantSettingsService.getSettings(), loyaltyPointsPerCurrency: rules.rate, loyaltyRedeemValue: rules.value });
+    guard(async () => {
+      await restaurantSettingsRouted.saveSettings({ ...restaurantSettingsService.getSettings(), loyaltyPointsPerCurrency: rules.rate, loyaltyRedeemValue: rules.value });
       setRules(null);
     }, 'تم حفظ قواعد النقاط.');
   };

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { warehouseOpsDomain } from '../../../services/domains/lan/routedDomains';
 import { ArrowRightLeft, Layers, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { DataTable } from '../../../components/ui/DataTable';
@@ -230,7 +231,7 @@ export const BinPutawayPage: React.FC = () => {
   const handleAddRule = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await warehouseOpsService.createPutawayRule({
+      await warehouseOpsDomain.create().createPutawayRule({
         warehouseId: ruleWarehouseId,
         matchKind,
         matchValue,
@@ -253,7 +254,7 @@ export const BinPutawayPage: React.FC = () => {
 
   const handleDeleteRule = async (id: string) => {
     try {
-      await warehouseOpsService.deletePutawayRule(id);
+      await warehouseOpsDomain.create().deletePutawayRule(id);
       toast.success('تم حذف القاعدة');
       loadRules(ruleWarehouseId || undefined);
     } catch (err: any) {

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createRoutedCompanyService } from '../../services/domains/organization/companyLanOps';
 import { DataTable } from '../ui/DataTable';
 import { Building2, Plus, Save, Ban, RefreshCw } from 'lucide-react';
 import { CompanyService } from '../../services/domains/organization/CompanyService';
@@ -43,9 +44,9 @@ export const CompaniesPanel: React.FC = () => {
 
   if (!can('companies.view')) return null;
 
-  const create = () => {
+  const create = async () => {
     try {
-      const created = new CompanyService().createCompany({
+      const created = await createRoutedCompanyService().createCompany({
         code: draft.code,
         name: draft.name,
         currency: draft.currency || undefined,
@@ -69,9 +70,9 @@ export const CompaniesPanel: React.FC = () => {
     });
   };
 
-  const saveEdit = (company: Company) => {
+  const saveEdit = async (company: Company) => {
     try {
-      new CompanyService().updateCompany(company.id, {
+      await createRoutedCompanyService().updateCompany(company.id, {
         name: editDraft.name,
         legalName: editDraft.legalName,
         taxNumber: editDraft.taxNumber,
@@ -85,10 +86,10 @@ export const CompaniesPanel: React.FC = () => {
     }
   };
 
-  const deactivate = (company: Company) => {
+  const deactivate = async (company: Company) => {
     if (!window.confirm(`تعطيل الشركة «${company.name}»؟ لن تُحذف أي بيانات تاريخية.`)) return;
     try {
-      new CompanyService().deactivateCompany(company.id);
+      await createRoutedCompanyService().deactivateCompany(company.id);
       load();
       toast.success('تم تعطيل الشركة');
     } catch (e: any) {

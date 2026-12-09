@@ -11,7 +11,8 @@ import type { UnitOfMeasure } from '../../../services/domains/products/UnitsServ
 import type { RestaurantBuilderIngredient, RestaurantBuilderModifierGroup, RestaurantProductBuilderInput } from '../../../services/domains/restaurant/RestaurantProductBuilderService';
 import { UnitConsistencyService } from '../../../services/domains/products/UnitConsistencyService';
 import type { Product } from '../../../types/products';
-import type { RestaurantBranchPrice } from '../../../services/domains/restaurant/types';
+import type { ModifierRule, RestaurantBranchPrice, TemperatureCode } from '../../../services/domains/restaurant/types';
+import { TEMPERATURE_CODES, TEMPERATURE_LABELS } from '../../../services/domains/restaurant/modifierRules';
 
 type FoodType = 'SANDWICH' | 'MEAL' | 'PIZZA' | 'DESSERT' | 'DRINK' | 'COMBO' | 'OTHER';
 type TabId = 'basic' | 'sizes' | 'recipe' | 'modifiers' | 'prep' | 'stock' | 'branches';
@@ -36,6 +37,8 @@ interface ModifierDraft {
   name: string;
   price: number;
   sortOrder: number;
+  isDefault?: boolean;
+  rules?: ModifierRule[];
   recipeItems: IngredientDraft[];
 }
 
@@ -80,6 +83,11 @@ interface BuilderDraft {
     imagePath: string;
     spiceLevel: number | null;
     allergens: string;
+    aliases: string;
+    shortcut: string;
+    temperatureOptions: TemperatureCode[];
+    defaultTemperature: TemperatureCode | null;
+    exclusions: Array<{ name: string; productId: string | null }>;
     stationId: string;
     prepMinutes: number | null;
     prepInstructions: string;
@@ -90,6 +98,7 @@ interface BuilderDraft {
     availableUntil: string;
     serviceModes: RestaurantServiceMode[];
     isFeatured: boolean;
+    requiresApproval: boolean;
     sortOrder: number;
     branchIds: string[];
     ownerBranchId: string;
@@ -181,6 +190,8 @@ function createDraft(props: Props): BuilderDraft {
       name: modifier.name,
       price: modifier.priceMinor / 100,
       sortOrder: modifier.sortOrder,
+      isDefault: modifier.isDefault ?? false,
+      rules: modifier.rules ?? [],
       recipeItems: (modifier.recipeItems ?? []).map((ingredient) => ({
         key: `${modifier.id}-${ingredient.productId}`,
         productId: ingredient.productId,
@@ -219,6 +230,11 @@ function createDraft(props: Props): BuilderDraft {
       imagePath: item?.imagePath ?? product?.imagePath ?? '',
       spiceLevel: item?.spiceLevel ?? null,
       allergens: item?.allergens ?? '',
+      aliases: (item?.aliases ?? []).join('، '),
+      shortcut: item?.shortcut ?? '',
+      temperatureOptions: item?.temperatureOptions ?? [],
+      defaultTemperature: item?.defaultTemperature ?? null,
+      exclusions: (item?.exclusions ?? []).map((x) => ({ name: x.name, productId: x.productId ?? null })),
       stationId: item?.stationId ?? '',
       prepMinutes: item?.prepMinutes ?? null,
       prepInstructions: item?.prepInstructions ?? '',
@@ -229,6 +245,7 @@ function createDraft(props: Props): BuilderDraft {
       availableUntil: item?.availableUntil ?? '',
       serviceModes: item?.serviceModes ?? ['DINE_IN', 'TAKEAWAY', 'DELIVERY', 'COUNTER'],
       isFeatured: item?.isFeatured ?? false,
+      requiresApproval: item?.requiresApproval ?? false,
       sortOrder: item?.sortOrder ?? 0,
       branchIds: item?.visibleBranchIds ?? [props.currentBranchId].filter(Boolean),
       ownerBranchId: item?.branchId ?? props.currentBranchId,
@@ -426,6 +443,11 @@ export const RestaurantProductBuilderModal: React.FC<Props> = (props) => {
           spiceLevel: draft.menu.spiceLevel,
           stationId: draft.menu.stationId || null,
           branchIds: draft.menu.branchIds,
+          aliases: draft.menu.aliases.split(/[,،]/).map((a) => a.trim()).filter(Boolean),
+          shortcut: draft.menu.shortcut,
+          temperatureOptions: draft.menu.temperatureOptions,
+          defaultTemperature: draft.menu.defaultTemperature,
+          exclusions: draft.menu.exclusions.filter((x) => x.name.trim()),
         },
         sizes: draft.sizes,
         priceListPrices: props.priceLists.flatMap<{ listId: string; price: number | null }>((list) => {
@@ -791,6 +813,44 @@ export const RestaurantProductBuilderModal: React.FC<Props> = (props) => {
                       <Button size="sm" variant="ghost" iconOnly title="حذف الاختيار" leadingIcon={<Trash2 size={13} />} onClick={() => patchGroup(groupIndex, { modifiers: group.modifiers.filter((_, i) => i !== modifierIndex) })} />
                     </div>
                     <div className="space-y-2 border-t pt-2">
+                      <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={!!modifier.isDefault} onChange={(event) => patchModifier(groupIndex, modifierIndex, { isDefault: event.target.checked })} /> إضافة افتراضية (تُحدَّد تلقائياً في POS)</label>
+                      <div className="flex items-center justify-between text-xs font-semibold">
+                        <span>قواعد الاختيار (تعارض / يتطلب / حجم معيّن)</span>
+                        <button type="button" className="text-primary" onClick={() => patchModifier(groupIndex, modifierIndex, { rules: [...(modifier.rules ?? []), { type: 'CONFLICT', targetName: '' }] })}>+ قاعدة</button>
+                      </div>
+                      {(modifier.rules ?? []).map((rule, ruleIndex) => {
+                        const otherNames = Array.from(new Set(draft.groups.flatMap((g) => g.modifiers.map((m) => m.name.trim())).filter((n) => n && n !== modifier.name.trim())));
+                        const patchRule = (patch: Partial<ModifierRule>) => patchModifier(groupIndex, modifierIndex, { rules: (modifier.rules ?? []).map((r, i) => i === ruleIndex ? { ...r, ...patch } : r) });
+                        return (
+                          <div key={ruleIndex} className="grid items-center gap-2 md:grid-cols-[150px_minmax(0,1fr)_40px]">
+                            <select aria-label="نوع القاعدة" className="rounded border px-2 py-1.5" value={rule.type}
+                              onChange={(event) => patchRule({ type: event.target.value as ModifierRule['type'], targetName: '', sizeNames: [] })}>
+                              <option value="CONFLICT">لا يجتمع مع</option>
+                              <option value="REQUIRES">يتطلب اختيار</option>
+                              <option value="REQUIRES_SIZE">متاح للأحجام</option>
+                            </select>
+                            {rule.type === 'REQUIRES_SIZE' ? (
+                              <div className="flex flex-wrap gap-2 text-xs">
+                                {draft.sizes.filter((z) => z.name.trim()).map((z) => (
+                                  <label key={z.name} className="flex items-center gap-1">
+                                    <input type="checkbox" checked={(rule.sizeNames ?? []).includes(z.name.trim())}
+                                      onChange={(event) => patchRule({ sizeNames: event.target.checked ? [...(rule.sizeNames ?? []), z.name.trim()] : (rule.sizeNames ?? []).filter((n) => n !== z.name.trim()) })} /> {z.name}
+                                  </label>
+                                ))}
+                                {draft.sizes.length === 0 && <span className="text-muted">أضف أحجاماً للصنف أولاً</span>}
+                              </div>
+                            ) : (
+                              <select aria-label="الإضافة المرتبطة" className="rounded border px-2 py-1.5" value={rule.targetName ?? ''} onChange={(event) => patchRule({ targetName: event.target.value })}>
+                                <option value="">— اختر الإضافة —</option>
+                                {otherNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                              </select>
+                            )}
+                            <Button size="sm" variant="ghost" iconOnly title="حذف القاعدة" leadingIcon={<Trash2 size={13} />} onClick={() => patchModifier(groupIndex, modifierIndex, { rules: (modifier.rules ?? []).filter((_, i) => i !== ruleIndex) })} />
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="space-y-2 border-t pt-2">
                       <div className="flex items-center justify-between text-xs font-semibold">
                         <span>مكونات تُخصم من المخزون (اختياري)</span>
                         <button type="button" className="text-primary" onClick={() => patchModifier(groupIndex, modifierIndex, { recipeItems: [...modifier.recipeItems, newIngredient()] })}>+ مكون</button>
@@ -820,7 +880,7 @@ export const RestaurantProductBuilderModal: React.FC<Props> = (props) => {
                   </div>
                 ))}
                 <Button size="sm" variant="secondary" leadingIcon={<Plus size={13} />} onClick={() => patchGroup(groupIndex, {
-                  modifiers: [...group.modifiers, { name: '', price: 0, sortOrder: group.modifiers.length, recipeItems: [] }],
+                  modifiers: [...group.modifiers, { name: '', price: 0, sortOrder: group.modifiers.length, isDefault: false, rules: [], recipeItems: [] }],
                 })}>إضافة اختيار</Button>
               </div>
             ))}
@@ -841,6 +901,55 @@ export const RestaurantProductBuilderModal: React.FC<Props> = (props) => {
               <div className="md:col-span-2"><FormField label="تعليمات التحضير"><textarea rows={3} className="w-full rounded-lg border px-2 py-1.5" value={draft.menu.prepInstructions} onChange={(event) => patchMenu({ prepInstructions: event.target.value })} /></FormField></div>
               <FormField label="مستوى الحدة (0–5)"><input type="number" min={0} max={5} className="w-full rounded-lg border px-2 py-1.5" value={draft.menu.spiceLevel ?? ''} onChange={(event) => patchMenu({ spiceLevel: event.target.value === '' ? null : Number(event.target.value) })} /></FormField>
               <FormField label="مسببات الحساسية"><input className="w-full rounded-lg border px-2 py-1.5" value={draft.menu.allergens} onChange={(event) => patchMenu({ allergens: event.target.value })} placeholder="ألبان، مكسرات…" /></FormField>
+              <FormField label="أسماء بديلة للبحث" hint="افصل بفاصلة — مثل: كابتشينو، cappuccino"><input className="w-full rounded-lg border px-2 py-1.5" value={draft.menu.aliases} onChange={(event) => patchMenu({ aliases: event.target.value })} /></FormField>
+              <FormField label="اختصار الكاشير" hint="كود قصير فريد داخل الفرع، مثل C1"><input className="w-full rounded-lg border px-2 py-1.5" value={draft.menu.shortcut} onChange={(event) => patchMenu({ shortcut: event.target.value })} /></FormField>
+              <div className="md:col-span-2">
+                <FormField label="درجات الحرارة المتاحة" hint="اتركها فارغة إن لم يكن الصنف يعتمد على درجة حرارة">
+                  <div className="flex flex-wrap items-center gap-3 text-sm">
+                    {TEMPERATURE_CODES.map((code) => (
+                      <label key={code} className="flex items-center gap-1">
+                        <input type="checkbox" checked={draft.menu.temperatureOptions.includes(code)} onChange={(event) => {
+                          const next = event.target.checked ? [...draft.menu.temperatureOptions, code] : draft.menu.temperatureOptions.filter((c) => c !== code);
+                          patchMenu({ temperatureOptions: next, defaultTemperature: draft.menu.defaultTemperature && next.includes(draft.menu.defaultTemperature) ? draft.menu.defaultTemperature : (next[0] ?? null) });
+                        }} /> {TEMPERATURE_LABELS[code]}
+                      </label>
+                    ))}
+                    {draft.menu.temperatureOptions.length > 1 && (
+                      <select aria-label="الدرجة الافتراضية" className="rounded border px-2 py-1" value={draft.menu.defaultTemperature ?? ''} onChange={(event) => patchMenu({ defaultTemperature: (event.target.value || null) as TemperatureCode | null })}>
+                        {draft.menu.temperatureOptions.map((code) => <option key={code} value={code}>افتراضي: {TEMPERATURE_LABELS[code]}</option>)}
+                      </select>
+                    )}
+                  </div>
+                </FormField>
+              </div>
+              <div className="md:col-span-2">
+                <FormField label="مكوّنات يمكن استبعادها" hint="سجلات مستقلة عن الإضافات؛ اربط المكوّن بالمخزون ليُتخطّى خصمه عند البيع، وتظهر «بدون …» في تذكرة المطبخ">
+                  <div className="space-y-2">
+                    {draft.menu.exclusions.map((ex, i) => {
+                      const patchEx = (patch: Partial<{ name: string; productId: string | null }>) =>
+                        patchMenu({ exclusions: draft.menu.exclusions.map((x, j) => j === i ? { ...x, ...patch } : x) });
+                      return (
+                        <div key={i} className="grid items-center gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_40px]">
+                          <input aria-label="اسم المكوّن" className="rounded border px-2 py-1.5" placeholder="مثال: بصل" value={ex.name} onChange={(event) => patchEx({ name: event.target.value })} />
+                          <select aria-label="مكوّن المخزون" className="rounded border px-2 py-1.5" value={ex.productId ?? ''}
+                            onChange={(event) => {
+                              const pid = event.target.value || null;
+                              const prod = props.products.find((x) => x.id === pid);
+                              patchEx({ productId: pid, name: ex.name.trim() || prod?.name || '' });
+                            }}>
+                            <option value="">— بدون ربط بالمخزون —</option>
+                            {Array.from(new Set(draft.recipe.items.map((it) => it.productId).filter(Boolean))).map((pid) => (
+                              <option key={pid} value={pid}>{props.products.find((x) => x.id === pid)?.name ?? pid}</option>
+                            ))}
+                          </select>
+                          <Button size="sm" variant="ghost" iconOnly title="حذف" leadingIcon={<Trash2 size={13} />} onClick={() => patchMenu({ exclusions: draft.menu.exclusions.filter((_, j) => j !== i) })} />
+                        </div>
+                      );
+                    })}
+                    <button type="button" className="text-xs font-semibold text-primary" onClick={() => patchMenu({ exclusions: [...draft.menu.exclusions, { name: '', productId: null }] })}>+ مكوّن قابل للاستبعاد</button>
+                  </div>
+                </FormField>
+              </div>
             </div>
             {draft.sizes.length > 0 && <div className="space-y-2">
               <h4 className="text-sm font-semibold">تعليمات خاصة بالحجم</h4>
@@ -993,6 +1102,7 @@ export const RestaurantProductBuilderModal: React.FC<Props> = (props) => {
             <div className="flex flex-wrap gap-4 rounded-xl border p-3 text-sm">
               <label><input type="checkbox" checked={draft.menu.isAvailable} onChange={(event) => patchMenu({ isAvailable: event.target.checked })} /> متاح للبيع</label>
               <label><input type="checkbox" checked={draft.menu.isFeatured} onChange={(event) => patchMenu({ isFeatured: event.target.checked })} /> منتج مميز</label>
+              <label title="يحتاج الكاشير لموافقة مدير قبل بيعه"><input type="checkbox" checked={draft.menu.requiresApproval} onChange={(event) => patchMenu({ requiresApproval: event.target.checked })} /> يحتاج موافقة قبل البيع</label>
               <label><input type="checkbox" checked={draft.menu.isHidden} onChange={(event) => patchMenu({ isHidden: event.target.checked })} /> مخفي عن POS</label>
             </div>
             <div className="grid gap-3 md:grid-cols-2">

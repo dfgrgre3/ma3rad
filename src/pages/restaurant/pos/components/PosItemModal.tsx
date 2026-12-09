@@ -1,14 +1,18 @@
 import React from 'react';
-import { Minus, Plus, Send, UtensilsCrossed } from 'lucide-react';
-import type { RestaurantMenuItem, RestaurantModifierGroup } from '../../../../services/domains/restaurant/types';
+import { AlertTriangle, Clock, Copy, Heart, Minus, Plus, RotateCcw, Send, UtensilsCrossed } from 'lucide-react';
+import type { RestaurantMenuItem, RestaurantModifierGroup, TemperatureCode } from '../../../../services/domains/restaurant/types';
 import { Modal } from '../../../../components/ui/Modal';
 import { Button } from '../../../../components/ui/Button';
 import { FormField } from '../../../../components/ui/FormField';
 import { fmt } from '../posShared';
+import { TEMPERATURE_LABELS } from '../../../../services/domains/restaurant/modifierRules';
+import { QUICK_NOTES, allergenList } from '../posCatalog';
 
 const REMOVE_OPTIONS = ['سكر', 'كريمة', 'ثلج', 'لبن', 'بصل', 'طماطم', 'صوص'];
 
 interface PosItemModalProps {
+  /** Fallback preparation time (minutes) when the menu item has none. */
+  defaultPrepMinutes?: number;
   open: boolean;
   item: RestaurantMenuItem | null;
   groups: RestaurantModifierGroup[];
@@ -22,6 +26,8 @@ interface PosItemModalProps {
   onSeatNo: (v: number | '') => void;
   notes: string;
   onNotes: (v: string) => void;
+  exclusions: string[];
+  onExclusions: (v: string[]) => void;
   discount: number;
   onDiscount: (v: number) => void;
   price: string;
@@ -31,7 +37,12 @@ interface PosItemModalProps {
   previewTotal: number;
   isEdit: boolean;
   onClose: () => void;
-  onConfirm: (sendToKitchen: boolean) => void;
+  onConfirm: (sendToKitchen: boolean, keepOpen?: boolean) => void;
+  selectedTemp: string;
+  onTemp: (code: string) => void;
+  blockedReason: (group: RestaurantModifierGroup, modId: string) => string | null;
+  onReset: () => void;
+  onSaveFavorite: () => void;
   processing: boolean;
 }
 
@@ -50,6 +61,15 @@ export const PosItemModal: React.FC<PosItemModalProps> = (props) => {
             الإجمالي: {fmt(props.previewTotal)}
           </div>
           <div className="flex gap-2">
+            <Button variant="secondary" leadingIcon={<RotateCcw size={14} />} onClick={props.onReset}>إعادة ضبط</Button>
+            {!props.isEdit && (
+              <Button variant="secondary" leadingIcon={<Heart size={14} />} onClick={props.onSaveFavorite}>حفظ كمفضلة</Button>
+            )}
+            {!props.isEdit && (
+              <Button variant="secondary" leadingIcon={<Copy size={14} />} loading={props.processing} onClick={() => props.onConfirm(false, true)}>
+                إضافة وتكرار
+              </Button>
+            )}
             <Button variant="secondary" onClick={props.onClose}>إلغاء</Button>
             {!props.isEdit && (
               <Button
@@ -80,9 +100,18 @@ export const PosItemModal: React.FC<PosItemModalProps> = (props) => {
         </div>
         <div className="space-y-3">
           {item.description && <p className="text-xs text-[var(--cerami-muted)]">{item.description}</p>}
+          {allergenList(item).length > 0 && (
+            <div role="alert" className="rounded-lg border border-warning bg-warning-soft px-3 py-2 text-xs text-ink">
+              <div className="flex items-center gap-1.5 font-black"><AlertTriangle size={13} /> يحتوي على: {allergenList(item).join('، ')}</div>
+              <div className="mt-1 text-[11px]">استبعاد مكوّن من الطلب لا يضمن خلو الطعام من مسبب الحساسية؛ قد يحدث تلوث تبادلي في المطبخ — أبلغ المطبخ إن كان العميل يعاني من حساسية.</div>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="rounded-full bg-[var(--cerami-surface-2,#f1f1f1)] px-2 py-0.5 font-bold">السعر: {fmt(item.unitPrice)}</span>
+            {item.categoryName && <span className="rounded-full bg-[var(--cerami-surface-2,#f1f1f1)] px-2 py-0.5 font-bold">{item.categoryName}</span>}
             {item.stationName && <span className="rounded-full bg-[var(--cerami-surface-2,#f1f1f1)] px-2 py-0.5 font-bold">المطبخ: {item.stationName}</span>}
+            {!!(item.prepMinutes || props.defaultPrepMinutes) && <span className="flex items-center gap-1 rounded-full bg-[var(--cerami-surface-2,#f1f1f1)] px-2 py-0.5 font-bold"><Clock size={11} /> تحضير ~{item.prepMinutes || props.defaultPrepMinutes} د</span>}
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 font-black text-primary">السعر النهائي: {fmt(props.previewUnitPrice)}</span>
             {item.modifierGroupIds.length === 0 && <span className="rounded-full bg-[var(--cerami-surface-2,#f1f1f1)] px-2 py-0.5 font-bold">بدون تخصيص</span>}
           </div>
           <div className="grid grid-cols-3 gap-2">
@@ -159,7 +188,38 @@ export const PosItemModal: React.FC<PosItemModalProps> = (props) => {
         </div>
       )}
 
+      {(item.temperatureOptions ?? []).length > 0 && (
+        <div className="mt-4">
+          <div className="mb-1.5 text-sm font-bold">درجة الحرارة <span className="text-danger">*</span></div>
+          <div className="flex flex-wrap gap-1.5">
+            {(item.temperatureOptions as TemperatureCode[]).map((code) => (
+              <button key={code} type="button" aria-pressed={props.selectedTemp === code} onClick={() => props.onTemp(code)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${props.selectedTemp === code ? 'border-primary bg-primary text-white' : 'border-line bg-surface text-ink hover:border-primary'}`}>
+                {TEMPERATURE_LABELS[code]}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Quick "remove ingredient" chips: toggle "بدون X" inside the preparation note */}
+      {(item.exclusions ?? []).length > 0 ? (
+        <div className="mt-4">
+          <div className="mb-1.5 text-sm font-bold">استبعاد مكوّنات <span className="text-xs font-normal text-[var(--cerami-muted)]">(مجاناً — تظهر في تذكرة المطبخ)</span></div>
+          <div className="flex flex-wrap gap-1.5">
+            {(item.exclusions ?? []).map((ex) => {
+              const active = props.exclusions.includes(ex.name);
+              return (
+                <button key={ex.name} type="button" aria-pressed={active}
+                  onClick={() => props.onExclusions(active ? props.exclusions.filter((n) => n !== ex.name) : [...props.exclusions, ex.name])}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${active ? 'border-danger bg-danger text-white' : 'border-line bg-surface text-ink hover:border-danger'}`}>
+                  بدون {ex.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
       <div className="mt-4">
         <div className="mb-1.5 text-sm font-bold">إزالة مكونات</div>
         <div className="flex flex-wrap gap-1.5">
@@ -176,6 +236,24 @@ export const PosItemModal: React.FC<PosItemModalProps> = (props) => {
                 className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${active ? 'border-danger bg-danger text-white' : 'border-line bg-surface text-ink hover:border-danger'}`}
               >
                 {tag}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      )}
+
+      <div className="mt-4">
+        <div className="mb-1.5 text-sm font-bold">ملاحظات جاهزة</div>
+        <div className="flex flex-wrap gap-1.5">
+          {QUICK_NOTES.map((n) => {
+            const parts = props.notes.split('،').map((x) => x.trim()).filter(Boolean);
+            const active = parts.includes(n);
+            return (
+              <button key={n} type="button" aria-pressed={active}
+                onClick={() => props.onNotes((active ? parts.filter((p) => p !== n) : [...parts, n]).join('، '))}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${active ? 'border-primary bg-primary text-white' : 'border-line bg-surface text-ink hover:border-primary'}`}>
+                {n}
               </button>
             );
           })}
@@ -200,15 +278,19 @@ export const PosItemModal: React.FC<PosItemModalProps> = (props) => {
                 <div className="flex flex-wrap gap-1.5">
                   {g.modifiers.filter((m) => m.isActive).map((m) => {
                     const selected = (props.selectedMods[g.id] ?? []).includes(m.id);
+                    const blocked = props.blockedReason(g, m.id);
                     return (
                       <button
                         key={m.id}
                         type="button"
                         onClick={() => props.onToggleMod(g, m.id)}
                         aria-pressed={selected}
-                        className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${selected ? 'border-primary bg-primary text-white' : 'border-line bg-surface text-ink hover:border-primary'}`}
+                        aria-disabled={!!blocked}
+                        title={blocked ?? (m.isDefault ? 'إضافة افتراضية' : undefined)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${blocked ? 'cursor-not-allowed border-line bg-surface-sunken text-[var(--cerami-muted)] opacity-60' : selected ? 'border-primary bg-primary text-white' : 'border-line bg-surface text-ink hover:border-primary'}`}
                       >
-                        {m.name}{m.priceMinor > 0 ? ` (+${fmt(m.priceMinor / 100)})` : ''}
+                        {m.name}{m.priceMinor > 0 ? ` (+${fmt(m.priceMinor / 100)})` : ''}{m.isDefault ? ' ★' : ''}
+                        {blocked && <span className="ms-1 block text-[9px] font-normal">{blocked}</span>}
                       </button>
                     );
                   })}

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { supplierExtrasDomain } from '../../../services/domains/lan/routedDomains';
 import { DataTable } from '../../../components/ui/DataTable';
 import { FileText, Trash2, Upload } from 'lucide-react';
 import { SupplierService } from '../../../services/domains/suppliers/SupplierService';
@@ -21,7 +22,7 @@ export interface SupplierDocumentsTabProps {
 
 export const SupplierDocumentsTab: React.FC<SupplierDocumentsTabProps> = ({ supplierId, canUpdate }) => {
   const toast = useToast();
-  const service = useMemo(() => new SupplierService(), []);
+  const service = useMemo(() => supplierExtrasDomain.create(), []);
   const [rows, setRows] = useState<SupplierDocumentRow[]>([]);
   const [form, setForm] = useState({ filePath: '', fileName: '', documentType: 'OTHER' as SupplierDocumentType, notes: '' });
 
@@ -31,11 +32,11 @@ export const SupplierDocumentsTab: React.FC<SupplierDocumentsTabProps> = ({ supp
   }, [service, supplierId]);
   useEffect(() => { load(); }, [load]);
 
-  const add = (e: React.FormEvent) => {
+  const add = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.filePath.trim()) return;
     try {
-      service.addSupplierDocument({
+      await service.addSupplierDocument({
         supplierId,
         filePath: form.filePath.trim(),
         fileName: form.fileName.trim() || form.filePath.split(/[\\/]/).pop() || 'ملف',
@@ -48,9 +49,9 @@ export const SupplierDocumentsTab: React.FC<SupplierDocumentsTabProps> = ({ supp
     } catch (err: any) { toast.error(err?.message || 'تعذر إضافة المستند'); }
   };
 
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
     if (!confirm('حذف هذا المستند؟')) return;
-    try { service.deleteSupplierDocument(id); load(); toast.success('تم حذف المستند'); }
+    try { await service.deleteSupplierDocument(id); load(); toast.success('تم حذف المستند'); }
     catch (err: any) { toast.error(err?.message || 'تعذر حذف المستند'); }
   };
 

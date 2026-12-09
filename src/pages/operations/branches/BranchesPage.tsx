@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { branchDomain, siteDomain } from '../../../services/domains/lan/routedDomains';
 import { routeCall } from '../../../services/domains/lan/LanClientService';
 import {
   Building2, Check, ChevronDown, Loader2, MapPin, Pencil,
@@ -75,7 +76,7 @@ const inputClass =
 export const BranchesPage: React.FC = () => {
   const pageCopy = useActivityPageCopy('operations');
   const operations = useMemo(() => createRoutedOperationsService(), []);
-  const branchService = useMemo(() => new BranchService(), []);
+  const branchService = useMemo(() => branchDomain.create(), []);
   const fieldService = useMemo(() => new OperationalFieldService(), []);
   const branchAccess = useMemo(() => new BranchAccessService(), []);
   const toast = useToast();
@@ -211,7 +212,7 @@ export const BranchesPage: React.FC = () => {
         'branches', operationalFieldValues, editing ? 'update' : 'create', editing?.id,
       );
       if (editing) {
-        branchService.updateBranch(editing.id, {
+        await branchService.updateBranch(editing.id, {
           name: form.name,
           code: form.code,
           phone: form.phone,
@@ -325,10 +326,10 @@ export const BranchesPage: React.FC = () => {
     }
   };
 
-  const assignWarehouse = () => {
+  const assignWarehouse = async () => {
     if (!managedBranch || !selectedWarehouse) return;
     try {
-      branchService.assignWarehouseToBranch(managedBranch.id, selectedWarehouse, primaryWarehouse);
+      await branchService.assignWarehouseToBranch(managedBranch.id, selectedWarehouse, primaryWarehouse);
       toast.success('تم ربط المخزن بالفرع.');
       setSelectedWarehouse('');
       setPrimaryWarehouse(false);
@@ -338,10 +339,10 @@ export const BranchesPage: React.FC = () => {
     }
   };
 
-  const removeWarehouse = (warehouseId: string) => {
+  const removeWarehouse = async (warehouseId: string) => {
     if (!managedBranch) return;
     try {
-      branchService.removeWarehouseFromBranch(managedBranch.id, warehouseId);
+      await branchService.removeWarehouseFromBranch(managedBranch.id, warehouseId);
       toast.success('تم إلغاء ربط المخزن.');
       openManagement(managedBranch, 'warehouses');
     } catch (warehouseError: unknown) {
@@ -349,11 +350,11 @@ export const BranchesPage: React.FC = () => {
     }
   };
 
-  const saveUserAssignments = () => {
+  const saveUserAssignments = async () => {
     if (!managedBranch) return;
     setSaving(true);
     try {
-      branchService.updateBranchUserAssignments(managedBranch.id, selectedUserIds);
+      await branchService.updateBranchUserAssignments(managedBranch.id, selectedUserIds);
       toast.success('تم تحديث مستخدمي الفرع.');
       openManagement(managedBranch, 'users');
     } catch (assignmentError: unknown) {
@@ -363,12 +364,12 @@ export const BranchesPage: React.FC = () => {
     }
   };
 
-  const submitSite = (event: React.FormEvent) => {
+  const submitSite = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!managedBranch) return;
     setSaving(true);
     try {
-      const saved = new SiteService().createSite({
+      const saved = await siteDomain.create().createSite({
         name: siteForm.name,
         code: siteForm.code,
         branchId: managedBranch.id,
@@ -387,11 +388,11 @@ export const BranchesPage: React.FC = () => {
     }
   };
 
-  const toggleSite = (site: OrgSite) => {
+  const toggleSite = async (site: OrgSite) => {
     if (!canUpdateSite) return;
     setSaving(true);
     try {
-      new SiteService().setSiteActive(site.id, !site.isActive);
+      await siteDomain.create().setSiteActive(site.id, !site.isActive);
       setBranchSites((current) => current.map((item) => (item.id === site.id ? { ...item, isActive: !item.isActive } : item)));
     } catch (siteError: unknown) {
       toast.error('تعذر تحديث الموقع', siteError instanceof Error ? siteError.message : String(siteError));

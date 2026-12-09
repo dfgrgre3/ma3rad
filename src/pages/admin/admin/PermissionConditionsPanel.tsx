@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { Save, Trash2 } from 'lucide-react';
 import { DataTable } from '../../../components/ui/DataTable';
 import { useToast } from '../../../components/ui/Toast';
@@ -45,9 +46,9 @@ export const PermissionConditionsPanel: React.FC<Props> = ({ scopeType, scopeId,
 
   useEffect(load, [load]);
 
-  const save = () => {
+  const save = async () => {
     try {
-      AuthorizationAdminService.saveCondition({
+      await routeCall('authorizationAdmin.saveCondition', AuthorizationAdminService, 'saveCondition', [{
         permissionCode: form.permissionCode,
         scopeType,
         scopeId,
@@ -60,7 +61,7 @@ export const PermissionConditionsPanel: React.FC<Props> = ({ scopeType, scopeId,
         onViolation: form.onViolation,
         overridePermission: form.overridePermission,
         note: form.note,
-      });
+      }]);
       setForm(emptyForm);
       load();
       toast.success('تم حفظ الشرط.');
@@ -69,9 +70,9 @@ export const PermissionConditionsPanel: React.FC<Props> = ({ scopeType, scopeId,
     }
   };
 
-  const remove = (row: PermissionCondition) => {
+  const remove = async (row: PermissionCondition) => {
     try {
-      AuthorizationAdminService.deleteCondition(row.id);
+      await routeCall('authorizationAdmin.deleteCondition', AuthorizationAdminService, 'deleteCondition', [row.id]);
       load();
       toast.success('تم حذف الشرط.');
     } catch (error: any) {

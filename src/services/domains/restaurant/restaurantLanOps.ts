@@ -10,9 +10,12 @@ import type { RestaurantService } from './RestaurantService';
 export const RESTAURANT_LAN_OPS = [
   'createOrder', 'addItemsToOrder', 'replaceOrderItem', 'updateItemQuantity', 'updateItemNotes',
   'removeOrderItem', 'voidOrderItem', 'updateOrderItem', 'assignOrderToTable', 'updateOrderDetails',
-  'requestBill', 'clearBillRequest', 'cancelOrder', 'requestOrderCancellation', 'mergeOrders', 'updateKitchenStatus',
-  'logKitchenEvent', 'logOrderReprint', 'addOrderNote', 'changeOrderCustomer', 'acceptExternalOrder',
-  'setTableWaiter', 'setTableCleaning', 'setTableState', 'splitTable', 'mergeSplitTableBack',
+  'requestBill', 'clearBillRequest', 'cancelOrder', 'reopenOrder', 'setItemPriorityCourse', 'setItemGroup', 'moveOrderItem', 'changeItemPrice', 'requestOrderCancellation', 'mergeOrders', 'splitOrderItems', 'setOrderReadyStatus', 'updateKitchenStatus',
+  'logKitchenEvent', 'logOrderReprint', 'logCashDrawerOpen', 'addOrderNote', 'changeOrderCustomer', 'acceptExternalOrder',
+  'setTableWaiter', 'setTableCleaning', 'startTableCleaning', 'setTableState', 'splitTable', 'mergeSplitTableBack',
+  // Floor/section configuration, QR tokens, reservations and waitlist.
+  'saveSection', 'deleteSection', 'saveTable', 'updateTablePosition', 'setTableActive', 'ensureTableQrToken',
+  'regenerateTableQrToken', 'distributeTips', 'issueGiftCard', 'cancelGiftCard', 'saveReservation', 'updateReservationStatus', 'addToWaitlist', 'updateWaitlistStatus',
 ] as const;
 
 export type RestaurantLanOp = typeof RESTAURANT_LAN_OPS[number];

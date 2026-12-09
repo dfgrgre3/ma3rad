@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { inventoryExtrasDomain } from '../../../services/domains/lan/routedDomains';
 import { DataTable } from '../../../components/ui/DataTable';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -13,7 +14,7 @@ import { useToast } from '../../../components/ui/Toast';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 
 export const InventoryReconciliationPage: React.FC = () => {
-  const inventoryService = useMemo(() => new InventoryService(), []);
+  const inventoryService = useMemo(() => inventoryExtrasDomain.create(), []);
   const toast = useToast();
   const canManage = usePermission()('inventory.reconciliation.manage');
 
@@ -54,12 +55,12 @@ export const InventoryReconciliationPage: React.FC = () => {
     loadData();
   }, [loadData]);
 
-  const handleSaveAuditStamp = (e: React.FormEvent) => {
+  const handleSaveAuditStamp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage || !reconciliation) return;
     setReconciling(true);
     try {
-      inventoryService.saveReconciliationLog({
+      await inventoryService.saveReconciliationLog({
         warehouseId: selectedWarehouseId || undefined,
         notes: saveNotes.trim() || undefined
       });

@@ -49,7 +49,17 @@ public getReorderPlanning(warehouseId?: string, search?: string, includeInsuffic
             AND original.warehouse_id = w.id
             AND sr.date >= date('now', '-60 days') AND sr.date <= date('now')
             AND COALESCE(original.invoice_status, 'COMPLETED') != 'VOID'
-        ), 0) as returnsPast60Days
+        ), 0) as returnsPast60Days,
+        -- استهلاك المكونات عبر وصفات المطعم (أذون صرف النظام): الخامات لا تُباع مباشرة فلا ظهور لها في المبيعات.
+        COALESCE((
+          SELECT SUM(mii.quantity_m2)
+          FROM material_issue_items mii
+          JOIN material_issues mi ON mi.id = mii.issue_id
+          WHERE mii.product_id = p.id AND mi.warehouse_id = w.id
+            AND mi.status = 'POSTED'
+            AND mi.date >= date('now', '-60 days') AND mi.date <= date('now')
+            AND EXISTS (SELECT 1 FROM restaurant_recipe_consumptions rc WHERE rc.issue_id = mi.id AND rc.status = 'DONE')
+        ), 0) as recipeConsumptionPast60Days
       FROM products p
       CROSS JOIN warehouses w
       LEFT JOIN categories c ON p.category_id = c.id
@@ -91,7 +101,8 @@ public getReorderPlanning(warehouseId?: string, search?: string, includeInsuffic
 
       const grossSales60 = Number(r.salesPast60DaysGross || 0);
       const returns60 = Number(r.returnsPast60Days || 0);
-      const netSales60 = Math.max(0, grossSales60 - returns60);
+      const recipeUse60 = Number(r.recipeConsumptionPast60Days || 0);
+      const netSales60 = Math.max(0, grossSales60 - returns60) + recipeUse60;
       const dailyRate = Number((netSales60 / 60).toFixed(2));
 
       const depletionDays = dailyRate > 0 ? Math.round(available / dailyRate) : (available > 0 ? 999 : 0);
@@ -111,7 +122,8 @@ public getReorderPlanning(warehouseId?: string, search?: string, includeInsuffic
 
       // Reasoning for the buyer.
       const reasons: string[] = [];
-      if (!hasDemandData) reasons.push('لا توجد مبيعات صافية في آخر 60 يوماً؛ الاقتراح يعتمد على الحد الأدنى/الأمان فقط.');
+      if (!hasDemandData) reasons.push('لا توجد مبيعات صافية أو استهلاك وصفات في آخر 60 يوماً؛ الاقتراح يعتمد على الحد الأدنى/الأمان فقط.');
+      else if (recipeUse60 > 0) reasons.push(`يشمل استهلاك الوصفات (${recipeUse60.toFixed(2)} في آخر 60 يوماً).`);
       if (maxStock <= 0) reasons.push('لم يُعرَّف حد أقصى للصنف؛ تم استخدام الطلب + مخزون الأمان.');
       if (suggestedOrderM2 <= 0) reasons.push('الرصيد (مع الطلبات المفتوحة) يغطي الهدف، لا حاجة لطلب.');
       if (available <= 0) reasons.push('نفاد المخزون.');
@@ -143,6 +155,7 @@ public getReorderPlanning(warehouseId?: string, search?: string, includeInsuffic
         dailySalesRate: dailyRate,
         stockDepletionDays: depletionDays,
         netSalesPast60Days: netSales60,
+        recipeConsumptionPast60Days: recipeUse60,
         salesPast60Days: netSales60,
         suggestedOrderM2,
         suggestedOrderValue: canSeeCost ? suggestedOrderValue : 0,

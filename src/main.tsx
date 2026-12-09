@@ -1,6 +1,7 @@
 import React, { Profiler } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './app/App';
+// @ts-ignore CSS side-effect imports are handled by the bundler.
 import './index.css';
 import { reportSlowReactRender, startRendererPerformanceMonitoring } from './services/shared/rendererPerformanceMonitor';
 

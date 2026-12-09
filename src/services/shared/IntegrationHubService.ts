@@ -1,5 +1,6 @@
 import { DatabaseManager } from '../../database/repositories/databaseManager';
 import { AuthService } from '../domains/auth/AuthService';
+import { readDeviceSetting, writeDeviceSetting } from '../domains/config/deviceSettings';
 
 export type IntegrationDeviceType =
   | 'BARCODE_SCANNER'
@@ -85,16 +86,14 @@ export class IntegrationHubService {
 
   private readSetting(key: string): string | null {
     try {
-      return this.db.query<{ value: string }>(
-        'SELECT value FROM system_settings WHERE key = ?', [key]
-      )[0]?.value ?? null;
+      return readDeviceSetting(this.db, key);
     } catch {
       return null;
     }
   }
 
   private writeSetting(key: string, value: string): void {
-    this.db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [key, value]);
+    writeDeviceSetting(this.db, key, value);
   }
 
   private readJsonSetting<T>(settingKey: string, legacyKey: string): T | null {

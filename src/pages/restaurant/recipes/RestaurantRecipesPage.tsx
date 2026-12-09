@@ -20,6 +20,7 @@ import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { createRoutedRestaurantRecipeService } from '../../../services/domains/restaurant/restaurantRecipeWasteLanOps';
+import { createRoutedRestaurantFoodCostService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 
@@ -39,7 +40,7 @@ const emptyForm: RecipeForm = { deductStock: false, sizePlans: [], menuItemId: '
 export const RestaurantRecipesPage: React.FC = () => {
   const toast = useToast();
   const service = useMemo(() => createRoutedRestaurantRecipeService(), []);
-  const foodCostService = useMemo(() => new RestaurantFoodCostService(), []);
+  const foodCostService = useMemo(() => createRoutedRestaurantFoodCostService(), []);
   const [branches, setBranches] = useState<Array<{ id: string; name: string; isCurrent: boolean }>>([]);
   const [standards, setStandards] = useState<BranchStandardRow[]>([]);
   const [branchForm, setBranchForm] = useState<BranchOverrideForm | null>(null);
@@ -570,9 +571,9 @@ export const RestaurantRecipesPage: React.FC = () => {
       </Modal>
 
       <Modal open={!!fcSettings} onClose={() => setFcSettings(null)} title="عتبات تكلفة الوجبات" size="md"
-        footer={<><Button variant="secondary" onClick={() => setFcSettings(null)}>إلغاء</Button><Button variant="primary" onClick={() => {
+        footer={<><Button variant="secondary" onClick={() => setFcSettings(null)}>إلغاء</Button><Button variant="primary" onClick={async () => {
           if (!fcSettings) return;
-          try { foodCostService.setSettings(fcSettings); toast.success('تم حفظ العتبات'); setFcSettings(null); load(); }
+          try { await foodCostService.setSettings(fcSettings); toast.success('تم حفظ العتبات'); setFcSettings(null); load(); }
           catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
         }}>حفظ</Button></>}>
         {fcSettings && (

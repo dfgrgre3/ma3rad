@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
+import { routeCall } from '../../../../services/domains/lan/LanClientService';
+import { updateSettingsRouted, businessProfileFollowUp } from '../../../../services/domains/config/settingsRouted';
 import { SettingsService } from '../../../../services/domains/config/SettingsService';
 import { AuthService } from '../../../../services/domains/auth/AuthService';
 import { usePermission } from '../../../../hooks/domains/auth/usePermission';
@@ -192,7 +194,7 @@ export function useAdminSettings(initialTab?: Tab, onTabChange?: (tab: Tab) => v
     ...DEFAULT_INVOICE_SECTION_ORDER.filter((section) => !(settings.invoiceSectionOrder || DEFAULT_INVOICE_SECTION_ORDER).includes(section)),
   ];
 
-  const save = () => {
+  const save = async () => {
     try {
       const customName = businessProfile.customName.trim();
       if (businessProfile.type === 'custom' && customName.length < 2) {
@@ -227,10 +229,10 @@ export function useAdminSettings(initialTab?: Tab, onTabChange?: (tab: Tab) => v
       const actor = AuthService.getCurrentUser();
       // Module lifecycle changes go through the registry so activation history,
       // dependency guards and navigation visibility stay in one transaction.
-      ModuleRegistryService.setEnabledModules(enabledModules, actor, 'تحديث من إعدادات النشاط', {
+      await routeCall('modules.setEnabledModules', ModuleRegistryService, 'setEnabledModules', [enabledModules, actor, 'تحديث من إعدادات النشاط', {
         trackInventory: businessConfig.trackInventory,
-      });
-      const next = SettingsService.update({
+      }]);
+      const next = await updateSettingsRouted({
         ...settings,
         businessType: businessProfile.type,
         businessTypeLabel,
@@ -242,9 +244,7 @@ export function useAdminSettings(initialTab?: Tab, onTabChange?: (tab: Tab) => v
       }, actor);
       // Applying a profile also creates its declared product attributes; this is
       // additive and never removes manually created attributes.
-      BusinessProfileService.applyFromSettings();
-      BusinessProfileService.applyPermissionsFromSettings();
-      ConfigurationVersionService.recordCurrent('تحديث من إعدادات النشاط', actor);
+      await routeCall('settings.applyBusinessProfile', businessProfileFollowUp, 'run', ['تحديث من إعدادات النشاط', actor]);
       if (canViewConfigHistory) {
         setConfigurationVersions(ConfigurationVersionService.getVersions());
       }

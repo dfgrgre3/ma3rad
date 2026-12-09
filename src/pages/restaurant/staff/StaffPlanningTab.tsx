@@ -10,6 +10,7 @@ import {
   type ShiftPlanResult,
   type ShiftStaffingSuggestion,
 } from '../../../services/domains/restaurant/RestaurantWorkforcePlanService';
+import { createRoutedRestaurantWorkforcePlanService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
 
 const WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const STATUS_LABEL: Record<AreaProductivityRow['status'], { label: string; tone: string }> = {
@@ -27,7 +28,7 @@ function daysAgo(n: number): string {
 
 export const StaffPlanningTab: React.FC<{ canManage: boolean; onApplied: () => void }> = ({ canManage, onApplied }) => {
   const toast = useToast();
-  const service = useMemo(() => new RestaurantWorkforcePlanService(), []);
+  const service = useMemo(() => createRoutedRestaurantWorkforcePlanService(), []);
   const [weekday, setWeekday] = useState<'ALL' | number>('ALL');
   const [plan, setPlan] = useState<ShiftPlanResult | null>(null);
   const [productivity, setProductivity] = useState<AreaProductivityRow[]>([]);
@@ -46,10 +47,10 @@ export const StaffPlanningTab: React.FC<{ canManage: boolean; onApplied: () => v
   }, [service, weekday, from, to, toast]);
   useEffect(() => { load(); }, [load]);
 
-  const apply = (rows: ShiftStaffingSuggestion[]) => {
+  const apply = async (rows: ShiftStaffingSuggestion[]) => {
     setBusy(true);
     try {
-      const result = service.applyShiftStaffing(rows.map((r) => ({ area: r.area, shiftId: r.shiftId, count: r.suggested })));
+      const result = await service.applyShiftStaffing(rows.map((r) => ({ area: r.area, shiftId: r.shiftId, count: r.suggested })));
       if (result.skipped.length) toast.warning(`طُبّق ${result.applied} وتعذر ${result.skipped.length}`, result.skipped.map((s) => s.reason).join(' — '));
       else toast.success(`تم تطبيق ${result.applied} احتياج`);
       onApplied(); load();
@@ -58,10 +59,10 @@ export const StaffPlanningTab: React.FC<{ canManage: boolean; onApplied: () => v
     } finally { setBusy(false); }
   };
 
-  const saveCapacities = () => {
+  const saveCapacities = async () => {
     if (!capForm) return;
     try {
-      service.setCapacities(capForm);
+      await service.setCapacities(capForm);
       toast.success('تم حفظ طاقة الأقسام');
       setCapForm(null); load();
     } catch (e) { toast.error('تعذر الحفظ', e instanceof Error ? e.message : String(e)); }

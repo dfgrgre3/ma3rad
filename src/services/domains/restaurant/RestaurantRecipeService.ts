@@ -62,6 +62,8 @@ export interface BilledItemForConsumption {
   /** Modifier names of the line; «الحجم: X» identifies the chosen size. */
   modifierNames: string[];
   modifierIds?: string[];
+  /** Stock products the customer asked to leave out; their base-recipe deduction is skipped. */
+  excludedProductIds?: string[];
 }
 
 export interface RestorableConsumption {
@@ -392,7 +394,9 @@ export class RestaurantRecipeService {
           const source = plan
             ? plan.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity * (1 + i.wastePercent / 100) }))
             : recipe.items.map((i) => ({ productId: i.productId, productName: i.productName, qty: i.quantity * (1 + i.wastePercent / 100) }));
+          const excluded = new Set(item.excludedProductIds ?? []);
           lines.push(...source
+            .filter((l) => !excluded.has(l.productId))
             .map((l) => ({ productId: l.productId, productName: l.productName, quantity: (l.qty / yieldQty) * item.quantity }))
             .filter((l) => l.quantity > 0));
         }

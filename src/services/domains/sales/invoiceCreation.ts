@@ -113,7 +113,7 @@ export function createSalesInvoice(ctx: SalesContext, dto: CreateSaleDTO): Sales
     // Compute tax on the backend from taxPercentage and taxable base (subtotal - headerDiscount).
     // Do NOT trust dto.taxAmount from the frontend — it can be manipulated.
     const subtotal = round2(preparedItems.reduce((sum, p) => sum + p.totalPrice, 0));
-    const taxableBase = round2(Math.max(0, subtotal - headerDiscount));
+    const taxableBase = round2(Math.max(0, subtotal - headerDiscount + Math.max(0, Number(dto.taxableFees) || 0)));
     const computedTaxAmount = round2(taxableBase * taxPercentage / 100);
     const totals = computeSaleTotals({
       lines: preparedItems.map((p) => ({

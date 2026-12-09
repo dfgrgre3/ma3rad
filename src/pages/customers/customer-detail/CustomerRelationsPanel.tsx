@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { customerRelationsDomain } from '../../../services/domains/lan/routedDomains';
 import { CustomerRelationsService, type ComplaintSeverity, type ComplaintStatus, type CustomerComplaint, type CustomerContact } from '../../../services/domains/customers/CustomerRelationsService';
 import { PricingService } from '../../../services/domains/sales/PricingService';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
@@ -14,7 +15,7 @@ interface Props { customerId: string; canEdit: boolean; }
 export const CustomerRelationsPanel: React.FC<Props> = ({ customerId, canEdit }) => {
   const toast = useToast();
   const c = useSalesActivityCopy().common;
-  const [service] = useState(() => new CustomerRelationsService());
+  const [service] = useState(() => customerRelationsDomain.create());
   const [contacts, setContacts] = useState<CustomerContact[]>([]);
   const [complaints, setComplaints] = useState<CustomerComplaint[]>([]);
   const [salesRepId, setSalesRepId] = useState('');
@@ -38,8 +39,8 @@ export const CustomerRelationsPanel: React.FC<Props> = ({ customerId, canEdit })
 
   useEffect(() => { load(); }, [load]);
 
-  const run = (fn: () => void, ok: string) => {
-    try { fn(); toast.success(ok); load(); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية.'); }
+  const run = async (fn: () => unknown, ok: string) => {
+    try { await fn(); toast.success(ok); load(); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية.'); }
   };
 
   return (
@@ -82,7 +83,7 @@ export const CustomerRelationsPanel: React.FC<Props> = ({ customerId, canEdit })
         {canEdit && (
           <form className="grid gap-2 sm:grid-cols-5" onSubmit={(e) => {
             e.preventDefault();
-            run(() => { service.addContact(customerId, contactForm); setContactForm({ name: '', jobTitle: '', phone: '', email: '', isPrimary: false }); }, 'تمت إضافة جهة الاتصال.');
+            run(async () => { await service.addContact(customerId, contactForm); setContactForm({ name: '', jobTitle: '', phone: '', email: '', isPrimary: false }); }, 'تمت إضافة جهة الاتصال.');
           }}>
             <input required placeholder="الاسم" value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className={inputCls} />
             <input placeholder="الوظيفة" value={contactForm.jobTitle} onChange={(e) => setContactForm({ ...contactForm, jobTitle: e.target.value })} className={inputCls} />
@@ -116,7 +117,7 @@ export const CustomerRelationsPanel: React.FC<Props> = ({ customerId, canEdit })
         {canEdit && (
           <form className="grid gap-2 sm:grid-cols-4" onSubmit={(e) => {
             e.preventDefault();
-            run(() => { service.addComplaint(customerId, complaintForm); setComplaintForm({ subject: '', details: '', severity: 'MEDIUM' }); }, 'تم تسجيل الشكوى.');
+            run(async () => { await service.addComplaint(customerId, complaintForm); setComplaintForm({ subject: '', details: '', severity: 'MEDIUM' }); }, 'تم تسجيل الشكوى.');
           }}>
             <input required placeholder="موضوع الشكوى" value={complaintForm.subject} onChange={(e) => setComplaintForm({ ...complaintForm, subject: e.target.value })} className={inputCls} />
             <input placeholder="التفاصيل" value={complaintForm.details} onChange={(e) => setComplaintForm({ ...complaintForm, details: e.target.value })} className={inputCls} />

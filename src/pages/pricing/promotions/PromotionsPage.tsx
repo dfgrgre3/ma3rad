@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { pricingDomain } from '../../../services/domains/lan/routedDomains';
 import { Star, Plus, Search, Calendar, Tag, Loader2, X, Power, Trash2 } from 'lucide-react';
 import { PricingService, Promotion } from '../../../services/domains/sales/PricingService';
 import { localDateString } from '../../../utils/shared/date';
@@ -29,7 +30,7 @@ export const PromotionsPage: React.FC = () => {
   };
   const toast = useToast();
   const newPromotionLabel = useBusinessTerm('actions.newPromotion');
-  const service = new PricingService();
+  const service = pricingDomain.create();
   const canManage = usePermission()('promotions.manage');
   const [promotions, setPromotions] = useState<Promotion[]>([]);
   const [search, setSearch] = useState('');
@@ -60,12 +61,12 @@ export const PromotionsPage: React.FC = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, []);
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage) return;
     setSaving(true);
     try {
-      service.createPromotion({
+      await service.createPromotion({
         name: form.name,
         promotionType: form.promotionType as any,
         discountPercentage: Number(form.discountPercentage) || 0,
@@ -92,15 +93,15 @@ export const PromotionsPage: React.FC = () => {
     }
   };
 
-  const toggle = (p: Promotion) => {
+  const toggle = async (p: Promotion) => {
     if (!canManage) return;
-    try { service.togglePromotion(p.id, !p.isActive); load(); } catch (e: any) { toast.warning(e?.message); }
+    try { await service.togglePromotion(p.id, !p.isActive); load(); } catch (e: any) { toast.warning(e?.message); }
   };
 
-  const remove = (p: Promotion) => {
+  const remove = async (p: Promotion) => {
     if (!canManage) return;
     if (!confirm(tpl(pc.promoDeleteConfirmTemplate, { name: p.name }))) return;
-    try { service.deletePromotion(p.id); load(); } catch (e: any) { toast.warning(e?.message); }
+    try { await service.deletePromotion(p.id); load(); } catch (e: any) { toast.warning(e?.message); }
   };
 
   const describe = (p: Promotion) => {

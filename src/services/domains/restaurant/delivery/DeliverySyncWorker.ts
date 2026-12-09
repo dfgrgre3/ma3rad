@@ -1,7 +1,7 @@
 import { RestaurantDeliveryService } from '../RestaurantDeliveryService';
 import { restaurantSettingsService } from '../RestaurantSettingsService';
 import type { DeliveryPlatformAdapter } from './DeliveryPlatformAdapter';
-import { BaseDeliveryAdapter } from './DeliveryPlatformAdapter';
+import { createRoutedRestaurantDeliveryService } from '../restaurantDeliveryLanOps';
 
 /**
  * Background worker that processes pending external status updates and pushes them
@@ -75,7 +75,7 @@ export async function processPendingSyncUpdates(
     errors: [],
   };
 
-  const delivery = new RestaurantDeliveryService();
+  const delivery = createRoutedRestaurantDeliveryService();
   const configs = (await restaurantSettingsService.getDecryptedIntegrations()) ?? [];
 
   // Fetch pending sync log entries
@@ -129,7 +129,7 @@ export async function processPendingSyncUpdates(
       // Check if max attempts exceeded
       if (entry.attempts >= opts.maxAttempts) {
         try {
-          delivery.markExternalSyncFailed(entry.externalRef || '', 'Max retry attempts exceeded');
+          await delivery.markExternalSyncFailed(entry.externalRef || '', 'Max retry attempts exceeded');
           result.failed += 1;
         } catch (e) {
           result.errors.push({
@@ -155,7 +155,7 @@ export async function processPendingSyncUpdates(
         await adapter.pushStatusUpdate(externalRef, status, config);
 
         // On success, confirm the sync
-        delivery.confirmExternalSync(externalRef);
+        await delivery.confirmExternalSync(externalRef);
         result.succeeded += 1;
 
         // Rate limiting delay
@@ -171,7 +171,7 @@ export async function processPendingSyncUpdates(
         });
 
         // Increment attempt count
-        delivery.markExternalSyncFailed(externalRef, errorMsg);
+        await delivery.markExternalSyncFailed(externalRef, errorMsg);
         result.failed += 1;
       }
     }
@@ -179,60 +179,3 @@ export async function processPendingSyncUpdates(
 
   return result;
 }
-
-/**
- * Create a placeholder adapter for platforms not yet implemented.
- * This allows the system to queue updates without errors while adapters are being developed.
- */
-export class PlaceholderAdapter extends BaseDeliveryAdapter {
-  readonly platformId: string;
-  readonly platformName: string;
-
-  constructor(platformId: string, platformName: string) {
-    super();
-    this.platformId = platformId;
-    this.platformName = platformName;
-  }
-
-  async pushStatusUpdate(
-    externalRef: string,
-    status: string,
-    config: import('../RestaurantSettingsService').RestaurantExternalIntegrationConfig
-  ): Promise<void> {
-    // Placeholder: log to console but don't actually push
-    console.log(`[PlaceholderAdapter] ${this.platformName}: Would push status ${status} for order ${externalRef}`);
-    throw new Error(`Platform adapter for ${this.platformName} is not yet implemented. Status updates are queued but not sent.`);
-  }
-
-  validateConfig(config: import('../RestaurantSettingsService').RestaurantExternalIntegrationConfig): boolean {
-    return super.validateConfig(config);
-  }
-}
-
-/**
- * Register placeholder adapters for known platforms until real adapters are implemented.
- */
-export function registerPlaceholderAdapters(): void {
-  const platforms = [
-    { id: 'talabat', name: 'طلبات (Talabat)' },
-    { id: 'jahez', name: 'جاهز (Jahez)' },
-    { id: 'mrsool', name: 'مرسول (Mrsool)' },
-    { id: 'careem', name: 'كريم فود (Careem)' },
-  ];
-
-  for (const p of platforms) {
-    if (!ADAPTER_REGISTRY.has(p.id)) {
-      registerDeliveryAdapter(new PlaceholderAdapter(p.id, p.name));
-    }
-  }
-}
-
-/** Platforms whose status push is NOT implemented (placeholder adapter still registered). */
-export function getUnsupportedDeliveryPlatforms(): string[] {
-  return [...ADAPTER_REGISTRY.values()]
-    .filter((a) => a instanceof PlaceholderAdapter)
-    .map((a) => a.platformName);
-}
-
-// Auto-register placeholders on module load
-registerPlaceholderAdapters();

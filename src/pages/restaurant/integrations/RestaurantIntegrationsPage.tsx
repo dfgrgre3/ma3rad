@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import {
   CheckCircle2, KeyRound, Link2, RefreshCw, Save, Send, ShieldCheck, Smartphone, Truck, Zap, RotateCcw,
 } from 'lucide-react';
@@ -14,16 +16,18 @@ import {
   type RestaurantExternalIntegrationConfig,
 } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { maskSecret } from '../../../services/domains/restaurant/SecretManager';
+import { createRoutedRestaurantDeliveryService } from '../../../services/domains/restaurant/restaurantDeliveryLanOps';
+import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 
 type IntegrationConfig = RestaurantExternalIntegrationConfig;
+
+const UNSUPPORTED_IDS = new Set(['jahez', 'mrsool', 'careem']);
+const supportedOnly = (list: IntegrationConfig[]) => list.filter((c) => !UNSUPPORTED_IDS.has(c.id));
 
 const STORAGE_KEY = 'restaurant_external_integrations_v1';
 
 const DEFAULT_INTEGRATIONS: IntegrationConfig[] = [
   { id: 'talabat', name: 'طلبات (Talabat)', category: 'DELIVERY', enabled: false, apiKey: '', merchantId: '', autoAccept: true },
-  { id: 'jahez', name: 'جاهز (Jahez)', category: 'DELIVERY', enabled: false, apiKey: '', merchantId: '', autoAccept: true },
-  { id: 'mrsool', name: 'مرسول (Mrsool)', category: 'DELIVERY', enabled: false, apiKey: '', merchantId: '', autoAccept: false },
-  { id: 'careem', name: 'كريم فود (Careem)', category: 'DELIVERY', enabled: false, apiKey: '', merchantId: '', autoAccept: false },
   { id: 'paymob', name: 'Paymob / مدى وفيزا', category: 'PAYMENT', enabled: false, apiKey: '', merchantId: '', autoAccept: true },
   { id: 'stcpay', name: 'STC Pay / محفظة', category: 'PAYMENT', enabled: false, apiKey: '', merchantId: '', autoAccept: true },
   { id: 'whatsapp', name: 'WhatsApp Business API', category: 'MESSAGING', enabled: false, apiKey: '', merchantId: '', autoAccept: true },
@@ -42,9 +46,6 @@ const tenantQuery = () => {
 /** Per-integration hints for the credential fields. */
 const FIELD_HINTS: Record<string, { merchant: string; key: string }> = {
   talabat: { merchant: 'معرّف المتجر / Restaurant ID', key: 'مفتاح API المخصص للمتجر' },
-  jahez: { merchant: 'معرّف المتجر', key: 'مفتاح API' },
-  mrsool: { merchant: 'معرّف حساب المطعم', key: 'مفتاح API' },
-  careem: { merchant: 'معرّف مطعم كريم', key: 'مفتاح API' },
   paymob: { merchant: 'Integration ID (أو ID للإعداد)', key: 'مفتاح Paymob API (Secret Key)' },
   stcpay: { merchant: 'Merchant ID الخاص بـ STC Pay', key: 'مفتاح API / Client Secret' },
   whatsapp: { merchant: 'Phone Number ID (من Meta Business)', key: 'Meta Access Token' },
@@ -58,14 +59,14 @@ export const RestaurantIntegrationsPage: React.FC = () => {
   const [configs, setConfigs] = useState<IntegrationConfig[]>(() => {
     try {
       const fromDb = restaurantSettingsService.getIntegrations();
-      if (fromDb && fromDb.length > 0) return fromDb;
+      if (fromDb && fromDb.length > 0) return supportedOnly(fromDb);
       const raw = typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_KEY) : null;
       if (raw) {
         const parsed = JSON.parse(raw) as IntegrationConfig[];
         if (Array.isArray(parsed) && parsed.length > 0) {
           void restaurantSettingsService.saveIntegrations(parsed).catch(() => { /* migration is best-effort */ });
           window.localStorage.removeItem(STORAGE_KEY);
-          return parsed;
+          return supportedOnly(parsed);
         }
       }
     } catch { /* fallback to defaults */ }
@@ -95,7 +96,7 @@ export const RestaurantIntegrationsPage: React.FC = () => {
     }
     const next = configs.map((c) => (c.id === editing.id ? { ...editing, apiKey } : c));
     try {
-      await restaurantSettingsService.saveIntegrations(next);
+      await routeCall('restaurantSettings.saveIntegrations', restaurantSettingsService, 'saveIntegrations', [next]);
       setConfigs(next);
       setEditing(null);
       toast.success(`تم حفظ إعدادات ${editing.name}`);
@@ -158,7 +159,7 @@ export const RestaurantIntegrationsPage: React.FC = () => {
    * platform order through `importExternalOrder` (same path webhook events
    * take) then accepts it into the kitchen.
    */
-  const simulateIncomingOrder = (cfg: IntegrationConfig) => {
+  const simulateIncomingOrder = async (cfg: IntegrationConfig) => {
     const items = menuService.getMenuItems().filter((i) => i.isAvailable);
     if (items.length === 0) {
       toast.error('لا توجد أصناف متاحة في المنيو لإنشاء طلب تجريبي');
@@ -166,8 +167,8 @@ export const RestaurantIntegrationsPage: React.FC = () => {
     }
     const sample = items[0];
     try {
-      const delivery = new RestaurantDeliveryService();
-      const external = delivery.importExternalOrder({
+      const delivery = createRoutedRestaurantDeliveryService();
+      const external = await delivery.importExternalOrder({
         platform: cfg.id.toUpperCase(),
         externalRef: `TEST-${Date.now().toString(36).toUpperCase()}`,
         customerName: `عميل تجريبي — ${cfg.name}`,
@@ -181,7 +182,7 @@ export const RestaurantIntegrationsPage: React.FC = () => {
         total: sample.unitPrice,
         raw: { test: true, source: 'integrations-page' },
       });
-      const created = restaurantService.acceptExternalOrder(external.id);
+      const created = await routeRestaurant(restaurantService, 'acceptExternalOrder', external.id);
       toast.success(`طلب تجريبي ${external.externalRef} — تحوّل إلى طلب مطعم ${created.orderNumber}`);
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : 'تعذر إنشاء الطلب التجريبي');
@@ -192,6 +193,7 @@ export const RestaurantIntegrationsPage: React.FC = () => {
 
   return (
     <div className="space-y-4 p-4" dir="rtl">
+      <RestaurantTabStrip group="delivery" />
       <PageHeader
         title="التكاملات الخارجية (External Integrations)"
         description="ربط تطبيقات التوصيل، بوابات الدفع، وإشعارات WhatsApp مباشرة مع المنيو والمطبخ"

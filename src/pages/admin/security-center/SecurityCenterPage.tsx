@@ -7,6 +7,7 @@ import {
   LogOut, Search, Loader2, Clock, KeyRound, FileWarning,
 } from 'lucide-react';
 import { SecurityService, ActiveSession, LoginRecord, SecurityOverview } from '../../../services/domains/security/SecurityService';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { useToast } from '../../../components/ui/Toast';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
@@ -73,11 +74,11 @@ export const SecurityCenterPage: React.FC = () => {
     }
   };
 
-  const revokeAllForUser = (session: ActiveSession) => {
+  const revokeAllForUser = async (session: ActiveSession) => {
     if (!canManageSessions) return;
     if (!confirm(`إنهاء جميع جلسات ${session.userName}؟`)) return;
     try {
-      const count = service.revokeUserSessions(session.userId);
+      const count = await routeCall('users.revokeUserSessions', new AuthService(), 'revokeUserSessions', [session.userId, AuthService.getCurrentUser()]);
       toast.success(`تم إنهاء ${count} جلسة.`);
       load();
     } catch (e: any) {

@@ -1,4 +1,6 @@
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
+import { applyTimePricing } from './timePricing';
+import { loadTimePriceRules } from './timePricingStore';
 import { AuthService } from '../auth/AuthService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { RestaurantService } from './RestaurantService';
@@ -72,6 +74,56 @@ export interface QrOrderStatus {
   items: Array<{ name: string; quantity: number; kitchenStatus: string }>;
 }
 
+export type OnlineOrderMode = 'TAKEAWAY' | 'DELIVERY';
+
+export interface OnlineDeliveryZone {
+  name: string;
+  fee: number;
+  minOrder: number;
+  etaMinutes: number;
+}
+
+export interface OnlinePublicMenu {
+  restaurantName: string;
+  categories: QrMenuCategory[];
+  modes: OnlineOrderMode[];
+  zones: OnlineDeliveryZone[];
+  /** Inside working hours (and not a closed day) right now. */
+  open: boolean;
+  hours: string;
+  /** Estimates only — the exact tax/service are computed when staff accept the order. */
+  serviceChargePct: number;
+  taxPct: number;
+}
+
+export interface OnlineOrderInput {
+  items?: QrOrderItemInput[];
+  mode?: string;
+  customerName?: string;
+  phone?: string;
+  address?: string;
+  zone?: string;
+  notes?: string;
+}
+
+export interface OnlineOrderResult {
+  ref: string;
+  status: 'PENDING';
+  subtotal: number;
+  deliveryFee: number;
+  total: number;
+  etaMinutes: number;
+}
+
+export interface OnlineOrderStatus {
+  ref: string;
+  /** PENDING = awaiting restaurant confirmation. */
+  stage: 'PENDING' | 'REJECTED' | 'PREPARING' | 'READY' | 'OUT_FOR_DELIVERY' | 'DONE' | 'CANCELLED';
+  mode: OnlineOrderMode;
+  total: number;
+  items: Array<{ name: string; quantity: number; kitchenStatus: string | null }>;
+}
+
 interface QrTableRow {
   id: string;
   branchId: string;
@@ -134,12 +186,21 @@ export class QrMenuService {
   public getPublicMenu(token: string): QrPublicMenu {
     this.guard();
     const table = this.resolveTable(token);
+    return {
+      restaurantName: this.restaurantName(table.branchId),
+      tableLabel: table.label ?? `طاولة ${table.tableNumber}`,
+      tableNumber: table.tableNumber,
+      categories: this.buildMenuCategories(table.branchId),
+    };
+  }
 
+  /** Available categories/items (with modifiers and time-based prices) for one branch. */
+  private buildMenuCategories(branchId: string): QrMenuCategory[] {
     const categories = this.db.query<any>(
       `SELECT id, name, available_from, available_until FROM restaurant_menu_categories
        WHERE is_active = 1 AND (branch_id IS NULL OR branch_id = ?)
        ORDER BY sort_order, name`,
-      [table.branchId]
+      [branchId]
     ).filter((c) => withinWindow(c.available_from, c.available_until));
 
     const items = this.db.query<any>(
@@ -151,7 +212,7 @@ export class QrMenuService {
        WHERE m.branch_id = ? AND m.is_available = 1 AND m.is_hidden = 0
          AND p.is_active = 1
        ORDER BY m.sort_order, p.name`,
-      [table.branchId]
+      [branchId]
     ).filter((i) => withinWindow(i.availableFrom, i.availableUntil));
 
     // Modifier groups mapped to each menu item.
@@ -162,7 +223,7 @@ export class QrMenuService {
        JOIN restaurant_item_modifier_map map ON map.group_id = g.id
        WHERE g.branch_id = ? AND g.is_active = 1
        ORDER BY g.sort_order, g.name`,
-      [table.branchId]
+      [branchId]
     );
     const modifierRows = this.db.query<any>(
       `SELECT id, group_id AS groupId, name, price_minor AS priceMinor, sort_order AS sortOrder
@@ -194,12 +255,13 @@ export class QrMenuService {
     const byId = new Map(result.map((c) => [c.id, c]));
     const uncategorized: QrMenuCategory = { id: '__none__', name: 'أصناف أخرى', items: [] };
 
+    const timeRules = loadTimePriceRules(this.db);
     for (const item of items) {
       const entry: QrMenuItem = {
         id: item.id,
         name: item.productName,
         description: item.description ?? null,
-        price: major(item.unitPriceMinor ?? 0),
+        price: applyTimePricing(major(item.unitPriceMinor ?? 0), item.categoryId ?? null, timeRules).price,
         spiceLevel: item.spiceLevel ?? null,
         modifierGroups: groupsByItem.get(item.id) ?? [],
       };
@@ -209,13 +271,9 @@ export class QrMenuService {
       cat!.items.push(entry);
     }
     if (uncategorized.items.length) result.push(uncategorized);
-    return {
-      restaurantName: this.restaurantName(table.branchId),
-      tableLabel: table.label ?? `طاولة ${table.tableNumber}`,
-      tableNumber: table.tableNumber,
-      categories: result.filter((c) => c.items.length > 0),
-    };
+    return result.filter((c) => c.items.length > 0);
   }
+
 
   private resolveModifier(
     menuItemId: string,
@@ -326,6 +384,258 @@ export class QrMenuService {
       items,
     });
     return { orderNumber: order.orderNumber, appended: false, itemCount: rawItems.length };
+  }
+
+  // ── Public online ordering (pickup / delivery, no table) ───────────────
+  //
+  // Guests order from `/o` on the same local HTTP server. Orders are never
+  // sent straight to the kitchen: they land in the external-orders inbox
+  // (platform 'ONLINE') and become real orders when staff accept them, which
+  // protects the kitchen from spam/fake orders on an internet-exposed link.
+
+  private readSetting(key: string): string | null {
+    return this.db.query<{ value: string }>(`SELECT value FROM system_settings WHERE key = ?`, [key])[0]?.value ?? null;
+  }
+
+  private assertOnlineEnabled(): void {
+    if (this.readSetting('restaurant.online_enabled') === '0') {
+      throw new Error('الطلب الأونلاين غير مفعّل حالياً.');
+    }
+  }
+
+  private onlineBranchId(): string {
+    const configured = this.readSetting('restaurant.online_branch_id');
+    if (configured) return configured;
+    const row = this.db.query<{ id: string }>(
+      `SELECT b.id FROM branches b
+       WHERE EXISTS (SELECT 1 FROM restaurant_menu_items m WHERE m.branch_id = b.id AND m.is_available = 1)
+       ORDER BY b.id LIMIT 1`
+    )[0];
+    if (!row) throw new Error('لا يوجد فرع بمنيو متاح للطلب الأونلاين.');
+    return row.id;
+  }
+
+  /** Working hours from restaurant settings (overnight ranges and closed weekdays supported). */
+  private onlineHours(now = new Date()): { open: boolean; label: string } {
+    const openTime = this.readSetting('restaurant.open_time') || '00:00';
+    const closeTime = this.readSetting('restaurant.close_time') || '23:59';
+    const closed = (this.readSetting('restaurant.closed_days') || '')
+      .split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n));
+    const label = `${openTime} – ${closeTime}`;
+    if (closed.includes(now.getDay())) return { open: false, label };
+    const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const open = openTime <= closeTime
+      ? hhmm >= openTime && hhmm <= closeTime
+      : hhmm >= openTime || hhmm <= closeTime;
+    return { open, label };
+  }
+
+  private onlineModes(): OnlineOrderMode[] {
+    const modes: OnlineOrderMode[] = [];
+    if (this.readSetting('restaurant.enable_takeaway') !== '0') modes.push('TAKEAWAY');
+    if (this.readSetting('restaurant.enable_delivery') !== '0') modes.push('DELIVERY');
+    return modes;
+  }
+
+  private onlineZones(branchId: string): Array<OnlineDeliveryZone & { feeMinor: number; minOrderMinor: number }> {
+    return this.db.query<any>(
+      `SELECT name, fee_minor AS feeMinor, min_order_minor AS minOrderMinor, eta_minutes AS etaMinutes
+       FROM restaurant_delivery_zones
+       WHERE is_active = 1 AND (branch_id = ? OR branch_ids LIKE ?)
+       ORDER BY name`,
+      [branchId, `%"${branchId}"%`]
+    ).map((z: any) => ({
+      name: z.name,
+      fee: major(z.feeMinor),
+      feeMinor: Number(z.feeMinor || 0),
+      minOrder: major(z.minOrderMinor),
+      minOrderMinor: Number(z.minOrderMinor || 0),
+      etaMinutes: Number(z.etaMinutes || 45),
+    }));
+  }
+
+  public getOnlineMenu(): OnlinePublicMenu {
+    this.guard();
+    this.assertOnlineEnabled();
+    const branchId = this.onlineBranchId();
+    const modes = this.onlineModes();
+    if (!modes.length) throw new Error('الطلب الأونلاين متوقف مؤقتاً.');
+    const hours = this.onlineHours();
+    return {
+      restaurantName: this.restaurantName(branchId),
+      categories: this.buildMenuCategories(branchId),
+      open: hours.open,
+      hours: hours.label,
+      serviceChargePct: Number(this.readSetting('restaurant.service_charge_pct')) || 0,
+      taxPct: Number(this.readSetting('restaurant.tax_pct')) || 0,
+      modes,
+      zones: modes.includes('DELIVERY')
+        ? this.onlineZones(branchId).map(({ name, fee, minOrder, etaMinutes }) => ({ name, fee, minOrder, etaMinutes }))
+        : [],
+    };
+  }
+
+  public createOnlineOrder(input: OnlineOrderInput): OnlineOrderResult {
+    this.guard();
+    this.assertOnlineEnabled();
+    const branchId = this.onlineBranchId();
+    const modes = this.onlineModes();
+    const hours = this.onlineHours();
+    if (!hours.open) throw new Error(`المطعم مغلق الآن — مواعيد العمل ${hours.label}.`);
+
+    const mode = String(input?.mode ?? '').toUpperCase() as OnlineOrderMode;
+    if (!modes.includes(mode)) throw new Error('نوع الطلب غير متاح حالياً.');
+
+    const customerName = (input.customerName ?? '').trim().slice(0, 120);
+    if (customerName.length < 2) throw new Error('الاسم مطلوب.');
+    const phone = (input.phone ?? '').replace(/[^\d+]/g, '').slice(0, 20);
+    if (phone.replace(/\D/g, '').length < 8) throw new Error('رقم الموبايل غير صالح.');
+
+    let address: string | null = null;
+    let zone: (OnlineDeliveryZone & { feeMinor: number; minOrderMinor: number }) | null = null;
+    if (mode === 'DELIVERY') {
+      address = (input.address ?? '').trim().slice(0, 300);
+      if (address.length < 5) throw new Error('عنوان التوصيل مطلوب.');
+      const zones = this.onlineZones(branchId);
+      if (zones.length) {
+        zone = zones.find((z) => z.name === String(input.zone ?? '')) ?? null;
+        if (!zone) throw new Error('اختر منطقة التوصيل.');
+      }
+    }
+
+    const rawItems = Array.isArray(input.items) ? input.items : [];
+    if (!rawItems.length) throw new Error('أضف صنفاً واحداً على الأقل.');
+    if (rawItems.length > 50) throw new Error('عدد الأصناف كبير جداً.');
+
+    const timeRules = loadTimePriceRules(this.db);
+    let subtotalMinor = 0;
+    const lines = rawItems.map((entry) => {
+      const menuItemId = String(entry?.menuItemId ?? '');
+      const quantity = Math.floor(Number(entry?.quantity));
+      if (!menuItemId || !Number.isFinite(quantity) || quantity <= 0 || quantity > 99) {
+        throw new Error('بيانات أحد الأصناف غير صالحة.');
+      }
+      const menuItem = this.db.query<any>(
+        `SELECT m.id, m.menu_category_id AS categoryId, m.unit_price_minor AS unitPriceMinor,
+                m.available_from AS availableFrom, m.available_until AS availableUntil, p.name AS productName
+         FROM restaurant_menu_items m JOIN products p ON p.id = m.product_id
+         WHERE m.id = ? AND m.branch_id = ? AND m.is_available = 1 AND m.is_hidden = 0 AND p.is_active = 1`,
+        [menuItemId, branchId]
+      )[0];
+      if (!menuItem || !withinWindow(menuItem.availableFrom, menuItem.availableUntil)) {
+        throw new Error('أحد الأصناف غير متاح حالياً.');
+      }
+      const modifierIds = Array.isArray(entry.modifierIds) ? entry.modifierIds.slice(0, 20) : [];
+      const modifiers = modifierIds.map((mid) => this.resolveModifier(menuItemId, String(mid), branchId));
+      const baseMinor = Math.round(
+        applyTimePricing(major(menuItem.unitPriceMinor ?? 0), menuItem.categoryId ?? null, timeRules).price * 100
+      );
+      const unitMinor = baseMinor + modifiers.reduce((sum, m) => sum + Number(m.priceMinor || 0), 0);
+      subtotalMinor += unitMinor * quantity;
+      const note = (entry.notes ?? '').trim().slice(0, 300);
+      return {
+        menuItemId,
+        name: menuItem.productName as string,
+        quantity,
+        // Base price only: modifiers are carried separately so the kitchen ticket and recipes see them.
+        unitPrice: baseMinor / 100,
+        modifiers: modifiers.map((m) => m.name),
+        modifierDetails: modifiers.map((m) => ({ modifierId: m.modifierId, name: m.name, priceMinor: Number(m.priceMinor || 0) })),
+        notes: note || undefined,
+      };
+    });
+
+    if (zone && zone.minOrderMinor > 0 && subtotalMinor < zone.minOrderMinor) {
+      throw new Error(`الحد الأدنى للطلب في منطقة «${zone.name}» هو ${zone.minOrder}.`);
+    }
+    const deliveryFeeMinor = zone ? zone.feeMinor : 0;
+
+    // Anti-spam: bound what an anonymous visitor can leave in the inbox.
+    const pendingForPhone = this.db.query<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM restaurant_external_delivery_orders
+       WHERE platform = 'ONLINE' AND status = 'NEW' AND phone = ?`, [phone]
+    )[0]?.n ?? 0;
+    if (pendingForPhone >= 3) throw new Error('لديك طلبات بانتظار التأكيد — انتظر رد المطعم.');
+    const pendingTotal = this.db.query<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM restaurant_external_delivery_orders WHERE platform = 'ONLINE' AND status = 'NEW'`
+    )[0]?.n ?? 0;
+    if (pendingTotal >= 60) throw new Error('الطلبات الأونلاين مزدحمة حالياً — حاول بعد قليل.');
+
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let suffix = '';
+    for (let i = 0; i < 8; i += 1) suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+    const ref = `WEB-${suffix}`;
+    const eta = zone?.etaMinutes ?? 30;
+    const notes = (input.notes ?? '').trim().slice(0, 300);
+
+    this.db.run(
+      `INSERT INTO restaurant_external_delivery_orders
+        (id, platform, external_ref, branch_id, customer_name, phone, address, items_json, raw_json,
+         subtotal_minor, total_minor, commission_minor, fees_minor)
+       VALUES (?, 'ONLINE', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`,
+      [
+        `rex_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+        ref, branchId, customerName, phone, address,
+        JSON.stringify(lines),
+        JSON.stringify({ source: 'online-site', serviceMode: mode, zone: zone?.name ?? null, deliveryFeeMinor, notes: notes || null }),
+        subtotalMinor, subtotalMinor + deliveryFeeMinor,
+      ]
+    );
+    return {
+      ref,
+      status: 'PENDING',
+      subtotal: subtotalMinor / 100,
+      deliveryFee: deliveryFeeMinor / 100,
+      total: (subtotalMinor + deliveryFeeMinor) / 100,
+      etaMinutes: eta,
+    };
+  }
+
+  public getOnlineOrderStatus(ref: string): OnlineOrderStatus {
+    this.guard();
+    const clean = String(ref ?? '').trim();
+    if (!/^WEB-[A-Z0-9]{8}$/.test(clean)) throw new Error('الطلب غير موجود.');
+    const row = this.db.query<any>(
+      `SELECT status, restaurant_order_id AS orderId, total_minor AS totalMinor, raw_json AS rawJson
+       FROM restaurant_external_delivery_orders WHERE platform = 'ONLINE' AND external_ref = ?`,
+      [clean]
+    )[0];
+    if (!row) throw new Error('الطلب غير موجود.');
+    let mode: OnlineOrderMode = 'DELIVERY';
+    try { if (JSON.parse(row.rawJson || '{}').serviceMode === 'TAKEAWAY') mode = 'TAKEAWAY'; } catch { /* default */ }
+
+    let items: OnlineOrderStatus['items'] = [];
+    let stage: OnlineOrderStatus['stage'];
+    if (row.status === 'NEW') stage = 'PENDING';
+    else if (row.status === 'REJECTED') stage = 'REJECTED';
+    else if (row.status === 'CANCELLED') stage = 'CANCELLED';
+    else if (row.status === 'DELIVERED') stage = 'DONE';
+    else if (row.status === 'OUT_FOR_DELIVERY') stage = 'OUT_FOR_DELIVERY';
+    else stage = 'PREPARING';
+
+    if (row.orderId) {
+      const order = this.db.query<{ status: string }>(`SELECT status FROM restaurant_orders WHERE id = ?`, [row.orderId])[0];
+      const kitchen = this.db.query<any>(
+        `SELECT p.name AS productName, i.quantity, i.kitchen_status AS kitchenStatus
+         FROM restaurant_order_items i JOIN products p ON p.id = i.product_id
+         WHERE i.order_id = ? AND i.kitchen_status != 'VOID' ORDER BY i.created_at`,
+        [row.orderId]
+      );
+      items = kitchen.map((i: any) => ({ name: i.productName, quantity: i.quantity, kitchenStatus: i.kitchenStatus }));
+      if (order?.status === 'CANCELLED') stage = 'CANCELLED';
+      else if (order?.status === 'BILLED' && stage === 'PREPARING') stage = 'DONE';
+      else if (stage === 'PREPARING' && kitchen.length && kitchen.every((i: any) => ['READY', 'SERVED'].includes(i.kitchenStatus))) {
+        stage = 'READY';
+      }
+    } else {
+      try {
+        const parsed = JSON.parse(this.db.query<{ j: string }>(
+          `SELECT items_json AS j FROM restaurant_external_delivery_orders WHERE platform = 'ONLINE' AND external_ref = ?`, [clean]
+        )[0]?.j || '[]');
+        items = parsed.map((i: any) => ({ name: String(i.name), quantity: Number(i.quantity), kitchenStatus: null }));
+      } catch { /* no preview */ }
+    }
+    return { ref: clean, stage, mode, total: major(row.totalMinor), items };
   }
 
   public getOrderStatus(token: string, orderNumber: string): QrOrderStatus {

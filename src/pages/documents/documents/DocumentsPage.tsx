@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { documentsDomain } from '../../../services/domains/lan/routedDomains';
 import { useNavigate } from 'react-router-dom';
 import {
   CalendarClock, CheckCircle2, Download, FileText,
@@ -82,7 +83,7 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
   const canViewContracts = can('contracts.view');
   const canExportDocuments = can('documents.export');
   const canExportContracts = can('contracts.export');
-  const service = useMemo(() => new DocumentService(), []);
+  const service = useMemo(() => documentsDomain.create(), []);
   const initialTab: Mode = mode === 'contracts' && canViewContracts
     ? 'contracts'
     : canViewDocuments
@@ -255,11 +256,11 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
     }
   };
 
-  const submitDocument = (e: React.FormEvent) => {
+  const submitDocument = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const created = service.createDocument({
+      const created = await service.createDocument({
         companyId: docDraft.companyId,
         title: docDraft.title,
         category: docDraft.category,
@@ -287,9 +288,9 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
     }
   };
 
-  const changeStatus = (document: EnterpriseDocument, status: DocumentStatus) => {
+  const changeStatus = async (document: EnterpriseDocument, status: DocumentStatus) => {
     try {
-      const updated = service.setDocumentStatus(document.id, status);
+      const updated = await service.setDocumentStatus(document.id, status);
       setSelected(updated);
       setEvents(service.getEvents('DOCUMENT', document.id));
       load();
@@ -319,12 +320,12 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
     }
   };
 
-  const submitVersion = (e: React.FormEvent) => {
+  const submitVersion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected) return;
     setSaving(true);
     try {
-      const updated = service.addDocumentVersion(selected.id, {
+      const updated = await service.addDocumentVersion(selected.id, {
         fileName: versionDraft.fileName,
         mimeType: versionDraft.mimeType || null,
         fileSize: versionDraft.fileSize,
@@ -344,10 +345,10 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
     }
   };
 
-  const handleLinkDocument = () => {
+  const handleLinkDocument = async () => {
     if (!selected || !linkType || !linkId) return;
     try {
-      const updated = service.linkDocument(selected.id, linkType, linkId);
+      const updated = await service.linkDocument(selected.id, linkType, linkId);
       setSelected(updated);
       setLinkType('');
       setLinkId('');
@@ -358,10 +359,10 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
     }
   };
 
-  const handleUnlinkDocument = () => {
+  const handleUnlinkDocument = async () => {
     if (!selected) return;
     try {
-      const updated = service.unlinkDocument(selected.id);
+      const updated = await service.unlinkDocument(selected.id);
       setSelected(updated);
       load();
       toast.success('تم إلغاء ربط المستند');
@@ -370,7 +371,7 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
     }
   };
 
-  const submitContract = (e: React.FormEvent) => {
+  const submitContract = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
@@ -388,7 +389,7 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
         documentId: contractDraft.documentId || null,
         notes: contractDraft.notes || null,
       };
-      const created = service.createContract(dto);
+      const created = await service.createContract(dto);
       setContractOpen(false);
       load();
       toast.success('تم إنشاء العقد', created.contractNumber);
@@ -399,9 +400,9 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
     }
   };
 
-  const activateContract = (contract: EnterpriseContract) => {
+  const activateContract = async (contract: EnterpriseContract) => {
     try {
-      service.activateContract(contract.id);
+      await service.activateContract(contract.id);
       load();
       toast.success('تم تفعيل العقد', contract.contractNumber);
     } catch (err: any) {
@@ -409,11 +410,11 @@ export const DocumentsPage: React.FC<{ mode?: Mode }> = ({ mode = 'documents' })
     }
   };
 
-  const renewContract = (contract: EnterpriseContract) => {
+  const renewContract = async (contract: EnterpriseContract) => {
     const value = window.prompt('تاريخ النهاية الجديد (YYYY-MM-DD):', contract.endDate);
     if (!value) return;
     try {
-      service.renewContract(contract.id, value);
+      await service.renewContract(contract.id, value);
       load();
       toast.success('تم تجديد العقد', contract.contractNumber);
     } catch (err: any) {

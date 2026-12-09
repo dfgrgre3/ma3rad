@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { supplierExtrasDomain } from '../../../services/domains/lan/routedDomains';
 import { DataTable } from '../../../components/ui/DataTable';
 import { Package, Plus, Trash2 } from 'lucide-react';
 import { SupplierService } from '../../../services/domains/suppliers/SupplierService';
@@ -13,7 +14,7 @@ export interface SupplierItemsTabProps {
 
 export const SupplierItemsTab: React.FC<SupplierItemsTabProps> = ({ supplierId, canUpdate }) => {
   const toast = useToast();
-  const service = useMemo(() => new SupplierService(), []);
+  const service = useMemo(() => supplierExtrasDomain.create(), []);
   const [rows, setRows] = useState<SupplierItemRow[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ itemName: '', unit: '', supplyPrice: 0, leadTimeDays: 0, notes: '' });
@@ -24,11 +25,11 @@ export const SupplierItemsTab: React.FC<SupplierItemsTabProps> = ({ supplierId, 
   }, [service, supplierId]);
   useEffect(() => { load(); }, [load]);
 
-  const add = (e: React.FormEvent) => {
+  const add = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.itemName.trim()) return;
     try {
-      service.addSupplierItem({
+      await service.addSupplierItem({
         supplierId,
         itemName: form.itemName.trim(),
         unit: form.unit || undefined,
@@ -43,9 +44,9 @@ export const SupplierItemsTab: React.FC<SupplierItemsTabProps> = ({ supplierId, 
     } catch (err: any) { toast.error(err?.message || 'تعذر إضافة الصنف'); }
   };
 
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
     if (!confirm('حذف هذا الصنف من قائمة المورد؟')) return;
-    try { service.deleteSupplierItem(id); load(); toast.success('تم حذف الصنف'); }
+    try { await service.deleteSupplierItem(id); load(); toast.success('تم حذف الصنف'); }
     catch (err: any) { toast.error(err?.message || 'تعذر حذف الصنف'); }
   };
 

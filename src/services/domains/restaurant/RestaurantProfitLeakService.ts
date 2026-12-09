@@ -5,6 +5,7 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
+import { round2 } from './restaurantMoney';
 
 export type LeakKind = 'CONSUMPTION_VARIANCE' | 'UNUSUAL_WASTE' | 'SUSPICIOUS_DISCOUNT' | 'SUSPICIOUS_RETURN' | 'MISSING_CONSUMPTION' | 'CASH_DIFFERENCE' | 'FREQUENT_CANCELLATIONS';
 export type LeakSeverity = 'INFO' | 'WARNING' | 'CRITICAL';
@@ -68,7 +69,6 @@ const KIND_LABEL: Record<LeakKind, string> = {
   FREQUENT_CANCELLATIONS: 'إلغاءات متكررة',
 };
 
-const round2 = (value: number) => Math.round(value * 100) / 100;
 const major = (value: number | null | undefined) => Number(value || 0) / 100;
 
 /**

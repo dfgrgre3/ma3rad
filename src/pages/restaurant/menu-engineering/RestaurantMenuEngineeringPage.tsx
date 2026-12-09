@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
 import { Sparkles, RefreshCw, TrendingUp, TrendingDown, Tags, CircleDollarSign, CheckCircle2 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, StatCard } from '../../../components/ui/Card';
@@ -12,6 +13,7 @@ import {
   MenuEngineeringService,
   type MenuCategory, type MenuEngineeringReport, type MenuSuggestion,
 } from '../../../services/domains/restaurant/MenuEngineeringService';
+import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
 import { createRoutedMenuEngineeringService } from '../../../services/domains/restaurant/restaurantMenuLanOps';
 
 const CATEGORY_LABEL: Record<MenuCategory, string> = {
@@ -50,6 +52,11 @@ export const RestaurantMenuEngineeringPage: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
+  const [exclusionStats, setExclusionStats] = useState<ReturnType<RestaurantMenuService['getExclusionStats']>>([]);
+  useEffect(() => {
+    try { setExclusionStats(new RestaurantMenuService().getExclusionStats(30)); } catch { setExclusionStats([]); }
+  }, []);
+
   const applyPrice = async (suggestion: MenuSuggestion) => {
     if (suggestion.suggestedPrice == null || !canManage) return;
     try {
@@ -75,6 +82,7 @@ export const RestaurantMenuEngineeringPage: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      <RestaurantTabStrip group="analytics" />
       <PageHeader
         title="محلل ربحية المنيو"
         description="يحلل ربحية الأصناف ذات الوصفات النشطة؛ الأصناف التي لا تتوفر لها تكلفة وصفة تُعلّم بوضوح ولا تُستخدم لتوليد توصيات سعرية."
@@ -138,6 +146,21 @@ export const RestaurantMenuEngineeringPage: React.FC = () => {
           </div>
         </Card>
       )}
+
+      <Card className="p-4">
+        <h3 className="mb-1 font-semibold">أكثر المكوّنات استبعاداً (آخر 30 يوماً)</h3>
+        <p className="mb-3 text-xs text-[var(--cerami-muted)]">مكوّن يُستبعد كثيراً قد يعني أن الوصفة تحتاج مراجعة، أو أن تقديمه كخيار إضافي أنسب.</p>
+        {exclusionStats.length === 0 ? <div className="text-sm text-[var(--cerami-muted)]">لا توجد استبعادات مسجلة.</div> : (
+          <table className="w-full text-sm">
+            <thead><tr className="text-right text-xs text-[var(--cerami-muted)]"><th className="p-1.5">المكوّن</th><th>عدد المرات</th><th>الوحدات</th><th>عدد الأطباق</th><th>أكثر طبق</th></tr></thead>
+            <tbody>
+              {exclusionStats.slice(0, 15).map((r) => (
+                <tr key={r.name} className="border-t"><td className="p-1.5 font-semibold">بدون {r.name}</td><td>{r.times}</td><td>{r.units}</td><td>{r.dishes}</td><td>{r.topDish}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
     </div>
   );
 };

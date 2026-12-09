@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useIsLanClient } from '../../../hooks/domains/lan/useIsLanClient';
 import { Database, Download, HardDrive, Table2, RefreshCw, ShieldCheck, Wrench, Eye, Search, Upload, X } from 'lucide-react';
 import {
-  DataAdminService, type StorageStats, type TableInfo,
+  DataAdminService, REPLICA_RAW_ADMIN_MESSAGE, type StorageStats, type TableInfo,
   type DataImportConflictPolicy, type DataImportPreview, type DataImportSheet,
 } from '../../../services/domains/admin/DataAdminService';
 import { BackupService } from '../../../services/infrastructure/backup/BackupService';
@@ -15,6 +16,7 @@ import { hasOfficeCompoundFileSignature } from '../../../services/infrastructure
 export const AdminDataTab: React.FC = () => {
   const toast = useToast();
   const can = usePermission();
+  const isLanClientDevice = useIsLanClient();
   const allowed = can('admin.data');
   const canExport = can('admin.data.export');
   const canImport = can('admin.data.import');
@@ -171,6 +173,7 @@ export const AdminDataTab: React.FC = () => {
         <Stat icon={Table2} label="إجمالي السجلات" value={stats ? stats.totalRows.toLocaleString('en-US') : '—'} />
       </div>
 
+      {isLanClientDevice && <p className="rounded-xl border border-warning-border bg-warning-soft px-4 py-2 text-xs font-bold text-warning">{REPLICA_RAW_ADMIN_MESSAGE}</p>}
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface p-4">
         <div className="relative min-w-[220px] flex-1">
           <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
@@ -187,16 +190,16 @@ export const AdminDataTab: React.FC = () => {
         {canExport && <button onClick={exportAll} className="flex items-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary">
           <Download className="h-4 w-4" /> تصدير كل البيانات في جدول بيانات
         </button>}
-        {canImport && <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-accent-border px-3 py-2 text-xs font-bold text-primary hover:bg-accent-soft dark:border-primary/30 dark:hover:bg-primary/10">
+        {canImport && !isLanClientDevice && <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-accent-border px-3 py-2 text-xs font-bold text-primary hover:bg-accent-soft dark:border-primary/30 dark:hover:bg-primary/10">
           <Upload className="h-4 w-4" /> استيراد جدول بيانات أو نسخة مشفرة
           <input type="file" accept=".xlsx,.ceramisys-backup,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/octet-stream" onChange={(event) => void handleImportFile(event)} className="hidden" />
         </label>}
         <button onClick={runIntegrity} className="flex items-center gap-1.5 rounded-xl border border-success-border px-3 py-2 text-xs font-bold text-success hover:bg-success-soft dark:border-success/30 dark:hover:bg-success/10">
           <ShieldCheck className="h-4 w-4" /> فحص السلامة
         </button>
-        <button onClick={runVacuum} disabled={busy} className="flex items-center gap-1.5 rounded-xl border border-warning-border px-3 py-2 text-xs font-bold text-warning hover:bg-warning-soft disabled:opacity-50 dark:border-warning/30 dark:hover:bg-warning/10">
+        {!isLanClientDevice && <button onClick={runVacuum} disabled={busy} className="flex items-center gap-1.5 rounded-xl border border-warning-border px-3 py-2 text-xs font-bold text-warning hover:bg-warning-soft disabled:opacity-50 dark:border-warning/30 dark:hover:bg-warning/10">
           <Wrench className="h-4 w-4" /> VACUUM
-        </button>
+        </button>}
       </div>
 
       {pendingImport && (

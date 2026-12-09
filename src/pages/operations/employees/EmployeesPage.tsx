@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { useSearchParams } from 'react-router-dom';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { createRoutedEmployeeService } from '../../../services/domains/hr/hrLanOps';
@@ -429,10 +430,10 @@ export const EmployeesPage: React.FC = () => {
           ? undefined
           : empForm.status;
         await routedEmployees.update(editingEmployee.id, { ...empForm, status });
-        new OperationalFieldService().setRecordValues('employees', editingEmployee.id, operationalFieldValues, 'update');
+        await routeCall('operationalFields.setRecordValues', new OperationalFieldService(), 'setRecordValues', ['employees', editingEmployee.id, operationalFieldValues, 'update']);
       } else {
         const created = await routedEmployees.create(empForm);
-        new OperationalFieldService().setRecordValues('employees', created.id, operationalFieldValues, 'create');
+        await routeCall('operationalFields.setRecordValues', new OperationalFieldService(), 'setRecordValues', ['employees', created.id, operationalFieldValues, 'create']);
       }
       setOperationalFieldValues({});
       setIsEmployeeModalOpen(false);
@@ -597,8 +598,8 @@ export const EmployeesPage: React.FC = () => {
               canManageEmployees={canManageEmployees}
               operationalFields={operationalFields}
               operationalValuesByRecord={valuesByEmployee}
-              onSaveOperationalFields={(employeeId, values) => {
-                new OperationalFieldService().setRecordValues('employees', employeeId, values, 'update');
+              onSaveOperationalFields={async (employeeId, values) => {
+                await routeCall('operationalFields.setRecordValues', new OperationalFieldService(), 'setRecordValues', ['employees', employeeId, values, 'update']);
                 setValuesByEmployee((previous) => ({ ...previous, [employeeId]: values }));
               }}
               onEditEmployee={handleOpenEditEmployee}

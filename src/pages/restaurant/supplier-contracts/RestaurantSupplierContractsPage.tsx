@@ -11,6 +11,7 @@ import { LoadingState } from '../../../components/ui/StateViews';
 import {
   RestaurantSupplierContractService, type SupplierContract, type QuoteVsContractRow,
 } from '../../../services/domains/restaurant/RestaurantSupplierContractService';
+import { createRoutedRestaurantSupplierContractService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
 
 const num = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const STATE_LABEL = { EXPIRED: 'منتهٍ', EXPIRING_SOON: 'ينتهي خلال أسبوع', EXPIRING: 'ينتهي خلال شهر', ACTIVE: 'ساري', CANCELLED: 'ملغى' } as const;
@@ -23,7 +24,7 @@ const emptyForm = (): FormState => ({ supplierId: '', title: '', startsAt: '', e
 
 export const RestaurantSupplierContractsPage: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new RestaurantSupplierContractService(), []);
+  const service = useMemo(() => createRoutedRestaurantSupplierContractService(), []);
   const [tab, setTab] = useState<'contracts' | 'compare'>('contracts');
   const [loading, setLoading] = useState(true);
   const [contracts, setContracts] = useState<SupplierContract[]>([]);
@@ -51,10 +52,10 @@ export const RestaurantSupplierContractsPage: React.FC = () => {
 
   const attention = contracts.filter((c) => c.state === 'EXPIRED' || c.state === 'EXPIRING_SOON' || c.state === 'EXPIRING').length;
 
-  const save = () => {
+  const save = async () => {
     if (!form) return;
     try {
-      service.saveContract({
+      await service.saveContract({
         id: form.id, supplierId: form.supplierId, title: form.title, startsAt: form.startsAt || undefined, endsAt: form.endsAt,
         paymentTerms: form.paymentTerms || undefined, notes: form.notes || undefined,
         prices: form.prices.filter((p) => p.productId).map((p) => ({ productId: p.productId, unitPrice: Number(p.unitPrice) || 0 })),
@@ -63,9 +64,9 @@ export const RestaurantSupplierContractsPage: React.FC = () => {
       setForm(null); load();
     } catch (e) { toast.error('تعذر حفظ العقد', e instanceof Error ? e.message : undefined); }
   };
-  const cancel = (c: SupplierContract) => {
+  const cancel = async (c: SupplierContract) => {
     if (!window.confirm(`إلغاء عقد «${c.title}»؟`)) return;
-    try { service.cancelContract(c.id); load(); } catch (e) { toast.error('تعذر الإلغاء', e instanceof Error ? e.message : undefined); }
+    try { await service.cancelContract(c.id); load(); } catch (e) { toast.error('تعذر الإلغاء', e instanceof Error ? e.message : undefined); }
   };
   const edit = (c: SupplierContract) => setForm({
     id: c.id, supplierId: c.supplierId, title: c.title, startsAt: c.startsAt ?? '', endsAt: c.endsAt,

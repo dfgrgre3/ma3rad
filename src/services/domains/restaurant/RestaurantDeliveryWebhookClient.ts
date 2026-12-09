@@ -1,7 +1,9 @@
 import { restaurantSettingsService } from './RestaurantSettingsService';
 import { RestaurantDeliveryService } from './RestaurantDeliveryService';
 import { RestaurantService } from './RestaurantService';
+import { routeRestaurant } from './restaurantLanOps';
 import type { RestaurantExternalStatus } from './types';
+import { createRoutedRestaurantDeliveryService } from './restaurantDeliveryLanOps';
 
 /**
  * Pulls inbound delivery-platform orders (Talabat / Jahez / HungerStation /
@@ -53,7 +55,7 @@ export async function pullDeliveryWebhookEvents(): Promise<DeliveryWebhookPullRe
     return result;
   }
 
-  const delivery = new RestaurantDeliveryService();
+  const delivery = createRoutedRestaurantDeliveryService();
   const restaurant = new RestaurantService();
 
   for (const cfg of targets) {
@@ -92,7 +94,7 @@ export async function pullDeliveryWebhookEvents(): Promise<DeliveryWebhookPullRe
                 notes: i.notes == null ? undefined : String(i.notes),
               }))
           : undefined;
-        const order = delivery.importExternalOrder({
+        const order = await delivery.importExternalOrder({
           platform,
           externalRef,
           customerName: p.customerName ?? undefined,
@@ -106,11 +108,11 @@ export async function pullDeliveryWebhookEvents(): Promise<DeliveryWebhookPullRe
 
         const status = String(p.status || 'NEW').toUpperCase() as RestaurantExternalStatus;
         if (VALID_STATUS.has(status) && status !== order.status) {
-          delivery.updateExternalStatus(order.id, status);
+          await delivery.updateExternalStatus(order.id, status);
         }
         const refreshed = delivery.getExternalOrders().find((o) => o.id === order.id) ?? order;
         if (cfg.autoAccept && refreshed.status === 'NEW') {
-          restaurant.acceptExternalOrder(refreshed.id);
+          await routeRestaurant(restaurant, 'acceptExternalOrder', refreshed.id);
           result.autoAccepted += 1;
         }
 

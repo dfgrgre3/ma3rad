@@ -82,7 +82,7 @@ export function query<T = any>(host: DatabaseManager, sql: string, params: any[]
 }
 
 export function run(host: DatabaseManager, sql: string, params: any[] = []): void {
-  assertReplicaWriteAllowed(sql);
+  assertReplicaWriteAllowed(sql, params);
   const h = host as unknown as DatabaseManagerInternals;
   trackQuery(host, sql, () => {
     clearQueryCache(host);

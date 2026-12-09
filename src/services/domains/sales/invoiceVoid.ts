@@ -178,6 +178,13 @@ export function voidSalesInvoice(
   const inv = ctx.getInvoiceById(invoiceId);
   if (!inv) throw new Error('الفاتورة غير موجودة.');
   if (inv.invoiceStatus === 'VOID') throw new Error('الفاتورة ملغاة بالفعل.');
+  // شروط السياق: حالة الفاتورة (PAID إن سُددت بالكامل) + حد مبلغ الإبطال + وقت العمل.
+  const fullyPaid = Number(inv.paidAmount) > 0 && Number(inv.remainingAmount) <= 0;
+  PermissionService.require(actor, 'ui.sales.invoices.void', undefined, {
+    recordStatus: fullyPaid ? 'PAID' : String(inv.invoiceStatus),
+    amount: Number(inv.totalAmount) || 0,
+    operation: 'ui.sales.invoices.void',
+  });
   if (!reason || !reason.trim()) throw new Error('يرجى إدخال سبب إلغاء الفاتورة.');
 
   const gate = new OperationApprovalGate(ctx.db);

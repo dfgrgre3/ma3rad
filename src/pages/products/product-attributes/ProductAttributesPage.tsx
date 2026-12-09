@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { attributeDomain } from '../../../services/domains/lan/routedDomains';
 import { Ruler, Plus, Search, Layers, Sparkles, Tag, Shield, Compass, Loader2, X } from 'lucide-react';
 import { AttributeService, AttributeCategory } from '../../../services/domains/products/AttributeService';
 import type { DynamicAttributeDataType } from '../../../services/domains/products/dynamicAttributes';
@@ -19,7 +20,7 @@ const DATA_TYPES: Record<DynamicAttributeDataType, string> = {
 
 export const ProductAttributesPage: React.FC = () => {
   const toast = useToast();
-  const service = new AttributeService();
+  const service = attributeDomain.create();
   const canManage = usePermission()('products.attributes.manage');
   const [categories, setCategories] = useState<AttributeCategory[]>([]);
   const [selectedCatId, setSelectedCatId] = useState<string>('');
@@ -63,26 +64,26 @@ export const ProductAttributesPage: React.FC = () => {
 
   const activeCategory = categories.find((c) => c.id === selectedCatId) || categories[0];
 
-  const handleAddValue = (e: React.FormEvent) => {
+  const handleAddValue = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage) return;
     if (!activeCategory || !newValue.trim()) return;
-    try { service.addValue(activeCategory.id, newValue); setNewValue(''); load(); }
+    try { await service.addValue(activeCategory.id, newValue); setNewValue(''); load(); }
     catch (err: any) { toast.error(err?.message); }
   };
 
-  const handleRemoveValue = (optionId: string) => {
+  const handleRemoveValue = async (optionId: string) => {
     if (!canManage) return;
     if (!confirm('حذف هذه القيمة؟')) return;
-    try { service.removeValue(optionId); load(); } catch (err: any) { toast.error(err?.message); }
+    try { await service.removeValue(optionId); load(); } catch (err: any) { toast.error(err?.message); }
   };
 
-  const handleAddCategory = (e: React.FormEvent) => {
+  const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage) return;
     setSaving(true);
     try {
-      service.addCategory({
+      await service.addCategory({
         name: form.name,
         code: form.code.toUpperCase(),
         dataType: form.dataType,

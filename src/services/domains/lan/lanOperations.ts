@@ -25,6 +25,15 @@ import { RestaurantWasteService } from '../restaurant/RestaurantWasteService';
 import { RESTAURANT_RECIPE_LAN_OPS, RESTAURANT_WASTE_LAN_OPS } from '../restaurant/restaurantRecipeWasteLanOps';
 import { RestaurantCrmService } from '../restaurant/RestaurantCrmService';
 import { RestaurantEngagementService } from '../restaurant/RestaurantEngagementService';
+import { RestaurantSupplierContractService } from '../restaurant/RestaurantSupplierContractService';
+import { RestaurantTaskService } from '../restaurant/RestaurantTaskService';
+import { RestaurantProfitLeakService } from '../restaurant/RestaurantProfitLeakService';
+import { RESTAURANT_SUPPLIER_CONTRACT_LAN_OPS, RESTAURANT_TASK_LAN_OPS, RESTAURANT_PROFIT_LEAK_LAN_OPS } from '../restaurant/restaurantOpsLanOps';
+import { RestaurantFoodCostService } from '../restaurant/RestaurantFoodCostService';
+import { RestaurantWorkforcePlanService } from '../restaurant/RestaurantWorkforcePlanService';
+import { RESTAURANT_FOOD_COST_LAN_OPS, RESTAURANT_WORKFORCE_LAN_OPS, RESTAURANT_STAFF_LAN_OPS } from '../restaurant/restaurantOpsLanOps';
+import { RestaurantStaffService } from '../restaurant/RestaurantStaffService';
+import { RESTAURANT_DELIVERY_LAN_OPS } from '../restaurant/restaurantDeliveryLanOps';
 import { RESTAURANT_CRM_LAN_OPS, RESTAURANT_ENGAGEMENT_LAN_OPS } from '../restaurant/restaurantCrmLanOps';
 import { RestaurantService } from '../restaurant/RestaurantService';
 import { RestaurantDeliveryService } from '../restaurant/RestaurantDeliveryService';
@@ -48,7 +57,7 @@ import { MaintenanceHubService } from '../operations/MaintenanceHubService';
 import { OPERATIONS_SHIFT_LAN_OPS, LOGISTICS_LAN_OPS, OPERATIONS_CORE_LAN_OPS, MAINTENANCE_HUB_LAN_OPS } from '../operations/operationsLanOps';
 import { CmmsService } from '../operations/CmmsService';
 import { CMMS_LAN_OPS } from '../operations/cmmsLanOps';
-import { MANUFACTURING_LAN_OPS, FORECAST_LAN_OPS, WORK_INSTRUCTION_LAN_OPS } from '../manufacturing/manufacturingLanOps';
+import { MANUFACTURING_ASYNC_OPS, MANUFACTURING_LAN_OPS, FORECAST_LAN_OPS, WORK_INSTRUCTION_LAN_OPS } from '../manufacturing/manufacturingLanOps';
 import { CASHIER_LAN_OPS, FINANCE_EXTRAS_LAN_OPS, INSTALLMENT_LAN_OPS, CHEQUE_EXTRAS_LAN_OPS, CHEQUE_ENTERPRISE_LAN_OPS, FINANCE_ENTERPRISE_LAN_OPS, CALENDAR_LAN_OPS, INTERCOMPANY_LAN_OPS } from '../finance/financeLanOps';
 import { FinancialCalendarEventsService } from '../finance/FinancialCalendarEventsService';
 import { IntercompanyService } from '../finance/IntercompanyService';
@@ -92,7 +101,10 @@ import { DemandForecastService } from '../manufacturing/ManufacturingService/for
 import { WorkInstructionService } from '../manufacturing/ManufacturingService/workInstructions';
 import type { CreateSaleDTO, ReturnRequestItem } from '../../../types/sales/serviceTypes';
 import { registerLanOperation, notifyLanClients, type LanCallContext } from './LanHostBridge';
-import { runAsActor } from './lanActor';
+import { runAsActor, runAsActorAsync } from './lanActor';
+import { ROUTED_DOMAINS } from './routedDomains';
+import { GLOBAL_SETTINGS_OPS, hostArgs } from '../config/globalSettingsLanOps';
+import { AuditHostOps } from '../security/AuditHostOps';
 import { isSodViolation } from '../security/SodEngine';
 import { SOD_ERROR_PREFIX } from './lanErrors';
 import { lanLogin, lanLogout, resolveLanSession } from './lanAuth';
@@ -191,6 +203,30 @@ function mutation<A, R>(
   });
 }
 
+/**
+ * Async mutation (secret encryption/storage). The operation's own writes are individually atomic
+ * and idempotent upserts; the replay record is stored right after it completes.
+ */
+function asyncMutation<A, R>(name: string, entity: string, run: (args: A, ctx: LanCallContext) => Promise<R>): void {
+  registerLanOperation(name, async (payload, ctx) => {
+    const env = (payload ?? {}) as Envelope<A>;
+    if (!env.idempotencyKey) throw new Error('مفتاح منع التكرار (idempotencyKey) مطلوب.');
+    const actorUserId = resolveLanSession(env.sessionToken, ctx.device.id);
+    ensureIdempotencyTable();
+    const key = `${ctx.device.id}:${name}:${env.idempotencyKey}`;
+    const replay = readReplay(key);
+    if (replay.found) return replay.value;
+    const result = await runAsActorAsync(actorUserId, () => run(env.args as A, ctx));
+    DatabaseManager.getInstance().run(
+      'INSERT INTO lan_idempotency (key, operation, device_id, result_json, created_at) VALUES (?,?,?,?,?)',
+      [key, name, ctx.device.id, JSON.stringify(result ?? null), new Date().toISOString()],
+    );
+    try { pruneIdempotency(); } catch { /* best-effort housekeeping */ }
+    notifyLanClients({ type: 'changed', entity, op: name });
+    return result;
+  });
+}
+
 let registered = false;
 
 export function registerSalesLanOperations(): void {
@@ -229,12 +265,33 @@ export function registerSalesLanOperations(): void {
   const forward = <T extends object>(name: string, entity: string, make: () => T, method: keyof T & string) =>
     mutation<{ args: unknown[] }, unknown>(name, entity, (a) =>
       (make()[method] as unknown as (...x: unknown[]) => unknown).apply(make(), a.args));
+  forward('audit.append', 'audit', () => new AuditHostOps(), 'append');
   forward('orders.convertToInvoice', 'sales_invoice', () => new OrderService(), 'convertToInvoice');
   forward('quotations.convertToInvoice', 'sales_invoice', () => new QuotationService(), 'convertToInvoice');
   forward('operations.convertDeliveryToInvoice', 'sales_invoice', () => new OperationsService(), 'convertDeliveryToInvoice');
   forward('restaurant.billOrder', 'sales_invoice', () => new RestaurantService(), 'billOrder');
   for (const method of RESTAURANT_LAN_OPS) {
     forward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
+  }
+  for (const domain of ROUTED_DOMAINS) {
+    for (const method of domain.ops) {
+      if (domain.asyncOps?.includes(method)) {
+        asyncMutation<{ args: unknown[] }, unknown>(`${domain.prefix}.${method}`, domain.entity, async (a) => {
+          const target = domain.make() as Record<string, (...x: unknown[]) => unknown>;
+          return target[method].apply(target, a.args ?? []);
+        });
+      } else {
+        forward(`${domain.prefix}.${method}`, domain.entity, domain.make as () => Record<string, unknown>, method);
+      }
+    }
+  }
+  for (const entry of GLOBAL_SETTINGS_OPS) {
+    const call = (a: { args: unknown[] }) => {
+      const target = entry.make();
+      return (target as Record<string, (...x: unknown[]) => unknown>)[entry.method].apply(target, hostArgs(entry, a.args ?? []));
+    };
+    if (entry.async) asyncMutation<{ args: unknown[] }, unknown>(entry.op, entry.entity, async (a) => call(a));
+    else mutation<{ args: unknown[] }, unknown>(entry.op, entry.entity, call);
   }
   forward('restaurant.ensureDeliveryOrder', 'restaurant_order', () => new RestaurantDeliveryService(), 'ensureDeliveryOrder');
   forward('sales.recordInvoicePayment', 'sales_invoice', () => new SalesService(), 'recordInvoicePayment');
@@ -328,7 +385,14 @@ export function registerSalesLanOperations(): void {
 
   // Manufacturing: production orders, material issue/receipt, BOMs, quality, maintenance.
   for (const method of MANUFACTURING_LAN_OPS) {
-    forward(`manufacturing.${method}`, 'manufacturing', () => new ManufacturingService(), method);
+    if ((MANUFACTURING_ASYNC_OPS as readonly string[]).includes(method)) {
+      asyncMutation<{ args: unknown[] }, unknown>(`manufacturing.${method}`, 'manufacturing', async (a) => {
+        const svc = new ManufacturingService() as unknown as Record<string, (...x: unknown[]) => unknown>;
+        return svc[method].apply(svc, a.args ?? []);
+      });
+    } else {
+      forward(`manufacturing.${method}`, 'manufacturing', () => new ManufacturingService(), method);
+    }
   }
   for (const method of CMMS_LAN_OPS) {
     forward(`cmms.${method}`, 'cmms', () => new CmmsService(), method);
@@ -354,6 +418,13 @@ export function registerSalesLanOperations(): void {
   for (const method of RESTAURANT_WASTE_LAN_OPS) forward(`restaurantWaste.${method}`, 'restaurant_waste', () => new RestaurantWasteService(), method);
   for (const method of RESTAURANT_CRM_LAN_OPS) forward(`restaurantCrm.${method}`, 'restaurant_customer', () => new RestaurantCrmService(), method);
   for (const method of RESTAURANT_ENGAGEMENT_LAN_OPS) forward(`restaurantEngagement.${method}`, 'restaurant_loyalty', () => new RestaurantEngagementService(), method);
+  for (const method of RESTAURANT_DELIVERY_LAN_OPS) forward(`restaurantDelivery.${method}`, 'restaurant_delivery', () => new RestaurantDeliveryService(), method);
+  for (const method of RESTAURANT_SUPPLIER_CONTRACT_LAN_OPS) forward(`restaurantSupplierContract.${method}`, 'restaurantSupplierContract', () => new RestaurantSupplierContractService(), method);
+  for (const method of RESTAURANT_TASK_LAN_OPS) forward(`restaurantTask.${method}`, 'restaurantTask', () => new RestaurantTaskService(), method);
+  for (const method of RESTAURANT_PROFIT_LEAK_LAN_OPS) forward(`restaurantProfitLeak.${method}`, 'restaurantProfitLeak', () => new RestaurantProfitLeakService(), method);
+  for (const method of RESTAURANT_FOOD_COST_LAN_OPS) forward(`restaurantFoodCost.${method}`, 'restaurantProfitLeak', () => new RestaurantFoodCostService(), method);
+  for (const method of RESTAURANT_WORKFORCE_LAN_OPS) forward(`restaurantWorkforce.${method}`, 'restaurantWorkforce', () => new RestaurantWorkforcePlanService(), method);
+  for (const method of RESTAURANT_STAFF_LAN_OPS) forward(`restaurantStaff.${method}`, 'restaurantWorkforce', () => new RestaurantStaffService(), method);
   for (const method of CASHIER_LAN_OPS) {
     forward(`cashier.${method}`, 'cash_shift', () => new CashierService(), method);
   }

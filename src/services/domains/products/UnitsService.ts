@@ -137,7 +137,11 @@ export class UnitsService {
         createdAt: now,
         updatedAt: now,
       }));
-      this.writeAll(units);
+      try {
+        this.writeAll(units);
+      } catch {
+        // Client replica: global settings are written on the Host only; the Host snapshot carries the seeded units.
+      }
     }
     const list = units.filter((u) => includeInactive || u.isActive);
     return list.sort((a, b) => a.dimension.localeCompare(b.dimension) || a.code.localeCompare(b.code));

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { warrantyClaimDomain } from '../../../services/domains/lan/routedDomains';
 import { DataTable } from '../../../components/ui/DataTable';
 import {
   ShieldCheck, Plus, Search, RefreshCw, Loader2, X, CheckCircle2, XCircle,
@@ -96,7 +97,7 @@ export const WarrantyClaimsPanel: React.FC<Props> = ({ invoices }) => {
   const copy = useSalesActivityCopy();
   const c = copy.common;
   const ord = copy.orders;
-  const service = useMemo(() => new WarrantyClaimService(), []);
+  const service = useMemo(() => warrantyClaimDomain.create(), []);
 
   const [claims, setClaims] = useState<WarrantyClaim[]>([]);
   const [stats, setStats] = useState<WarrantyClaimsStats>(emptyStats);
@@ -189,14 +190,14 @@ export const WarrantyClaimsPanel: React.FC<Props> = ({ invoices }) => {
     if (!item.warrantyActive) setClaimType('COMPLAINT');
   };
 
-  const handleCreate = () => {
+  const handleCreate = async () => {
     if (!invoiceId) return toast.error('اختر الفاتورة أولاً.');
     if (!selectedItem) return toast.error('اختر الصنف المراد المطالبة به.');
     const qty = Number(quantity);
     if (!(qty > 0)) return toast.error('أدخل كمية صحيحة أكبر من صفر.');
     setSaving(true);
     try {
-      service.createClaim({
+      await service.createClaim({
         invoiceId,
         productId: selectedItem.productId,
         invoiceItemId: selectedItem.invoiceItemId || undefined,
@@ -233,14 +234,14 @@ export const WarrantyClaimsPanel: React.FC<Props> = ({ invoices }) => {
     setDecision({ claim, action, notes: '', resolutionType: '' });
   };
 
-  const submitDecision = () => {
+  const submitDecision = async () => {
     if (!decision) return;
     if (decision.action === 'reject' && !decision.notes.trim()) {
       return toast.error('يجب كتابة سبب الرفض.');
     }
     setDeciding(true);
     try {
-      service.transition(
+      await service.transition(
         decision.claim.id,
         decision.action,
         decision.notes,

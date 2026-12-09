@@ -1,4 +1,8 @@
 import React, { useMemo, useState } from 'react';
+import { useIsLanClient } from '../../../hooks/domains/lan/useIsLanClient';
+import { REPLICA_RAW_ADMIN_MESSAGE } from '../../../services/domains/admin/DataAdminService';
+import { dataImportDomain, dynamicImportDomain } from '../../../services/domains/lan/routedDomains';
+import { arrayBufferToBase64 } from '../../../services/domains/lan/dataImportWrappers';
 import { DataTable } from '../../../components/ui/DataTable';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Link } from 'react-router-dom';
@@ -42,7 +46,8 @@ const parseSpreadsheetInWorker = (buffer: ArrayBuffer, fileName: string): Promis
   });
 
 export const DataImportPage: React.FC = () => {
-  const service = useMemo(() => new DataImportService(), []);
+  const isLanClientDevice = useIsLanClient();
+  const service = useMemo(() => dataImportDomain.create(), []);
   const backupService = useMemo(() => new BackupService(), []);
   const adminDataService = useMemo(() => new DataAdminService(), []);
   const dynamicService = useMemo(() => new DynamicDataService(), []);
@@ -132,6 +137,7 @@ export const DataImportPage: React.FC = () => {
     setDynamicPreview(null); setDynamicResult(null); setBackupImport(null); setEncryptedBackupFile(null); setBackupPassword(''); setShowBackupPassword(false); setFileName(file.name);
     try {
       const lowerName = file.name.toLocaleLowerCase();
+      if (isLanClientDevice && lowerName.endsWith('.ceramisys-backup')) throw new Error(REPLICA_RAW_ADMIN_MESSAGE);
       if (lowerName.endsWith('.pdf')) {
         if (file.size > MAX_PDF_IMPORT_BYTES) {
           throw new Error(`حجم PDF يتجاوز الحد الأقصى (${MAX_PDF_IMPORT_BYTES / 1024 / 1024} ميجابايت).`);
@@ -211,7 +217,7 @@ export const DataImportPage: React.FC = () => {
     finally { setBusy(false); }
   };
 
-  const rollbackImportBatch = (batch: typeof importBatches[number]) => {
+  const rollbackImportBatch = async (batch: typeof importBatches[number]) => {
     if (!PermissionService.can(currentUser, batch.entityType === 'customers' ? 'ui.customers.list.delete' : 'ui.products.catalog.delete')) {
       setMessageTone('error');
       setMessage('لا تملك صلاحية حذف سجلات هذا النوع للتراجع عن الدفعة.');
@@ -219,7 +225,7 @@ export const DataImportPage: React.FC = () => {
     }
     if (!window.confirm('سيتم حذف سجلات الدفعة فقط. إذا ارتبط أي سجل بمعاملة لاحقة فسيُمنع التراجع. متابعة؟')) return;
     try {
-      const removed = service.rollbackImportBatch(batch.id);
+      const removed = await service.rollbackImportBatch(batch.id);
       setImportBatches(current => current.map(item => item.id === batch.id
         ? { ...item, importedCount: 0, status: 'ROLLED_BACK' }
         : item));
@@ -331,7 +337,7 @@ export const DataImportPage: React.FC = () => {
     XLSX.writeFile(workbook, `قالب-${data.entity}.xlsx`);
   };
 
-  const runImport = () => {
+  const runImport = async () => {
     if (!data) return;
     setBusy(true); setMessage(''); setMessageTone('info');
     try {
@@ -358,8 +364,8 @@ export const DataImportPage: React.FC = () => {
       let dynamicOutcome: DynamicImportResult | null = null;
       if (dynamicSheets.length) {
         if (!fileBuffer) throw new Error('أعد اختيار الملف قبل الاستيراد.');
-        dynamicOutcome = dynamicService.importSheets(
-          fileBuffer,
+        dynamicOutcome = await dynamicImportDomain.create().importSheets(
+          arrayBufferToBase64(fileBuffer),
           fileName,
           dynamicSheets.map(item => item.sheet),
           sheetImports.length === 1 ? dynamicName : undefined,
@@ -381,7 +387,7 @@ export const DataImportPage: React.FC = () => {
         importPriority[left.data.entity as Exclude<ImportEntity, 'dynamic'>]
         - importPriority[right.data.entity as Exclude<ImportEntity, 'dynamic'>]);
       for (const item of orderedErpSheets) {
-        const outcome = service.import(item.data, {
+        const outcome = await service.import(item.data, {
           allowInitialBalances: allowBalances,
           allowProductStock: allowStock,
           openingStockWarehouseId,

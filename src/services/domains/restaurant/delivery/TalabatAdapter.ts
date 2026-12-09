@@ -69,7 +69,7 @@ export class TalabatAdapter extends BaseDeliveryAdapter {
 
       if (!response.ok) {
         const errorText = await response.text();
-        throw new Error(`Talabat API error: ${response.status} ${response.statusText} - ${errorText}`);
+        throw new Error(`خطأ في واجهة طلبات: ${response.status} ${response.statusText} - ${errorText}`);
       }
 
       const data = await response.json();
@@ -81,7 +81,7 @@ export class TalabatAdapter extends BaseDeliveryAdapter {
       if (error instanceof Error) {
         throw error;
       }
-      throw new Error('Failed to push status update to Talabat');
+      throw new Error('تعذّر إرسال تحديث الحالة إلى طلبات');
     }
   }
 }

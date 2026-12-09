@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useContext } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { createRoutedCashierService } from '../../../services/domains/finance/financeLanOps';
 import {
   OperationsShiftService,
@@ -137,9 +138,13 @@ export function useCashier() {
     expenses, categories, isLoading, isOpenShiftModal, setIsOpenShiftModal,
     isCloseShiftModal, setIsCloseShiftModal, isExpenseModalOpen, setIsExpenseModalOpen,
     notification, setNotification, expectedEndingCash, loadData, openShift, closeShift, addExpense,
-    saveSchedule: () => {
-      cashierService.saveShiftAutoCloseSchedule(autoCloseEnabled, autoCloseTime);
-      showNotification('success', `تم حفظ جدول إغلاق الورديات عند ${autoCloseTime}.`);
+    saveSchedule: async () => {
+      try {
+        await routeCall('cashier.saveShiftAutoCloseSchedule', cashierService, 'saveShiftAutoCloseSchedule', [autoCloseEnabled, autoCloseTime]);
+        showNotification('success', `تم حفظ جدول إغلاق الورديات عند ${autoCloseTime}.`);
+      } catch (e) {
+        showNotification('error', e instanceof Error ? e.message : 'تعذر حفظ جدول الإغلاق.');
+      }
     },
     suggestedOpeningBalance: (regId: string) => cashierService.getSuggestedOpeningBalance(regId),
   };

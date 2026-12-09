@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { returnReconciliationDomain } from '../../../services/domains/lan/routedDomains';
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw } from 'lucide-react';
 import {
   HistoricalReturnReconciliationService,
@@ -18,7 +19,7 @@ const money = (value: number) =>
   new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(value) || 0) + ' ج';
 
 export const HistoricalReturnReconciliationPanel: React.FC = () => {
-  const service = useMemo(() => new HistoricalReturnReconciliationService(), []);
+  const service = useMemo(() => returnReconciliationDomain.create(), []);
   const ret = useSalesActivityCopy().returns;
   const [rows, setRows] = useState<HistoricalReturnCandidate[]>([]);
   const [forms, setForms] = useState<Record<string, ApprovalForm>>({});
@@ -53,7 +54,7 @@ export const HistoricalReturnReconciliationPanel: React.FC = () => {
     });
   };
 
-  const approve = (candidate: HistoricalReturnCandidate) => {
+  const approve = async (candidate: HistoricalReturnCandidate) => {
     if (!reportReviewId) {
       setError(ret.histReviewFirstError);
       return;
@@ -67,7 +68,7 @@ export const HistoricalReturnReconciliationPanel: React.FC = () => {
     setError(null);
     setNotice(null);
     try {
-      service.approve({
+      await service.approve({
         returnId: candidate.id,
         reviewId: reportReviewId,
         confirmedCashAmount: Number(form.cash),
@@ -89,11 +90,11 @@ export const HistoricalReturnReconciliationPanel: React.FC = () => {
     }
   };
 
-  const saveReportReview = () => {
+  const saveReportReview = async () => {
     setError(null);
     setNotice(null);
     try {
-      const reviewId = service.recordReportReview();
+      const reviewId = await service.recordReportReview();
       setRows(service.listPending());
       setForms({});
       setReportReviewId(reviewId);

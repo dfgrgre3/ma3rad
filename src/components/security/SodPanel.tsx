@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { sodDomain } from '../../services/domains/lan/routedDomains';
 import { ShieldCheck, Wand2 } from 'lucide-react';
 import { useToast } from '../ui/Toast';
 import {
@@ -9,7 +10,7 @@ const MODE_LABEL: Record<SodMode, string> = { OFF: 'غير مفعّلة', BLOCK:
 const MODE_CLS: Record<SodMode, string> = { OFF: 'bg-surface-muted text-muted', BLOCK: 'bg-danger-soft text-danger', OVERRIDE: 'bg-warning-soft text-warning' };
 
 export const SodPanel: React.FC<{ canManage: boolean }> = ({ canManage }) => {
-  const service = useMemo(() => new SegregationOfDutiesService(), []);
+  const service = useMemo(() => sodDomain.create(), []);
   const toast = useToast();
   const [rules, setRules] = useState<SodRule[]>([]);
   const [events, setEvents] = useState<SodEvent[]>([]);
@@ -25,8 +26,8 @@ export const SodPanel: React.FC<{ canManage: boolean }> = ({ canManage }) => {
   }, [service, toast, unreviewed]);
   useEffect(() => { refresh(); }, [refresh]);
 
-  const run = (fn: () => void, ok?: string) => {
-    try { fn(); refresh(); if (ok) toast.success(ok); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); }
+  const run = async (fn: () => unknown | Promise<unknown>, ok?: string) => {
+    try { await fn(); refresh(); if (ok) toast.success(ok); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); }
   };
 
   return (
@@ -36,7 +37,7 @@ export const SodPanel: React.FC<{ canManage: boolean }> = ({ canManage }) => {
           <h3 className="flex items-center gap-2 text-sm font-black"><ShieldCheck className="h-4 w-4 text-success" />فصل المهام (SoD)</h3>
           <p className="text-xs text-muted">قواعد تمنع نفس الشخص من تنفيذ خطوتين متعارضتين على نفس السجل. القواعد غير مفعّلة افتراضيًا (ما عدا منع المنح الذاتي للصلاحيات) كي لا تتعطل المنشآت ذات المستخدم الواحد.</p>
         </div>
-        {canManage && <button onClick={() => run(() => { const n = service.applyRecommendedPreset(); toast.success(`تم تفعيل ${n} قاعدة`); })} className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-bold text-white"><Wand2 className="h-3.5 w-3.5" />تفعيل التوصية (منع)</button>}
+        {canManage && <button onClick={() => run(async () => { const n = await service.applyRecommendedPreset(); toast.success(`تم تفعيل ${n} قاعدة`); })} className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-bold text-white"><Wand2 className="h-3.5 w-3.5" />تفعيل التوصية (منع)</button>}
       </div>
 
       <div className="overflow-x-auto rounded border border-line">
@@ -51,12 +52,12 @@ export const SodPanel: React.FC<{ canManage: boolean }> = ({ canManage }) => {
                     <input disabled={!canManage} type="number" min="0" step="any" placeholder="دائمًا"
                       value={minDraft[r.code] ?? (r.minAmount ?? '')}
                       onChange={(e) => setMinDraft((d) => ({ ...d, [r.code]: e.target.value }))}
-                      onBlur={() => { const v = minDraft[r.code]; if (v === undefined) return; run(() => service.setRule(r.code, { minAmount: v === '' ? null : Number(v) })); setMinDraft((d) => { const n = { ...d }; delete n[r.code]; return n; }); }}
+                      onBlur={() => { const v = minDraft[r.code]; if (v === undefined) return; run(async () => await service.setRule(r.code, { minAmount: v === '' ? null : Number(v) })); setMinDraft((d) => { const n = { ...d }; delete n[r.code]; return n; }); }}
                       className="w-28 rounded border border-line bg-surface-muted px-2 py-1" />
                   ) : '—'}
                 </td>
                 <td className="px-3 py-2">
-                  <select disabled={!canManage} value={r.mode} onChange={(e) => run(() => service.setRule(r.code, { mode: e.target.value as SodMode }), 'تم الحفظ')} className={`rounded px-2 py-1 text-[11px] font-bold ${MODE_CLS[r.mode]}`}>
+                  <select disabled={!canManage} value={r.mode} onChange={(e) => run(async () => await service.setRule(r.code, { mode: e.target.value as SodMode }), 'تم الحفظ')} className={`rounded px-2 py-1 text-[11px] font-bold ${MODE_CLS[r.mode]}`}>
                     {(Object.keys(MODE_LABEL) as SodMode[]).map((m) => <option key={m} value={m} disabled={m === 'OFF' && r.kind === 'SELF_ACTION'}>{MODE_LABEL[m]}</option>)}
                   </select>
                 </td>
@@ -84,7 +85,7 @@ export const SodPanel: React.FC<{ canManage: boolean }> = ({ canManage }) => {
                   <td className="px-3 py-2">{e.reason || '—'}</td>
                   <td className="px-3 py-2">
                     {e.reviewedAt ? <span className="text-success">✓ {e.reviewNote}</span> : (
-                      <button onClick={() => { const note = window.prompt('ملاحظة المراجعة:'); if (note) run(() => service.reviewEvent(e.id, note), 'تمت المراجعة'); }} className="rounded border border-primary px-2 py-1 text-[10px] font-bold text-primary">مراجعة</button>
+                      <button onClick={() => { const note = window.prompt('ملاحظة المراجعة:'); if (note) run(async () => await service.reviewEvent(e.id, note), 'تمت المراجعة'); }} className="rounded border border-primary px-2 py-1 text-[10px] font-bold text-primary">مراجعة</button>
                     )}
                   </td>
                 </tr>

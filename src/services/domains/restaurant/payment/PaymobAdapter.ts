@@ -41,13 +41,13 @@ export class PaymobAdapter extends BasePaymentGatewayAdapter {
 
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(`Paymob authentication failed: ${response.status} ${errorText}`);
+      throw new Error(`فشلت مصادقة Paymob: ${response.status} ${errorText}`);
     }
 
     const data = await response.json();
     const token = data?.token;
     if (!token) {
-      throw new Error('Paymob authentication did not return a token');
+      throw new Error('لم تُرجع مصادقة Paymob رمزاً');
     }
 
     return token;
@@ -97,13 +97,13 @@ export class PaymobAdapter extends BasePaymentGatewayAdapter {
 
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(`Paymob order creation failed: ${response.status} ${errorText}`);
+      throw new Error(`فشل إنشاء طلب Paymob: ${response.status} ${errorText}`);
     }
 
     const data = await response.json();
     const paymobOrderId = data?.id;
     if (!paymobOrderId) {
-      throw new Error('Paymob order creation did not return an order ID');
+      throw new Error('لم يُرجع إنشاء طلب Paymob رقم الطلب');
     }
 
     return paymobOrderId;
@@ -153,13 +153,13 @@ export class PaymobAdapter extends BasePaymentGatewayAdapter {
 
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(`Paymob payment key request failed: ${response.status} ${errorText}`);
+      throw new Error(`فشل طلب مفتاح الدفع من Paymob: ${response.status} ${errorText}`);
     }
 
     const data = await response.json();
     const token = data?.token;
     if (!token) {
-      throw new Error('Paymob payment key request did not return a token');
+      throw new Error('لم يُرجع طلب مفتاح الدفع من Paymob رمزاً');
     }
 
     return token;
@@ -202,7 +202,7 @@ export class PaymobAdapter extends BasePaymentGatewayAdapter {
       if (error instanceof Error) {
         throw error;
       }
-      throw new Error('Failed to create Paymob payment intent');
+      throw new Error('تعذّر إنشاء عملية الدفع عبر Paymob');
     }
   }
 
@@ -253,7 +253,7 @@ export class PaymobAdapter extends BasePaymentGatewayAdapter {
 
       if (!response.ok) {
         const errorText = await response.text();
-        throw new Error(`Paymob transaction verification failed: ${response.status} ${errorText}`);
+        throw new Error(`فشل التحقق من معاملة Paymob: ${response.status} ${errorText}`);
       }
 
       const data = await response.json();
@@ -279,7 +279,7 @@ export class PaymobAdapter extends BasePaymentGatewayAdapter {
       }
       return {
         success: false,
-        error: 'Failed to verify Paymob payment',
+        error: 'تعذّر التحقق من الدفع عبر Paymob',
       };
     }
   }

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { approvalChainDomain } from '../../../services/domains/lan/routedDomains';
 import { Link } from 'react-router-dom';
 import {
   GitBranch, Plus, Trash2, ArrowUp, ArrowDown, UserCheck, Power,
@@ -69,7 +70,7 @@ export const ApprovalWorkflowsPage: React.FC = () => {
   const canManage = can('approvals.settings.manage');
   const canViewInbox = can('ui.approvals.inbox.view');
 
-  const service = useMemo(() => new ApprovalChainService(), []);
+  const service = useMemo(() => approvalChainDomain.create(), []);
   const [templates, setTemplates] = useState<ApprovalChainTemplate[]>([]);
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
   const [selectedId, setSelectedId] = useState<string>('');
@@ -166,7 +167,7 @@ export const ApprovalWorkflowsPage: React.FC = () => {
     });
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!draft || saving) return;
     setSaving(true);
     try {
@@ -185,10 +186,10 @@ export const ApprovalWorkflowsPage: React.FC = () => {
         steps,
       };
       if (draft.id) {
-        service.updateTemplate(draft.id, input);
+        await service.updateTemplate(draft.id, input);
         toast.success('تم حفظ سلسلة الاعتماد');
       } else {
-        const { id } = service.createTemplate(input);
+        const { id } = await service.createTemplate(input);
         toast.success('تم إنشاء سلسلة الاعتماد');
         setSelectedId(id);
         setDraft({ ...draft, id });
@@ -201,9 +202,9 @@ export const ApprovalWorkflowsPage: React.FC = () => {
     }
   };
 
-  const handleToggle = (tpl: ApprovalChainTemplate) => {
+  const handleToggle = async (tpl: ApprovalChainTemplate) => {
     try {
-      service.setTemplateActive(tpl.id, !tpl.isActive);
+      await service.setTemplateActive(tpl.id, !tpl.isActive);
       toast.success(tpl.isActive ? 'تم إيقاف السلسلة' : 'تم تفعيل السلسلة');
       loadTemplates();
       if (draft?.id === tpl.id) updateDraft({ isActive: !tpl.isActive });
@@ -212,10 +213,10 @@ export const ApprovalWorkflowsPage: React.FC = () => {
     }
   };
 
-  const handleDelete = (tpl: ApprovalChainTemplate) => {
+  const handleDelete = async (tpl: ApprovalChainTemplate) => {
     if (!confirm(`حذف سلسلة الاعتماد "${tpl.name}"؟`)) return;
     try {
-      service.deleteTemplate(tpl.id);
+      await service.deleteTemplate(tpl.id);
       toast.success('تم حذف السلسلة');
       if (draft?.id === tpl.id) setDraft(null);
       setSelectedId('');

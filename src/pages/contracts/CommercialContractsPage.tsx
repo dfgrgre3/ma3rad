@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { commercialContractsDomain } from '../../services/domains/lan/routedDomains';
 import { AlertTriangle, FileSignature, Plus, Search } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import {
@@ -19,7 +20,7 @@ const fmt = (n: number) =>
   new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 0 }).format(Math.round(n)) + ' ج';
 
 export const CommercialContractsPage: React.FC = () => {
-  const service = useMemo(() => new CommercialContractService(), []);
+  const service = useMemo(() => commercialContractsDomain.create(), []);
   const [contracts, setContracts] = useState<CommercialContract[]>([]);
   const [search, setSearch] = useState('');
   const [partyFilter, setPartyFilter] = useState<'ALL' | ContractPartyType>('ALL');
@@ -65,10 +66,10 @@ export const CommercialContractsPage: React.FC = () => {
     return diff >= 0 && diff <= 30;
   }).length;
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title.trim() || !form.partyName.trim()) return;
-    const created = service.create({
+    const created = await service.create({
       title: form.title.trim(),
       partyType: form.partyType,
       partyName: form.partyName.trim(),

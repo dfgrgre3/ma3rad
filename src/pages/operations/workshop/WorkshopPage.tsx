@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { workshopDomain } from '../../../services/domains/lan/routedDomains';
 import { CheckCircle2, ClipboardCheck, FileSignature, Plus, RefreshCw, Wrench } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
@@ -45,7 +46,7 @@ const NEXT_ACTION: Partial<Record<WorkOrderStatus, { to: WorkOrderStatus; label:
 const INSP_LABEL: Record<string, string> = { OK: 'سليم', NEEDS_REPAIR: 'يحتاج صيانة', NOT_CHECKED: 'لم يُفحص' };
 
 export const WorkshopPage: React.FC = () => {
-  const service = useMemo(() => new WorkshopService(), []);
+  const service = useMemo(() => workshopDomain.create(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('operations.view') && (can('orders.update') || can('orders.create'));
@@ -69,8 +70,8 @@ export const WorkshopPage: React.FC = () => {
   const [approveModal, setApproveModal] = useState(false);
   const [approveForm, setApproveForm] = useState({ approvedByName: '', notes: '', signatureData: '' });
 
-  const run = useCallback((fn: () => void) => {
-    try { fn(); } catch (e: any) { toast.error('خطأ', e?.message || 'حدث خطأ'); }
+  const run = useCallback(async (fn: () => unknown) => {
+    try { await fn(); } catch (e: any) { toast.error('خطأ', e?.message || 'حدث خطأ'); }
   }, [toast]);
 
   const loadOrders = useCallback(() => {
@@ -175,7 +176,7 @@ export const WorkshopPage: React.FC = () => {
                 {selected.complaint && <p className="mt-2 text-sm bg-[var(--cerami-bg)] rounded-lg p-2"><span className="font-semibold">شكوى العميل: </span>{selected.complaint}</p>}
                 <div className="flex flex-wrap gap-1 mt-3">
                   {(NEXT_ACTION[selected.status] || []).map((a) => (
-                    <Button key={a.to} size="sm" onClick={() => run(() => { service.transitionStatus(selected.id, a.to); refreshDetail(); })}>{a.label}</Button>
+                    <Button key={a.to} size="sm" onClick={() => run(async () => { await service.transitionStatus(selected.id, a.to); refreshDetail(); })}>{a.label}</Button>
                   ))}
                 </div>
               </Card>
@@ -197,7 +198,7 @@ export const WorkshopPage: React.FC = () => {
                         <Button size="sm" variant="secondary" onClick={() => {
                           const el = document.getElementById('new-insp') as HTMLInputElement;
                           if (!el?.value.trim()) return;
-                          run(() => { service.saveInspectionItem({ workOrderId: selected.id, itemName: el.value.trim(), category: 'عام' }); el.value = ''; setInspection(service.getInspectionItems(selected.id)); });
+                          run(async () => { await service.saveInspectionItem({ workOrderId: selected.id, itemName: el.value.trim(), category: 'عام' }); el.value = ''; setInspection(service.getInspectionItems(selected.id)); });
                         }}>+ إضافة</Button>
                       </div>
                     )}
@@ -207,22 +208,22 @@ export const WorkshopPage: React.FC = () => {
                         <span className="flex-1 text-sm">{item.itemName}</span>
                         {canManage ? (
                           <select className={`${selectCls} w-40`} value={item.status}
-                            onChange={(e) => run(() => { service.saveInspectionItem({ id: item.id, workOrderId: item.workOrderId, itemName: item.itemName, category: item.category, status: e.target.value as any, notes: item.notes || undefined }); setInspection(service.getInspectionItems(selected.id)); })}>
+                            onChange={(e) => run(async () => { await service.saveInspectionItem({ id: item.id, workOrderId: item.workOrderId, itemName: item.itemName, category: item.category, status: e.target.value as any, notes: item.notes || undefined }); setInspection(service.getInspectionItems(selected.id)); })}>
                             {Object.entries(INSP_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                           </select>
                         ) : (
                           <span className={`text-xs px-2 py-0.5 rounded-full ${item.status === 'OK' ? 'bg-success-soft text-success' : item.status === 'NEEDS_REPAIR' ? 'bg-danger-soft text-danger' : 'bg-surface-sunken text-muted'}`}>{INSP_LABEL[item.status]}</span>
                         )}
-                        {canManage && <Button size="sm" variant="ghost" onClick={() => run(() => { service.deleteInspectionItem(item.id); setInspection(service.getInspectionItems(selected.id)); })}>×</Button>}
+                        {canManage && <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.deleteInspectionItem(item.id); setInspection(service.getInspectionItems(selected.id)); })}>×</Button>}
                       </div>
                     ))}
                     {inspection.length === 0 && <p className="text-sm text-[var(--cerami-muted)] text-center py-4">لا توجد بنود فحص.</p>}
 
                     {canManage && (
                       <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--cerami-border)]">
-                        <FormField label="التشخيص"><input className={inputCls} defaultValue={selected.diagnosis || ''} onBlur={(e) => service.updateWorkOrder(selected.id, { diagnosis: e.target.value })} /></FormField>
-                        <FormField label="إجمالي العمالة"><input type="number" step="0.01" className={inputCls} defaultValue={selected.laborTotal} onBlur={(e) => run(() => { service.updateWorkOrder(selected.id, { laborTotal: Number(e.target.value) }); refreshDetail(); })} /></FormField>
-                        <FormField label="تاريخ التسليم"><input type="date" className={inputCls} defaultValue={selected.promisedDate || ''} onBlur={(e) => service.updateWorkOrder(selected.id, { promisedDate: e.target.value || undefined })} /></FormField>
+                        <FormField label="التشخيص"><input className={inputCls} defaultValue={selected.diagnosis || ''} onBlur={(e) => run(() => service.updateWorkOrder(selected.id, { diagnosis: e.target.value }))} /></FormField>
+                        <FormField label="إجمالي العمالة"><input type="number" step="0.01" className={inputCls} defaultValue={selected.laborTotal} onBlur={(e) => run(async () => { await service.updateWorkOrder(selected.id, { laborTotal: Number(e.target.value) }); refreshDetail(); })} /></FormField>
+                        <FormField label="تاريخ التسليم"><input type="date" className={inputCls} defaultValue={selected.promisedDate || ''} onBlur={(e) => run(() => service.updateWorkOrder(selected.id, { promisedDate: e.target.value || undefined }))} /></FormField>
                       </div>
                     )}
                   </div>
@@ -243,7 +244,7 @@ export const WorkshopPage: React.FC = () => {
                             <td className="p-2">{currency.format(p.unitPrice)}</td>
                             <td className="p-2 font-semibold">{currency.format(p.quantity * p.unitPrice)}</td>
                             <td className="p-2">{canManage ? (
-                              <select className={`${selectCls} w-32`} value={p.status} onChange={(e) => run(() => { service.updatePartStatus(p.id, e.target.value as any); setParts(service.getWorkOrderParts(selected.id)); refreshDetail(); })}>
+                              <select className={`${selectCls} w-32`} value={p.status} onChange={(e) => run(async () => { await service.updatePartStatus(p.id, e.target.value as any); setParts(service.getWorkOrderParts(selected.id)); refreshDetail(); })}>
                                 <option value="REQUESTED">مطلوبة</option><option value="APPROVED">معتمدة</option><option value="ISSUED">مصروفة</option><option value="RETURNED">مرتجعة</option>
                               </select>
                             ) : p.status}</td>
@@ -292,7 +293,7 @@ export const WorkshopPage: React.FC = () => {
 
       {/* New work order modal */}
       <Modal open={orderModal} onClose={() => setOrderModal(false)} title="أمر عمل صيانة جديد" size="lg"
-        footer={<div className="flex gap-2 justify-end"><Button variant="ghost" onClick={() => setOrderModal(false)}>إلغاء</Button><Button onClick={() => run(() => { service.createWorkOrder({ branchId: '', customerId: orderForm.customerId || undefined, vehiclePlate: orderForm.vehiclePlate, vehicleMake: orderForm.vehicleMake || undefined, vehicleModel: orderForm.vehicleModel || undefined, vehicleYear: orderForm.vehicleYear ? Number(orderForm.vehicleYear) : undefined, vin: orderForm.vin || undefined, odometerKm: orderForm.odometerKm ? Number(orderForm.odometerKm) : undefined, complaint: orderForm.complaint || undefined, promisedDate: orderForm.promisedDate || undefined }); setOrderModal(false); loadOrders(); })}>إنشاء</Button></div>}>
+        footer={<div className="flex gap-2 justify-end"><Button variant="ghost" onClick={() => setOrderModal(false)}>إلغاء</Button><Button onClick={() => run(async () => { await service.createWorkOrder({ branchId: '', customerId: orderForm.customerId || undefined, vehiclePlate: orderForm.vehiclePlate, vehicleMake: orderForm.vehicleMake || undefined, vehicleModel: orderForm.vehicleModel || undefined, vehicleYear: orderForm.vehicleYear ? Number(orderForm.vehicleYear) : undefined, vin: orderForm.vin || undefined, odometerKm: orderForm.odometerKm ? Number(orderForm.odometerKm) : undefined, complaint: orderForm.complaint || undefined, promisedDate: orderForm.promisedDate || undefined }); setOrderModal(false); loadOrders(); })}>إنشاء</Button></div>}>
         <div className="grid grid-cols-2 gap-3">
           <FormField label="العميل"><select className={selectCls} value={orderForm.customerId} onChange={(e) => setOrderForm({ ...orderForm, customerId: e.target.value })}><option value="">— نقدي —</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></FormField>
           <FormField label="لوحة السيارة" required><input className={inputCls} value={orderForm.vehiclePlate} onChange={(e) => setOrderForm({ ...orderForm, vehiclePlate: e.target.value })} placeholder="مثال: أ ب ج 1234" /></FormField>
@@ -308,7 +309,7 @@ export const WorkshopPage: React.FC = () => {
 
       {/* Part modal */}
       <Modal open={partModal} onClose={() => setPartModal(false)} title="إضافة قطعة / خدمة" size="sm"
-        footer={<div className="flex gap-2 justify-end"><Button variant="ghost" onClick={() => setPartModal(false)}>إلغاء</Button><Button onClick={() => run(() => { if (selected) { const prod = products.find((p) => p.id === partForm.productId); service.addPart({ workOrderId: selected.id, productId: partForm.productId || undefined, partName: partForm.partName || prod?.name || '', quantity: Number(partForm.quantity), unitPrice: Number(partForm.unitPrice) }); setPartModal(false); refreshDetail(); } })}>إضافة</Button></div>}>
+        footer={<div className="flex gap-2 justify-end"><Button variant="ghost" onClick={() => setPartModal(false)}>إلغاء</Button><Button onClick={() => run(async () => { if (selected) { const prod = products.find((p) => p.id === partForm.productId); await service.addPart({ workOrderId: selected.id, productId: partForm.productId || undefined, partName: partForm.partName || prod?.name || '', quantity: Number(partForm.quantity), unitPrice: Number(partForm.unitPrice) }); setPartModal(false); refreshDetail(); } })}>إضافة</Button></div>}>
         <div className="space-y-3">
           <FormField label="منتج من المخزون (اختياري)"><select className={selectCls} value={partForm.productId} onChange={(e) => { const p = products.find((x) => x.id === e.target.value); setPartForm({ ...partForm, productId: e.target.value, partName: p?.name || partForm.partName, unitPrice: p ? String(p.sellingPriceM2 ?? 0) : partForm.unitPrice }); }}><option value="">— قطعة يدوية —</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></FormField>
           <FormField label="اسم القطعة / الخدمة" required><input className={inputCls} value={partForm.partName} onChange={(e) => setPartForm({ ...partForm, partName: e.target.value })} /></FormField>
@@ -321,7 +322,7 @@ export const WorkshopPage: React.FC = () => {
 
       {/* Approval modal */}
       <Modal open={approveModal} onClose={() => setApproveModal(false)} title="اعتماد العميل — توقيع" size="md"
-        footer={<div className="flex gap-2 justify-end"><Button variant="ghost" onClick={() => setApproveModal(false)}>إلغاء</Button><Button onClick={() => run(() => { if (selected) { service.approveWorkOrder(selected.id, { approvedByName: approveForm.approvedByName, notes: approveForm.notes, signatureData: approveForm.signatureData || undefined }); setApproveModal(false); refreshDetail(); } })}>تسجيل الاعتماد</Button></div>}>
+        footer={<div className="flex gap-2 justify-end"><Button variant="ghost" onClick={() => setApproveModal(false)}>إلغاء</Button><Button onClick={() => run(async () => { if (selected) { await service.approveWorkOrder(selected.id, { approvedByName: approveForm.approvedByName, notes: approveForm.notes, signatureData: approveForm.signatureData || undefined }); setApproveModal(false); refreshDetail(); } })}>تسجيل الاعتماد</Button></div>}>
         <div className="space-y-3">
           <div className="bg-[var(--cerami-bg)] rounded-lg p-3 text-sm">
             إجمالي أمر العمل المعتمد: <strong className="text-lg">{currency.format(selected?.grandTotal ?? 0)}</strong>

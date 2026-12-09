@@ -1,4 +1,5 @@
 ﻿import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { approvalPolicyDomain, approvalChainDomain } from '../../../services/domains/lan/routedDomains';
 import { AlertCircle, CheckCircle2, Loader2, Plus, Save, Search, Trash2 } from 'lucide-react';
 import { APPROVAL_OPERATIONS, ApprovalPolicyService, type ApprovalPolicy, type ApprovalOperationDefinition } from '../../../services/domains/approvals/ApprovalPolicyService';
 import { ApprovalChainService, type ApprovalChainTemplate, type ChainScopeType } from '../../../services/domains/approvals/ApprovalChainService';
@@ -25,8 +26,8 @@ interface StepDraft {
 const emptyStep = (): StepDraft => ({ approverKind: 'ROLE', approverRole: '', approverEmployeeId: '', label: '' });
 
 export const ApprovalSettingsPage: React.FC = () => {
-  const service = useMemo(() => new ApprovalPolicyService(), []);
-  const chainService = useMemo(() => new ApprovalChainService(), []);
+  const service = useMemo(() => approvalPolicyDomain.create(), []);
+  const chainService = useMemo(() => approvalChainDomain.create(), []);
   const canManage = PermissionService.can(AuthService.getCurrentUser(), 'approvals.settings.manage');
   const [policies, setPolicies] = useState<PolicyMap>({});
   const [roles, setRoles] = useState<RoleOption[]>([]);
@@ -67,13 +68,13 @@ export const ApprovalSettingsPage: React.FC = () => {
     ...current,
     [operationCode]: { ...current[operationCode], ...patch },
   }));
-  const save = (operation: ApprovalOperationDefinition) => {
+  const save = async (operation: ApprovalOperationDefinition) => {
     const policy = policies[operation.code];
     if (!policy) return;
     setSavingCode(operation.code);
     setMessage(null);
     try {
-      service.setPolicy(policy);
+      await service.setPolicy(policy);
       setMessage({ ok: true, text: `تم حفظ سياسة «${operation.label}».` });
     } catch (error) {
       setMessage({ ok: false, text: error instanceof Error ? error.message : String(error) });
@@ -83,10 +84,10 @@ export const ApprovalSettingsPage: React.FC = () => {
     `${operation.label} ${operation.category} ${operation.code}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const categories = [...new Set(visibleOperations.map(({ category }) => category))];
 
-  const saveChain = () => {
+  const saveChain = async () => {
     setMessage(null);
     try {
-      chainService.createTemplate({
+      await chainService.createTemplate({
         name: chainName,
         scopeType: chainScope,
         scopeId: chainScope === 'GLOBAL' ? null : chainScopeId,
@@ -108,19 +109,19 @@ export const ApprovalSettingsPage: React.FC = () => {
     }
   };
 
-  const toggleChain = (template: ApprovalChainTemplate) => {
+  const toggleChain = async (template: ApprovalChainTemplate) => {
     try {
-      chainService.setTemplateActive(template.id, !template.isActive);
+      await chainService.setTemplateActive(template.id, !template.isActive);
       reloadChains();
     } catch (error) {
       setMessage({ ok: false, text: error instanceof Error ? error.message : String(error) });
     }
   };
 
-  const removeChain = (template: ApprovalChainTemplate) => {
+  const removeChain = async (template: ApprovalChainTemplate) => {
     if (!window.confirm(`حذف سلسلة «${template.name}»؟`)) return;
     try {
-      chainService.deleteTemplate(template.id);
+      await chainService.deleteTemplate(template.id);
       reloadChains();
     } catch (error) {
       setMessage({ ok: false, text: error instanceof Error ? error.message : String(error) });

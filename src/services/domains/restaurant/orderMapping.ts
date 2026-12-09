@@ -31,6 +31,15 @@ export interface OrderRow {
   deliveryFeeMinor: number;
   deliveryLat: number | null;
   deliveryLng: number | null;
+  scheduledAt?: string | null;
+  vehicleInfo?: string | null;
+  roomNumber?: string | null;
+  eventGuests?: number | null;
+  depositMinor?: number | null;
+  packagingFeeMinor?: number | null;
+  packagingNotes?: string | null;
+  deliveryInstructions?: string | null;
+  readyStatus?: string | null;
   couponCode: string | null;
   discountMinor: number;
   serviceChargeMinor: number;
@@ -56,6 +65,9 @@ export const ORDER_SELECT = `
          o.delivery_zone AS deliveryZone, o.delivery_address AS deliveryAddress,
          o.delivery_phone AS deliveryPhone, o.delivery_fee_minor AS deliveryFeeMinor,
          o.delivery_lat AS deliveryLat, o.delivery_lng AS deliveryLng,
+         o.scheduled_at AS scheduledAt, o.vehicle_info AS vehicleInfo, o.room_number AS roomNumber,
+         o.event_guests AS eventGuests, o.deposit_minor AS depositMinor, o.packaging_fee_minor AS packagingFeeMinor, o.packaging_notes AS packagingNotes,
+         o.delivery_instructions AS deliveryInstructions, o.ready_status AS readyStatus,
          o.coupon_code AS couponCode, o.discount_minor AS discountMinor,
          o.service_charge_minor AS serviceChargeMinor, o.tax_minor AS taxMinor,
          o.invoice_id AS invoiceId, i.invoice_number AS invoiceNumber,
@@ -75,7 +87,7 @@ export function mapOrderRow(row: OrderRow, items: RestaurantOrderItem[]): Restau
   const serviceCharge = major(row.serviceChargeMinor);
   const tax = major(row.taxMinor);
   const deliveryFee = major(row.deliveryFeeMinor);
-  const total = round2(subtotal - discount + serviceCharge + tax + deliveryFee);
+  const total = round2(subtotal - discount + serviceCharge + tax + deliveryFee + major(row.packagingFeeMinor ?? 0));
   return {
     id: row.id,
     orderNumber: row.orderNumber,
@@ -105,6 +117,17 @@ export function mapOrderRow(row: OrderRow, items: RestaurantOrderItem[]): Restau
     deliveryFee,
     deliveryLat: row.deliveryLat ?? null,
     deliveryLng: row.deliveryLng ?? null,
+    typeDetails: {
+      scheduledAt: row.scheduledAt ?? null,
+      vehicleInfo: row.vehicleInfo ?? null,
+      roomNumber: row.roomNumber ?? null,
+      eventGuests: row.eventGuests ?? null,
+      depositMinor: row.depositMinor ?? 0,
+      packagingFeeMinor: row.packagingFeeMinor ?? 0,
+      packagingNotes: row.packagingNotes ?? null,
+      deliveryInstructions: row.deliveryInstructions ?? null,
+      readyStatus: (row.readyStatus as 'PREPARING' | 'READY' | 'HANDED_OVER') ?? 'PREPARING',
+    },
     couponCode: row.couponCode,
     discountMinor: row.discountMinor,
     serviceChargeMinor: row.serviceChargeMinor,

@@ -17,10 +17,13 @@ export class PermissionSeeder {
   public static seed(): void {
     const db = DatabaseManager.getInstance();
     PermissionSeeder.seedPermissionCatalog(db);
-    PermissionSeeder.seedBuiltInRoles(db);
-    PermissionSeeder.seedRoleDefaults(db);
-    // الأدوار المخصصة التي أُنشئت قبل الترقية تحتاج أيضاً إلى الصلاحيات الدقيقة.
-    PermissionSeeder.backfillAllRolesGranular(db);
+    // Roles and their grants are Host-owned on a LAN client replica (the snapshot carries them).
+    if (!DatabaseManager.isReplicaGuardEnabled()) {
+      PermissionSeeder.seedBuiltInRoles(db);
+      PermissionSeeder.seedRoleDefaults(db);
+      // الأدوار المخصصة التي أُنشئت قبل الترقية تحتاج أيضاً إلى الصلاحيات الدقيقة.
+      PermissionSeeder.backfillAllRolesGranular(db);
+    }
     PermissionSeeder.seedScreenPermissions(db);
   }
 

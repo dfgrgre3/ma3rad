@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { packagingDomain } from '../../../services/domains/lan/routedDomains';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { Boxes, Package, Plus, Printer } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Modal } from '../../../components/ui/Modal';
@@ -32,7 +34,7 @@ const emptyForm = {
 };
 
 export const PackagingPage: React.FC = () => {
-  const service = useMemo(() => new PackagingService(), []);
+  const service = useMemo(() => packagingDomain.create(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('inventory.issue') || can('manufacturing.orders.execute');
@@ -81,13 +83,13 @@ export const PackagingPage: React.FC = () => {
     } catch { setLists([]); }
   }, [can]);
 
-  const run = (fn: () => void, ok?: string) => {
-    try { fn(); refresh(); if (ok) toast.success(ok); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); }
+  const run = async (fn: () => unknown, ok?: string) => {
+    try { await fn(); refresh(); if (ok) toast.success(ok); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); }
   };
   const open = (id: string) => {
     try { const u = service.getUnit(id); setActive(u); setReason(''); setParentId(''); setPreview(null); } catch (e: any) { toast.error(e?.message || 'تعذر فتح الوحدة'); }
   };
-  const act = (fn: () => LoadUnitTree, ok: string) => run(() => { const u = fn(); setActive(service.getUnit(u.id === active?.id ? u.id : active!.id)); }, ok);
+  const act = (fn: () => LoadUnitTree | Promise<LoadUnitTree>, ok: string) => run(async () => { const u = await fn(); setActive(service.getUnit(u.id === active?.id ? u.id : active!.id)); }, ok);
 
   const containers = units.filter((u) => u.status === 'OPEN' && !u.productId && u.qty === 0 && u.id !== active?.id && u.warehouseId === active?.warehouseId);
 
@@ -95,10 +97,10 @@ export const PackagingPage: React.FC = () => {
     if (!active) return;
     try { setPreview(service.getLabel(active.id, templateId || undefined)); } catch (e: any) { toast.error(e?.message || 'تعذر توليد الملصق'); }
   };
-  const doPrint = () => {
+  const doPrint = async () => {
     if (!active) return;
     try {
-      const { label } = service.recordPrint(active.id, { templateId: templateId || undefined, copies: Number(copies), reason });
+      const { label } = await service.recordPrint(active.id, { templateId: templateId || undefined, copies: Number(copies), reason });
       setPrinting({ payload: label, copies: Number(copies) });
       setTimeout(() => { window.print(); setPrinting(null); }, 100);
       setActive(service.getUnit(active.id)); setReason(''); refresh();
@@ -235,7 +237,7 @@ export const PackagingPage: React.FC = () => {
           </div>
         )}
         {canAdmin && (
-          <form onSubmit={(e) => { e.preventDefault(); run(() => { service.setCompanyPrefix(prefix); setPrefix(''); }, 'تم حفظ البادئة (تسري على الوحدات الجديدة)'); }} className="flex flex-wrap items-center gap-2 text-xs">
+          <form onSubmit={(e) => { e.preventDefault(); run(async () => { await routeCall('packaging.setCompanyPrefix', service, 'setCompanyPrefix', [prefix]); setPrefix(''); }, 'تم حفظ البادئة (تسري على الوحدات الجديدة)'); }} className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-muted">بادئة GS1 الحالية: <b className="font-mono">{settings.companyPrefix}</b></span>
             <input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="بادئة جديدة (7–10 أرقام)" className="w-48 rounded border border-line bg-surface-muted px-2 py-1" />
             <button type="submit" disabled={!prefix} className="rounded border border-primary px-3 py-1 font-bold text-primary disabled:opacity-40">تعيين</button>
@@ -250,8 +252,8 @@ export const PackagingPage: React.FC = () => {
       </div>
 
       <Modal open={showForm} onClose={() => setShowForm(false)} title="وحدة تحميل جديدة" size="lg">
-        <form onSubmit={(e) => { e.preventDefault(); run(() => {
-          const u = service.createUnit({
+        <form onSubmit={(e) => { e.preventDefault(); run(async () => {
+          const u = await service.createUnit({
             unitType: form.unitType, warehouseId: form.warehouseId, productId: form.productId || undefined, qty: form.qty === '' ? undefined : Number(form.qty),
             lotRef: form.lotRef, productionDate: form.productionDate || undefined, expiryDate: form.expiryDate || undefined,
             netWeightKg: form.netWeightKg === '' ? undefined : Number(form.netWeightKg), tareWeightKg: form.tareWeightKg === '' ? undefined : Number(form.tareWeightKg),

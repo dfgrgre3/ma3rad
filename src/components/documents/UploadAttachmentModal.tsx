@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { documentsDomain } from '../../services/domains/lan/routedDomains';
 import { FileUp, Loader2, Paperclip, X } from 'lucide-react';
 import { AuthService } from '../../services/domains/auth/AuthService';
 import { PermissionService } from '../../services/domains/auth/PermissionService';
@@ -47,7 +48,7 @@ export const UploadAttachmentModal: React.FC<{
   onDone: () => void;
 }> = ({ open, onClose, linkType, linkedId, linkedLabel, onDone }) => {
   const toast = useToast();
-  const service = useMemo(() => new DocumentService(), []);
+  const service = useMemo(() => documentsDomain.create(), []);
   const user = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(user, 'ui.documents.documents.create');
   const canLink = PermissionService.can(user, 'ui.documents.documents.update');
@@ -102,7 +103,7 @@ export const UploadAttachmentModal: React.FC<{
     setSaving(true);
     setError('');
     try {
-      const created = service.createDocument({
+      const created = await service.createDocument({
         companyId,
         title: title.trim(),
         category,
@@ -116,7 +117,7 @@ export const UploadAttachmentModal: React.FC<{
         },
       });
       if (canLink) {
-        service.linkDocument(created.id, linkType, linkedId);
+        await service.linkDocument(created.id, linkType, linkedId);
       }
       toast.success('تم رفع المرفق وربطه.', created.documentNumber);
       onDone();

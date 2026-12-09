@@ -1,5 +1,6 @@
 import { localDateString } from '../../../utils/shared/date';
 import { BackupServicePart01 } from './BackupServicePart01';
+import { readDeviceSetting, writeDeviceSetting } from '../../domains/config/deviceSettings';
 
 export class BackupServicePart02 extends BackupServicePart01 {
   public async cleanupOldBackups(retentionDays = 90, maxCount = 50): Promise<{ deleted: number; errors: string[] }> {
@@ -64,10 +65,10 @@ export class BackupServicePart02 extends BackupServicePart01 {
 
 public getRetentionSettings(): { retentionDays: number; maxBackups: number } {
     const retentionDays = Number(
-      this.db.query<{ value: string }>(`SELECT value FROM system_settings WHERE key='backupRetentionDays'`)[0]?.value || '90'
+      readDeviceSetting(this.db, 'backupRetentionDays') || '90'
     );
     const maxBackups = Number(
-      this.db.query<{ value: string }>(`SELECT value FROM system_settings WHERE key='backupMaxCount'`)[0]?.value || '50'
+      readDeviceSetting(this.db, 'backupMaxCount') || '50'
     );
     if (!Number.isInteger(retentionDays) || retentionDays < 1 ||
       !Number.isInteger(maxBackups) || maxBackups < 1) {
@@ -81,7 +82,7 @@ public setRetentionSettings(retentionDays: number, maxBackups: number): void {
       !Number.isInteger(maxBackups) || maxBackups < 1) {
       throw new Error('Backup retention settings must be positive integers.');
     }
-    this.db.run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('backupRetentionDays', ?)`, [retentionDays.toString()]);
-    this.db.run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('backupMaxCount', ?)`, [maxBackups.toString()]);
+    writeDeviceSetting(this.db, 'backupRetentionDays', retentionDays.toString());
+    writeDeviceSetting(this.db, 'backupMaxCount', maxBackups.toString());
   }
 }

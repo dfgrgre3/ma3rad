@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
 import { Plus, MapPin, UserCheck, PackageCheck, XCircle, Phone, Map as MapIcon, Undo2, AlertTriangle, MessageCircle } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
@@ -18,6 +19,7 @@ import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { isWhatsAppConfigured, sendWhatsAppText } from '../../../services/domains/restaurant/WhatsAppService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
+import { createRoutedRestaurantDeliveryService } from '../../../services/domains/restaurant/restaurantDeliveryLanOps';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const STATUS_LABEL: Record<RestaurantDeliveryStatus, string> = {
@@ -79,7 +81,7 @@ export const RestaurantDeliveryPage: React.FC = () => {
   const canManage = can('restaurant.delivery.manage');
   const canAssign = can('restaurant.delivery.assign');
   const canZoneManage = can('restaurant.delivery.manage');
-  const service = useMemo(() => new RestaurantDeliveryService(), []);
+  const service = useMemo(() => createRoutedRestaurantDeliveryService(), []);
   const [tab, setTab] = useState<'orders' | 'zones'>('orders');
   const [statusFilter, setStatusFilter] = useState<RestaurantDeliveryStatus | 'ALL'>('ALL');
   const [loading, setLoading] = useState(true);
@@ -110,23 +112,23 @@ export const RestaurantDeliveryPage: React.FC = () => {
   useEffect(() => { load(); }, [statusFilter]);
   const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
 
-  const saveZone = () => {
+  const saveZone = async () => {
     if (!zoneForm) return;
     setBusy(true);
     try {
-      service.saveZone(zoneForm);
+      await service.saveZone(zoneForm);
       toast.success('تم حفظ المنطقة');
       setZoneForm(null); load();
     } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
     finally { setBusy(false); }
   };
 
-  const assignDriver = () => {
+  const assignDriver = async () => {
     if (!driverForm) return;
     setBusy(true);
     try {
       if (!driverForm.driverId) throw new Error('اختر المندوب.');
-      service.assignDriverById(driverForm.deliveryId, driverForm.driverId);
+      await service.assignDriverById(driverForm.deliveryId, driverForm.driverId);
       toast.success(driverForm.changing ? 'تم تغيير المندوب' : 'تم تعيين المندوب');
       setDriverForm(null); load();
     } catch (e: any) { toast.error('تعذر التعيين', e?.message); }
@@ -146,7 +148,7 @@ export const RestaurantDeliveryPage: React.FC = () => {
   };
 
   /** Fire-and-forget WhatsApp Cloud API notification when configured. */
-  const notifyStatusWhatsApp = (o: RestaurantDeliveryOrder, status: RestaurantDeliveryStatus) => {
+  const notifyStatusWhatsApp = async (o: RestaurantDeliveryOrder, status: RestaurantDeliveryStatus) => {
     if (!o.phone) return;
     void (async () => {
       if (!(await isWhatsAppConfigured())) return;
@@ -158,11 +160,11 @@ export const RestaurantDeliveryPage: React.FC = () => {
   const shownOrders = orders.filter((o) => !search.trim()
     || `${o.orderNumber} ${o.customerName} ${o.phone ?? ''} ${o.driverName ?? ''}`.toLowerCase().includes(search.trim().toLowerCase()));
 
-  const submitPrompt = (value: string) => {
+  const submitPrompt = async (value: string) => {
     if (!prompt) return;
     const to = prompt.kind === 'proof' ? 'DELIVERED' : prompt.kind === 'fail' ? 'FAILED' : 'CANCELLED';
     try {
-      service.updateDeliveryStatus(prompt.id, to, value || undefined);
+      await service.updateDeliveryStatus(prompt.id, to, value || undefined);
       const order = orders.find((o) => o.id === prompt.id);
       if (order) notifyStatusWhatsApp(order, to);
       load();
@@ -190,10 +192,10 @@ export const RestaurantDeliveryPage: React.FC = () => {
             </Button>
           )}
           {canManage && NEXT[o.status] && (
-            <Button size="sm" variant="primary" onClick={() => {
+            <Button size="sm" variant="primary" onClick={async () => {
               try {
                 const to = NEXT[o.status]!.to;
-                service.updateDeliveryStatus(o.id, to);
+                await service.updateDeliveryStatus(o.id, to);
                 notifyStatusWhatsApp(o, to);
                 load();
               } catch (e: any) { toast.error(e?.message); }
@@ -213,7 +215,7 @@ export const RestaurantDeliveryPage: React.FC = () => {
           )}
           {canManage && o.status === 'FAILED' && (
             <Button size="sm" variant="secondary" leadingIcon={<Undo2 size={13} />}
-              onClick={() => { try { service.updateDeliveryStatus(o.id, 'NEW'); toast.success('أُعيد الطلب للمطعم'); load(); } catch (e: any) { toast.error(e?.message); } }}>إعادة للمطعم</Button>
+              onClick={async () => { try { await service.updateDeliveryStatus(o.id, 'NEW'); toast.success('أُعيد الطلب للمطعم'); load(); } catch (e: any) { toast.error(e?.message); } }}>إعادة للمطعم</Button>
           )}
           {canManage && !['DELIVERED', 'CANCELLED', 'NEW'].includes(o.status) && (
             <Button size="sm" variant="ghost" className="text-danger" leadingIcon={<XCircle size={13} />}
@@ -252,6 +254,7 @@ export const RestaurantDeliveryPage: React.FC = () => {
 
   return (
     <div className="space-y-4 p-6" dir="rtl">
+      <RestaurantTabStrip group="delivery" />
       <PageHeader title="طلبات التوصيل" description="إدارة طلبات التوصيل الداخلي ومناطق التوصيل"
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -293,7 +296,7 @@ export const RestaurantDeliveryPage: React.FC = () => {
       </Card>
 
       <ConfirmModal open={!!deleteZone} title="حذف المنطقة" message={`حذف منطقة «${deleteZone?.name ?? ''}»؟`} confirmLabel="حذف"
-        onConfirm={() => { if (deleteZone) { try { service.deleteZone(deleteZone.id); load(); } catch (e: any) { toast.error(e?.message); } } setDeleteZone(null); }}
+        onConfirm={async () => { if (deleteZone) { try { await service.deleteZone(deleteZone.id); load(); } catch (e: any) { toast.error(e?.message); } } setDeleteZone(null); }}
         onClose={() => setDeleteZone(null)} />
       <PromptModal open={!!prompt} onClose={() => setPrompt(null)} onSubmit={submitPrompt}
         title={prompt?.kind === 'proof' ? 'تأكيد التسليم' : prompt?.kind === 'fail' ? 'تسجيل فشل التسليم' : 'إلغاء / رفض طلب التوصيل'}

@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { branchDomain } from '../../../services/domains/lan/routedDomains';
+import { createRoutedCompanyService } from '../../../services/domains/organization/companyLanOps';
 import {
   Building2, GitBranch, Briefcase, Wallet, MoveRight, Activity, RefreshCw,
   Factory, Users, ListTree, ShieldCheck,
@@ -58,7 +60,8 @@ const ALL_TABS: Tab[] = [
 const service = new EmployeeOrganizationService();
 const routedOrg = createRoutedEmployeeOrganizationService();
 const companyService = new CompanyService();
-const branchService = new BranchService();
+const routedCompanyService = createRoutedCompanyService();
+const branchService = branchDomain.create();
 
 const inputCls = 'w-full rounded-lg border border-line px-3 py-2 text-sm';
 const cardCls = 'bg-surface border border-line rounded-xl p-4 space-y-3';
@@ -198,8 +201,8 @@ export const HrOrganizationPage: React.FC = () => {
     setManagerForms((prev) => ({ ...prev, [departmentId]: { ...managerFormFor(departmentId), ...patch } }));
 
   // ── companies & plants actions ───────────────────────────────────
-  const createCompany = () => run(() => {
-    companyService.createCompany({
+  const createCompany = () => run(async () => {
+    await routedCompanyService.createCompany({
       code: companyForm.code, name: companyForm.name,
       englishName: companyForm.englishName || undefined,
       legalName: companyForm.legalName || undefined,
@@ -218,21 +221,21 @@ export const HrOrganizationPage: React.FC = () => {
     load();
   });
 
-  const updateCompany = (company: Company) => run(() => {
-    companyService.updateCompany(company.id, {
+  const updateCompany = (company: Company) => run(async () => {
+    await routedCompanyService.updateCompany(company.id, {
       name: company.name,
       isActive: company.isActive,
     });
     load();
   });
 
-  const deactivateCompany = (company: Company) => run(() => {
-    companyService.deactivateCompany(company.id);
+  const deactivateCompany = (company: Company) => run(async () => {
+    await routedCompanyService.deactivateCompany(company.id);
     load();
   });
 
-  const createPlant = () => run(() => {
-    branchService.createBranch({
+  const createPlant = () => run(async () => {
+    await branchService.createBranch({
       name: plantForm.name, code: plantForm.code || undefined,
       companyId: plantForm.companyId || undefined,
       address: plantForm.address || undefined,
@@ -247,8 +250,8 @@ export const HrOrganizationPage: React.FC = () => {
     load();
   });
 
-  const savePlant = (plant: Branch) => run(() => {
-    branchService.updateBranch(plant.id, {
+  const savePlant = (plant: Branch) => run(async () => {
+    await branchService.updateBranch(plant.id, {
       name: plant.name, code: plant.code,
       address: plant.address || undefined, phone: plant.phone || undefined,
       taxNumber: plant.taxNumber || undefined, city: plant.city || undefined,
@@ -260,8 +263,8 @@ export const HrOrganizationPage: React.FC = () => {
     load();
   });
 
-  const togglePlantActive = (plant: Branch) => run(() => {
-    branchService.setBranchActive(plant.id, !plant.isActive);
+  const togglePlantActive = (plant: Branch) => run(async () => {
+    await branchService.setBranchActive(plant.id, !plant.isActive);
     load();
   });
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { localDateString } from '../../../utils/shared/date';
 import { useNavigate } from 'react-router-dom';
 import { CalendarCheck, Plus, UserCheck, BellRing, Pencil } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -15,6 +16,7 @@ import { restaurantSettingsService, RESTAURANT_SETTINGS_DEFAULTS, parseClosedDay
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const STATUS_LABEL: Record<RestaurantReservationStatus, string> = {
@@ -31,7 +33,7 @@ interface ResForm {
   occasion: string; deposit: number; notes: string; status: RestaurantReservationStatus;
 }
 const emptyRes: ResForm = {
-  customerName: '', phone: '', guestsCount: 2, reservationDate: new Date().toISOString().slice(0, 10),
+  customerName: '', phone: '', guestsCount: 2, reservationDate: localDateString(),
   reservationTime: '', tableId: '', occasion: '', deposit: 0, notes: '', status: 'PENDING',
 };
 interface WaitForm { customerName: string; phone: string; guestsCount: number; notes: string }
@@ -53,7 +55,7 @@ export const RestaurantReservationsPage: React.FC = () => {
   const [policy, setPolicy] = useState<RestaurantPolicySettings>(RESTAURANT_SETTINGS_DEFAULTS);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateString();
 
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
@@ -106,13 +108,13 @@ export const RestaurantReservationsPage: React.FC = () => {
     return null;
   };
 
-  const saveRes = () => {
+  const saveRes = async () => {
     if (!resForm) return;
     const violation = validateAgainstPolicy(resForm);
     if (violation) { toast.error('مخالف لسياسة الحجز', violation); return; }
     setBusy(true);
     try {
-      service.saveReservation({
+      await routeRestaurant(service, 'saveReservation', {
         id: resForm.id, customerName: resForm.customerName, phone: resForm.phone || undefined,
         guestsCount: resForm.guestsCount, reservationDate: resForm.reservationDate,
         reservationTime: resForm.reservationTime || undefined, tableId: resForm.tableId || null,
@@ -125,11 +127,11 @@ export const RestaurantReservationsPage: React.FC = () => {
     finally { setBusy(false); }
   };
 
-  const saveWait = () => {
+  const saveWait = async () => {
     if (!waitForm) return;
     setBusy(true);
     try {
-      service.addToWaitlist(waitForm);
+      await routeRestaurant(service, 'addToWaitlist', waitForm);
       toast.success('أُضيف لقائمة الانتظار');
       setWaitForm(null); load();
     } catch (e: any) { toast.error('تعذر الإضافة', e?.message); }
@@ -148,22 +150,22 @@ export const RestaurantReservationsPage: React.FC = () => {
     {
       key: 'actions', header: '', render: (r) => (
         <div className="flex flex-wrap gap-1">
-          {r.status === 'PENDING' && <Button size="sm" variant="secondary" onClick={() => { try { service.updateReservationStatus(r.id, 'CONFIRMED'); load(); } catch (e: any) { toast.error(e?.message); } }}>تأكيد</Button>}
-          {['PENDING', 'CONFIRMED'].includes(r.status) && <Button size="sm" variant="primary" leadingIcon={<UserCheck size={13} />} onClick={() => { try { service.updateReservationStatus(r.id, 'SEATED'); load(); } catch (e: any) { toast.error(e?.message); } }}>وصل ✓</Button>}
-          {['PENDING', 'CONFIRMED'].includes(r.status) && <Button size="sm" variant="secondary" onClick={() => {
+          {r.status === 'PENDING' && <Button size="sm" variant="secondary" onClick={async () => { try { await routeRestaurant(service, 'updateReservationStatus', r.id, 'CONFIRMED'); load(); } catch (e: any) { toast.error(e?.message); } }}>تأكيد</Button>}
+          {['PENDING', 'CONFIRMED'].includes(r.status) && <Button size="sm" variant="primary" leadingIcon={<UserCheck size={13} />} onClick={async () => { try { await routeRestaurant(service, 'updateReservationStatus', r.id, 'SEATED'); load(); } catch (e: any) { toast.error(e?.message); } }}>وصل ✓</Button>}
+          {['PENDING', 'CONFIRMED'].includes(r.status) && <Button size="sm" variant="secondary" onClick={async () => {
             try {
-              service.updateReservationStatus(r.id, 'SEATED');
+              await routeRestaurant(service, 'updateReservationStatus', r.id, 'SEATED');
               navigate(`/restaurant/pos?mode=DINE_IN${r.tableId ? `&table=${r.tableId}` : ''}`);
             } catch (e: any) { toast.error(e?.message); }
           }}>تحويل إلى طلب</Button>}
-          {r.status !== 'CANCELLED' && r.status !== 'SEATED' && <Button size="sm" variant="ghost" onClick={() => { try { service.updateReservationStatus(r.id, 'NO_SHOW'); load(); } catch (e: any) { toast.error(e?.message); } }}>لم يحضر</Button>}
+          {r.status !== 'CANCELLED' && r.status !== 'SEATED' && <Button size="sm" variant="ghost" onClick={async () => { try { await routeRestaurant(service, 'updateReservationStatus', r.id, 'NO_SHOW'); load(); } catch (e: any) { toast.error(e?.message); } }}>لم يحضر</Button>}
           <Button size="sm" variant="ghost" iconOnly leadingIcon={<Pencil size={13} />}
             onClick={() => setResForm({
               id: r.id, customerName: r.customerName, phone: r.phone ?? '', guestsCount: r.guestsCount,
               reservationDate: r.reservationDate, reservationTime: r.reservationTime ?? '', tableId: r.tableId ?? '',
               occasion: r.occasion ?? '', deposit: r.depositMinor / 100, notes: r.notes ?? '', status: r.status,
             })} />
-          {r.status !== 'CANCELLED' && <Button size="sm" variant="ghost" className="text-danger" onClick={() => { try { service.updateReservationStatus(r.id, 'CANCELLED'); load(); } catch (e: any) { toast.error(e?.message); } }}>إلغاء</Button>}
+          {r.status !== 'CANCELLED' && <Button size="sm" variant="ghost" className="text-danger" onClick={async () => { try { await routeRestaurant(service, 'updateReservationStatus', r.id, 'CANCELLED'); load(); } catch (e: any) { toast.error(e?.message); } }}>إلغاء</Button>}
         </div>
       ),
     },
@@ -178,9 +180,9 @@ export const RestaurantReservationsPage: React.FC = () => {
     {
       key: 'actions', header: '', render: (w) => (
         <div className="flex gap-1">
-          <Button size="sm" variant="secondary" leadingIcon={<BellRing size={13} />} onClick={() => { try { service.updateWaitlistStatus(w.id, 'NOTIFIED'); load(); } catch (e: any) { toast.error(e?.message); } }}>نداء</Button>
-          <Button size="sm" variant="primary" leadingIcon={<UserCheck size={13} />} onClick={() => { try { service.updateWaitlistStatus(w.id, 'SEATED'); load(); } catch (e: any) { toast.error(e?.message); } }}>أجلس ✓</Button>
-          <Button size="sm" variant="ghost" className="text-danger" onClick={() => { try { service.updateWaitlistStatus(w.id, 'CANCELLED'); load(); } catch (e: any) { toast.error(e?.message); } }}>إلغاء</Button>
+          <Button size="sm" variant="secondary" leadingIcon={<BellRing size={13} />} onClick={async () => { try { await routeRestaurant(service, 'updateWaitlistStatus', w.id, 'NOTIFIED'); load(); } catch (e: any) { toast.error(e?.message); } }}>نداء</Button>
+          <Button size="sm" variant="primary" leadingIcon={<UserCheck size={13} />} onClick={async () => { try { await routeRestaurant(service, 'updateWaitlistStatus', w.id, 'SEATED'); load(); } catch (e: any) { toast.error(e?.message); } }}>أجلس ✓</Button>
+          <Button size="sm" variant="ghost" className="text-danger" onClick={async () => { try { await routeRestaurant(service, 'updateWaitlistStatus', w.id, 'CANCELLED'); load(); } catch (e: any) { toast.error(e?.message); } }}>إلغاء</Button>
         </div>
       ),
     },

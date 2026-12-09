@@ -15,6 +15,7 @@ import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 
 interface TableForm {
   id?: string; tableNumber: number; label: string; capacity: number;
@@ -65,15 +66,14 @@ export const RestaurantTablesPage: React.FC = () => {
 
   const openQr = async (t: RestaurantTable) => {
     try {
-      const token = service.ensureTableQrToken(t.id);
-      const info = await window.ceramisys?.qrMenu?.getInfo?.().catch(() => null);
-      const port = info?.port ?? 47823;
-      const host = info?.addresses?.[0] ?? 'localhost';
-      const url = `http://${host}:${port}/m/${token}`;
+      const token = await routeRestaurant(service, 'ensureTableQrToken', t.id);
+      const { getQrBaseUrl } = await import('../../../services/domains/restaurant/QrMenuBridge');
+      const qrBase = await getQrBaseUrl();
+      const url = `${qrBase.base}/m/${token}`;
       const dataUrl = await QRCode.toDataURL(url, { width: 320, margin: 1 });
       setQrUrl(url);
       setQrDataUrl(dataUrl);
-      setQrServerOn(info ? info.running : null);
+      setQrServerOn(qrBase.running);
       setQrTable(t);
     } catch (e: any) {
       toast.error('تعذر إنشاء رمز QR', e?.message);
@@ -83,7 +83,7 @@ export const RestaurantTablesPage: React.FC = () => {
   const regenerateQr = async () => {
     if (!qrTable) return;
     try {
-      service.regenerateTableQrToken(qrTable.id);
+      await routeRestaurant(service, 'regenerateTableQrToken', qrTable.id);
       toast.success('تم تجديد الرمز — الرمز القديم لم يعد يعمل');
       await openQr(service.getTables().find((t) => t.id === qrTable.id) ?? qrTable);
     } catch (e: any) { toast.error('تعذر تجديد الرمز', e?.message); }
@@ -97,16 +97,44 @@ export const RestaurantTablesPage: React.FC = () => {
     win.document.close();
   };
 
+  /** يطبع أكواد QR لكل الطاولات النشطة المعروضة (حسب القسم/البحث) في ورقة واحدة قابلة للقص. */
+  const printAllQr = async () => {
+    const targets = shownTables.filter((t) => t.isActive);
+    if (!targets.length) { toast.error('لا توجد طاولات نشطة للطباعة'); return; }
+    setBusy(true);
+    try {
+      const { getQrBaseUrl } = await import('../../../services/domains/restaurant/QrMenuBridge');
+      const qrBase = await getQrBaseUrl();
+      const esc = (v: string) => v.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
+      const cards: string[] = [];
+      for (const t of targets) {
+        const token = await routeRestaurant(service, 'ensureTableQrToken', t.id);
+        const img = await QRCode.toDataURL(`${qrBase.base}/m/${token}`, { width: 300, margin: 1 });
+        cards.push(`<div class="card"><h3>${esc(t.label ?? `طاولة ${t.tableNumber}`)}</h3><img src="${img}"><p>امسح الرمز لطلب من القائمة</p>${t.sectionName ? `<small>${esc(t.sectionName)}</small>` : ''}</div>`);
+      }
+      const win = window.open('', '_blank', 'width=900,height=700');
+      if (!win) { toast.error('تعذر فتح نافذة الطباعة'); return; }
+      win.document.write(`<html dir="rtl"><head><title>أكواد QR للطاولات</title><style>
+        body{font-family:Tahoma;margin:12px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+        .card{border:1px dashed #888;border-radius:8px;padding:10px;text-align:center;break-inside:avoid}
+        .card h3{margin:0 0 6px;font-size:16px}.card img{width:100%;max-width:180px}.card p{margin:6px 0 0;font-size:12px}small{color:#666}
+        </style></head><body><div class="grid">${cards.join('')}</div><script>window.onload=function(){window.print();}</script></body></html>`);
+      win.document.close();
+      if (qrBase.running === false) toast.warning('سيرفر QR متوقف', 'فعّله من إعدادات المطعم قبل توزيع الأكواد على الطاولات.');
+    } catch (e: any) { toast.error('تعذر إنشاء الأكواد', e?.message); }
+    finally { setBusy(false); }
+  };
+
   const copyQrUrl = async () => {
     try { await navigator.clipboard.writeText(qrUrl); toast.success('تم نسخ الرابط'); }
     catch { toast.error('تعذر النسخ'); }
   };
 
-  const saveTable = () => {
+  const saveTable = async () => {
     if (!tableModal) return;
     setBusy(true);
     try {
-      service.saveTable({
+      await routeRestaurant(service, 'saveTable', {
         id: tableModal.id, tableNumber: tableModal.tableNumber, label: tableModal.label || undefined,
         capacity: tableModal.capacity, sectionId: tableModal.sectionId || null,
         shape: tableModal.shape, isActive: tableModal.isActive,
@@ -117,21 +145,21 @@ export const RestaurantTablesPage: React.FC = () => {
     finally { setBusy(false); }
   };
 
-  const saveSection = () => {
+  const saveSection = async () => {
     if (!sectionModal) return;
     setBusy(true);
     try {
-      service.saveSection(sectionModal);
+      await routeRestaurant(service, 'saveSection', sectionModal);
       toast.success('تم حفظ القسم');
       setSectionModal(null); load();
     } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
     finally { setBusy(false); }
   };
 
-  const doDeleteSection = () => {
+  const doDeleteSection = async () => {
     if (!deleteSectionTarget) return;
     try {
-      service.deleteSection(deleteSectionTarget.id);
+      await routeRestaurant(service, 'deleteSection', deleteSectionTarget.id);
       toast.success('تم حذف القسم');
       setDeleteSectionTarget(null); load();
     } catch (e: any) { toast.error('تعذر حذف القسم', e?.message); }
@@ -155,7 +183,7 @@ export const RestaurantTablesPage: React.FC = () => {
             onClick={() => setTableModal({ id: t.id, tableNumber: t.tableNumber, label: t.label ?? '', capacity: t.capacity, sectionId: t.sectionId ?? '', shape: t.shape, isActive: t.isActive })} />
           <Button size="sm" variant="ghost" iconOnly title={t.isActive ? 'إيقاف' : 'تفعيل'}
             leadingIcon={<Power size={14} className={t.isActive ? 'text-success' : 'text-muted'} />}
-            onClick={() => { try { service.setTableActive(t.id, !t.isActive); load(); } catch (e: any) { toast.error(e?.message); } }} />
+            onClick={async () => { try { await routeRestaurant(service, 'setTableActive', t.id, !t.isActive); load(); } catch (e: any) { toast.error(e?.message); } }} />
           <Button size="sm" variant="ghost" iconOnly title="QR طلب ذاتي" leadingIcon={<QrCode size={14} />} onClick={() => openQr(t)} />
         </div>
       ),
@@ -186,6 +214,7 @@ export const RestaurantTablesPage: React.FC = () => {
               rows={shownTables.map((t) => ({ num: t.tableNumber, label: t.label ?? '', section: t.sectionName ?? '', capacity: t.capacity, waiter: t.waiterName ?? '',
                 status: !t.isActive ? 'موقوفة' : t.occupied ? 'مشغولة' : t.needsCleaning ? 'للتنظيف' : 'فارغة' }))}
             />
+            <Button variant="secondary" leadingIcon={<QrCode size={16} />} loading={busy} onClick={printAllQr}>طباعة كل أكواد QR</Button>
             <Button variant="secondary" leadingIcon={<Plus size={16} />} onClick={() => setSectionModal({ ...emptySection })}>قسم جديد</Button>
             <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setTableModal({ ...emptyTable })}>طاولة جديدة</Button>
           </div>

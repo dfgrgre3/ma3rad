@@ -1,4 +1,5 @@
 import { routeWrite } from '../../../../services/domains/lan/LanClientService';
+import { approvalsDomain } from '../../../../services/domains/lan/routedDomains';
 import type { CreateSaleDTO } from '../../../../types/sales/serviceTypes';
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { BatchService } from '../../../../services/domains/inventory/BatchService';
@@ -291,7 +292,7 @@ export const usePosCheckout = ({
       const discountPercent = policy.percent;
       if (policy.requiresApproval && !can('sales.approve')) {
         try {
-          const approvalService = new ApprovalService();
+          const approvalService = approvalsDomain.create();
           const cached = discountApprovalRef.current;
           if (cached && Math.abs(cached.amount - approvalDiscount) > 0.01) {
             discountApprovalRef.current = null;
@@ -304,7 +305,8 @@ export const usePosCheckout = ({
             return true;
           }
           discountApprovalRef.current = null;
-          const request = approvalService.createRequest({
+          // Routed to the Host on a LAN client: report the outcome when it arrives, block the sale now.
+          void approvalService.createRequest({
             requestType: 'DISCOUNT',
             title: `اعتماد خصم ${discountPercent.toFixed(1)}% على فاتورة بيع`,
             description: `العميل: ${selectedCustomer?.name ?? ''} — قيمة الخصم ${approvalDiscount} ${CeramicMath.getCurrencySymbol()} من إجمالي ${lineSubtotal} ${CeramicMath.getCurrencySymbol()} (الحد المسموح ${threshold}%).`,
@@ -313,8 +315,11 @@ export const usePosCheckout = ({
             priority: 'HIGH',
             referenceType: 'POS',
             referenceId: selectedCustomer?.id,
+          }).then((request) => {
+            notify(`الخصم يتجاوز الحد المسموح (${threshold}%). تم إرسال طلب اعتماد رقم ${request.requestNumber}`, 'warning');
+          }).catch((error: any) => {
+            notify(error?.message || 'الخصم يتجاوز الحد المسموح ويلزم اعتماد المسؤول', 'error');
           });
-          notify(`الخصم يتجاوز الحد المسموح (${threshold}%). تم إرسال طلب اعتماد رقم ${request.requestNumber}`, 'warning');
         } catch (error: any) {
           notify(error?.message || 'الخصم يتجاوز الحد المسموح ويلزم اعتماد المسؤول', 'error');
         }

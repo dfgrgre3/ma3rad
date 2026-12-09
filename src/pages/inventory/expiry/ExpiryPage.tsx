@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { expiryDomain } from '../../../services/domains/lan/routedDomains';
 import { AlertTriangle, CalendarClock, PackageX, Plus, RefreshCw, ShieldAlert } from 'lucide-react';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -21,7 +22,7 @@ const inputCls = 'ui-input w-full';
 const selectCls = inputCls;
 
 export const ExpiryPage: React.FC = () => {
-  const service = useMemo(() => new ExpiryService(), []);
+  const service = useMemo(() => expiryDomain.create(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('inventory.adjust');
@@ -39,8 +40,8 @@ export const ExpiryPage: React.FC = () => {
   const [lotForm, setLotForm] = useState({ productId: '', warehouseId: '', lotNumber: '', expiryDate: '', quantity: '', receivedDate: '', costPrice: '' });
   const [trackForm, setTrackForm] = useState({ productId: '', alertDays: '30' });
 
-  const run = useCallback((fn: () => void) => {
-    try { fn(); } catch (e: any) { toast.error('خطأ', e?.message || 'حدث خطأ'); }
+  const run = useCallback(async (fn: () => unknown) => {
+    try { await fn(); } catch (e: any) { toast.error('خطأ', e?.message || 'حدث خطأ'); }
   }, [toast]);
 
   const load = useCallback(() => {
@@ -114,7 +115,7 @@ export const ExpiryPage: React.FC = () => {
               { key: 'status', header: 'الحالة', render: (l) => <span className={`px-2 py-0.5 rounded-full text-[11px] ${lotTone(l)}`}>{lotLabel(l)}</span> },
               ...(canManage ? [{
                 key: 'actions', header: '', align: 'center' as const,
-                render: (l: ExpiryLot) => <Button size="sm" variant="ghost" onClick={() => run(() => { service.deleteLot(l.id); load(); })}>حذف</Button>,
+                render: (l: ExpiryLot) => <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.deleteLot(l.id); load(); })}>حذف</Button>,
               }] : []),
             ]}
             emptyTitle="لا توجد تشغيلات — أضف تشغيلة بصلاحية لتفعيل الحظر التلقائي في نقطة البيع."
@@ -124,7 +125,7 @@ export const ExpiryPage: React.FC = () => {
 
       {/* Lot modal */}
       <Modal open={lotModal} onClose={() => setLotModal(false)} title="تشغيلة / دفعة جديدة" size="md"
-        footer={<div className="flex gap-2 justify-end"><Button variant="ghost" onClick={() => setLotModal(false)}>إلغاء</Button><Button onClick={() => run(() => { service.createLot({ productId: lotForm.productId, warehouseId: lotForm.warehouseId || undefined, lotNumber: lotForm.lotNumber || undefined, expiryDate: lotForm.expiryDate, quantity: Number(lotForm.quantity), receivedDate: lotForm.receivedDate || undefined, costPrice: lotForm.costPrice ? Number(lotForm.costPrice) : undefined }); setLotModal(false); load(); })}>حفظ</Button></div>}>
+        footer={<div className="flex gap-2 justify-end"><Button variant="ghost" onClick={() => setLotModal(false)}>إلغاء</Button><Button onClick={() => run(async () => { await service.createLot({ productId: lotForm.productId, warehouseId: lotForm.warehouseId || undefined, lotNumber: lotForm.lotNumber || undefined, expiryDate: lotForm.expiryDate, quantity: Number(lotForm.quantity), receivedDate: lotForm.receivedDate || undefined, costPrice: lotForm.costPrice ? Number(lotForm.costPrice) : undefined }); setLotModal(false); load(); })}>حفظ</Button></div>}>
         <div className="grid grid-cols-2 gap-3">
           <FormField label="المنتج" required><select className={selectCls} value={lotForm.productId} onChange={(e) => setLotForm({ ...lotForm, productId: e.target.value })}><option value="">اختر...</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></FormField>
           <FormField label="المخزن"><select className={selectCls} value={lotForm.warehouseId} onChange={(e) => setLotForm({ ...lotForm, warehouseId: e.target.value })}><option value="">—</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></FormField>
@@ -139,7 +140,7 @@ export const ExpiryPage: React.FC = () => {
 
       {/* Track modal */}
       <Modal open={trackModal} onClose={() => setTrackModal(false)} title="تفعيل تتبع الصلاحية" size="sm"
-        footer={<div className="flex gap-2 justify-end"><Button variant="ghost" onClick={() => setTrackModal(false)}>إلغاء</Button><Button onClick={() => run(() => { service.setExpiryTracking(trackForm.productId, true, Number(trackForm.alertDays)); setTrackModal(false); load(); })}>تفعيل</Button></div>}>
+        footer={<div className="flex gap-2 justify-end"><Button variant="ghost" onClick={() => setTrackModal(false)}>إلغاء</Button><Button onClick={() => run(async () => { await service.setExpiryTracking(trackForm.productId, true, Number(trackForm.alertDays)); setTrackModal(false); load(); })}>تفعيل</Button></div>}>
         <div className="space-y-3">
           <FormField label="المنتج" required><select className={selectCls} value={trackForm.productId} onChange={(e) => setTrackForm({ ...trackForm, productId: e.target.value })}><option value="">اختر...</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></FormField>
           <FormField label="أيام التنبيه قبل الانتهاء"><input type="number" className={inputCls} value={trackForm.alertDays} onChange={(e) => setTrackForm({ ...trackForm, alertDays: e.target.value })} /></FormField>

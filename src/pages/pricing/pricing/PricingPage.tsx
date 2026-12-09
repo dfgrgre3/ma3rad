@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { pricingDomain } from '../../../services/domains/lan/routedDomains';
 import { DataTable } from '../../../components/ui/DataTable';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -33,7 +34,7 @@ export const PricingPage: React.FC = () => {
     PROJECT: pc.priceTypeProject,
   };
   const toast = useToast();
-  const service = useMemo(() => new PricingService(), []);
+  const service = useMemo(() => pricingDomain.create(), []);
   const canManage = usePermission()('pricing.update');
   const [lists, setLists] = useState<PriceList[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -68,12 +69,12 @@ export const PricingPage: React.FC = () => {
     try { setItems(service.getPriceListItems(list.id)); } catch (e: any) { toast.warning(e?.message); }
   };
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage) return;
     setSaving(true);
     try {
-      service.createPriceList({
+      await service.createPriceList({
         name: form.name,
         customerType: form.customerType as any,
         validFrom: form.validFrom || undefined,
@@ -95,12 +96,12 @@ export const PricingPage: React.FC = () => {
     try { service.togglePriceList(list.id, !list.isActive); load(); } catch (e: any) { toast.warning(e?.message); }
   };
 
-  const addItem = (e: React.FormEvent) => {
+  const addItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage) return;
     if (!activeList || !itemForm.productId) return;
     try {
-      service.addPriceListItem({
+      await service.addPriceListItem({
         priceListId: activeList.id,
         productId: itemForm.productId,
         priceM2: Number(itemForm.priceM2),
@@ -115,9 +116,9 @@ export const PricingPage: React.FC = () => {
     }
   };
 
-  const removeItem = (id: string) => {
+  const removeItem = async (id: string) => {
     if (!canManage || !activeList) return;
-    try { service.deletePriceListItem(id); loadItems(activeList); load(); } catch (e: any) { toast.warning(e?.message); }
+    try { await service.deletePriceListItem(id); loadItems(activeList); load(); } catch (e: any) { toast.warning(e?.message); }
   };
 
   const filtered = lists.filter((p) => p.name.includes(search) || p.code.includes(search));

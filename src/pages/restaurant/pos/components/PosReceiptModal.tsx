@@ -17,6 +17,7 @@ interface PosReceiptModalProps {
   invoice: (SalesInvoice & { items: any[] }) | null;
   processing: boolean;
   meta?: { serviceAmt: number; tipAmt: number; roundingAmt: number } | null;
+  taxLines?: Array<{ id: string; name: string; pct: number; amount: number }>;
   onPrint: () => void;
   onSendElectronic: () => void;
   onNewOrder: () => void;
@@ -101,6 +102,9 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = (props) => {
           ))}
         </div>
         <div className="space-y-0.5 rounded-xl bg-[var(--cerami-surface-2,#f7f7f7)] p-3 text-xs">
+          {(props.taxLines ?? []).filter((t) => t.amount > 0).map((t) => (
+            <div key={t.id} className="flex justify-between"><span>{t.name} ({t.pct}%)</span><span>{fmt(t.amount)}</span></div>
+          ))}
           {(props.meta?.tipAmt ?? 0) > 0 && <div className="flex justify-between"><span>الإكرامية</span><span>{fmt(props.meta!.tipAmt)}</span></div>}
           {(props.meta?.roundingAmt ?? 0) > 0 && <div className="flex justify-between"><span>تقريب</span><span>{fmt(props.meta!.roundingAmt)}</span></div>}
           <div className="flex justify-between"><span>الإجمالي</span><span>{fmt(inv.totalAmount)}</span></div>

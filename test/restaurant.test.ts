@@ -507,6 +507,92 @@ test('qr menu: token, public menu, and self-order channel', async () => {
   assert.throws(() => qr.createQrOrder(token, { items: [{ menuItemId: 'nope', quantity: 1 }] }));
 });
 
+test('online ordering: public order lands in inbox, staff accept creates real order', async () => {
+  await boot();
+  const restaurant = new RestaurantService();
+  const menu = new RestaurantMenuService();
+  const qr = new QrMenuService();
+
+  seedProduct('prod_online_meal');
+  const category = menu.saveCategory({ name: 'أونلاين', sortOrder: 1 });
+  const meal = menu.saveMenuItem({ productId: 'prod_online_meal', menuCategoryId: category.id, unitPrice: 40 });
+
+  // معطّل افتراضياً.
+  DatabaseManager.getInstance().run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('restaurant.online_enabled', '0')`);
+  assert.throws(() => qr.getOnlineMenu(), /غير مفعّل/);
+  DatabaseManager.getInstance().run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('restaurant.online_enabled', '1')`);
+
+  const pub = qr.getOnlineMenu();
+  assert.ok(pub.modes.includes('TAKEAWAY'));
+  assert.ok(pub.categories.flatMap((c) => c.items).some((i) => i.id === meal.id));
+
+  // التحقق من المدخلات.
+  assert.throws(() => qr.createOnlineOrder({ mode: 'TAKEAWAY', customerName: 'أ', phone: '01012345678', items: [{ menuItemId: meal.id, quantity: 1 }] }), /الاسم/);
+  assert.throws(() => qr.createOnlineOrder({ mode: 'TAKEAWAY', customerName: 'سارة', phone: '12', items: [{ menuItemId: meal.id, quantity: 1 }] }), /الموبايل/);
+  assert.throws(() => qr.createOnlineOrder({ mode: 'TAKEAWAY', customerName: 'سارة', phone: '01012345678', items: [{ menuItemId: 'nope', quantity: 1 }] }));
+  assert.throws(() => qr.createOnlineOrder({ mode: 'DELIVERY', customerName: 'سارة', phone: '01012345678', items: [{ menuItemId: meal.id, quantity: 1 }] }), /عنوان/);
+
+  const placed = qr.createOnlineOrder({
+    mode: 'TAKEAWAY', customerName: 'سارة', phone: '01012345678',
+    items: [{ menuItemId: meal.id, quantity: 2, notes: 'بدون بصل' }],
+  });
+  assert.match(placed.ref, /^WEB-[A-Z0-9]{8}$/);
+  assert.equal(placed.subtotal, 80);
+  assert.equal(placed.deliveryFee, 0);
+
+  // لا يدخل المطبخ قبل القبول.
+  assert.equal(qr.getOnlineOrderStatus(placed.ref).stage, 'PENDING');
+  const ext = new RestaurantDeliveryService().getExternalOrders().find((o) => o.externalRef === placed.ref)!;
+  assert.equal(ext.platform, 'ONLINE');
+  assert.equal(ext.status, 'NEW');
+  assert.equal(ext.restaurantOrderId, null);
+
+  // قبول الموظف يحوّله لطلب سفري حقيقي بالسعر المحسوب من الخادم.
+  const order = restaurant.acceptExternalOrder(ext.id);
+  assert.equal(order.serviceMode, 'TAKEAWAY');
+  assert.equal(order.channel, 'EXTERNAL');
+  assert.equal(order.guestName, 'سارة');
+  assert.equal(order.items.length, 1);
+  assert.equal(order.items[0].quantity, 2);
+  assert.equal(order.items[0].unitPrice, 40);
+  const after = qr.getOnlineOrderStatus(placed.ref);
+  assert.equal(after.stage, 'PREPARING');
+  assert.equal(after.mode, 'TAKEAWAY');
+
+  // الإضافات تُنقل كإضافات حقيقية لا كملاحظة.
+  const grp = menu.saveModifierGroup({ name: 'إضافات أونلاين', isRequired: false, minSelect: 0, maxSelect: 2 });
+  const mod = menu.saveModifier({ groupId: grp.id, name: 'جبنة إضافية', price: 5 });
+  DatabaseManager.getInstance().run(
+    `INSERT INTO restaurant_item_modifier_map (menu_item_id, group_id) VALUES (?, ?)`,
+    [meal.id, grp.id]
+  );
+  const withMod = qr.createOnlineOrder({
+    mode: 'TAKEAWAY', customerName: 'منى', phone: '01099998888',
+    items: [{ menuItemId: meal.id, quantity: 1, modifierIds: [mod.id] }],
+  });
+  assert.equal(withMod.subtotal, 45);
+  const extMod = new RestaurantDeliveryService().getExternalOrders().find((o) => o.externalRef === withMod.ref)!;
+  const orderMod = restaurant.acceptExternalOrder(extMod.id);
+  assert.equal(orderMod.items[0].unitPrice, 40);
+  assert.equal(orderMod.items[0].modifiers[0].name, 'جبنة إضافية');
+
+  // خارج ساعات العمل يُرفض الطلب.
+  const db = DatabaseManager.getInstance();
+  db.run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('restaurant.closed_days', ?)`, [String(new Date().getDay())]);
+  assert.equal(qr.getOnlineMenu().open, false);
+  assert.throws(() => qr.createOnlineOrder({ mode: 'TAKEAWAY', customerName: 'منى', phone: '01099998888', items: [{ menuItemId: meal.id, quantity: 1 }] }), /مغلق/);
+  db.run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('restaurant.closed_days', '')`);
+
+  assert.throws(() => qr.getOnlineOrderStatus('WEB-ZZZZZZZZ'));
+  assert.throws(() => qr.getOnlineOrderStatus('bad'));
+
+  // حد الطلبات المعلّقة لنفس الرقم.
+  for (let i = 0; i < 3; i += 1) {
+    qr.createOnlineOrder({ mode: 'TAKEAWAY', customerName: 'سارة', phone: '01012345678', items: [{ menuItemId: meal.id, quantity: 1 }] });
+  }
+  assert.throws(() => qr.createOnlineOrder({ mode: 'TAKEAWAY', customerName: 'سارة', phone: '01012345678', items: [{ menuItemId: meal.id, quantity: 1 }] }), /بانتظار التأكيد/);
+});
+
 // ── Business-profile role permissions (regression: billing / waste) ──────────
 
 const RESTAURANT_PROFILE = JSON.parse(

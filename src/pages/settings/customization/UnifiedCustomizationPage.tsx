@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import {
   BookText, FilePlus2, Globe2, LayoutTemplate, Plus, Save, Trash2,
 } from 'lucide-react';
@@ -57,12 +58,12 @@ export const UnifiedCustomizationPage: React.FC = () => {
   };
   void revision; // force re-render on customization change
 
-  const saveTerms = () => {
+  const saveTerms = async () => {
     const entries = Object.entries(termDraft);
     if (entries.length === 0) { toast.info('لا توجد تغييرات للحفظ.'); return; }
     try {
       for (const [key, value] of entries) {
-        CustomizationService.setOverride('terminology', key, value, scope, scope === 'organization' ? '' : scopeId.trim());
+        await routeCall('customization.setOverride', CustomizationService, 'setOverride', ['terminology', key, value, scope, scope === 'organization' ? '' : scopeId.trim()]);
       }
       setTermDraft({});
       toast.success('تم حفظ المصطلحات بنجاح.');
@@ -108,21 +109,21 @@ export const UnifiedCustomizationPage: React.FC = () => {
     }
   };
 
-  const savePage = () => {
+  const savePage = async () => {
     const blocks = parseBlocks();
     if (!blocks) return;
     try {
       if (editing) {
-        CustomizationService.updatePage(editing.id, {
+        await routeCall('customization.updatePage', CustomizationService, 'updatePage', [editing.id, {
           path: form.path, label: form.label, description: form.description,
           icon: form.icon, blocks,
-        });
+        }]);
         toast.success('تم تحديث الصفحة.');
       } else {
-        CustomizationService.createPage({
+        await routeCall('customization.createPage', CustomizationService, 'createPage', [{
           path: form.path, label: form.label, description: form.description,
           icon: form.icon, blocks,
-        });
+        }]);
         toast.success('تم إنشاء الصفحة.');
       }
       startNew();
@@ -132,18 +133,18 @@ export const UnifiedCustomizationPage: React.FC = () => {
     }
   };
 
-  const togglePage = (page: CustomPage) => {
+  const togglePage = async (page: CustomPage) => {
     try {
-      CustomizationService.updatePage(page.id, { enabled: !page.enabled });
+      await routeCall('customization.updatePage', CustomizationService, 'updatePage', [page.id, { enabled: !page.enabled }]);
       refreshPages();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'تعذر تغيير حالة الصفحة.');
     }
   };
 
-  const deletePage = (page: CustomPage) => {
+  const deletePage = async (page: CustomPage) => {
     try {
-      CustomizationService.deletePage(page.id);
+      await routeCall('customization.deletePage', CustomizationService, 'deletePage', [page.id]);
       if (editing?.id === page.id) startNew();
       toast.success('تم حذف الصفحة.');
     } catch (error) {

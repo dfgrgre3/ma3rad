@@ -46,6 +46,8 @@ export interface CreateSaleDTO {
   discountAmount?: number;
   taxPercentage?: number;
   taxAmount?: number;
+  /** Fees (service/delivery/packaging) that also carry the tax rate; added to the taxable base. Restaurant billing only. */
+  taxableFees?: number;
   shippingCost?: number;
   extraFees?: number;
   paidAmount: number;

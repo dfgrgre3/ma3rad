@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { documentCommentsDomain, documentsDomain } from '../../services/domains/lan/routedDomains';
 import { Paperclip, ShieldCheck } from 'lucide-react';
 import { AuthService } from '../../services/domains/auth/AuthService';
 import { PermissionService } from '../../services/domains/auth/PermissionService';
@@ -23,7 +24,7 @@ export const DocumentCommentsSection: React.FC<{ documentType: string; documentI
   documentType, documentId,
 }) => {
   const toast = useToast();
-  const service = useMemo(() => new DocumentCommentsService(), []);
+  const service = useMemo(() => documentCommentsDomain.create(), []);
   const user = AuthService.getCurrentUser();
   const [comments, setComments] = useState<DocumentComment[]>([]);
   const [draft, setDraft] = useState('');
@@ -36,10 +37,10 @@ export const DocumentCommentsSection: React.FC<{ documentType: string; documentI
 
   useEffect(() => { reload(); }, [reload]);
 
-  const submit = () => {
+  const submit = async () => {
     if (!draft.trim()) return;
     try {
-      service.add(documentType, documentId, draft);
+      await service.add(documentType, documentId, draft);
       setDraft('');
       reload();
       toast.success('تمت إضافة التعليق.');
@@ -48,9 +49,9 @@ export const DocumentCommentsSection: React.FC<{ documentType: string; documentI
     }
   };
 
-  const saveEdit = (id: string) => {
+  const saveEdit = async (id: string) => {
     try {
-      service.edit(id, editingBody);
+      await service.edit(id, editingBody);
       setEditingId(null);
       reload();
     } catch (err: any) {
@@ -58,10 +59,10 @@ export const DocumentCommentsSection: React.FC<{ documentType: string; documentI
     }
   };
 
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
     if (!window.confirm('حذف هذا التعليق؟')) return;
     try {
-      service.remove(id);
+      await service.remove(id);
       reload();
     } catch (err: any) {
       toast.error(err?.message || 'تعذر حذف التعليق.');
@@ -132,7 +133,7 @@ export const DocumentAttachmentsSection: React.FC<{
   canLink?: boolean;
 }> = ({ linkType, linkedId, canLink = true }) => {
   const toast = useToast();
-  const service = useMemo(() => new DocumentService(), []);
+  const service = useMemo(() => documentsDomain.create(), []);
   const [linkedDocs, setLinkedDocs] = useState<EnterpriseDocument[]>([]);
   const [linkableDocs, setLinkableDocs] = useState<EnterpriseDocument[]>([]);
   const [linkPick, setLinkPick] = useState('');
@@ -153,10 +154,10 @@ export const DocumentAttachmentsSection: React.FC<{
 
   useEffect(() => { reload(); }, [reload]);
 
-  const linkDocument = () => {
+  const linkDocument = async () => {
     if (!linkPick) return;
     try {
-      service.linkDocument(linkPick, linkType, linkedId);
+      await service.linkDocument(linkPick, linkType, linkedId);
       setLinkPick('');
       reload();
       toast.success('تم ربط المستند.');
@@ -165,9 +166,9 @@ export const DocumentAttachmentsSection: React.FC<{
     }
   };
 
-  const unlinkDocument = (docId: string) => {
+  const unlinkDocument = async (docId: string) => {
     try {
-      service.unlinkDocument(docId);
+      await service.unlinkDocument(docId);
       reload();
       toast.success('تم إلغاء ربط المستند.');
     } catch (err: any) {

@@ -1,4 +1,6 @@
 import bcrypt from 'bcryptjs';
+import { setAuditForwarder } from '../security/auditWriter';
+import { AuditHostOps } from '../security/AuditHostOps';
 import { SodViolationError } from '../security/SodEngine';
 import { SOD_ERROR_PREFIX } from './lanErrors';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
@@ -32,7 +34,18 @@ const listeners = new Set<Listener>();
 
 const api = () => window.ceramisys?.lanClient;
 
-function applyGuard(): void { DatabaseManager.setReplicaGuard(isLanClient()); }
+function applyGuard(): void {
+  const client = isLanClient();
+  DatabaseManager.setReplicaGuard(client);
+  // Audit rows written on a replica would be wiped by the next snapshot: ship them to the Host instead.
+  setAuditForwarder(client
+    ? (entry) => {
+      // Best effort and offline-safe (routeWrite queues it); never let auditing break the action.
+      try { void routeCall('audit.append', new AuditHostOps(), 'append', [entry]).catch(() => undefined); } catch { /* ignore */ }
+      return true;
+    }
+    : null);
+}
 function emit(): void { applyGuard(); listeners.forEach((l) => l()); }
 export function subscribeLanClient(l: Listener): () => void { listeners.add(l); return () => listeners.delete(l); }
 

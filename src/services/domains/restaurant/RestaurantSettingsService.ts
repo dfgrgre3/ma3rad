@@ -23,7 +23,17 @@ export interface RestaurantSettingsValues {
   enableTakeaway: boolean;
   enableDelivery: boolean;
   enableCounter: boolean;
+  enablePickup: boolean;
+  enableDriveThru: boolean;
+  enableCurbside: boolean;
+  enableRoomService: boolean;
+  enableCatering: boolean;
+  enableQrOrder: boolean;
   qrEnabled: boolean;
+  /** Public online ordering page (/o) — pickup/delivery orders land in the external-orders inbox. */
+  onlineEnabled: boolean;
+  /** Branch served by the online page; empty = first branch with an available menu. */
+  onlineBranchId: string;
   qrPort: number;
   qrPublicUrl: string;
   // Working hours
@@ -31,6 +41,9 @@ export interface RestaurantSettingsValues {
   closeTime: string;
   /** Comma-separated weekday numbers (0 = Sunday … 6 = Saturday) the restaurant is closed. */
   closedDays: string;
+  /** Printer (IP or system name) for packing / delivery slips; empty = receipt printer. */
+  packingPrinter: string;
+  deliveryPrinter: string;
   // Receipt
   receiptHeader: string;
   receiptFooter: string;
@@ -38,6 +51,8 @@ export interface RestaurantSettingsValues {
   receiptShowServiceCharge: boolean;
   // Tips & rounding
   tipsEnabled: boolean;
+  /** Waiter commission, % of the billed net (before service/tax/tip); 0 = disabled. */
+  waiterCommissionPct: number;
   /** Comma-separated tip percentages offered at payment, e.g. "5,10,15". */
   tipPresets: string;
   roundingMode: RestaurantRoundingMode;
@@ -75,7 +90,14 @@ export interface RestaurantOperationalSettings {
   enableTakeaway: boolean;
   enableDelivery: boolean;
   enableCounter: boolean;
+  enablePickup: boolean;
+  enableDriveThru: boolean;
+  enableCurbside: boolean;
+  enableRoomService: boolean;
+  enableCatering: boolean;
+  enableQrOrder: boolean;
   tipsEnabled: boolean;
+  waiterCommissionPct: number;
   tipPresets: number[];
   roundingMode: RestaurantRoundingMode;
   receiptHeader: string;
@@ -115,6 +137,44 @@ export interface RestaurantHappyHourConfig {
 
 export const RESTAURANT_HAPPY_HOUR_DEFAULTS: RestaurantHappyHourConfig = {
   enabled: false, discountPct: 20, from: '14:00', until: '17:00',
+};
+
+import { RESTAURANT_TAX_RULES_DEFAULTS, type RestaurantTaxRules } from './restaurantTax';
+import { normalizeTimePriceRule, type RestaurantTimePriceRule } from './timePricing';
+
+/** Manual-discount rules applied at POS checkout. */
+export interface RestaurantDiscountPolicy {
+  /** Max manual discount (% of the billed items) per role code; roles not listed are unlimited. ADMIN/SUPER_ADMIN are never limited. */
+  roleMaxPct: Record<string, number>;
+  /** Allow a manual discount and a coupon on the same bill (default: one discount type per bill). */
+  allowStacking: boolean;
+  /** Reject manual discounts that carry no reason (the POS window always asks for one). */
+  requireReason: boolean;
+  /** Ready-made discounts the cashier can pick in the POS discount window. */
+  presets: RestaurantDiscountPreset[];
+}
+
+export type RestaurantDiscountPresetKind = 'CATEGORY' | 'MEAL' | 'EMPLOYEE' | 'VIP' | 'PAYMENT';
+
+/** A named percentage discount scoped by category, meal, employee, VIP customer or payment method. */
+export interface RestaurantDiscountPreset {
+  id: string;
+  name: string;
+  kind: RestaurantDiscountPresetKind;
+  pct: number;
+  /** CATEGORY: menu category the discount applies to. */
+  menuCategoryId?: string;
+  /** MEAL: menu item the discount applies to. */
+  menuItemId?: string;
+  /** PAYMENT: payment method that unlocks the discount (e.g. CARD, CASH). */
+  paymentMethod?: string;
+  /** VIP: minimum loyalty points balance that qualifies the customer. */
+  vipMinPoints?: number;
+  active: boolean;
+}
+
+export const RESTAURANT_DISCOUNT_POLICY_DEFAULTS: RestaurantDiscountPolicy = {
+  roleMaxPct: {}, allowStacking: false, requireReason: false, presets: [],
 };
 
 /** Named menu with a price adjustment (breakfast/lunch/dinner/aggregators…). */
@@ -176,17 +236,28 @@ export const RESTAURANT_SETTINGS_DEFAULTS: RestaurantSettingsValues = {
   enableTakeaway: true,
   enableDelivery: true,
   enableCounter: true,
-  qrEnabled: false,
+  enablePickup: false,
+  enableDriveThru: false,
+  enableCurbside: false,
+  enableRoomService: false,
+  enableCatering: false,
+  enableQrOrder: false,
+  qrEnabled: true,
+  onlineEnabled: true,
+  onlineBranchId: '',
   qrPort: 47823,
   qrPublicUrl: '',
   openTime: '09:00',
   closeTime: '23:00',
   closedDays: '',
+  packingPrinter: '',
+  deliveryPrinter: '',
   receiptHeader: '',
   receiptFooter: 'شكرًا لزيارتكم',
   receiptShowTax: true,
   receiptShowServiceCharge: true,
   tipsEnabled: false,
+  waiterCommissionPct: 0,
   tipPresets: '5,10,15',
   roundingMode: 'NONE',
   reservationHoldMinutes: 15,
@@ -208,17 +279,28 @@ const SETTINGS_KEYS: Record<keyof RestaurantSettingsValues, string> = {
   enableTakeaway: 'restaurant.enable_takeaway',
   enableDelivery: 'restaurant.enable_delivery',
   enableCounter: 'restaurant.enable_counter',
+  enablePickup: 'restaurant.enable_pickup',
+  enableDriveThru: 'restaurant.enable_drive_thru',
+  enableCurbside: 'restaurant.enable_curbside',
+  enableRoomService: 'restaurant.enable_room_service',
+  enableCatering: 'restaurant.enable_catering',
+  enableQrOrder: 'restaurant.enable_qr_order',
   qrEnabled: 'restaurant.qr_enabled',
+  onlineEnabled: 'restaurant.online_enabled',
+  onlineBranchId: 'restaurant.online_branch_id',
   qrPort: 'restaurant.qr_port',
   qrPublicUrl: 'restaurant.qr_public_url',
   openTime: 'restaurant.open_time',
   closeTime: 'restaurant.close_time',
   closedDays: 'restaurant.closed_days',
+  packingPrinter: 'restaurant.print_packing_printer',
+  deliveryPrinter: 'restaurant.print_delivery_printer',
   receiptHeader: 'restaurant.receipt_header',
   receiptFooter: 'restaurant.receipt_footer',
   receiptShowTax: 'restaurant.receipt_show_tax',
   receiptShowServiceCharge: 'restaurant.receipt_show_service_charge',
   tipsEnabled: 'restaurant.tips_enabled',
+  waiterCommissionPct: 'restaurant.waiter_commission_pct',
   tipPresets: 'restaurant.tip_presets',
   roundingMode: 'restaurant.rounding_mode',
   reservationHoldMinutes: 'restaurant.reservation_hold_minutes',
@@ -232,11 +314,11 @@ const SETTINGS_KEYS: Record<keyof RestaurantSettingsValues, string> = {
 };
 
 const BOOL_KEYS = new Set<keyof RestaurantSettingsValues>([
-  'enableDineIn', 'enableTakeaway', 'enableDelivery', 'enableCounter', 'qrEnabled',
+  'enableDineIn', 'enableTakeaway', 'enableDelivery', 'enableCounter', 'enablePickup', 'enableDriveThru', 'enableCurbside', 'enableRoomService', 'enableCatering', 'enableQrOrder', 'qrEnabled', 'onlineEnabled',
   'receiptShowTax', 'receiptShowServiceCharge', 'tipsEnabled',
 ]);
 const STRING_KEYS = new Set<keyof RestaurantSettingsValues>([
-  'openTime', 'closeTime', 'closedDays', 'receiptHeader', 'receiptFooter', 'tipPresets', 'roundingMode',
+  'openTime', 'closeTime', 'closedDays', 'packingPrinter', 'deliveryPrinter', 'receiptHeader', 'receiptFooter', 'tipPresets', 'roundingMode', 'qrPublicUrl', 'onlineBranchId',
 ]);
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -310,7 +392,14 @@ export class RestaurantSettingsService {
       enableTakeaway: all.enableTakeaway,
       enableDelivery: all.enableDelivery,
       enableCounter: all.enableCounter,
+      enablePickup: all.enablePickup,
+      enableDriveThru: all.enableDriveThru,
+      enableCurbside: all.enableCurbside,
+      enableRoomService: all.enableRoomService,
+      enableCatering: all.enableCatering,
+      enableQrOrder: all.enableQrOrder,
       tipsEnabled: all.tipsEnabled,
+      waiterCommissionPct: all.waiterCommissionPct,
       tipPresets: parseTipPresets(all.tipPresets),
       roundingMode: all.roundingMode,
       receiptHeader: all.receiptHeader,
@@ -349,6 +438,7 @@ export class RestaurantSettingsService {
     }
     assertRange('نسبة الخدمة', values.serviceChargePct, 0, 100);
     assertRange('نسبة الضريبة', values.taxPct, 0, 100);
+    assertRange('نسبة عمولة النادل', values.waiterCommissionPct, 0, 100);
     assertRange('مدة الاحتفاظ بالحجز', values.reservationHoldMinutes, 0, 240);
     assertRange('أقصى عدد أفراد للحجز', values.reservationMaxPartySize, 1, 500);
     assertRange('أيام الحجز المسبق', values.reservationAdvanceDays, 0, 365);
@@ -394,11 +484,15 @@ export class RestaurantSettingsService {
     printTax: 'restaurant.print_tax_config',
     happyHour: 'restaurant.happy_hour',
     multiMenus: 'restaurant.multi_menus',
+    timePriceRules: 'restaurant.time_price_rules',
     tipsPooling: 'restaurant.tips_pooling',
     tipsHistory: 'restaurant.tips_history',
     posHeldOrders: 'restaurant.pos_held_orders',
     kdsPostponed: 'restaurant.kds_postponed',
     kdsHelpAlert: 'restaurant.kds_help_alert',
+    printRouting: 'restaurant.print_routing',
+    discountPolicy: 'restaurant.discount_policy',
+    taxRules: 'restaurant.tax_rules',
   } as const;
 
   /** Legacy localStorage keys migrated into the documents above. */
@@ -485,6 +579,16 @@ export class RestaurantSettingsService {
     this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.printTax, config, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.settings);
   }
 
+  public getTaxRules(): RestaurantTaxRules {
+    const doc = this.getJsonDoc<Partial<RestaurantTaxRules>>(RestaurantSettingsService.DOC_KEYS.taxRules);
+    return { ...RESTAURANT_TAX_RULES_DEFAULTS, ...(doc ?? {}), extra: Array.isArray(doc?.extra) ? doc!.extra! : [] };
+  }
+
+  public getDiscountPolicy(): RestaurantDiscountPolicy {
+    const doc = this.getJsonDoc<Partial<RestaurantDiscountPolicy>>(RestaurantSettingsService.DOC_KEYS.discountPolicy);
+    return { ...RESTAURANT_DISCOUNT_POLICY_DEFAULTS, ...(doc ?? {}), roleMaxPct: { ...(doc?.roleMaxPct ?? {}) }, presets: Array.isArray(doc?.presets) ? doc!.presets! : [] };
+  }
+
   public getHappyHourConfig(): RestaurantHappyHourConfig {
     const doc = this.getJsonDoc<Partial<RestaurantHappyHourConfig>>(RestaurantSettingsService.DOC_KEYS.happyHour);
     return { ...RESTAURANT_HAPPY_HOUR_DEFAULTS, ...(doc ?? {}) };
@@ -492,6 +596,25 @@ export class RestaurantSettingsService {
 
   public saveHappyHourConfig(config: RestaurantHappyHourConfig): void {
     this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.happyHour, config, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.menu);
+  }
+
+  /**
+   * قواعد التسعير الزمني. إن لم تُحفظ قواعد بعد تُشتق قاعدة واحدة من إعداد Happy Hour القديم
+   * (إن كان مفعّلًا) فلا يتغير سلوك المطاعم القائمة.
+   */
+  public getTimePriceRules(): RestaurantTimePriceRule[] {
+    const doc = this.getJsonDoc<Partial<RestaurantTimePriceRule>[]>(RestaurantSettingsService.DOC_KEYS.timePriceRules);
+    if (Array.isArray(doc)) return doc.map((r, i) => normalizeTimePriceRule(r, i));
+    const hh = this.getHappyHourConfig();
+    if (hh.enabled && hh.discountPct > 0 && hh.from && hh.until) {
+      return [normalizeTimePriceRule({ id: 'tpr_happy_hour', name: 'Happy Hour', active: true, from: hh.from, until: hh.until, adjustPct: -hh.discountPct })];
+    }
+    return [];
+  }
+
+  public saveTimePriceRules(rules: RestaurantTimePriceRule[]): void {
+    const clean = rules.map((r, i) => normalizeTimePriceRule(r, i));
+    this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.timePriceRules, clean, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.menu);
   }
 
   public getMultiMenus(): RestaurantMultiMenuConfig[] {

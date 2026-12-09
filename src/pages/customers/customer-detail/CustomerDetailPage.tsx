@@ -1,3 +1,4 @@
+import { pricingDomain } from '../../../services/domains/lan/routedDomains';
 import React, { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
@@ -327,7 +328,7 @@ export const CustomerDetailPage: React.FC = () => {
 
   const L = (k: string): CustomerDetailRow[] => lists[k] || [];
 
-  const saveOverride = () => {
+  const saveOverride = async () => {
     if (!can('pricing.update')) return;
     if (!id) return;
     const priceM2 = Number(overrideForm.priceM2);
@@ -339,7 +340,7 @@ export const CustomerDetailPage: React.FC = () => {
     }
     setSavingOverride(true);
     try {
-      new PricingService().setCustomerOverride({
+      await pricingDomain.create().setCustomerOverride({
         customerId: id,
         productId: overrideForm.productId,
         priceM2,
@@ -356,12 +357,12 @@ export const CustomerDetailPage: React.FC = () => {
     }
   };
 
-  const removeOverride = (productId: string) => {
+  const removeOverride = async (productId: string) => {
     if (!can('pricing.update')) return;
     if (!id) return;
     if (!window.confirm('هل تريد حذف السعر الخاص لهذا المنتج؟')) return;
     try {
-      new PricingService().deleteCustomerOverride(id, productId);
+      await pricingDomain.create().deleteCustomerOverride(id, productId);
       reloadOverrides(id);
       toast.success('تم حذف السعر الخاص');
     } catch (e: any) {

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { DataTable } from '../../../components/ui/DataTable';
 import { ShieldCheck, Plus, Trash2, Pencil, Save, Search, Lock, ListChecks, Eraser, ChevronDown, ChevronLeft, Layers } from 'lucide-react';
 import { AuthService } from '../../../services/domains/auth/AuthService';
@@ -88,20 +89,20 @@ export const AdminRolesTab: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id, limitScopeType, limitScopeId]);
 
-  const saveLimit = () => {
+  const saveLimit = async () => {
     if (!limitScopeId || !limitForm.permissionCode.trim()) {
       toast.error('أكمل كود الصلاحية والنطاق.');
       return;
     }
     try {
-      AuthorizationAdminService.upsertAmountLimit({
+      await routeCall('authorizationAdmin.upsertAmountLimit', AuthorizationAdminService, 'upsertAmountLimit', [{
         permissionCode: limitForm.permissionCode.trim(),
         scopeType: limitScopeType,
         scopeId: limitScopeId,
         maxAmount: Number(limitForm.maxAmount),
         currency: limitForm.currency.trim() || 'EGP',
         onExceed: limitForm.onExceed,
-      });
+      }]);
       setLimitForm({ permissionCode: '', maxAmount: '', currency: 'EGP', onExceed: 'DENY' });
       loadLimits();
       toast.success('تم حفظ حد المبلغ.');
@@ -110,9 +111,9 @@ export const AdminRolesTab: React.FC = () => {
     }
   };
 
-  const removeLimit = (limit: AmountLimit) => {
+  const removeLimit = async (limit: AmountLimit) => {
     try {
-      AuthorizationAdminService.deleteAmountLimit(limit.id);
+      await routeCall('authorizationAdmin.deleteAmountLimit', AuthorizationAdminService, 'deleteAmountLimit', [limit.id]);
       loadLimits();
       toast.success('تم حذف الحد.');
     } catch (error: any) {
@@ -203,10 +204,10 @@ export const AdminRolesTab: React.FC = () => {
 
   const moduleLabel = (module: string) => moduleLabels[module] || module;
 
-  const save = () => {
+  const save = async () => {
     if (!selected) return;
     try {
-      PermissionService.setRolePermissions(selected.code, Array.from(selectedCodes), actor);
+      await routeCall('permissions.setRolePermissions', PermissionService, 'setRolePermissions', [selected.code, Array.from(selectedCodes), actor]);
       setDirty(false);
       toast.success('تم حفظ صلاحيات الدور.');
     } catch (error: any) {
@@ -225,11 +226,11 @@ export const AdminRolesTab: React.FC = () => {
     setModal('edit');
   };
 
-  const submit = (event: React.FormEvent) => {
+  const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
       if (modal === 'create') {
-        const role = PermissionService.createRole(form, actor);
+        const role = await routeCall('permissions.createRole', PermissionService, 'createRole', [form, actor]);
         toast.success('تم إنشاء الدور. امنحه الصلاحيات من المصفوفة.');
         setModal(null);
         load(false);
@@ -237,7 +238,7 @@ export const AdminRolesTab: React.FC = () => {
         const created = list.find((r) => r.code === role.code);
         if (created) selectRole(created);
       } else if (modal === 'edit' && selected) {
-        PermissionService.updateRole(selected.id, { name: form.name, description: form.description }, actor);
+        await routeCall('permissions.updateRole', PermissionService, 'updateRole', [selected.id, { name: form.name, description: form.description }, actor]);
         toast.success('تم تحديث الدور.');
         setModal(null);
         load();
@@ -247,10 +248,10 @@ export const AdminRolesTab: React.FC = () => {
     }
   };
 
-  const remove = (role: Role) => {
+  const remove = async (role: Role) => {
     if (!window.confirm(`حذف الدور "${role.name}"؟`)) return;
     try {
-      PermissionService.deleteRole(role.id, actor);
+      await routeCall('permissions.deleteRole', PermissionService, 'deleteRole', [role.id, actor]);
       toast.success('تم حذف الدور.');
       load(false);
     } catch (error: any) {

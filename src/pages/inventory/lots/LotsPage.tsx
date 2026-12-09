@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { expiryDomain } from '../../../services/domains/lan/routedDomains';
 import { CalendarClock, CheckCircle2, Package, Plus, RefreshCw, ShieldAlert, XCircle } from 'lucide-react';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -23,7 +24,7 @@ const inputCls = 'ui-input w-full';
 const selectCls = inputCls;
 
 export const LotsPage: React.FC = () => {
-  const expiryService = useMemo(() => new ExpiryService(), []);
+  const expiryService = useMemo(() => expiryDomain.create(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('inventory.adjust');
@@ -55,8 +56,8 @@ export const LotsPage: React.FC = () => {
     notes: '',
   });
 
-  const run = useCallback((fn: () => void) => {
-    try { fn(); } catch (e: any) { toast.error('خطأ', e?.message || 'حدث خطأ'); }
+  const run = useCallback(async (fn: () => unknown) => {
+    try { await fn(); } catch (e: any) { toast.error('خطأ', e?.message || 'حدث خطأ'); }
   }, [toast]);
 
   const load = useCallback(() => {
@@ -96,8 +97,8 @@ export const LotsPage: React.FC = () => {
 
   const confirmDeleteLot = () => {
     if (!deleteTarget) return;
-    run(() => {
-      expiryService.deleteLot(deleteTarget.id);
+    run(async () => {
+      await expiryService.deleteLot(deleteTarget.id);
       toast.success('تم حذف التشغيلة');
       setDeleteTarget(null);
       load();
@@ -105,7 +106,7 @@ export const LotsPage: React.FC = () => {
   };
 
   const handleCreateLot = () => {
-    run(() => {
+    run(async () => {
       if (!lotForm.productId) {
         toast.error('خطأ', 'المنتج مطلوب');
         return;
@@ -119,7 +120,7 @@ export const LotsPage: React.FC = () => {
         return;
       }
 
-      expiryService.createLot({
+      await expiryService.createLot({
         productId: lotForm.productId,
         warehouseId: lotForm.warehouseId || undefined,
         lotNumber: lotForm.lotNumber || undefined,
@@ -444,8 +445,8 @@ export const LotsPage: React.FC = () => {
               <Button
                 size="sm"
                 disabled={!trackProductId}
-                onClick={() => run(() => {
-                  expiryService.setExpiryTracking(trackProductId, true);
+                onClick={() => run(async () => {
+                  await expiryService.setExpiryTracking(trackProductId, true);
                   toast.success('تم تفعيل تتبع الصلاحية للمنتج');
                   setTrackModal(false);
                   setTrackProductId('');

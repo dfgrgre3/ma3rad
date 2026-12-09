@@ -254,11 +254,13 @@ export class RestaurantDeliveryService {
 
   /** Create the delivery row when a DELIVERY-mode order is placed. */
   public ensureDeliveryOrder(orderId: string): void {
-    const order = this.db.query<{ id: string; serviceMode: string; deliveryZone: string | null }>(
-      `SELECT id, service_mode AS serviceMode, delivery_zone AS deliveryZone
+    const order = this.db.query<{ id: string; serviceMode: string; deliveryZone: string | null; deliveryAddress: string | null }>(
+      `SELECT id, service_mode AS serviceMode, delivery_zone AS deliveryZone, delivery_address AS deliveryAddress
        FROM restaurant_orders WHERE id = ?`, [orderId]
     )[0];
-    if (!order || order.serviceMode !== 'DELIVERY') return;
+    if (!order) return;
+    // Catering orders only enter dispatch when they carry a delivery address.
+    if (order.serviceMode !== 'DELIVERY' && !(order.serviceMode === 'CATERING' && order.deliveryAddress?.trim())) return;
     const zone = order.deliveryZone
       ? this.db.query<{ id: string }>(
           `SELECT id FROM restaurant_delivery_zones WHERE name = ? AND is_active = 1 LIMIT 1`,

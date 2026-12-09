@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { approvalsDomain } from '../../services/domains/lan/routedDomains';
 import { routeWrite, newOperationKey } from '../../services/domains/lan/LanClientService';
 import type { CreateSaleDTO } from '../../types/sales/serviceTypes';
 import { Plus, Trash2, Loader2, Save, Percent, Truck, Barcode } from 'lucide-react';
@@ -169,12 +170,12 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
         const actor = AuthService.getCurrentUser();
         if (!PermissionService.can(actor, 'ui.sales.invoices.approve')) {
           try {
-            const approvalService = new ApprovalService();
+            const approvalService = approvalsDomain.create();
             const existing = approvalService.findApprovedDiscountRequest(customerId, discount);
             if (existing) {
               discountApprovalId = existing.id;
             } else {
-              const request = approvalService.createRequest({
+              const request = await approvalService.createRequest({
                 requestType: 'DISCOUNT',
                 title: `اعتماد خصم ${discountPercent.toFixed(1)}% على فاتورة بيع سريعة`,
                 description: `العميل: ${customerId} — الخصم ${discount} من إجمالي ${subtotal} ج.م (الحد ${threshold}%).`,

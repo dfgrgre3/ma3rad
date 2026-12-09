@@ -7,6 +7,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { writeAuditLog } from '../security/auditWriter';
 import { MaterialIssueService } from '../inventory/MaterialIssueService';
+import { round2 } from './restaurantMoney';
 
 export type WasteStatus = 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED';
 
@@ -79,7 +80,6 @@ export interface WasteSummary {
 const MAX_ATTACHMENT_CHARS = 3_000_000; // ≈2.2MB of binary as a data URL
 const minor = (value: number) => Math.round(value * 100);
 const major = (value: number | null | undefined) => Number(value || 0) / 100;
-const round2 = (value: number) => Math.round(value * 100) / 100;
 
 /**
  * Restaurant waste (الهالك والتالف). A waste record is drafted, sent for approval and approved;

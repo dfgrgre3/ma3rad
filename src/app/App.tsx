@@ -312,14 +312,14 @@ export const App: React.FC = () => {
   // QR self-ordering: register the IPC bridge and push the persisted QR
   // settings to the main-process HTTP server once the DB and session exist.
   useEffect(() => {
-    if (!dbReady || !currentUser) return;
+    if (!dbReady) return;
     void import('../services/domains/restaurant/QrMenuBridge')
       .then((m) => {
         m.initQrMenuBridge();
         void m.pushQrMenuConfig();
       })
       .catch(() => { /* QR menu unavailable in this build */ });
-  }, [dbReady, currentUser?.id]);
+  }, [dbReady]);
 
   // LAN Host bridge: lets paired shop devices run commands on this device's DB.
   useEffect(() => {

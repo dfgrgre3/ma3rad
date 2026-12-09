@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
 import { BarChart3, TrendingDown, RefreshCw, Clock3, Trash2, Percent } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, StatCard } from '../../../components/ui/Card';
@@ -52,6 +53,7 @@ export const RestaurantBranchComparisonPage: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      <RestaurantTabStrip group="analytics" />
       <PageHeader
         title="مقارنة أداء الفروع"
         description="مقارنة تلقائية للمبيعات والتكاليف والربحية وسرعة الخدمة والهالك بين الفروع، مع تحليل أسباب الاختلاف لكل فرع."

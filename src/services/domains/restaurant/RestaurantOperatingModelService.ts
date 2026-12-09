@@ -45,10 +45,6 @@ export class RestaurantOperatingModelService {
     return listRestaurantOperatingModels();
   }
 
-  public getLayers(): Record<RestaurantWorkspaceLayer, string[]> {
-    return this.getSelectedModel().layers;
-  }
-
   public resolveLayer(pathname: string): RestaurantWorkspaceLayer | null {
     return resolveRestaurantLayer(this.getSelectedModelId(), pathname);
   }

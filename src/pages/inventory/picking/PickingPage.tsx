@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { pickingDomain } from '../../../services/domains/lan/routedDomains';
 import { PackageCheck, Play, ScanLine } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Modal } from '../../../components/ui/Modal';
@@ -22,7 +23,7 @@ const WAVE_STATUS: Record<PickWave['status'], string> = {
 };
 
 export const PickingPage: React.FC = () => {
-  const service = useMemo(() => new PickingService(), []);
+  const service = useMemo(() => pickingDomain.create(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('inventory.issue');
@@ -49,8 +50,8 @@ export const PickingPage: React.FC = () => {
   const active = lists.find((l) => l.id === activeId) || null;
   const visible = lists.filter((l) => !filter || l.status === filter);
 
-  const run = (fn: () => void, ok?: string) => {
-    try { fn(); refresh(); if (ok) toast.success(ok); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); }
+  const run = async (fn: () => unknown, ok?: string) => {
+    try { await fn(); refresh(); if (ok) toast.success(ok); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); }
   };
 
   const toggle = (id: string) => setSelected((prev) => {
@@ -62,8 +63,8 @@ export const PickingPage: React.FC = () => {
   const submitScan = (e: React.FormEvent) => {
     e.preventDefault();
     if (!active) return;
-    run(() => {
-      service.scan(active.id, {
+    run(async () => {
+      await service.scan(active.id, {
         productBarcode: scanForm.productBarcode, locationBarcode: scanForm.locationBarcode || undefined, qty: Number(scanForm.qty) || 1,
       });
       setScanForm((f) => ({ ...f, productBarcode: '' }));
@@ -85,8 +86,8 @@ export const PickingPage: React.FC = () => {
           <h3 className="text-sm font-bold">أوامر بيع جاهزة للتجهيز ({orders.length})</h3>
           {canManage && (
             <div className="flex gap-2">
-              <button disabled={selected.size === 0} onClick={() => run(() => { service.createWave([...selected]); setSelected(new Set()); }, 'تم إنشاء الموجة')} className="rounded bg-primary px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40">إنشاء موجة ({selected.size})</button>
-              <button disabled={selected.size !== 1} onClick={() => run(() => { service.createPickList([...selected][0]); setSelected(new Set()); }, 'تم إنشاء قائمة الالتقاط')} className="rounded border border-primary px-3 py-1.5 text-xs font-bold text-primary disabled:opacity-40">قائمة منفردة</button>
+              <button disabled={selected.size === 0} onClick={() => run(async () => { await service.createWave([...selected]); setSelected(new Set()); }, 'تم إنشاء الموجة')} className="rounded bg-primary px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40">إنشاء موجة ({selected.size})</button>
+              <button disabled={selected.size !== 1} onClick={() => run(async () => { service.createPickList([...selected][0]); setSelected(new Set()); }, 'تم إنشاء قائمة الالتقاط')} className="rounded border border-primary px-3 py-1.5 text-xs font-bold text-primary disabled:opacity-40">قائمة منفردة</button>
             </div>
           )}
         </div>

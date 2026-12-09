@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { operationalFieldDomain } from '../../../services/domains/lan/routedDomains';
 import { Edit, Plus, Save, Trash2 } from 'lucide-react';
 import { OperationalFieldService, type OperationalFieldDefinition, type ProductGradeOption } from '../../../services/domains/products/OperationalFieldService';
 import type { DynamicAttributeDataType } from '../../../services/domains/products/dynamicAttributes';
@@ -13,7 +14,7 @@ const TYPES: Array<{ value: DynamicAttributeDataType; label: string }> = [
   { value: 'DATE', label: 'تاريخ' },
 ];
 
-const service = new OperationalFieldService();
+const service = operationalFieldDomain.create();
 
 export const OperationalFieldsManager: React.FC = () => {
   const canManage = usePermission()('products.attributes.manage');
@@ -43,15 +44,15 @@ export const OperationalFieldsManager: React.FC = () => {
   };
   useEffect(load, [entityType]);
 
-  const addField = (event: React.FormEvent) => {
+  const addField = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
       if (editingField) {
-        service.updateDefinition(editingField.id, {
+        await service.updateDefinition(editingField.id, {
           name: draft.name, unit: draft.unit, isRequired: draft.isRequired, isFilterable: draft.isFilterable,
         });
       } else {
-        service.addDefinition({
+        await service.addDefinition({
           ...draft, entityType, code: draft.code.toUpperCase(),
           options: draft.options.split(/\r?\n/),
         });
@@ -65,18 +66,18 @@ export const OperationalFieldsManager: React.FC = () => {
     }
   };
 
-  const saveGrade = (option: ProductGradeOption, patch: Partial<ProductGradeOption>) => {
+  const saveGrade = async (option: ProductGradeOption, patch: Partial<ProductGradeOption>) => {
     try {
-      service.updateProductGradeOption(option.value, patch);
+      await service.updateProductGradeOption(option.value, patch);
       load();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'تعذر حفظ خيار الفرز.');
     }
   };
 
-  const addGrade = () => {
+  const addGrade = async () => {
     try {
-      service.addProductGradeOption(newGrade);
+      await service.addProductGradeOption(newGrade);
       setNewGrade('');
       load();
     } catch (error) {
@@ -140,8 +141,8 @@ export const OperationalFieldsManager: React.FC = () => {
                   });
                   setFormOpen(true);
                 }} className="rounded-lg p-1.5 text-muted hover:bg-accent-soft hover:text-primary"><Edit className="h-4 w-4" /></button>
-                <button type="button" aria-label={`حذف ${field.name}`} onClick={() => {
-                  try { service.deleteDefinition(field.id); load(); }
+                <button type="button" aria-label={`حذف ${field.name}`} onClick={async () => {
+                  try { await service.deleteDefinition(field.id); load(); }
                   catch (error) { setNotice(error instanceof Error ? error.message : 'تعذر حذف الحقل.'); }
                 }} className="rounded-lg p-1.5 text-muted hover:bg-danger-soft hover:text-danger"><Trash2 className="h-4 w-4" /></button>
               </div>}
@@ -150,20 +151,20 @@ export const OperationalFieldsManager: React.FC = () => {
               {field.isRequired && <span className="rounded-md bg-danger-soft px-2 py-1 font-bold text-danger">مطلوب</span>}
               {field.isFilterable && <span className="rounded-md bg-accent-soft px-2 py-1 font-bold text-primary">قابل للتصفية</span>}
               {field.values.map((option) => <div key={option.id} className="flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-ink-secondary">
-                <OptionLabel option={option} canManage={canManage} onSave={(label) => {
-                  try { service.updateOption(option.id, label); load(); }
+                <OptionLabel option={option} canManage={canManage} onSave={async (label) => {
+                  try { await service.updateOption(option.id, label); load(); }
                   catch (error) { setNotice(error instanceof Error ? error.message : 'تعذر تعديل الخيار.'); }
                 }} />
-                {canManage && <button type="button" aria-label={`حذف خيار ${option.label}`} onClick={() => {
-                  try { service.removeOption(option.id); load(); }
+                {canManage && <button type="button" aria-label={`حذف خيار ${option.label}`} onClick={async () => {
+                  try { await service.removeOption(option.id); load(); }
                   catch (error) { setNotice(error instanceof Error ? error.message : 'تعذر حذف الخيار.'); }
                 }} className="text-muted hover:text-danger">×</button>}
               </div>)}
             </div>
             {canManage && ['SELECT', 'MULTI_SELECT'].includes(field.dataType) && <div className="mt-2 flex gap-1.5">
               <input aria-label={`خيار جديد لـ ${field.name}`} value={newOption[field.id] || ''} onChange={(event) => setNewOption((previous) => ({ ...previous, [field.id]: event.target.value }))} className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1.5 text-xs" />
-              <button type="button" onClick={() => {
-                try { service.addOption(field.id, newOption[field.id] || ''); setNewOption((previous) => ({ ...previous, [field.id]: '' })); load(); }
+              <button type="button" onClick={async () => {
+                try { await service.addOption(field.id, newOption[field.id] || ''); setNewOption((previous) => ({ ...previous, [field.id]: '' })); load(); }
                 catch (error) { setNotice(error instanceof Error ? error.message : 'تعذر إضافة الخيار.'); }
               }} className="rounded-lg border border-line bg-surface px-2 text-xs font-bold text-ink">إضافة</button>
             </div>}

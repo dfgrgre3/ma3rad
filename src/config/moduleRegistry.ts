@@ -282,7 +282,7 @@ export const MODULE_REGISTRY: ModuleDefinition[] = [
     description: 'إدارة أكواد الخصم والكوبونات والعروض الترويجية للمطعم.',
     dependencies: ['restaurant'],
     permissions: ['restaurant.coupons.manage'],
-    paths: ['/restaurant/coupons'],
+    paths: ['/restaurant/coupons', '/restaurant/gift-cards'],
     businessEvents: [],
     settings: [],
     activation: {},

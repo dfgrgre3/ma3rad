@@ -132,3 +132,6 @@ export async function saveEtaSettings(form: EtaSettingsForm): Promise<void> {
     newValues: JSON.stringify({ environment: config.environment, taxpayerId: config.issuer.taxpayerId, clientId: config.clientId, secretChanged: Boolean(form.clientSecret.trim()) }),
   });
 }
+
+/** Target object for the Host-side operation `eta.saveEtaSettings`. */
+export const etaSettingsWriter = { save: saveEtaSettings };

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { productSerialDomain } from '../../../services/domains/lan/routedDomains';
 import { Hash, PackageSearch, Plus, RefreshCw, ShieldAlert, Wrench } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, StatCard } from '../../../components/ui/Card';
@@ -31,7 +32,7 @@ const STATUS_TONE: Record<ProductSerial['status'], string> = {
 };
 
 export const ProductSerialsPage: React.FC = () => {
-  const service = useMemo(() => new ProductSerialService(), []);
+  const service = useMemo(() => productSerialDomain.create(), []);
   const toast = useToast();
   const can = usePermission();
   const canView = can('inventory.serials.view') || can('inventory.view');
@@ -84,14 +85,14 @@ export const ProductSerialsPage: React.FC = () => {
     setRegisterOpen(true);
   };
 
-  const submitRegister = () => {
+  const submitRegister = async () => {
     const numbers = regSerialsText.split(/\r?\n|[,،]/).map((n) => n.trim()).filter(Boolean);
     if (!regProductId) { toast.warning('اختر المنتج أولاً.'); return; }
     if (!regWarehouseId) { toast.warning('اختر المخزن.'); return; }
     if (!numbers.length) { toast.warning('أدخل رقماً تسلسلياً واحداً على الأقل — رقماً في كل سطر.'); return; }
     setBusy(true);
     try {
-      const created = service.registerSerials({
+      const created = await service.registerSerials({
         productId: regProductId,
         warehouseId: regWarehouseId,
         serialNumbers: numbers,
@@ -100,7 +101,7 @@ export const ProductSerialsPage: React.FC = () => {
       });
       // تفعيل التتبع تلقائياً عند تسجيل أول أرقام للمنتج.
       if (regProduct && !regProduct.trackSerials) {
-        try { service.setTracking(regProductId, true); } catch { /* الصلاحية قد تمنع التفعيل — التسلسل يبقى صالحاً */ }
+        try { await service.setTracking(regProductId, true); } catch { /* الصلاحية قد تمنع التفعيل — التسلسل يبقى صالحاً */ }
       }
       toast.success(`تم تسجيل ${created.length} رقم تسلسلي`, regProduct?.name);
       setRegisterOpen(false);
@@ -112,9 +113,9 @@ export const ProductSerialsPage: React.FC = () => {
     }
   };
 
-  const changeStatus = (serial: ProductSerial, status: 'IN_STOCK' | 'DAMAGED') => {
+  const changeStatus = async (serial: ProductSerial, status: 'IN_STOCK' | 'DAMAGED') => {
     try {
-      service.setStatus(serial.id, status, status === 'DAMAGED' ? 'وُسم تالفاً من صفحة الأرقام التسلسلية' : 'أُعيد للإتاحة');
+      await service.setStatus(serial.id, status, status === 'DAMAGED' ? 'وُسم تالفاً من صفحة الأرقام التسلسلية' : 'أُعيد للإتاحة');
       toast.success(status === 'DAMAGED' ? 'تم تعليم الرقم كتالف' : 'أُعيد الرقم للإتاحة', serial.serialNumber);
       load();
     } catch (e: any) {

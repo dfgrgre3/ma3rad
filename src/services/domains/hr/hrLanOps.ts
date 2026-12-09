@@ -217,7 +217,8 @@ export const HR_CLEARANCE_LAN_OPS = [
   'createExitInterview',
   'issueClearanceCertificate',
   'rejectClearance',
-  'updateChecklistItem'
+  'updateChecklistItem',
+  'verifyAssetReturn'
 ] as const satisfies readonly (keyof typeof EmployeeClearanceService)[];
 export type RoutedEmployeeClearanceService = Routed<typeof EmployeeClearanceService, typeof HR_CLEARANCE_LAN_OPS[number]>;
 export function createRoutedEmployeeClearanceService(): RoutedEmployeeClearanceService {

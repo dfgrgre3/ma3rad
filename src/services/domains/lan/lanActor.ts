@@ -56,3 +56,29 @@ export function runAsActor<T>(userId: string, fn: () => T): T {
     if (previous) PermissionService.invalidate(previous);
   }
 }
+
+let asyncChain: Promise<unknown> = Promise.resolve();
+
+/**
+ * Async variant for the few operations that must await (secret encryption/storage).
+ * Calls are serialised so identities never interleave, and the borrowed identity is
+ * restored in `finally`. Unlike `runAsActor` the swap DOES span awaits, so use it only for
+ * short operations (no network / user interaction inside `fn`).
+ */
+export function runAsActorAsync<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  if (!userId) return Promise.reject(new Error('هوية المستخدم مطلوبة لتنفيذ العملية.'));
+  const task = asyncChain.then(async () => {
+    const actor = loadActiveUser(userId);
+    const previous = authSession.getCurrentUser();
+    authSession.setCurrentUser(actor);
+    PermissionService.invalidate(actor);
+    try {
+      return await fn();
+    } finally {
+      authSession.setCurrentUser(previous);
+      if (previous) PermissionService.invalidate(previous);
+    }
+  });
+  asyncChain = task.catch(() => undefined);
+  return task;
+}

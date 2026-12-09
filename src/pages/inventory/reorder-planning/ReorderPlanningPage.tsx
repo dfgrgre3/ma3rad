@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { inventoryExtrasDomain } from '../../../services/domains/lan/routedDomains';
 import { DataTable } from '../../../components/ui/DataTable';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -14,7 +15,7 @@ import { getStockQuantityLabel } from '../../../utils/products/productUnits';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 
 export const ReorderPlanningPage: React.FC = () => {
-  const inventoryService = useMemo(() => new InventoryService(), []);
+  const inventoryService = useMemo(() => inventoryExtrasDomain.create(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('inventory.reorder.manage') || can('ui.inventory.hub.adjust');
@@ -115,11 +116,11 @@ export const ReorderPlanningPage: React.FC = () => {
     });
   };
 
-  const handleSaveThresholds = (e: React.FormEvent) => {
+  const handleSaveThresholds = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage || !editItem) return;
     try {
-      inventoryService.updateProductPlanningParameters(editItem.productId, {
+      await inventoryService.updateProductPlanningParameters(editItem.productId, {
         ...editForm,
         warehouseId: editItem.warehouseId || selectedWarehouseId || undefined,
       });

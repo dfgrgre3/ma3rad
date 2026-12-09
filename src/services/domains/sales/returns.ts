@@ -1,6 +1,8 @@
 import { v4 as uuidv4 } from 'uuid';
 import { AuthService } from '../auth/AuthService';
 import { PermissionService } from '../auth/PermissionService';
+import { PermissionChecker } from '../auth/permissions/permissionChecker';
+import type { AuthContext } from '../auth/authorization/AuthorizationService';
 import { SettingsService } from '../config/SettingsService';
 import { InventoryCostingService } from '../inventory/InventoryCostingService';
 import { InventoryLocationStockService } from '../inventory/InventoryLocationStockService';
@@ -68,6 +70,13 @@ type AuthoritativeReturnItem = ReturnRequestItem & {
   resolvedDisposition: ReturnDisposition;
 };
 
+/** رفض حد المبلغ داخل المعاملة — يُحوَّل خارجها إلى رسالة/طلب اعتماد دائم. */
+class ReturnAmountLimitError extends Error {
+  constructor(public readonly context: AuthContext) {
+    super('تجاوز حد مبلغ الاسترداد.');
+  }
+}
+
 export function createSaleReturn(
   ctx: SalesContext,
   invoiceId: string,
@@ -82,6 +91,13 @@ export function createSaleReturn(
   const inv = ctx.getInvoiceById(invoiceId);
   if (!inv) throw new Error('الفاتورة الأصلية غير موجودة.');
   if (inv.invoiceStatus === 'VOID') throw new Error('لا يمكن مرتجعة فاتورة ملغاة.');
+  // شروط السياق على الاسترداد النقدي: حالة الفاتورة + وقت العمل.
+  if (refundCash) {
+    const fullyPaid = Number(inv.paidAmount) > 0 && Number(inv.remainingAmount) <= 0;
+    PermissionService.require(actor, 'ui.returns.returns.approve', undefined, {
+      recordStatus: fullyPaid ? 'PAID' : String(inv.invoiceStatus),
+    });
+  }
 
   const refundMethod = options.refundMethod || 'CASH';
   const invoiceBranchId = ctx.branchAccess.requireWarehouseAccess(inv.warehouseId, actor);
@@ -157,6 +173,7 @@ export function createSaleReturn(
   const today = localDateString();
   const trackInventory = ModuleRegistryService.isInventoryTracked();
 
+  try {
   return ctx.db.executeTransaction((sqliteDb) => {
     const currentState = sqliteDb.getDatabase().exec(
       `SELECT invoice_status FROM sales_invoices WHERE id = ?`, [invoiceId]
@@ -177,6 +194,13 @@ export function createSaleReturn(
       trackInventory,
     }, requestedByProduct);
   }, { immediatePersist: true, durableSync: true });
+  } catch (error) {
+    if (error instanceof ReturnAmountLimitError) {
+      // خارج المعاملة: تُحفظ طلبات الاعتماد المنشأة عند REQUIRE_APPROVAL بدل أن تُلغى مع التراجع.
+      PermissionService.require(actor, 'ui.returns.returns.approve', undefined, error.context);
+    }
+    throw error;
+  }
 }
 
 function validateReturnShift(
@@ -257,6 +281,18 @@ function createReturnInTransaction(
   const taxableInvoiceBase = Math.max(0, Number(inv.subtotal || 0) - Number(inv.discountAmount || 0));
   const returnTax = calculateReturnTax(totalReturnAmount, Number(inv.taxAmount || 0), taxableInvoiceBase);
   const totalReturnIncludingTax = round2(totalReturnAmount + returnTax);
+
+  // حد مبلغ الاسترداد النقدي (permission_amount_limits) + شروط السياق بالمبلغ الفعلي.
+  if (refundCash) {
+    const limitContext = {
+      recordStatus: Number(inv.paidAmount) > 0 && Number(inv.remainingAmount) <= 0 ? 'PAID' : String(inv.invoiceStatus),
+      amount: totalReturnIncludingTax,
+      operation: 'ui.returns.returns.approve',
+    };
+    if (!PermissionChecker.evaluate(actor, 'ui.returns.returns.approve', limitContext).allowed) {
+      throw new ReturnAmountLimitError(limitContext);
+    }
+  }
 
   // ── Approval gate: قيمة المرتجع، عمر الفاتورة، ونسبته من إجماليها ──
   const gate = new OperationApprovalGate(sqliteDb);

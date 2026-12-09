@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { showroomDisplayDomain } from '../../../services/domains/lan/routedDomains';
 import { LayoutGrid, Pencil, Plus, Trash2 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, CardHeader, StatCard } from '../../../components/ui/Card';
@@ -44,7 +45,7 @@ export const ShowroomDisplayUnitsPage: React.FC = () => {
   const can = usePermission();
   const canView = can('sales.view');
   const canEdit = can('sales.create');
-  const service = useMemo(() => new ShowroomDisplayService(), []);
+  const service = useMemo(() => showroomDisplayDomain.create(), []);
 
   const [zones, setZones] = useState<ShowroomZone[]>([]);
   const [units, setUnits] = useState<DisplayUnit[]>([]);
@@ -72,22 +73,22 @@ export const ShowroomDisplayUnitsPage: React.FC = () => {
     } catch { /* product picker is optional */ }
   }, [canView, load]);
 
-  const run = (fn: () => void, ok: string) => {
-    try { fn(); toast.success(ok); load(); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية.'); }
+  const run = async (fn: () => unknown, ok: string) => {
+    try { await fn(); toast.success(ok); load(); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية.'); }
   };
 
   const saveZone = () => {
     if (!zoneForm) return;
-    run(() => {
-      service.saveZone({ name: zoneForm.name, code: zoneForm.code, floor: zoneForm.floor, areaM2: Number(zoneForm.areaM2), notes: zoneForm.notes }, zoneForm.id);
+    run(async () => {
+      await service.saveZone({ name: zoneForm.name, code: zoneForm.code, floor: zoneForm.floor, areaM2: Number(zoneForm.areaM2), notes: zoneForm.notes }, zoneForm.id);
       setZoneForm(null);
     }, 'تم حفظ المنطقة.');
   };
 
   const saveUnit = () => {
     if (!unitForm) return;
-    run(() => {
-      service.saveUnit({
+    run(async () => {
+      await service.saveUnit({
         zoneId: unitForm.zoneId, name: unitForm.name, code: unitForm.code, unitType: unitForm.unitType,
         productId: unitForm.productId || null, quantityOnDisplay: Number(unitForm.quantityOnDisplay),
         capacity: Number(unitForm.capacity), status: unitForm.status, notes: unitForm.notes,

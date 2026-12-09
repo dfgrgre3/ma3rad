@@ -1,5 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Settings, Plus, Pencil, Trash2, ChefHat, Clock3, Receipt, Coins, CalendarDays, Gift, ShieldAlert, ExternalLink } from 'lucide-react';
+import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
+import { printStationTest } from '../../../services/domains/restaurant/kitchenTicketPrinter';
+import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
+import { Settings, Plus, Pencil, Trash2, ChefHat, Clock3, Receipt, Coins, CalendarDays, Gift, ShieldAlert, ExternalLink, Printer } from 'lucide-react';
+import { TaxRulesCard } from './TaxRulesCard';
+import { DiscountPolicyCard } from './DiscountPolicyCard';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
@@ -23,6 +28,9 @@ import type { RestaurantStation } from '../../../services/domains/restaurant/typ
 import { RestaurantOperatingModelService } from '../../../services/domains/restaurant/RestaurantOperatingModelService';
 import { RESTAURANT_LAYERS, type RestaurantOperatingModelId } from '../../../config/restaurantOperatingModels';
 import { useNavigate } from 'react-router-dom';
+import { RestaurantSettingsService } from '../../../services/domains/restaurant/RestaurantSettingsService';
+import { channelEnabled, loadPrintRouting, type PrintRoutingOverrides } from '../../../services/domains/restaurant/orderTypePrinting';
+import { ALL_SERVICE_MODES, ORDER_TYPE_PROFILES, SERVICE_MODE_LABELS } from '../../../services/domains/restaurant/restaurantConstants';
 import { createRoutedRestaurantMenuService } from '../../../services/domains/restaurant/restaurantMenuLanOps';
 
 interface StationForm { id?: string; name: string; printerTarget: string; sortOrder: number; isActive: boolean }
@@ -44,14 +52,25 @@ export const RestaurantSettingsPage: React.FC = () => {
       return RESTAURANT_PRINT_TAX_DEFAULTS;
     }
   });
-  const savePrintTax = (patch: Partial<RestaurantPrintTaxConfig>) => {
+  const savePrintTax = async (patch: Partial<RestaurantPrintTaxConfig>) => {
     const next = { ...printTaxCfg, ...patch };
     setPrintTaxCfg(next);
     try {
-      restaurantSettingsService.savePrintTaxConfig(next);
+      await restaurantSettingsRouted.savePrintTaxConfig(next);
       window.dispatchEvent(new CustomEvent('restaurant:print-tax-updated', { detail: next }));
     } catch (e: any) {
       toast.error('تعذر حفظ إعدادات الطباعة والضريبة', e?.message);
+    }
+  };
+  const [routing, setRouting] = useState<PrintRoutingOverrides>(() => loadPrintRouting());
+  const saveRouting = async (mode: typeof ALL_SERVICE_MODES[number], channel: 'PACKING' | 'DELIVERY', on: boolean) => {
+    const next: PrintRoutingOverrides = { ...routing, [mode]: { ...routing[mode], [channel]: on } };
+    setRouting(next);
+    try {
+      await restaurantSettingsRouted.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.printRouting, next, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.settings);
+    } catch (e: any) {
+      toast.error('تعذر حفظ قواعد الطباعة', e?.message);
+      setRouting(routing);
     }
   };
   const [settings, setSettings] = useState<RestaurantSettingsValues>(RESTAURANT_SETTINGS_DEFAULTS);
@@ -84,10 +103,26 @@ export const RestaurantSettingsPage: React.FC = () => {
     finally { setBusy(false); }
   };
 
-  const saveSettings = () => {
+  const [onlineLink, setOnlineLink] = useState('');
+  const [onlineBranches, setOnlineBranches] = useState<Array<{ id: string; name: string }>>([]);
+  useEffect(() => {
+    void import('../../../services/domains/restaurant/QrMenuBridge')
+      .then((m) => setOnlineBranches(m.listBranchesForOnline()))
+      .catch(() => { /* ignore */ });
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    void import('../../../services/domains/restaurant/QrMenuBridge')
+      .then((m) => m.getQrBaseUrl())
+      .then((r) => { if (alive) setOnlineLink(`${settings.qrPublicUrl.trim() ? settings.qrPublicUrl.trim().replace(/\/+$/, '') : r.base}/o`); })
+      .catch(() => { /* server info unavailable */ });
+    return () => { alive = false; };
+  }, [settings.qrPublicUrl, settings.qrPort, settings.onlineEnabled]);
+
+  const saveSettings = async () => {
     setBusy(true);
     try {
-      restaurantSettingsService.saveSettings(settings);
+      await restaurantSettingsRouted.saveSettings(settings);
       toast.success('تم حفظ الإعدادات');
       void import('../../../services/domains/restaurant/QrMenuBridge')
         .then((m) => m.pushQrMenuConfig())
@@ -96,9 +131,9 @@ export const RestaurantSettingsPage: React.FC = () => {
     finally { setBusy(false); }
   };
 
-  const changeOperatingModel = (id: string) => {
+  const changeOperatingModel = async (id: string) => {
     try {
-      const model = operatingModelService.saveSelectedModel(id);
+      const model = await restaurantSettingsRouted.saveSelectedOperatingModel(id);
       setOperatingModelId(model.id);
       toast.success(`تم تفعيل نموذج: ${model.name.ar}`);
     } catch (e: any) {
@@ -135,12 +170,17 @@ export const RestaurantSettingsPage: React.FC = () => {
 
   const stationColumns: DataTableColumn<RestaurantStation>[] = [
     { key: 'name', header: 'المحطة', render: (s) => <span className="font-medium flex items-center gap-2"><ChefHat size={14} />{s.name}</span> },
-    { key: 'printer', header: 'وجهة الطباعة', render: (s) => s.printerTarget ?? 'افتراضي' },
+    { key: 'printer', header: 'وجهة الطباعة', render: (s) => s.printerTarget ?? 'الطابعة الحرارية الافتراضية' },
     { key: 'order', header: 'الترتيب', render: (s) => s.sortOrder },
     { key: 'status', header: 'الحالة', render: (s) => <span className={`rounded-full px-2 py-0.5 text-xs ${s.isActive ? 'bg-success-soft text-success' : 'bg-surface-muted'}`}>{s.isActive ? 'نشطة' : 'موقوفة'}</span> },
     {
       key: 'actions', header: '', render: (s) => (
         <div className="flex gap-1">
+          <Button size="sm" variant="ghost" iconOnly title="تجربة طباعة" leadingIcon={<Printer size={14} />}
+            onClick={async () => {
+              const err = await printStationTest(s.printerTarget ?? '', s.name);
+              if (err) toast.error('فشلت تجربة الطباعة', err); else toast.success(`أُرسلت تذكرة تجريبية إلى ${s.printerTarget}`);
+            }} />
           <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<Pencil size={14} />}
             onClick={() => setStationForm({ id: s.id, name: s.name, printerTarget: s.printerTarget ?? '', sortOrder: s.sortOrder, isActive: s.isActive })} />
           <Button size="sm" variant="ghost" iconOnly title="حذف" leadingIcon={<Trash2 size={14} className="text-danger" />}
@@ -171,6 +211,7 @@ export const RestaurantSettingsPage: React.FC = () => {
 
   return (
     <div className="space-y-4 p-6" dir="rtl">
+      <RestaurantTabStrip group="settings" />
       <PageHeader title="إعدادات المطعم" description="محطات التحضير وأنماط الخدمة والقيم الافتراضية"
         actions={<Button variant="primary" loading={busy} onClick={saveSettings}>حفظ الإعدادات</Button>} />
 
@@ -233,13 +274,38 @@ export const RestaurantSettingsPage: React.FC = () => {
               <FormField label="منفذ السيرفر المحلي" hint="يُستخدم في رابط QR — الافتراضي 47823">
                 <input type="number" min={1024} max={65535} className="w-full rounded-lg border px-2 py-1.5" value={settings.qrPort} onChange={(e) => setSettings({ ...settings, qrPort: Math.min(65535, Math.max(1024, Number(e.target.value) || 47823)) })} />
               </FormField>
+              <FormField label="الرابط العام (اختياري)" hint="عنوان الإنترنت إن كان السيرفر مكشوفاً عبر Cloudflare Tunnel / Ngrok / Reverse Proxy — مثال https://order.example.com">
+                <input dir="ltr" className="w-full rounded-lg border px-2 py-1.5" placeholder="https://" value={settings.qrPublicUrl} onChange={(e) => setSettings({ ...settings, qrPublicUrl: e.target.value.trim() })} />
+              </FormField>
+              <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm">
+                <input type="checkbox" checked={settings.onlineEnabled} onChange={(e) => setSettings({ ...settings, onlineEnabled: e.target.checked })} />
+                تفعيل صفحة الطلب الأونلاين العامة (استلام / توصيل بدون طاولة)
+              </label>
+              {settings.onlineEnabled && (
+                <FormField label="الفرع الذي يستقبل الطلبات الأونلاين" hint="تُطبَّق مواعيد العمل وأيام الإغلاق من قسم ساعات العمل أعلاه تلقائياً">
+                  <select className="w-full rounded-lg border px-2 py-1.5" value={settings.onlineBranchId} onChange={(e) => setSettings({ ...settings, onlineBranchId: e.target.value })}>
+                    <option value="">تلقائي (أول فرع بمنيو متاح)</option>
+                    {onlineBranches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                </FormField>
+              )}
+              {settings.onlineEnabled && (
+                <div className="rounded-lg bg-[var(--cerami-surface-2)] p-3 text-xs">
+                  <div className="mb-1 font-semibold">رابط صفحة الطلب:</div>
+                  <div className="flex items-center gap-2">
+                    <span className="break-all" dir="ltr">{onlineLink || '…'}</span>
+                    <Button size="sm" variant="secondary" onClick={() => { void navigator.clipboard.writeText(onlineLink).then(() => toast.success('تم نسخ الرابط')); }}>نسخ</Button>
+                  </div>
+                  <p className="mt-2 text-[var(--cerami-muted)]">تصل الطلبات إلى «التوصيل الخارجي» بمنصة ONLINE بانتظار قبولك — لا تدخل المطبخ تلقائياً. خارج ساعات العمل أو في أيام الإغلاق يُرفض الطلب. بدون «الرابط العام» تعمل الصفحة داخل شبكة المطعم فقط. الدفع نقداً عند الاستلام/التوصيل. أنشئ مناطق التوصيل من صفحة التوصيل.</p>
+                </div>
+              )}
               <p className="text-xs text-[var(--cerami-muted)]">بعد التفعيل، اطبع رمز QR لكل طاولة من صفحة «الطاولات والأقسام» — يظهر للضيف زر «طلب» في كل صنف ويصل الطلب للمطبخ مباشرة.</p>
             </div>
           </div>
           <div className="mt-4">
             <h4 className="mb-2 text-sm font-semibold">أنماط الخدمة المفعّلة</h4>
             <div className="grid grid-cols-2 gap-2">
-              {([['enableDineIn', 'صالة'], ['enableTakeaway', 'سفري'], ['enableDelivery', 'توصيل'], ['enableCounter', 'كاونتر']] as const).map(([k, label]) => (
+              {([['enableDineIn', 'صالة'], ['enableTakeaway', 'سفري'], ['enableDelivery', 'توصيل'], ['enableCounter', 'كاونتر'], ['enablePickup', 'استلام'], ['enableDriveThru', 'درايف ثرو'], ['enableCurbside', 'تسليم للسيارة'], ['enableRoomService', 'خدمة الغرف'], ['enableCatering', 'مناسبات (Catering)'], ['enableQrOrder', 'طلب QR']] as const).map(([k, label]) => (
                 <label key={k} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm">
                   <input type="checkbox" checked={settings[k]} onChange={(e) => setSettings({ ...settings, [k]: e.target.checked })} />
                   {label}
@@ -281,12 +347,43 @@ export const RestaurantSettingsPage: React.FC = () => {
         <Card className="p-4">
           <h3 className="mb-3 flex items-center gap-2 font-semibold"><Receipt size={16} /> الإيصال</h3>
           <div className="space-y-3">
+            <FormField label="طابعة تذاكر التغليف" hint="عنوان IP أو اسم طابعة النظام — الفارغ = طابعة الإيصالات (Pickup/Takeaway/Delivery/Catering…)"><input className={inputCls} value={settings.packingPrinter} onChange={(e) => set('packingPrinter', e.target.value)} /></FormField>
+            <FormField label="طابعة قسيمة التوصيل" hint="تُطبع للتوصيل والمناسبات — الفارغ = طابعة الإيصالات"><input className={inputCls} value={settings.deliveryPrinter} onChange={(e) => set('deliveryPrinter', e.target.value)} /></FormField>
             <FormField label="رأس الإيصال" hint="سطر يظهر أعلى الإيصال (اختياري)"><input className={inputCls} value={settings.receiptHeader} onChange={(e) => set('receiptHeader', e.target.value)} /></FormField>
             <FormField label="تذييل الإيصال"><input className={inputCls} value={settings.receiptFooter} onChange={(e) => set('receiptFooter', e.target.value)} /></FormField>
             <div className="grid grid-cols-2 gap-2">
               <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><input type="checkbox" checked={settings.receiptShowTax} onChange={(e) => set('receiptShowTax', e.target.checked)} />إظهار الضريبة</label>
               <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><input type="checkbox" checked={settings.receiptShowServiceCharge} onChange={(e) => set('receiptShowServiceCharge', e.target.checked)} />إظهار رسوم الخدمة</label>
             </div>
+          </div>
+        </Card>
+
+        <DiscountPolicyCard />
+
+        <TaxRulesCard />
+
+        <Card className="p-4">
+          <h3 className="mb-1 flex items-center gap-2 font-semibold"><Receipt size={16} /> قواعد توجيه الطباعة حسب نوع الطلب</h3>
+          <p className="mb-3 text-xs text-[var(--cerami-muted)]">تذكرة المطبخ والإيصال تُطبعان دائماً. فعّل أو عطّل تذكرة التغليف وقسيمة التوصيل لكل نوع (تُحفظ فوراً). الطابعة: {settings.packingPrinter || 'طابعة الإيصالات'} للتغليف، و{settings.deliveryPrinter || 'طابعة الإيصالات'} للتوصيل.</p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr className="text-right text-xs text-[var(--cerami-muted)]"><th className="p-1.5">نوع الطلب</th><th>المطبخ</th><th>التغليف</th><th>التوصيل</th><th>الإيصال</th></tr></thead>
+              <tbody>
+                {ALL_SERVICE_MODES.map((mode) => (
+                  <tr key={mode} className="border-t">
+                    <td className="p-1.5 font-semibold">{SERVICE_MODE_LABELS[mode]}</td>
+                    <td className="text-center">✓</td>
+                    {(['PACKING', 'DELIVERY'] as const).map((ch) => (
+                      <td key={ch} className="text-center">
+                        <input type="checkbox" aria-label={`${SERVICE_MODE_LABELS[mode]} — ${ch === 'PACKING' ? 'التغليف' : 'التوصيل'}`}
+                          checked={channelEnabled(mode, ch, routing)} onChange={(e) => saveRouting(mode, ch, e.target.checked)} />
+                      </td>
+                    ))}
+                    <td className="text-center">{ORDER_TYPE_PROFILES[mode].printChannels.includes('RECEIPT') ? '✓' : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </Card>
 
@@ -323,6 +420,7 @@ export const RestaurantSettingsPage: React.FC = () => {
           <h3 className="mb-3 flex items-center gap-2 font-semibold"><Coins size={16} /> الإكرامية والتقريب</h3>
           <div className="space-y-3">
             <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><input type="checkbox" checked={settings.tipsEnabled} onChange={(e) => set('tipsEnabled', e.target.checked)} />تفعيل الإكرامية عند الدفع</label>
+            <FormField label="عمولة النادل (% من صافي الطلب — 0 = معطّلة)"><input type="number" min={0} max={100} step="0.1" className={inputCls} value={settings.waiterCommissionPct} onChange={(e) => set('waiterCommissionPct', Number(e.target.value))} /></FormField>
             <FormField label="نسب الإكرامية المقترحة %" hint="أرقام مفصولة بفاصلة، مثل: 5,10,15">
               <input className={inputCls} disabled={!settings.tipsEnabled} value={settings.tipPresets} onChange={(e) => set('tipPresets', e.target.value)} />
             </FormField>
@@ -391,7 +489,7 @@ export const RestaurantSettingsPage: React.FC = () => {
         {stationForm && (
           <div className="space-y-3">
             <FormField label="اسم المحطة" required><input className="w-full rounded-lg border px-2 py-1.5" value={stationForm.name} onChange={(e) => setStationForm({ ...stationForm, name: e.target.value })} placeholder="مطبخ ساخن، بار، حلويات…" /></FormField>
-            <FormField label="وجهة الطباعة" hint="اسم الطابعة أو الوجهة الخاصة بهذه المحطة"><input className="w-full rounded-lg border px-2 py-1.5" value={stationForm.printerTarget} onChange={(e) => setStationForm({ ...stationForm, printerTarget: e.target.value })} /></FormField>
+            <FormField label="وجهة الطباعة" hint="اسم طابعة النظام أو عنوان IP مثل 192.168.1.50:9100. إن تُركت فارغة تُطبع تذاكر المحطة على الطابعة الحرارية الافتراضية."><input className="w-full rounded-lg border px-2 py-1.5" value={stationForm.printerTarget} onChange={(e) => setStationForm({ ...stationForm, printerTarget: e.target.value })} /></FormField>
             <FormField label="الترتيب"><input type="number" className="w-full rounded-lg border px-2 py-1.5" value={stationForm.sortOrder} onChange={(e) => setStationForm({ ...stationForm, sortOrder: Number(e.target.value) })} /></FormField>
           </div>
         )}

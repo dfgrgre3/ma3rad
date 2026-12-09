@@ -4,6 +4,7 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { MenuEngineeringService } from './MenuEngineeringService';
 import { PermissionService } from '../auth/PermissionService';
+import { round2 } from './restaurantMoney';
 
 export interface ProfitRow {
   key: string; label: string; orders: number; revenue: number; cost: number; profit: number; marginPct: number;
@@ -31,7 +32,6 @@ export interface DemandHour { hour: number; expectedOrders: number; expectedGues
 export interface DemandForecast { weekday: number; weeksUsed: number; hours: DemandHour[]; peakHour: number | null; }
 export interface StationRow { stationId: string; name: string; items: number; avgPrepMinutes: number; }
 
-const round2 = (v: number) => Math.round(v * 100) / 100;
 const CHANNEL_LABELS: Record<string, string> = {
   POS: 'نقطة البيع (صالة)', QR: 'طلب ذاتي QR', EXTERNAL: 'منصات توصيل خارجية',
 };

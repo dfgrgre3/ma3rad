@@ -10,6 +10,7 @@ import {
 } from '../../../config/restaurantStaffingAreas';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
 import { RestaurantStaffService } from './RestaurantStaffService';
+import { round2 } from './restaurantMoney';
 
 /** How much one person of each area can handle per hour (tunable per call). */
 export interface AreaCapacities {
@@ -67,7 +68,6 @@ const DEFAULT_ROLE: Record<RestaurantStaffArea, string> = {
   CASHIER: 'كاشير', DINING: 'نادل', KITCHEN: 'طاهٍ', DELIVERY: 'مندوب توصيل',
 };
 const AREA_LABEL = new Map<string, string>(RESTAURANT_STAFF_AREAS.map((a) => [a.id, a.label]));
-const round2 = (v: number) => Math.round(v * 100) / 100;
 const hourOf = (t: string) => Math.min(Math.max(parseInt(String(t).slice(0, 2), 10) || 0, 0), 23);
 
 /** Whole hours a shift covers (an end equal to the start is a 24h shift). */

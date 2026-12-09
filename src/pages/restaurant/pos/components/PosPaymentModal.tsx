@@ -14,6 +14,12 @@ interface PosPaymentModalProps {
   orderNumber: string;
   orderItems: RestaurantOrderItem[];
   preview: BillPreview | null;
+  /** Gift card applied to this bill; `preview.total` is already the amount still due after it. */
+  giftCard: { code: string; balance: number } | null;
+  giftBusy: boolean;
+  giftApplied: number;
+  onApplyGiftCard: (code: string) => void;
+  onClearGiftCard: () => void;
   paymentType: PosPaymentType;
   onPaymentType: (t: PosPaymentType) => void;
   paymentLabels: Record<PosPaymentType, string>;
@@ -70,6 +76,7 @@ const SPLIT_METHODS: Array<{ key: string; label: string }> = [
 export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
   const p = props;
   const [couponInput, setCouponInput] = useState(p.couponCode);
+  const [giftInput, setGiftInput] = useState('');
   const [equalSplitCount, setEqualSplitCount] = useState<number>(1);
   const [currencyCode, setCurrencyCode] = useState<'BASE' | 'USD' | 'EUR' | 'SAR'>('BASE');
   const [exchangeRate, setExchangeRate] = useState<number>(1);
@@ -268,6 +275,29 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
           )}
           {couponApplied && (
             <p className="text-[11px] font-bold text-success">تم تطبيق {p.couponCode} — خصم {fmt(p.couponAppliedAmt)}</p>
+          )}
+        </div>
+
+        {/* Gift card */}
+        <div className="space-y-1.5 rounded-xl border border-line p-2">
+          <div className="flex items-center gap-2">
+            <input
+              className="flex-1 rounded-lg border border-line px-2 py-1.5 font-mono text-xs uppercase"
+              dir="ltr" placeholder="كود بطاقة الهدية GC-XXXX-XXXX"
+              value={giftInput} disabled={!!p.giftCard}
+              onChange={(e) => setGiftInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !p.giftCard) p.onApplyGiftCard(giftInput); }}
+            />
+            {p.giftCard ? (
+              <Button size="sm" variant="secondary" onClick={() => { p.onClearGiftCard(); setGiftInput(''); }}>إزالة</Button>
+            ) : (
+              <Button size="sm" variant="secondary" loading={p.giftBusy} disabled={!giftInput.trim()} onClick={() => p.onApplyGiftCard(giftInput)}>تطبيق</Button>
+            )}
+          </div>
+          {p.giftCard && (
+            <p className="text-[11px] font-bold text-success">
+              بطاقة {p.giftCard.code} — رصيد {fmt(p.giftCard.balance)} — يُخصم {fmt(p.giftApplied)} من الفاتورة
+            </p>
           )}
         </div>
 
@@ -472,8 +502,13 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
             {p.preview.couponAmt > 0 && <div className="flex justify-between text-success"><span>كوبون</span><span>-{fmt(p.preview.couponAmt)}</span></div>}
             {p.preview.loyaltyAmt > 0 && <div className="flex justify-between text-success"><span>استبدال نقاط</span><span>-{fmt(p.preview.loyaltyAmt)}</span></div>}
             {p.preview.serviceAmt > 0 && <div className="flex justify-between"><span>رسوم الخدمة</span><span>{fmt(p.preview.serviceAmt)}</span></div>}
-            {p.preview.taxAmt > 0 && <div className="flex justify-between"><span>الضريبة</span><span>{fmt(p.preview.taxAmt)}</span></div>}
+            {(p.preview.taxLines?.length ?? 0) > 0
+              ? p.preview.taxLines!.filter((t) => t.amount > 0).map((t) => (
+                <div key={t.id} className="flex justify-between"><span>{t.name} ({t.pct}%)</span><span>{fmt(t.amount)}</span></div>
+              ))
+              : p.preview.taxAmt > 0 && <div className="flex justify-between"><span>الضريبة</span><span>{fmt(p.preview.taxAmt)}</span></div>}
             {p.preview.delivery > 0 && <div className="flex justify-between"><span>رسوم التوصيل</span><span>{fmt(p.preview.delivery)}</span></div>}
+            {p.preview.packaging > 0 && <div className="flex justify-between"><span>رسوم التغليف</span><span>{fmt(p.preview.packaging)}</span></div>}
             {p.preview.tipAmt > 0 && <div className="flex justify-between"><span>الإكرامية</span><span>{fmt(p.preview.tipAmt)}</span></div>}
             {p.preview.roundingAmt > 0 && <div className="flex justify-between"><span>تقريب</span><span>{fmt(p.preview.roundingAmt)}</span></div>}
             <div className="flex justify-between border-t border-line pt-1 font-black"><span>الإجمالي</span><span>{fmt(p.preview.total)}</span></div>

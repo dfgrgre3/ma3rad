@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
+import { VoidItemModal, type VoidItemSubmit } from '../shared/VoidItemModal';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { ChefHat, Play, CheckCircle2, BellRing, Ban, Volume2, VolumeX, Printer, HandHelping, PauseCircle, Maximize2 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -6,7 +8,6 @@ import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
-import { PromptModal } from '../shared/PromptModal';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
 import { RestaurantKitchenMetricsService, type RestaurantStationMetrics } from '../../../services/domains/restaurant/RestaurantKitchenMetricsService';
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
@@ -16,10 +17,13 @@ import {
 } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import type { RestaurantKdsHelpAlert } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { subscribeRestaurantKdsUpdates } from '../../../services/domains/restaurant/restaurantEvents';
+import { RESTAURANT_COURSE_LABELS } from '../../../services/domains/restaurant/types';
 import type { RestaurantKitchenStatus, RestaurantOrder, RestaurantOrderItem, RestaurantStation } from '../../../services/domains/restaurant/types';
+import { SERVICE_MODE_LABELS, ALL_SERVICE_MODES, type OrderReadyStatus } from '../../../services/domains/restaurant/restaurantConstants';
+import { OrderReadinessStrip } from './OrderReadinessStrip';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 
-const MODE_LABEL: Record<string, string> = { DINE_IN: 'صالة', TAKEAWAY: 'سفري', DELIVERY: 'توصيل', COUNTER: 'كاونتر' };
+const MODE_LABEL: Record<string, string> = SERVICE_MODE_LABELS;
 const NEXT_ACTION: Record<RestaurantKitchenStatus, { label: string; to: RestaurantKitchenStatus; icon: React.ReactNode } | null> = {
   NEW: { label: 'بدء التحضير', to: 'PREPARING', icon: <Play size={14} /> },
   PREPARING: { label: 'جاهز', to: 'READY', icon: <CheckCircle2 size={14} /> },
@@ -120,6 +124,14 @@ export const RestaurantKitchenPage: React.FC = () => {
     };
   }, []);
 
+  const setReadyStatus = async (order: RestaurantOrder, status: OrderReadyStatus) => {
+    try {
+      await routeRestaurant(restaurant, 'setOrderReadyStatus', order.id, status);
+      toast.success(status === 'READY' ? `الطلب ${order.orderNumber} جاهز للاستلام` : status === 'HANDED_OVER' ? `تم تسليم الطلب ${order.orderNumber}` : 'تمت إعادة الطلب للتحضير');
+      load(true);
+    } catch (e: any) { toast.error(e?.message); }
+  };
+
   /** Column of one item. Late = not yet ready and waiting longer than LATE_MINUTES. */
   const columnOf = (order: RestaurantOrder, item: RestaurantOrderItem): ColumnKey | null => {
     if (item.kitchenStatus === 'VOID') return null;
@@ -142,10 +154,11 @@ export const RestaurantKitchenPage: React.FC = () => {
         if (!byCol.has(col)) byCol.set(col, []);
         byCol.get(col)!.push(item);
       }
-      byCol.forEach((items, col) => result[col].push({ order, items }));
+      byCol.forEach((items, col) => result[col].push({ order, items: [...items].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0)) }));
     }
     (Object.keys(result) as ColumnKey[]).forEach((k) => result[k].sort((a, b) =>
-      Number(postponed.has(a.order.id)) - Number(postponed.has(b.order.id)) || toMs(a.order.createdAt) - toMs(b.order.createdAt)));
+      Number(postponed.has(a.order.id)) - Number(postponed.has(b.order.id)) ||
+      Math.max(0, ...b.items.map((i) => i.priority ?? 0)) - Math.max(0, ...a.items.map((i) => i.priority ?? 0)) || toMs(a.order.createdAt) - toMs(b.order.createdAt)));
     return result;
   }, [orders, stationFilter, modeFilter, postponed]);
 
@@ -175,15 +188,11 @@ export const RestaurantKitchenPage: React.FC = () => {
       const n = new Set(prev);
       if (n.has(g.order.id)) n.delete(g.order.id); else n.add(g.order.id);
       const list = [...n];
-      try {
-        restaurantSettingsService.saveJsonDoc(
-          RestaurantSettingsService.DOC_KEYS.kdsPostponed, list,
-          RestaurantSettingsService.DOC_WRITE_PERMISSIONS.staff
-        );
-        localStorage.removeItem('restaurant_kds_postponed_v1');
-      } catch {
-        try { localStorage.setItem('restaurant_kds_postponed_v1', JSON.stringify(list)); } catch { /* storage optional */ }
-      }
+      restaurantSettingsRouted.saveJsonDoc(
+        RestaurantSettingsService.DOC_KEYS.kdsPostponed, list,
+        RestaurantSettingsService.DOC_WRITE_PERMISSIONS.staff
+      ).then(() => { try { localStorage.removeItem('restaurant_kds_postponed_v1'); } catch { /* ignore */ } })
+        .catch(() => { try { localStorage.setItem('restaurant_kds_postponed_v1', JSON.stringify(list)); } catch { /* storage optional */ } });
       return n;
     });
     logEvent(g.order, 'POSTPONE');
@@ -194,15 +203,11 @@ export const RestaurantKitchenPage: React.FC = () => {
     try {
       const stationName = stations.find((s) => s.id === stationFilter)?.name ?? 'المطبخ';
       const payload: RestaurantKdsHelpAlert = { orderId: g.order.id, orderNumber: g.order.orderNumber, station: stationName, at: new Date().toISOString() };
-      try {
-        restaurantSettingsService.saveJsonDoc(
-          RestaurantSettingsService.DOC_KEYS.kdsHelpAlert, payload,
-          RestaurantSettingsService.DOC_WRITE_PERMISSIONS.staff
-        );
-        localStorage.removeItem('restaurant_kds_help_alert_v1');
-      } catch {
-        localStorage.setItem('restaurant_kds_help_alert_v1', JSON.stringify(payload));
-      }
+      restaurantSettingsRouted.saveJsonDoc(
+        RestaurantSettingsService.DOC_KEYS.kdsHelpAlert, payload,
+        RestaurantSettingsService.DOC_WRITE_PERMISSIONS.staff
+      ).then(() => { try { localStorage.removeItem('restaurant_kds_help_alert_v1'); } catch { /* ignore */ } })
+        .catch(() => { try { localStorage.setItem('restaurant_kds_help_alert_v1', JSON.stringify(payload)); } catch { /* storage optional */ } });
       if (typeof BroadcastChannel !== 'undefined') {
         const ch = new BroadcastChannel('restaurant_kds_alerts');
         ch.postMessage({ type: 'HELP', ...payload });
@@ -218,17 +223,17 @@ export const RestaurantKitchenPage: React.FC = () => {
     if (!w) { toast.error('تعذر فتح نافذة الطباعة'); return; }
     const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
     w.document.write(`<html dir="rtl"><body style="font-family:sans-serif;font-size:14px"><h3>${esc(g.order.orderNumber)} — ${MODE_LABEL[g.order.serviceMode]}${g.order.tableNumber ? ` — ط${g.order.tableNumber}` : ''}</h3><div>${timeOf(g.order.createdAt)}</div><hr/>${
-      g.items.map((i) => `<div><b>${esc(i.productName)} ×${i.quantity}</b>${i.stationName ? ` <small>[${esc(i.stationName)}]</small>` : ''}${i.modifiers.length ? `<br/>+ ${esc(i.modifiers.map((m) => m.name).join('، '))}` : ''}${i.notes ? `<br/>ملاحظة: ${esc(i.notes)}` : ''}</div><br/>`).join('')
+      g.items.map((i) => `<div><b>${esc(i.productName)} ×${i.quantity}</b>${i.stationName ? ` <small>[${esc(i.stationName)}]</small>` : ''}${i.modifiers.length ? `<br/>+ ${esc(i.modifiers.map((m) => m.name).join('، '))}` : ''}${(i.exclusions ?? []).length ? `<br/><b>بدون: ${esc(i.exclusions.map((x) => x.name).join('، '))}</b>` : ''}${i.notes ? `<br/>ملاحظة: ${esc(i.notes)}` : ''}</div><br/>`).join('')
     }</body></html>`);
     w.document.close(); w.focus(); w.print(); w.close();
   };
 
-  const submitVoid = async (reason: string) => {
+  const submitVoid = async (v: VoidItemSubmit) => {
     const id = voidItemId;
-    setVoidItemId(null);
     if (!id) return;
-    try { await routeRestaurant(restaurant, 'voidOrderItem', id, reason || undefined); toast.success('تم إلغاء البند'); load(true); }
-    catch (e: any) { toast.error('تعذر الإلغاء', e?.message); }
+    await routeRestaurant(restaurant, 'voidOrderItem', id, v.reason || undefined, { reasonCode: v.reasonCode, approvalId: v.approvalId });
+    toast.success('تم إلغاء البند');
+    load(true);
   };
 
   if (loading) return <LoadingState />;
@@ -262,7 +267,7 @@ export const RestaurantKitchenPage: React.FC = () => {
           <button key={s.id} onClick={() => setStationFilter(s.id)} className={`rounded-full px-3 py-1 text-xs border ${stationFilter === s.id ? 'bg-[var(--cerami-primary)] text-white' : 'bg-white'}`}>{s.name}</button>
         ))}
         <span className="mx-2 border-s" />
-        {['ALL', 'DINE_IN', 'TAKEAWAY', 'DELIVERY', 'COUNTER'].map((m) => (
+        {['ALL', ...ALL_SERVICE_MODES].map((m) => (
           <button key={m} onClick={() => setModeFilter(m)} className={`rounded-full px-3 py-1 text-xs border ${modeFilter === m ? 'bg-ink text-white' : 'bg-white'}`}>
             {m === 'ALL' ? 'كل الأنماط' : MODE_LABEL[m]}
           </button>
@@ -355,6 +360,7 @@ export const RestaurantKitchenPage: React.FC = () => {
                       جاهز {readyCount}/{activeItems.length}
                     </span>
                   </div>
+                  <OrderReadinessStrip order={order} onSet={(st) => void setReadyStatus(order, st)} />
                   <div className="space-y-1.5 text-xs">
                     {activeItems.map((item) => (
                       <div key={item.id} className="flex items-center justify-between gap-2 rounded-lg bg-surface-2 px-2 py-1">
@@ -431,6 +437,7 @@ export const RestaurantKitchenPage: React.FC = () => {
                           <div className={`text-[11px] ${mins >= LATE_MINUTES ? 'font-bold text-danger' : mins >= 10 ? 'text-warning' : 'text-success'}`}>
                             انتظار {mins} د
                           </div>
+                          <OrderReadinessStrip order={g.order} onSet={(st) => void setReadyStatus(g.order, st)} />
                         </div>
                       </div>
 
@@ -440,10 +447,11 @@ export const RestaurantKitchenPage: React.FC = () => {
                           return (
                             <div key={item.id} className="rounded-lg bg-[var(--cerami-surface-2)] p-1.5 text-sm">
                               <div className="flex items-start justify-between gap-1">
-                                <div className="font-semibold">{item.productName} ×{item.quantity}</div>
+                                <div className="font-semibold">{item.priority ? <span className="me-1 rounded bg-danger px-1 text-[10px] font-black text-white">عاجل</span> : null}{item.productName} ×{item.quantity}{item.course ? <span className="ms-1 rounded bg-white px-1 text-[10px] font-bold">{RESTAURANT_COURSE_LABELS[item.course]}</span> : null}{item.groupLabel ? <span className="ms-1 rounded bg-primary/10 px-1 text-[10px] font-bold text-primary">{item.groupLabel}</span> : null}</div>
                                 {item.stationName && <span className="rounded bg-white px-1 text-[10px]">{item.stationName}</span>}
                               </div>
                               {item.modifiers.length > 0 && <div className="text-xs text-[var(--cerami-muted)]">+ {item.modifiers.map((m) => m.name).join('، ')}</div>}
+                              {(item.exclusions ?? []).length > 0 && <div className="text-xs font-black text-danger">⛔ بدون: {(item.exclusions ?? []).map((x) => x.name).join('، ')}</div>}
                               {item.notes && <div className="text-xs font-medium text-warning">ملاحظة: {item.notes}</div>}
                               {item.seatNo != null && <div className="text-[11px] text-[var(--cerami-muted)]">مقعد {item.seatNo}</div>}
                               {col.key === 'DONE' && item.kitchenStatus === 'SERVED' && (
@@ -495,8 +503,7 @@ export const RestaurantKitchenPage: React.FC = () => {
           ))}
         </div>
       )}
-      <PromptModal open={!!voidItemId} onClose={() => setVoidItemId(null)} onSubmit={submitVoid}
-        title="إلغاء بند من الطلب" label="سبب الإلغاء" confirmLabel="إلغاء البند" danger />
+      <VoidItemModal open={!!voidItemId} onClose={() => setVoidItemId(null)} onSubmit={submitVoid} />
     </div>
   );
 };

@@ -10,6 +10,7 @@ import {
   extractDatabaseFromXlsxBackup,
   hasOfficeCompoundFileSignature,
 } from './xlsxBackup';
+import { readDeviceSetting, writeDeviceSetting } from '../../domains/config/deviceSettings';
 
 const MAX_BACKUP_FILE_SIZE = 700 * 1024 * 1024;
 const MAX_RECOVERY_KEY_FILE_SIZE = 16 * 1024;
@@ -334,10 +335,7 @@ public async restoreBackupFromFile(
     else if (failed.length > 0) outcome = { status: 'FAILED', warning: failed.map((a) => a.description).join(' ') };
     else outcome = { status: 'NOT_CONFIGURED', warning: 'لم تُنسخ النسخة الاحتياطية خارج هذا الجهاز: لا توجد وجهة خارجية مهيأة.' };
     try {
-      this.db.run(
-        `INSERT OR REPLACE INTO system_settings (key, value) VALUES ('lastBackupOffsite', ?)`,
-        [JSON.stringify({ ...outcome, path, at: new Date().toISOString() })],
-      );
+      writeDeviceSetting(this.db, 'lastBackupOffsite', JSON.stringify({ ...outcome, path, at: new Date().toISOString() }));
       if (outcome.status !== 'COMPLETE') {
         const open = this.db.query<{ id: string }>(
           `SELECT id FROM notifications WHERE type = 'BACKUP_OFFSITE_FAILED' AND is_read = 0 LIMIT 1`, [],
@@ -358,7 +356,7 @@ public async restoreBackupFromFile(
   /** Last recorded offsite outcome, or null if no backup ran yet. */
   public getLastOffsiteOutcome(): { status: string; warning?: string; at?: string } | null {
     try {
-      const raw = this.db.query<{ value: string }>(`SELECT value FROM system_settings WHERE key = 'lastBackupOffsite'`, [])[0]?.value;
+      const raw = readDeviceSetting(this.db, 'lastBackupOffsite');
       return raw ? JSON.parse(raw) : null;
     } catch { return null; }
   }

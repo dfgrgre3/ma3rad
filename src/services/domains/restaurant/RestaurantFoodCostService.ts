@@ -4,6 +4,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
 import { RestaurantRecipeService, type RestaurantRecipe } from './RestaurantRecipeService';
+import { round2 } from './restaurantMoney';
 
 export interface FoodCostSettings {
   minMarginPct: number;
@@ -44,7 +45,6 @@ export interface FoodCostReport {
   lowMarginRecipes: LowMarginRecipe[];
 }
 
-const round2 = (v: number) => Math.round(v * 100) / 100;
 
 /**
  * Food-cost intelligence: follows ingredient cost changes (recorded by the

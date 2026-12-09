@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { DAY_LABELS, normalizeTimePriceRule, type RestaurantTimePriceRule } from '../../../services/domains/restaurant/timePricing';
+import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
 import { Upload, Plus, Pencil, Trash2, EyeOff, Eye, Copy, ArrowUp, ArrowDown, Percent, UtensilsCrossed } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
@@ -11,9 +13,7 @@ import { LoadingState } from '../../../components/ui/StateViews';
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
 import {
   restaurantSettingsService,
-  RESTAURANT_HAPPY_HOUR_DEFAULTS,
   RESTAURANT_MULTI_MENUS_DEFAULTS,
-  type RestaurantHappyHourConfig,
   type RestaurantMultiMenuConfig,
 } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { ProductService } from '../../../services/domains/products/ProductService';
@@ -106,10 +106,8 @@ export const RestaurantMenuPage: React.FC = () => {
   const [importOpen, setImportOpen] = useState(false);
   const [priceListsOpen, setPriceListsOpen] = useState(false);
   const [pricingRulesOpen, setPricingRulesOpen] = useState(false);
-  const [happyHour, setHappyHour] = useState<RestaurantHappyHourConfig>(() => {
-    try {
-      return restaurantSettingsService.getHappyHourConfig();
-    } catch { return RESTAURANT_HAPPY_HOUR_DEFAULTS; }
+  const [timeRules, setTimeRules] = useState<RestaurantTimePriceRule[]>(() => {
+    try { return restaurantSettingsService.getTimePriceRules(); } catch { return []; }
   });
   const [multiMenus, setMultiMenus] = useState<RestaurantMultiMenuConfig[]>(() => {
     try {
@@ -386,25 +384,58 @@ export const RestaurantMenuPage: React.FC = () => {
         } />
       <Modal open={pricingRulesOpen} onClose={() => setPricingRulesOpen(false)} title="تعدد القوائم والتسعير الزمني (Happy Hour)" size="md"
         footer={<><Button variant="secondary" onClick={() => setPricingRulesOpen(false)}>إغلاق</Button>
-          <Button onClick={() => {
+          <Button onClick={async () => {
             try {
-              restaurantSettingsService.saveHappyHourConfig(happyHour);
-              restaurantSettingsService.saveMultiMenus(multiMenus);
+              await restaurantSettingsRouted.saveTimePriceRules(timeRules);
+              await restaurantSettingsRouted.saveMultiMenus(multiMenus);
               toast.success('تم حفظ قواعد التسعير والقوائم');
               setPricingRulesOpen(false);
             } catch (e: any) { toast.error(e?.message ?? 'تعذر الحفظ'); }
           }}>حفظ</Button></>}>
         <div className="space-y-4">
           <div className="rounded-xl border border-line p-3 space-y-2">
-            <label className="flex items-center justify-between font-bold text-sm">
-              <span>التسعير الزمني (Happy Hour)</span>
-              <input type="checkbox" checked={happyHour.enabled} onChange={(e) => setHappyHour({ ...happyHour, enabled: e.target.checked })} />
-            </label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <FormField label="نسبة الخصم %"><input type="number" min={0} max={90} className="w-full rounded-lg border px-2 py-1" value={happyHour.discountPct} onChange={(e) => setHappyHour({ ...happyHour, discountPct: Number(e.target.value) })} /></FormField>
-              <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.from} onChange={(e) => setHappyHour({ ...happyHour, from: e.target.value })} /></FormField>
-              <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={happyHour.until} onChange={(e) => setHappyHour({ ...happyHour, until: e.target.value })} /></FormField>
+            <div className="flex items-center justify-between">
+              <div className="font-bold text-sm">التسعير الزمني (Happy Hour / فترات اليوم)</div>
+              <Button size="sm" variant="secondary" onClick={() => setTimeRules([...timeRules, normalizeTimePriceRule({ name: `قاعدة ${timeRules.length + 1}`, from: '14:00', until: '17:00', adjustPct: -20 }, timeRules.length)])}>+ قاعدة</Button>
             </div>
+            <p className="text-[11px] text-muted">تُطبَّق أول قاعدة سارية تطابق تصنيف الصنف (الترتيب = الأولوية). خصم = رقم سالب، زيادة = رقم موجب.</p>
+            {timeRules.length === 0 && <div className="text-xs text-muted">لا توجد قواعد.</div>}
+            {timeRules.map((r, idx) => {
+              const patch = (v: Partial<RestaurantTimePriceRule>) => setTimeRules(timeRules.map((x, i) => i === idx ? { ...x, ...v } : x));
+              return (
+                <div key={r.id} className="space-y-2 rounded-lg border border-line p-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <input type="checkbox" checked={r.active} onChange={(e) => patch({ active: e.target.checked })} />
+                    <input className="flex-1 rounded border px-2 py-1" value={r.name} onChange={(e) => patch({ name: e.target.value })} />
+                    <Button size="sm" variant="ghost" disabled={idx === 0} onClick={() => setTimeRules(timeRules.map((x, i) => i === idx - 1 ? timeRules[idx] : i === idx ? timeRules[idx - 1] : x))}>↑</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setTimeRules(timeRules.filter((_, i) => i !== idx))}>حذف</Button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <FormField label="نسبة التعديل %"><input type="number" min={-90} max={100} className="w-full rounded-lg border px-2 py-1" value={r.adjustPct} onChange={(e) => patch({ adjustPct: Number(e.target.value) })} /></FormField>
+                    <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={r.from} onChange={(e) => patch({ from: e.target.value })} /></FormField>
+                    <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={r.until} onChange={(e) => patch({ until: e.target.value })} /></FormField>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-muted">الأيام (فارغ = كل الأيام):</span>
+                    {DAY_LABELS.map((label, d) => (
+                      <label key={d} className="flex items-center gap-1">
+                        <input type="checkbox" checked={r.days.includes(d)} onChange={(e) => patch({ days: e.target.checked ? [...r.days, d].sort() : r.days.filter((x) => x !== d) })} />{label}
+                      </label>
+                    ))}
+                  </div>
+                  <div>
+                    <div className="mb-1 text-muted">التصنيفات (فارغ = كل الأصناف):</div>
+                    <div className="flex flex-wrap gap-2">
+                      {categories.map((c) => (
+                        <label key={c.id} className="flex items-center gap-1 rounded border px-1.5 py-0.5">
+                          <input type="checkbox" checked={r.categoryIds.includes(c.id)} onChange={(e) => patch({ categoryIds: e.target.checked ? [...r.categoryIds, c.id] : r.categoryIds.filter((x) => x !== c.id) })} />{c.name}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
           <div className="rounded-xl border border-line p-3 space-y-2">
             <div className="font-bold text-sm">القوائم المتعددة (Multi-Menu)</div>

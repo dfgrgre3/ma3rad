@@ -13,8 +13,19 @@ import { DataAdminBrowseService } from './DataAdminBrowseService';
 import { DataAdminDeletionService } from './DataAdminDeletionService';
 import { DataAdminExportService } from './DataAdminExportService';
 import { DataAdminTransferService } from './DataAdminTransferService';
+import { DatabaseManager } from '../../../database/repositories/databaseManager';
 export * from '../../../types/admin/dataAdmin';
 export * from './dataAdminConstants';
+
+/**
+ * Raw table tools write arbitrary tables, bypassing the business services. On a LAN client replica
+ * they would be overwritten by the next Host snapshot (or half-applied against the guarded tables),
+ * so they are Host-only.
+ */
+export const REPLICA_RAW_ADMIN_MESSAGE = 'أدوات إدارة البيانات الخام متاحة على جهاز المضيف (Host) فقط. نفّذ العملية من الجهاز الرئيسي.';
+function assertNotReplica(): void {
+  if (DatabaseManager.isReplicaGuardEnabled()) throw new Error(REPLICA_RAW_ADMIN_MESSAGE);
+}
 
 export class DataAdminService {
   private readonly browse = new DataAdminBrowseService();
@@ -43,6 +54,7 @@ export class DataAdminService {
   }
 
   vacuum(): void {
+    assertNotReplica();
     this.browse.vacuum();
   }
 
@@ -59,14 +71,17 @@ export class DataAdminService {
   }
 
   importData(sheets: DataImportSheet[], conflictPolicy: DataImportConflictPolicy = 'overwrite'): Promise<DataImportResult> {
+    assertNotReplica();
     return this.transfer.importData(sheets, conflictPolicy);
   }
 
   deleteTableData(tables: string[], reason: string): Promise<DeleteResult> {
+    assertNotReplica();
     return this.deletion.deleteTableData(tables, reason);
   }
 
   deleteRows(table: string, keys: Array<Record<string, unknown>>, reason: string): Promise<DeleteResult> {
+    assertNotReplica();
     return this.deletion.deleteRows(table, keys, reason);
   }
 

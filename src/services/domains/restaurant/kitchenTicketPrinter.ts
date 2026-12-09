@@ -1,5 +1,8 @@
 import { EscPosService } from '../../shared/EscPosService';
 import { SettingsService } from '../config/SettingsService';
+import { SERVICE_MODE_LABELS } from './restaurantConstants';
+
+const modeLabel = (mode: string) => (SERVICE_MODE_LABELS as Record<string, string>)[mode] ?? mode;
 
 export interface KotPrintFailure {
   stationId: string;
@@ -26,20 +29,20 @@ export function resolveKotPrinterOptions(target: string): { printerName: string;
   return { printerName: target, options: { transport: 'system' } };
 }
 
-function getRawPrint(): RawPrintFn | undefined {
+export function getRawPrint(): RawPrintFn | undefined {
   const fn = typeof window !== 'undefined' ? (window as any).ceramisys?.printing?.raw : undefined;
   return typeof fn === 'function' ? fn : undefined;
 }
 
 /** Builds ESC/POS bytes: init + codepage select + CP1256 text + partial cut. */
-function buildKotBytes(text: string): number[] {
+export function buildKotBytes(text: string): number[] {
   let codepage = 54;
   try { codepage = Math.min(255, Math.max(0, Math.floor(SettingsService.getSettings().thermalCodepage ?? 54))); } catch { /* default */ }
   return [0x1b, 0x40, 0x1b, 0x74, codepage, ...EscPosService.encodeCp1256(text), 0x1d, 0x56, 0x01];
 }
 
 /** Sends bytes and returns an error message, or null on confirmed success. */
-async function sendKot(rawPrint: RawPrintFn, bytes: number[], target: string): Promise<string | null> {
+export async function sendKot(rawPrint: RawPrintFn, bytes: number[], target: string): Promise<string | null> {
   const { printerName, options } = resolveKotPrinterOptions(target);
   try {
     const res = await rawPrint(bytes, printerName, options);
@@ -62,15 +65,42 @@ export interface KotLineItem {
   kitchenStationId?: string | null;
   seatNumber?: number | null;
   notes?: string | null;
+  /** Size / temperature / add-ons (names). */
+  modifiers?: string[];
+  /** Ingredients left out — printed prominently. */
+  exclusions?: string[];
+  priority?: number;
+  course?: string | null;
+  groupLabel?: string | null;
+}
+
+/** Detail lines under a ticket line: add-ons, then the «بدون» exclusions, then the note. */
+export function kotDetailLines(it: Pick<KotLineItem, 'modifiers' | 'exclusions' | 'notes' | 'priority' | 'course' | 'groupLabel'>): string[] {
+  return [
+    it.groupLabel ? `  [مجموعة: ${it.groupLabel}]` : '',
+    it.priority ? '  !! عاجل !!' : '',
+    it.course ? `  [مرحلة: ${it.course}]` : '',
+    it.modifiers?.length ? `  + ${it.modifiers.join('، ')}` : '',
+    it.exclusions?.length ? `  !! بدون: ${it.exclusions.join('، ')}` : '',
+    it.notes ? `  * ${it.notes}` : '',
+  ].filter(Boolean);
 }
 
 export interface KotPrintInput {
   orderNumber: string;
   serviceMode: string;
   tableName?: string | null;
+  /** Order-type lines (pickup time, vehicle, room, guest…) printed under the header. */
+  headerLines?: string[];
   items: KotLineItem[];
   stations: KotStation[];
+  /** Printer for items whose station has no printer (defaults to the thermal receipt printer). */
+  fallbackPrinter?: string;
 }
+
+const defaultKitchenPrinter = (): string => {
+  try { return (SettingsService.getSettings().thermalPrinterName ?? '').trim(); } catch { return ''; }
+};
 
 /**
  * Formats and sends Kitchen Order Tickets (KOT) to each station's configured `printerTarget`
@@ -83,38 +113,53 @@ export async function printKitchenTicketsByStation(input: KotPrintInput): Promis
 
   const stationMap = new Map<string, KotStation>();
   for (const st of input.stations) {
-    if (st.isActive !== false && st.printerTarget) {
-      stationMap.set(st.id, st);
-    }
+    if (st.isActive !== false && st.printerTarget?.trim()) stationMap.set(st.id, st);
   }
-  if (stationMap.size === 0) return result;
+  const stationNames = new Map(input.stations.map((st) => [st.id, st.name]));
+  const fallback = (input.fallbackPrinter ?? defaultKitchenPrinter()).trim();
 
-  const grouped = new Map<string, KotLineItem[]>();
+  // Routing: an item goes to its station's printer; items with no station, or whose station has
+  // no printer, go to the fallback printer instead of being dropped silently.
+  interface Group { title: string; target: string; items: KotLineItem[]; stationId: string; labelStation: boolean }
+  const groups = new Map<string, Group>();
+  const unrouted: KotLineItem[] = [];
   for (const item of input.items) {
     const sid = item.kitchenStationId || '';
-    if (!sid || !stationMap.has(sid)) continue;
-    const list = grouped.get(sid) ?? [];
-    list.push(item);
-    grouped.set(sid, list);
+    const station = sid ? stationMap.get(sid) : undefined;
+    if (station) {
+      const g = groups.get(sid) ?? { title: station.name, target: station.printerTarget!.trim(), items: [], stationId: sid, labelStation: false };
+      g.items.push(item); groups.set(sid, g);
+    } else if (fallback) {
+      const g = groups.get('__fallback__') ?? { title: 'المطبخ', target: fallback, items: [], stationId: '', labelStation: true };
+      g.items.push(item); groups.set('__fallback__', g);
+    } else {
+      unrouted.push(item);
+    }
+  }
+  if (unrouted.length) {
+    result.failed.push({
+      stationId: '', stationName: 'بدون وجهة طباعة',
+      error: 'لا توجد طابعة للمحطة ولا طابعة افتراضية مضبوطة — عيّن طابعة للمحطة أو الطابعة الحرارية.',
+      retry: async () => false,
+    });
   }
 
   const now = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
 
-  for (const [stationId, items] of grouped.entries()) {
-    const station = stationMap.get(stationId)!;
-    const target = station.printerTarget!.trim();
-    if (!target) continue;
-
+  for (const group of groups.values()) {
+    const { items, target } = group;
     const lines: string[] = [
-      `=== ${station.name} ===`,
-      `طلب: ${input.orderNumber}  (${input.serviceMode})`,
+      `=== ${group.title} ===`,
+      `طلب: ${input.orderNumber}  (${modeLabel(input.serviceMode)})`,
       input.tableName ? `طاولة: ${input.tableName}` : '',
+      ...(input.headerLines ?? []),
       `الوقت: ${now}`,
       '--------------------------------',
       ...items.map((it) => {
         const seat = it.seatNumber ? ` [مقعد ${it.seatNumber}]` : '';
-        const note = it.notes ? `\n  * ${it.notes}` : '';
-        return `${it.quantity}x ${it.productName}${seat}${note}`;
+        const from = group.labelStation && it.kitchenStationId && stationNames.get(it.kitchenStationId) ? ` (${stationNames.get(it.kitchenStationId)})` : '';
+        const details = kotDetailLines(it).map((l) => `\n${l}`).join('');
+        return `${it.quantity}x ${it.productName}${from}${seat}${details}`;
       }),
       '--------------------------------\n\n\n',
     ].filter(Boolean);
@@ -124,10 +169,10 @@ export async function printKitchenTicketsByStation(input: KotPrintInput): Promis
     if (error === null) {
       result.printed += 1;
     } else {
-      console.error(`[KOT] print failed for station "${station.name}" (${target}):`, error);
+      console.error(`[KOT] print failed for "${group.title}" (${target}):`, error);
       result.failed.push({
-        stationId,
-        stationName: station.name,
+        stationId: group.stationId,
+        stationName: group.title,
         error,
         retry: async () => (await sendKot(rawPrint, bytes, target)) === null,
       });
@@ -162,13 +207,13 @@ export async function printKitchenModificationTicket(input: KotModificationInput
   const now = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
   const itemLines = [
     `*** تعديل ***`,
-    `طلب: ${input.orderNumber}  (${input.serviceMode})`,
+    `طلب: ${input.orderNumber}  (${modeLabel(input.serviceMode)})`,
     input.tableName ? `طاولة: ${input.tableName}` : '',
     `الوقت: ${now}`,
     `التغيير: ${input.change}`,
     '--------------------------------',
     `${input.item.quantity}x ${input.item.productName}${input.item.seatNumber ? ` [مقعد ${input.item.seatNumber}]` : ''}`,
-    input.item.notes ? `* ${input.item.notes}` : '',
+    ...kotDetailLines(input.item).map((l) => l.trim()),
     '--------------------------------\n\n\n',
   ].filter(Boolean);
 
@@ -190,4 +235,14 @@ export async function printKitchenModificationTicket(input: KotModificationInput
     return 1;
   }
   return 0;
+}
+
+/** Sends a short test ticket to a station printer so the setup can be verified. Returns an error message or null. */
+export async function printStationTest(target: string, stationName: string): Promise<string | null> {
+  const rawPrint = getRawPrint();
+  if (!rawPrint) return 'الطباعة المباشرة متاحة في تطبيق سطح المكتب فقط.';
+  if (!target.trim()) return 'لا توجد وجهة طباعة لهذه المحطة.';
+  const text = ['=== تجربة طباعة ===', `المحطة: ${stationName}`, `الوجهة: ${target.trim()}`,
+    new Date().toLocaleString('ar-EG'), '--------------------------------\n\n\n'].join('\n');
+  return sendKot(rawPrint, buildKotBytes(text), target.trim());
 }

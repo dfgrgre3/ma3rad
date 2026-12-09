@@ -1,5 +1,5 @@
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
-import { QrMenuService, type QrOrderItemInput } from './QrMenuService';
+import { QrMenuService, type QrOrderItemInput, type OnlineOrderInput } from './QrMenuService';
 
 /**
  * QrMenuBridge — connects the local HTTP server (Electron main process) to
@@ -15,6 +15,20 @@ interface QrMenuRequest {
 }
 
 let started = false;
+
+/** Alerts staff (desktop notification + in-app event) that an online order is waiting for confirmation. */
+function notifyOnlineOrder(ref: string, total: number): void {
+  try {
+    window.dispatchEvent(new CustomEvent('restaurant:online-order', { detail: { ref, total } }));
+  } catch { /* non-browser context */ }
+  try {
+    if (typeof Notification !== 'undefined') {
+      const show = () => new Notification('طلب أونلاين جديد', { body: `${ref} — ${total} بانتظار التأكيد في «التوصيل الخارجي»` });
+      if (Notification.permission === 'granted') show();
+      else if (Notification.permission !== 'denied') void Notification.requestPermission().then((p) => { if (p === 'granted') show(); });
+    }
+  } catch { /* notifications unavailable */ }
+}
 
 export function initQrMenuBridge(): void {
   if (started || typeof window === 'undefined') return;
@@ -64,6 +78,18 @@ export function initQrMenuBridge(): void {
             String(payload.orderNumber ?? ''),
           );
           break;
+        case 'onlineMenu':
+          data = service.getOnlineMenu();
+          break;
+        case 'onlineCreateOrder': {
+          const created = service.createOnlineOrder(payload as unknown as OnlineOrderInput);
+          data = created;
+          notifyOnlineOrder(created.ref, created.total);
+          break;
+        }
+        case 'onlineOrderStatus':
+          data = service.getOnlineOrderStatus(String(payload.ref ?? ''));
+          break;
         default:
           throw new Error('عملية غير معروفة.');
       }
@@ -80,6 +106,7 @@ export function initQrMenuBridge(): void {
 
 const QR_SETTINGS_KEYS = [
   'restaurant.qr_enabled',
+  'restaurant.online_enabled',
   'restaurant.qr_port',
 ] as const;
 
@@ -96,10 +123,41 @@ export async function pushQrMenuConfig(): Promise<void> {
     const map = new Map(rows.map((r) => [r.key, r.value]));
     const port = Number(map.get('restaurant.qr_port'));
     await api.configure({
-      enabled: map.get('restaurant.qr_enabled') === '1',
+      // Starts with the app: on unless explicitly switched off ('0'). One local server hosts
+      // both the table QR menus and the online-order page.
+      enabled: map.get('restaurant.qr_enabled') !== '0' || map.get('restaurant.online_enabled') !== '0',
       port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : 47823,
     });
   } catch {
     // Database not ready yet — configuration is retried after login/db init.
+  }
+}
+
+/**
+ * Base URL guests use to reach the local server: the configured public URL
+ * (reverse proxy / tunnel) when set, otherwise the first LAN address.
+ */
+export async function getQrBaseUrl(): Promise<{ base: string; running: boolean | null; isPublic: boolean }> {
+  const info = await window.ceramisys?.qrMenu?.getInfo?.().catch(() => null);
+  let publicUrl = '';
+  try {
+    publicUrl = DatabaseManager.getInstance().query<{ value: string }>(
+      `SELECT value FROM system_settings WHERE key = 'restaurant.qr_public_url'`
+    )[0]?.value?.trim() ?? '';
+  } catch { /* database not ready */ }
+  if (publicUrl) {
+    return { base: publicUrl.replace(/\/+$/, ''), running: info ? info.running : null, isPublic: true };
+  }
+  const port = info?.port ?? 47823;
+  const host = info?.addresses?.[0] ?? 'localhost';
+  return { base: `http://${host}:${port}`, running: info ? info.running : null, isPublic: false };
+}
+
+/** Branches the online page can be pinned to (settings picker). */
+export function listBranchesForOnline(): Array<{ id: string; name: string }> {
+  try {
+    return DatabaseManager.getInstance().query<{ id: string; name: string }>(`SELECT id, name FROM branches ORDER BY name`);
+  } catch {
+    return [];
   }
 }

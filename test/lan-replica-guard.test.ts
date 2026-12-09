@@ -15,6 +15,9 @@ import * as OPS from '../src/services/domains/operations/operationsLanOps.ts';
 import * as RMENU from '../src/services/domains/restaurant/restaurantMenuLanOps.ts';
 import * as RRW from '../src/services/domains/restaurant/restaurantRecipeWasteLanOps.ts';
 import * as RCRM from '../src/services/domains/restaurant/restaurantCrmLanOps.ts';
+import { RESTAURANT_DELIVERY_LAN_OPS } from '../src/services/domains/restaurant/restaurantDeliveryLanOps.ts';
+import * as ROPS from '../src/services/domains/restaurant/restaurantOpsLanOps.ts';
+import { extractSettingsWriteKey } from '../src/database/repositories/databaseManager/constants.ts';
 import { assertReplicaWriteAllowed, getDatabaseManagerState } from '../src/database/repositories/databaseManager/constants.ts';
 
 test('replica guard blocks local writes to Host-owned tables only when enabled', () => {
@@ -31,6 +34,9 @@ test('replica guard blocks local writes to Host-owned tables only when enabled',
     'DELETE FROM restaurant_order_items WHERE id = 1',
     'INSERT INTO restaurant_order_item_modifiers (id) VALUES (1)',
     'UPDATE restaurant_tables SET waiter_name = ?',
+    'INSERT INTO restaurant_reservations (id) VALUES (1)',
+    'UPDATE restaurant_waitlist SET status = 1',
+    'DELETE FROM restaurant_sections WHERE id = 1',
   ];
   state.replicaGuard = false;
   for (const sql of writes) assert.doesNotThrow(() => assertReplicaWriteAllowed(sql));
@@ -56,6 +62,7 @@ test('every restaurant order-cycle write the POS routes is served by the Host', 
   for (const method of RESTAURANT_LAN_OPS) assert.ok(ops.has(`restaurant.${method}`), `restaurant.${method} not registered on the Host`);
   assert.ok(ops.has('restaurant.billOrder'));
   assert.ok(ops.has('restaurant.ensureDeliveryOrder'));
+  for (const m of ['saveSection', 'saveTable', 'saveReservation', 'addToWaitlist', 'updateWaitlistStatus']) assert.ok(ops.has(`restaurant.${m}`), m);
 });
 
 test('every manufacturing, forecast and work-instruction write is served by the Host and guarded on replicas', () => {
@@ -170,9 +177,9 @@ test('purchasing, stock-ledger, order and pricing tables fail loudly on a replic
       'INSERT INTO suppliers (id) VALUES (1)',
       'INSERT INTO operational_field_values (id) VALUES (1)',
     ]) assert.throws(() => assertReplicaWriteAllowed(sql), undefined, sql);
-    // Device-local / audit tables stay writable.
+    // Audit logs stay writable; system_settings is key-aware (see its own test below).
     assert.doesNotThrow(() => assertReplicaWriteAllowed("INSERT INTO audit_logs (id) VALUES (1)"));
-    assert.doesNotThrow(() => assertReplicaWriteAllowed("UPDATE system_settings SET value = 1"));
+    assert.throws(() => assertReplicaWriteAllowed("UPDATE system_settings SET value = 1"));
   } finally {
     state.replicaGuard = previous;
   }
@@ -346,4 +353,65 @@ test('restaurant customer, loyalty, coupon and feedback writes are served by the
       assert.throws(() => assertReplicaWriteAllowed(sql), sql);
     }
   } finally { state.replicaGuard = previous; }
+});
+
+test('restaurant delivery, driver and external-platform writes are served by the Host and guarded on replicas', () => {
+  registerSalesLanOperations();
+  const ops = new Set(listLanOperations());
+  for (const m of RESTAURANT_DELIVERY_LAN_OPS) assert.ok(ops.has(`restaurantDelivery.${m}`), m);
+  const state = getDatabaseManagerState();
+  const previous = state.replicaGuard;
+  state.replicaGuard = true;
+  try {
+    for (const sql of ['INSERT INTO restaurant_delivery_orders (id) VALUES (1)', 'UPDATE restaurant_drivers SET is_active = 0', 'DELETE FROM restaurant_delivery_zones', 'INSERT INTO restaurant_external_sync_log (id) VALUES (1)']) {
+      assert.throws(() => assertReplicaWriteAllowed(sql), sql);
+    }
+  } finally { state.replicaGuard = previous; }
+});
+
+test('restaurant supplier-contract, task and profit-leak writes are served by the Host and guarded on replicas', () => {
+  registerSalesLanOperations();
+  const ops = new Set(listLanOperations());
+  for (const [prefix, list] of [['restaurantSupplierContract', ROPS.RESTAURANT_SUPPLIER_CONTRACT_LAN_OPS], ['restaurantTask', ROPS.RESTAURANT_TASK_LAN_OPS], ['restaurantProfitLeak', ROPS.RESTAURANT_PROFIT_LEAK_LAN_OPS]] as const) {
+    for (const m of list) assert.ok(ops.has(`${prefix}.${m}`), `${prefix}.${m}`);
+  }
+  const state = getDatabaseManagerState();
+  const previous = state.replicaGuard;
+  state.replicaGuard = true;
+  try {
+    for (const sql of ['INSERT INTO restaurant_supplier_contracts (id) VALUES (1)', 'UPDATE restaurant_tasks SET status = 1', 'DELETE FROM restaurant_profit_leak_alerts', 'INSERT INTO restaurant_task_evidence (id) VALUES (1)']) {
+      assert.throws(() => assertReplicaWriteAllowed(sql), sql);
+    }
+  } finally { state.replicaGuard = previous; }
+});
+
+test('system_settings writes on a replica: only device-local keys and bootstrap markers are allowed', () => {
+  const state = getDatabaseManagerState();
+  const previous = state.replicaGuard;
+  state.replicaGuard = true;
+  try {
+    const ins = 'INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)';
+    for (const key of ['device.thermalPrinterName', 'local.x', 'rbac.seeded.ADMIN', 'setup_completed', 'setup_draft']) {
+      assert.doesNotThrow(() => assertReplicaWriteAllowed(ins, [key, 'v']), key);
+    }
+    for (const key of ['showroomName', 'costingMethod', 'enabledModules', 'restaurant.tax_pct', 'devicex.looks-local']) {
+      assert.throws(() => assertReplicaWriteAllowed(ins, [key, 'v']), /الجهاز الرئيسي/, key);
+    }
+    // Literal keys, UPDATE/DELETE forms, upsert form.
+    assert.throws(() => assertReplicaWriteAllowed("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('lastBackupOffsite', ?)", ['x']));
+    assert.doesNotThrow(() => assertReplicaWriteAllowed("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('device.lastBackupOffsite', ?)", ['x']));
+    assert.throws(() => assertReplicaWriteAllowed("UPDATE system_settings SET value = ? WHERE key='costingMethod'", ['FIFO']));
+    assert.throws(() => assertReplicaWriteAllowed('DELETE FROM system_settings WHERE key = ?', ['showroomName']));
+    assert.doesNotThrow(() => assertReplicaWriteAllowed('DELETE FROM system_settings WHERE key = ?', ['setup_draft']));
+    assert.throws(() => assertReplicaWriteAllowed('INSERT INTO system_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', ['taxNumber', '1']));
+    // Statements whose key cannot be determined fail loudly rather than slipping through.
+    assert.throws(() => assertReplicaWriteAllowed('DELETE FROM system_settings'));
+    // Reads and an unrelated table with a similar name are untouched.
+    assert.doesNotThrow(() => assertReplicaWriteAllowed('SELECT * FROM system_settings WHERE key = ?', ['showroomName']));
+    assert.doesNotThrow(() => assertReplicaWriteAllowed('INSERT INTO system_settings_backup (key) VALUES (?)', ['x']));
+  } finally { state.replicaGuard = previous; }
+  // Guard off (Host / standalone): everything is allowed.
+  assert.doesNotThrow(() => assertReplicaWriteAllowed('INSERT INTO system_settings (key, value) VALUES (?, ?)', ['showroomName', 'x']));
+  assert.equal(extractSettingsWriteKey("UPDATE system_settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key='costingMethod'", ['FIFO']), 'costingMethod');
+  assert.equal(extractSettingsWriteKey('UPDATE system_settings SET value = ? WHERE key = ?', ['v', 'k1']), 'k1');
 });

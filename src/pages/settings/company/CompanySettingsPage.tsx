@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createRoutedCompanyService } from '../../../services/domains/organization/companyLanOps';
 import {
   Building2,
   Calendar,
@@ -198,17 +199,17 @@ export const CompanySettingsPage: React.FC = () => {
     e.target.value = '';
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!form.name.trim() || form.name.trim().length < 2) {
       toast.error('بيانات ناقصة', 'اسم الشركة بالعربي مطلوب (حرفان على الأقل).');
       return;
     }
     setSaving(true);
     try {
-      const service = new CompanyService();
+      const service = createRoutedCompanyService();
       let saved: Company;
       if (isCreating || !activeCompany) {
-        saved = service.createCompany({
+        saved = await service.createCompany({
           code: form.code.trim() || 'MAIN',
           name: form.name.trim(),
           englishName: form.englishName.trim() || undefined,
@@ -228,7 +229,7 @@ export const CompanySettingsPage: React.FC = () => {
         });
         toast.success('تم إنشاء بيانات الشركة بنجاح');
       } else {
-        saved = service.updateCompany(activeCompany.id, {
+        saved = await service.updateCompany(activeCompany.id, {
           name: form.name.trim(),
           englishName: form.englishName.trim() || null,
           logoPath: form.logoPath || null,

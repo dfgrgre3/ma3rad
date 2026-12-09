@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import {
   ArrowDownToLine, ArrowUpFromLine, Boxes, Check, Eye, EyeOff,
   FileText, History, LayoutList, Redo2, RotateCcw, Save, Search, Settings2, ShieldCheck,
@@ -261,9 +262,9 @@ export const AppConfigurationPage: React.FC = () => {
     setDirty(true);
   };
 
-  const save = () => {
+  const save = async () => {
     try {
-      AppConfigService.saveConfig({ entries, rules }, 'تحديث من محرك التكوين الديناميكي', AuthService.getCurrentUser());
+      await routeCall('appConfig.saveConfig', AppConfigService, 'saveConfig', [{ entries, rules }, 'تحديث من محرك التكوين الديناميكي', AuthService.getCurrentUser()]);
       setDirty(false);
       toast.success('تم حفظ التكوين وتطبيقه على الواجهة.');
     } catch (error) {
@@ -276,10 +277,10 @@ export const AppConfigurationPage: React.FC = () => {
     setDirty(false);
   };
 
-  const resetAll = () => {
+  const resetAll = async () => {
     if (!window.confirm('إعادة ضبط كل تكوين الواجهة؟ ستعود الصفحات والأقسام والنصوص إلى حالتها الأصلية، ولن تُحذف أي بيانات أعمال.')) return;
     try {
-      AppConfigService.reset(AuthService.getCurrentUser());
+      await routeCall('appConfig.reset', AppConfigService, 'reset', [AuthService.getCurrentUser()]);
       setDirty(false);
       toast.success('تمت إعادة ضبط محرك التكوين.');
     } catch (error) {
@@ -308,14 +309,14 @@ export const AppConfigurationPage: React.FC = () => {
     }
   };
 
-  const importConfig = (raw: string) => {
+  const importConfig = async (raw: string) => {
     if (!raw.trim()) {
       toast.error('ألصق محتوى ملف التكوين أولًا.');
       return;
     }
     if (!window.confirm('استيراد التكوين سيستبدل كل الأهداف والقواعد الحالية. هل تريد المتابعة؟')) return;
     try {
-      AppConfigService.importJson(raw, AuthService.getCurrentUser());
+      await routeCall('appConfig.importJson', AppConfigService, 'importJson', [raw, AuthService.getCurrentUser()]);
       setImportText('');
       setDirty(false);
       toast.success('تم استيراد التكوين بنجاح.');
@@ -324,10 +325,10 @@ export const AppConfigurationPage: React.FC = () => {
     }
   };
 
-  const restoreVersion = (version: AppConfigVersion) => {
+  const restoreVersion = async (version: AppConfigVersion) => {
     if (!window.confirm(`استعادة الإصدار ${version.version}؟ سيُنشأ إصدار جديد مطابق له.`)) return;
     try {
-      AppConfigService.restoreVersion(version.id, AuthService.getCurrentUser());
+      await routeCall('appConfig.restoreVersion', AppConfigService, 'restoreVersion', [version.id, AuthService.getCurrentUser()]);
       setDirty(false);
       toast.success(`تمت استعادة الإصدار ${version.version}.`);
     } catch (error) {
@@ -335,12 +336,12 @@ export const AppConfigurationPage: React.FC = () => {
     }
   };
 
-  const toggleModule = (moduleId: string) => {
+  const toggleModule = async (moduleId: string) => {
     try {
       const actor = AuthService.getCurrentUser();
       const enabled = ModuleRegistryService.isModuleEnabled(moduleId);
-      if (enabled) ModuleRegistryService.deactivate(moduleId, actor, 'من محرك التكوين');
-      else ModuleRegistryService.activate(moduleId, actor, 'من محرك التكوين');
+      if (enabled) await routeCall('modules.deactivate', ModuleRegistryService, 'deactivate', [moduleId, actor, 'من محرك التكوين']);
+      else await routeCall('modules.activate', ModuleRegistryService, 'activate', [moduleId, actor, 'من محرك التكوين']);
       setModuleState(ModuleRegistryService.getModuleState());
       toast.success(enabled ? 'تم تعطيل الوحدة وإخفاء صفحاتها.' : 'تم تفعيل الوحدة.');
     } catch (error) {

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
+import { localDateString } from '../../../utils/shared/date';
 import { Truck, Plus, CheckCircle2, RefreshCw } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
@@ -13,19 +15,20 @@ import type { RestaurantDeliveryOrder, RestaurantDriver, RestaurantDriverSettlem
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { createRoutedRestaurantDeliveryService } from '../../../services/domains/restaurant/restaurantDeliveryLanOps';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const VEHICLE_LABEL: Record<RestaurantDriverVehicle, string> = { MOTORCYCLE: 'دراجة نارية', CAR: 'سيارة', BICYCLE: 'دراجة هوائية', OTHER: 'أخرى' };
 const DRIVER_STATUS_LABEL = { AVAILABLE: 'متاح', BUSY: 'في توصيل', OFF_SHIFT: 'خارج الوردية' } as const;
 interface DriverForm { id?: string; name: string; phone: string; vehicle: RestaurantDriverVehicle; isActive: boolean }
 interface LedgerForm { driverId: string; type: 'CUSTODY' | 'COLLECTION_SETTLEMENT'; amount: number; notes: string }
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDateString();
 
 interface SettleForm { driverName: string; periodFrom: string; periodTo: string; method: 'CASH' | 'TRANSFER'; notes: string }
 
 export const RestaurantDispatchPage: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new RestaurantDeliveryService(), []);
+  const service = useMemo(() => createRoutedRestaurantDeliveryService(), []);
   const [loading, setLoading] = useState(true);
   const [deliveries, setDeliveries] = useState<RestaurantDeliveryOrder[]>([]);
   const [settlements, setSettlements] = useState<RestaurantDriverSettlement[]>([]);
@@ -36,8 +39,8 @@ export const RestaurantDispatchPage: React.FC = () => {
   const [ledgerForm, setLedgerForm] = useState<LedgerForm | null>(null);
   const [assignFor, setAssignFor] = useState<{ driverId: string; deliveryIds: string[] } | null>(null);
 
-  const run = (fn: () => void, ok: string) => {
-    try { fn(); toast.success(ok); load(); } catch (e) { toast.error(e instanceof Error ? e.message : 'فشلت العملية.'); }
+  const run = async (fn: () => void | Promise<unknown>, ok: string) => {
+    try { await fn(); toast.success(ok); load(); } catch (e) { toast.error(e instanceof Error ? e.message : 'فشلت العملية.'); }
   };
 
   const load = (silent?: unknown) => {
@@ -53,10 +56,10 @@ export const RestaurantDispatchPage: React.FC = () => {
   useEffect(() => { load(); }, []);
   const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
 
-  const createSettlement = () => {
+  const createSettlement = async () => {
     if (!form?.driverName.trim()) { toast.error('اسم السائق مطلوب.'); return; }
     try {
-      service.createDriverSettlement({
+      await service.createDriverSettlement({
         driverName: form.driverName.trim(), periodFrom: form.periodFrom, periodTo: form.periodTo,
         method: form.method, notes: form.notes || undefined,
       });
@@ -75,8 +78,8 @@ export const RestaurantDispatchPage: React.FC = () => {
     { key: 'status', header: 'الحالة', render: (s) => (s.status === 'SETTLED' ? 'مسددة' : 'معلقة') },
     {
       key: 'actions', header: '', render: (s) => s.status === 'PENDING' && (
-        <Button size="sm" variant="secondary" onClick={() => {
-          try { service.settleDriverSettlement(s.id); toast.success('تمت التسوية.'); load(); }
+        <Button size="sm" variant="secondary" onClick={async () => {
+          try { await service.settleDriverSettlement(s.id); toast.success('تمت التسوية.'); load(); }
           catch (e) { toast.error(e instanceof Error ? e.message : 'فشل.'); }
         }}><CheckCircle2 className="h-3.5 w-3.5" /></Button>
       ),
@@ -91,6 +94,7 @@ export const RestaurantDispatchPage: React.FC = () => {
 
   return (
     <div className="space-y-4 p-4" dir="rtl">
+      <RestaurantTabStrip group="delivery" />
       <PageHeader
         title="لوحة السائقين"
         description="السائقون النشطون وأحمالهم اليومية وتسويات المستحقات"
@@ -143,8 +147,8 @@ export const RestaurantDispatchPage: React.FC = () => {
               <Button size="sm" variant="secondary" onClick={() => setDriverForm({ id: d.id, name: d.name, phone: d.phone ?? '', vehicle: d.vehicle, isActive: d.isActive })}>تعديل</Button>
               {d.isActive && d.status !== 'OFF_SHIFT' && <Button size="sm" variant="secondary" onClick={() => setAssignFor({ driverId: d.id, deliveryIds: [] })}>تعيين طلبات</Button>}
               {d.isActive && (d.status === 'OFF_SHIFT'
-                ? <Button size="sm" variant="primary" onClick={() => run(() => service.setDriverShift(d.id, true), 'بدأت الوردية.')}>بدء وردية</Button>
-                : <Button size="sm" variant="secondary" onClick={() => run(() => service.setDriverShift(d.id, false), 'انتهت الوردية.')}>إنهاء وردية</Button>)}
+                ? <Button size="sm" variant="primary" onClick={() => run(async () => await service.setDriverShift(d.id, true), 'بدأت الوردية.')}>بدء وردية</Button>
+                : <Button size="sm" variant="secondary" onClick={() => run(async () => await service.setDriverShift(d.id, false), 'انتهت الوردية.')}>إنهاء وردية</Button>)}
               <Button size="sm" variant="secondary" onClick={() => setLedgerForm({ driverId: d.id, type: 'CUSTODY', amount: 0, notes: '' })}>تسجيل عهدة</Button>
               <Button size="sm" variant="secondary" onClick={() => setLedgerForm({ driverId: d.id, type: 'COLLECTION_SETTLEMENT', amount: d.balance > 0 ? d.balance : 0, notes: '' })}>تسوية التحصيل</Button>
             </div>
@@ -190,7 +194,7 @@ export const RestaurantDispatchPage: React.FC = () => {
 
       <Modal open={!!driverForm} onClose={() => setDriverForm(null)} title={driverForm?.id ? 'تعديل مندوب' : 'إضافة مندوب'} size="sm"
         footer={<><Button variant="secondary" onClick={() => setDriverForm(null)}>إلغاء</Button>
-          <Button onClick={() => driverForm && run(() => { service.saveDriver(driverForm); setDriverForm(null); }, 'تم حفظ المندوب.')}>حفظ</Button></>}>
+          <Button onClick={() => driverForm && run(async () => { await service.saveDriver(driverForm); setDriverForm(null); }, 'تم حفظ المندوب.')}>حفظ</Button></>}>
         {driverForm && (
           <div className="space-y-3">
             <FormField label="اسم المندوب" required><input className="w-full rounded-lg border px-2 py-1.5" value={driverForm.name} onChange={(e) => setDriverForm({ ...driverForm, name: e.target.value })} /></FormField>
@@ -207,7 +211,7 @@ export const RestaurantDispatchPage: React.FC = () => {
 
       <Modal open={!!ledgerForm} onClose={() => setLedgerForm(null)} title={ledgerForm?.type === 'CUSTODY' ? 'تسجيل عهدة' : 'تسوية التحصيل النقدي'} size="sm"
         footer={<><Button variant="secondary" onClick={() => setLedgerForm(null)}>إلغاء</Button>
-          <Button onClick={() => ledgerForm && run(() => { service.addDriverLedgerEntry(ledgerForm.driverId, ledgerForm.type, ledgerForm.amount, ledgerForm.notes); setLedgerForm(null); }, 'تم التسجيل.')}>تسجيل</Button></>}>
+          <Button onClick={() => ledgerForm && run(async () => { await service.addDriverLedgerEntry(ledgerForm.driverId, ledgerForm.type, ledgerForm.amount, ledgerForm.notes); setLedgerForm(null); }, 'تم التسجيل.')}>تسجيل</Button></>}>
         {ledgerForm && (
           <div className="space-y-3">
             <FormField label="المبلغ" required><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={ledgerForm.amount} onChange={(e) => setLedgerForm({ ...ledgerForm, amount: Number(e.target.value) })} /></FormField>
@@ -218,9 +222,9 @@ export const RestaurantDispatchPage: React.FC = () => {
 
       <Modal open={!!assignFor} onClose={() => setAssignFor(null)} title="تعيين طلب / مسار مجمّع للمندوب (Batch Dispatch)" size="sm"
         footer={<><Button variant="secondary" onClick={() => setAssignFor(null)}>إلغاء</Button>
-          <Button onClick={() => assignFor && run(() => {
+          <Button onClick={() => assignFor && run(async () => {
             if (assignFor.deliveryIds.length === 0) throw new Error('اختر طلباً واحداً على الأقل.');
-            assignFor.deliveryIds.forEach((id) => service.assignDriverById(id, assignFor.driverId));
+            for (const id of assignFor.deliveryIds) await service.assignDriverById(id, assignFor.driverId);
             setAssignFor(null);
           }, `تم تعيين ${assignFor.deliveryIds.length} طلب للمندوب.`)}>تعيين ({assignFor?.deliveryIds.length ?? 0})</Button></>}>
         {assignFor && (

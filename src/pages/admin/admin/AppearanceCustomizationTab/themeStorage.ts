@@ -1,4 +1,5 @@
 import type { SystemSettings } from '../../../../types';
+import { routeCall } from '../../../../services/domains/lan/LanClientService';
 import { DatabaseManager } from '../../../../database/repositories/databaseManager';
 import { DEFAULTS, DEFAULT_CUSTOM_THEME, THEME_COLOR_KEYS, CUSTOM_THEME_STORAGE_KEY } from './appearanceConstants';
 import type {
@@ -85,7 +86,9 @@ export const readSavedCustomThemes = (): { themes: CustomThemeRecord[]; invalidC
     const legacy = readLegacyLocalThemes();
     if (legacy) {
       const migrated = parseThemeList(legacy);
-      if (migrated.themes.length) writeSavedCustomThemes(migrated.themes);
+      if (migrated.themes.length) {
+        try { writeSavedCustomThemes(migrated.themes); } catch { /* replica: the Host owns the shared themes */ }
+      }
       return migrated;
     }
     return { themes: [], invalidCount: 0 };
@@ -161,3 +164,8 @@ export const applyDefaultSettings = (onChange: AppearanceOnChange) => {
 };
 
 export { isThemePalette };
+
+/** Shared custom themes are global: a LAN client saves them through the Host (`themes.saveCustom`). */
+export const themeStorageWriter = { save: writeSavedCustomThemes };
+export const writeSavedCustomThemesRouted = (themes: CustomThemeRecord[]) =>
+  routeCall('themes.saveCustom', themeStorageWriter, 'save', [themes]);

@@ -1,3 +1,4 @@
+import { createRoutedRestaurantStaffService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CalendarDays, ClipboardCheck, Users, UserRoundCog } from 'lucide-react';
@@ -11,7 +12,6 @@ import { ModuleRegistryService } from '../../../services/domains/config/ModuleRe
 import { RESTAURANT_STAFF_AREA_PREFIX } from '../../../config/restaurantStaffingAreas';
 import {
   RESTAURANT_STAFF_AREAS,
-  RestaurantStaffService,
   type RestaurantStaffArea,
   type RestaurantStaffMember,
   type RestaurantStaffingCoverage,
@@ -61,7 +61,7 @@ function scheduleAreaLabel(workCenterId: string | null): string {
 }
 
 export const RestaurantStaffPage: React.FC = () => {
-  const service = useMemo(() => new RestaurantStaffService(), []);
+  const service = useMemo(() => createRoutedRestaurantStaffService(), []);
   const navigate = useNavigate();
   const toast = useToast();
   const actor = AuthService.getCurrentUser();
@@ -119,12 +119,12 @@ export const RestaurantStaffPage: React.FC = () => {
   const scheduledCount = employees.filter((employee) => employee.scheduleShiftId && !employee.isRest).length;
   const missingAttendanceCount = employees.filter((employee) => !employee.attendanceStatus).length;
 
-  const saveRequirement = (event: React.FormEvent) => {
+  const saveRequirement = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!canManage) return;
     setSaving(true);
     try {
-      service.saveStaffingRequirement(form);
+      await service.saveStaffingRequirement(form);
       toast.success('تم حفظ احتياج العمالة');
       setForm({ area: 'KITCHEN', shiftId: shifts[0]?.id ?? '', jobRole: '', requiredCount: 1 });
       load();

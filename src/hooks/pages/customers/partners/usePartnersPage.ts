@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { partnersDomain } from '../../../../services/domains/lan/routedDomains';
 import { usePermission } from '../../../domains/auth/usePermission';
 import { useToast } from '../../../../components/ui/Toast';
 import {
@@ -28,7 +29,7 @@ import {
 export function usePartnersPage() {
   const can = usePermission();
   const toast = useToast();
-  const service = useMemo(() => new PartnerService(), []);
+  const service = useMemo(() => partnersDomain.create(), []);
   const canManage = can('partners.manage');
   const canTransact = can('partners.transactions');
   const canAdjust = can('partners.adjust');
@@ -243,7 +244,7 @@ export function usePartnersPage() {
     setModal('reversal');
   };
 
-  const savePartner = (event: React.FormEvent) => {
+  const savePartner = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
     try {
@@ -257,8 +258,8 @@ export function usePartnersPage() {
         ownershipPercent: partnerDraft.ownershipMode === 'AUTO' ? ownershipPreview : partnerDraft.ownershipPercent,
       };
       const saved = editingPartner
-        ? service.updatePartner(editingPartner.id, draft)
-        : service.createPartner(draft);
+        ? await service.updatePartner(editingPartner.id, draft)
+        : await service.createPartner(draft);
       setModal(null);
       setSelectedId(saved.id);
       load();
@@ -273,12 +274,12 @@ export function usePartnersPage() {
     }
   };
 
-  const saveTransaction = (event: React.FormEvent) => {
+  const saveTransaction = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!selected) return;
     setSaving(true);
     try {
-      service.postTransaction({
+      await service.postTransaction({
         partnerId: selected.id,
         transactionType: action,
         amount: Number(transactionDraft.amount),
@@ -303,12 +304,12 @@ export function usePartnersPage() {
     }
   };
 
-  const saveReversal = (event: React.FormEvent) => {
+  const saveReversal = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!reversalTarget) return;
     setSaving(true);
     try {
-      service.reverseTransaction(reversalTarget.id, reversalReason);
+      await service.reverseTransaction(reversalTarget.id, reversalReason);
       setModal(null);
       setReversalTarget(null);
       load();
@@ -351,11 +352,11 @@ export function usePartnersPage() {
     setAllocations(next);
   };
 
-  const saveProfitDistribution = (event: React.FormEvent) => {
+  const saveProfitDistribution = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
     try {
-      service.distributeProfits(Number(profitTotal), allocations, transactionDraft.transactionDate, profitNotes);
+      await service.distributeProfits(Number(profitTotal), allocations, transactionDraft.transactionDate, profitNotes);
       setModal(null);
       load();
       toast.success('تم توزيع الأرباح على حسابات الشركاء');

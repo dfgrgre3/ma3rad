@@ -1,4 +1,5 @@
 import { routeCall } from '../../../services/domains/lan/LanClientService';
+import { documentCommentsDomain, documentsDomain } from '../../../services/domains/lan/routedDomains';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -69,8 +70,8 @@ export const OrderDetailPage: React.FC = () => {
   const service = useMemo(() => new OrderService(), []);
   const manufacturingService = useMemo(() => createRoutedManufacturingService(), []);
   const approvalService = useMemo(() => new ApprovalService(), []);
-  const commentsService = useMemo(() => new DocumentCommentsService(), []);
-  const documentService = useMemo(() => new DocumentService(), []);
+  const commentsService = useMemo(() => documentCommentsDomain.create(), []);
+  const documentService = useMemo(() => documentsDomain.create(), []);
   const printService = useMemo(() => new PrintService(), []);
   const operationalFieldService = useMemo(() => new OperationalFieldService(), []);
   const doc = useDocElements('/doc/sales_order');
@@ -354,10 +355,10 @@ export const OrderDetailPage: React.FC = () => {
     if (created === 0 && skipped === 0 && failed === 0) toast.warning(ord.toastNoLines);
   };
 
-  const submitComment = () => {
+  const submitComment = async () => {
     if (!order || !commentDraft.trim()) return;
     try {
-      commentsService.add(COMMENT_DOC_TYPE, order.id, commentDraft);
+      await commentsService.add(COMMENT_DOC_TYPE, order.id, commentDraft);
       setCommentDraft('');
       setComments(commentsService.list(COMMENT_DOC_TYPE, order.id));
       toast.success(ord.toastCommentAdded);
@@ -366,9 +367,9 @@ export const OrderDetailPage: React.FC = () => {
     }
   };
 
-  const saveCommentEdit = (commentId: string) => {
+  const saveCommentEdit = async (commentId: string) => {
     try {
-      commentsService.edit(commentId, editingBody);
+      await commentsService.edit(commentId, editingBody);
       setEditingCommentId(null);
       setEditingBody('');
       setComments(commentsService.list(COMMENT_DOC_TYPE, order!.id));
@@ -377,20 +378,20 @@ export const OrderDetailPage: React.FC = () => {
     }
   };
 
-  const removeComment = (commentId: string) => {
+  const removeComment = async (commentId: string) => {
     if (!window.confirm(ord.commentDeleteConfirm)) return;
     try {
-      commentsService.remove(commentId);
+      await commentsService.remove(commentId);
       setComments(commentsService.list(COMMENT_DOC_TYPE, order!.id));
     } catch (err: any) {
       toast.error(err?.message || ord.toastCommentDeleteError);
     }
   };
 
-  const linkDocument = () => {
+  const linkDocument = async () => {
     if (!order || !linkPick) return;
     try {
-      documentService.linkDocument(linkPick, 'SALES_ORDER', order.id);
+      await documentService.linkDocument(linkPick, 'SALES_ORDER', order.id);
       setLinkPick('');
       setLinkedDocs(documentService.getDocumentsForLink('SALES_ORDER', order.id));
       toast.success(ord.toastLinkDocSuccess);
@@ -399,9 +400,9 @@ export const OrderDetailPage: React.FC = () => {
     }
   };
 
-  const unlinkDocument = (docId: string) => {
+  const unlinkDocument = async (docId: string) => {
     try {
-      documentService.unlinkDocument(docId);
+      await documentService.unlinkDocument(docId);
       setLinkedDocs(documentService.getDocumentsForLink('SALES_ORDER', order!.id));
       toast.success(ord.toastUnlinkDocSuccess);
     } catch (err: any) {

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { reportDesignerDomain } from '../../../services/domains/lan/routedDomains';
 import { Download, FileBarChart2, Play, Plus, Save, Trash2 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useToast } from '../../../components/ui/Toast';
@@ -22,7 +23,7 @@ const STATUS: Record<ReportDesign['status'], { label: string; cls: string }> = {
 const emptyDef = (source: string): ReportDefinition => ({ source, dimensions: [], measures: [], filters: [], limit: 1000 });
 
 export const ReportDesignerPage: React.FC = () => {
-  const service = useMemo(() => new ReportDesignerService(), []);
+  const service = useMemo(() => reportDesignerDomain.create(), []);
   const toast = useToast();
   const can = usePermission();
   const canExport = can('reports.export');
@@ -51,9 +52,9 @@ export const ReportDesignerPage: React.FC = () => {
       setCatalog(cat);
       const first = cat.find((c) => c.allowed);
       if (first) setDef(emptyDef(first.key));
-      service.runDueSchedules();
     } catch (e: any) { toast.error(e?.message || 'تعذر تحميل المصادر'); }
     refresh();
+    void Promise.resolve(service.runDueSchedules()).catch(() => { /* scheduler is best-effort */ });
   }, [service, toast, refresh]);
 
   const open = (d: ReportDesign) => {
@@ -65,10 +66,10 @@ export const ReportDesignerPage: React.FC = () => {
     const first = catalog.find((c) => c.allowed);
     setDef(emptyDef(first?.key || ''));
   };
-  const act = (fn: () => void, ok?: string) => {
-    try { fn(); if (ok) toast.success(ok); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); refresh(); }
+  const act = async (fn: () => unknown | Promise<unknown>, ok?: string) => {
+    try { await fn(); if (ok) toast.success(ok); } catch (e: any) { toast.error(e?.message || 'تعذر تنفيذ العملية'); refresh(); }
   };
-  const reloadCurrent = (id: string) => {
+  const reloadCurrent = async (id: string) => {
     const list = service.getDesigns();
     setDesigns(list);
     const d = list.find((x) => x.id === id);
@@ -77,9 +78,9 @@ export const ReportDesignerPage: React.FC = () => {
 
   const toggleDim = (k: string) => setDef((d) => ({ ...d, dimensions: d.dimensions.includes(k) ? d.dimensions.filter((x) => x !== k) : [...d.dimensions, k] }));
 
-  const save = () => act(() => {
-    const d = service.save({ id: current?.id, name, description, definition: def });
-    setCurrent(d); reloadCurrent(d.id);
+  const save = () => act(async () => {
+    const d = await service.save({ id: current?.id, name, description, definition: def });
+    setCurrent(d); await reloadCurrent(d.id);
   }, 'تم الحفظ');
 
   const download = () => act(() => {
@@ -198,17 +199,17 @@ export const ReportDesignerPage: React.FC = () => {
 
             <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
               {mine && <button onClick={save} className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-bold text-white"><Save className="h-3.5 w-3.5" />حفظ</button>}
-              {current && mine && <button onClick={() => act(() => { setResult(service.test(current.id)); reloadCurrent(current.id); }, 'نجح الاختبار')} className="inline-flex items-center gap-1 rounded border border-primary px-3 py-1.5 text-xs font-bold text-primary"><Play className="h-3.5 w-3.5" />اختبار</button>}
-              {current && <button onClick={() => act(() => { setResult(service.run(current.id)); reloadCurrent(current.id); })} className="rounded border border-line px-3 py-1.5 text-xs font-bold">تشغيل</button>}
-              {current && mine && current.status !== 'PUBLISHED' && <button disabled={!current.testedAt} title={current.testedAt ? '' : 'اختبر التقرير أولًا'} onClick={() => act(() => { service.publish(current.id); reloadCurrent(current.id); }, 'تم النشر')} className="rounded bg-success px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40">نشر</button>}
-              {current && mine && current.status === 'PUBLISHED' && <button onClick={() => act(() => { service.suspend(current.id); reloadCurrent(current.id); }, 'تم الإيقاف')} className="rounded border border-warning px-3 py-1.5 text-xs font-bold text-warning">إيقاف</button>}
+              {current && mine && <button onClick={() => act(async () => { setResult(await service.test(current.id)); await reloadCurrent(current.id); }, 'نجح الاختبار')} className="inline-flex items-center gap-1 rounded border border-primary px-3 py-1.5 text-xs font-bold text-primary"><Play className="h-3.5 w-3.5" />اختبار</button>}
+              {current && <button onClick={() => act(async () => { setResult(await service.run(current.id)); await reloadCurrent(current.id); })} className="rounded border border-line px-3 py-1.5 text-xs font-bold">تشغيل</button>}
+              {current && mine && current.status !== 'PUBLISHED' && <button disabled={!current.testedAt} title={current.testedAt ? '' : 'اختبر التقرير أولًا'} onClick={() => act(async () => { await service.publish(current.id); await reloadCurrent(current.id); }, 'تم النشر')} className="rounded bg-success px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40">نشر</button>}
+              {current && mine && current.status === 'PUBLISHED' && <button onClick={() => act(async () => { await service.suspend(current.id); await reloadCurrent(current.id); }, 'تم الإيقاف')} className="rounded border border-warning px-3 py-1.5 text-xs font-bold text-warning">إيقاف</button>}
               {current && canExport && <button onClick={download} className="inline-flex items-center gap-1 rounded border border-line px-3 py-1.5 text-xs font-bold"><Download className="h-3.5 w-3.5" />CSV</button>}
               {current && mine && current.status === 'PUBLISHED' && (
-                <select value={current.schedule} title="مراقبة تشغيل مجدولة: يُنفَّذ التقرير ويُسجَّل نجاحه دون حفظ المخرجات" onChange={(e) => act(() => { service.setSchedule(current.id, e.target.value as Schedule); reloadCurrent(current.id); })} className="rounded border border-line bg-surface-muted px-1.5 py-1 text-[11px]">
+                <select value={current.schedule} title="مراقبة تشغيل مجدولة: يُنفَّذ التقرير ويُسجَّل نجاحه دون حفظ المخرجات" onChange={(e) => act(async () => { await service.setSchedule(current.id, e.target.value as Schedule); await reloadCurrent(current.id); })} className="rounded border border-line bg-surface-muted px-1.5 py-1 text-[11px]">
                   <option value="NONE">بدون جدولة</option><option value="DAILY">يوميًا</option><option value="WEEKLY">أسبوعيًا</option><option value="MONTHLY">شهريًا</option>
                 </select>
               )}
-              {current && mine && <button onClick={() => { if (window.confirm('حذف التقرير؟')) act(() => { service.remove(current.id); fresh(); refresh(); }, 'تم الحذف'); }} className="mr-auto rounded border border-danger p-1.5 text-danger"><Trash2 className="h-3.5 w-3.5" /></button>}
+              {current && mine && <button onClick={() => { if (window.confirm('حذف التقرير؟')) act(async () => { await service.remove(current.id); fresh(); refresh(); }, 'تم الحذف'); }} className="mr-auto rounded border border-danger p-1.5 text-danger"><Trash2 className="h-3.5 w-3.5" /></button>}
             </div>
             {current && <p className="text-[11px] text-muted">الحالة: {STATUS[current.status].label}{current.testedAt ? ' • تم اختباره' : ' • لم يُختبر'}{current.schedule !== 'NONE' ? ` • جدولة ${current.schedule}` : ''} • الجدولة تسجل صحة التشغيل فقط ولا تحفظ المخرجات.</p>}
           </section>

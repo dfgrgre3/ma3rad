@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
+import { localDateString } from '../../../utils/shared/date';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
@@ -6,10 +7,10 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
 import type { RestaurantComplaintCategory, RestaurantComplaintStatus, RestaurantCompensationType, RestaurantRecoveryStats, RestaurantCoupon, RestaurantFeedback, RestaurantLoyaltyAccount, RestaurantLoyaltyTransaction } from './types';
+import { round2 } from './restaurantMoney';
 
 const minor = (value: number) => Math.round(value * 100);
 const major = (value: number | null | undefined) => Number(value || 0) / 100;
-const round2 = (value: number) => Math.round(value * 100) / 100;
 
 export interface RestaurantPersonalizedOffer {
   id: string;
@@ -364,6 +365,25 @@ export class RestaurantEngagementService {
     return value;
   }
 
+  /** Gives back points redeemed for a bill that failed before its invoice was created (booked as an ADJUST). */
+  public refundRedemption(customerId: string, points: number, orderId: string): void {
+    const actor = this.requirePermission('restaurant.orders.update');
+    if (!Number.isInteger(points) || points <= 0) return;
+    const account = this.db.query<{ id: string; pointsBalance: number }>(
+      `SELECT id, points_balance AS pointsBalance FROM restaurant_loyalty_accounts WHERE customer_id = ?`, [customerId]
+    )[0];
+    if (!account) return;
+    const next = Number(account.pointsBalance) + points;
+    this.db.executeTransaction((db) => {
+      db.run(`UPDATE restaurant_loyalty_accounts SET points_balance = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [next, account.id]);
+      db.run(
+        `INSERT INTO restaurant_loyalty_transactions (id, account_id, order_id, points, type, balance_after, notes, created_by)
+         VALUES (?, ?, ?, ?, 'ADJUST', ?, ?, ?)`,
+        [`rlt_${uuidv4().replace(/-/g, '').slice(0, 12)}`, account.id, orderId, points, next, 'إرجاع نقاط — تعذّرت الفوترة', actor.id]
+      );
+    });
+  }
+
   /** Reverses EARN and REDEEM movements of a voided/refunded order (best effort). */
   public restorePointsForOrder(orderId: string): void {
     const actor = this.requirePermission('restaurant.orders.update');
@@ -607,7 +627,7 @@ export class RestaurantEngagementService {
     if (row.channel && row.channel !== 'ALL' && context.channel && row.channel !== context.channel) {
       throw new Error('الكوبون غير صالح لقناة الطلب هذه.');
     }
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDateString();
     if (row.startsAt && row.startsAt > today) throw new Error('الكوبون لم يبدأ بعد.');
     if (row.endsAt && row.endsAt < today) throw new Error('الكوبون منتهي الصلاحية.');
     if (row.maxUses != null && row.usedCount >= row.maxUses) throw new Error('الكوبون استُنفد.');

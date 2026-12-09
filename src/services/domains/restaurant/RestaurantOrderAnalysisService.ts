@@ -4,9 +4,9 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { reportFilterClauses, type RestaurantReportFilters } from './reportFilters';
+import { round2 } from './restaurantMoney';
 
 const major = (value: number | null | undefined) => Number(value || 0) / 100;
-const round2 = (value: number) => Math.round(value * 100) / 100;
 
 export interface OrderAnalysisGroup { key: string; orders: number; sales: number; avgTicket: number }
 export interface OrderAnalysisBucket { label: string; from: number; to: number | null; orders: number; sales: number }

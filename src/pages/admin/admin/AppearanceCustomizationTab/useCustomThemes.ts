@@ -9,7 +9,7 @@ import {
   createThemeId,
   isThemePalette,
   readSavedCustomThemes,
-  writeSavedCustomThemes,
+  writeSavedCustomThemesRouted,
 } from './themeStorage';
 import type { ThemeBuilderApi } from './useThemeBuilder';
 import { paletteContrastIssues } from './themeUtils';
@@ -49,15 +49,14 @@ export function useCustomThemes({ readOnly, onChange, builderApi }: UseCustomThe
 
   React.useEffect(() => {
     if (!customThemesDirty) return;
-    try {
-      writeSavedCustomThemes(customThemes);
+    writeSavedCustomThemesRouted(customThemes).then(() => {
       setCustomThemesDirty(false);
       setStorageNotice((current) => current?.type === 'error' && current.text.includes('الحافظة') ? null : current);
-    } catch (error) {
+    }).catch((error) => {
       const message = '\u062a\u0639\u0630\u0651\u0631\u062a \u062d\u0641\u0638 \u0627\u0644\u062b\u064a\u0645\u0627\u062a \u0627\u0644\u0645\u062e\u0635\u0635\u0629 \u0641\u064a \u0647\u0630\u0627 \u0627\u0644\u0645\u062a\u0635\u0641\u062d. \u0633\u062a\u0628\u0642\u0649 \u0627\u0644\u062a\u063a\u064a\u064a\u0631\u0627\u062a \u0627\u0644\u062d\u0627\u0644\u064a\u0629 \u0641\u064a \u0647\u0630\u0627 \u0627\u0644\u062c\u0644\u0633\u0629 \u0641\u0642\u0637\u0627.';
       setStorageNotice({ type: 'error', text: message });
       console.warn('Appearance customization theme storage could not be saved:', error);
-    }
+    });
   }, [customThemes, customThemesDirty]);
 
   const { builder, canApplyBuilder, builderContrastIssues } = builderApi;

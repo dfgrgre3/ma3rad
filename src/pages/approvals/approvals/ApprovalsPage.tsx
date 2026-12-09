@@ -1,4 +1,5 @@
 import { runWithSodOverride } from '../../../utils/sod/runWithSodOverride';
+import { approvalsDomain } from '../../../services/domains/lan/routedDomains';
 import { routeCall } from '../../../services/domains/lan/LanClientService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -129,7 +130,7 @@ const ApprovalRequestCard: React.FC<ApprovalRequestCardProps> = ({
 
 export const ApprovalsPage: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new ApprovalService(), []);
+  const service = useMemo(() => approvalsDomain.create(), []);
   const user = AuthService.getCurrentUser();
   // صلاحيات دقيقة لكل زر مع توافق خلفي مع أكواد approvals.* القديمة.
   const canApprove = PermissionService.can(user, 'ui.approvals.inbox.approve');
@@ -178,20 +179,20 @@ export const ApprovalsPage: React.FC = () => {
     }
   };
 
-  const cancel = (req: ApprovalRequest) => {
+  const cancel = async (req: ApprovalRequest) => {
     try {
-      service.cancel(req.id);
+      await service.cancel(req.id);
       load();
     } catch (e: any) {
       toast.error(e?.message || 'تعذر إلغاء الطلب.');
     }
   };
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      service.createRequest({
+      await service.createRequest({
         requestType: form.requestType as ApprovalType,
         title: form.title,
         description: form.description || undefined,

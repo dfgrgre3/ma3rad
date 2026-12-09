@@ -1,24 +1,38 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { AuthService } from '../../../services/domains/auth/AuthService';
+import { PermissionService } from '../../../services/domains/auth/PermissionService';
+import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
+import { isLanClient } from '../../../services/domains/lan/LanClientService';
+import { PosShiftModal, PosNotificationsModal, PosLockScreen, type PosNotice } from './components/PosHeaderPanels';
+import { PinLoginModal } from '../../sales/pos/components/PosModals_part08';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { useRestaurantPos } from './useRestaurantPos';
 import { PosHeaderBar } from './components/PosHeaderBar';
+import { hasMandatoryChoices } from './posCatalog';
 import { PosMenuPanel } from './components/PosMenuPanel';
 import { PosOrderPanel } from './components/PosOrderPanel';
 import { RestaurantCheckoutPanel } from './components/RestaurantCheckoutPanel';
 import { PosItemModal } from './components/PosItemModal';
 import { PosPaymentModal } from './components/PosPaymentModal';
 import { PosPendingModal } from './components/PosPendingModal';
-import { PosTablePicker } from './components/PosTablePicker';
+import { PosOrderDetailsModal } from './components/PosOrderDetailsModal';
+import { PosItemActionModal, type ItemAction } from './components/PosItemActionModal';
+import { PosSplitOrderModal } from './components/PosSplitOrderModal';
+import { ORDER_TYPE_PROFILES } from '../../../services/domains/restaurant/restaurantConstants';
+import { PosDiscountModal } from './components/PosDiscountModal';
+import { PosTableManager } from './components/PosTableManager';
 import { PosReceiptModal } from './components/PosReceiptModal';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import { PromptModal } from '../shared/PromptModal';
 import { ApprovalRetryModal } from '../shared/ApprovalRetryModal';
+import { VoidItemModal } from '../shared/VoidItemModal';
 
 export const RestaurantPosPage: React.FC = () => {
   const vm = useRestaurantPos();
 
   const {
-    actor, branchName, activeShift, online, can,
+    actor, setActor, branchName, activeShift, online, can, printerName, restaurantName, terminalId,
     order, orderItems, pendingServeCount, draft, patchDraft, behavior, deliveryZones,
     search, setSearch, categoryId, setCategoryId, featuredOnly, setFeaturedOnly,
     availableOnly, setAvailableOnly, visibleItems, menuItems,
@@ -31,14 +45,15 @@ export const RestaurantPosPage: React.FC = () => {
     openOrderItemEdit, openCartLineEdit, confirmItemModal,
     updateCartLine, removeCartLine, clearCart,
     sendPendingToKitchen, holdOrder, resumeHeld, deleteHeld, resumeOpenOrder,
-    changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow, editSentItemNotes,
-    saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow,
+    changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow, voidTarget, setVoidTarget, submitVoidItem, editSentItemNotes,
+    saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow, splitOpen, setSplitOpen, splitOrderNow,
     tablePickerOpen, setTablePickerOpen,
     payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
     cashReceived, setCashReceived, paymentRefs, setPaymentRefs, terminalConfirmed, setTerminalConfirmed, splitAmounts, setSplitAmounts, setSplitBillMode,
     splitBillMode, billItemIds, setBillItemIds, toggleBillItem,
     confirmPayment, processing, discountApprovalId, setDiscountApprovalId, approvalRetry, setApprovalRetry,
     couponCode, couponAppliedAmt, couponBusy, applyCoupon, clearCoupon,
+    giftCard, giftBusy, giftApplied, payPreview, applyGiftCard, clearGiftCard,
     loyaltyRedeemed, loyaltyBalance,
     receipt, setReceipt, printReceipt, sendElectronicInvoice, voidReceipt, openCashDrawer, closeReceipt,
     newOrder, categories, tables, customers, enabledModes, searchRef,
@@ -46,6 +61,66 @@ export const RestaurantPosPage: React.FC = () => {
     customerDisplayOpen, toggleCustomerDisplay,
     onlinePaymentTx, verifyOnlinePayment,
   } = vm;
+
+  const navigate = useNavigate();
+  const branchAccess = useMemo(() => new BranchAccessService(), []);
+  const [shiftOpen, setShiftOpen] = useState(false);
+  const [noticesOpen, setNoticesOpen] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [itemAction, setItemAction] = useState<ItemAction>(null);
+  const itemImages = useMemo(() => Object.fromEntries(menuItems.filter((m) => m.imagePath).map((m) => [m.id, m.imagePath as string])), [menuItems]);
+  const orderPaid = useMemo(() => (order ? vm.getOpenPaid()[order.id] ?? 0 : 0), [order?.id, orderItems]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  const branches = useMemo(() => {
+    try { return branchAccess.getSelectableBranches(actor || undefined).map((b) => ({ id: b.id, name: b.name })); } catch { return []; }
+  }, [branchAccess, actor]);
+  const currentBranchId = useMemo(() => {
+    try { return branchAccess.getCurrentBranchId(actor || undefined); } catch { return ''; }
+  }, [branchAccess, actor]);
+  const roleName = useMemo(() => {
+    if (!actor) return '';
+    try { return PermissionService.getRoles().find((r) => r.code === actor.role)?.name || actor.role; } catch { return actor.role; }
+  }, [actor]);
+
+  const notices = useMemo<PosNotice[]>(() => {
+    const list: PosNotice[] = [];
+    if (!online) list.push({ id: 'offline', level: 'danger', text: 'الجهاز غير متصل — العمليات تُحفظ محلياً.' });
+    if (!activeShift) list.push({ id: 'shift', level: 'warning', text: 'لا توجد وردية مفتوحة — لا يمكن استقبال المدفوعات.' });
+    if (!printerName) list.push({ id: 'printer', level: 'warning', text: 'لا توجد طابعة إيصالات مضبوطة.' });
+    vm.kotFailures.forEach((f, i) => list.push({ id: `kot-${i}`, level: 'danger', text: `فشلت طباعة تذكرة المطبخ (${f.stationName}): ${f.error}` }));
+    const now = Date.now();
+    openOrders.forEach((o) => {
+      const mins = Math.floor((now - new Date(o.createdAt).getTime()) / 60000);
+      if (mins >= 30) list.push({ id: `late-${o.id}`, level: 'warning', text: `طلب ${o.orderNumber} متأخر منذ ${mins} دقيقة.` });
+    });
+    if (pendingServeCount > 0) list.push({ id: 'serve', level: 'info', text: `${pendingServeCount} صنف لم يُسلَّم بعد.` });
+    if (activeShift && now - new Date(activeShift.openedAt).getTime() > 12 * 3600_000) list.push({ id: 'shift-long', level: 'warning', text: 'الوردية مفتوحة منذ أكثر من 12 ساعة — راجع إغلاقها.' });
+    return list;
+  }, [online, activeShift, printerName, vm.kotFailures, openOrders, pendingServeCount]);
+
+  const changeBranch = (id: string) => {
+    if (id === currentBranchId) return;
+    if (openOrders.length > 0 || draft.lines.length > 0 || order) {
+      vm.toast.error('لا يمكن تغيير الفرع', 'أنهِ أو أرسل الطلبات المفتوحة والسلة الحالية أولاً.');
+      return;
+    }
+    try { branchAccess.setCurrentBranchId(id, actor || undefined); window.location.reload(); }
+    catch (e: any) { vm.toast.error('تعذّر تغيير الفرع', e?.message || ''); }
+  };
+
+  const verifyPin = async (pin: string): Promise<boolean> => {
+    try {
+      if (isLanClient()) throw new Error('على الجهاز الفرعي بدّل المستخدم بتسجيل الدخول باسم المستخدم وكلمة المرور.');
+      const u = AuthService.loginByPin(pin);
+      setActor(u);
+      return true;
+    } catch (e: any) {
+      vm.toast.error(e?.message || 'رمز PIN غير صحيح');
+      return false;
+    }
+  };
 
   const setSplitAmount = (method: string, value: number) => {
     setSplitAmounts((prev) => ({ ...prev, [method]: value }));
@@ -120,7 +195,26 @@ export const RestaurantPosPage: React.FC = () => {
         onOpenDrawer={openCashDrawer}
         customerDisplayOpen={customerDisplayOpen}
         onToggleCustomerDisplay={toggleCustomerDisplay}
+        restaurantName={restaurantName}
+        terminalId={terminalId || activeShift?.registerName}
+        roleName={roleName}
+        printerName={printerName}
+        kitchenOk={vm.kotFailures.length === 0}
+        noticeCount={notices.length}
+        noticeDanger={notices.some((n) => n.level === 'danger')}
+        branches={branches}
+        branchId={currentBranchId}
+        onBranchChange={changeBranch}
+        onOpenMenu={() => navigate('/')}
+        onOpenShift={() => setShiftOpen(true)}
+        onOpenNotices={() => setNoticesOpen(true)}
+        onLock={() => setLocked(true)}
+        onSwitchUser={() => setSwitchOpen(true)}
       />
+      <PosShiftModal open={shiftOpen} shift={activeShift} onClose={() => setShiftOpen(false)} />
+      <PosNotificationsModal open={noticesOpen} notices={notices} onClose={() => setNoticesOpen(false)} />
+      {switchOpen && <PinLoginModal onConfirm={async (pin) => { const ok = await verifyPin(pin); if (ok) setSwitchOpen(false); return ok; }} onClose={() => setSwitchOpen(false)} />}
+      {locked && <PosLockScreen userName={actor?.fullName ?? ''} onUnlock={async (pin) => { const ok = await verifyPin(pin); if (ok) setLocked(false); return ok; }} />}
 
       <div className="flex min-h-0 flex-1 gap-2 max-[900px]:flex-col">
         {/* Catalog */}
@@ -138,11 +232,26 @@ export const RestaurantPosPage: React.FC = () => {
           items={visibleItems}
           totalCount={menuItems.length}
           onOpenItem={openItemModal}
+          quickView={vm.quickView}
+          onQuickView={vm.setQuickView}
+          favoriteIds={vm.favorites.itemIds}
+          favoriteCombos={vm.favorites.combos}
+          offerIds={vm.offerIds}
+          bestSellerIds={vm.bestSellerIds}
+          stockOutIds={vm.stockOutIds}
+          onQuickAdd={vm.quickAddItem}
+          onToggleFavorite={vm.toggleFavoriteItem}
+          onShowAvailability={vm.showItemAvailability}
+          onAddCombo={vm.addFavoriteCombo}
+          onRemoveCombo={vm.removeFavoriteCombo}
+          needsOptions={(item) => hasMandatoryChoices(item, vm.groups)}
         />
 
         {/* Order + checkout */}
         <div className="flex w-[380px] shrink-0 flex-col gap-2 max-[900px]:w-full max-[900px]:min-h-[50vh]">
           <PosOrderPanel
+            typeDetails={draft.typeDetails}
+            onTypeDetails={vm.patchTypeDetails}
             order={order}
             orderItems={orderItems}
             cartLines={draft.lines}
@@ -197,6 +306,20 @@ export const RestaurantPosPage: React.FC = () => {
             canVoidKitchen={can('restaurant.kitchen.manage')}
             onSendToKitchen={sendPendingToKitchen}
             onHold={holdOrder}
+            onSplit={() => setSplitOpen(true)}
+            onTransfer={() => setTablePickerOpen(true)}
+            onReprintSlips={vm.reprintTypeSlips}
+            onViewDetails={() => setDetailsOpen(true)}
+            onSetItemMeta={vm.setItemMeta}
+            onSendSingleLine={vm.sendSingleLine}
+            onSetItemGroup={vm.setItemGroup}
+            onSendGroup={vm.sendGroup}
+            onMoveItem={(item) => setItemAction({ kind: 'move', item })}
+            onChangePrice={(item) => setItemAction({ kind: 'price', item })}
+            onDuplicateOrderItem={vm.duplicateOrderItem}
+            onDuplicateCartLine={vm.duplicateCartLine}
+            itemImages={itemImages}
+            paidAmount={orderPaid}
             onCancelOrder={cancelOrderNow}
             canCancelOrder={can('restaurant.orders.cancel')}
             pendingServeCount={pendingServeCount}
@@ -209,8 +332,10 @@ export const RestaurantPosPage: React.FC = () => {
             cartCount={draft.lines.length}
             orderCount={orderItems.length}
             preview={activeBillPreview}
-            discountPct={discountPct}
-            onDiscountPct={setDiscountPct}
+            hasDiscount={discountPct > 0 || vm.discountFixed > 0 || vm.couponAppliedAmt > 0}
+            onOpenDiscount={() => vm.setDiscountModalOpen(true)}
+            onRemoveDiscount={vm.removeDiscount}
+            discountLabel={vm.discountReason}
             servicePct={servicePct}
             onServicePct={setServicePct}
             taxPct={taxPct}
@@ -219,12 +344,22 @@ export const RestaurantPosPage: React.FC = () => {
             pendingServeCount={pendingServeCount}
             onPay={openPayment}
             processing={processing}
+            itemDiscountAmt={orderItems.filter((i) => i.kitchenStatus !== 'VOID').reduce((sum, i) => sum + (i.discountMinor || 0), 0) / 100}
+            paidAmt={orderPaid}
+            isSplitBill={vm.splitBillMode}
+            deliveryFee={order?.deliveryFee ?? 0}
+            packagingFee={(order?.typeDetails.packagingFeeMinor ?? 0) / 100}
+            canEditDelivery={!!order && order.serviceMode === 'DELIVERY'}
+            canEditPackaging={!!order && ORDER_TYPE_PROFILES[order.serviceMode].packaging}
+            onSetFees={vm.setOrderFees}
+            onRecalc={vm.recalcOrder}
           />
         </div>
       </div>
 
       {/* Modals */}
       <PosItemModal
+        defaultPrepMinutes={vm.defaultPrepMinutes}
         open={!!itemModal}
         item={itemModal?.item ?? null}
         groups={modalGroups}
@@ -238,6 +373,8 @@ export const RestaurantPosPage: React.FC = () => {
         onSeatNo={setModalSeat}
         notes={modalNotes}
         onNotes={setModalNotes}
+        exclusions={vm.modalExclusions}
+        onExclusions={vm.setModalExclusions}
         discount={modalDiscount}
         onDiscount={setModalDiscount}
         price={modalPrice}
@@ -247,7 +384,12 @@ export const RestaurantPosPage: React.FC = () => {
         previewTotal={modalPreview.total}
         isEdit={!!(itemModal?.editItem || itemModal?.editCartKey)}
         onClose={() => setItemModal(null)}
-        onConfirm={(send) => void confirmItemModal(send)}
+        onConfirm={(send, keepOpen) => void confirmItemModal(send, keepOpen)}
+        selectedTemp={vm.modalTemp}
+        onTemp={vm.setModalTemp}
+        blockedReason={vm.modifierBlockedReason}
+        onReset={vm.resetItemModal}
+        onSaveFavorite={vm.saveModalAsFavorite}
         processing={processing}
       />
 
@@ -255,7 +397,12 @@ export const RestaurantPosPage: React.FC = () => {
         open={payOpen}
         orderNumber={order?.orderNumber ?? ''}
         orderItems={orderItems}
-        preview={activeBillPreview}
+        preview={payPreview}
+        giftCard={giftCard}
+        giftBusy={giftBusy}
+        giftApplied={giftApplied}
+        onApplyGiftCard={applyGiftCard}
+        onClearGiftCard={clearGiftCard}
         paymentType={paymentType}
         onPaymentType={setPaymentType}
         paymentLabels={PAYMENT_LABELS}
@@ -315,29 +462,62 @@ export const RestaurantPosPage: React.FC = () => {
         busy={processing}
       />
 
+      <PosItemActionModal action={itemAction} currentOrderId={order?.id ?? null} openOrders={openOrders} onMove={vm.moveItemToOrder} onPrice={vm.changeItemPriceNow} onClose={() => setItemAction(null)} />
+      <PosOrderDetailsModal open={detailsOpen} order={order} paidAmount={orderPaid} getAudit={vm.getOrderAudit} onClose={() => setDetailsOpen(false)} />
+
       <PosPendingModal
         open={pendingOpen}
         openOrders={openOrders}
         heldOrders={heldOrders}
         onResumeOrder={resumeOpenOrder}
+        branches={branches}
+        canReopen={can('restaurant.orders.cancel')}
+        getOpenPaid={vm.getOpenPaid}
+        getCancelledOrders={vm.getCancelledOrders}
+        onReopen={vm.reopenOrderNow}
         onResumeHeld={resumeHeld}
         onDeleteHeld={deleteHeld}
         onClose={() => setPendingOpen(false)}
       />
 
-      <PosTablePicker
+      <PosSplitOrderModal open={splitOpen} order={order} items={orderItems} tables={tables} busy={processing} onConfirm={(sel, t) => void splitOrderNow(sel, t)} onClose={() => setSplitOpen(false)} />
+      <PosDiscountModal
+        open={vm.discountModalOpen}
+        subtotal={vm.fullBillPreview?.subtotal ?? 0}
+        initialPct={discountPct}
+        initialFixed={vm.discountFixed}
+        initialReason={vm.discountReason}
+        couponCode={vm.couponCode}
+        couponAppliedAmt={vm.couponAppliedAmt}
+        couponBusy={vm.couponBusy}
+        limitPct={vm.discountLimitPct}
+        allowStacking={vm.discountPolicy.allowStacking}
+        presets={vm.discountPresets}
+        onApplyManual={(d) => { if (vm.applyManualDiscount(d)) vm.setDiscountModalOpen(false); }}
+        onApplyCoupon={(code) => { if (!vm.discountPolicy.allowStacking && (discountPct > 0 || vm.discountFixed > 0)) vm.removeDiscount(); vm.applyCoupon(code); vm.setDiscountModalOpen(false); }}
+        onRemove={() => { vm.removeDiscount(); vm.setDiscountModalOpen(false); }}
+        onClose={() => vm.setDiscountModalOpen(false)}
+      />
+
+      <PosTableManager
         open={tablePickerOpen}
-        tables={tables}
+        restaurant={vm.restaurant}
         currentTableId={order?.tableId ?? draft.tableId}
-        canMerge={Boolean(order)}
+        currentOrderId={order?.id ?? null}
+        waiterOptions={waiterOptions}
         onSelect={assignTable}
         onMerge={mergeWithTable}
+        onResumeOrder={resumeOpenOrder}
+        onChanged={vm.refreshFloor}
         onClose={() => setTablePickerOpen(false)}
+        onError={(m) => vm.toast.error(m)}
+        onSuccess={(m) => vm.toast.success(m)}
       />
 
       <PosReceiptModal
         invoice={receipt}
         meta={receiptMeta}
+        taxLines={vm.receiptTaxLines}
         processing={processing}
         onPrint={() => void printReceipt()}
         onSendElectronic={() => void sendElectronicInvoice()}
@@ -359,6 +539,8 @@ export const RestaurantPosPage: React.FC = () => {
           dialog?.onConfirm();
         }}
       />
+
+      <VoidItemModal open={!!voidTarget} itemName={voidTarget?.productName} onClose={() => setVoidTarget(null)} onSubmit={submitVoidItem} />
 
       <PromptModal
         open={!!promptDialog}

@@ -1,4 +1,20 @@
-export type RestaurantServiceMode = 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'COUNTER';
+export type RestaurantServiceMode =
+  | 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'COUNTER'
+  | 'PICKUP' | 'DRIVE_THRU' | 'CURBSIDE' | 'ROOM_SERVICE' | 'CATERING' | 'QR';
+
+/** Per-order-type detail fields (pickup time, vehicle, room, catering event…). */
+export interface RestaurantOrderTypeDetails {
+  scheduledAt: string | null;
+  vehicleInfo: string | null;
+  roomNumber: string | null;
+  eventGuests: number | null;
+  depositMinor: number;
+  /** Packaging fee billed with the order (minor units). */
+  packagingFeeMinor: number;
+  packagingNotes: string | null;
+  deliveryInstructions: string | null;
+  readyStatus: 'PREPARING' | 'READY' | 'HANDED_OVER';
+}
 export type RestaurantOrderStatus = 'OPEN' | 'BILLED' | 'CANCELLED';
 export type RestaurantKitchenStatus = 'NEW' | 'PREPARING' | 'READY' | 'SERVED' | 'VOID';
 export type RestaurantReservationStatus = 'PENDING' | 'CONFIRMED' | 'SEATED' | 'CANCELLED' | 'NO_SHOW';
@@ -15,6 +31,16 @@ export interface RestaurantSection {
   color: string | null;
   sortOrder: number;
   isActive: boolean;
+}
+
+export type RestaurantTableBoardStatus =
+  | 'AVAILABLE' | 'OCCUPIED' | 'RESERVED' | 'WAITING_CLEANING' | 'CLEANING' | 'BLOCKED' | 'OUT_OF_SERVICE';
+
+export interface RestaurantTableBoardEntry extends RestaurantTable {
+  status: RestaurantTableBoardStatus;
+  cleaningStartedAt: string | null;
+  order: { id: string; orderNumber: string; totalMinor: number; seatedAt: string; waiterName: string | null; itemsCount: number } | null;
+  nextReservation: { id: string; customerName: string; guestsCount: number; time: string; phone: string | null } | null;
 }
 
 export interface RestaurantTable {
@@ -67,7 +93,21 @@ export interface RestaurantStation {
   isActive: boolean;
 }
 
+export type ModifierRuleType = 'CONFLICT' | 'REQUIRES' | 'REQUIRES_SIZE';
+/** Rule on a modifier, referencing other options / sizes of the same item by name. */
+export interface ModifierRule {
+  type: ModifierRuleType;
+  /** CONFLICT / REQUIRES: the other modifier's name. */
+  targetName?: string;
+  /** REQUIRES_SIZE: sizes that allow this modifier. */
+  sizeNames?: string[];
+}
+export type TemperatureCode = 'HOT' | 'ICED' | 'EXTRA_HOT' | 'ROOM';
+
 export interface RestaurantModifier {
+  /** Pre-selected when the item opens in the POS. */
+  isDefault?: boolean;
+  rules?: ModifierRule[];
   id: string;
   groupId: string;
   name: string;
@@ -121,7 +161,24 @@ export interface RestaurantBranchPrice {
   price: number;
 }
 
+/** An ingredient the customer may ask to leave out; productId links it to stock. */
+export interface RestaurantExclusion {
+  id?: string;
+  name: string;
+  productId?: string | null;
+}
+
 export interface RestaurantMenuItem {
+  /** Selling this item needs a manager's approval (non-admin cashiers). */
+  requiresApproval?: boolean;
+  exclusions?: RestaurantExclusion[];
+  productNameEn?: string | null;
+  /** Alternative names the cashier can search by. */
+  aliases?: string[];
+  /** Short code typed by the cashier. */
+  shortcut?: string | null;
+  temperatureOptions?: TemperatureCode[];
+  defaultTemperature?: TemperatureCode | null;
   /** Price before any branch override (`unitPrice` is the effective price in the current branch). */
   basePrice: number;
   /** Explicit per-branch price overrides for this item and its sizes. */
@@ -168,7 +225,17 @@ export interface RestaurantOrderItemModifier {
   priceMinor: number;
 }
 
+export type RestaurantCourse = 'APPETIZER' | 'MAIN' | 'DESSERT' | 'DRINK';
+export const RESTAURANT_COURSES: RestaurantCourse[] = ['APPETIZER', 'MAIN', 'DESSERT', 'DRINK'];
+export const RESTAURANT_COURSE_LABELS: Record<RestaurantCourse, string> = { APPETIZER: 'مقبلات', MAIN: 'رئيسي', DESSERT: 'حلويات', DRINK: 'مشروبات' };
+
 export interface RestaurantOrderItem {
+  /** Cashier-defined group («وجبة 1», «حلوى»…) used for split bills and separate kitchen sends. */
+  groupLabel: string | null;
+  /** 0 = normal, 1 = urgent (kitchen shows it first). */
+  priority: number;
+  course: RestaurantCourse | null;
+  exclusions: RestaurantExclusion[];
   id: string;
   orderId: string;
   productId: string;
@@ -218,6 +285,7 @@ export interface RestaurantOrder {
   deliveryFee: number;
   deliveryLat: number | null;
   deliveryLng: number | null;
+  typeDetails: RestaurantOrderTypeDetails;
   couponCode: string | null;
   discountMinor: number;
   serviceChargeMinor: number;
@@ -241,6 +309,13 @@ export interface RestaurantOrderItemInput {
   notes?: string;
   seatNo?: number;
   modifiers?: Array<{ modifierId?: string; name: string; priceMinor?: number }>;
+  /** Ingredients left out (names must be among the menu item's exclusions). */
+  exclusions?: Array<{ name: string }>;
+  /** Approved request id for an item that requires approval. */
+  approvalId?: string;
+  priority?: number;
+  course?: RestaurantCourse | null;
+  groupLabel?: string | null;
 }
 
 export interface CreateRestaurantOrderInput {
@@ -261,6 +336,7 @@ export interface CreateRestaurantOrderInput {
   deliveryFeeMinor?: number;
   deliveryLat?: number | null;
   deliveryLng?: number | null;
+  typeDetails?: Partial<RestaurantOrderTypeDetails>;
   items: RestaurantOrderItemInput[];
 }
 

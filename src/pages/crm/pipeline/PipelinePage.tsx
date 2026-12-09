@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
+import { crmDomain } from '../../../services/domains/lan/routedDomains';
 import { Workflow, Phone, Clock, User, Loader2, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { CrmService, Lead, LeadStage } from '../../../services/domains/crm/CrmService';
@@ -22,7 +23,7 @@ const fmt = (n: number) => new Intl.NumberFormat('ar-EG').format(n) + ' ج';
 
 export const PipelinePage: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new CrmService(), []);
+  const service = useMemo(() => crmDomain.create(), []);
   const navigate = useNavigate();
   const user = AuthService.getCurrentUser();
   const canUpdate = PermissionService.can(user, 'ui.crm.pipeline.update');
@@ -44,12 +45,12 @@ export const PipelinePage: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const move = (lead: Lead, direction: -1 | 1) => {
+  const move = async (lead: Lead, direction: -1 | 1) => {
     const index = STAGES.findIndex((s) => s.id === lead.stage);
     const next = STAGES[index + direction];
     if (!next) return;
     try {
-      service.updateLead(lead.id, { stage: next.id });
+      await service.updateLead(lead.id, { stage: next.id });
       load();
     } catch (err: any) {
       toast.error(err?.message || 'تعذر تحديث المرحلة.');

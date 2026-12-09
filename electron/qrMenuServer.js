@@ -21,8 +21,10 @@ const MAX_BODY_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 10000;
 const RATE_LIMIT_PER_MINUTE = 60;
 const ORDER_RATE_LIMIT_PER_MINUTE = 12;
+const ONLINE_ORDER_RATE_LIMIT_PER_MINUTE = 5;
 
 const MENU_PAGE_PATH = path.join(__dirname, 'qrMenuPage.html');
+const ONLINE_PAGE_PATH = path.join(__dirname, 'onlineOrderPage.html');
 
 let server = null;
 let serverError = null;
@@ -32,6 +34,7 @@ let requestSeq = 0;
 const pending = new Map();
 const rateBuckets = new Map();
 let menuPageCache = null;
+let onlinePageCache = null;
 
 function loadMenuPage() {
   if (menuPageCache != null) return menuPageCache;
@@ -43,6 +46,16 @@ function loadMenuPage() {
   return menuPageCache;
 }
 
+function loadOnlinePage() {
+  if (onlinePageCache != null) return onlinePageCache;
+  try {
+    onlinePageCache = fs.readFileSync(ONLINE_PAGE_PATH, 'utf8');
+  } catch {
+    onlinePageCache = '<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;padding:2rem">صفحة الطلب الأونلاين غير متوفرة في هذا الإصدار.</body>';
+  }
+  return onlinePageCache;
+}
+
 function lanAddresses() {
   const out = [];
   const interfaces = os.networkInterfaces();
@@ -52,6 +65,22 @@ function lanAddresses() {
     }
   }
   return out;
+}
+
+/** The site is for the venue's own network: only loopback / private-range clients are served. */
+function isLocalNetworkAddress(addr) {
+  if (!addr) return false;
+  let a = String(addr).toLowerCase();
+  if (a.startsWith('::ffff:')) a = a.slice(7);
+  if (a === '::1' || a.startsWith('fe80:') || a.startsWith('fc') || a.startsWith('fd')) return true;
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(a);
+  if (!m) return false;
+  const o1 = Number(m[1]); const o2 = Number(m[2]);
+  // 100.64.0.0/10 is carrier-grade NAT space (Tailscale/ZeroTier-style private networks).
+  return o1 === 10 || o1 === 127 || (o1 === 192 && o2 === 168) || (o1 === 172 && o2 >= 16 && o2 <= 31)
+    || (o1 === 169 && o2 === 254) || (o1 === 100 && o2 >= 64 && o2 <= 127)
+    // The machine itself, reached through any of its own addresses.
+    || lanAddresses().includes(a);
 }
 
 function sendJson(res, status, payload) {
@@ -233,9 +262,67 @@ async function handleApi(req, res, urlPath, ip) {
   return sendJson(res, 404, { error: 'not-found' });
 }
 
+/** Public online ordering (pickup / delivery) — no table token involved. */
+async function handleOnlineApi(req, res, urlPath, ip) {
+  const match = /^\/api\/o\/(menu|orders)(?:\/(WEB-[A-Z0-9]{8}))?$/.exec(urlPath);
+  if (!match) return sendJson(res, 404, { error: 'not-found' });
+  const action = match[1];
+  const ref = match[2];
+
+  if (action === 'menu' && req.method === 'GET' && !ref) {
+    try {
+      return sendJson(res, 200, await callRenderer('onlineMenu', {}));
+    } catch (error) {
+      return sendJson(res, 503, { error: error.message || 'المنيو غير متاح حالياً.' });
+    }
+  }
+
+  if (action === 'orders' && req.method === 'POST' && !ref) {
+    if (rateLimited(`${ip}:online-order`, ONLINE_ORDER_RATE_LIMIT_PER_MINUTE)) {
+      return sendJson(res, 429, { error: 'طلبات كثيرة — حاول بعد قليل.' });
+    }
+    let body;
+    try {
+      body = await readBody(req);
+    } catch {
+      return sendJson(res, 400, { error: 'طلب غير صالح.' });
+    }
+    try {
+      // Only whitelisted fields cross the bridge.
+      const data = await callRenderer('onlineCreateOrder', {
+        items: body.items,
+        mode: body.mode,
+        customerName: body.customerName,
+        phone: body.phone,
+        address: body.address,
+        zone: body.zone,
+        notes: body.notes,
+      });
+      return sendJson(res, 200, data);
+    } catch (error) {
+      return sendJson(res, 400, { error: error.message || 'تعذر إرسال الطلب.' });
+    }
+  }
+
+  if (action === 'orders' && req.method === 'GET' && ref) {
+    try {
+      return sendJson(res, 200, await callRenderer('onlineOrderStatus', { ref }));
+    } catch (error) {
+      return sendJson(res, 404, { error: error.message || 'الطلب غير موجود.' });
+    }
+  }
+
+  return sendJson(res, 404, { error: 'not-found' });
+}
+
 async function handleRequest(req, res) {
   const ip = req.socket.remoteAddress || 'unknown';
   const urlPath = (req.url || '/').split('?')[0];
+
+  if (!isLocalNetworkAddress(ip)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('متاح داخل شبكة المطعم فقط.');
+  }
 
   if (req.method === 'GET' && urlPath === '/health') {
     return sendJson(res, 200, { ok: true, running: Boolean(server), port: config.port });
@@ -250,8 +337,21 @@ async function handleRequest(req, res) {
     return res.end(loadMenuPage());
   }
 
+  if (req.method === 'GET' && /^\/o\/?$/.test(urlPath)) {
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.end(loadOnlinePage());
+  }
+
   if (rateLimited(ip, RATE_LIMIT_PER_MINUTE)) {
     return sendJson(res, 429, { error: 'محاولات كثيرة — حاول بعد قليل.' });
+  }
+
+  if (urlPath.startsWith('/api/o/')) {
+    return handleOnlineApi(req, res, urlPath, ip);
   }
 
   if (urlPath.startsWith('/api/')) {

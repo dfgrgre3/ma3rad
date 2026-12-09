@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
 import { Wallet, Play, Square, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, StatCard } from '../../../components/ui/Card';
@@ -18,6 +19,7 @@ import {
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import type { CashRegister, CashShift } from '../../../types/treasury/cash';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
+import { TipsDistributionPanel } from './TipsDistributionPanel';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 
@@ -44,17 +46,17 @@ export const RestaurantShiftsPage: React.FC = () => {
   });
   const { tipsTotal, waitersPct, waitersCount, kitchenCount } = tipsCfg;
 
-  const saveTipsConfig = (patch: Partial<RestaurantTipsPoolingConfig>) => {
+  const saveTipsConfig = async (patch: Partial<RestaurantTipsPoolingConfig>) => {
     const next = { ...tipsCfg, ...patch };
     setTipsCfg(next);
     try {
-      restaurantSettingsService.saveTipsPoolingConfig(next);
+      await restaurantSettingsRouted.saveTipsPoolingConfig(next);
     } catch (e: any) {
       toast.error('تعذر حفظ إعدادات الإكراميات', e?.message);
     }
   };
 
-  const recordTipsDistribution = () => {
+  const recordTipsDistribution = async () => {
     if (tipsTotal <= 0) { toast.error('أدخل إجمالي الإكراميات أولاً'); return; }
     const waitersShare = (tipsTotal * waitersPct) / 100;
     const kitchenShare = (tipsTotal * (100 - waitersPct)) / 100;
@@ -72,7 +74,7 @@ export const RestaurantShiftsPage: React.FC = () => {
       perKitchen: kitchenShare / kitchenCount,
     };
     try {
-      restaurantSettingsService.appendTipsDistribution(entry);
+      await restaurantSettingsRouted.appendTipsDistribution(entry);
       toast.success('تم حفظ سجل توزيع الإكراميات');
     } catch (e: any) {
       toast.error('تعذر حفظ سجل توزيع الإكراميات', e?.message);
@@ -246,6 +248,8 @@ export const RestaurantShiftsPage: React.FC = () => {
           </div>
         )}
       </Card>
+
+      <TipsDistributionPanel />
 
       <Card className="p-4">
         {loading ? <LoadingState /> : (

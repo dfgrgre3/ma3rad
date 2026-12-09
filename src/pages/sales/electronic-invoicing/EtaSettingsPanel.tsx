@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { KeyRound, Save } from 'lucide-react';
 import { useToast } from '../../../components/ui/Toast';
 import {
-  getEtaSettingsForForm, saveEtaSettings, type EtaSettingsForm,
+  getEtaSettingsForForm, etaSettingsWriter, type EtaSettingsForm,
 } from '../../../services/domains/sales/EtaIntegration';
 import type { EtaIssuerConfig } from '../../../services/domains/sales/EtaDocumentBuilder';
 
@@ -86,7 +87,7 @@ export const EtaSettingsPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }
     e.preventDefault();
     setSaving(true);
     try {
-      await saveEtaSettings(form);
+      await routeCall('eta.saveEtaSettings', etaSettingsWriter, 'save', [form]);
       setForm((f) => ({ ...f, clientSecret: '' }));
       toast.success('تم حفظ إعدادات ETA. المفتاح السري مشفّر ولا يُعرض مرة أخرى.');
       onSaved?.();

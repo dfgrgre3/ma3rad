@@ -2,11 +2,19 @@ import React from 'react';
 import type { BackupService } from './BackupService';
 import { SettingsService } from '../../domains/config/SettingsService';
 
+let lastExternalWarning: string | null = null;
+
 export async function maintainAutomaticBackups(backupService: BackupService, interval: number): Promise<void> {
   try {
     const result = await backupService.runAutoBackupIfDue(interval);
     if (result.error) console.warn('Auto backup failed:', result.error);
-    if (result.externalBackupWarning) console.warn('External backup was not completed:', result.externalBackupWarning);
+    if (result.externalBackupWarning && result.externalBackupWarning !== lastExternalWarning) {
+      // Environmental condition (no USB / no network target): report once, not every 15 minutes.
+      lastExternalWarning = result.externalBackupWarning;
+      console.info('External backup was not completed:', result.externalBackupWarning);
+    } else if (!result.externalBackupWarning) {
+      lastExternalWarning = null;
+    }
     const retention = backupService.getRetentionSettings();
     const cleanup = await backupService.cleanupOldBackups(retention.retentionDays, retention.maxBackups);
     if (cleanup.errors.length > 0) {

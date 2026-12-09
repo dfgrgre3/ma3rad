@@ -1,3 +1,4 @@
+import { createRoutedMenuEngineeringService } from '../../../services/domains/restaurant/restaurantMenuLanOps';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Download } from 'lucide-react';
 import { exportToExcel } from '../../../utils/export/export';
@@ -89,10 +90,11 @@ export const RestaurantIntelligencePage: React.FC = () => {
     { key: 'm', header: 'الهامش', render: (r) => `${num.format(r.marginPct)}%` },
     { key: 'bar', header: '', render: (r) => <div className="h-2 w-24 rounded bg-surface-muted"><div className={`h-2 rounded ${r.marginPct >= 0 ? 'bg-success' : 'bg-danger'}`} style={{ width: `${Math.min(100, Math.abs(r.marginPct))}%` }} /></div> },
   ];
-  const apply = (row: PriceSuggestion) => {
+  const apply = async (row: PriceSuggestion) => {
     if (!window.confirm(`تغيير سعر «${row.name}» من ${num.format(row.price)} إلى ${num.format(row.suggestedPrice)}؟`)) return;
     try {
-      service.applySuggestedPrice(row.menuItemId, row.suggestedPrice);
+      // Routed so the price change is written on the Host, not on a LAN client's replica.
+      await createRoutedMenuEngineeringService().applyPrice(row.menuItemId, row.suggestedPrice);
       toast.success('تم تطبيق السعر الجديد');
       load();
     } catch (e) { toast.error('تعذر تطبيق السعر', e instanceof Error ? e.message : undefined); }

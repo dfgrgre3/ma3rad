@@ -63,7 +63,10 @@ export interface MenuImportResult {
 
 const minor = (value: number) => Math.round(value * 100);
 const major = (value: number | null | undefined) => Number(value || 0) / 100;
-const MENU_SERVICE_MODES = ['DINE_IN', 'TAKEAWAY', 'DELIVERY', 'COUNTER'] as const;
+import { TEMPERATURE_CODES, normalizeRules, parseRules } from './modifierRules';
+import type { ModifierRule, TemperatureCode } from './types';
+
+const MENU_SERVICE_MODES: readonly RestaurantServiceMode[] = ['DINE_IN', 'TAKEAWAY', 'DELIVERY', 'COUNTER'];
 
 export function isWithinMenuItemAvailabilityWindow(
   from: string | null | undefined,
@@ -93,6 +96,7 @@ interface MenuItemRow {
   spiceLevel: number | null;
   allergens: string | null;
   isFeaturedFlag: number;
+  requiresApprovalFlag?: number | null;
   sortOrder: number;
   isAvailableFlag: number;
   isHiddenFlag: number;
@@ -105,6 +109,11 @@ interface MenuItemRow {
   stationId: string | null;
   stationName: string | null;
   modifierGroupIds: string | null;
+  productNameEn: string | null;
+  aliases: string | null;
+  shortcut: string | null;
+  temperatureOptions: string | null;
+  defaultTemperature: string | null;
 }
 
 function mapMenuItem(row: MenuItemRow): RestaurantMenuItem {
@@ -132,12 +141,18 @@ function mapMenuItem(row: MenuItemRow): RestaurantMenuItem {
     spiceLevel: row.spiceLevel,
     allergens: row.allergens,
     isFeatured: row.isFeaturedFlag === 1,
+    requiresApproval: row.requiresApprovalFlag === 1,
     sortOrder: row.sortOrder,
     isAvailable: row.isAvailableFlag === 1,
     isHidden: row.isHiddenFlag === 1,
     stationId: row.stationId,
     stationName: row.stationName,
     modifierGroupIds: row.modifierGroupIds ? row.modifierGroupIds.split(',').filter(Boolean) : [],
+    productNameEn: row.productNameEn ?? null,
+    aliases: (row.aliases ?? '').split(',').map((x) => x.trim()).filter(Boolean),
+    shortcut: row.shortcut ?? null,
+    temperatureOptions: (row.temperatureOptions ?? '').split(',').filter((x): x is TemperatureCode => (TEMPERATURE_CODES as string[]).includes(x)),
+    defaultTemperature: (TEMPERATURE_CODES as string[]).includes(row.defaultTemperature ?? '') ? (row.defaultTemperature as TemperatureCode) : null,
     visibleBranchIds: [row.branchId],
     sizes: [],
   };
@@ -153,9 +168,11 @@ const MENU_ITEM_SELECT = `
          m.publication_status AS publicationStatus, m.available_from AS availableFrom,
          m.available_until AS availableUntil,
          m.image_path AS imagePath, m.spice_level AS spiceLevel, m.allergens,
-         m.is_featured AS isFeaturedFlag, m.sort_order AS sortOrder,
+         m.is_featured AS isFeaturedFlag, m.requires_approval AS requiresApprovalFlag, m.sort_order AS sortOrder,
          m.is_available AS isAvailableFlag, m.is_hidden AS isHiddenFlag,
          m.station_id AS stationId, st.name AS stationName,
+         p.name_en AS productNameEn, m.aliases AS aliases, m.shortcut AS shortcut,
+         m.temperature_options AS temperatureOptions, m.default_temperature AS defaultTemperature,
          (SELECT GROUP_CONCAT(mmap.group_id) FROM restaurant_item_modifier_map mmap
           WHERE mmap.menu_item_id = m.id) AS modifierGroupIds
   FROM restaurant_menu_items m
@@ -384,7 +401,22 @@ export class RestaurantMenuService {
     this.attachSizes(items);
     this.attachBranchPrices(items);
     this.attachServiceModes(items);
+    this.attachExclusions(items);
     return items;
+  }
+
+  private attachExclusions(items: RestaurantMenuItem[]): void {
+    if (items.length === 0) return;
+    const ids = items.map((item) => item.id);
+    const rows = this.db.query<{ id: string; menuItemId: string; name: string; productId: string | null }>(
+      `SELECT id, menu_item_id AS menuItemId, name, product_id AS productId
+       FROM restaurant_menu_item_exclusions WHERE menu_item_id IN (${ids.map(() => '?').join(',')})
+       ORDER BY sort_order, name`,
+      ids
+    );
+    for (const item of items) {
+      item.exclusions = rows.filter((r) => r.menuItemId === item.id).map((r) => ({ id: r.id, name: r.name, productId: r.productId }));
+    }
   }
 
   private attachServiceModes(items: RestaurantMenuItem[]): void {
@@ -565,6 +597,9 @@ export class RestaurantMenuService {
     spiceLevel?: number | null; allergens?: string; isFeatured?: boolean;
     sortOrder?: number; stationId?: string | null; modifierGroupIds?: string[];
     availableFrom?: string; availableUntil?: string; prepMinutes?: number | null; prepInstructions?: string;
+    aliases?: string[]; shortcut?: string; temperatureOptions?: TemperatureCode[]; defaultTemperature?: TemperatureCode | null;
+    exclusions?: Array<{ name: string; productId?: string | null }>;
+    requiresApproval?: boolean;
   }): RestaurantMenuItem {
     const actor = this.requirePermission('restaurant.menu.manage');
     PermissionService.require(actor, 'products.view');
@@ -584,6 +619,22 @@ export class RestaurantMenuService {
       }
     }
 
+    const temps = input.temperatureOptions === undefined ? undefined : Array.from(new Set(input.temperatureOptions));
+    if (temps?.some((t) => !(TEMPERATURE_CODES as string[]).includes(t))) throw new Error('درجة حرارة غير صالحة.');
+    if (input.defaultTemperature && temps && !temps.includes(input.defaultTemperature)) {
+      throw new Error('درجة الحرارة الافتراضية يجب أن تكون ضمن الدرجات المتاحة.');
+    }
+    const aliasesText = input.aliases === undefined ? undefined
+      : Array.from(new Set(input.aliases.map((a) => a.replace(/,/g, ' ').trim()).filter(Boolean))).join(',');
+    const shortcutText = input.shortcut === undefined ? undefined : input.shortcut.trim();
+    if (shortcutText) {
+      const dup = this.db.query<{ id: string }>(
+        `SELECT id FROM restaurant_menu_items WHERE branch_id = ? AND lower(shortcut) = lower(?) AND id != ? LIMIT 1`,
+        [branchId, shortcutText, input.id ?? '']
+      )[0];
+      if (dup) throw new Error('الاختصار مستخدم بالفعل لصنف آخر.');
+    }
+
     const now = new Date().toISOString();
     let resultId = input.id;
     if (input.id) {
@@ -597,7 +648,8 @@ export class RestaurantMenuService {
         `SELECT image_path AS imagePath, allergens, sort_order AS sortOrder, available_from AS availableFrom,
                 available_until AS availableUntil, unit_price_minor AS priceMinor, description, spice_level AS spiceLevel,
                 station_id AS stationId, menu_category_id AS categoryId, is_featured AS isFeatured, prep_minutes AS prepMinutes,
-                prep_instructions AS prepInstructions, publication_status AS publicationStatus
+                prep_instructions AS prepInstructions, publication_status AS publicationStatus,
+                aliases, shortcut, temperature_options AS temperatureOptions, default_temperature AS defaultTemperature
          FROM restaurant_menu_items WHERE id = ?`, [input.id]
       )[0];
       const pick = <T,>(v: T | undefined, keep: T) => (v === undefined ? keep : v);
@@ -605,7 +657,8 @@ export class RestaurantMenuService {
         `UPDATE restaurant_menu_items SET menu_category_id = ?, food_type = ?, publication_status = ?, unit_price_minor = ?,
            description = ?, image_path = ?, spice_level = ?, allergens = ?,
            is_featured = ?, sort_order = ?, station_id = ?,
-           available_from = ?, available_until = ?, prep_minutes = ?, prep_instructions = ?, updated_at = ? WHERE id = ?`,
+           available_from = ?, available_until = ?, prep_minutes = ?, prep_instructions = ?,
+           aliases = ?, shortcut = ?, temperature_options = ?, default_temperature = ?, updated_at = ? WHERE id = ?`,
         [pick(input.menuCategoryId, cur.categoryId) || null, pick(input.foodType, cur.foodType) || 'OTHER',
           pick(input.publicationStatus, cur.publicationStatus) || 'PUBLISHED',
           input.unitPrice != null ? minor(input.unitPrice) : cur.priceMinor,
@@ -616,7 +669,11 @@ export class RestaurantMenuService {
           input.isFeatured === undefined ? cur.isFeatured : (input.isFeatured ? 1 : 0),
           pick(input.sortOrder, cur.sortOrder) ?? 0, pick(input.stationId, cur.stationId) || null,
           pick(input.availableFrom, cur.availableFrom) || null, pick(input.availableUntil, cur.availableUntil) || null,
-          pick(input.prepMinutes, cur.prepMinutes) ?? null, pick(input.prepInstructions, cur.prepInstructions) || null, now, input.id]
+          pick(input.prepMinutes, cur.prepMinutes) ?? null, pick(input.prepInstructions, cur.prepInstructions) || null,
+          (aliasesText !== undefined ? aliasesText : cur.aliases) || null,
+          (shortcutText !== undefined ? shortcutText : cur.shortcut) || null,
+          (temps !== undefined ? temps.join(',') : cur.temperatureOptions) || null,
+          (input.defaultTemperature !== undefined ? input.defaultTemperature : cur.defaultTemperature) || null, now, input.id]
       );
       if (input.modifierGroupIds !== undefined) {
         this.db.run(`DELETE FROM restaurant_item_modifier_map WHERE menu_item_id = ?`, [input.id]);
@@ -627,8 +684,9 @@ export class RestaurantMenuService {
         `INSERT INTO restaurant_menu_items
           (id, branch_id, product_id, menu_category_id, food_type, publication_status, unit_price_minor, description,
            image_path, spice_level, allergens, is_featured, sort_order, station_id,
-           available_from, available_until, prep_minutes, prep_instructions, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
+           available_from, available_until, prep_minutes, prep_instructions, created_by,
+           aliases, shortcut, temperature_options, default_temperature)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
         [id, branchId, input.productId, input.menuCategoryId || null, input.foodType ?? 'OTHER',
           input.publicationStatus ?? 'PUBLISHED',
           input.unitPrice != null ? minor(input.unitPrice) : null,
@@ -636,10 +694,31 @@ export class RestaurantMenuService {
           input.spiceLevel ?? null, input.allergens?.trim() || null,
           input.isFeatured ? 1 : 0, input.sortOrder ?? 0, input.stationId || null,
           input.availableFrom || null, input.availableUntil || null, input.prepMinutes ?? null,
-          input.prepInstructions?.trim() || null, actor.id]
+          input.prepInstructions?.trim() || null, actor.id,
+          aliasesText || null, shortcutText || null, temps?.join(',') || null, input.defaultTemperature || null]
       );
       this.audit(actor.id, actor.fullName, 'إضافة صنف منيو', id, { productId: input.productId });
       resultId = id;
+    }
+    if (input.requiresApproval !== undefined) {
+      this.db.run(`UPDATE restaurant_menu_items SET requires_approval = ? WHERE id = ?`, [input.requiresApproval ? 1 : 0, resultId]);
+    }
+    if (input.exclusions !== undefined) {
+      const seen = new Set<string>();
+      const list = input.exclusions.map((e) => ({ name: e.name.trim(), productId: e.productId || null })).filter((e) => e.name);
+      for (const e of list) {
+        const key = e.name.toLowerCase();
+        if (seen.has(key)) throw new Error(`المكوّن «${e.name}» مكرر في قائمة الاستبعاد.`);
+        seen.add(key);
+        if (e.productId && !this.db.query(`SELECT 1 FROM products WHERE id = ?`, [e.productId])[0]) {
+          throw new Error(`منتج المكوّن «${e.name}» غير موجود.`);
+        }
+      }
+      this.db.run(`DELETE FROM restaurant_menu_item_exclusions WHERE menu_item_id = ?`, [resultId]);
+      list.forEach((e, i) => this.db.run(
+        `INSERT INTO restaurant_menu_item_exclusions (id, menu_item_id, name, product_id, sort_order) VALUES (?, ?, ?, ?, ?)`,
+        [`rmx_${uuidv4().replace(/-/g, '').slice(0, 12)}`, resultId, e.name, e.productId, i]
+      ));
     }
     for (const groupId of input.modifierGroupIds ?? []) {
       this.db.run(
@@ -648,6 +727,50 @@ export class RestaurantMenuService {
       );
     }
     return this.getMenuItems({ includeHidden: true }).find((m) => m.id === resultId)!;
+  }
+
+  /** Units sold and last sale time per menu item over the last `days` days (cancelled orders and voided lines excluded). */
+  public getItemSalesStats(days = 30): Array<{ menuItemId: string; quantity: number; lastSoldAt: string }> {
+    const actor = this.requirePermission('restaurant.menu.view');
+    const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const since = new Date(Date.now() - Math.max(1, days) * 86400000).toISOString();
+    return this.db.query<{ menuItemId: string; quantity: number; lastSoldAt: string }>(
+      `SELECT i.menu_item_id AS menuItemId, SUM(i.quantity) AS quantity, MAX(i.created_at) AS lastSoldAt
+       FROM restaurant_order_items i
+       JOIN restaurant_orders o ON o.id = i.order_id
+       WHERE i.menu_item_id IS NOT NULL AND i.kitchen_status != 'VOID' AND o.status != 'CANCELLED'
+         AND o.created_at >= ? AND ${scope.clause}
+       GROUP BY i.menu_item_id`,
+      [since, ...scope.params]
+    );
+  }
+
+  /** Most excluded ingredients over the last `days` days: how often, on how many units, per dish. */
+  public getExclusionStats(days = 30): Array<{ name: string; times: number; units: number; dishes: number; topDish: string }> {
+    const actor = this.requirePermission('restaurant.menu.view');
+    const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const since = new Date(Date.now() - Math.max(1, days) * 86400000).toISOString();
+    const rows = this.db.query<{ name: string; dish: string; lines: number; units: number }>(
+      `SELECT x.name AS name, p.name AS dish, COUNT(*) AS lines, SUM(i.quantity) AS units
+       FROM restaurant_order_item_exclusions x
+       JOIN restaurant_order_items i ON i.id = x.order_item_id
+       JOIN restaurant_orders o ON o.id = i.order_id
+       JOIN products p ON p.id = i.product_id
+       WHERE i.kitchen_status != 'VOID' AND o.status != 'CANCELLED' AND o.created_at >= ? AND ${scope.clause}
+       GROUP BY x.name, p.name`,
+      [since, ...scope.params]
+    );
+    const byName = new Map<string, { name: string; times: number; units: number; dishes: Map<string, number> }>();
+    for (const r of rows) {
+      const key = r.name.trim().toLowerCase();
+      const cur = byName.get(key) ?? { name: r.name, times: 0, units: 0, dishes: new Map() };
+      cur.times += r.lines; cur.units += r.units;
+      cur.dishes.set(r.dish, (cur.dishes.get(r.dish) ?? 0) + r.lines);
+      byName.set(key, cur);
+    }
+    return [...byName.values()]
+      .map((v) => ({ name: v.name, times: v.times, units: v.units, dishes: v.dishes.size, topDish: [...v.dishes.entries()].sort((a, b) => b[1] - a[1])[0][0] }))
+      .sort((a, b) => b.times - a.times);
   }
 
   public setMenuItemAvailability(menuItemId: string, isAvailable: boolean): void {
@@ -892,7 +1015,7 @@ export class RestaurantMenuService {
       isActive: row.isActiveFlag === 1,
       modifiers: this.db.query<RestaurantModifier>(
         `SELECT id, group_id AS groupId, name, price_minor AS priceMinor,
-                sort_order AS sortOrder, is_active AS isActiveFlag
+                sort_order AS sortOrder, is_active AS isActiveFlag, is_default AS isDefaultFlag, rules_json AS rulesJson
          FROM restaurant_modifiers WHERE group_id = ? ORDER BY sort_order, name`,
         [row.id]
       ).map((m: any) => {
@@ -911,7 +1034,7 @@ export class RestaurantMenuService {
           wastePercent: Number(ingredient.wastePercent ?? 0),
           unitCost: Number(ingredient.unitCostMinor) / 100,
         }));
-        return { ...m, isActive: m.isActiveFlag === 1, recipeItems };
+        return { ...m, isActive: m.isActiveFlag === 1, isDefault: m.isDefaultFlag === 1, rules: parseRules(m.rulesJson), recipeItems };
       }),
     }));
   }
@@ -1032,6 +1155,7 @@ export class RestaurantMenuService {
 
   public saveModifier(input: {
     id?: string; groupId: string; name: string; price?: number; sortOrder?: number; isActive?: boolean;
+    isDefault?: boolean; rules?: ModifierRule[];
   }): RestaurantModifier {
     const actor = this.requirePermission('restaurant.menu.manage');
     const name = input.name.trim();
@@ -1042,29 +1166,35 @@ export class RestaurantMenuService {
     if (!group) throw new Error('مجموعة الإضافات غير موجودة.');
     this.branchAccess.requireBranchAccess(group.branchId, actor);
     const now = new Date().toISOString();
+    const rulesJson = input.rules === undefined ? undefined : JSON.stringify(normalizeRules(input.rules, name));
     let resultId = input.id;
     if (input.id) {
       this.db.run(
         `UPDATE restaurant_modifiers SET name = ?, price_minor = ?, sort_order = ?,
-           is_active = ?, updated_at = ? WHERE id = ?`,
+           is_active = ?, is_default = COALESCE(?, is_default), rules_json = CASE WHEN ? = 1 THEN ? ELSE rules_json END,
+           updated_at = ? WHERE id = ?`,
         [name, minor(input.price ?? 0), input.sortOrder ?? 0,
-          input.isActive === false ? 0 : 1, now, input.id]
+          input.isActive === false ? 0 : 1,
+          input.isDefault === undefined ? null : (input.isDefault ? 1 : 0),
+          rulesJson === undefined ? 0 : 1, rulesJson === undefined ? null : (rulesJson === '[]' ? null : rulesJson),
+          now, input.id]
       );
     } else {
       const id = `rmod_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       this.db.run(
-        `INSERT INTO restaurant_modifiers (id, group_id, name, price_minor, sort_order)
-         VALUES (?, ?, ?, ?, ?)`,
-        [id, input.groupId, name, minor(input.price ?? 0), input.sortOrder ?? 0]
+        `INSERT INTO restaurant_modifiers (id, group_id, name, price_minor, sort_order, is_default, rules_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [id, input.groupId, name, minor(input.price ?? 0), input.sortOrder ?? 0,
+          input.isDefault ? 1 : 0, rulesJson && rulesJson !== '[]' ? rulesJson : null]
       );
       resultId = id;
     }
     return this.db.query<any>(
       `SELECT id, group_id AS groupId, name, price_minor AS priceMinor,
-              sort_order AS sortOrder, is_active AS isActiveFlag
+              sort_order AS sortOrder, is_active AS isActiveFlag, is_default AS isDefaultFlag, rules_json AS rulesJson
        FROM restaurant_modifiers WHERE id = ?`,
       [resultId]
-    )[0] as RestaurantModifier;
+    ).map((m: any) => ({ ...m, isActive: m.isActiveFlag === 1, isDefault: m.isDefaultFlag === 1, rules: parseRules(m.rulesJson) }))[0] as RestaurantModifier;
   }
 
   public deleteModifier(id: string): void {

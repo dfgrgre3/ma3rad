@@ -104,3 +104,19 @@ test('cashier requests order cancellation; manager cancels with status condition
   assert.ok(ROLE_DEFAULTS.CASHIER.includes('restaurant.invoices.cancel_request'));
   assert.ok(!ROLE_DEFAULTS.CASHIER.includes('restaurant.orders.cancel'));
 });
+
+test('refund amount limit denies above the cap and requires approval when configured', async () => {
+  const db = DatabaseManager.getInstance();
+  await db.initialize();
+  PermissionService.seed();
+  const code = 'ui.returns.returns.approve';
+  db.run(`INSERT OR IGNORE INTO role_permissions (role_code, permission_code) VALUES ('CASHIER', ?)`, [code]);
+  db.run(`INSERT OR REPLACE INTO permission_amount_limits (id, permission_code, scope_type, scope_id, max_amount, on_exceed) VALUES ('lim_refund_t', ?, 'ROLE', 'CASHIER', 50000, 'DENY')`, [code]);
+  PermissionChecker.invalidate();
+  const user = makeUser(db, 'refund_cashier', 'CASHIER');
+  assert.equal(PermissionChecker.evaluate(user, code, { amount: 400, operation: code }).allowed, true);
+  const over = PermissionChecker.evaluate(user, code, { amount: 600, operation: code });
+  assert.equal(over.allowed, false);
+  assert.equal((over as any).dimension, 'amount');
+  assert.throws(() => PermissionService.require(user, code, undefined, { amount: 600, operation: code }), /يتجاوز الحد/);
+});

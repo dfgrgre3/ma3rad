@@ -142,7 +142,7 @@ export class PaymentTransactionService {
   public async verifyTransaction(transactionId: string): Promise<PaymentVerificationResult> {
     const transaction = this.getTransaction(transactionId);
     if (!transaction) {
-      throw new Error('Payment transaction not found');
+      throw new Error('معاملة الدفع غير موجودة');
     }
 
     if (transaction.status === 'SUCCEEDED') {
@@ -183,7 +183,7 @@ export class PaymentTransactionService {
         result = {
           ...result,
           success: false,
-          error: 'Gateway amount/currency does not match the recorded transaction',
+          error: 'مبلغ/عملة البوابة لا يطابقان المعاملة المسجلة',
         };
       }
     }

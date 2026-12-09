@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ceramicsDomain } from '../../../services/domains/lan/routedDomains';
 import {
   BadgePercent, Boxes, Calculator, ClipboardList, Eye, FileText, LayoutGrid, Printer, RefreshCw, Search, Send, Warehouse, Wrench,
 } from 'lucide-react';
@@ -88,7 +89,7 @@ interface CalcLine {
 }
 
 export const CeramicsPage: React.FC = () => {
-  const service = useMemo(() => new CeramicsService(), []);
+  const service = useMemo(() => ceramicsDomain.create(), []);
   const toast = useToast();
   const can = usePermission();
   const canManage = can('sales.create');
@@ -140,8 +141,8 @@ export const CeramicsPage: React.FC = () => {
     saleReference: '', baseAmount: '', percent: '', amount: '', notes: '',
   });
 
-  const run = useCallback((fn: () => void) => {
-    try { fn(); } catch (e: any) { toast.error('خطأ', e?.message || 'حدث خطأ'); }
+  const run = useCallback(async (fn: () => unknown) => {
+    try { await fn(); } catch (e: any) { toast.error('خطأ', e?.message || 'حدث خطأ'); }
   }, [toast]);
 
   const load = useCallback(() => {
@@ -233,9 +234,9 @@ export const CeramicsPage: React.FC = () => {
 
   const saveQuotes = () => {
     if (calcLines.length === 0) { toast.error('تنبيه', 'أضف بندًا واحدًا على الأقل للمقايسة.'); return; }
-    run(() => {
+    run(async () => {
       for (const line of calcLines) {
-        service.saveAreaQuote({
+        await service.saveAreaQuote({
           customerId: quoteForm.customerId || undefined,
           customerName: customers.find((c) => c.id === quoteForm.customerId)?.name || undefined,
           productId: line.productId,
@@ -263,8 +264,8 @@ export const CeramicsPage: React.FC = () => {
     if (!serviceForm.customerName.trim() && !serviceForm.customerId) {
       toast.error('تنبيه', 'اختر العميل أو اكتب اسمه.'); return;
     }
-    run(() => {
-      service.saveServiceOrder({
+    run(async () => {
+      await service.saveServiceOrder({
         customerId: serviceForm.customerId || undefined,
         customerName: serviceForm.customerName || customers.find((c) => c.id === serviceForm.customerId)?.name || undefined,
         siteAddress: serviceForm.siteAddress || undefined,
@@ -283,8 +284,8 @@ export const CeramicsPage: React.FC = () => {
   };
 
   const saveCommission = () => {
-    run(() => {
-      service.saveCommission({
+    run(async () => {
+      await service.saveCommission({
         partnerName: commissionForm.partnerName,
         partnerPhone: commissionForm.partnerPhone || undefined,
         customerId: commissionForm.customerId || undefined,
@@ -308,8 +309,8 @@ export const CeramicsPage: React.FC = () => {
   };
 
   const convertTakeoff = (quoteNumber: string) => {
-    run(() => {
-      const quotation = service.convertTakeoffToQuotation(quoteNumber);
+    run(async () => {
+      const quotation = await service.convertTakeoffToQuotation(quoteNumber);
       toast.success('تم إنشاء عرض السعر', quotation.quotationNumber);
       load();
     });
@@ -528,9 +529,9 @@ export const CeramicsPage: React.FC = () => {
                         <Printer className="w-3 h-3" />
                       </Button>
                       {canManage && <>
-                        {q.status === 'DRAFT' && <Button size="sm" variant="ghost" onClick={() => run(() => { service.updateAreaQuoteStatus(q.id, 'SENT'); load(); })}><Send className="w-3 h-3" /></Button>}
-                        {q.status === 'SENT' && <Button size="sm" variant="ghost" onClick={() => run(() => { service.updateAreaQuoteStatus(q.id, 'ACCEPTED'); load(); })}>قبول</Button>}
-                        {(q.status === 'DRAFT' || q.status === 'SENT') && <Button size="sm" variant="ghost" onClick={() => run(() => { service.updateAreaQuoteStatus(q.id, 'REJECTED'); load(); })}>رفض</Button>}
+                        {q.status === 'DRAFT' && <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.updateAreaQuoteStatus(q.id, 'SENT'); load(); })}><Send className="w-3 h-3" /></Button>}
+                        {q.status === 'SENT' && <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.updateAreaQuoteStatus(q.id, 'ACCEPTED'); load(); })}>قبول</Button>}
+                        {(q.status === 'DRAFT' || q.status === 'SENT') && <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.updateAreaQuoteStatus(q.id, 'REJECTED'); load(); })}>رفض</Button>}
                         {canQuote && !q.quotationId && (q.status === 'DRAFT' || q.status === 'SENT' || q.status === 'ACCEPTED') && q.customerId && (
                           <Button size="sm" variant="ghost" title="تحويل كل بنود هذه المقاييسة إلى عرض سعر واحد" onClick={() => convertTakeoff(q.quoteNumber)}>
                             <FileText className="w-3 h-3" /> عرض سعر
@@ -539,7 +540,7 @@ export const CeramicsPage: React.FC = () => {
                         {canQuote && !q.quotationId && !q.customerId && q.status !== 'REJECTED' && (
                           <span className="text-[10px] text-warning self-center">بدون عميل</span>
                         )}
-                        {q.status === 'DRAFT' && <Button size="sm" variant="ghost" onClick={() => run(() => { service.deleteAreaQuote(q.id); load(); })}>حذف</Button>}
+                        {q.status === 'DRAFT' && <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.deleteAreaQuote(q.id); load(); })}>حذف</Button>}
                       </>}
                     </div>
                   </td>
@@ -577,10 +578,10 @@ export const CeramicsPage: React.FC = () => {
                     <td className="p-3">
                       {canManage && o.status !== 'COMPLETED' && o.status !== 'CANCELLED' && (
                         <div className="flex gap-1">
-                          {o.status === 'PENDING' && <Button size="sm" variant="ghost" onClick={() => run(() => { service.updateServiceOrderStatus(o.id, 'IN_PROGRESS'); load(); })}>بدء</Button>}
-                          <Button size="sm" variant="ghost" onClick={() => run(() => { service.updateServiceOrderStatus(o.id, 'COMPLETED'); load(); })}>إكمال</Button>
-                          <Button size="sm" variant="ghost" onClick={() => run(() => { service.updateServiceOrderStatus(o.id, 'CANCELLED'); load(); })}>إلغاء</Button>
-                          <Button size="sm" variant="ghost" onClick={() => run(() => { service.deleteServiceOrder(o.id); load(); })}>حذف</Button>
+                          {o.status === 'PENDING' && <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.updateServiceOrderStatus(o.id, 'IN_PROGRESS'); load(); })}>بدء</Button>}
+                          <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.updateServiceOrderStatus(o.id, 'COMPLETED'); load(); })}>إكمال</Button>
+                          <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.updateServiceOrderStatus(o.id, 'CANCELLED'); load(); })}>إلغاء</Button>
+                          <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.deleteServiceOrder(o.id); load(); })}>حذف</Button>
                         </div>
                       )}
                     </td>
@@ -623,9 +624,9 @@ export const CeramicsPage: React.FC = () => {
                     <td className="p-3">
                       {canManage && cm.status !== 'CANCELLED' && (
                         <div className="flex gap-1">
-                          {cm.status === 'PENDING' && <Button size="sm" variant="ghost" onClick={() => run(() => { service.updateCommissionStatus(cm.id, 'PAID'); load(); })}>دفع</Button>}
-                          {cm.status === 'PAID' && <Button size="sm" variant="ghost" onClick={() => run(() => { service.updateCommissionStatus(cm.id, 'PENDING'); load(); })}>إعادة استحقاق</Button>}
-                          <Button size="sm" variant="ghost" onClick={() => run(() => { service.deleteCommission(cm.id); load(); })}>حذف</Button>
+                          {cm.status === 'PENDING' && <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.updateCommissionStatus(cm.id, 'PAID'); load(); })}>دفع</Button>}
+                          {cm.status === 'PAID' && <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.updateCommissionStatus(cm.id, 'PENDING'); load(); })}>إعادة استحقاق</Button>}
+                          <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.deleteCommission(cm.id); load(); })}>حذف</Button>
                         </div>
                       )}
                     </td>

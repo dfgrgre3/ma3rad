@@ -37,6 +37,48 @@ export function getDatabaseManagerState(): DatabaseManagerState {
  * numbers or sell stock the Host no longer has.
  */
 const REPLICA_PROTECTED_TABLES = [
+  // Roles & access control (Host-owned; `users` itself is written by login throttling/PINs and stays open)
+  'roles', 'role_permissions', 'user_permissions', 'permission_amount_limits', 'permission_conditions',
+  'user_warehouse_grants', 'users_departments', 'users_branches',
+  'custom_pages', 'customization_overrides',
+  // Configuration, approvals, documents, contracts (appConfig.*, modules.*, approvals*/documents*/commercialContracts.* ops).
+  'activity_configuration_versions', 'app_config_entries', 'app_config_rules', 'app_config_scope_entries',
+  'app_config_scope_versions', 'app_config_versions', 'module_activation_log', 'module_settings',
+  'approval_chain_steps', 'approval_chain_templates', 'approval_decisions', 'approval_policies', 'approval_requests',
+  'document_comments', 'enterprise_document_events', 'enterprise_document_versions', 'enterprise_contracts',
+  'enterprise_documents', 'commercial_contracts',
+  // HR (hrLanOps: advances/loans, incentives, clearance, complaints, movements, HSE, reports).
+  'hr_advance_installments', 'hr_advances', 'hr_bonuses', 'hr_clearance_checklist_items', 'hr_complaint_responses',
+  'hr_complaints_v2', 'hr_employee_clearances', 'hr_exit_interviews', 'hr_incentive_calculations', 'hr_incentive_programs',
+  'hr_investigations', 'hr_job_movements', 'hr_medical_fitness', 'hr_overtime_requests', 'hr_ppe_records',
+  'hr_report_presets', 'hr_report_schedules', 'hr_staff_loan_installments', 'hr_staff_loans', 'hr_work_incidents',
+  // Manufacturing extras (manufacturingLanOps / productionClose.* ; telemetry is Host-ingested only).
+  'hse_incidents', 'hse_inspections', 'hse_permits', 'hse_trainings', 'manufacturing_defect_codes',
+  'manufacturing_downtime', 'manufacturing_quality_check_defects', 'material_issue_lots', 'production_operation_labor',
+  'production_order_closures', 'production_qc_holds', 'machine_live_states', 'machine_telemetry_events', 'bills_of_materials',
+  // Inventory extras (routed domains in routedDomains.ts).
+  'intercompany_request_items', 'intercompany_requests', 'inventory_cycle_count_plans', 'warehouse_putaway_rules',
+  'label_prints', 'label_templates', 'load_units', 'material_issue_items', 'material_issues',
+  'pick_list_lines', 'pick_lists', 'pick_waves', 'product_serials', 'product_expiry_lots',
+  'inventory_reconciliation_logs', 'product_warehouse_planning',
+  // Sales extras (pricing.*, warrantyClaims.*, electronicInvoices.*, reconciliation, availability ops).
+  'customer_warranty_claim_events', 'customer_warranty_claims', 'warranty_claim_executions', 'electronic_invoices',
+  'promotion_branches', 'promotion_customers', 'promotion_usage', 'quotation_service_items', 'sales_availability_checks',
+  'sales_financial_reconciliations', 'sales_return_reconciliation_reviews', 'sales_return_reconciliations',
+  // Stock-derived allocation tables: only written inside Host-served stock operations.
+  'inventory_cost_allocations', 'sales_return_batch_allocations', 'stock_transfer_batch_allocations',
+  'stock_transfer_operations', 'stock_transfer_receipts', 'warehouse_location_movements', 'sales_invoice_batch_allocations',
+  // Vertical modules + HR/manufacturing extras (routed domains / hrLanOps / manufacturingLanOps).
+  'edu_attendance', 'edu_class_schedules', 'edu_classes', 'edu_enrollments', 'edu_fee_installments',
+  'hotel_folio_entries', 'hotel_housekeeping_tasks', 'hotel_reservations', 'hotel_room_types', 'hotel_rooms',
+  'workshop_customer_approvals', 'workshop_inspection_items', 'workshop_work_order_parts', 'workshop_work_orders',
+  'ceramic_area_quotes', 'ceramic_commissions', 'ceramic_service_orders',
+  'time_billing_batch_items', 'time_billing_batches', 'time_entries',
+  'showroom_display_units', 'showroom_zones',
+  // Commercial core: CRM, customer relations, partners, supplier extras (crm.*, customerRelations.*, partners.*, suppliers.* ops).
+  'leads', 'crm_activities', 'customer_contacts', 'customer_complaints', 'customer_supply_requests', 'customer_supply_request_items',
+  'business_partners', 'partner_account_transactions', 'partner_capital_history', 'partner_ownership_history',
+  'partner_ownership_policies', 'partner_profit_share_history', 'supplier_documents', 'supplier_items',
   'sales_invoices', 'sales_invoice_items', 'sales_invoice_payments', 'sales_returns', 'sales_return_items',
   'warehouse_stock', 'inventory_movements', 'inventory_cost_layers', 'journal_entries', 'journal_entry_lines',
   'cash_transactions', 'cash_shifts', 'sequence_counters', 'customers', 'products',
@@ -44,6 +86,12 @@ const REPLICA_PROTECTED_TABLES = [
   // by the next snapshot and billing would then target an order the Host never saw.
   'restaurant_orders', 'restaurant_order_items', 'restaurant_order_item_modifiers',
   'restaurant_order_item_components', 'restaurant_kitchen_events', 'restaurant_tables',
+  // Tips are written while billing (Host) and distributed into HR commissions.
+  'restaurant_order_tips',
+  // Gift cards: issued/redeemed on the Host together with their ledger postings.
+  'restaurant_gift_cards', 'restaurant_gift_card_txns',
+  // Floor sections, reservations and waitlist (routed via RESTAURANT_LAN_OPS).
+  'restaurant_sections', 'restaurant_reservations', 'restaurant_waitlist',
   // Manufacturing: every writer is routed to the Host (see manufacturingLanOps.ts).
   'production_orders', 'production_order_materials', 'production_order_operations', 'bom_items', 'bom_operations',
   'work_centers', 'production_lines', 'manufacturing_quality_checks', 'manufacturing_maintenance', 'manufacturing_mps_entries',
@@ -74,6 +122,14 @@ const REPLICA_PROTECTED_TABLES = [
   'restaurant_customer_contacts', 'restaurant_loyalty_accounts', 'restaurant_loyalty_rewards', 'restaurant_loyalty_tiers',
   'restaurant_loyalty_transactions', 'restaurant_loyalty_personalized_offers', 'restaurant_coupons',
   'restaurant_coupon_categories', 'restaurant_coupon_items', 'restaurant_coupon_redemptions', 'restaurant_feedback',
+  // Restaurant delivery, drivers and external platforms: routed to the Host (see restaurantDeliveryLanOps.ts).
+  'restaurant_delivery_orders', 'restaurant_delivery_zones', 'restaurant_drivers', 'restaurant_driver_ledger',
+  'restaurant_driver_settlements', 'restaurant_external_delivery_orders', 'restaurant_external_menu_map', 'restaurant_external_sync_log',
+  // Restaurant supplier contracts, tasks and profit-leak detection: routed to the Host (see restaurantOpsLanOps.ts).
+  'restaurant_supplier_contracts', 'restaurant_supplier_contract_prices', 'restaurant_tasks', 'restaurant_task_evidence',
+  'restaurant_profit_leak_alerts', 'restaurant_profit_leak_settings',
+  // Item exclusions and per-invoice tax breakdown are written only inside Host-routed restaurant operations.
+  'restaurant_menu_item_exclusions', 'restaurant_order_item_exclusions', 'restaurant_invoice_taxes',
   // Facility management: every writer is routed to the Host (see facilityLanOps.ts).
   'facility_accidents', 'facility_asset_health', 'facility_asset_transfers', 'facility_assets', 'facility_capa',
   'facility_cleaning_checklists', 'facility_cleaning_schedules', 'facility_cleaning_supplies',
@@ -155,19 +211,64 @@ const REPLICA_PROTECTED_TABLES = [
   'brands', 'categories', 'product_variants', 'product_images', 'product_documents', 'product_attribute_values',
   // Operational field values follow their owning record (operationalFields.setRecordValues op).
   'operational_field_values',
+  // Attribute / operational-field definitions and option lists (attributes.* / operationalFields.* ops).
+  'attributes', 'attribute_options', 'operational_field_definitions', 'operational_field_options',
+  'product_grade_options', 'product_tone_options',
+  // Reports designer, data import and dynamic data (reportDesigner.* / dataImport.* / dynamicData.* ops).
+  'report_designs', 'report_runs', 'analytics_snapshots', 'data_import_batches', 'data_import_batch_records',
+  'dynamic_entity_types', 'dynamic_records', 'dynamic_import_batches',
+  // Organization structure and SoD rules (sites.* / branches.* / sod.* ops). `branches`/`sync_branches` stay open: sync registration writes them.
+  'sites', 'branch_warehouses', 'sod_rules',
 ];
 const REPLICA_WRITE_RE = new RegExp(
   String.raw`^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+["\[]?(${REPLICA_PROTECTED_TABLES.join('|')})["\]]?(?=[\s(]|$)`,
   'i',
 );
 
-export function assertReplicaWriteAllowed(sql: string): void {
+const SETTINGS_WRITE_RE = /^\s*(INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+["\[]?system_settings["\]]?(?=[\s(]|$)/i;
+
+/**
+ * `system_settings` keys a client replica may write: device-local keys survive a snapshot import
+ * (binaryIO.ts preserves REPLICA_LOCAL_SETTING_PREFIXES) and the first-run/seeder markers are
+ * bootstrap bookkeeping. Every other key is Host-owned and would be overwritten on the next sync.
+ */
+export const REPLICA_LOCAL_SETTING_PREFIXES = ['device.', 'local.'];
+const REPLICA_WRITABLE_SETTING_PREFIXES = [...REPLICA_LOCAL_SETTING_PREFIXES, 'rbac.'];
+const REPLICA_WRITABLE_SETTING_KEYS = new Set(['setup_completed', 'setup_draft']);
+
+/** Extracts the settings key a write statement targets, or null when it cannot be determined. */
+export function extractSettingsWriteKey(sql: string, params: readonly unknown[] = []): string | null {
+  const insert = /(?<![\w])VALUES\s*\(\s*(?:'((?:[^']|'')*)'|(\?))/i.exec(sql);
+  if (/^\s*(?:INSERT|REPLACE)/i.test(sql)) {
+    if (!insert) return null;
+    if (insert[1] !== undefined) return insert[1].replace(/''/g, "'");
+    const idx = (sql.slice(0, insert.index).match(/\?/g) ?? []).length;
+    return typeof params[idx] === 'string' ? (params[idx] as string) : null;
+  }
+  const where = /(?<![\w.])key\s*=\s*(?:'((?:[^']|'')*)'|(\?))/i.exec(sql);
+  if (!where) return null;
+  if (where[1] !== undefined) return where[1].replace(/''/g, "'");
+  const idx = (sql.slice(0, where.index).match(/\?/g) ?? []).length;
+  return typeof params[idx] === 'string' ? (params[idx] as string) : null;
+}
+
+export function assertReplicaWriteAllowed(sql: string, params: readonly unknown[] = []): void {
   if (!getDatabaseManagerState().replicaGuard) return;
   const match = REPLICA_WRITE_RE.exec(sql);
   if (match) {
     throw new Error(
       `هذه العملية غير متاحة على الجهاز الفرعي (${match[1]}) — نفّذها من الجهاز الرئيسي أو عبر شاشة تدعم الاتصال به.`,
     );
+  }
+  if (SETTINGS_WRITE_RE.test(sql)) {
+    const key = extractSettingsWriteKey(sql, params);
+    const allowed = key !== null
+      && (REPLICA_WRITABLE_SETTING_KEYS.has(key) || REPLICA_WRITABLE_SETTING_PREFIXES.some((p) => key.startsWith(p)));
+    if (!allowed) {
+      throw new Error(
+        `هذا الإعداد (${key ?? 'غير محدد'}) يُحفظ على الجهاز الرئيسي فقط — عدّله من الجهاز الرئيسي أو عبر شاشة تدعم الاتصال به.`,
+      );
+    }
   }
 }
 

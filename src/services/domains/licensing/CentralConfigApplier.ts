@@ -1,3 +1,4 @@
+import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { SettingsService } from '../config/SettingsService';
 import { CentralLicenseService } from './CentralLicenseService';
 import { withModuleDependencies } from '../../../config/moduleRegistry';
@@ -30,6 +31,8 @@ const ACTIVITY_TYPE_MAP: Record<string, string> = {
 
 export class CentralConfigApplier {
   static apply(): void {
+    // A LAN client replica receives the applied config from the Host snapshot.
+    if (DatabaseManager.isReplicaGuardEnabled()) return;
     try {
       const cfg = CentralLicenseService.getCachedConfig();
       if (!cfg) return;

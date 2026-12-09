@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isLanClient } from '../../../../services/domains/lan/LanClientService';
 import {
   Activity, AlertTriangle, Clock3, Factory, Gauge, Loader2, PlugZap,
   RefreshCw, Settings2, Wifi, WifiOff, Wrench,
@@ -139,7 +140,8 @@ export const FactoryMonitorPage: React.FC = () => {
   const refresh = useCallback(async (silent = false) => {
     if (!silent) setRefreshing(true);
     try {
-      await service.pollMachineGateway();
+      // The gateway is polled by the Host's own monitor page; a client only reads the synced snapshot.
+      if (!isLanClient()) await service.pollMachineGateway();
       const snap = service.getFactoryMonitorSnapshot();
       setSnapshot(snap);
       setGateway(service.getMachineGatewayConfig());
@@ -176,7 +178,7 @@ export const FactoryMonitorPage: React.FC = () => {
   const saveSettings = async () => {
     setSavingGw(true);
     try {
-      const saved = service.saveMachineGatewayConfig({
+      const saved = await service.saveMachineGatewayConfig({
         enabled: gwForm.enabled,
         url: gwForm.url,
         token: gwForm.token || undefined,

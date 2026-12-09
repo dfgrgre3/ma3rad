@@ -1,4 +1,6 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
+import { routeCall } from '../../../services/domains/lan/LanClientService';
+import { userAdminHostOps } from '../../../services/domains/auth/userAdminHostOps';
 import { DataTable } from '../../../components/ui/DataTable';
 import {
   Search, UserPlus, Pencil, KeyRound, Trash2, ShieldCheck, RefreshCw,
@@ -162,7 +164,7 @@ export const AdminUsersTab: React.FC = () => {
     if (!active) return;
     void run(
       () => {
-        branchService.updateUserBranchAccess(active.id, branchScope, assignedBranchIds);
+        return routeCall('users.updateUserBranchAccess', branchService, 'updateUserBranchAccess', [active.id, branchScope, assignedBranchIds]);
       },
       'تم تحديث نطاق الفروع.'
     );
@@ -185,7 +187,7 @@ export const AdminUsersTab: React.FC = () => {
     event.preventDefault();
     if (!active) return;
     void run(
-      () => new EmployeeDepartmentAccessService().updateAccess(active.id, departmentScope, assignedDepartmentIds),
+      () => routeCall('users.updateDepartmentAccess', new EmployeeDepartmentAccessService(), 'updateAccess', [active.id, departmentScope, assignedDepartmentIds]),
       'تم تحديث نطاق أقسام الموارد البشرية.'
     );
   };
@@ -205,7 +207,7 @@ export const AdminUsersTab: React.FC = () => {
     event.preventDefault();
     if (!active) return;
     void run(
-      () => AuthorizationAdminService.setWarehouseGrants(active.id, assignedWarehouseIds),
+      () => routeCall('authorizationAdmin.setWarehouseGrants', AuthorizationAdminService, 'setWarehouseGrants', [active.id, assignedWarehouseIds]),
       'تم تحديث نطاق المخازن.'
     );
   };
@@ -236,7 +238,7 @@ export const AdminUsersTab: React.FC = () => {
         createdPin = currentUserIsAdmin
           ? form.pinMode === 'automatic' ? auth.generateUniqueLoginPin() : form.pinCode
           : '';
-        const create = (pinCiphertext?: string) => auth.createUser({
+        return routeCall('users.createUser', userAdminHostOps, 'createUser', [{
           username: form.username.trim(),
           password: form.password,
           fullName: form.fullName.trim(),
@@ -244,9 +246,7 @@ export const AdminUsersTab: React.FC = () => {
           phone: form.phone,
           email: form.email || undefined,
           pinCode: createdPin || undefined,
-          pinCiphertext,
-        });
-        return createdPin ? auth.encryptLoginPin(createdPin).then(create) : create();
+        }, AuthService.getCurrentUser()]);
       },
       () => {
         return currentUserIsAdmin
@@ -261,16 +261,14 @@ export const AdminUsersTab: React.FC = () => {
     if (!active) return;
     void run(
       async () => {
-        const pinCiphertext = form.pinCode ? await auth.encryptLoginPin(form.pinCode) : undefined;
-        return auth.updateUser(active.id, {
+        return routeCall('users.updateUser', userAdminHostOps, 'updateUser', [active.id, {
           fullName: form.fullName.trim(),
           role: form.role,
           phone: form.phone,
           email: form.email || null,
           pinCode: form.pinCode || undefined,
-          pinCiphertext,
           isActive: active.isActive,
-        });
+        }, AuthService.getCurrentUser()]);
       },
       'تم تحديث بيانات المستخدم.'
     );
@@ -279,8 +277,8 @@ export const AdminUsersTab: React.FC = () => {
   const reviewPinRequest = (requestId: string, approve: boolean) => {
     void run(
       () => approve
-        ? auth.approveLoginPinChange(requestId)
-        : auth.rejectLoginPinChange(requestId),
+        ? routeCall('users.approveLoginPinChange', auth, 'approveLoginPinChange', [requestId])
+        : routeCall('users.rejectLoginPinChange', auth, 'rejectLoginPinChange', [requestId]),
       approve ? 'تم اعتماد رمز الدخول الجديد.' : 'تم رفض طلب تغيير رمز الدخول.'
     );
   };
@@ -288,24 +286,24 @@ export const AdminUsersTab: React.FC = () => {
   const submitPassword = (event: React.FormEvent) => {
     event.preventDefault();
     if (!active) return;
-    void run(() => auth.resetPassword(active.id, newPassword), 'تم تغيير كلمة المرور.');
+    void run(() => routeCall('users.resetPassword', auth, 'resetPassword', [active.id, newPassword, AuthService.getCurrentUser()]), 'تم تغيير كلمة المرور.');
   };
 
   const toggleActive = (user: User) => {
     void run(
-      () => auth.updateUser(user.id, { isActive: !user.isActive }),
+      () => routeCall('users.updateUser', userAdminHostOps, 'updateUser', [user.id, { isActive: !user.isActive }, AuthService.getCurrentUser()]),
       user.isActive ? 'تم تعطيل الحساب.' : 'تم تنشيط الحساب.'
     );
   };
 
   const forcePasswordChange = (user: User) => {
     if (!window.confirm(`فرض تغيير كلمة المرور على "${user.fullName}" عند دخوله القادم؟ سيتم إنهاء جلساته الحالية.`)) return;
-    void run(() => auth.forcePasswordChange(user.id), 'تم فرض تغيير كلمة المرور للمستخدم.');
+    void run(() => routeCall('users.forcePasswordChange', auth, 'forcePasswordChange', [user.id, AuthService.getCurrentUser()]), 'تم فرض تغيير كلمة المرور للمستخدم.');
   };
 
   const revokeSessions = (user: User) => {
     void run(
-      () => auth.revokeUserSessions(user.id),
+      () => routeCall('users.revokeUserSessions', auth, 'revokeUserSessions', [user.id, AuthService.getCurrentUser()]),
       (result) => `تم إنهاء ${Number(result) || 0} جلسة نشطة للمستخدم.`
     );
   };
@@ -341,10 +339,10 @@ export const AdminUsersTab: React.FC = () => {
     }
     const actor = AuthService.getCurrentUser();
     void run(
-      () => {
+      async () => {
         // الدور: مصدر الصلاحيات الأساسي.
         if (source.role !== active.role) {
-          auth.updateUser(active.id, { role: source.role }, actor ?? undefined);
+          await routeCall('users.updateUser', userAdminHostOps, 'updateUser', [active.id, { role: source.role }, actor]);
         }
         // تجاوزات الصلاحيات المخصصة: استبدال كامل بما لدى المصدر.
         const grouped = new Map<string, { effect: 'GRANT' | 'DENY'; scope?: PermissionScope }[]>();
@@ -360,28 +358,28 @@ export const AdminUsersTab: React.FC = () => {
           });
           grouped.set(row.code, entries);
         }
-        PermissionService.clearUserOverrides(active.id, actor ?? undefined);
+        await routeCall('permissions.clearUserOverrides', PermissionService, 'clearUserOverrides', [active.id, actor ?? undefined]);
         for (const [code, entries] of grouped) {
-          PermissionService.replaceUserOverrideScopes(active.id, code, entries, actor ?? undefined);
+          await routeCall('permissions.replaceUserOverrideScopes', PermissionService, 'replaceUserOverrideScopes', [active.id, code, entries, actor ?? undefined]);
         }
         // نطاقات البيانات: الفروع، الأقسام، المخازن.
-        branchService.updateUserBranchAccess(
+        await routeCall('users.updateUserBranchAccess', branchService, 'updateUserBranchAccess', [
           active.id,
           branchService.getUserBranchScope(source.id),
-          branchService.getUserAssignedBranchIds(source.id)
-        );
+          branchService.getUserAssignedBranchIds(source.id),
+        ]);
         const deptService = new EmployeeDepartmentAccessService();
-        deptService.updateAccess(
+        await routeCall('users.updateDepartmentAccess', deptService, 'updateAccess', [
           active.id,
           deptService.getScope(source.id),
-          deptService.getAssignedDepartmentIds(source.id)
-        );
-        AuthorizationAdminService.setWarehouseGrants(
+          deptService.getAssignedDepartmentIds(source.id),
+        ]);
+        await routeCall('authorizationAdmin.setWarehouseGrants', AuthorizationAdminService, 'setWarehouseGrants', [
           active.id,
-          AuthorizationAdminService.listWarehouseGrants(source.id).map((g) => g.warehouseId)
-        );
+          AuthorizationAdminService.listWarehouseGrants(source.id).map((g) => g.warehouseId),
+        ]);
         // تغيير الصلاحيات يتطلب إنهاء الجلسات القائمة لتطبيقها فورًا.
-        auth.revokeUserSessions(active.id);
+        await routeCall('users.revokeUserSessions', auth, 'revokeUserSessions', [active.id, actor]);
       },
       `تم نسخ صلاحيات "${source.fullName}" إلى "${active.fullName}".`
     );
@@ -389,13 +387,13 @@ export const AdminUsersTab: React.FC = () => {
 
   const removeUser = (user: User) => {
     if (!window.confirm(`حذف المستخدم "${user.fullName}" نهائياً؟`)) return;
-    void run(() => auth.deleteUser(user.id), 'تم حذف المستخدم.');
+    void run(() => routeCall('users.deleteUser', auth, 'deleteUser', [user.id, AuthService.getCurrentUser()]), 'تم حذف المستخدم.');
   };
 
   const regenerateAllPins = () => {
     if (!window.confirm('سيتم استبدال رموز الدخول لجميع الحسابات، بما فيها الحسابات غير النشطة. أخبر المستخدمين برموزهم الجديدة بعد العملية. هل تريد المتابعة؟')) return;
     void run(
-      () => auth.regenerateAllLoginPinsForAdmin(),
+      () => routeCall('users.regenerateAllLoginPinsForAdmin', auth, 'regenerateAllLoginPinsForAdmin', []),
       'تم إنشاء رموز جديدة لجميع الحسابات. تظهر الرموز في الجدول للمدير فقط.'
     );
   };
@@ -962,17 +960,17 @@ const PermissionOverrides: React.FC<{
     }
   }, [user.id]);
 
-  const persistOverride = (code: string, effect: 'INHERIT' | 'GRANT' | 'DENY', scope?: PermissionScope) => {
+  const persistOverride = async (code: string, effect: 'INHERIT' | 'GRANT' | 'DENY', scope?: PermissionScope) => {
     const current = overrides[code];
     const resolvedScope = scope ?? current?.scope ?? {};
     setBusy(true);
     try {
-      PermissionService.replaceUserOverrideScopes(
+      await routeCall('permissions.replaceUserOverrideScopes', PermissionService, 'replaceUserOverrideScopes', [
         user.id,
         code,
         effect === 'INHERIT' ? [] : [{ effect, scope: resolvedScope }],
-        AuthService.getCurrentUser()
-      );
+        AuthService.getCurrentUser(),
+      ]);
       setOverrides((prev) => {
         const next = { ...prev };
         if (effect === 'INHERIT') delete next[code];
@@ -1100,10 +1098,10 @@ const PermissionOverrides: React.FC<{
 
         <div className="flex items-center justify-between border-t border-line p-4">
           <button
-            onClick={() => {
+            onClick={async () => {
               if (!window.confirm('مسح كل التخصيصات وإرجاع المستخدم لصلاحيات دوره؟')) return;
               try {
-                PermissionService.clearUserOverrides(user.id, AuthService.getCurrentUser());
+                await routeCall('permissions.clearUserOverrides', PermissionService, 'clearUserOverrides', [user.id, AuthService.getCurrentUser()]);
                 setOverrides({});
                 onSaved();
                 toast.success('تم مسح التخصيصات.');

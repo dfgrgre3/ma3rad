@@ -43,8 +43,8 @@ export const RESTAURANT_ROLE_DEFAULTS: Record<string, string[]> = {
     'inventory.view', 'warehouses.view', 'deliveries.view', 'drivers.view', 'employees.view',
     'reports.view', 'reports.export', 'approvals.view', 'approvals.create', 'documents.view', 'customers.view',
   ]),
-  ACCOUNTS_MANAGER: only([...ROLE_DEFAULTS.FINANCE_MANAGER, 'restaurant.invoices.view', 'restaurant.invoices.approve', 'restaurant.invoices.export', 'restaurant.invoices.print', 'restaurant.discounts.approve']),
-  STOREKEEPER: only([...ROLE_DEFAULTS.WAREHOUSE, 'restaurant.waste.view', 'restaurant.waste.create']),
+  ACCOUNTS_MANAGER: only([...ROLE_DEFAULTS.FINANCE_MANAGER, 'restaurant.invoices.view', 'restaurant.invoices.approve', 'restaurant.invoices.export', 'restaurant.invoices.print', 'restaurant.discounts.approve', 'restaurant.reports.view', 'restaurant.leaks.view', 'restaurant.purchasing.view', 'restaurant.staff.view']),
+  STOREKEEPER: only([...ROLE_DEFAULTS.WAREHOUSE, 'restaurant.waste.view', 'restaurant.waste.create', 'restaurant.purchasing.view']),
   WAITER: only([
     ...SELF,
     ...restaurant('view', 'orders.view', 'orders.create', 'orders.update', 'tables.view', 'menu.view',

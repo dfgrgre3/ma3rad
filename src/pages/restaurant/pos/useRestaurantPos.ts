@@ -1,8 +1,14 @@
 import { routeCall } from '../../../services/domains/lan/LanClientService';
+import { kickCashDrawer } from '../../../services/domains/restaurant/cashDrawer';
+import { applyTimePricing } from '../../../services/domains/restaurant/timePricing';
+import type { VoidItemSubmit } from '../shared/VoidItemModal';
+import { electronicInvoiceDomain } from '../../../services/domains/lan/routedDomains';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseCoordinates, formatCoordinates } from '../../../utils/shared/geo';
 import { useToast } from '../../../components/ui/Toast';
+import { ORDER_TYPE_PROFILES } from '../../../services/domains/restaurant/restaurantConstants';
+import { menuChannelForMode } from '../../../services/domains/restaurant/restaurantConstants';
 import { RestaurantService, SERVICE_MODE_LABELS } from '../../../services/domains/restaurant/RestaurantService';
 import { isWithinMenuItemAvailabilityWindow, RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
 import { RestaurantRecipeService } from '../../../services/domains/restaurant/RestaurantRecipeService';
@@ -10,11 +16,13 @@ import { RestaurantDeliveryService } from '../../../services/domains/restaurant/
 import { RestaurantEngagementService } from '../../../services/domains/restaurant/RestaurantEngagementService';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
+import { getLanClientSnapshot } from '../../../services/domains/lan/LanClientService';
 import { CashierService } from '../../../services/domains/finance/CashierService';
 import { SalesService } from '../../../services/domains/sales/SalesService';
 import { ElectronicInvoiceService } from '../../../services/domains/sales/ElectronicInvoiceService';
 import { PrintService } from '../../../services/shared/PrintService';
 import { printKitchenTicketsByStation, printKitchenModificationTicket, type KotPrintFailure } from '../../../services/domains/restaurant/kitchenTicketPrinter';
+import { printOrderTypeTickets, orderTypeHeaderLines, extraChannelsFor, loadPrintRouting } from '../../../services/domains/restaurant/orderTypePrinting';
 import { stockPolicyService, type StockShortagePolicy } from '../../../services/domains/restaurant/StockPolicyService';
 import { paymentTransactionService, type PaymentTransaction } from '../../../services/domains/restaurant/payment/PaymentTransactionService';
 import { pullPaymentWebhookEvents } from '../../../services/domains/restaurant/PaymentWebhookClient';
@@ -23,7 +31,13 @@ import { SettingsService } from '../../../services/domains/config/SettingsServic
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { restaurantSettingsService, RESTAURANT_SETTINGS_DEFAULTS, type RestaurantOperationalSettings } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { type BillTip } from '../../../services/domains/restaurant/billAdjustments';
-import { computeBillPreview } from './posTotals';
+import { RESTAURANT_TAX_RULES_DEFAULTS } from '../../../services/domains/restaurant/restaurantTax';
+import { computeBillPreview, manualDiscountAmount, presetDiscount } from './posTotals';
+import { blockedReason, ruleViolations, SIZE_PREFIX, TEMPERATURE_LABELS, TEMPERATURE_PREFIX } from '../../../services/domains/restaurant/modifierRules';
+import {
+  FavoriteCombo, defaultModifierSelection, hasMandatoryChoices, loadFavorites, matchesQuery, saveFavorites, searchScore, unavailableReason,
+  type PosFavorites,
+} from './posCatalog';
 import { extractApprovalId, isApprovalRequiredError } from '../shared/approvalError';
 import { getRestaurantBehavior, type RestaurantBehaviorProfile } from '../../../config/restaurantOperatingModels';
 import {
@@ -44,13 +58,14 @@ import type {
   RestaurantModifierGroup,
   RestaurantOrder,
   RestaurantOrderItem,
+  RestaurantCourse,
   RestaurantServiceMode,
   RestaurantTable,
 } from '../../../services/domains/restaurant/types';
 import {
   HELD_POS_KEY, cartToItemInputs, groupsForItem, lineTotal, lineUnitPrice,
-  loadHeldOrders, modifierSelectionError, modifierTotal, orderItemToCartLine, round2, saveHeldOrders, fmt,
-  type HeldPosOrder, type PosCartLine, type PosDraft, type PosModifierSelection,
+  loadHeldOrders, modifierSelectionError, modifierTotal, orderItemToCartLine, round2, saveHeldOrders, fmt, COURSE_LABELS,
+  EMPTY_TYPE_DETAILS, type HeldPosOrder, type PosCartLine, type PosDraft, type PosModifierSelection, type PosTypeDetailsDraft,
 } from './posShared';
 
 export type PosPaymentType = 'CASH' | 'CARD' | 'WALLET' | 'BANK_TRANSFER' | 'CHEQUE' | 'CREDIT' | 'MIXED' | 'ONLINE';
@@ -85,6 +100,7 @@ export interface PosPromptDialog {
 
 const EMPTY_DRAFT: PosDraft = {
   mode: 'COUNTER',
+  typeDetails: EMPTY_TYPE_DETAILS,
   tableId: '',
   customerId: '',
   guestCount: 1,
@@ -98,6 +114,44 @@ const EMPTY_DRAFT: PosDraft = {
   deliveryLocation: '',
   lines: [],
 };
+
+/** Temperature code stored in a line's «الحرارة: X» modifier (or ''). */
+function tempCodeFromModifiers(mods: Array<{ name: string }>): string {
+  const label = mods.find((m) => m.name.startsWith(TEMPERATURE_PREFIX))?.name.slice(TEMPERATURE_PREFIX.length);
+  return (Object.entries(TEMPERATURE_LABELS).find(([, l]) => l === label)?.[0]) ?? '';
+}
+
+function buildTypeDetails(d: PosTypeDetailsDraft) {
+  return {
+    scheduledAt: d.scheduledAt ? new Date(d.scheduledAt).toISOString() : null,
+    vehicleInfo: d.vehicleInfo,
+    roomNumber: d.roomNumber,
+    eventGuests: d.eventGuests > 0 ? Math.round(d.eventGuests) : null,
+    depositMinor: Math.max(0, Math.round((d.deposit || 0) * 100)),
+    packagingNotes: d.packagingNotes,
+    packagingFeeMinor: Math.max(0, Math.round((d.packagingFee || 0) * 100)),
+    deliveryInstructions: d.deliveryInstructions,
+    readyStatus: d.readyStatus,
+  };
+}
+
+/** ISO → value for <input type="datetime-local"> (local time). */
+function toLocalInput(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function typeDetailsToDraft(t: RestaurantOrder['typeDetails'] | undefined): PosTypeDetailsDraft {
+  if (!t) return EMPTY_TYPE_DETAILS;
+  return {
+    scheduledAt: toLocalInput(t.scheduledAt), vehicleInfo: t.vehicleInfo ?? '', roomNumber: t.roomNumber ?? '',
+    eventGuests: t.eventGuests ?? 0, deposit: (t.depositMinor ?? 0) / 100,
+    packagingNotes: t.packagingNotes ?? '', packagingFee: (t.packagingFeeMinor ?? 0) / 100, deliveryInstructions: t.deliveryInstructions ?? '', readyStatus: t.readyStatus,
+  };
+}
 
 const PAYMENT_LABELS: Record<PosPaymentType, string> = {
   CASH: 'نقدي', CARD: 'بطاقة', WALLET: 'محفظة إلكترونية',
@@ -132,7 +186,7 @@ export function useRestaurantPos() {
   const inventoryService = useMemo(() => new InventoryService(), []);
   const cashierService = useMemo(() => new CashierService(), []);
   const salesService = useMemo(() => new SalesService(), []);
-  const einvoiceService = useMemo(() => new ElectronicInvoiceService(), []);
+  const einvoiceService = useMemo(() => electronicInvoiceDomain.create(), []);
   const recipeService = useMemo(() => new RestaurantRecipeService(), []);
   const printService = useMemo(() => new PrintService(), []);
   const branchAccess = useMemo(() => new BranchAccessService(), []);
@@ -147,6 +201,7 @@ export function useRestaurantPos() {
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [enabledModes, setEnabledModes] = useState<Record<RestaurantServiceMode, boolean>>({
     DINE_IN: true, TAKEAWAY: true, DELIVERY: true, COUNTER: true,
+    PICKUP: false, DRIVE_THRU: false, CURBSIDE: false, ROOM_SERVICE: false, CATERING: false, QR: false,
   });
   const [behavior, setBehavior] = useState<RestaurantBehaviorProfile>(() => getRestaurantBehavior('FULL_SERVICE'));
   const [servicePct, setServicePct] = useState(0);
@@ -160,6 +215,8 @@ export function useRestaurantPos() {
   const [onlinePaymentTx, setOnlinePaymentTx] = useState<PaymentTransaction | null>(null);
   const [draft, setDraft] = useState<PosDraft>({ ...EMPTY_DRAFT });
   const [discountPct, setDiscountPct] = useState(0);
+  const [discountFixed, setDiscountFixed] = useState(0);
+  const [discountReason, setDiscountReason] = useState('');
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState<string>('ALL');
   const [featuredOnly, setFeaturedOnly] = useState(false);
@@ -167,9 +224,14 @@ export function useRestaurantPos() {
   const [openOrders, setOpenOrders] = useState<RestaurantOrder[]>([]);
   const [heldOrders, setHeldOrders] = useState<HeldPosOrder[]>(() => loadHeldOrders());
 
+  const [quickView, setQuickView] = useState<'ALL' | 'FAVORITES' | 'RECENT' | 'BEST' | 'OFFERS'>('ALL');
+  const [favorites, setFavorites] = useState<PosFavorites>(() => loadFavorites(AuthService.getCurrentUser()?.id ?? ''));
+  const [salesStats, setSalesStats] = useState<Array<{ menuItemId: string; quantity: number; lastSoldAt: string }>>([]);
+  const [modalTemp, setModalTemp] = useState('');
   const [itemModal, setItemModal] = useState<ItemModalState | null>(null);
   const [modalQty, setModalQty] = useState(1);
   const [modalNotes, setModalNotes] = useState('');
+  const [modalExclusions, setModalExclusions] = useState<string[]>([]);
   const [modalSeat, setModalSeat] = useState<number | ''>('');
   const [modalDiscount, setModalDiscount] = useState(0);
   const [modalPrice, setModalPrice] = useState('');
@@ -177,6 +239,7 @@ export function useRestaurantPos() {
   const [modalMods, setModalMods] = useState<Record<string, string[]>>({});
 
   const [pendingOpen, setPendingOpen] = useState(false);
+  const [discountModalOpen, setDiscountModalOpen] = useState(false);
   const [tablePickerOpen, setTablePickerOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [paymentType, setPaymentType] = useState<PosPaymentType>('CASH');
@@ -191,10 +254,12 @@ export function useRestaurantPos() {
   const [processing, setProcessing] = useState(false);
   const [discountApprovalId, setDiscountApprovalId] = useState('');
   const [approvalRetry, setApprovalRetry] = useState<{ approvalId: string; message: string } | null>(null);
+  const defaultPrepMinutes = useMemo(() => { try { return restaurantSettingsService.getSettings().defaultPrepMinutes || 0; } catch { return 0; } }, []);
   const [policy, setPolicy] = useState<RestaurantOperationalSettings>(() => ({
     serviceChargePct: 0, taxPct: 0, defaultDeliveryFee: 0,
     enableDineIn: true, enableTakeaway: true, enableDelivery: true, enableCounter: true,
-    tipsEnabled: RESTAURANT_SETTINGS_DEFAULTS.tipsEnabled, tipPresets: [5, 10, 15],
+    enablePickup: false, enableDriveThru: false, enableCurbside: false, enableRoomService: false, enableCatering: false, enableQrOrder: false,
+    tipsEnabled: RESTAURANT_SETTINGS_DEFAULTS.tipsEnabled, waiterCommissionPct: 0, tipPresets: [5, 10, 15],
     roundingMode: RESTAURANT_SETTINGS_DEFAULTS.roundingMode,
     receiptHeader: '', receiptFooter: '', receiptShowTax: true, receiptShowServiceCharge: true,
   }));
@@ -202,9 +267,12 @@ export function useRestaurantPos() {
   const [couponCode, setCouponCode] = useState('');
   const [couponAppliedAmt, setCouponAppliedAmt] = useState(0);
   const [couponBusy, setCouponBusy] = useState(false);
+  const [giftCard, setGiftCard] = useState<{ code: string; balance: number } | null>(null);
+  const [giftBusy, setGiftBusy] = useState(false);
   const [loyaltyRedeemValue, setLoyaltyRedeemValue] = useState(0);
   const [receiptMeta, setReceiptMeta] = useState<{ serviceAmt: number; tipAmt: number; roundingAmt: number } | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<PosConfirmDialog | null>(null);
+  const [voidTarget, setVoidTarget] = useState<RestaurantOrderItem | null>(null);
   const [promptDialog, setPromptDialog] = useState<PosPromptDialog | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -217,6 +285,7 @@ export function useRestaurantPos() {
     setLoading(true);
     try {
       setCategories(menuService.getCategories().filter((c) => c.isActive));
+      try { setSalesStats(menuService.getItemSalesStats(30)); } catch { /* stats are optional */ }
       setMenuItems(menuService.getMenuItems({ availableOnly: false, includeHidden: false })
         .filter((item) => isWithinMenuItemAvailabilityWindow(item.availableFrom, item.availableUntil)));
       setGroups(menuService.getModifierGroups().filter((g) => g.isActive));
@@ -231,7 +300,8 @@ export function useRestaurantPos() {
         const rows: { key: string; value: string }[] = db.query(
           `SELECT key, value FROM system_settings WHERE key IN (
             'restaurant.service_charge_pct','restaurant.tax_pct',
-            'restaurant.enable_dine_in','restaurant.enable_takeaway','restaurant.enable_delivery','restaurant.enable_counter')`
+            'restaurant.enable_dine_in','restaurant.enable_takeaway','restaurant.enable_delivery','restaurant.enable_counter',
+            'restaurant.enable_pickup','restaurant.enable_drive_thru','restaurant.enable_curbside','restaurant.enable_room_service','restaurant.enable_catering','restaurant.enable_qr_order')`
         );
         const map = new Map(rows.map((r: any) => [r.key, r.value]));
         setServicePct(Number(map.get('restaurant.service_charge_pct') ?? 0) || 0);
@@ -242,6 +312,13 @@ export function useRestaurantPos() {
           TAKEAWAY: map.get('restaurant.enable_takeaway') !== '0',
           DELIVERY: map.get('restaurant.enable_delivery') !== '0',
           COUNTER: map.get('restaurant.enable_counter') !== '0',
+          // Extended order types are opt-in (enabled in restaurant settings).
+          PICKUP: map.get('restaurant.enable_pickup') === '1',
+          DRIVE_THRU: map.get('restaurant.enable_drive_thru') === '1',
+          CURBSIDE: map.get('restaurant.enable_curbside') === '1',
+          ROOM_SERVICE: map.get('restaurant.enable_room_service') === '1',
+          CATERING: map.get('restaurant.enable_catering') === '1',
+          QR: map.get('restaurant.enable_qr_order') === '1',
         });
       } catch { /* settings optional */ }
       try {
@@ -328,49 +405,84 @@ export function useRestaurantPos() {
 
   // ── Catalog ──────────────────────────────────────────────────────────────
 
+  // قواعد التسعير الزمني: تُعاد قراءتها كل دقيقة فتبدأ/تنتهي النوافذ دون إعادة تحميل.
+  const [priceClock, setPriceClock] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setPriceClock((x) => x + 1), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  const timeRules = useMemo(() => {
+    try { return restaurantSettingsService.getTimePriceRules(); } catch { return []; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [priceClock]);
+
   const effectivePriceMap = useMemo(() => {
     try {
       const branchId = order?.branchId || tables[0]?.branchId || '';
       if (!branchId) return {};
-      return menuService.resolveEffectivePriceMap(branchId, draft.mode);
+      return menuService.resolveEffectivePriceMap(branchId, menuChannelForMode(draft.mode));
     } catch {
       return {};
     }
   }, [menuService, order?.branchId, tables, draft.mode]);
 
-  const visibleItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return menuItems
+  const catalog = useMemo(() => {
+    const q = search.trim();
+    const statsById = new Map(salesStats.map((x) => [x.menuItemId, x]));
+    const offerIds = new Set<string>();
+    let items = menuItems
       .filter((item) => {
         if (categoryId !== 'ALL' && item.menuCategoryId !== categoryId) return false;
-        if (item.serviceModes && !item.serviceModes.includes(draft.mode)) return false;
+        if (item.serviceModes && !item.serviceModes.includes(menuChannelForMode(draft.mode))) return false;
         if (featuredOnly && !item.isFeatured) return false;
         if (availableOnly && (!item.isAvailable || item.isHidden)) return false;
-        if (!q) return true;
-        return item.productName.toLowerCase().includes(q)
-          || (item.productSku ?? '').toLowerCase().includes(q)
-          || (item.productBarcode ?? '').toLowerCase().includes(q);
+        return !q || matchesQuery(item, q);
       })
       .map((item) => {
         const base = effectivePriceMap[item.productId] ?? item.unitPrice;
         let adjusted = base;
         try {
-          const hh = restaurantSettingsService.getHappyHourConfig();
-          if (hh.enabled && hh.discountPct > 0 && hh.from && hh.until) {
-            const now = new Date();
-            const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-            const inWindow = hh.from <= hh.until
-              ? (hhmm >= hh.from && hhmm <= hh.until)
-              : (hhmm >= hh.from || hhmm <= hh.until);
-            if (inWindow) adjusted = round2(adjusted * (1 - hh.discountPct / 100));
-          }
+          adjusted = applyTimePricing(adjusted, item.menuCategoryId ?? null, timeRules).price;
           const menus = restaurantSettingsService.getMultiMenus();
           const activeMenu = menus.find((m) => m.active && m.priceAdjPct !== 0);
           if (activeMenu) adjusted = round2(adjusted * (1 + activeMenu.priceAdjPct / 100));
         } catch { /* pricing rules optional */ }
+        if (adjusted < item.unitPrice - 0.001) offerIds.add(item.id);
         return adjusted !== item.unitPrice ? { ...item, unitPrice: adjusted } : item;
       });
-  }, [menuItems, effectivePriceMap, search, categoryId, featuredOnly, availableOnly, draft.mode]);
+    if (quickView === 'FAVORITES') items = items.filter((i) => favorites.itemIds.includes(i.id));
+    else if (quickView === 'OFFERS') items = items.filter((i) => offerIds.has(i.id));
+    else if (quickView === 'BEST') {
+      items = items.filter((i) => (statsById.get(i.id)?.quantity ?? 0) > 0)
+        .sort((a, b) => (statsById.get(b.id)?.quantity ?? 0) - (statsById.get(a.id)?.quantity ?? 0));
+    } else if (quickView === 'RECENT') {
+      items = items.filter((i) => statsById.has(i.id))
+        .sort((a, b) => (statsById.get(b.id)!.lastSoldAt).localeCompare(statsById.get(a.id)!.lastSoldAt))
+        .slice(0, 24);
+    }
+    if (q) items = [...items].sort((a, b) => searchScore(b, q) - searchScore(a, q));
+    return { items, offerIds };
+  }, [menuItems, effectivePriceMap, timeRules, search, categoryId, featuredOnly, availableOnly, draft.mode, quickView, favorites, salesStats]);
+  const visibleItems = catalog.items;
+  const offerIds = catalog.offerIds;
+
+  /** Top sellers (by units over the last 30 days): the best ~10 % of items that sold at all. */
+  const bestSellerIds = useMemo(() => {
+    const sold = [...salesStats].filter((x) => x.quantity > 0).sort((a, b) => b.quantity - a.quantity);
+    return new Set(sold.slice(0, Math.max(1, Math.min(10, Math.ceil(sold.length * 0.1)))).map((x) => x.menuItemId));
+  }, [salesStats]);
+
+  /** Items whose recipe ingredients are short for one portion (only when the stock policy is on). */
+  const stockOutIds = useMemo(() => {
+    const out = new Set<string>();
+    try {
+      if (!stockPolicy.getSettings().enabled) return out;
+      for (const item of menuItems.slice(0, 250)) {
+        try { if (!recipeService.checkIngredientStock(item.id, null, 1).ok) out.add(item.id); } catch { /* no recipe */ }
+      }
+    } catch { /* advisory */ }
+    return out;
+  }, [menuItems, stockPolicy, recipeService]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === draft.customerId) ?? null,
@@ -397,11 +509,11 @@ export function useRestaurantPos() {
       const offered = Math.floor(balance) * value;
       if (offered <= 0) return 0;
       const subtotal = round2(orderItems.reduce((sum, i) => sum + i.lineTotal, 0));
-      const manual = round2(Math.min(subtotal, subtotal * (discountPct / 100)));
+      const manual = manualDiscountAmount(subtotal, discountPct, discountFixed);
       const afterCoupon = round2(subtotal - manual - round2(Math.min(Math.max(0, subtotal - manual), couponAppliedAmt)));
       return round2(Math.min(offered, Math.max(0, afterCoupon)));
     } catch { return 0; }
-  }, [order, orderItems, discountPct, couponAppliedAmt, loyaltyRedeemValue, engagementService]);
+  }, [order, orderItems, discountPct, discountFixed, couponAppliedAmt, loyaltyRedeemValue, engagementService]);
 
   const loyaltyBalance = useMemo(() => {
     if (!selectedCustomer?.id) return 0;
@@ -422,11 +534,17 @@ export function useRestaurantPos() {
     [orderItems]
   );
 
+  /** Order-type rules: whether service charge / tax apply to the active order type. */
+  const typeProfile = ORDER_TYPE_PROFILES[order?.serviceMode ?? draft.mode];
+  const taxRules = useMemo(() => { try { return restaurantSettingsService.getTaxRules(); } catch { return RESTAURANT_TAX_RULES_DEFAULTS; } }, [payOpen, order?.id]);
+  const effServicePct = typeProfile.serviceCharge ? servicePct : 0;
+  const effTaxPct = typeProfile.tax ? taxPct : 0;
+
   /** Preview of the invoice for the current billable set (full order or selected subset). */
   const billPreview = useCallback((items: RestaurantOrderItem[], isFull: boolean) => computeBillPreview(items, isFull, {
-    discountPct, couponAppliedAmt, loyaltyRedeemed, servicePct, taxPct,
-    deliveryFee: order?.deliveryFee ?? 0, tip, tipsEnabled: policy.tipsEnabled, roundingMode: policy.roundingMode,
-  }), [discountPct, servicePct, taxPct, order?.deliveryFee, tip, policy.tipsEnabled, policy.roundingMode, couponAppliedAmt, loyaltyRedeemed]);
+    discountPct, discountFixed, couponAppliedAmt, loyaltyRedeemed, servicePct: effServicePct, taxPct: effTaxPct, taxRules, extraTaxes: typeProfile.tax,
+    deliveryFee: order?.deliveryFee ?? 0, packagingFee: (order?.typeDetails.packagingFeeMinor ?? 0) / 100, tip, tipsEnabled: policy.tipsEnabled, roundingMode: policy.roundingMode,
+  }), [taxRules, typeProfile.tax, discountPct, discountFixed, effServicePct, effTaxPct, order?.deliveryFee, order?.typeDetails.packagingFeeMinor, tip, policy.tipsEnabled, policy.roundingMode, couponAppliedAmt, loyaltyRedeemed]);
 
   const fullBillPreview = useMemo(
     () => (order ? billPreview(orderItems, true) : null),
@@ -440,6 +558,14 @@ export function useRestaurantPos() {
   }, [splitBillMode, order, orderItems, billItemIds, billPreview]);
 
   const activeBillPreview = splitPreview ?? fullBillPreview;
+
+  /** Gift card applied to the current bill (paid as a WALLET leg referenced GC:<code>). */
+  const giftApplied = giftCard && activeBillPreview ? round2(Math.min(giftCard.balance, activeBillPreview.total)) : 0;
+  /** Preview shown in the payment modal: the amount still due after the gift card. */
+  const payPreview = activeBillPreview && giftApplied > 0
+    ? { ...activeBillPreview, total: round2(activeBillPreview.total - giftApplied) }
+    : activeBillPreview;
+  useEffect(() => { if (!payOpen) setGiftCard(null); }, [payOpen]);
 
   // ── Customer display (second screen) ────────────────────────────────────
 
@@ -554,7 +680,7 @@ export function useRestaurantPos() {
     if (!code) { clearCoupon(); return; }
     if (!order) { toast.error('لا يوجد طلب لتطبيق الكوبون'); return; }
     const subtotal = round2(orderItems.reduce((sum, i) => sum + i.lineTotal, 0));
-    const manualDiscount = round2(Math.min(subtotal, subtotal * (discountPct / 100)));
+    const manualDiscount = manualDiscountAmount(subtotal, discountPct, discountFixed);
     setCouponBusy(true);
     try {
       const result = engagementService.validateCoupon(code, round2(subtotal - manualDiscount), order.branchId);
@@ -567,12 +693,83 @@ export function useRestaurantPos() {
     } finally {
       setCouponBusy(false);
     }
-  }, [order, orderItems, discountPct, engagementService, clearCoupon, toast]);
+  }, [order, orderItems, discountPct, discountFixed, engagementService, clearCoupon, toast]);
+
+  const clearGiftCard = useCallback(() => setGiftCard(null), []);
+
+  /** Looks up a gift card and applies its balance (up to the bill total) as a payment. */
+  const applyGiftCard = useCallback((rawCode: string) => {
+    const code = rawCode.trim().toUpperCase();
+    if (!code) { setGiftCard(null); return; }
+    setGiftBusy(true);
+    try {
+      const card = restaurant.lookupGiftCard(code);
+      if (card.status !== 'ACTIVE') throw new Error(card.status === 'REDEEMED' ? 'البطاقة مستنفدة.' : 'البطاقة ملغاة.');
+      if (card.expired) throw new Error('البطاقة منتهية الصلاحية.');
+      if (card.balance <= 0) throw new Error('لا يوجد رصيد في البطاقة.');
+      setGiftCard({ code: card.code, balance: card.balance });
+      toast.success(`بطاقة ${card.code}`, `الرصيد ${fmt(card.balance)}`);
+    } catch (e: any) {
+      setGiftCard(null);
+      toast.error('بطاقة هدية غير صالحة', e?.message);
+    } finally {
+      setGiftBusy(false);
+    }
+  }, [restaurant, toast]);
+
+  const discountPolicy = useMemo(() => {
+    try { return restaurantSettingsService.getDiscountPolicy(); } catch { return { roleMaxPct: {}, allowStacking: false, requireReason: false, presets: [] }; }
+  }, [payOpen, discountModalOpen]);
+  const isAdminActor = actor?.role === 'ADMIN' || actor?.role === 'SUPER_ADMIN';
+  /** Highest manual discount (% of items) the current role may grant; null = unlimited. */
+  const discountLimitPct: number | null = isAdminActor ? null : (discountPolicy.roleMaxPct[actor?.role ?? ''] ?? null);
+
+  /** Applies a manual discount (percent or fixed). Coupons and manual discounts are exclusive unless the policy allows stacking. */
+  const applyManualDiscount = useCallback((d: { type: 'PERCENT' | 'FIXED'; value: number; reason: string }) => {
+    const subtotal = round2(orderItems.filter((i) => i.kitchenStatus !== 'VOID').reduce((sum, i) => sum + i.lineTotal, 0));
+    const amount = d.type === 'FIXED' ? d.value : subtotal * (d.value / 100);
+    if (!(d.value > 0)) { toast.error('أدخل قيمة الخصم'); return false; }
+    if (d.type === 'PERCENT' && d.value > 100) { toast.error('النسبة لا تتجاوز 100%'); return false; }
+    if (amount > subtotal + 0.001) { toast.error('الخصم أكبر من قيمة الأصناف'); return false; }
+    if (!d.reason.trim()) { toast.error('سبب الخصم مطلوب'); return false; }
+    if (discountLimitPct !== null && subtotal > 0 && (amount / subtotal) * 100 > discountLimitPct + 0.001) {
+      toast.error(`الحد الأقصى للخصم لدورك ${discountLimitPct}%`); return false;
+    }
+    if (couponCode && !discountPolicy.allowStacking) clearCoupon();
+    setDiscountPct(d.type === 'PERCENT' ? d.value : 0);
+    setDiscountFixed(d.type === 'FIXED' ? d.value : 0);
+    setDiscountReason(d.reason.trim());
+    return true;
+  }, [orderItems, discountLimitPct, couponCode, discountPolicy.allowStacking, clearCoupon, toast]);
+
+  /** Presets that currently apply (or why not), with the value computed over the matching lines. */
+  const discountPresets = useMemo(() => {
+    if (!discountModalOpen) return [];
+    let loyaltyPoints = 0;
+    try { loyaltyPoints = order?.customerId ? engagementService.getLoyaltyBalance(order.customerId) : 0; } catch { /* none */ }
+    const ctx = {
+      lines: orderItems.filter((i) => i.kitchenStatus !== 'VOID').map((i) => ({
+        menuItemId: i.menuItemId,
+        menuCategoryId: menuItems.find((m) => m.id === i.menuItemId)?.menuCategoryId ?? null,
+        lineTotal: i.lineTotal,
+      })),
+      paymentType, loyaltyPoints,
+    };
+    return discountPolicy.presets.filter((pr) => pr.active).map((pr) => ({ preset: pr, result: presetDiscount(pr, ctx) }));
+  }, [discountModalOpen, discountPolicy.presets, orderItems, menuItems, paymentType, order?.customerId, engagementService]);
+
+  const removeDiscount = useCallback(() => {
+    setDiscountPct(0); setDiscountFixed(0); setDiscountReason(''); setDiscountApprovalId('');
+    clearCoupon();
+  }, [clearCoupon]);
 
   // ── Draft helpers ────────────────────────────────────────────────────────
 
   const patchDraft = useCallback((patch: Partial<PosDraft>) => {
     setDraft((d) => ({ ...d, ...patch }));
+  }, []);
+  const patchTypeDetails = useCallback((patch: Partial<PosTypeDetailsDraft>) => {
+    setDraft((d) => ({ ...d, typeDetails: { ...d.typeDetails, ...patch } }));
   }, []);
 
   const resetForNewOrder = useCallback(() => {
@@ -582,6 +779,7 @@ export function useRestaurantPos() {
     setSplitBillMode(false);
     setCouponCode('');
     setCouponAppliedAmt(0);
+    setDiscountPct(0); setDiscountFixed(0); setDiscountReason(''); setDiscountApprovalId('');
   }, [behavior.defaultServiceMode]);
 
   const newOrder = useCallback(() => {
@@ -640,6 +838,7 @@ export function useRestaurantPos() {
     setProcessing(true);
     try {
       const items = cartToItemInputs(lines);
+      const hasDelivery = ORDER_TYPE_PROFILES[draft.mode].fields.includes('delivery');
       let updated: RestaurantOrder;
       if (order) {
         updated = await routeRestaurant(restaurant, 'addItemsToOrder', order.id, items);
@@ -653,15 +852,16 @@ export function useRestaurantPos() {
           guestName: draft.guestName || undefined,
           guestPhone: draft.guestPhone || undefined,
           notes: draft.orderNotes || undefined,
-          deliveryZone: draft.mode === 'DELIVERY' ? draft.deliveryZone || undefined : undefined,
-          deliveryAddress: draft.mode === 'DELIVERY' ? draft.deliveryAddress || undefined : undefined,
-          deliveryPhone: draft.mode === 'DELIVERY' ? draft.deliveryPhone || undefined : undefined,
-          deliveryFeeMinor: draft.mode === 'DELIVERY' ? Math.round(draft.deliveryFee * 100) : 0,
+          deliveryZone: hasDelivery ? draft.deliveryZone || undefined : undefined,
+          deliveryAddress: hasDelivery ? draft.deliveryAddress || undefined : undefined,
+          deliveryPhone: hasDelivery ? draft.deliveryPhone || undefined : undefined,
+          deliveryFeeMinor: hasDelivery ? Math.round(draft.deliveryFee * 100) : 0,
+          typeDetails: buildTypeDetails(draft.typeDetails),
           deliveryLat: geo?.lat ?? null,
           deliveryLng: geo?.lng ?? null,
           items,
         });
-        if (draft.mode === 'DELIVERY') {
+        if (draft.mode === 'DELIVERY' || draft.mode === 'CATERING') {
           try { await routeCall('restaurant.ensureDeliveryOrder', deliveryService, 'ensureDeliveryOrder', [updated.id]); } catch { /* optional */ }
         }
       }
@@ -673,6 +873,7 @@ export function useRestaurantPos() {
       void printKitchenTicketsByStation({
         orderNumber: updated.orderNumber,
         serviceMode: updated.serviceMode,
+        headerLines: orderTypeHeaderLines(updated),
         tableName: tables.find((t) => t.id === updated.tableId)?.tableNumber != null
           ? String(tables.find((t) => t.id === updated.tableId)?.tableNumber)
           : null,
@@ -682,6 +883,11 @@ export function useRestaurantPos() {
           kitchenStationId: l.menuItem.stationId ?? null,
           seatNumber: null,
           notes: l.notes ?? null,
+          modifiers: l.modifiers.map((m) => m.name),
+          exclusions: l.exclusions ?? [],
+          priority: l.priority ? 1 : 0,
+          course: l.course ? COURSE_LABELS[l.course] : null,
+          groupLabel: l.groupLabel || null,
         })),
         stations: menuService.getStations(),
       }).then((r) => {
@@ -690,12 +896,26 @@ export function useRestaurantPos() {
           toast.error('فشلت طباعة تذكرة المطبخ', r.failed.map((f) => `${f.stationName}: ${f.error}`).join(' | '));
         }
       }).catch((err) => toast.error('فشلت طباعة تذكرة المطبخ', err?.message));
+      // Order-type channels (packing slip / delivery slip) per ORDER_TYPE_PROFILES.
+      let fallbackPrinter = '';
+      try { fallbackPrinter = printService.getSettings().thermalPrinterName || ''; } catch { /* none */ }
+      void printOrderTypeTickets({
+        order: updated,
+        isAddition: !!order,
+        fallbackPrinter,
+        items: lines.map((l) => ({ productName: l.menuItem.productName, quantity: l.quantity, notes: l.notes || null, exclusions: l.exclusions ?? [] })),
+      }).then((r) => {
+        if (r.failed.length) {
+          setKotFailures((list) => [...list, ...r.failed]);
+          toast.error('فشلت طباعة تذاكر الطلب', r.failed.map((f) => `${f.stationName}: ${f.error}`).join(' | '));
+        }
+      }).catch((err) => toast.error('فشلت طباعة تذاكر الطلب', err?.message));
     } catch (e: any) {
       toast.error('تعذر إرسال الطلب', e?.message);
     } finally {
       setProcessing(false);
     }
-  }, [processing, draft, order, warehouses.length, warehouseId, restaurant, deliveryService, toast]);
+  }, [processing, draft, order, warehouses.length, warehouseId, restaurant, deliveryService, printService, toast]);
 
   // ── Item modal ───────────────────────────────────────────────────────────
 
@@ -707,22 +927,37 @@ export function useRestaurantPos() {
     setItemModal({ item });
     setModalQty(1);
     setModalNotes('');
+    setModalExclusions([]);
     setModalSeat('');
     setModalDiscount(0);
     const sizes = item.sizes.filter((z) => z.isAvailable);
     const def = sizes.find((z) => z.isDefault) ?? sizes[0];
     setModalSizeId(def?.id ?? '');
     setModalPrice(def ? String(def.price) : '');
-    setModalMods({});
-  }, [toast]);
+    setModalMods(defaultModifierSelection(item, groupsForItem(item, groups)));
+    setModalTemp(item.defaultTemperature ?? item.temperatureOptions?.[0] ?? '');
+  }, [toast, groups]);
 
   /** Choose a size: its own price becomes the base price of the line. */
   const selectModalSize = useCallback((sizeId: string) => {
-    const size = itemModal?.item.sizes.find((z) => z.id === sizeId);
+    if (!itemModal) return;
+    const size = itemModal.item.sizes.find((z) => z.id === sizeId);
     if (!size) return;
     setModalSizeId(size.id);
     setModalPrice(String(size.price));
-  }, [itemModal]);
+    // Drop options this size does not allow (e.g. double shot on a small cup).
+    const removed: string[] = [];
+    const next: Record<string, string[]> = {};
+    for (const g of groupsForItem(itemModal.item, groups)) {
+      next[g.id] = (modalMods[g.id] ?? []).filter((id) => {
+        const m = g.modifiers.find((x) => x.id === id);
+        const bad = m && (m.rules ?? []).some((r) => r.type === 'REQUIRES_SIZE' && r.sizeNames?.length && !r.sizeNames.includes(size.name));
+        if (bad && m) removed.push(m.name);
+        return !bad;
+      });
+    }
+    if (removed.length) { setModalMods(next); toast.info(`أُزيلت إضافات لا تناسب حجم ${size.name}`, removed.join('، ')); }
+  }, [itemModal, groups, modalMods, toast]);
 
   const openOrderItemEdit = useCallback((orderItem: RestaurantOrderItem) => {
     if (orderItem.kitchenStatus !== 'NEW') {
@@ -738,6 +973,7 @@ export function useRestaurantPos() {
     setItemModal({ item: menuItem, editItem: orderItem });
     setModalQty(orderItem.quantity);
     setModalNotes(orderItem.notes ?? '');
+    setModalExclusions((orderItem.exclusions ?? []).map((x) => x.name));
     setModalSeat(orderItem.seatNo ?? '');
     setModalDiscount(orderItem.discountMinor / 100);
     setModalPrice(String(orderItem.unitPrice));
@@ -750,12 +986,14 @@ export function useRestaurantPos() {
         .map((m) => m.modifierId!);
     }
     setModalMods(mods);
+    setModalTemp(tempCodeFromModifiers(orderItem.modifiers));
   }, [menuItems, groups, toast]);
 
   const openCartLineEdit = useCallback((line: PosCartLine) => {
     setItemModal({ item: line.menuItem, editCartKey: line.key });
     setModalQty(line.quantity);
     setModalNotes(line.notes);
+    setModalExclusions(line.exclusions ?? []);
     setModalSeat(line.seatNo ?? '');
     setModalDiscount(line.discount);
     setModalPrice(line.unitPrice !== undefined ? String(line.unitPrice) : '');
@@ -767,21 +1005,56 @@ export function useRestaurantPos() {
         .map((m) => m.modifierId!);
     }
     setModalMods(mods);
+    setModalTemp(tempCodeFromModifiers(line.modifiers));
   }, [groups]);
 
   const toggleModalMod = useCallback((group: RestaurantModifierGroup, modId: string) => {
-    setModalMods((prev) => {
-      const current = prev[group.id] ?? [];
-      const next = current.includes(modId)
-        ? current.filter((m) => m !== modId)
-        : group.maxSelect === 1
-          ? [modId]
-          : group.maxSelect > 0 && current.length >= group.maxSelect
-            ? current
-            : [...current, modId];
-      return { ...prev, [group.id]: next };
-    });
-  }, []);
+    if (!itemModal) return;
+    const itemGroups = groupsForItem(itemModal.item, groups);
+    const selectedOptions = (mods: Record<string, string[]>) => itemGroups.flatMap((g) =>
+      (mods[g.id] ?? []).map((id) => g.modifiers.find((m) => m.id === id)).filter((m): m is NonNullable<typeof m> => !!m));
+    const sizeName = itemModal.item.sizes.find((z) => z.id === modalSizeId)?.name ?? null;
+    const mod = group.modifiers.find((m) => m.id === modId);
+    if (!mod) return;
+    const current = modalMods[group.id] ?? [];
+    const deselect = current.includes(modId);
+    if (!deselect) {
+      const reason = blockedReason(mod, selectedOptions(modalMods), sizeName);
+      if (reason) { toast.warning(`«${mod.name}» غير متاح`, reason); return; }
+    }
+    const nextGroup = deselect
+      ? current.filter((m) => m !== modId)
+      : group.maxSelect === 1 ? [modId]
+        : group.maxSelect > 0 && current.length >= group.maxSelect ? current : [...current, modId];
+    let next = { ...modalMods, [group.id]: nextGroup };
+    if (deselect) {
+      // Options that require the one just removed go with it.
+      let changed = true;
+      while (changed) {
+        changed = false;
+        const names = new Set(selectedOptions(next).map((m) => m.name));
+        for (const g of itemGroups) {
+          const keep = (next[g.id] ?? []).filter((id) => {
+            const m = g.modifiers.find((x) => x.id === id);
+            return !(m && (m.rules ?? []).some((r) => r.type === 'REQUIRES' && r.targetName && !names.has(r.targetName)));
+          });
+          if (keep.length !== (next[g.id] ?? []).length) { next = { ...next, [g.id]: keep }; changed = true; }
+        }
+      }
+    }
+    setModalMods(next);
+  }, [itemModal, groups, modalMods, modalSizeId, toast]);
+
+  /** Why a modifier cannot be picked right now (rules vs. current size / selection), or null. */
+  const modifierBlockedReason = useCallback((group: RestaurantModifierGroup, modId: string): string | null => {
+    if (!itemModal) return null;
+    if ((modalMods[group.id] ?? []).includes(modId)) return null;
+    const mod = group.modifiers.find((m) => m.id === modId);
+    if (!mod) return null;
+    const selected = groupsForItem(itemModal.item, groups).flatMap((g) =>
+      (modalMods[g.id] ?? []).map((id) => g.modifiers.find((m) => m.id === id)).filter((m): m is NonNullable<typeof m> => !!m));
+    return blockedReason(mod, selected, itemModal.item.sizes.find((z) => z.id === modalSizeId)?.name ?? null);
+  }, [itemModal, groups, modalMods, modalSizeId]);
 
   const modalGroups = useMemo(
     () => (itemModal ? groupsForItem(itemModal.item, groups) : []),
@@ -793,6 +1066,7 @@ export function useRestaurantPos() {
     const modifiers: PosModifierSelection[] = [];
     const chosenSize = itemModal.item.sizes.find((z) => z.id === modalSizeId);
     if (chosenSize) modifiers.push({ name: `الحجم: ${chosenSize.name}`, priceMinor: 0 });
+    if (modalTemp && (TEMPERATURE_LABELS as Record<string, string>)[modalTemp]) modifiers.push({ name: `${TEMPERATURE_PREFIX}${(TEMPERATURE_LABELS as Record<string, string>)[modalTemp]}`, priceMinor: 0 });
     for (const g of modalGroups) {
       let taken = 0;
       for (const modId of modalMods[g.id] ?? []) {
@@ -810,7 +1084,7 @@ export function useRestaurantPos() {
     if (sourceModifiers) {
       const knownIds = new Set(modalGroups.flatMap((g) => g.modifiers.map((m) => m.id)));
       for (const m of sourceModifiers) {
-        if (m.name.startsWith('الحجم: ')) continue; // size is re-derived from the current selection
+        if (m.name.startsWith(SIZE_PREFIX) || m.name.startsWith(TEMPERATURE_PREFIX)) continue; // re-derived from the current selection
         if (!m.modifierId || !knownIds.has(m.modifierId)) {
           if (!modifiers.some((x) => x.name === m.name)) {
             modifiers.push({ name: m.name, priceMinor: m.priceMinor });
@@ -823,9 +1097,9 @@ export function useRestaurantPos() {
     const unitPrice = round2(safeBase + modifiers.reduce((s, m) => s + (m.priceMinor || 0) / 100, 0));
     const qty = Number.isFinite(modalQty) && modalQty > 0 ? modalQty : 1;
     return { modifiers, unitPrice, total: round2(unitPrice * qty - Math.max(0, modalDiscount || 0)) };
-  }, [itemModal, modalGroups, modalMods, modalPrice, modalSizeId, modalQty, modalDiscount, draft.lines]);
+  }, [itemModal, modalGroups, modalMods, modalPrice, modalSizeId, modalTemp, modalQty, modalDiscount, draft.lines]);
 
-  const confirmItemModal = useCallback(async (sendToKitchen = false) => {
+  const confirmItemModal = useCallback(async (sendToKitchen = false, keepOpen = false) => {
     if (!itemModal) return;
     if (itemModal.item.sizes.some((z) => z.isAvailable) && !itemModal.item.sizes.some((z) => z.id === modalSizeId && z.isAvailable)) {
       toast.error('اختر حجم الصنف');
@@ -839,6 +1113,16 @@ export function useRestaurantPos() {
         toast.error(selectionError);
         return;
       }
+    }
+    if ((itemModal.item.temperatureOptions ?? []).length > 0 && !modalTemp) {
+      toast.error('اختر درجة الحرارة');
+      return;
+    }
+    {
+      const picked = modalGroups.flatMap((g) => (modalMods[g.id] ?? []).map((id) => g.modifiers.find((m) => m.id === id)).filter((m): m is NonNullable<typeof m> => !!m));
+      const sizeNow = itemModal.item.sizes.find((z) => z.id === modalSizeId)?.name ?? null;
+      const violations = ruleViolations(picked.map((m) => ({ name: m.name, rules: m.rules })), sizeNow);
+      if (violations.length) { toast.error('اختيارات غير متوافقة', violations.join(' ')); return; }
     }
     // Stock check based on policy settings
     const policySettings = stockPolicy.getSettings();
@@ -896,6 +1180,7 @@ export function useRestaurantPos() {
           notes: modalNotes || undefined,
           seatNo: modalSeat === '' ? undefined : Number(modalSeat),
           modifiers,
+          exclusions: modalExclusions.map((name) => ({ name })),
         }];
         const updated = await routeRestaurant(restaurant, 'replaceOrderItem', itemModal.editItem.id, input);
         setOrder(updated);
@@ -914,6 +1199,7 @@ export function useRestaurantPos() {
       menuItem: itemModal.item,
       quantity: modalQty,
       modifiers,
+      exclusions: modalExclusions,
       notes: modalNotes,
       seatNo: modalSeat === '' ? null : Number(modalSeat),
       discount: modalDiscount || 0,
@@ -923,6 +1209,7 @@ export function useRestaurantPos() {
       updateCartLine(itemModal.editCartKey, {
         quantity: modalQty,
         modifiers,
+        exclusions: modalExclusions,
         notes: modalNotes,
         seatNo: modalSeat === '' ? null : Number(modalSeat),
         discount: modalDiscount || 0,
@@ -940,9 +1227,168 @@ export function useRestaurantPos() {
       return;
     }
     addCartLine(line);
-    setItemModal(null);
+    if (!keepOpen) setItemModal(null);
     toast.success(`أُضيف ${itemModal.item.productName} للسلة`);
-  }, [itemModal, modalGroups, modalMods, modalPreview, modalQty, modalNotes, modalSeat, modalDiscount, modalPrice, modalSizeId, recipeService, order, restaurant, addCartLine, updateCartLine, toast, sendLinesToOrder]);
+  }, [itemModal, modalTemp, modalGroups, modalMods, modalPreview, modalQty, modalNotes, modalExclusions, modalSeat, modalDiscount, modalPrice, modalSizeId, recipeService, order, restaurant, addCartLine, updateCartLine, toast, sendLinesToOrder]);
+
+  // ── Catalog quick actions ────────────────────────────────────────────────
+
+  /** Applies the stock policy for a quick add. Returns false when the sale must be blocked. */
+  const stockGate = useCallback((item: RestaurantMenuItem, sizeId: string | null, qty: number): boolean => {
+    const policySettings = stockPolicy.getSettings();
+    if (!policySettings.enabled) return true;
+    try {
+      const check = recipeService.checkIngredientStock(item.id, sizeId, qty);
+      if (check.ok) return true;
+      const msg = check.shortages.slice(0, 3).map((x) =>
+        `${x.productName}: المطلوب ${Number(x.required.toFixed(2))} — المتاح ${Number(x.available.toFixed(2))}`).join('، ');
+      if (policySettings.policy === 'WARN') { toast.warning('مخزون المكونات غير كافٍ', msg); return true; }
+      if (policySettings.policy === 'MANAGER_OVERRIDE' && stockPolicy.canOverrideStock()) {
+        toast.warning('مخزون المكونات غير كافٍ - سيتم تسجيل تجاوز', msg); return true;
+      }
+      toast.error('لا يمكن إضافة الصنف: مخزون المكونات غير كافٍ', msg);
+      return false;
+    } catch { return true; /* advisory */ }
+  }, [stockPolicy, recipeService, toast]);
+
+  /** Why an item cannot be sold now (menu flags or short ingredients), or null. */
+  const itemUnavailableReason = useCallback((item: RestaurantMenuItem): string | null => {
+    const base = unavailableReason(item);
+    if (base) return base;
+    if (stockOutIds.has(item.id)) {
+      try {
+        const check = recipeService.checkIngredientStock(item.id, null, 1);
+        const msg = check.shortages.slice(0, 3).map((x) => `${x.productName} (المتاح ${Number(x.available.toFixed(2))})`).join('، ');
+        return `مخزون المكونات غير كافٍ: ${msg}`;
+      } catch { return 'مخزون المكونات غير كافٍ.'; }
+    }
+    return null;
+  }, [stockOutIds, recipeService]);
+
+  /** Card click: simple items go straight to the cart; sizes / mandatory options open the customization window. */
+  const quickAddItem = useCallback((item: RestaurantMenuItem) => {
+    const base = unavailableReason(item);
+    if (base) { toast.error(`${item.productName} غير متاح`, base); return; }
+    if (hasMandatoryChoices(item, groupsForItem(item, groups))) { openItemModal(item); return; }
+    if (!stockGate(item, null, 1)) return;
+    // Default options (e.g. a standard syrup) are part of a plain one-tap add.
+    const itemGroups = groupsForItem(item, groups);
+    const defaults = defaultModifierSelection(item, itemGroups);
+    const modifiers: PosModifierSelection[] = [];
+    for (const g of itemGroups) {
+      let taken = 0;
+      for (const id of defaults[g.id] ?? []) {
+        const m = g.modifiers.find((x) => x.id === id);
+        if (!m) continue;
+        const free = taken < (g.freeSelectCount ?? 0);
+        taken += 1;
+        modifiers.push({ modifierId: m.id, name: m.name, priceMinor: free ? 0 : m.priceMinor });
+      }
+    }
+    addCartLine({ key: nextLineKey(), menuItem: item, quantity: 1, modifiers, notes: '', seatNo: null, discount: 0 });
+    toast.success(`أُضيف ${item.productName} للسلة`);
+  }, [groups, openItemModal, stockGate, addCartLine, toast]);
+
+  const showItemAvailability = useCallback((item: RestaurantMenuItem) => {
+    const reason = itemUnavailableReason(item);
+    if (reason) toast.warning(`${item.productName} — غير متاح`, reason);
+    else toast.success(`${item.productName} متاح`, (item.prepMinutes || defaultPrepMinutes) ? `وقت التحضير المتوقع ${item.prepMinutes || defaultPrepMinutes} دقيقة` : undefined);
+  }, [itemUnavailableReason, toast]);
+
+  const updateFavorites = useCallback((next: PosFavorites) => {
+    setFavorites(next);
+    saveFavorites(AuthService.getCurrentUser()?.id ?? '', next);
+  }, []);
+
+  const toggleFavoriteItem = useCallback((item: RestaurantMenuItem) => {
+    const has = favorites.itemIds.includes(item.id);
+    updateFavorites({ ...favorites, itemIds: has ? favorites.itemIds.filter((x) => x !== item.id) : [...favorites.itemIds, item.id] });
+    toast.success(has ? 'أُزيل من المفضلة' : 'أُضيف إلى المفضلة');
+  }, [favorites, updateFavorites, toast]);
+
+  /** Save the current customization (size, options, note, quantity) as a one-tap favourite. */
+  const saveModalAsFavorite = useCallback(() => {
+    if (!itemModal) return;
+    const label = `${itemModal.item.productName}${itemModal.item.sizes.find((z) => z.id === modalSizeId) ? ` (${itemModal.item.sizes.find((z) => z.id === modalSizeId)!.name})` : ''}`;
+    const combo: FavoriteCombo = {
+      id: `fav-${Date.now()}`, label, menuItemId: itemModal.item.id, sizeId: modalSizeId,
+      mods: modalMods, notes: modalNotes, quantity: modalQty > 0 ? modalQty : 1, temperature: modalTemp,
+    };
+    updateFavorites({ ...favorites, combos: [...favorites.combos, combo] });
+    toast.success('تم حفظ التركيبة في المفضلة', label);
+  }, [itemModal, modalSizeId, modalMods, modalNotes, modalQty, modalTemp, favorites, updateFavorites, toast]);
+
+  const removeFavoriteCombo = useCallback((id: string) => {
+    updateFavorites({ ...favorites, combos: favorites.combos.filter((c) => c.id !== id) });
+  }, [favorites, updateFavorites]);
+
+  /** One tap: add a saved favourite combination to the cart. */
+  const addFavoriteCombo = useCallback((combo: FavoriteCombo) => {
+    const item = menuItems.find((m) => m.id === combo.menuItemId);
+    if (!item) { toast.error('الصنف لم يعد في المنيو'); return; }
+    const base = unavailableReason(item);
+    if (base) { toast.error(`${item.productName} غير متاح`, base); return; }
+    const size = item.sizes.find((z) => z.id === combo.sizeId && z.isAvailable);
+    if (item.sizes.some((z) => z.isAvailable) && !size) { toast.error('حجم هذه التركيبة لم يعد متاحاً'); return; }
+    const modifiers: PosModifierSelection[] = [];
+    if (size) modifiers.push({ name: `الحجم: ${size.name}`, priceMinor: 0 });
+    const tempLabel = (TEMPERATURE_LABELS as Record<string, string>)[combo.temperature ?? ''];
+    if ((item.temperatureOptions ?? []).length > 0) {
+      if (!tempLabel || !item.temperatureOptions!.includes(combo.temperature as any)) { toast.error('درجة حرارة التركيبة لم تعد متاحة'); return; }
+      modifiers.push({ name: `${TEMPERATURE_PREFIX}${tempLabel}`, priceMinor: 0 });
+    }
+    for (const g of groupsForItem(item, groups)) {
+      let taken = 0;
+      for (const modId of combo.mods[g.id] ?? []) {
+        const mod = g.modifiers.find((m) => m.id === modId && m.isActive);
+        if (!mod) continue;
+        const free = taken < (g.freeSelectCount ?? 0);
+        taken += 1;
+        modifiers.push({ modifierId: mod.id, name: mod.name, priceMinor: free ? 0 : mod.priceMinor });
+      }
+      const err = modifierSelectionError(g, (combo.mods[g.id] ?? []).length);
+      if (err) { toast.error('تركيبة المفضلة لم تعد صالحة', err); return; }
+    }
+    {
+      const picked = modifiers.filter((m) => m.modifierId).map((m) => ({ name: m.name, rules: groups.flatMap((g) => g.modifiers).find((x) => x.id === m.modifierId)?.rules }));
+      const violations = ruleViolations(picked, size?.name ?? null);
+      if (violations.length) { toast.error('تركيبة المفضلة لم تعد متوافقة', violations.join(' ')); return; }
+    }
+    if (!stockGate(item, size?.id ?? null, combo.quantity)) return;
+    addCartLine({
+      key: nextLineKey(), menuItem: item, quantity: combo.quantity, modifiers, notes: combo.notes, seatNo: null,
+      discount: 0, unitPrice: size ? size.price : undefined,
+    });
+    toast.success(`أُضيف ${combo.label} للسلة`);
+  }, [menuItems, groups, stockGate, addCartLine, toast]);
+
+  /** Reset every choice of the open customization window to the item's defaults. */
+  /** Manual reprint of the packing / delivery slips of the open order (all live lines). */
+  const reprintTypeSlips = useCallback(async () => {
+    if (!order) return;
+    const channels = extraChannelsFor(order, false, loadPrintRouting());
+    if (channels.length === 0) { toast.error('نوع الطلب لا يطبع تذاكر تغليف أو توصيل'); return; }
+    let fallbackPrinter = '';
+    try { fallbackPrinter = printService.getSettings().thermalPrinterName || ''; } catch { /* none */ }
+    const r = await printOrderTypeTickets({
+      order, isAddition: false, fallbackPrinter, channels,
+      items: orderItems.filter((i) => i.kitchenStatus !== 'VOID').map((i) => ({ productName: i.productName, quantity: i.quantity, notes: i.notes, exclusions: (i.exclusions ?? []).map((x) => x.name) })),
+    });
+    if (r.failed.length) {
+      setKotFailures((list) => [...list, ...r.failed]);
+      toast.error('فشلت إعادة الطباعة', r.failed.map((f) => `${f.stationName}: ${f.error}`).join(' | '));
+    } else toast.success(`تمت إعادة طباعة ${r.printed} تذكرة`);
+  }, [order, orderItems, toast]);
+
+  const resetItemModal = useCallback(() => {
+    if (!itemModal) return;
+    const sizes = itemModal.item.sizes.filter((z) => z.isAvailable);
+    const def = sizes.find((z) => z.isDefault) ?? sizes[0];
+    setModalQty(1); setModalNotes(''); setModalExclusions([]); setModalSeat(''); setModalDiscount(0);
+    setModalSizeId(def?.id ?? ''); setModalPrice(def ? String(def.price) : '');
+    setModalMods(defaultModifierSelection(itemModal.item, groupsForItem(itemModal.item, groups)));
+    setModalTemp(itemModal.item.defaultTemperature ?? itemModal.item.temperatureOptions?.[0] ?? '');
+  }, [itemModal, groups]);
 
   // ── Send / hold / pending ────────────────────────────────────────────────
 
@@ -1010,7 +1456,7 @@ export function useRestaurantPos() {
     const held = heldOrders.find((h) => h.id === heldId);
     if (!held) return;
     const apply = () => {
-      setDraft({ ...held.draft, lines: held.draft.lines.map((l) => ({ ...l, modifiers: [...l.modifiers] })) });
+      setDraft({ ...held.draft, typeDetails: { ...EMPTY_TYPE_DETAILS, ...held.draft.typeDetails }, lines: held.draft.lines.map((l) => ({ ...l, modifiers: [...l.modifiers] })) });
       setOrder(null);
       setHeldOrders((prev) => {
         const next = prev.filter((h) => h.id !== heldId);
@@ -1039,6 +1485,81 @@ export function useRestaurantPos() {
     });
   }, []);
 
+  /** Paid amount of earlier partial bills per open order, and recently cancelled orders (read-only snapshots). */
+  const getOpenPaid = useCallback((): Record<string, number> => {
+    try { return restaurant.getOpenOrderPaid(); } catch { return {}; }
+  }, [restaurant]);
+  const getCancelledOrders = useCallback((): RestaurantOrder[] => {
+    try { return restaurant.getOrders({ status: 'CANCELLED', limit: 50 }); } catch { return []; }
+  }, [restaurant]);
+  const reopenOrderNow = useCallback(async (orderId: string, reason: string): Promise<boolean> => {
+    try {
+      await routeRestaurant(restaurant, 'reopenOrder', orderId, reason);
+      setOpenOrders(restaurant.getOpenOrders());
+      toast.success('تمت إعادة فتح الطلب');
+      return true;
+    } catch (e: any) { toast.error('تعذر إعادة فتح الطلب', e?.message); return false; }
+  }, [restaurant, toast]);
+
+  /** Set priority / course on a line already sent to the kitchen. */
+  const setItemMeta = useCallback(async (item: RestaurantOrderItem, patch: { priority?: number; course?: RestaurantCourse | null }) => {
+    try {
+      const updated = await routeRestaurant(restaurant, 'setItemPriorityCourse', item.id, patch);
+      setOrder(updated);
+    } catch (e: any) { toast.error('تعذر تحديث الصنف', e?.message); }
+  }, [restaurant, toast]);
+
+  const setItemGroup = useCallback(async (item: RestaurantOrderItem, label: string) => {
+    if ((item.groupLabel ?? '') === label.trim()) return;
+    try { setOrder(await routeRestaurant(restaurant, 'setItemGroup', item.id, label.trim() || null)); }
+    catch (e: any) { toast.error('تعذر تعيين المجموعة', e?.message); }
+  }, [restaurant, toast]);
+
+  /** Send every cart line of one group to the kitchen together, leaving the rest of the cart. */
+  const sendGroup = useCallback(async (label: string) => {
+    const lines = draft.lines.filter((l) => (l.groupLabel ?? '') === label).map((l) => ({ ...l, hold: false }));
+    if (lines.length) await sendLinesToOrder(lines);
+  }, [draft.lines, sendLinesToOrder]);
+
+  /** Send one cart line to the kitchen on its own, leaving the rest of the cart untouched. */
+  const sendSingleLine = useCallback(async (key: string) => {
+    const line = draft.lines.find((l) => l.key === key);
+    if (!line) return;
+    await sendLinesToOrder([{ ...line, hold: false }]);
+  }, [draft.lines, sendLinesToOrder]);
+
+  const moveItemToOrder = useCallback(async (item: RestaurantOrderItem, targetOrderId: string): Promise<boolean> => {
+    try {
+      await routeRestaurant(restaurant, 'moveOrderItem', item.id, targetOrderId);
+      if (order) setOrder(restaurant.getOrder(order.id));
+      setOpenOrders(restaurant.getOpenOrders());
+      toast.success('تم نقل الصنف إلى الطلب الآخر');
+      return true;
+    } catch (e: any) { toast.error('تعذر نقل الصنف', e?.message); return false; }
+  }, [restaurant, order, toast]);
+
+  const changeItemPriceNow = useCallback(async (item: RestaurantOrderItem, price: number, reason: string): Promise<boolean> => {
+    try {
+      const updated = await routeRestaurant(restaurant, 'changeItemPrice', item.id, price, reason);
+      setOrder(updated);
+      toast.success('تم تغيير السعر وتسجيله في سجل الرقابة');
+      return true;
+    } catch (e: any) { toast.error('تعذر تغيير السعر', e?.message); return false; }
+  }, [restaurant, toast]);
+
+  const duplicateCartLine = useCallback((line: PosCartLine) => {
+    addCartLine({ ...line, key: nextLineKey(), modifiers: line.modifiers.map((m) => ({ ...m })), exclusions: [...(line.exclusions ?? [])], hold: false });
+    toast.success('تم تكرار الصنف');
+  }, [addCartLine, toast]);
+  const duplicateOrderItem = useCallback((item: RestaurantOrderItem) => {
+    const base = orderItemToCartLine(item, menuItems.find((m) => m.id === item.menuItemId));
+    addCartLine({ ...base, key: nextLineKey(), discount: 0, seatNo: item.seatNo });
+    toast.success('أُضيفت نسخة من الصنف إلى السلة');
+  }, [menuItems, addCartLine, toast]);
+  const getOrderAudit = useCallback((orderId: string) => {
+    try { return restaurant.getOrderAuditLog(orderId); } catch { return []; }
+  }, [restaurant]);
+
   const resumeOpenOrder = useCallback((orderId: string) => {
     const found = restaurant.getOrder(orderId);
     if (!found) { toast.error('الطلب غير موجود'); return; }
@@ -1059,6 +1580,7 @@ export function useRestaurantPos() {
         deliveryPhone: found.deliveryPhone ?? '',
         deliveryFee: found.deliveryFee,
         deliveryLocation: formatCoordinates(found.deliveryLat, found.deliveryLng),
+        typeDetails: typeDetailsToDraft(found.typeDetails),
       }));
       setPendingOpen(false);
       toast.success(`تم فتح الطلب ${found.orderNumber}`);
@@ -1095,6 +1617,8 @@ export function useRestaurantPos() {
         kitchenStationId: item.stationId ?? null,
         seatNumber: item.seatNo ?? null,
         notes: item.notes ?? null,
+        modifiers: item.modifiers.map((m) => m.name),
+        exclusions: (item.exclusions ?? []).map((x) => x.name),
       },
       stations: menuService.getStations(),
     });
@@ -1155,43 +1679,16 @@ export function useRestaurantPos() {
     } catch (e: any) { toast.error(e?.message); }
   }, [restaurant, toast]);
 
-  const voidOrderItemNow = useCallback((item: RestaurantOrderItem, reason?: string) => {
-    const runVoid = async (finalReason?: string) => {
-      try {
-        setOrder(await routeRestaurant(restaurant, 'voidOrderItem', item.id, finalReason || undefined));
-      } catch (e: any) { toast.error(e?.message); }
-    };
-    if (reason !== undefined) { runVoid(reason); return; }
-    const pinDialog: PosPromptDialog = {
-      title: 'موافقة المدير على الإلغاء',
-      label: 'رمز المدير (PIN)',
-      placeholder: 'أدخل رمز PIN',
-      required: true,
-      secret: true,
-      danger: true,
-      confirmLabel: 'متابعة',
-      onSubmit: (pin) => {
-        if (pin.trim().length < 4) {
-          toast.error('موافقة المدير (PIN من 4 أرقام على الأقل) مطلوبة لإلغاء الصنف');
-          setPromptDialog({ ...pinDialog });
-          return;
-        }
-        setPromptDialog({
-          title: `إلغاء الصنف — ${item.productName}`,
-          label: 'سبب الإلغاء',
-          placeholder: 'مثال: خطأ في الطلب',
-          required: true,
-          danger: true,
-          confirmLabel: 'تأكيد الإلغاء',
-          onSubmit: (value) => {
-            runVoid(value.trim() || undefined);
-            setPromptDialog(null);
-          },
-        });
-      },
-    };
-    setPromptDialog(pinDialog);
-  }, [restaurant, toast]);
+  /** إلغاء صنف: يفتح نافذة كود السبب (والموافقة عند اشتراط السياسة) بدل PIN غير مُتحقَّق منه. */
+  const voidOrderItemNow = useCallback((item: RestaurantOrderItem) => { setVoidTarget(item); }, []);
+
+  const submitVoidItem = useCallback(async (v: VoidItemSubmit) => {
+    const item = voidTarget;
+    if (!item) return;
+    setOrder(await routeRestaurant(restaurant, 'voidOrderItem', item.id, v.reason || undefined, {
+      reasonCode: v.reasonCode, approvalId: v.approvalId,
+    }));
+  }, [restaurant, voidTarget]);
 
   const saveOrderNotes = useCallback(async () => {
     if (!order) return;
@@ -1202,6 +1699,27 @@ export function useRestaurantPos() {
   }, [order, draft.orderNotes, restaurant, toast]);
 
   /** Push draft-level fields (guests, delivery, guest contact) onto the open order. */
+  /** Edit delivery / packaging fee of the open order (major units); the bill preview recomputes from the saved order. */
+  const setOrderFees = useCallback(async (fees: { delivery?: number; packaging?: number }) => {
+    if (!order) { if (fees.delivery !== undefined) patchDraft({ deliveryFee: Math.max(0, fees.delivery) }); return; }
+    try {
+      setOrder(await routeRestaurant(restaurant, 'updateOrderDetails', order.id, {
+        ...(fees.delivery !== undefined ? { deliveryFee: Math.max(0, fees.delivery) } : {}),
+        ...(fees.packaging !== undefined ? { typeDetails: { packagingFeeMinor: Math.round(Math.max(0, fees.packaging) * 100) } } : {}),
+      }));
+      setOpenOrders(restaurant.getOpenOrders());
+      toast.success('تم تحديث الرسوم');
+    } catch (e: any) { toast.error(e?.message); }
+  }, [order, restaurant, patchDraft, toast]);
+
+  /** Re-read the order, its payments and floor state from the database, then let the previews recompute. */
+  const recalcOrder = useCallback(() => {
+    setTables(restaurant.getTables().filter((t) => t.isActive));
+    setOpenOrders(restaurant.getOpenOrders());
+    if (order) { const fresh = restaurant.getOrder(order.id); if (fresh) setOrder(fresh); }
+    toast.success('تمت إعادة حساب الفاتورة');
+  }, [restaurant, order, toast]);
+
   const saveOrderDetails = useCallback(async () => {
     if (!order) return;
     try {
@@ -1213,6 +1731,7 @@ export function useRestaurantPos() {
         deliveryAddress: draft.deliveryAddress,
         deliveryPhone: draft.deliveryPhone,
         deliveryFee: draft.deliveryFee,
+        typeDetails: buildTypeDetails(draft.typeDetails),
         ...(draft.deliveryLocation.trim() === ''
           ? { deliveryLat: null, deliveryLng: null }
           : (() => { const g = parseCoordinates(draft.deliveryLocation); if (!g) throw new Error('موقع العميل غير مفهوم.'); return { deliveryLat: g.lat, deliveryLng: g.lng }; })()),
@@ -1242,6 +1761,12 @@ export function useRestaurantPos() {
       toast.success(tableId ? 'تم نقل الطلب إلى الطاولة' : 'تم إلغاء ربط الطاولة');
     } catch (e: any) { toast.error(e?.message); }
   }, [order, restaurant, patchDraft, toast]);
+
+  const refreshFloor = useCallback(() => {
+    setTables(restaurant.getTables().filter((t) => t.isActive));
+    setOpenOrders(restaurant.getOpenOrders());
+    if (order) { const fresh = restaurant.getOrder(order.id); if (fresh) setOrder(fresh); }
+  }, [restaurant, order]);
 
   const waiterOptions = useMemo(() => {
     const names = new Set<string>();
@@ -1280,6 +1805,21 @@ export function useRestaurantPos() {
       toast.success(`تم دمج الطلب مع ${targetOrder.orderNumber}`);
     } catch (e: any) { toast.error(e?.message); }
   }, [order, openOrders, restaurant, patchDraft, toast]);
+
+  const [splitOpen, setSplitOpen] = useState(false);
+  const splitOrderNow = useCallback(async (selections: Array<{ itemId: string; quantity: number }>, tableId: string | null) => {
+    if (!order) return;
+    setProcessing(true);
+    try {
+      const created = await routeRestaurant(restaurant, 'splitOrderItems', order.id, selections, { tableId });
+      setOrder(restaurant.getOrder(order.id));
+      setOpenOrders(restaurant.getOpenOrders());
+      setTables(restaurant.getTables().filter((t) => t.isActive));
+      setSplitOpen(false);
+      toast.success(`تم التقسيم إلى الطلب ${created.orderNumber}`, 'يمكنك فتحه من «الطلبات المعلقة».');
+    } catch (e: any) { toast.error(e?.message); }
+    finally { setProcessing(false); }
+  }, [order, restaurant, toast]);
 
   const cancelOrderNow = useCallback(() => {
     if (!order) { clearCart(); return; }
@@ -1325,6 +1865,16 @@ export function useRestaurantPos() {
     });
   }, []);
 
+  /** فتح تلقائي بعد دفع نقدي عند تفعيل الخيار في إعدادات الطباعة؛ لا يعطّل التحصيل أبدًا. */
+  const autoOpenDrawerAfterCash = useCallback(async (orderId: string) => {
+    try {
+      if (!restaurantSettingsService.getPrintTaxConfig().openDrawer) return;
+      const res = await kickCashDrawer(printService.getSettings());
+      if (!res.ok) { toast.warning('تعذر فتح الدرج تلقائيًا', res.error); return; }
+      await routeRestaurant(restaurant, 'logCashDrawerOpen', 'AUTO', undefined, orderId);
+    } catch { /* optional hardware */ }
+  }, [printService, restaurant, toast]);
+
   const confirmPayment = useCallback(async (approvalIdOverride?: string) => {
     if (!order || processing) return;
     const approvalId = typeof approvalIdOverride === 'string' && approvalIdOverride.trim()
@@ -1332,6 +1882,8 @@ export function useRestaurantPos() {
       : (discountApprovalId.trim() || undefined);
     const preview = activeBillPreview;
     if (!preview || preview.total <= 0) { toast.error('لا يوجد مبلغ للتحصيل'); return; }
+    const giftAmt = giftCard ? round2(Math.min(giftCard.balance, preview.total)) : 0;
+    const payDue = round2(preview.total - giftAmt);
     const billable = splitBillMode
       ? orderItems.filter((i) => billItemIds.has(i.id) && i.kitchenStatus !== 'VOID')
       : orderItems;
@@ -1347,7 +1899,7 @@ export function useRestaurantPos() {
     // Electronic tenders must carry a reference and an explicit terminal confirmation:
     // a card/wallet/transfer payment is never treated as successful before it is confirmed.
     const ELECTRONIC = ['CARD', 'WALLET', 'BANK_TRANSFER', 'ONLINE'];
-    const electronicUsed = paymentType === 'MIXED'
+    const electronicUsed = payDue <= 0.004 ? [] : paymentType === 'MIXED'
       ? ELECTRONIC.filter((m) => (splitAmounts[m] || 0) > 0)
       : ELECTRONIC.filter((m) => m === paymentType);
     if (electronicUsed.length) {
@@ -1358,12 +1910,14 @@ export function useRestaurantPos() {
 
     // Build tender list
     const payments: { method: PosPaymentType; amount: number; reference?: string }[] = [];
-    if (paymentType === 'MIXED') {
+    if (payDue <= 0.004) {
+      // Fully covered by the gift card: no other tender leg.
+    } else if (paymentType === 'MIXED') {
       for (const [method, amount] of Object.entries(splitAmounts)) {
         if (amount > 0) payments.push({ method: method as PosPaymentType, amount: round2(amount), reference: paymentRefs[method]?.trim() || undefined });
       }
       const tendered = round2(payments.filter((p) => p.method !== 'CREDIT').reduce((s, p) => s + p.amount, 0));
-      const remainder = round2(preview.total - tendered);
+      const remainder = round2(payDue - tendered);
       if (remainder < -0.004) {
         toast.error('المبلغ المدفوع أكبر من المطلوب', 'عدّل مبالغ وسائل الدفع حتى لا تتجاوز إجمالي الفاتورة.');
         return;
@@ -1372,15 +1926,19 @@ export function useRestaurantPos() {
       // Overpayment needs no extra leg: paidAmount stays the tendered sum and
       // the invoice records it as fully paid (change is returned physically).
     } else if (paymentType === 'CREDIT') {
-      payments.push({ method: 'CREDIT', amount: preview.total });
+      payments.push({ method: 'CREDIT', amount: payDue });
     } else {
       const tendered = paymentType === 'CASH' && cashReceived !== ''
         ? Math.max(0, Number(cashReceived) || 0)
-        : preview.total;
+        : payDue;
       payments.push({ method: paymentType, amount: round2(tendered), reference: paymentRefs[paymentType]?.trim() || undefined });
-      if (tendered < preview.total - 0.004) {
-        payments.push({ method: 'CREDIT', amount: round2(preview.total - tendered) });
+      if (tendered < payDue - 0.004) {
+        payments.push({ method: 'CREDIT', amount: round2(payDue - tendered) });
       }
+    }
+
+    if (giftCard && giftAmt > 0) {
+      payments.unshift({ method: 'WALLET', amount: giftAmt, reference: `GC:${giftCard.code}` });
     }
 
     setProcessing(true);
@@ -1388,19 +1946,22 @@ export function useRestaurantPos() {
       const invoice = await routeCall('restaurant.billOrder', restaurant, 'billOrder', [order.id, paymentType, {
         discountMinor,
         serviceChargeMinor: serviceMinor,
-        taxPercentage: taxPct,
+        taxPercentage: effTaxPct,
         tipAmount: preview.tipAmt > 0 ? preview.tipAmt : undefined,
         payments,
         itemIds,
         couponCode: couponCode || undefined,
         shiftId: activeShift?.id,
         loyaltyRedemption,
+        giftCard: giftCard && giftAmt > 0 ? { code: giftCard.code, amount: giftAmt } : undefined,
         approvalId,
+        discountReason: discountReason || undefined,
       }]);
       const full = salesService.getInvoiceById(invoice.id) ?? invoice;
       setReceipt(full as SalesInvoice & { items: any[] });
       setReceiptMeta({ serviceAmt: preview.serviceAmt, tipAmt: preview.tipAmt, roundingAmt: preview.roundingAmt });
       setPayOpen(false);
+      if (payments.some((p) => p.method === 'CASH' && p.amount > 0)) void autoOpenDrawerAfterCash(order.id);
       const refreshed = restaurant.getOrder(order.id);
       setOrder(refreshed);
       setOpenOrders(restaurant.getOpenOrders());
@@ -1418,7 +1979,13 @@ export function useRestaurantPos() {
     } finally {
       setProcessing(false);
     }
-  }, [order, processing, activeBillPreview, splitBillMode, orderItems, billItemIds, paymentType, splitAmounts, cashReceived, paymentRefs, terminalConfirmed, taxPct, couponCode, loyaltyRedeemValue, loyaltyRedeemed, activeShift?.id, discountApprovalId, restaurant, salesService, toast]);
+  }, [order, processing, activeBillPreview, splitBillMode, orderItems, billItemIds, paymentType, splitAmounts, cashReceived, paymentRefs, terminalConfirmed, effTaxPct, couponCode, discountReason, loyaltyRedeemValue, loyaltyRedeemed, activeShift?.id, discountApprovalId, giftCard, autoOpenDrawerAfterCash, restaurant, salesService, toast]);
+
+  /** Stored tax breakdown of the shown receipt (empty for invoices created before tax lines were stored). */
+  const receiptTaxLines = useMemo(() => {
+    if (!receipt) return [];
+    try { return restaurant.getInvoiceTaxLines(receipt.id); } catch { return []; }
+  }, [receipt, restaurant]);
 
   const printReceipt = useCallback(async () => {
     if (!receipt) return;
@@ -1426,8 +1993,11 @@ export function useRestaurantPos() {
       const options: ThermalReceiptOptions = {
         headerLine: policy.receiptHeader,
         footerText: policy.receiptFooter,
-        showTax: policy.receiptShowTax,
+        showTax: policy.receiptShowTax && receiptTaxLines.length <= 1,
         extraLines: [
+          ...(policy.receiptShowTax && receiptTaxLines.length > 1
+            ? receiptTaxLines.map((t) => ({ label: `${t.name} (${t.pct}%)`, amount: t.amount }))
+            : []),
           { label: 'رسوم الخدمة', amount: receiptMeta?.serviceAmt ?? Number(receipt.extraFees || 0), show: policy.receiptShowServiceCharge },
           { label: 'الإكرامية', amount: receiptMeta?.tipAmt ?? 0 },
           { label: 'تقريب', amount: receiptMeta?.roundingAmt ?? 0 },
@@ -1438,7 +2008,7 @@ export function useRestaurantPos() {
     } catch (e: any) {
       toast.error('تعذرت الطباعة', e?.message);
     }
-  }, [receipt, receiptMeta, policy, printService, toast]);
+  }, [receipt, receiptMeta, receiptTaxLines, policy, printService, toast]);
 
   /** Cancels a paid restaurant invoice (full reversal of totals + loyalty redemption restore). */
   const voidReceipt = useCallback(async (reason = 'إلغاء فاتورة نقطة بيع') => {
@@ -1463,7 +2033,7 @@ export function useRestaurantPos() {
     if (!receipt) return;
     setProcessing(true);
     try {
-      const einv = einvoiceService.createElectronicInvoice({
+      const einv = await einvoiceService.createElectronicInvoice({
         salesInvoiceId: receipt.id,
         customerId: receipt.customerId,
       });
@@ -1476,25 +2046,24 @@ export function useRestaurantPos() {
     }
   }, [receipt, einvoiceService, toast]);
 
-  const openCashDrawer = useCallback(async () => {
-    try {
-      const settings = printService.getSettings();
-      if (!settings.thermalPrinterName || !window.ceramisys?.printing?.raw) {
-        toast.error('لا توجد طابعة إيصالات مضبوطة لفتح الدرج');
-        return;
-      }
-      // ESC p 0 — kick cash drawer on most ESC/POS printers
-      const bytes = new Uint8Array([0x1b, 0x70, 0x00, 0x19, 0xfa]);
-      const isNetwork = settings.thermalTransport === 'network';
-      const res = await window.ceramisys.printing.raw(bytes, settings.thermalPrinterName, isNetwork
-        ? { transport: 'network', host: settings.thermalHost, port: 9100 }
-        : undefined);
-      if (res?.ok) toast.success('تم فتح درج النقدية');
-      else toast.error('تعذر فتح الدرج', res?.error);
-    } catch (e: any) {
-      toast.error('تعذر فتح الدرج', e?.message);
-    }
-  }, [printService, toast]);
+  /** فتح يدوي («بدون بيع»): يتطلب سببًا ويُسجَّل في التدقيق. */
+  const openCashDrawer = useCallback(() => {
+    setPromptDialog({
+      title: 'فتح درج النقدية (بدون بيع)',
+      label: 'سبب الفتح',
+      placeholder: 'مثال: صرف فكة، مصروف، تصحيح',
+      required: true,
+      confirmLabel: 'فتح الدرج',
+      onSubmit: async (reason) => {
+        setPromptDialog(null);
+        const res = await kickCashDrawer(printService.getSettings());
+        if (!res.ok) { toast.error('تعذر فتح الدرج', res.error); return; }
+        try { await routeRestaurant(restaurant, 'logCashDrawerOpen', 'MANUAL', reason, order?.id ?? null); }
+        catch (e: any) { toast.warning('فُتح الدرج لكن تعذر تسجيل السبب', e?.message); return; }
+        toast.success('تم فتح درج النقدية');
+      },
+    });
+  }, [printService, restaurant, order?.id, toast]);
 
   const closeReceipt = useCallback(() => {
     setReceipt(null);
@@ -1509,29 +2078,36 @@ export function useRestaurantPos() {
     deliveryZones,
     servicePct, setServicePct, taxPct, setTaxPct,
     policy, tip, setTip, receiptMeta,
-    actor, branchName, activeShift, online, can,
+    typeProfile, patchTypeDetails, modalTemp, setModalTemp, modifierBlockedReason,
+    quickView, setQuickView, favorites, offerIds, bestSellerIds, stockOutIds, quickAddItem, showItemAvailability,
+    itemUnavailableReason, toggleFavoriteItem, saveModalAsFavorite, removeFavoriteCombo, addFavoriteCombo, resetItemModal,
+    actor, setActor, branchName, activeShift, online, can, printerName: (()=>{ try { return printService.getSettings().thermalPrinterName || ''; } catch { return ''; } })(),
+    restaurantName: SettingsService.getValue('showroomName') || '', terminalId: (()=>{ try { return getLanClientSnapshot().config.deviceCode || ''; } catch { return ''; } })(),
     order, orderItems, pendingServeCount, draft, patchDraft, behavior,
     search, setSearch, categoryId, setCategoryId, featuredOnly, setFeaturedOnly, availableOnly, setAvailableOnly,
     visibleItems, selectedCustomer, warehouseId,
-    cartSubtotal, fullBillPreview, splitPreview, activeBillPreview, discountPct, setDiscountPct,
+    cartSubtotal, fullBillPreview, splitPreview, activeBillPreview, discountPct, setDiscountPct, discountFixed, discountReason,
+    discountModalOpen, setDiscountModalOpen, discountPolicy, discountPresets, discountLimitPct, applyManualDiscount, removeDiscount,
     openOrders, heldOrders, pendingOpen, setPendingOpen,
-    itemModal, setItemModal, modalQty, setModalQty, modalNotes, setModalNotes,
+    reprintTypeSlips, setItemGroup, sendGroup, setItemMeta, sendSingleLine, moveItemToOrder, changeItemPriceNow, duplicateCartLine, duplicateOrderItem, getOrderAudit, getOpenPaid, getCancelledOrders, reopenOrderNow,
+    itemModal, setItemModal, modalQty, setModalQty, modalNotes, setModalNotes, modalExclusions, setModalExclusions,
     modalSeat, setModalSeat, modalDiscount, setModalDiscount, modalPrice, setModalPrice, modalSizeId, selectModalSize,
     modalMods, modalGroups, modalPreview, toggleModalMod, openItemModal, openOrderItemEdit, openCartLineEdit, confirmItemModal,
     addCartLine, updateCartLine, removeCartLine, clearCart,
     sendPendingToKitchen, fireHeldToKitchen, holdOrder, resumeHeld, deleteHeld, resumeOpenOrder, refreshOrder,
-    changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow, editSentItemNotes,
-    saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow,
-    tablePickerOpen, setTablePickerOpen,
+    changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow, voidTarget, setVoidTarget, submitVoidItem, editSentItemNotes,
+    saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow, splitOpen, setSplitOpen, splitOrderNow,
+    defaultPrepMinutes, tablePickerOpen, setTablePickerOpen, restaurant, refreshFloor, setOrderFees, recalcOrder,
     payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
     cashReceived, setCashReceived, splitAmounts, setSplitAmounts,
     paymentRefs, setPaymentRefs, terminalConfirmed, setTerminalConfirmed,
     couponCode, couponAppliedAmt, couponBusy, applyCoupon, clearCoupon,
+    giftCard, giftBusy, giftApplied, payPreview, applyGiftCard, clearGiftCard,
     loyaltyRedeemed, loyaltyBalance, loyaltyRedeemValue, setLoyaltyRedeemValue,
     splitBillMode, setSplitBillMode, billItemIds, setBillItemIds, toggleBillItem,
     confirmPayment, processing,
     discountApprovalId, setDiscountApprovalId, approvalRetry, setApprovalRetry,
-    receipt, setReceipt, printReceipt, sendElectronicInvoice, voidReceipt, openCashDrawer, closeReceipt,
+    receipt, setReceipt, receiptTaxLines, printReceipt, sendElectronicInvoice, voidReceipt, openCashDrawer, closeReceipt,
     newOrder,
     confirmDialog, setConfirmDialog, promptDialog, setPromptDialog,
     customerDisplayOpen, toggleCustomerDisplay,

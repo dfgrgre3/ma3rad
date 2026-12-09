@@ -25,7 +25,12 @@ export const MANUFACTURING_LAN_OPS = [
   'createHseInspection', 'createHseTraining',
   'createQualityCheck', 'updateQualityCheck', 'recordQualityDisposition', 'createDefectCode',
   'createMaintenance', 'updateMaintenance', 'setWorkCenterControllerRef',
+  'deactivateDefectCode', 'activateBom', 'archiveBom',
+  'saveMachineGatewayConfig', 'pollMachineGateway', 'reportMachineStatus', 'ingestMachineTelemetry',
 ] as const satisfies readonly (keyof ManufacturingService)[];
+
+/** Ops that await (machine-gateway network call): served through the serialised async path. */
+export const MANUFACTURING_ASYNC_OPS = ['pollMachineGateway'] as const satisfies readonly (typeof MANUFACTURING_LAN_OPS)[number][];
 
 export type ManufacturingLanOp = typeof MANUFACTURING_LAN_OPS[number];
 

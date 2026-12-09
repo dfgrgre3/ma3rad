@@ -159,6 +159,11 @@ export class DatabaseManager {
     } catch { /* storage unavailable */ }
   }
 
+  /** True on a LAN client replica (global config is applied by the Host only). */
+  public static isReplicaGuardEnabled(): boolean {
+    return getDatabaseManagerState().replicaGuard === true;
+  }
+
   /** Enables/disables the client-replica write guard (see assertReplicaWriteAllowed). */
   public static setReplicaGuard(enabled: boolean): void {
     getDatabaseManagerState().replicaGuard = enabled;

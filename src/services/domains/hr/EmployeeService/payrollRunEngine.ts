@@ -29,6 +29,37 @@ import {
   type PayrollPaymentResolution,
 } from './payrollTransactions';
 
+/**
+ * Pre-approved overtime (HR overtime requests). Once the overtime module holds any
+ * request, attendance overtime is paid only up to the hours authorised in an APPROVED
+ * request for that employee and day; with no requests at all the attendance-based
+ * behaviour is unchanged. Both sources are never summed, so overtime is paid once.
+ */
+export type OvertimeAuthorizations = { enforced: boolean; minutesByEmployeeDate: Record<string, number> };
+
+function loadOvertimeAuthorizations(db: DatabaseManager): OvertimeAuthorizations {
+  let rows: Array<{ payload: string }> = [];
+  try {
+    rows = db.query<{ payload: string }>("SELECT payload FROM hr_record_store WHERE kind = 'overtime_requests'");
+  } catch {
+    return { enforced: false, minutesByEmployeeDate: {} };
+  }
+  const minutesByEmployeeDate: Record<string, number> = {};
+  for (const row of rows) {
+    let request: any;
+    try { request = JSON.parse(row.payload); } catch { continue; }
+    if (request?.status !== 'APPROVED' || !request?.date || !Array.isArray(request.employees)) continue;
+    for (const entry of request.employees) {
+      if (!entry?.employeeId || entry.executionStatus === 'REJECTED') continue;
+      const hours = Number(entry.authorizedHours ?? entry.requestedHours) || 0;
+      if (hours <= 0) continue;
+      const key = `${entry.employeeId}|${String(request.date).slice(0, 10)}`;
+      minutesByEmployeeDate[key] = (minutesByEmployeeDate[key] ?? 0) + Math.round(hours * 60);
+    }
+  }
+  return { enforced: rows.length > 0, minutesByEmployeeDate };
+}
+
 export function getPayrollSourceRows(db: DatabaseManager, period: string, branchId: string) {
   const [year, month] = period.split('-').map(Number);
   const periodStart = `${period}-01`;
@@ -121,10 +152,12 @@ export function getPayrollSourceRows(db: DatabaseManager, period: string, branch
      ORDER BY employee_id, id`,
     [branchId, period]
   );
+  const overtimeAuth = loadOvertimeAuthorizations(db);
   return {
     periodStart,
     periodEnd,
     calendarDays: daysBetweenInclusive(periodStart, periodEnd),
+    overtimeAuth,
     employees,
     attendanceRows,
     shiftRows,
@@ -147,7 +180,7 @@ export function computePayrollRunItems(
 ): CalculatedPayrollItem[] {
   const {
     periodStart, periodEnd, calendarDays, employees, attendanceRows, shiftRows, holidayRows,
-    leaveRows, transactionRows, commissionRows,
+    leaveRows, transactionRows, commissionRows, overtimeAuth,
   } = sourceRows;
   const rowsByEmployee = <T extends { employeeId: string }>(rows: T[]) => {
     const grouped = new Map<string, T[]>();
@@ -224,9 +257,19 @@ export function computePayrollRunItems(
       row.date >= eligibleStart && row.date <= eligibleEnd && ['PRESENT', 'LATE'].includes(row.status)
         && isEmployeeScheduledOn(row.date, employeeShifts, holidayDates)
         ? sum + Math.max(0, Number(row.lateMinutes) || 0) : sum, 0);
-    const overtimeMinutes = attendance.reduce((sum, row) =>
-      row.date >= eligibleStart && row.date <= eligibleEnd && ['PRESENT', 'LATE'].includes(row.status)
-        ? sum + Math.max(0, Number(row.approvedOvertimeMinutes) || 0) : sum, 0);
+    let cappedOvertimeMinutes = 0;
+    const overtimeMinutes = attendance.reduce((sum, row) => {
+      if (!(row.date >= eligibleStart && row.date <= eligibleEnd && ['PRESENT', 'LATE'].includes(row.status))) return sum;
+      const worked = Math.max(0, Number(row.approvedOvertimeMinutes) || 0);
+      if (!overtimeAuth.enforced) return sum + worked;
+      const allowed = overtimeAuth.minutesByEmployeeDate[`${employee.id}|${String(row.date).slice(0, 10)}`] ?? 0;
+      const paid = Math.min(worked, allowed);
+      cappedOvertimeMinutes += worked - paid;
+      return sum + paid;
+    }, 0);
+    if (cappedOvertimeMinutes > 0) {
+      warnings.push(`لم يُصرف ${roundMoney(cappedOvertimeMinutes / 60)} ساعة إضافي لعدم وجود طلب عمل إضافي معتمد مسبقاً يغطيها.`);
+    }
     const hourlyRate = dailyRate / WORKING_HOURS_PER_DAY;
     const overtimeAmount = roundMoney(hourlyRate * (overtimeMinutes / 60) * overtimeMultiplier);
     const attendanceDeductionAmount = roundMoney(

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { siteDomain } from '../../../services/domains/lan/routedDomains';
 import { useSearchParams } from 'react-router-dom';
 import {
   Building2,
@@ -72,7 +73,7 @@ const CHILD_LABELS: Record<ChildEntity, { title: string; button: string; icon: R
 };
 
 export const FactoriesPage: React.FC = () => {
-  const siteService = useMemo(() => new SiteService(), []);
+  const siteService = useMemo(() => siteDomain.create(), []);
   const hrOrg = useMemo(() => createRoutedEmployeeOrganizationService(), []);
   const manufacturing = useMemo(() => createRoutedManufacturingService(), []);
   const shifts = useMemo(() => createRoutedOperationsShiftService(), []);
@@ -199,10 +200,10 @@ export const FactoriesPage: React.FC = () => {
         notes: form.notes.trim() || undefined,
       };
       if (editing) {
-        await Promise.resolve(siteService.updateSite(editing.id, input));
+        await Promise.resolve(await siteService.updateSite(editing.id, input));
         toast.success('تم تحديث المصنع');
       } else {
-        await Promise.resolve(siteService.createSite(input));
+        await Promise.resolve(await siteService.createSite(input));
         toast.success('تمت إضافة المصنع');
       }
       setModalOpen(false);
@@ -271,7 +272,7 @@ export const FactoriesPage: React.FC = () => {
 
   const toggleActive = async (factory: OrgSite) => {
     try {
-      await Promise.resolve(siteService.setSiteActive(factory.id, !factory.isActive));
+      await Promise.resolve(await siteService.setSiteActive(factory.id, !factory.isActive));
       toast.success(factory.isActive ? 'تم تعطيل المصنع' : 'تم تفعيل المصنع');
       load();
     } catch (error) {

@@ -41,18 +41,18 @@ export async function createPaymentIntent(
 ): Promise<PaymentIntent> {
   const adapter = getPaymentGateway(gatewayId);
   if (!adapter) {
-    throw new Error(`Payment gateway '${gatewayId}' is not registered`);
+    throw new Error(`بوابة الدفع '${gatewayId}' غير مسجّلة`);
   }
 
   const configs = (await restaurantSettingsService.getDecryptedIntegrations()) ?? [];
-  const config = configs.find((c) => c.id === gatewayId || c.category === 'PAYMENT' && c.enabled);
+  const config = configs.find((c) => c.id === gatewayId);
 
   if (!config) {
-    throw new Error(`Payment gateway '${gatewayId}' is not configured or not enabled`);
+    throw new Error(`بوابة الدفع '${gatewayId}' غير مُعدّة أو غير مفعّلة`);
   }
 
   if (!adapter.validateConfig(config)) {
-    throw new Error(`Payment gateway '${gatewayId}' configuration is invalid`);
+    throw new Error(`إعدادات بوابة الدفع '${gatewayId}' غير صالحة`);
   }
 
   return adapter.createPaymentIntent(amount, currency, description, metadata, config);
@@ -68,14 +68,14 @@ export async function verifyPayment(
 ): Promise<PaymentVerificationResult> {
   const adapter = getPaymentGateway(gatewayId);
   if (!adapter) {
-    throw new Error(`Payment gateway '${gatewayId}' is not registered`);
+    throw new Error(`بوابة الدفع '${gatewayId}' غير مسجّلة`);
   }
 
   const configs = (await restaurantSettingsService.getDecryptedIntegrations()) ?? [];
-  const config = configs.find((c) => c.id === gatewayId || c.category === 'PAYMENT' && c.enabled);
+  const config = configs.find((c) => c.id === gatewayId);
 
   if (!config) {
-    throw new Error(`Payment gateway '${gatewayId}' is not configured or not enabled`);
+    throw new Error(`بوابة الدفع '${gatewayId}' غير مُعدّة أو غير مفعّلة`);
   }
 
   return adapter.verifyPayment(gatewayReference, config, context);
@@ -91,18 +91,18 @@ export async function handlePaymentWebhook(
 ): Promise<PaymentVerificationResult> {
   const adapter = getPaymentGateway(gatewayId);
   if (!adapter) {
-    throw new Error(`Payment gateway '${gatewayId}' is not registered`);
+    throw new Error(`بوابة الدفع '${gatewayId}' غير مسجّلة`);
   }
 
   const configs = (await restaurantSettingsService.getDecryptedIntegrations()) ?? [];
-  const config = configs.find((c) => c.id === gatewayId || c.category === 'PAYMENT' && c.enabled);
+  const config = configs.find((c) => c.id === gatewayId);
 
   if (!config) {
-    throw new Error(`Payment gateway '${gatewayId}' is not configured or not enabled`);
+    throw new Error(`بوابة الدفع '${gatewayId}' غير مُعدّة أو غير مفعّلة`);
   }
 
   if (!adapter.handleWebhook) {
-    throw new Error(`Payment gateway '${gatewayId}' does not support webhooks`);
+    throw new Error(`بوابة الدفع '${gatewayId}' لا تدعم الـ webhooks`);
   }
 
   return adapter.handleWebhook(payload, headers, config);

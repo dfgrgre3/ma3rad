@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
 import { useNavigate } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ReceiptText, RefreshCw } from 'lucide-react';
@@ -101,6 +102,7 @@ export const RestaurantOrderAnalysisPage: React.FC = () => {
 
   return (
     <div className="space-y-4 p-4" dir="rtl">
+      <RestaurantTabStrip group="analytics" />
       <PageHeader
         title="تحليل الطلبات"
         description={`متوسط الطلب وتوزيعه وأوقات الذروة — ${range.from === range.to ? range.from : `${range.from} → ${range.to}`}${loadedAt ? ` · آخر تحديث ${loadedAt.toLocaleTimeString('ar-EG')}` : ''}`}

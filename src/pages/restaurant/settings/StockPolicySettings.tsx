@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
+import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
 import { ShieldAlert, AlertTriangle, UserCheck, Settings } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
@@ -27,7 +29,7 @@ export const StockPolicySettings: React.FC = () => {
 
     setBusy(true);
     try {
-      stockPolicyService.saveSettings({
+      await restaurantSettingsRouted.saveStockPolicy({
         policy,
         enabled,
         warningThreshold,
@@ -44,6 +46,7 @@ export const StockPolicySettings: React.FC = () => {
 
   return (
     <div className="space-y-4 p-4" dir="rtl">
+      <RestaurantTabStrip group="settings" />
       <PageHeader
         title="سياسة نقص المخزون"
         description="تحديد كيفية تعامل النظام عند نقص مكونات الوصفات"

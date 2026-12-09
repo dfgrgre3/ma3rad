@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { supplierExtrasDomain } from '../../../services/domains/lan/routedDomains';
 import { DataTable } from '../../../components/ui/DataTable';
 import { ActivityGate } from '../../../components/ui/ActivityGate';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -57,7 +58,7 @@ const roundMoney = (value: number) => Math.round((Number(value) + Number.EPSILON
 const inPeriod = (date: string, from: string, to: string) => (!from || date >= from) && (!to || date <= to);
 
 export const SupplierStatementPage: React.FC = () => {
-  const service = useMemo(() => new SupplierService(), []);
+  const service = useMemo(() => supplierExtrasDomain.create(), []);
   const toast = useToast();
   const currentUser = AuthService.getCurrentUser();
   const canUpdate = PermissionService.can(currentUser, 'ui.suppliers.supplier_detail.payment')
@@ -249,7 +250,7 @@ export const SupplierStatementPage: React.FC = () => {
     })
   );
 
-  const handleSaveReallocation = (event: React.FormEvent) => {
+  const handleSaveReallocation = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!canUpdate || !selectedPayment) return;
     if (hasInvalidAllocation) {
@@ -261,7 +262,7 @@ export const SupplierStatementPage: React.FC = () => {
       .filter((allocation) => allocation.amount > 0);
     setSavingAllocation(true);
     try {
-      service.reallocateSupplierPayment(selectedPayment.id, allocations);
+      await service.reallocateSupplierPayment(selectedPayment.id, allocations);
       toast.success(p.stmtToastSaved);
       setReallocModal(false);
       loadStatement();

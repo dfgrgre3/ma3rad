@@ -1,10 +1,12 @@
+import { AuthService } from '../auth/AuthService';
+import { PermissionService } from '../auth/PermissionService';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import type { Product } from '../../../types/products';
 import { ProductService } from '../products/ProductService';
 import { RestaurantMenuService } from './RestaurantMenuService';
 import { RestaurantRecipeService } from './RestaurantRecipeService';
 import { UnitConsistencyService } from '../products/UnitConsistencyService';
-import type { RestaurantServiceMode } from './types';
+import type { ModifierRule, RestaurantServiceMode, TemperatureCode } from './types';
 
 export interface RestaurantBuilderIngredient {
   productId: string;
@@ -19,6 +21,8 @@ export interface RestaurantBuilderModifier {
   name: string;
   price: number;
   sortOrder: number;
+  isDefault?: boolean;
+  rules?: ModifierRule[];
   recipeItems: RestaurantBuilderIngredient[];
 }
 
@@ -64,9 +68,15 @@ export interface RestaurantProductBuilderInput {
     stationId: string | null;
     prepMinutes: number | null;
     prepInstructions: string;
+    aliases?: string[];
+    shortcut?: string;
+    temperatureOptions?: TemperatureCode[];
+    defaultTemperature?: TemperatureCode | null;
+    exclusions?: Array<{ name: string; productId?: string | null }>;
     isAvailable: boolean;
     isHidden: boolean;
     isFeatured: boolean;
+    requiresApproval?: boolean;
     sortOrder: number;
     branchIds: string[];
     ownerBranchId: string;
@@ -118,6 +128,7 @@ export class RestaurantProductBuilderService {
    * as savepoints, so any failure rolls the entire builder save back.
    */
   public save(input: RestaurantProductBuilderInput): RestaurantProductBuilderResult {
+    PermissionService.requireAny(AuthService.requireAuth(), ['restaurant.menu.manage', 'restaurant.manage']);
     this.validate(input);
     const normalized = this.normalizeIngredientUnits(input);
     this.validate(normalized);
@@ -255,6 +266,8 @@ export class RestaurantProductBuilderService {
           name: modifier.name,
           price: modifier.price,
           sortOrder: modifier.sortOrder ?? modifierIndex,
+          isDefault: modifier.isDefault ?? false,
+          rules: modifier.rules ?? [],
         });
         keptModifierIds.add(savedModifier.id);
         this.menu.saveModifierRecipeItems(savedModifier.id, modifier.recipeItems);
@@ -279,10 +292,16 @@ export class RestaurantProductBuilderService {
       spiceLevel: input.menu.spiceLevel,
       allergens: input.menu.allergens,
       isFeatured: input.menu.isFeatured,
+      requiresApproval: input.menu.requiresApproval,
       sortOrder: input.menu.sortOrder,
       stationId: input.menu.stationId,
       prepMinutes: input.menu.prepMinutes,
       prepInstructions: input.menu.prepInstructions,
+      aliases: input.menu.aliases,
+      shortcut: input.menu.shortcut,
+      temperatureOptions: input.menu.temperatureOptions,
+      defaultTemperature: input.menu.defaultTemperature,
+      exclusions: input.menu.exclusions,
       availableFrom: input.menu.availableFrom,
       availableUntil: input.menu.availableUntil,
       modifierGroupIds: groupIds,

@@ -18,3 +18,25 @@ export function createRoutedByOps<S extends object>(base: S, prefix: string, ops
     },
   });
 }
+
+/**
+ * One declaration per routed service: the Host registers `<prefix>.<method>` for each op
+ * (see `registerRoutedDomains` in lanOperations) and screens use `create()` to get a service
+ * whose listed methods are async and executed on the Host when running on a LAN client.
+ */
+export interface RoutedDomain<S extends object = object> {
+  prefix: string;
+  entity: string;
+  ops: readonly string[];
+  /** Ops that await (network / secrets): served through the serialised async path. */
+  asyncOps?: readonly string[];
+  make: () => S;
+}
+export function defineRoutedDomain<S extends object, const Ops extends readonly (keyof S & string)[]>(
+  prefix: string, entity: string, make: () => S, ops: Ops, asyncOps: readonly Ops[number][] = [],
+) {
+  return {
+    prefix, entity, ops, asyncOps: asyncOps as readonly string[], make,
+    create: () => createRoutedByOps(make(), prefix, ops) as unknown as Routed<S, Ops[number]>,
+  };
+}

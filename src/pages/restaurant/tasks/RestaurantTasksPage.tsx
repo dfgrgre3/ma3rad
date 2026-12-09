@@ -16,6 +16,8 @@ import {
   type RestaurantTaskEvidence,
   type RestaurantTaskStatus,
 } from '../../../services/domains/restaurant/RestaurantTaskService';
+import { createRoutedRestaurantTaskService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
+import { isLanClient } from '../../../services/domains/lan/LanClientService';
 
 const STATUS: Record<RestaurantTaskStatus, { label: string; className: string }> = {
   ASSIGNED: { label: 'مسندة', className: 'bg-primary/10 text-primary' },
@@ -34,7 +36,7 @@ interface TaskForm {
 
 export const RestaurantTasksPage: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new RestaurantTaskService(), []);
+  const service = useMemo(() => createRoutedRestaurantTaskService(), []);
   const canManage = usePermission()('restaurant.tasks.manage');
   const [tasks, setTasks] = useState<RestaurantTask[]>([]);
   const [employees, setEmployees] = useState<RestaurantTaskEmployee[]>([]);
@@ -63,9 +65,9 @@ export const RestaurantTasksPage: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const createTask = () => {
+  const createTask = async () => {
     try {
-      service.createTask({
+      await service.createTask({
         title: form.title,
         description: form.description,
         assigneeEmployeeId: form.assigneeEmployeeId,
@@ -92,7 +94,9 @@ export const RestaurantTasksPage: React.FC = () => {
           : reject(new Error('صيغة الملف غير صالحة.'));
         reader.readAsDataURL(file);
       });
-      service.addEvidence(task.id, { fileName: file.name, mimeType: file.type, dataUrl });
+      // The LAN Host rejects request bodies over 2 MB; a base64 data URL is ~4/3 of the file size.
+      if (isLanClient() && dataUrl.length > 1_900_000) { toast.error('الملف كبير جداً للإرسال إلى الجهاز الرئيسي (الحد الأقصى نحو 1.4 ميجابايت).'); return; }
+      await service.addEvidence(task.id, { fileName: file.name, mimeType: file.type, dataUrl });
       toast.success('تم إرفاق الدليل.');
       load();
       if (evidenceTask?.id === task.id) setEvidence(service.getEvidence(task.id));
@@ -112,9 +116,9 @@ export const RestaurantTasksPage: React.FC = () => {
     }
   };
 
-  const submitTask = (task: RestaurantTask) => {
+  const submitTask = async (task: RestaurantTask) => {
     try {
-      service.submitTask(task.id);
+      await service.submitTask(task.id);
       toast.success('أُرسلت المهمة إلى المدير للمراجعة.');
       load();
     } catch (e) {
@@ -122,10 +126,10 @@ export const RestaurantTasksPage: React.FC = () => {
     }
   };
 
-  const review = (decision: 'APPROVED' | 'REJECTED') => {
+  const review = async (decision: 'APPROVED' | 'REJECTED') => {
     if (!reviewTask) return;
     try {
-      service.reviewTask(reviewTask.id, decision, reviewNote);
+      await service.reviewTask(reviewTask.id, decision, reviewNote);
       toast.success(decision === 'APPROVED' ? 'تم اعتماد إنجاز المهمة.' : 'رُفض الدليل وأعيدت المهمة للموظف.');
       setReviewTask(null);
       setReviewNote('');

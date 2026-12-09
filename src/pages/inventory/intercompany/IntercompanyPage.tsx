@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { intercompanySupplyDomain } from '../../../services/domains/lan/routedDomains';
 import {
   ArrowLeftRight, Building2, Check, CheckCircle2, Loader2, Plus, RefreshCw, Send, XCircle,
 } from 'lucide-react';
@@ -47,7 +48,7 @@ interface DraftItem {
 
 export const IntercompanySupplyPanel: React.FC = () => {
   const toast = useToast();
-  const service = useMemo(() => new IntercompanySupplyService(), []);
+  const service = useMemo(() => intercompanySupplyDomain.create(), []);
   const user = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(user, 'ui.companies.intercompany.create');
   const canSubmit = PermissionService.can(user, 'ui.companies.intercompany.submit');
@@ -102,7 +103,7 @@ export const IntercompanySupplyPanel: React.FC = () => {
   const fromWarehouses = warehousesByCompany[form.fromCompanyId] ?? [];
   const toWarehouses = warehousesByCompany[form.toCompanyId] ?? [];
 
-  const run = async (action: () => IntercompanyRequest | void, success: string) => {
+  const run = async (action: () => IntercompanyRequest | void | Promise<IntercompanyRequest | void>, success: string) => {
     setSaving(true);
     try {
       await Promise.resolve(action());
