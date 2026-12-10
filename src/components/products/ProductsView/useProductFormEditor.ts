@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { validateProductNumbers } from '../../../utils/products/productFormValidation';
 import { routeCall } from '../../../services/domains/lan/LanClientService';
 import type { Product, CeramicGrade } from '../../../types';
 import type { ProductService } from '../../../services/domains/products/ProductService';
@@ -130,6 +131,10 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
       initialForm.productType = productCatalogActivity.defaultProductType;
     }
     if (productCatalogActivity.requireItemClass) initialForm.itemClass = '';
+    const activityForm = productCatalogActivity.form;
+    if (activityForm.defaultTrackLot && activityForm.showLotTracking) initialForm.trackLot = true;
+    if (activityForm.defaultTrackExpiry && activityForm.showExpiryTracking) initialForm.trackExpiry = true;
+    if (activityForm.defaultTrackSerials && activityForm.showSerialTracking) initialForm.trackSerials = true;
     if (!initialForm.grade || !gradeOptions.some((option) => option.value === initialForm.grade && option.isActive)) {
       initialForm.grade = gradeOptions.find((option) => option.isActive)?.value || '';
     }
@@ -415,6 +420,26 @@ export function useProductFormEditor(deps: ProductFormEditorDeps) {
       return false;
     }
     if (!formData.barcode.trim() || !formData.sku.trim()) { toast.error('الباركود وكود الصنف مطلوبان.'); return false; }
+    const codeConflict = (() => {
+      try { return productService.findCodeConflict(formData.sku, formData.barcode, editingProduct?.id); }
+      catch { return null; }
+    })();
+    if (codeConflict) { toast.error(codeConflict); return false; }
+    const numbersError = validateProductNumbers(formData);
+    if (numbersError) { toast.warning(numbersError); return false; }
+    if (formData.reorderPoint > 0 && formData.maxStockLevel > 0 && formData.reorderPoint > formData.maxStockLevel) {
+      toast.warning('نقطة إعادة الطلب يجب ألا تتجاوز الحد الأقصى للمخزون.'); return false;
+    }
+    if (formData.trackExpiry && !formData.expiryDate && !(formData.storageDurationDays > 0)) {
+      toast.warning('الصنف له تاريخ صلاحية: أدخل تاريخ الصلاحية أو مدة التخزين.'); return false;
+    }
+    const altNames = new Set<string>();
+    for (const alt of formData.altUnits) {
+      const unit = alt.unit.trim();
+      if (!unit || !(alt.factor > 0)) { toast.warning('أكمل وحدات القياس البديلة: الاسم ومعامل تحويل أكبر من صفر.'); return false; }
+      if (altNames.has(unit)) { toast.warning(`الوحدة البديلة «${unit}» مكررة.`); return false; }
+      altNames.add(unit);
+    }
     const applicableAttributes = attributes.filter(
       (attribute) => !attribute.appliesToCategoryId || attribute.appliesToCategoryId === formData.categoryId,
     );

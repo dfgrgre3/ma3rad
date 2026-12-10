@@ -241,6 +241,7 @@ declare global {
         disconnect?: () => Promise<{ ok: boolean; stdout?: string; error?: string }>;
       };
       app?: {
+        setBranding?: (payload: { title?: string; iconDataUrl?: string }) => Promise<{ ok: boolean }>;
         info?: () => Promise<{
           version: string;
           packaged: boolean;

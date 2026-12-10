@@ -8,6 +8,7 @@ const helmet = require('helmet');
 
 const { requestContext, requireHttps } = require('./middleware/request');
 const { ipBanGuard } = require('./middleware/ipBan');
+const { createRateLimiter } = require('./middleware/rateLimit');
 const { notFoundHandler, errorHandler } = require('./middleware/errors');
 const { installEnvelope } = require('./lib/envelope');
 const { createApiRouter } = require('./routes');
@@ -54,6 +55,18 @@ function createApp() {
   // prefix before the handler runs, so `req.path` no longer starts with it.
   app.use(installEnvelope);
   app.use('/api/v1', ipBanGuard);
+  app.use('/api/v1/auth', createRateLimiter({
+    windowMs: 60_000,
+    max: 30,
+    message: 'Too many authentication attempts, please try again later.',
+    keyGenerator: (req) => `auth:${req.ip || req.socket?.remoteAddress || 'unknown'}`,
+  }));
+  app.use('/api/v1', createRateLimiter({
+    windowMs: 60_000,
+    max: 300,
+    message: 'Too many requests, please try again later.',
+    keyGenerator: (req) => `api:${req.ip || req.socket?.remoteAddress || 'unknown'}`,
+  }));
 
   app.use('/api/v1', createApiRouter());
 

@@ -1,3 +1,4 @@
+import { SystemHealthMetricsPanel } from './components/CentralExtraPanels';
 import React, { useState, useEffect, useCallback } from 'react';
 import { DataTable } from '../../components/ui/DataTable';
 import {
@@ -663,6 +664,7 @@ export const PlatformSystemHealthPage: React.FC = () => {
           </div>
         </div>
       )}
+      <SystemHealthMetricsPanel />
     </div>
   );
 };

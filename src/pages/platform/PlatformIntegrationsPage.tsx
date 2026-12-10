@@ -1,3 +1,4 @@
+import { IntegrationAdaptersPanel } from './components/CentralExtraPanels';
 import React, { useState, useCallback, useEffect } from 'react';
 import { DataTable } from '../../components/ui/DataTable';
 import {
@@ -754,6 +755,7 @@ export const PlatformIntegrationsPage: React.FC = () => {
           </div>
         </div>
       </Modal>
+      <IntegrationAdaptersPanel />
     </div>
   );
 };

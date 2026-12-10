@@ -100,12 +100,12 @@ export const ProductsViewFilters: React.FC<ProductsViewFiltersProps> = ({
           {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
         </select>
         </FormField>
-        <FormField label="الماركة" visuallyHidden>
+        {productCatalogActivity.list.showBrandFilter && <FormField label="الماركة" visuallyHidden>
         <select value={selectedBrand} onChange={(e) => setSelectedBrand(e.target.value)} className="ui-input w-full text-xs font-bold">
           <option value="">{pc.allBrandsOption}</option>
           {brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
         </select>
-        </FormField>
+        </FormField>}
         {productCatalogActivity.showItemClassFilter && (
           <FormField label={productCatalogActivity.itemClassLabel} visuallyHidden>
             <select

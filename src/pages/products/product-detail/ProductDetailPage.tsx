@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { validateProductNumbers } from '../../../utils/products/productFormValidation';
 import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { useParams, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Loader2 } from 'lucide-react';
@@ -108,9 +109,12 @@ export const ProductDetailPage: React.FC = () => {
              ORDER BY pi.date DESC, pi.created_at DESC LIMIT 15`, [id, ...purchaseScope.params]
           ) : Promise.resolve([]),
           can('audit.view') ? db.queryAsync(
-            `SELECT action, user_name AS user, created_at AS at, COALESCE(new_values, '') AS details
-             FROM audit_logs WHERE module = 'PRODUCTS' AND (record_id = ? OR new_values LIKE ?)
-             ORDER BY created_at DESC LIMIT 30`, [id, `%${id}%`]
+            `SELECT id, action, user_name AS user, created_at AS at,
+                    old_values AS oldDetails, COALESCE(new_values, '') AS details
+             FROM audit_logs
+             WHERE module = 'PRODUCTS'
+               AND (record_id = ? OR new_values LIKE ? OR old_values LIKE ?)
+             ORDER BY created_at DESC LIMIT 200`, [id, `%${id}%`, `%${id}%`]
           ) : Promise.resolve([]),
         ]);
         if (seq !== loadSeq.current) return;
@@ -175,6 +179,8 @@ export const ProductDetailPage: React.FC = () => {
     e.preventDefault();
     if (!product || !form) return;
     if (!form.name.trim()) return toast.warning(pc.nameRequired);
+    const numbersError = validateProductNumbers({ ...form, checkPrices: canUpdatePricing });
+    if (numbersError) return toast.warning(numbersError);
     setSaving(true);
     try {
       await routeCall('products.updateProduct', productService, 'updateProduct', [product.id, {
@@ -330,7 +336,9 @@ export const ProductDetailPage: React.FC = () => {
           </div>
         )}
 
-        {tab === 'activity' && can('audit.view') && <ActivityTab activity={activity} />}
+        {tab === 'activity' && can('audit.view') && (
+          <ActivityTab activity={activity} canViewCosts={canViewCosts} canViewPricing={canViewPricing} />
+        )}
       </div>
 
       {editOpen && form && (

@@ -813,6 +813,21 @@ async function createTables() {
     );
     CREATE INDEX IF NOT EXISTS idx_platform_remote_sessions_ticket ON platform_remote_sessions(ticket_id);
 
+    -- Support-access (impersonation) tokens issued to staff. The token itself is
+    -- never stored; only its identifiers, for audit and listing.
+    CREATE TABLE IF NOT EXISTS platform_impersonation_tokens (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      tenant_user_id TEXT NOT NULL,
+      staff_id TEXT NOT NULL,
+      remote_session_id TEXT NOT NULL,
+      reason TEXT,
+      issued_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      FOREIGN KEY (tenant_id) REFERENCES platform_tenants(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_platform_impersonation_tenant ON platform_impersonation_tokens(tenant_id, issued_at);
+
     CREATE TABLE IF NOT EXISTS platform_support_messages (
       id TEXT PRIMARY KEY,
       ticket_id TEXT NOT NULL,

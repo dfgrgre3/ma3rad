@@ -9,6 +9,7 @@ import type { OperationalFieldDefinition } from '../../services/domains/products
 import { useActivityPathHidden } from '../../hooks/domains/config/useActivityUi';
 import { useProductsActivityCopy } from '../../hooks/pages/products/useProductsActivityCopy';
 import { prodTpl } from '../../config/productsActivityCopy';
+import type { ProductListActivityConfig } from '../../config/productCatalogActivity';
 import { ITEM_CLASS_LABELS } from './ProductsView/itemsMasterConstants';
 
 export interface ProductsTableProps {
@@ -18,6 +19,7 @@ export interface ProductsTableProps {
   selectedProductIds: string[];
   hasCeramicRows: boolean;
   showItemClass: boolean;
+  list: ProductListActivityConfig;
   canViewCosts: boolean;
   canViewPricing: boolean;
   canExportProducts: boolean;
@@ -45,6 +47,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
   selectedProductIds,
   hasCeramicRows,
   showItemClass,
+  list,
   canViewCosts,
   canViewPricing,
   canExportProducts,
@@ -108,7 +111,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
           <div>
             <div className="font-bold text-ink">{product.name}</div>
             <div className="text-[10px] text-muted">
-              {product.color || '—'} | {product.finish || '—'} {!product.isActive && <span className="font-bold text-danger">({pc.inactiveTag})</span>}
+              {list.showAppearance ? <>{product.color || '—'} | {product.finish || '—'} </> : (product.categoryName || '—')} {!product.isActive && <span className="font-bold text-danger">({pc.inactiveTag})</span>}
             </div>
           </div>
         </div>
@@ -145,7 +148,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
       render: (product) => (
         <>
           <div className="font-bold text-ink">{product.categoryName || '—'}</div>
-          <div className="text-[10px] text-muted">{product.brandName || '—'}</div>
+          {list.showBrandInRows && <div className="text-[10px] text-muted">{product.brandName || '—'}</div>}
         </>
       ),
   });
@@ -166,6 +169,25 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
           )}
         </>
       ),
+    });
+  }
+
+  if (list.showExpiryColumn) {
+    columns.push({
+      key: 'expiry',
+      header: 'الصلاحية',
+      render: (product) => {
+        if (!product.trackExpiry && !product.expiryDate) return <span className="text-muted">—</span>;
+        if (!product.expiryDate) return <span className="text-[11px] text-muted">بدون تاريخ</span>;
+        const days = Math.ceil((new Date(product.expiryDate).getTime() - Date.now()) / 86400000);
+        const tone = days < 0 ? 'text-danger' : days <= 30 ? 'text-warning' : 'text-ink';
+        return (
+          <div className={`font-bold ${tone}`}>
+            {product.expiryDate.slice(0, 10)}
+            <div className="text-[10px] font-normal">{days < 0 ? 'منتهي' : `بعد ${days} يوم`}</div>
+          </div>
+        );
+      },
     });
   }
 

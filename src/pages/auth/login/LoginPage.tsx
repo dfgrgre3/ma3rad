@@ -19,6 +19,7 @@ import {
 } from '../../../services/domains/auth/AuthService';
 import type { User } from '../../../types';
 import { LoginBrandPanel } from './LoginBrandPanel';
+import { SupportAccessEntry } from './SupportAccessEntry';
 import { PlatformBootstrapService } from '../../../services/domains/platform/PlatformBootstrapService';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 
@@ -666,6 +667,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
             </form>
 
             <div className="win-auth-card-foot">
+              <SupportAccessEntry onSuccess={(supportUser) => startTransition(() => onSuccess(supportUser))} />
               <p className="text-xs leading-relaxed text-[var(--win-text-secondary)]">
                 لأول مرة: استخدم حساب المدير الذي أنشأه مسؤول النظام، ثم غيّر كلمة المرور فورًا من صفحة المستخدمين.
               </p>

@@ -101,6 +101,23 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode; ready?: boolea
     root.dir = next.interfaceDirection === 'ltr' ? 'ltr' : 'rtl';
     root.style.setProperty('--brand-font', next.fontFamily || 'Cairo');
     document.body.style.fontFamily = `${next.fontFamily || 'Cairo'}, Tajawal, system-ui, sans-serif`;
+
+    const appTitle = next.brandName?.trim() || 'سيراميسيس';
+    document.title = appTitle;
+    const iconHref = next.brandLogoDataUrl?.trim() || './favicon.svg';
+    let iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!iconLink) {
+      iconLink = document.createElement('link');
+      iconLink.rel = 'icon';
+      document.head.appendChild(iconLink);
+    }
+    if (iconLink.getAttribute('href') !== iconHref) {
+      iconLink.setAttribute('href', iconHref);
+    }
+    void window.ceramisys?.app?.setBranding?.({
+      title: appTitle,
+      iconDataUrl: next.brandLogoDataUrl?.trim() || '',
+    })?.catch(() => {});
   }, [resolvedMode]);
 
   const refresh = useCallback(() => {

@@ -89,6 +89,15 @@ const ROUTE_MANIFEST = [
   route('/api/v1/admin/tenants/:id/users/:userId/status', ['POST'], {
     POST: ['platform.tenants.update', 'platform.tenants.manage'],
   }),
+  route('/api/v1/admin/tenants/:id/users/:userId/impersonate', ['POST'], {
+    POST: ['platform.tenants.impersonate'],
+  }),
+  route('/api/v1/admin/tenants/:id/remote-sessions/active', ['GET'], {
+    GET: ['platform.tenants.impersonate'],
+  }),
+  route('/api/v1/admin/tenants/:id/impersonations', ['GET'], {
+    GET: ['platform.tenants.impersonate', 'platform.audit.view'],
+  }),
   route('/api/v1/admin/tenants/:id/users/:userId/resend-invite', ['POST'], {
     POST: ['platform.tenants.update', 'platform.tenants.manage'],
   }),

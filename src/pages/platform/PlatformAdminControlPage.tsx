@@ -1,4 +1,5 @@
-﻿import React, { useState, useEffect, useCallback } from 'react';
+﻿import { AdminActionsLogPanel } from './components/CentralExtraPanels';
+import React, { useState, useEffect, useCallback } from 'react';
 import { DataTable } from '../../components/ui/DataTable';
 import {
   ShieldCheck,
@@ -1578,6 +1579,7 @@ export const PlatformAdminControlPage: React.FC = () => {
           <EmptyState icon={<Users className="h-5 w-5" />} title="تعذر تحميل التفاصيل" />
         )}
       </Modal>
+      <AdminActionsLogPanel />
     </div>
   );
 };

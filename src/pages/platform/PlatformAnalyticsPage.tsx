@@ -1,3 +1,4 @@
+import { AnalyticsSummaryPanel } from './components/CentralExtraPanels';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   BarChart3,
@@ -441,6 +442,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
           )}
         </>
       )}
+      <AnalyticsSummaryPanel />
     </div>
   );
 };

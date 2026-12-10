@@ -146,6 +146,40 @@ function broadcastUpdatePolicy(tenantId, policy) {
 }
 
 function broadcastPageControls(tenantId, pageControls) {
+  if (tenantId === 'GLOBAL') {
+    let delivered = 0;
+    const message = JSON.stringify({ type: 'CONTROL_UPDATE', tenantId: 'GLOBAL', payload: { pageControls } });
+    for (const ws of connections) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      try {
+        ws.send(message);
+        delivered += 1;
+      } catch { /* prune on next heartbeat */ }
+    }
+    return delivered;
+  }
+  if (typeof tenantId === 'string' && tenantId.startsWith('activity:')) {
+    const activityId = tenantId.slice('activity:'.length);
+    const db = getDb();
+    void (async () => {
+      for (const ws of connections) {
+        if (ws.readyState !== WebSocket.OPEN) continue;
+        try {
+          const row = await db.get(
+            'SELECT activity_id FROM platform_tenant_activity WHERE tenant_id = ? ORDER BY version DESC LIMIT 1',
+            [tenantIdOf(ws)]
+          );
+          if (String(row?.activity_id || '') !== activityId) continue;
+          await ws.send(JSON.stringify({
+            type: 'CONTROL_UPDATE',
+            tenantId: tenantIdOf(ws),
+            payload: { pageControls },
+          }));
+        } catch { /* prune on next heartbeat */ }
+      }
+    })();
+    return connectedDeviceCount();
+  }
   return broadcastControlUpdate(tenantId, { pageControls });
 }
 

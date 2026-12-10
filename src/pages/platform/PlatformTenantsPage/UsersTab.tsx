@@ -1,5 +1,8 @@
-import React from 'react';
-import { Ban, CheckCircle2, Pencil, Plus, Trash2, Users } from 'lucide-react';
+import React, { useState } from 'react';
+import { Ban, CheckCircle2, KeyRound, Pencil, Plus, Trash2, Users } from 'lucide-react';
+import { getCentralDataSourceState } from '../../../hooks/platform/useCentralDataSource';
+import { canPlatformPermission } from '../../../hooks/platform/usePlatformPermission';
+import { SupportAccessModal } from './SupportAccessModal';
 import type { PlatformTenantUser } from '../../../services/domains/platform/platformTypes';
 import { Button } from '../../../components/ui/Button';
 import { DataTable } from '../../../components/ui/DataTable';
@@ -28,8 +31,12 @@ export const UsersTab: React.FC<UsersTabProps> = ({
   openUserEdit,
   toggleUser,
   deleteUser,
-}) => (
+}) => {
+  const [supportUser, setSupportUser] = useState<PlatformTenantUser | null>(null);
+  const canSupportAccess = getCentralDataSourceState().active && canPlatformPermission('platform.tenants.impersonate');
+  return (
               <div className="space-y-3">
+                <SupportAccessModal user={supportUser} onClose={() => setSupportUser(null)} />
                 <SectionCard
                   title="مستخدمو العميل"
                   subtitle={`${users.length} مستخدم مسجل`}
@@ -64,6 +71,9 @@ export const UsersTab: React.FC<UsersTabProps> = ({
                           key: 'action', header: 'إجراء',
                           render: (user) => (
                             <div className="flex items-center gap-1">
+                              {canSupportAccess && user.status === 'ACTIVE' && (
+                                <button type="button" onClick={() => setSupportUser(user)} className="rounded p-1.5 text-muted hover:bg-accent-soft hover:text-primary" title="دخول دعم فني بحساب المستخدم"><KeyRound className="h-3.5 w-3.5" /></button>
+                              )}
                               {canManageTenants && (<>
                                 <button type="button" onClick={() => openUserEdit(user)} className="rounded p-1.5 text-muted hover:bg-accent-soft hover:text-primary" title="تعديل"><Pencil className="h-3.5 w-3.5" /></button>
                                 <button type="button" onClick={() => toggleUser(user, user.status !== 'ACTIVE')} className="rounded p-1.5 text-muted hover:bg-warning-soft hover:text-warning" title={user.status === 'ACTIVE' ? 'تعليق' : 'تفعيل'}>
@@ -79,4 +89,5 @@ export const UsersTab: React.FC<UsersTabProps> = ({
                   )}
                 </SectionCard>
               </div>
-);
+  );
+};

@@ -390,9 +390,15 @@ export const RestaurantDashboardPage: React.FC = () => {
 
   // Keep live operations fresh without re-running the heavy period reports.
   useEffect(() => {
+    // Skip hidden tabs and keep the previous reference when nothing changed, so a
+    // quiet tick does not re-render the whole dashboard (~450ms in dev).
+    const sameJson = <T,>(prev: T, next: T): T => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     const timer = window.setInterval(() => {
-      setLiveOps(safe(() => liveService.getLiveOps()).value);
-      setTables(safe(() => service.getTables().filter((t) => t.isActive)).value ?? []);
+      if (document.visibilityState !== 'visible') return;
+      const nextLive = safe(() => liveService.getLiveOps()).value;
+      const nextTables = safe(() => service.getTables().filter((t) => t.isActive)).value ?? [];
+      setLiveOps((prev) => sameJson(prev, nextLive));
+      setTables((prev) => sameJson(prev, nextTables));
     }, 30_000);
     return () => window.clearInterval(timer);
   }, [liveService, service]);

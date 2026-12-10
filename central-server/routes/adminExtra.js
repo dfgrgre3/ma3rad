@@ -16,6 +16,8 @@ const {
 } = require('../middleware/auth');
 const { nowIso } = require('../lib/time');
 const { normalizeBanTarget, isLoopbackTarget } = require('../middleware/ipBan');
+const { broadcastPageControls } = require('../lib/liveChannel');
+const { loadEffectiveFullControl } = require('./fullControl');
 
 const router = express.Router();
 
@@ -1393,7 +1395,7 @@ router.put(
         `INSERT INTO platform_app_config (id, config_key, config_value, description, is_active, updated_at, updated_by)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(config_key) DO UPDATE SET config_value = excluded.config_value, description = excluded.description, is_active = excluded.is_active, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-        [id, configKey, String(configValue), description || null, isActive ? 1 : 1, nowIso(), req.platformUser?.id]
+        [id, configKey, String(configValue), description || null, isActive === false || isActive === 0 || isActive === '0' ? 0 : 1, nowIso(), req.platformUser?.id]
       );
       const config = await db.get('SELECT * FROM platform_app_config WHERE config_key = ?', [configKey]);
       res.json({ data: config, requestId: req.requestId });
@@ -1428,13 +1430,23 @@ router.put(
       const db = getDb();
       const { activityType, isEnabled, settings } = req.body || {};
       if (!activityType) return res.status(400).json({ error: 'activityType is required' });
-      const id = `act_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-      await db.run(
-        `INSERT INTO platform_activity_settings (id, activity_type, is_enabled, settings, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT DO NOTHING`,
-        [id, activityType, isEnabled ? 1 : 0, settings ? JSON.stringify(settings) : null, nowIso()]
-      );
+      // activity_type has no UNIQUE constraint, so upsert by hand — a blind
+      // INSERT ... ON CONFLICT DO NOTHING would add a duplicate row per save.
+      const existing = await db.get('SELECT id FROM platform_activity_settings WHERE activity_type = ?', [activityType]);
+      let id = existing?.id;
+      if (id) {
+        await db.run(
+          'UPDATE platform_activity_settings SET is_enabled = ?, settings = ?, updated_at = ? WHERE id = ?',
+          [isEnabled ? 1 : 0, settings ? JSON.stringify(settings) : null, nowIso(), id]
+        );
+      } else {
+        id = `act_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+        await db.run(
+          `INSERT INTO platform_activity_settings (id, activity_type, is_enabled, settings, updated_at)
+           VALUES (?, ?, ?, ?, ?)`,
+          [id, activityType, isEnabled ? 1 : 0, settings ? JSON.stringify(settings) : null, nowIso()]
+        );
+      }
       const item = await db.get('SELECT * FROM platform_activity_settings WHERE id = ?', [id]);
       res.json({ data: item, requestId: req.requestId });
     } catch (err) {
@@ -2101,6 +2113,10 @@ router.put(
       const db = getDb();
       const { tenantId } = req.params;
       const { activityId, enabledModules, customTerminology } = req.body || {};
+      const acceptedActivityIds = new Set(['ceramics', 'showroom', 'manufacturing', 'custom', 'restaurant']);
+      if (typeof activityId !== 'string' || !acceptedActivityIds.has(activityId)) {
+        return res.status(400).json({ error: 'Unsupported catalog activity ID' });
+      }
       const latest = await db.get('SELECT MAX(version) as maxVersion FROM platform_tenant_activity WHERE tenant_id = ?', [tenantId]);
       const nextVersion = (latest?.maxVersion || 0) + 1;
       const id = `act_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
@@ -2110,6 +2126,8 @@ router.put(
         [id, tenantId, nextVersion, activityId, enabledModules ? JSON.stringify(enabledModules) : null, customTerminology ? JSON.stringify(customTerminology) : null, nowIso(), nowIso(), req.platformUser?.id]
       );
       const activity = await db.get('SELECT * FROM platform_tenant_activity WHERE id = ?', [id]);
+      const effective = await loadEffectiveFullControl(db, tenantId);
+      broadcastPageControls(tenantId, effective.pageControls);
       res.status(201).json({ data: activity, requestId: req.requestId });
     } catch (err) { next(err); }
   }
@@ -2152,6 +2170,8 @@ router.post(
         [id, tenantId, nextVersion, source.activity_id, source.enabled_modules, source.custom_terminology, nowIso(), nowIso(), req.platformUser?.id]
       );
       const activity = await db.get('SELECT * FROM platform_tenant_activity WHERE id = ?', [id]);
+      const effective = await loadEffectiveFullControl(db, tenantId);
+      broadcastPageControls(tenantId, effective.pageControls);
       res.json({ data: activity, requestId: req.requestId });
     } catch (err) { next(err); }
   }

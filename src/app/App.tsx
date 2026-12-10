@@ -1,3 +1,4 @@
+import { SupportAccessBanner } from '../components/SupportAccessBanner';
 import React, { memo, useState, useEffect, useCallback } from 'react';
 import { HashRouter, useLocation } from 'react-router-dom';
 import { PlatformControlProvider, PageControlGuard } from '../contexts/PlatformControlContext';
@@ -283,7 +284,8 @@ export const App: React.FC = () => {
 
   const handleSessionExpired = useCallback(() => setCurrentUser(null), [setCurrentUser]);
   const handleLogout = useCallback(() => {
-    AuthService.logout();
+    // Also clears any active support-access context so it cannot leak into the next login.
+    AuthService.endSupportAccess('LOGOUT');
     setCurrentUser(null);
   }, [setCurrentUser]);
   const handleSwitchUser = useCallback((userId: string) => {
@@ -569,6 +571,7 @@ export const App: React.FC = () => {
           {!BYPASS_FIRST_RUN_SETUP && !showSetup && !isPlatformStaffRole && (currentUser?.mustChangePassword || currentUser?.securityKeySetupRequired) && (
             <ForcePasswordChangeModal user={currentUser} onSuccess={(u) => setCurrentUser(u)} />
           )}
+          {currentUser && <SupportAccessBanner onEnd={handleLogout} />}
           <UpdateNotification />
           <CentralRestoreNotification />
           <NotificationCenter currentUser={currentUser} />

@@ -272,6 +272,7 @@ export interface LiveControlCommand {
 
 export interface LiveControlsPayload {
   tenantId: string;
+  activityId?: string | null;
   pageControls: PageControlConfig[];
   updatePolicy: TenantUpdatePolicy | null;
   updatedAt: string | null;
@@ -306,6 +307,8 @@ export interface DiscoveredControlCatalog {
 const PAGE_OVERRIDES_KEY = 'platform_page_control_overrides_v1';
 const TENANT_UPDATES_KEY = 'platform_tenant_update_policies_v1';
 const PAGE_TEMPLATES_KEY = 'platform_page_templates_v1';
+const LIVE_CONTROLS_CACHE_KEY = 'platform_live_controls_cache_v1';
+const TENANT_ACTIVITY_CACHE_KEY = 'platform_tenant_activity_cache_v1';
 export const FULL_CONTROL_UPDATED_EVENT = 'platform-full-control-updated';
 
 import { listTenantPages } from '../../../config/tenantPageCatalog';
@@ -504,6 +507,33 @@ function writeJson<T>(key: string, value: T): void {
   }
 }
 
+function mergeFallbackPage(basePage: PageControlConfig | undefined, overridePage: PageControlConfig): PageControlConfig {
+  if (!basePage) return overridePage;
+  const arrays = [
+    'buttons', 'texts', 'inputs', 'dropdowns', 'tables', 'styles', 'icons',
+    'links', 'images', 'videos', 'containers', 'sections', 'banners',
+  ] as const;
+  const keyFor = (field: typeof arrays[number], item: any): string => {
+    if (field === 'texts') return String(item.key || item.originalText || '');
+    if (field === 'styles' || field === 'banners') return String(item.id || '');
+    return String(item.id || item.label || item.name || item.src || '');
+  };
+  const merged: any = { ...basePage, ...overridePage };
+  for (const field of arrays) {
+    const map = new Map<string, any>();
+    for (const item of (Array.isArray((basePage as any)[field]) ? (basePage as any)[field] : [])) {
+      const key = keyFor(field, item);
+      if (key) map.set(key, item);
+    }
+    for (const item of (Array.isArray((overridePage as any)[field]) ? (overridePage as any)[field] : [])) {
+      const key = keyFor(field, item);
+      if (key) map.set(key, item);
+    }
+    merged[field] = Array.from(map.values());
+  }
+  return merged as PageControlConfig;
+}
+
 export const PlatformControlOverridesService = {
   listPageConfigs(scopeTenantId = 'GLOBAL'): PageControlConfig[] {
     const all = readJson<Record<string, PageControlConfig[]>>(PAGE_OVERRIDES_KEY, {});
@@ -547,18 +577,49 @@ export const PlatformControlOverridesService = {
     configs: PageControlConfig[],
     scopeTenantId = 'GLOBAL',
   ): Promise<{ synced: boolean; error?: string }> {
-    this.savePageConfigs(configs, scopeTenantId);
     try {
       const res = await sendAdminRequest('/api/v1/admin/full-control/pages', 'PUT', {
         scopeTenantId,
         pages: configs,
       });
       if (!res.ok) {
-        return { synced: false, error: `HTTP ${res.status}` };
+        const serverError = typeof res.data?.error === 'string' ? res.data.error : '';
+        return { synced: false, error: serverError || `HTTP ${res.status}` };
       }
+      // Only cache after the central save succeeds. A failed central save must
+      // never be presented as a successful local save.
+      this.savePageConfigs(configs, scopeTenantId);
       return { synced: true };
     } catch (err) {
       return { synced: false, error: err instanceof Error ? err.message : 'Network error' };
+    }
+  },
+
+  /**
+   * Remove every page override of a scope on the central server (DELETE
+   * /admin/full-control/pages/:scope) and drop the local cache so the scope
+   * falls back to the inherited (global / activity) configuration. The
+   * GLOBAL scope cannot be reset — the server rejects it.
+   */
+  async resetPageConfigsOnServer(scopeTenantId: string): Promise<{ reset: boolean; error?: string }> {
+    if (!scopeTenantId || scopeTenantId === 'GLOBAL') {
+      return { reset: false, error: 'لا يمكن إعادة ضبط النطاق العام.' };
+    }
+    try {
+      const res = await sendAdminRequest(
+        `/api/v1/admin/full-control/pages/${encodeURIComponent(scopeTenantId)}`,
+        'DELETE',
+      );
+      if (!res.ok) {
+        const serverError = typeof res.data?.error === 'string' ? res.data.error : '';
+        return { reset: false, error: serverError || `HTTP ${res.status}` };
+      }
+      const all = readJson<Record<string, PageControlConfig[]>>(PAGE_OVERRIDES_KEY, {});
+      delete all[scopeTenantId];
+      writeJson(PAGE_OVERRIDES_KEY, all);
+      return { reset: true };
+    } catch (err) {
+      return { reset: false, error: err instanceof Error ? err.message : 'Network error' };
     }
   },
 
@@ -1105,26 +1166,64 @@ export const PlatformControlOverridesService = {
           sections: config.sections ?? [],
           banners: config.banners ?? [],
         }));
-        return {
+        const payload: LiveControlsPayload = {
           tenantId: data.tenantId || tenantId,
+          activityId: data.activityId ?? null,
           pageControls,
           updatePolicy: data.updatePolicy ?? null,
           updatedAt: data.updatedAt ?? null,
           commands: Array.isArray(data.commands) ? data.commands : [],
           serverTime: data.serverTime ?? null,
         };
+        const cache = readJson<Record<string, LiveControlsPayload>>(LIVE_CONTROLS_CACHE_KEY, {});
+        cache[payload.tenantId] = payload;
+        localStorage.setItem(LIVE_CONTROLS_CACHE_KEY, JSON.stringify(cache));
+        if (payload.activityId) {
+          const activityCache = readJson<Record<string, string>>(TENANT_ACTIVITY_CACHE_KEY, {});
+          activityCache[payload.tenantId] = payload.activityId;
+          localStorage.setItem(TENANT_ACTIVITY_CACHE_KEY, JSON.stringify(activityCache));
+        } else {
+          const cachedConfig = CentralLicenseService.getCachedConfig();
+          if (cachedConfig?.tenantId === payload.tenantId && cachedConfig.activityId) {
+            const activityCache = readJson<Record<string, string>>(TENANT_ACTIVITY_CACHE_KEY, {});
+            activityCache[payload.tenantId] = cachedConfig.activityId;
+            localStorage.setItem(TENANT_ACTIVITY_CACHE_KEY, JSON.stringify(activityCache));
+          }
+        }
+        return payload;
       }
     } catch {
       // Fallback to localStorage cache
     }
 
-    // 2. Fallback: merge GLOBAL + tenantId from localStorage
+    // 2. Fallback: merge cached effective data or GLOBAL + activity + tenant
+    // from localStorage, preserving the same precedence used by central mode.
     const all = readJson<Record<string, PageControlConfig[]>>(PAGE_OVERRIDES_KEY, {});
     const globalPages = all['GLOBAL'] ?? [];
+    const activityCache = readJson<Record<string, string>>(TENANT_ACTIVITY_CACHE_KEY, {});
+    let activityId: string | undefined = activityCache[tenantId];
+    if (!activityId && tenantId !== 'GLOBAL') {
+      const cachedConfig = CentralLicenseService.getCachedConfig();
+      if (cachedConfig?.tenantId === tenantId) {
+        activityId = cachedConfig.activityId || cachedConfig.activityType;
+      }
+    }
+    const activityPages = activityId ? (all[`activity:${activityId}`] ?? []) : [];
     const tenantPages = tenantId !== 'GLOBAL' ? (all[tenantId] ?? []) : [];
     const merged = new Map<string, PageControlConfig>();
-    for (const p of globalPages) merged.set(p.route, p);
-    for (const p of tenantPages) merged.set(p.route, p);
+    const cachedControls = readJson<Record<string, LiveControlsPayload>>(LIVE_CONTROLS_CACHE_KEY, {})[tenantId];
+    for (const p of cachedControls?.pageControls ?? []) {
+      if (p?.route) merged.set(p.route, p);
+    }
+    if (!cachedControls) {
+      for (const p of globalPages) if (p?.route) merged.set(p.route, p);
+      for (const p of activityPages) {
+        if (p?.route) merged.set(p.route, mergeFallbackPage(merged.get(p.route), p));
+      }
+    }
+    for (const p of tenantPages) {
+      if (p?.route) merged.set(p.route, mergeFallbackPage(merged.get(p.route), p));
+    }
 
     const policies = this.listTenantUpdatePolicies();
     const updatePolicy = policies.find((p) => p.tenantId === tenantId) ?? null;

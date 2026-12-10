@@ -180,6 +180,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   isSaving,
 }) => {
   const barcodesHidden = useActivityPathHidden('/products/barcodes');
+  const fc = productCatalogActivity.form;
   const [newTone, setNewTone] = React.useState('');
   const [showFieldPreferences, setShowFieldPreferences] = React.useState(false);
   const [selectedFieldKeys, setSelectedFieldKeys] = React.useState<string[]>([]);
@@ -206,7 +207,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-soft text-primary"><Package className="w-5 h-5" /></div>
                 <div>
                   <h3 className="text-base font-extrabold text-ink">{editingProduct ? `تعديل ${productSingularLabel}` : `إضافة ${productSingularLabel} جديد`}</h3>
-                  <p className="text-[11px] text-muted">{editingProduct ? editingProduct.name : 'أكمل بيانات النوع والعدد والكمية والمترات والتسعير والمخزون'}</p>
+                  <p className="text-[11px] text-muted">{editingProduct ? editingProduct.name : fc.subtitle}</p>
                   {!editingProduct && <p className="mt-0.5 text-[10px] text-primary">اختر الخانات التي تريد الاحتفاظ بقيمها للمنتجات التالية</p>}
                   {!editingProduct && (
                     <button
@@ -250,12 +251,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                         <Field label={`اسم ${productSingularLabel}`} required>
                           <input required value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold focus:outline-none focus:ring-2 focus:ring-primary" />
                         </Field>
+                        {fc.showBarcode && (
                         <Field label="الباركود" required>
                           <div className="flex gap-2">
                             <input required value={formData.barcode} onChange={(e) => setFormData({ ...formData, barcode: e.target.value })} className="min-w-0 flex-1 px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono font-bold focus:outline-none focus:ring-2 focus:ring-primary" />
                             {!editingProduct && !barcodesHidden && <button type="button" onClick={onRegenerateBarcode} aria-label="توليد باركود جديد" title="توليد باركود جديد يبدأ من أول رقم غير مستخدم" className="rounded-xl border border-accent-border px-3 text-primary hover:bg-accent-soft"><RefreshCw className="h-4 w-4" /></button>}
                           </div>
                         </Field>
+                        )}
                         <Field label="كود الصنف (SKU)" required>
                           <div className="flex gap-2">
                             <input required value={formData.sku} onChange={(e) => setFormData({ ...formData, sku: e.target.value })} className="min-w-0 flex-1 px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono font-bold focus:outline-none focus:ring-2 focus:ring-primary" />
@@ -268,7 +271,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                             {gradeOptions.filter((option) => option.isActive || option.value === formData.grade).map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
                           </select>
                         </Field>}
-                        <Field label="نوع المنتج (التصنيف)" required>
+                        <Field label={fc.categoryLabel} required>
                           {showNewCategory ? (
                             <div className="flex gap-2">
                               <input value={newCategory} onChange={(e) => setNewCategory(e.target.value)} placeholder="اسم النوع الجديد" className="flex-1 px-3 py-2 bg-surface-muted rounded-xl border border-accent-border font-bold focus:outline-none" />
@@ -298,7 +301,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                             ))}
                           </select>
                         </Field>}
-                        <Field label="الماركة / المصنع" required={formData.productType === 'CERAMIC'}>
+                        {(fc.showBrand || formData.productType === 'CERAMIC') && (
+                        <Field label={fc.brandLabel} required={formData.productType === 'CERAMIC'}>
                           {showNewBrand ? (
                             <div className="flex gap-2">
                               <input value={newBrand} onChange={(e) => setNewBrand(e.target.value)} placeholder="اسم الماركة الجديدة" className="flex-1 px-3 py-2 bg-surface-muted rounded-xl border border-accent-border font-bold focus:outline-none" />
@@ -315,6 +319,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                             </div>
                           )}
                         </Field>
+                        )}
                         {formData.productType === 'CERAMIC' && <Field label="الاستخدام / السطح">
                           <select required value={formData.surfaceLocation} onChange={(e) => setFormData({ ...formData, surfaceLocation: e.target.value as ProductEntryFormState['surfaceLocation'] })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold">
                             <option value="">— اختر الاستخدام —</option>
@@ -323,7 +328,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                         </Field>}
                       </div>
                       <Field label="ملاحظات">
-                        <input value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} placeholder="ملاحظات إضافية عن الصنف" className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
+                        <input value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} placeholder={fc.notesPlaceholder} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
                       </Field>
                     </div>
                     <div className="space-y-2">
@@ -478,23 +483,27 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
               {activeTab === 'pricing' && canManagePricing && (
                 <section className="space-y-3">
-                  <div className="flex items-center gap-1.5 text-sm font-extrabold text-ink"><Banknote className="w-4 h-4 text-success" /> التسعير</div>
+                  <div className="flex items-center gap-1.5 text-sm font-extrabold text-ink"><Banknote className="w-4 h-4 text-success" /> {fc.pricingTitle}</div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                    <Field label={`سعر الشراء / التكلفة (${unitLabel})`}>
+                    <Field label={`${fc.costLabel} (${unitLabel})`}>
                       <input type="number" step="0.01" value={formData.costPrice || ''} onChange={(e) => setFormData({ ...formData, costPrice: Number.parseFloat(e.target.value) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
                     </Field>
-                    <Field label={`سعر البيع (${unitLabel})`}>
+                    <Field label={`${fc.sellingLabel} (${unitLabel})`}>
                       <input type="number" step="0.01" value={formData.sellingPriceM2 || ''} onChange={(e) => { const price = Number.parseFloat(e.target.value) || 0; setFormData({ ...formData, sellingPriceM2: price, sellingPriceBox: round(price * formData.metersPerBox) }); }} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold text-primary" />
                     </Field>
                     {formData.productType === 'CERAMIC' && <Field label="سعر الكرتونة">
                       <input type="number" step="0.01" value={formData.sellingPriceBox || ''} onChange={(e) => setFormData({ ...formData, sellingPriceBox: Number.parseFloat(e.target.value) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
                     </Field>}
+                    {fc.showWholesalePrice && (
                     <Field label={`سعر الجملة (${unitLabel})`}>
                       <input type="number" step="0.01" value={formData.wholesalePriceM2 || ''} onChange={(e) => setFormData({ ...formData, wholesalePriceM2: Number.parseFloat(e.target.value) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
                     </Field>
+                    )}
+                    {fc.showMinSellingPrice && (
                     <Field label={`الحد الأدنى لسعر البيع (${unitLabel})`}>
                       <input type="number" step="0.01" value={formData.minSellingPriceM2 || ''} onChange={(e) => setFormData({ ...formData, minSellingPriceM2: Number.parseFloat(e.target.value) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
                     </Field>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl border border-success-border bg-success-soft px-3 py-2">
                       <div>
                         <div className="text-[10px] font-bold text-success">ربح الوحدة</div>
@@ -507,12 +516,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:grid-cols-3">
+                    {fc.showStockLimits && (<>
                     <Field label={`حد الطلب الأدنى (${unitLabel})`}>
                       <input type="number" step="0.01" value={formData.minStockLevel || ''} onChange={(e) => setFormData({ ...formData, minStockLevel: Number.parseFloat(e.target.value) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
                     </Field>
                     <Field label="الحد الأقصى للمخزون">
                       <input type="number" step="0.01" value={formData.maxStockLevel || ''} onChange={(e) => setFormData({ ...formData, maxStockLevel: Number.parseFloat(e.target.value) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
                     </Field>
+                    </>)}
                     <div className="rounded-xl border border-accent-border bg-accent-soft px-3 py-2">
                       <div className="text-[10px] font-bold text-primary">قيمة المخزون الافتتاحي</div>
                       <div className="font-black text-primary">{CeramicMath.formatCurrency(stockValue)}</div>
@@ -574,6 +585,20 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
               {activeTab === 'itemsMaster' && (
                 <div className="space-y-5">
+                  <div className="flex flex-wrap gap-2 text-[11px] font-bold">
+                    {[
+                      { ok: !!formData.name.trim(), label: 'الاسم' },
+                      { ok: !!formData.categoryId, label: 'التصنيف' },
+                      { ok: !productCatalogActivity.requireItemClass || !!formData.itemClass, label: productCatalogActivity.itemClassLabel },
+                      { ok: !!formData.baseUnit && !!formData.sellUnit, label: 'الوحدات' },
+                      { ok: !fc.showSuppliers || formData.approvedSupplierIds.length > 0, label: 'مورد معتمد' },
+                      { ok: !formData.trackExpiry || !!formData.expiryDate || formData.storageDurationDays > 0, label: 'الصلاحية' },
+                    ].map((item) => (
+                      <span key={item.label} className={`rounded-full border px-3 py-1 ${item.ok ? 'border-success-border bg-success-soft text-success' : 'border-warning-border bg-warning-soft text-warning'}`}>
+                        {item.ok ? '✓' : '!'} {item.label}
+                      </span>
+                    ))}
+                  </div>
                   <section className="space-y-3 rounded-2xl border border-primary/30 bg-accent-soft/60 p-4">
                     <div className="flex items-center gap-1.5 text-sm font-extrabold text-primary"><ClipboardList className="w-4 h-4" /> التعريف والتصنيف</div>
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -591,17 +616,21 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                       </Field>}
                     </div>
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      {fc.showQr && (
                       <Field label="رمز QR">
                         <div className="flex gap-2">
                           <input dir="ltr" readOnly value={formData.qrCode || buildProductQrCode(formData.sku, formData.barcode)} className="min-w-0 flex-1 px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono text-[11px]" />
                           <button type="button" title="توليد رمز QR جديد" onClick={() => setFormData({ ...formData, qrCode: buildProductQrCode(formData.sku, formData.barcode) })} className="rounded-xl border border-accent-border px-3 text-primary hover:bg-accent-soft"><RefreshCw className="h-4 w-4" /></button>
                         </div>
                       </Field>
+                      )}
+                      {fc.showValuation && (
                       <Field label="طريقة تقييم المخزون">
                         <select value={formData.valuationMethod} onChange={(e) => setFormData({ ...formData, valuationMethod: e.target.value as InventoryValuationMethod })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold">
                           {INVENTORY_VALUATION_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                         </select>
                       </Field>
+                      )}
                     </div>
                   </section>
 
@@ -617,35 +646,40 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                       <Field label="نقطة إعادة الطلب">
                         <input type="number" min="0" step="0.01" value={formData.reorderPoint || ''} onChange={(e) => setFormData({ ...formData, reorderPoint: Number.parseFloat(e.target.value) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
                       </Field>
+                      {fc.showLeadTime && (
                       <Field label="مدة التوريد (يوم)">
                         <input type="number" min="0" step="1" value={formData.leadTimeDays || ''} onChange={(e) => setFormData({ ...formData, leadTimeDays: Number.parseInt(e.target.value, 10) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
                       </Field>
+                      )}
                     </div>
                   </section>
 
                   <section className="space-y-3 rounded-2xl border border-success-border bg-success-soft/60 p-4">
-                    <div className="flex items-center gap-1.5 text-sm font-extrabold text-success"><Layers className="w-4 h-4" /> التتبع والصلاحية</div>
+                    <div className="flex items-center gap-1.5 text-sm font-extrabold text-success"><Layers className="w-4 h-4" /> {fc.trackingTitle}</div>
                     <div className="flex flex-wrap gap-4">
-                      <label className="flex items-center gap-2 text-xs font-bold">
+                      {fc.showLotTracking && <label className="flex items-center gap-2 text-xs font-bold">
                         <input type="checkbox" checked={formData.trackLot} onChange={(e) => setFormData({ ...formData, trackLot: e.target.checked })} className="h-4 w-4" /> يحتاج رقم تشغيلة (Lot)
-                      </label>
-                      <label className="flex items-center gap-2 text-xs font-bold">
+                      </label>}
+                      {fc.showSerialTracking && <label className="flex items-center gap-2 text-xs font-bold">
                         <input type="checkbox" checked={formData.trackSerials} onChange={(e) => setFormData({ ...formData, trackSerials: e.target.checked })} className="h-4 w-4" /> يحتاج رقمًا تسلسليًا (Serial)
-                      </label>
-                      <label className="flex items-center gap-2 text-xs font-bold">
-                        <input type="checkbox" checked={formData.trackExpiry} onChange={(e) => setFormData({ ...formData, trackExpiry: e.target.checked })} className="h-4 w-4" /> للصنف تاريخ صلاحية
-                      </label>
+                      </label>}
+                      {fc.showExpiryTracking && <label className="flex items-center gap-2 text-xs font-bold">
+                        <input type="checkbox" checked={formData.trackExpiry} onChange={(e) => setFormData({ ...formData, trackExpiry: e.target.checked, ...(e.target.checked ? {} : { expiryDate: '', storageDurationDays: 0 }) })} className="h-4 w-4" /> للصنف تاريخ صلاحية
+                      </label>}
                     </div>
+                    {fc.showExpiryTracking && (
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                      <Field label="تاريخ الصلاحية">
-                        <input type="date" value={formData.expiryDate} onChange={(e) => setFormData({ ...formData, expiryDate: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
+                      <Field label="تاريخ الصلاحية" hint={formData.trackExpiry ? undefined : 'فعّل «للصنف تاريخ صلاحية» لإدخال التاريخ'}>
+                        <input type="date" disabled={!formData.trackExpiry} value={formData.expiryDate} onChange={(e) => setFormData({ ...formData, expiryDate: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
                       </Field>
                       <Field label="مدة التخزين (يوم)">
-                        <input type="number" min="0" step="1" value={formData.storageDurationDays || ''} onChange={(e) => setFormData({ ...formData, storageDurationDays: Number.parseInt(e.target.value, 10) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
+                        <input type="number" min="0" step="1" disabled={!formData.trackExpiry} value={formData.storageDurationDays || ''} onChange={(e) => setFormData({ ...formData, storageDurationDays: Number.parseInt(e.target.value, 10) || 0 })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-bold" />
                       </Field>
                     </div>
+                    )}
                   </section>
 
+                  {fc.showSuppliers && (
                   <section className="space-y-3 rounded-2xl border border-line bg-surface-muted p-4">
                     <div className="text-sm font-extrabold text-ink">الموردون المعتمدون وأماكن التخزين</div>
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -667,31 +701,35 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                       </Field>
                     </div>
                   </section>
+                  )}
 
+                  {fc.showAltUnits && (
                   <section className="space-y-3 rounded-2xl border border-accent-border bg-accent-soft/50 p-4">
                     <div className="flex items-center justify-between">
                       <div className="text-sm font-extrabold text-primary">وحدات القياس البديلة ومعامل التحويل</div>
                       <button type="button" onClick={() => setFormData({ ...formData, altUnits: [...formData.altUnits, { unit: '', factor: 1 }] })} className="rounded-lg border border-primary px-2.5 py-1 text-[11px] font-bold text-primary hover:bg-accent-soft">+ وحدة بديلة</button>
                     </div>
+                    <datalist id="alt-unit-options">{[...profileUnitOptions.map((u) => u.label), ...businessConfig.customUnits].map((label) => <option key={label} value={label} />)}</datalist>
                     {formData.altUnits.length === 0 && <p className="text-[11px] text-muted">لا توجد وحدات بديلة. أضف وحدة لتحديد معامل التحويل إلى وحدة الأساس.</p>}
                     {formData.altUnits.map((alt, index) => (
                       <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-3 items-end rounded-xl border border-accent-border bg-surface p-3">
                         <Field label="الوحدة">
-                          <input value={alt.unit} placeholder="مثال: كرتونة" onChange={(e) => setFormData({ ...formData, altUnits: formData.altUnits.map((a, i) => i === index ? { ...a, unit: e.target.value } : a) })} className="w-full px-2 py-1.5 rounded-lg border border-line font-bold" />
+                          <input list="alt-unit-options" value={alt.unit} placeholder="مثال: كرتونة" onChange={(e) => setFormData({ ...formData, altUnits: formData.altUnits.map((a, i) => i === index ? { ...a, unit: e.target.value } : a) })} className="w-full px-2 py-1.5 rounded-lg border border-line font-bold" />
                         </Field>
-                        <Field label="معامل التحويل إلى الأساس">
+                        <Field label="معامل التحويل إلى الأساس" hint={alt.unit && alt.factor > 0 ? `1 ${alt.unit} = ${alt.factor} ${unitLabel}` : undefined}>
                           <input type="number" min="0" step="0.0001" value={alt.factor || ''} onChange={(e) => setFormData({ ...formData, altUnits: formData.altUnits.map((a, i) => i === index ? { ...a, factor: Number.parseFloat(e.target.value) || 0 } : a) })} className="w-full px-2 py-1.5 rounded-lg border border-line font-bold" />
                         </Field>
                         <button type="button" onClick={() => setFormData({ ...formData, altUnits: formData.altUnits.filter((_, i) => i !== index) })} className="rounded-lg border border-danger-border px-2 py-1.5 text-danger hover:bg-danger-soft" title="حذف"><Trash2 className="h-4 w-4" /></button>
                       </div>
                     ))}
                   </section>
+                  )}
                 </div>
               )}
 
               {activeTab === 'extras' && (
                 <div className="space-y-5">
-                  {formData.productType === 'CERAMIC' && (
+                  {(formData.productType === 'CERAMIC' || fc.showVariants) && (
                   <section className="space-y-3 rounded-2xl border border-accent-border bg-accent-soft/50 p-4">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5 text-sm font-extrabold text-primary"><GitBranch className="w-4 h-4" /> متغيرات الصنف (خصائص الصنف)</div>
@@ -813,8 +851,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
                 <div className="flex items-center gap-1.5 text-[11px] text-muted">
-                  {formData.categoryId && formData.brandId ? <CheckCircle className="w-3.5 h-3.5 text-success" /> : <AlertTriangle className="w-3.5 h-3.5 text-warning" />}
-                  <span>{formData.categoryId && formData.brandId ? 'النوع والماركة محددان جاهزان للحفظ' : 'يجب تحديد النوع والماركة قبل الحفظ'}</span>
+                  {formData.categoryId && (formData.brandId || !(fc.showBrand || formData.productType === 'CERAMIC')) ? <CheckCircle className="w-3.5 h-3.5 text-success" /> : <AlertTriangle className="w-3.5 h-3.5 text-warning" />}
+                  <span>{formData.categoryId && (formData.brandId || !(fc.showBrand || formData.productType === 'CERAMIC')) ? 'البيانات الأساسية مكتملة وجاهزة للحفظ' : (fc.showBrand || formData.productType === 'CERAMIC') ? 'يجب تحديد النوع والماركة قبل الحفظ' : 'يجب تحديد التصنيف قبل الحفظ'}</span>
                 </div>
                 <div className="flex gap-2">
                   <button type="button" onClick={() => onClose()} className="px-4 py-2 bg-surface-sunken text-ink font-bold rounded-xl hover:bg-surface-sunken">إلغاء</button>

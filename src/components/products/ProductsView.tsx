@@ -75,7 +75,11 @@ export const ProductsView: React.FC = () => {
   const [stockStatus, setStockStatus] = useState<'all' | 'in' | 'low' | 'out'>('all');
   const [sortBy, setSortBy] = useState<'name' | 'newest' | 'price_asc' | 'price_desc' | 'stock_asc' | 'stock_desc'>('name');
   const [productStatus, setProductStatus] = useState<'active' | 'inactive' | 'all'>('active');
-  const [viewMode, setViewMode] = useState<'table' | 'cards'>(() => localStorage.getItem('products_view_mode') === 'cards' ? 'cards' : 'table');
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>(() => {
+    const stored = localStorage.getItem('products_view_mode');
+    if (stored === 'cards' || stored === 'table') return stored;
+    return resolveProductCatalogActivity(getEffectiveBusinessType()).list.defaultViewMode;
+  });
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
   const [showFilters, setShowFilters] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -509,7 +513,8 @@ export const ProductsView: React.FC = () => {
     ...(tracksInventory && canAdjustInventory ? [{ id: 'stock' as TabId, label: pc.tabStock, icon: <Boxes className="w-4 h-4" /> }] : []),
     { id: 'itemsMaster' as TabId, label: pc.tabItemsMaster, icon: <ClipboardList className="w-4 h-4" /> },
     { id: 'extras' as TabId, label: pc.tabExtras, icon: <GitBranch className="w-4 h-4" /> },
-  ]), [tracksInventory, canAdjustInventory, canManagePricing, pc]);
+  ]).filter((tab) => !productCatalogActivity.form.hiddenTabs.includes(tab.id)),
+  [tracksInventory, canAdjustInventory, canManagePricing, pc, productCatalogActivity]);
 
   return (
     <div className="erp-page">
@@ -529,10 +534,10 @@ export const ProductsView: React.FC = () => {
       <div className="erp-stat-grid">
         <ErpStatCard label={pc.statTotalLabel} value={String(stats?.totalProducts ?? totalItems)} hint={prodTpl(pc.statActiveHintTemplate, { active: stats?.activeProducts ?? 0, inactive: stats?.inactiveProducts ?? 0 })} icon={<Package className="h-4 w-4" />} />
         <ErpStatCard label={pc.statQtyLabel} value={String(stats?.totalStockM2 ?? 0)} icon={<Boxes className="h-4 w-4" />} />
-        {canViewCosts && <ErpStatCard label={pc.statStockValueLabel} value={CeramicMath.formatCurrency(stats?.totalStockValue ?? 0)} icon={<Banknote className="h-4 w-4" />} />}
+        {canViewCosts && productCatalogActivity.list.showStockValueStat && <ErpStatCard label={pc.statStockValueLabel} value={CeramicMath.formatCurrency(stats?.totalStockValue ?? 0)} icon={<Banknote className="h-4 w-4" />} />}
         <ErpStatCard label={pc.statLowLabel} value={String(stats?.lowStock ?? 0)} icon={<AlertTriangle className="h-4 w-4" />} tone="warning" />
         <ErpStatCard label={pc.statOutLabel} value={String(stats?.outOfStock ?? 0)} icon={<XCircle className="h-4 w-4" />} tone="danger" />
-        <ErpStatCard label={pc.statCategoriesLabel} value={`${categories.length} / ${brands.length}`} hint={prodTpl(pc.statAttributesHintTemplate, { count: attributes.length })} icon={<Layers className="h-4 w-4" />} />
+        <ErpStatCard label={pc.statCategoriesLabel} value={productCatalogActivity.list.showBrandFilter ? `${categories.length} / ${brands.length}` : String(categories.length)} hint={prodTpl(pc.statAttributesHintTemplate, { count: attributes.length })} icon={<Layers className="h-4 w-4" />} />
       </div>
 
       <ProductsViewFilters
@@ -602,6 +607,7 @@ export const ProductsView: React.FC = () => {
             selectedProductIds={selectedProductIds}
             hasCeramicRows={hasCeramicRows}
             showItemClass={productCatalogActivity.showItemClassColumn}
+            list={productCatalogActivity.list}
             canViewCosts={canViewCosts}
             canViewPricing={canViewPricing}
             canExportProducts={canExportProducts}

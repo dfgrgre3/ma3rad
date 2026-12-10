@@ -140,6 +140,87 @@ test('live controls merge global + tenant pages and derive the tenant from the d
   assert.equal(payloadB.pageControls[0].title, 'Dashboard');
 });
 
+test('global < activity < tenant precedence is effective for the tenant activity', async () => {
+  const db = getDb();
+  const now = new Date().toISOString();
+  await db.run(
+    `INSERT INTO platform_tenant_activity (id, tenant_id, version, activity_id, created_at, updated_at)
+     VALUES (?, ?, 1, 'ceramics', ?, ?)`,
+    [`act_${crypto.randomUUID()}`, tenantA, now, now]
+  );
+  await db.run(
+    `INSERT INTO platform_tenant_activity (id, tenant_id, version, activity_id, created_at, updated_at)
+     VALUES (?, ?, 1, 'showroom', ?, ?)`,
+    [`act_${crypto.randomUUID()}`, tenantB, now, now]
+  );
+
+  await api(server.base, '/api/v1/admin/full-control/pages', {
+    method: 'PUT', token,
+    body: {
+      scopeTenantId: 'GLOBAL',
+      pages: [{ route: '/dashboard', title: 'Global', enabled: true, readOnly: false, buttons: [], texts: [] }],
+    },
+  });
+  await api(server.base, '/api/v1/admin/full-control/pages', {
+    method: 'PUT', token,
+    body: {
+      scopeTenantId: 'activity:ceramics',
+      pages: [{ route: '/dashboard', title: 'Ceramics', enabled: false, readOnly: false, buttons: [], texts: [] }],
+    },
+  });
+  await api(server.base, '/api/v1/admin/full-control/pages', {
+    method: 'PUT', token,
+    body: {
+      scopeTenantId: tenantA,
+      pages: [{ route: '/dashboard', title: 'Tenant override', enabled: true, readOnly: true, buttons: [], texts: [] }],
+    },
+  });
+
+  const ceramics = await api(server.base, '/api/v1/client/live-controls', { headers: deviceHeaders(deviceA) });
+  const ceramicsPage = ceramics.body.data.pageControls.find((p) => p.route === '/dashboard');
+  assert.equal(ceramicsPage.title, 'Tenant override');
+  assert.equal(ceramicsPage.enabled, true);
+  assert.equal(ceramicsPage.readOnly, true);
+
+  const showroom = await api(server.base, '/api/v1/client/live-controls', { headers: deviceHeaders(deviceB) });
+  const showroomPage = showroom.body.data.pageControls.find((p) => p.route === '/dashboard');
+  assert.equal(showroomPage.title, 'Global', 'showroom should not inherit ceramics activity settings');
+  assert.equal(showroomPage.enabled, true);
+  assert.equal(showroomPage.readOnly, false);
+
+  const invalidActivity = await api(server.base, '/api/v1/admin/full-control/pages', {
+    method: 'PUT', token,
+    body: { scopeTenantId: 'activity:not-real', pages: [] },
+  });
+  assert.equal(invalidActivity.status, 400);
+
+  const arbitraryRoute = await api(server.base, '/api/v1/admin/full-control/pages', {
+    method: 'PUT', token,
+    body: { scopeTenantId: 'GLOBAL', pages: [{ route: '/not-in-app-catalog', title: 'Bad', enabled: true, readOnly: false }] },
+  });
+  assert.equal(arbitraryRoute.status, 400);
+
+  const deleteTenantScope = await api(server.base, `/api/v1/admin/full-control/pages/${encodeURIComponent(tenantA)}`, {
+    method: 'DELETE',
+    token,
+  });
+  assert.equal(deleteTenantScope.status, 200, JSON.stringify(deleteTenantScope.body));
+  const afterTenantReset = await api(server.base, '/api/v1/client/live-controls', { headers: deviceHeaders(deviceA) });
+  const afterTenantResetPage = afterTenantReset.body.data.pageControls.find((p) => p.route === '/dashboard');
+  assert.equal(afterTenantResetPage.title, 'Ceramics');
+  assert.equal(afterTenantResetPage.enabled, false);
+
+  const deleteActivityScope = await api(server.base, '/api/v1/admin/full-control/pages/activity%3Aceramics', {
+    method: 'DELETE',
+    token,
+  });
+  assert.equal(deleteActivityScope.status, 200, JSON.stringify(deleteActivityScope.body));
+  const afterActivityReset = await api(server.base, '/api/v1/client/live-controls', { headers: deviceHeaders(deviceA) });
+  const afterActivityResetPage = afterActivityReset.body.data.pageControls.find((p) => p.route === '/dashboard');
+  assert.equal(afterActivityResetPage.title, 'Global');
+  assert.equal(afterActivityResetPage.enabled, true);
+});
+
 test('update policy is delivered only to its own tenant device', async () => {
   const saved = await api(server.base, `/api/v1/admin/full-control/update-policies/${tenantA}`, {
     method: 'PUT',
@@ -168,6 +249,21 @@ test('update policy is delivered only to its own tenant device', async () => {
 });
 
 test('auto-discovered controls enrich the page catalog without overriding admin edits', async () => {
+  await api(server.base, '/api/v1/admin/full-control/pages', {
+    method: 'PUT',
+    token,
+    body: {
+      scopeTenantId: 'GLOBAL',
+      pages: [{
+        route: '/dashboard',
+        title: 'Dashboard',
+        enabled: true,
+        readOnly: false,
+        buttons: [{ id: 'btn-new-sale', label: 'New sale', visible: true, disabled: false }],
+        texts: [],
+      }],
+    },
+  });
   const catalog = [{
     route: '/dashboard',
     buttons: [

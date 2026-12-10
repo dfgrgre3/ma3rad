@@ -6,6 +6,15 @@ export interface FormFieldRule {
   defaultValue?: string | number | boolean;
 }
 
+export interface PlatformUiThemeSettings {
+  primaryColor?: string;
+  fontFamily?: 'cairo' | 'tajawal' | 'ibm-plex' | 'system';
+  fontSize?: 'compact' | 'normal' | 'large';
+  layoutDensity?: 'compact' | 'comfortable' | 'spacious';
+  sidebarStyle?: 'default' | 'compact' | 'icons-only';
+  borderRadius?: 'sharp' | 'rounded' | 'pill';
+}
+
 export interface PlatformUiProfile {
   id: string;
   code: string;
@@ -16,6 +25,7 @@ export interface PlatformUiProfile {
   customLabels: Record<string, string>;
   navOrder: string[];
   formFieldRules: Record<string, FormFieldRule>;
+  themeSettings?: PlatformUiThemeSettings;
   isDefault: boolean;
   createdAt: string;
 }
@@ -29,6 +39,7 @@ export interface PlatformTenantUiCustomization {
   customLabels: Record<string, string>;
   navOrder: string[];
   formFieldRules: Record<string, FormFieldRule>;
+  themeSettings?: PlatformUiThemeSettings;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -42,6 +53,7 @@ export interface PlatformTenantUiInput {
   customLabels?: Record<string, string>;
   navOrder?: string[];
   formFieldRules?: Record<string, FormFieldRule>;
+  themeSettings?: PlatformUiThemeSettings;
   changeSummary?: string;
   overrides?: {
     hiddenPages?: string[];
@@ -49,6 +61,7 @@ export interface PlatformTenantUiInput {
     customLabels?: Record<string, string>;
     navOrder?: string[];
     formFieldRules?: Record<string, FormFieldRule>;
+    themeSettings?: PlatformUiThemeSettings;
   };
 }
 

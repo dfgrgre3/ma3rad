@@ -1,3 +1,4 @@
+import { EmergencyIncidentLogPanel } from './components/CentralExtraPanels';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   AlertOctagon,
@@ -401,6 +402,8 @@ export const PlatformEmergencyCenterPage: React.FC = () => {
       </div>
 
       {/* Confirm Modal */}
+      <EmergencyIncidentLogPanel />
+
       <Modal
         open={confirmModal.open}
         onClose={() => setConfirmModal((prev) => ({ ...prev, open: false }))}

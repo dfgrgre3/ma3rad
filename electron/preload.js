@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld('ceramisys', {
     disconnect: () => ipcRenderer.invoke('tailscale:disconnect'),
   },
   app: {
+    setBranding: (payload) => ipcRenderer.invoke('app:set-branding', payload),
     info: () => ipcRenderer.invoke('app:info'),
     openFolder: (target) => ipcRenderer.invoke('app:openFolder', target),
     relaunch: () => ipcRenderer.invoke('app:relaunch'),

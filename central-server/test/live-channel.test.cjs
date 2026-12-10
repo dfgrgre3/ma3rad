@@ -171,3 +171,66 @@ test('commands are never pushed to a device of another tenant', async () => {
 
   b.ws.close();
 });
+
+test('activity save and rollback immediately broadcast the tenant effective controls', async () => {
+  await api(server.base, '/api/v1/admin/full-control/pages', {
+    method: 'PUT',
+    token,
+    body: {
+      scopeTenantId: 'GLOBAL',
+      pages: [{ route: '/dashboard', title: 'Global', enabled: true, readOnly: false, buttons: [], texts: [] }],
+    },
+  });
+  await api(server.base, '/api/v1/admin/full-control/pages', {
+    method: 'PUT',
+    token,
+    body: {
+      scopeTenantId: 'activity:ceramics',
+      pages: [{ route: '/dashboard', title: 'Ceramics', enabled: false, readOnly: false, buttons: [], texts: [] }],
+    },
+  });
+  await api(server.base, '/api/v1/admin/full-control/pages', {
+    method: 'PUT',
+    token,
+    body: {
+      scopeTenantId: 'activity:showroom',
+      pages: [{ route: '/dashboard', title: 'Showroom', enabled: false, readOnly: true, buttons: [], texts: [] }],
+    },
+  });
+
+  const ceramics = await api(server.base, `/api/v1/admin/activity/tenant/${encodeURIComponent(tenantA)}`, {
+    method: 'PUT',
+    token,
+    body: { activityId: 'ceramics', enabledModules: [], customTerminology: {} },
+  });
+  assert.equal(ceramics.status, 201, JSON.stringify(ceramics.body));
+  const ceramicsVersion = Number(ceramics.body.data.version);
+
+  const a = await connect(deviceA);
+  await waitFor(() => a.messages.some((m) => m.type === 'HELLO'));
+
+  const showroom = await api(server.base, `/api/v1/admin/activity/tenant/${encodeURIComponent(tenantA)}`, {
+    method: 'PUT',
+    token,
+    body: { activityId: 'showroom', enabledModules: [], customTerminology: {} },
+  });
+  assert.equal(showroom.status, 201, JSON.stringify(showroom.body));
+
+  await waitFor(() => a.messages.some((m) =>
+    m.type === 'CONTROL_UPDATE'
+    && m.payload?.pageControls?.some((p) => p.route === '/dashboard' && p.title === 'Showroom')
+  ));
+
+  const rollback = await api(server.base,
+    `/api/v1/admin/activity/tenant/${encodeURIComponent(tenantA)}/rollback/${ceramicsVersion}`,
+    { method: 'POST', token },
+  );
+  assert.equal(rollback.status, 200, JSON.stringify(rollback.body));
+
+  await waitFor(() => a.messages.some((m) =>
+    m.type === 'CONTROL_UPDATE'
+    && m.payload?.pageControls?.some((p) => p.route === '/dashboard' && p.title === 'Ceramics')
+  ));
+
+  a.ws.close();
+});

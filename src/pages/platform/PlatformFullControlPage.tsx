@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Sliders,
   Plus,
@@ -39,6 +39,7 @@ import {
   type PageTemplate,
 } from '../../services/domains/platform/PlatformControlOverridesService';
 import { listTenantPages } from '../../config/tenantPageCatalog';
+import { getActivityRows } from '../../config/activityCatalog';
 import { centralPlatformClient } from '../../services/domains/platform/CentralPlatformClient';
 import { getCentralDataSourceState } from '../../hooks/platform/useCentralDataSource';
 import { usePlatformControl } from '../../contexts/PlatformControlContext';
@@ -115,6 +116,11 @@ export const PlatformFullControlPage: React.FC = () => {
   }, [undoStack, redoStack, pages]);
   const [tenants, setTenants] = useState<PlatformTenant[]>([]);
   const [scopeTenantId, setScopeTenantId] = useState<string>('GLOBAL');
+  const [scopeDirty, setScopeDirty] = useState(false);
+  const [, setScopeDrafts] = useState<Record<string, PageControlConfig[]>>({});
+  const scopeDraftsRef = useRef<Record<string, PageControlConfig[]>>({});
+  const dirtyScopesRef = useRef<Set<string>>(new Set());
+  const scopeLoadRequestRef = useRef(0);
 
   const [selectedRoute, setSelectedRoute] = useState<string>('/dashboard');
   const [newPageRoute, setNewPageRoute] = useState('');
@@ -178,14 +184,24 @@ export const PlatformFullControlPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const loaded = PlatformControlOverridesService.listPageConfigs(scopeTenantId);
+    const requestId = ++scopeLoadRequestRef.current;
+    const loaded = scopeDraftsRef.current[scopeTenantId]
+      ?? PlatformControlOverridesService.listPageConfigs(scopeTenantId);
+    if (scopeDraftsRef.current[scopeTenantId]) {
+      dirtyScopesRef.current.add(scopeTenantId);
+      setScopeDirty(true);
+    }
     setPages(loaded);
     if (loaded.length > 0 && !loaded.some((p) => p.route === selectedRoute)) {
       setSelectedRoute(loaded[0].route);
     }
     // The central server is the source of truth for what the client app sees.
     void PlatformControlOverridesService.fetchPageConfigsFromServer(scopeTenantId).then((remote) => {
-      if (remote?.length) {
+      if (
+        requestId === scopeLoadRequestRef.current
+        && !dirtyScopesRef.current.has(scopeTenantId)
+        && remote?.length
+      ) {
         setPages(remote);
         if (!remote.some((p) => p.route === selectedRoute)) {
           setSelectedRoute(remote[0].route);
@@ -193,6 +209,12 @@ export const PlatformFullControlPage: React.FC = () => {
       }
     });
   }, [scopeTenantId]);
+
+  useEffect(() => {
+    if (!scopeDirty) return;
+    scopeDraftsRef.current[scopeTenantId] = [...pages];
+    setScopeDrafts((prev) => ({ ...prev, [scopeTenantId]: [...pages] }));
+  }, [pages, scopeTenantId, scopeDirty]);
 
   const activePage = pages.find((p) => p.route === selectedRoute) ?? pages[0] ?? null;
 
@@ -334,15 +356,25 @@ export const PlatformFullControlPage: React.FC = () => {
   const handleSavePages = async () => {
     const res = await PlatformControlOverridesService.syncPageConfigsToServer(pages, scopeTenantId);
     if (res.synced) {
+      setScopeDirty(false);
+      dirtyScopesRef.current.delete(scopeTenantId);
+      delete scopeDraftsRef.current[scopeTenantId];
+      setScopeDrafts((prev) => {
+        const next = { ...prev };
+        delete next[scopeTenantId];
+        return next;
+      });
       toast.success('تم حفظ ومزامنة إعدادات الصفحات والأزرار والنصوص مع السيرفر المركزي');
     } else {
-      toast.success('تم حفظ الإعدادات محلياً (تعذر الاتصال بالسيرفر المركزي حالياً)');
+      toast.error(`تعذر الحفظ المركزي${res.error ? `: ${res.error}` : ''}`);
     }
   };
 
   const pushToUndo = () => {
     setUndoStack(prev => [...prev, [...pages]]);
     setRedoStack([]);
+    setScopeDirty(true);
+    dirtyScopesRef.current.add(scopeTenantId);
   };
 
   const handleUndo = () => {
@@ -389,6 +421,7 @@ export const PlatformFullControlPage: React.FC = () => {
     };
     const next = [...pages, created];
     setPages(next);
+    setScopeDirty(true);
     setSelectedRoute(route);
     setNewPageRoute('');
     setNewPageTitle('');
@@ -538,18 +571,76 @@ export const PlatformFullControlPage: React.FC = () => {
               <span className="text-xs font-bold text-ink">نطاق التطبيق:</span>
               <select
                 value={scopeTenantId}
-                onChange={(e) => setScopeTenantId(e.target.value)}
+                onChange={(e) => {
+                  const nextScope = e.target.value;
+                  if (nextScope === scopeTenantId) return;
+                  if (scopeDirty && !window.confirm('يوجد تعديلات غير محفوظة مركزيًا في النطاق الحالي. هل تريد حفظ النسخة المحلية والتبديل إلى النطاق الآخر؟')) {
+                    return;
+                  }
+                  if (scopeDirty) {
+                    scopeDraftsRef.current[scopeTenantId] = [...pages];
+                    setScopeDrafts((prev) => ({ ...prev, [scopeTenantId]: [...pages] }));
+                    PlatformControlOverridesService.savePageConfigs(pages, scopeTenantId);
+                  }
+                  setScopeDirty(false);
+                  dirtyScopesRef.current.delete(scopeTenantId);
+                  setUndoStack([]);
+                  setRedoStack([]);
+                  ++scopeLoadRequestRef.current;
+                  setScopeTenantId(nextScope);
+                }}
                 className="rounded-lg border border-line bg-surface-sunken px-3 py-1.5 text-xs font-semibold text-ink focus:outline-none"
               >
                 <option value="GLOBAL">عام — جميع المشتركين (Global)</option>
+                <optgroup label="نشاط تجاري">
+                  {getActivityRows().map((activity) => (
+                    <option key={activity.id} value={`activity:${activity.id}`}>
+                      نشاط: {activity.label} ({activity.id})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="عملاء محددون">
                 {tenants.map((t) => (
                   <option key={t.id} value={t.id}>
                     عميل محدد: {t.name} ({t.code})
                   </option>
                 ))}
+                </optgroup>
               </select>
             </div>
+            <div className="max-w-md text-[11px] leading-5 text-muted">
+              أولوية التطبيق: الإعداد العام ← نشاط النشاط التجاري ← تجاوز العميل المحدد.
+              {scopeDirty ? ' لديك تغييرات غير محفوظة مركزيًا في النطاق الحالي.' : ''}
+            </div>
             <div className="flex flex-wrap gap-2">
+              {scopeTenantId !== 'GLOBAL' && (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={async () => {
+                    if (!window.confirm('سيتم حذف كل تجاوزات الصفحات لهذا النطاق من السيرفر المركزي والعودة للإعداد الموروث. هل تريد المتابعة؟')) return;
+                    const res = await PlatformControlOverridesService.resetPageConfigsOnServer(scopeTenantId);
+                    if (!res.reset) {
+                      toast.error(res.error || 'تعذر إعادة ضبط النطاق.');
+                      return;
+                    }
+                    delete scopeDraftsRef.current[scopeTenantId];
+                    setScopeDrafts((prev) => {
+                      const next = { ...prev };
+                      delete next[scopeTenantId];
+                      return next;
+                    });
+                    dirtyScopesRef.current.delete(scopeTenantId);
+                    setScopeDirty(false);
+                    setUndoStack([]);
+                    setRedoStack([]);
+                    setPages(PlatformControlOverridesService.listPageConfigs(scopeTenantId));
+                    toast.success('تمت إعادة ضبط النطاق.');
+                  }}
+                >
+                  إعادة ضبط النطاق
+                </Button>
+              )}
               <Button
                 variant="secondary"
                 size="sm"
@@ -705,6 +796,7 @@ export const PlatformFullControlPage: React.FC = () => {
                         selectedPages.has(p.route) ? { ...p, enabled: true } : p
                       );
                       setPages(updated);
+                      setScopeDirty(true);
                       toast.success(`تم تفعيل ${selectedPages.size} صفحة`);
                     }}
                   >
@@ -719,6 +811,7 @@ export const PlatformFullControlPage: React.FC = () => {
                         selectedPages.has(p.route) ? { ...p, enabled: false } : p
                       );
                       setPages(updated);
+                      setScopeDirty(true);
                       toast.success(`تم تعطيل ${selectedPages.size} صفحة`);
                     }}
                   >
@@ -731,6 +824,7 @@ export const PlatformFullControlPage: React.FC = () => {
                       // Bulk delete
                       const updated = pages.filter(p => !selectedPages.has(p.route));
                       setPages(updated);
+                      setScopeDirty(true);
                       setSelectedPages(new Set());
                       toast.success(`تم حذف ${selectedPages.size} صفحة`);
                     }}

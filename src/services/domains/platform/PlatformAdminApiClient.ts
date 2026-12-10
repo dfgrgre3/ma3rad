@@ -19,6 +19,7 @@ import { createSupportApi, type SupportApi } from './PlatformAdminApiClient/supp
 import { createSettingsApi, type SettingsApi } from './PlatformAdminApiClient/settings';
 import { createTenantExperienceApi, type TenantExperienceApi } from './PlatformAdminApiClient/tenantExperience';
 import { createPoliciesApi, type PoliciesApi } from './PlatformAdminApiClient/policies';
+import { createAdminExtrasApi, type AdminExtrasApi } from './PlatformAdminApiClient/adminExtras';
 
 // Re-export all public types/helpers so existing imports keep working.
 export {
@@ -54,7 +55,8 @@ export interface PlatformAdminApiClient
     SupportApi,
     SettingsApi,
     TenantExperienceApi,
-    PoliciesApi {}
+    PoliciesApi,
+    AdminExtrasApi {}
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging -- intentional class/interface merge to re-attach split method groups
 export class PlatformAdminApiClient {
@@ -191,7 +193,8 @@ Object.assign(
   createSupportApi(),
   createSettingsApi(),
   createTenantExperienceApi(),
-  createPoliciesApi()
+  createPoliciesApi(),
+  createAdminExtrasApi()
 );
 
 export const platformAdminApiClient = new PlatformAdminApiClient();

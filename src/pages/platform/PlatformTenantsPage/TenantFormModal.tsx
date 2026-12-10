@@ -16,6 +16,35 @@ import { Button } from '../../../components/ui/Button';
 import { Modal } from '../../../components/ui/Modal';
 import { Field, StatusBadge, Toggle, formatMoney, inputClass } from '../components/PlatformUI';
 import { STATUSES, isValidEmail, type NewAccountForm } from './constants';
+import { BUSINESS_ACTIVITY_FAMILIES, getActivityRows } from '../../../config/activityCatalog';
+
+const ACTIVITIES = getActivityRows();
+
+const BusinessTypeSelect: React.FC<{
+  value: string;
+  onChange: (value: string) => void;
+}> = ({ value, onChange }) => {
+  const hasKnownValue = !value || ACTIVITIES.some((activity) => activity.label === value);
+  return (
+    <select className={inputClass} value={value} onChange={(event) => onChange(event.target.value)}>
+      <option value="">اختر النشاط التجاري</option>
+      {!hasKnownValue && <option value={value}>{value}</option>}
+      {BUSINESS_ACTIVITY_FAMILIES.map((family) => {
+        const familyActivities = ACTIVITIES.filter((activity) => activity.familyId === family.id);
+        if (familyActivities.length === 0) return null;
+        return (
+          <optgroup key={family.id} label={family.label}>
+            {familyActivities.map((activity) => (
+              <option key={activity.id} value={activity.label}>
+                {activity.label}
+              </option>
+            ))}
+          </optgroup>
+        );
+      })}
+    </select>
+  );
+};
 
 interface TenantFormModalProps {
   open: boolean;
@@ -97,7 +126,10 @@ const CompanyStep: React.FC<{ form: PlatformTenantInput; setForm: React.Dispatch
       <input className={inputClass} dir="ltr" value={form.code ?? ''} onChange={(event) => setForm({ ...form, code: event.target.value })} />
     </Field>
     <Field label="النشاط التجاري">
-      <input className={inputClass} value={form.businessType ?? ''} onChange={(event) => setForm({ ...form, businessType: event.target.value })} placeholder="مثال: معرض سيراميك" />
+      <BusinessTypeSelect
+        value={form.businessType ?? ''}
+        onChange={(businessType) => setForm({ ...form, businessType })}
+      />
     </Field>
     <Field label="الدولة">
       <input className={inputClass} value={form.country ?? ''} onChange={(event) => setForm({ ...form, country: event.target.value })} />
@@ -424,7 +456,10 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
             <input className={inputClass} dir="ltr" type="email" value={form.email ?? ''} onChange={(event) => setForm({ ...form, email: event.target.value })} />
           </Field>
           <Field label="النشاط التجاري">
-            <input className={inputClass} value={form.businessType ?? ''} onChange={(event) => setForm({ ...form, businessType: event.target.value })} />
+            <BusinessTypeSelect
+              value={form.businessType ?? ''}
+              onChange={(businessType) => setForm({ ...form, businessType })}
+            />
           </Field>
           <Field label="الدولة">
             <input className={inputClass} value={form.country ?? ''} onChange={(event) => setForm({ ...form, country: event.target.value })} />

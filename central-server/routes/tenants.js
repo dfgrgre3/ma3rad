@@ -7,6 +7,7 @@ const { v4: uuidv4 } = require('uuid');
 const { getDb } = require('../lib/db');
 const { nowIso } = require('../lib/time');
 const { recordAuditEvent } = require('../lib/audit');
+const { signString, getKeyId } = require('../lib/signing');
 const { authenticatePlatformUser, requirePlatformPermission, getScopedTenantIds, assertTenantAccess, tenantScopePredicate } = require('../middleware/auth');
 
 const router = express.Router();
@@ -1156,6 +1157,134 @@ router.post(
       }
       const row = await db.get('SELECT * FROM platform_tenant_users WHERE id = ?', [userId]);
       res.json(mapTenantUserRow(row));
+    } catch (err) { next(err); }
+  }
+);
+
+// Support access ("login as user"). There is no central tenant-user session:
+// the tenant ERP authenticates locally, so the platform issues a short-lived
+// Ed25519-signed support token that the ERP verifies against the published
+// public key. Issuing requires (1) the dedicated impersonate permission — the
+// broad `manage` codes do NOT grant it — and (2) an ACTIVE remote-access session
+// opened by the same staff member for this tenant (customer-approved ticket).
+const IMPERSONATION_MAX_MINUTES = 30;
+router.post(
+  '/:id/users/:userId/impersonate',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.tenants.impersonate']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const { id, userId } = req.params;
+      if (!(await assertTenantAccess(req, res, id))) return;
+      const { remoteSessionId, reason, durationMinutes } = req.body || {};
+      const cleanReason = String(reason || '').trim();
+      if (!remoteSessionId) return res.status(400).json({ error: 'remoteSessionId is required (start an approved remote-access session first)' });
+      if (cleanReason.length < 5) return res.status(400).json({ error: 'reason (min 5 chars) is required' });
+
+      const session = await db.get('SELECT * FROM platform_remote_sessions WHERE id = ?', [String(remoteSessionId)]);
+      const nowMs = Date.now();
+      const sessionExpiryMs = session?.expires_at ? Date.parse(session.expires_at) : NaN;
+      if (
+        !session
+        || session.tenant_id !== id
+        || session.status !== 'ACTIVE'
+        || session.staff_id !== req.platformUser.id
+        || !Number.isFinite(sessionExpiryMs)
+        || sessionExpiryMs <= nowMs
+      ) {
+        return res.status(403).json({ error: 'An active remote-access session of yours for this tenant is required' });
+      }
+
+      const tenantUser = await db.get('SELECT * FROM platform_tenant_users WHERE id = ? AND tenant_id = ?', [userId, id]);
+      if (!tenantUser) return res.status(404).json({ error: 'User not found' });
+      if (tenantUser.status !== 'ACTIVE' || !tenantUser.is_active) {
+        return res.status(409).json({ error: 'Only ACTIVE users can be accessed' });
+      }
+
+      const requested = Number(durationMinutes);
+      const wantedMs = (Number.isFinite(requested) && requested > 0 ? Math.min(requested, IMPERSONATION_MAX_MINUTES) : 15) * 60 * 1000;
+      const expMs = Math.min(nowMs + wantedMs, sessionExpiryMs);
+      const jti = `imp_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+      const payload = {
+        v: 1,
+        typ: 'support-access',
+        jti,
+        tenantId: id,
+        tenantUserId: tenantUser.id,
+        username: tenantUser.username || null,
+        identityUserId: tenantUser.identity_user_id || null,
+        staffId: req.platformUser.id,
+        staffName: req.platformUser.full_name || null,
+        remoteSessionId: session.id,
+        ticketId: session.ticket_id,
+        iat: Math.floor(nowMs / 1000),
+        exp: Math.floor(expMs / 1000),
+      };
+      const payloadJson = JSON.stringify(payload);
+      const { signature } = signString(payloadJson);
+      const token = `${Buffer.from(payloadJson, 'utf8').toString('base64url')}.${Buffer.from(signature, 'base64').toString('base64url')}`;
+      const issuedAt = nowIso();
+      const expiresAt = new Date(expMs).toISOString();
+
+      await db.run(
+        `INSERT INTO platform_impersonation_tokens (id, tenant_id, tenant_user_id, staff_id, remote_session_id, reason, issued_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [jti, id, tenantUser.id, req.platformUser.id, session.id, cleanReason, issuedAt, expiresAt]
+      );
+      await recordAuditEvent({
+        actorId: req.platformUser.id,
+        actorName: req.platformUser.full_name,
+        tenantId: id,
+        action: 'IMPERSONATION_TOKEN_ISSUED',
+        resourceType: 'platform_tenant_users',
+        resourceId: tenantUser.id,
+        afterData: { jti, username: tenantUser.username, remoteSessionId: session.id, ticketId: session.ticket_id, reason: cleanReason, expiresAt },
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
+      res.status(201).json({ token, jti, keyId: getKeyId(), expiresAt, tenantUserId: tenantUser.id });
+    } catch (err) { next(err); }
+  }
+);
+
+router.get(
+  '/:id/remote-sessions/active',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.tenants.impersonate']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      if (!(await assertTenantAccess(req, res, req.params.id))) return;
+      const rows = await db.all(
+        `SELECT id, ticket_id AS ticketId, technician_name AS technicianName, started_at AS startedAt, expires_at AS expiresAt
+         FROM platform_remote_sessions
+         WHERE tenant_id = ? AND staff_id = ? AND status = 'ACTIVE' AND expires_at > ?
+         ORDER BY started_at DESC`,
+        [req.params.id, req.platformUser.id, nowIso()]
+      );
+      res.json(rows);
+    } catch (err) { next(err); }
+  }
+);
+
+router.get(
+  '/:id/impersonations',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.tenants.impersonate', 'platform.audit.view']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      if (!(await assertTenantAccess(req, res, req.params.id))) return;
+      const rows = await db.all(
+        `SELECT t.id, t.tenant_user_id AS tenantUserId, t.staff_id AS staffId, t.remote_session_id AS remoteSessionId,
+                t.reason, t.issued_at AS issuedAt, t.expires_at AS expiresAt, u.username
+         FROM platform_impersonation_tokens t
+         LEFT JOIN platform_tenant_users u ON u.id = t.tenant_user_id
+         WHERE t.tenant_id = ? ORDER BY t.issued_at DESC LIMIT 100`,
+        [req.params.id]
+      );
+      res.json(rows);
     } catch (err) { next(err); }
   }
 );

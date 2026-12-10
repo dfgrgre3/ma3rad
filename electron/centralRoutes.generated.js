@@ -3,7 +3,7 @@
  * Source: central-server/routeManifest.js
  * Regenerate with: node central-server/scripts/generate-routes.mjs
  *
- * 275 allowlisted endpoint pattern(s).
+ * 278 allowlisted endpoint pattern(s).
  */
 
 const ROUTE_DEFINITIONS = [
@@ -162,6 +162,24 @@ const ROUTE_DEFINITIONS = [
     "pattern": "/api/v1/admin/tenants/:id/users/:userId/status",
     "methods": [
       "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/tenants/:id/users/:userId/impersonate",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/tenants/:id/remote-sessions/active",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/tenants/:id/impersonations",
+    "methods": [
+      "GET"
     ]
   },
   {

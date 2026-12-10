@@ -1,3 +1,4 @@
+import { ActivitySettingsCentralPanel } from './components/CentralExtraPanels';
 import React from 'react';
 import { DataTable } from '../../components/ui/DataTable';
 import {
@@ -595,6 +596,7 @@ export const PlatformActivitySettingsPage: React.FC = () => {
           سيُنشأ إصدار جديد بنفس محتوى النسخة المختارة — لا تُحذف الإصدارات السابقة.
         </p>
       </Modal>
+      <ActivitySettingsCentralPanel />
     </div>
   );
 };

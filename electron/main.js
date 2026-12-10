@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, session, nativeImage } = require('electron');
 const path = require('path');
 const os = require('node:os');
 const fs = require('fs/promises');
@@ -168,6 +168,29 @@ ipcMain.handle('diagnostics:renderer-error', (event, report) => {
   const message = typeof report.message === 'string' ? report.message.slice(0, 4000) : 'Unknown renderer error';
   const stack = typeof report.stack === 'string' ? report.stack.slice(0, 12000) : '';
   logger.write('error', `[renderer:${kind}] ${message}`, stack);
+  return { ok: true };
+});
+
+ipcMain.handle('app:set-branding', (event, payload) => {
+  validateIpcSender(event);
+  if (!payload || typeof payload !== 'object') return { ok: false };
+  const win = BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getAllWindows()[0];
+  const title = typeof payload.title === 'string' ? payload.title.trim().slice(0, 120) : '';
+  if (title) {
+    try { app.setName(title); } catch { /* ignore */ }
+    if (win && !win.isDestroyed()) {
+      win.setTitle(title);
+    }
+  }
+  const iconDataUrl = typeof payload.iconDataUrl === 'string' ? payload.iconDataUrl.trim() : '';
+  if (iconDataUrl.startsWith('data:image/') && win && !win.isDestroyed()) {
+    try {
+      const img = nativeImage.createFromDataURL(iconDataUrl);
+      if (!img.isEmpty()) {
+        win.setIcon(img);
+      }
+    } catch { /* ignore invalid image */ }
+  }
   return { ok: true };
 });
 
@@ -540,7 +563,7 @@ const licenseGuard = registerLicenseHandlers({
 
 const { FileIntegrityChecker } = require('./security/fileIntegrity');
 const integrityChecker = new FileIntegrityChecker(path.join(__dirname, '..'));
-const PRELOAD_INTEGRITY_SHA256 = '0fbce3b69db50f5c142402efab5b63d4d71ff18efbcb06f6d4a3bc4d7eb92ba8';
+const PRELOAD_INTEGRITY_SHA256 = 'e38575c8ad804d1893dbd6b46ac628f6aa3ecbff4347541a255b1daacfd394d2';
 const ENTRY_SOURCE_INTEGRITY_SHA256 = '3b1873352455d5a2d2132b3d677fb41df810410c9467a7e0b5477023148b134e';
 const SECURITY_SOURCE_INTEGRITY_SHA256 = '0010fb4c0e6c72bc45ab67fd8a9e10254720794afcd624643608757bdd795f0b';
 const SECURITY_PACKAGED_LOADER_INTEGRITY_SHA256 = 'a9c3529f826ef81f74b6f8638af4ca9595f18d3663c3c03999e68ad13605c463';

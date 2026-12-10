@@ -22,9 +22,11 @@ export interface PurchaseRow {
 }
 
 export interface ActivityRow {
+  id: string;
   action: string;
   user: string;
   at: string;
+  oldDetails: string | null;
   details: string;
 }
 

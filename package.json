@@ -1,6 +1,6 @@
 {
   "name": "ceramisys-erp",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "description": "نظام مكتبي لإدارة معارض السيراميك ومواد التشطيب",
   "main": "electron/entry.js",
   "engines": {

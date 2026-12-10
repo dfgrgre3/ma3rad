@@ -1,6 +1,8 @@
 'use strict';
 
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const { getDb } = require('../lib/db');
 const { nowIso } = require('../lib/time');
 const { authenticatePlatformUser, requirePlatformPermission } = require('../middleware/auth');
@@ -8,6 +10,69 @@ const { authenticateDevice } = require('../lib/deviceAuth');
 const { broadcastCommand, broadcastUpdatePolicy, broadcastPageControls, connectedDeviceCount, listConnectedDevices } = require('../lib/liveChannel');
 
 const router = express.Router();
+
+const ACTIVITY_SCOPE_IDS = new Set(['ceramics', 'showroom', 'manufacturing', 'custom', 'restaurant']);
+const ACTIVITY_SCOPE_PREFIX = 'activity:';
+
+function activityScopeId(scope) {
+  return typeof scope === 'string' && scope.startsWith(ACTIVITY_SCOPE_PREFIX)
+    ? scope.slice(ACTIVITY_SCOPE_PREFIX.length)
+    : null;
+}
+
+function loadAppRoutePatterns() {
+  try {
+    const routeFile = path.resolve(__dirname, '../../src/router/routePaths.ts');
+    const source = fs.readFileSync(routeFile, 'utf8');
+    const match = source.match(/APP_ROUTE_PATHS\s*=\s*\[([\s\S]*?)\];/);
+    if (!match) return null;
+    const patterns = Array.from(match[1].matchAll(/["']([^"']+)["']/g), (m) => `/${m[1]}`)
+      .filter((route) => route !== '/*');
+    return patterns.length ? patterns : null;
+  } catch {
+    return null;
+  }
+}
+
+const APP_ROUTE_PATTERNS = loadAppRoutePatterns();
+
+function routeMatchesPattern(pattern, route) {
+  const patternParts = pattern.split('/').filter(Boolean);
+  const routeParts = route.split('/').filter(Boolean);
+  if (patternParts.length !== routeParts.length) return false;
+  return patternParts.every((part, index) => part.startsWith(':') || part === routeParts[index]);
+}
+
+function isCatalogRoute(route) {
+  if (typeof route !== 'string' || !/^\/[A-Za-z0-9_/:.-]+$/.test(route)) return false;
+  if (APP_ROUTE_PATTERNS) return APP_ROUTE_PATTERNS.some((pattern) => routeMatchesPattern(pattern, route));
+  // Deployed fallback: reject arbitrary routes while retaining known top-level app areas.
+  const first = route.split('/').filter(Boolean)[0];
+  return new Set([
+    'dashboard', 'tools', 'sales', 'hospitality', 'workshop', 'education', 'time-billing',
+    'professional', 'ceramics', 'retail', 'pos', 'daily', 'quotations', 'construction-estimate',
+    'orders', 'returns', 'products', 'categories', 'brands', 'pricing', 'promotions',
+    'inventory', 'branches', 'factories', 'warehouses', 'crm', 'customers', 'partners',
+    'suppliers', 'purchases', 'cashboxes', 'finance', 'projects', 'fleet',
+    'facility-management', 'deliveries', 'drivers', 'vehicles', 'employees', 'hr',
+    'manufacturing', 'operations', 'logistics', 'restaurant', 'settings', 'admin', 'platform',
+  ]).has(first);
+}
+
+async function validateControlScope(db, scope) {
+  if (scope === 'GLOBAL') return null;
+  const activityId = activityScopeId(scope);
+  if (activityId) {
+    if (!ACTIVITY_SCOPE_IDS.has(activityId)) return `Unsupported activity scope: ${scope}`;
+    return null;
+  }
+  if (typeof scope !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(scope)) {
+    return 'Invalid page-control scope';
+  }
+  const tenant = await db.get('SELECT id FROM platform_tenants WHERE id = ?', [scope]);
+  if (!tenant) return `Unknown tenant scope: ${scope}`;
+  return null;
+}
 
 let tablesReady = false;
 async function ensureTables(db) {
@@ -555,6 +620,23 @@ async function loadEffectiveFullControl(db, tenantId) {
     'SELECT configs_json, updated_at FROM platform_page_controls WHERE scope_tenant_id = ?',
     ['GLOBAL']
   );
+  let activityId = null;
+  if (tenantId && tenantId !== 'GLOBAL') {
+    const activityRow = await db.get(
+      'SELECT activity_id FROM platform_tenant_activity WHERE tenant_id = ? ORDER BY version DESC LIMIT 1',
+      [tenantId]
+    );
+    activityId = activityRow?.activity_id ? String(activityRow.activity_id) : null;
+  }
+  const activityScope = activityId && ACTIVITY_SCOPE_IDS.has(activityId)
+    ? `${ACTIVITY_SCOPE_PREFIX}${activityId}`
+    : null;
+  const activityRow = activityScope
+    ? await db.get(
+        'SELECT configs_json, updated_at FROM platform_page_controls WHERE scope_tenant_id = ?',
+        [activityScope]
+      )
+    : null;
   const tenantRow = tenantId && tenantId !== 'GLOBAL'
     ? await db.get(
         'SELECT configs_json, updated_at FROM platform_page_controls WHERE scope_tenant_id = ?',
@@ -563,12 +645,16 @@ async function loadEffectiveFullControl(db, tenantId) {
     : null;
 
   const globalPages = safeParseArray(globalRow?.configs_json);
+  const activityPages = safeParseArray(activityRow?.configs_json);
   const tenantPages = safeParseArray(tenantRow?.configs_json);
 
-  // Deep-merge: tenant-specific page configs override global by route, preserving unoverridden buttons/texts
+  // Deep-merge: GLOBAL < activity < tenant, by route and control id.
   const mergedMap = new Map();
   for (const p of globalPages) {
     if (p && p.route) mergedMap.set(p.route, p);
+  }
+  for (const p of activityPages) {
+    if (p && p.route) mergedMap.set(p.route, mergePageControl(mergedMap.get(p.route), p));
   }
   for (const p of tenantPages) {
     if (p && p.route) {
@@ -577,7 +663,7 @@ async function loadEffectiveFullControl(db, tenantId) {
   }
 
   // Auto-discovered controls enrich the catalog without overriding admin edits.
-  for (const scope of ['GLOBAL', tenantId].filter((s) => s && s !== 'GLOBAL')) {
+  for (const scope of ['GLOBAL', activityScope, tenantId].filter((s) => s && s !== 'GLOBAL')) {
     const discoveredRow = await db.get(
       'SELECT catalog_json FROM platform_discovered_controls WHERE scope_tenant_id = ?',
       [scope]
@@ -622,6 +708,7 @@ async function loadEffectiveFullControl(db, tenantId) {
   }
 
   return {
+    activityId: activityId || null,
     pageControls: normalizedPages,
     updatePolicy,
     updatedAt: tenantRow?.updated_at || globalRow?.updated_at || null,
@@ -639,6 +726,8 @@ router.get(
       const db = getDb();
       await ensureTables(db);
       const scopeTenantId = String(req.query.scopeTenantId || 'GLOBAL');
+      const scopeError = await validateControlScope(db, scopeTenantId);
+      if (scopeError) return res.status(400).json({ error: scopeError });
       const row = await db.get(
         'SELECT configs_json, updated_at FROM platform_page_controls WHERE scope_tenant_id = ?',
         [scopeTenantId]
@@ -681,7 +770,13 @@ router.put(
       const db = getDb();
       await ensureTables(db);
       const scopeTenantId = String(req.body?.scopeTenantId || 'GLOBAL');
+      const scopeError = await validateControlScope(db, scopeTenantId);
+      if (scopeError) return res.status(400).json({ error: scopeError });
       const pages = Array.isArray(req.body?.pages) ? req.body.pages : [];
+      const invalidRoute = pages.find((page) => !isCatalogRoute(String(page?.route || '')));
+      if (invalidRoute) {
+        return res.status(400).json({ error: `Route is not in the app catalog: ${String(invalidRoute.route || '')}` });
+      }
       
       // Validate and normalize page configs to ensure new fields exist
       const normalizedPages = pages.map((page) => ({
@@ -715,9 +810,31 @@ router.put(
          ON CONFLICT(scope_tenant_id) DO UPDATE SET configs_json = excluded.configs_json, updated_at = excluded.updated_at`,
         [scopeTenantId, JSON.stringify(normalizedPages), now]
       );
-      // Broadcast to connected devices if this is a tenant-specific update
-      if (scopeTenantId !== 'GLOBAL') {
-        broadcastPageControls(scopeTenantId, normalizedPages);
+      // Broadcast the effective inherited merge, never an isolated scope payload.
+      let affectedTenantIds = [];
+      if (scopeTenantId === 'GLOBAL') {
+        const tenants = await db.all('SELECT id FROM platform_tenants WHERE status != ?', ['ARCHIVED']);
+        affectedTenantIds = tenants.map((tenant) => String(tenant.id));
+      } else if (activityScopeId(scopeTenantId)) {
+        const activityId = activityScopeId(scopeTenantId);
+        const rows = await db.all(
+          `SELECT p.tenant_id
+             FROM platform_tenant_activity p
+             JOIN (
+               SELECT tenant_id, MAX(version) AS max_version
+               FROM platform_tenant_activity
+               GROUP BY tenant_id
+             ) latest ON latest.tenant_id = p.tenant_id AND latest.max_version = p.version
+            WHERE p.activity_id = ?`,
+          [activityId]
+        );
+        affectedTenantIds = rows.map((row) => String(row.tenant_id));
+      } else {
+        affectedTenantIds = [scopeTenantId];
+      }
+      for (const tenantId of affectedTenantIds) {
+        const effective = await loadEffectiveFullControl(db, tenantId);
+        broadcastPageControls(tenantId, effective.pageControls);
       }
       res.json({ ok: true, scopeTenantId, count: normalizedPages.length, updatedAt: now });
     } catch (err) {
@@ -738,7 +855,33 @@ router.delete(
       if (!scopeTenantId || scopeTenantId === 'GLOBAL') {
         return res.status(400).json({ error: 'Cannot delete GLOBAL scope' });
       }
+      const scopeError = await validateControlScope(db, scopeTenantId);
+      if (scopeError) return res.status(400).json({ error: scopeError });
       await db.run('DELETE FROM platform_page_controls WHERE scope_tenant_id = ?', [scopeTenantId]);
+
+      let affectedTenantIds = [];
+      const deletedActivityId = activityScopeId(scopeTenantId);
+      if (deletedActivityId) {
+        const rows = await db.all(
+          `SELECT p.tenant_id
+             FROM platform_tenant_activity p
+             JOIN (
+               SELECT tenant_id, MAX(version) AS max_version
+               FROM platform_tenant_activity
+               GROUP BY tenant_id
+             ) latest ON latest.tenant_id = p.tenant_id AND latest.max_version = p.version
+            WHERE p.activity_id = ?`,
+          [deletedActivityId]
+        );
+        affectedTenantIds = rows.map((row) => String(row.tenant_id));
+      } else {
+        affectedTenantIds = [scopeTenantId];
+      }
+
+      for (const tenantId of affectedTenantIds) {
+        const effective = await loadEffectiveFullControl(db, tenantId);
+        broadcastPageControls(tenantId, effective.pageControls);
+      }
       res.json({ ok: true, scopeTenantId, reset: true });
     } catch (err) {
       next(err);
@@ -882,7 +1025,13 @@ router.put(
       const db = getDb();
       await ensureTables(db);
       const scopeTenantId = String(req.body?.scopeTenantId || 'GLOBAL');
+      const scopeError = await validateControlScope(db, scopeTenantId);
+      if (scopeError) return res.status(400).json({ error: scopeError });
       const catalog = Array.isArray(req.body?.catalog) ? req.body.catalog : [];
+      const invalidRoute = catalog.find((entry) => !isCatalogRoute(String(entry?.route || '')));
+      if (invalidRoute) {
+        return res.status(400).json({ error: `Route is not in the app catalog: ${String(invalidRoute.route || '')}` });
+      }
       
       // Normalize catalog entries to ensure new fields exist
       const normalizedCatalog = catalog.map((entry) => ({
@@ -923,6 +1072,8 @@ router.get(
       const db = getDb();
       await ensureTables(db);
       const scopeTenantId = String(req.query.scopeTenantId || 'GLOBAL');
+      const scopeError = await validateControlScope(db, scopeTenantId);
+      if (scopeError) return res.status(400).json({ error: scopeError });
       const row = await db.get(
         'SELECT catalog_json, discovered_at FROM platform_discovered_controls WHERE scope_tenant_id = ?',
         [scopeTenantId]

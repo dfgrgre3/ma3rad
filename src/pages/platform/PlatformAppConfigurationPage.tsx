@@ -1,3 +1,4 @@
+import { GlobalAppConfigPanel } from './components/CentralExtraPanels';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Cpu,
@@ -799,6 +800,7 @@ export const PlatformAppConfigurationPage: React.FC = () => {
 
         </div>
       )}
+      <GlobalAppConfigPanel />
     </div>
   );
 };

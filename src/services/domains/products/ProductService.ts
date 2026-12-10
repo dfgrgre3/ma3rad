@@ -618,6 +618,28 @@ export class ProductService {
     return rows.length > 0 ? hydrateItemsMasterFields(unscaleMoneyRow(rows[0], PRODUCT_MONEY_FIELDS)) : null;
   }
 
+  /** Returns a duplicate-code message when sku/barcode already belong to another product or variant. */
+  public findCodeConflict(sku: string, barcode: string, excludeProductId?: string): string | null {
+    const codes = [sku.trim(), barcode.trim()].filter(Boolean);
+    if (codes.length === 0) return null;
+    const marks = codes.map(() => '?').join(',');
+    const params = excludeProductId ? [excludeProductId] : [];
+    const rows = this.db.query<{ name: string; sku: string; barcode: string }>(
+      `SELECT name, sku, barcode FROM products
+       WHERE (sku IN (${marks}) OR barcode IN (${marks}))${excludeProductId ? ' AND id <> ?' : ''} LIMIT 1`,
+      [...codes, ...codes, ...params],
+    );
+    if (rows[0]) {
+      const field = codes.includes(rows[0].sku) ? 'كود الصنف' : 'الباركود';
+      return `${field} مستخدم بالفعل في الصنف "${rows[0].name}".`;
+    }
+    const variant = this.db.query<{ sku: string }>(
+      `SELECT sku FROM product_variants WHERE (sku IN (${marks}) OR barcode IN (${marks}))${excludeProductId ? ' AND parent_product_id <> ?' : ''} LIMIT 1`,
+      [...codes, ...codes, ...params],
+    );
+    return variant[0] ? 'الكود أو الباركود مستخدم بالفعل في أحد أنواع الأصناف (Variants).' : null;
+  }
+
   public generateNextBarcode(currentValue = ''): string {
     PermissionService.require(AuthService.requireAuth(), 'ui.products.catalog.create');
     const rows = this.db.query<{ barcode: string; sku: string }>(

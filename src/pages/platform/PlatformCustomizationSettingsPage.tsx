@@ -1,3 +1,4 @@
+import { GlobalCustomizationPanel } from './components/CentralExtraPanels';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { DataTable } from '../../components/ui/DataTable';
 import {
@@ -18,6 +19,8 @@ import {
   ShieldAlert,
   Search,
   Rocket,
+  Palette,
+  Sparkles,
 } from 'lucide-react';
 import { platformAdminService } from '../../services/domains/platform/PlatformAdminService';
 import { CentralUnsupportedNotice } from './components/CentralUnsupportedNotice';
@@ -30,6 +33,7 @@ import type {
   PlatformUiProfile,
   PlatformTenantUiCustomization,
   PlatformTenantUiVersion,
+  PlatformUiThemeSettings,
   FormFieldRule,
 } from '../../services/domains/platform/platformTypes';
 import { Button } from '../../components/ui/Button';
@@ -37,7 +41,56 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { EmptyState, formatDateTime, inputClass } from './components/PlatformUI';
 
 import { useToast } from '../../components/ui/Toast';
-type CustomizationTab = 'pages' | 'actions' | 'fields' | 'profiles' | 'history';
+type CustomizationTab = 'pages' | 'actions' | 'fields' | 'appearance' | 'profiles' | 'history';
+
+const DEFAULT_THEME_SETTINGS: Required<PlatformUiThemeSettings> = {
+  primaryColor: '#059669',
+  fontFamily: 'cairo',
+  fontSize: 'normal',
+  layoutDensity: 'comfortable',
+  sidebarStyle: 'default',
+  borderRadius: 'rounded',
+};
+
+const COLOR_PRESETS = [
+  { id: '#059669', label: 'زمردي' },
+  { id: '#2563eb', label: 'أزرق' },
+  { id: '#7c3aed', label: 'بنفسجي' },
+  { id: '#d97706', label: 'كهرماني' },
+  { id: '#dc2626', label: 'قرمزي' },
+  { id: '#334155', label: 'رمادي داكن' },
+];
+
+const FONT_OPTIONS: Array<{ value: NonNullable<PlatformUiThemeSettings['fontFamily']>; label: string }> = [
+  { value: 'cairo', label: 'Cairo (افتراضي)' },
+  { value: 'tajawal', label: 'Tajawal' },
+  { value: 'ibm-plex', label: 'IBM Plex Sans Arabic' },
+  { value: 'system', label: 'خط النظام الافتراضي' },
+];
+
+const FONT_SIZE_OPTIONS: Array<{ value: NonNullable<PlatformUiThemeSettings['fontSize']>; label: string }> = [
+  { value: 'compact', label: 'صغير (مدمج)' },
+  { value: 'normal', label: 'قياسي' },
+  { value: 'large', label: 'كبير' },
+];
+
+const DENSITY_OPTIONS: Array<{ value: NonNullable<PlatformUiThemeSettings['layoutDensity']>; label: string }> = [
+  { value: 'compact', label: 'مدمج (بيانات أكثر)' },
+  { value: 'comfortable', label: 'مريح (افتراضي)' },
+  { value: 'spacious', label: 'واسع' },
+];
+
+const SIDEBAR_OPTIONS: Array<{ value: NonNullable<PlatformUiThemeSettings['sidebarStyle']>; label: string }> = [
+  { value: 'default', label: 'قائمة كاملة' },
+  { value: 'compact', label: 'قائمة مدمجة' },
+  { value: 'icons-only', label: 'أيقونات فقط' },
+];
+
+const RADIUS_OPTIONS: Array<{ value: NonNullable<PlatformUiThemeSettings['borderRadius']>; label: string }> = [
+  { value: 'sharp', label: 'حواف حادة' },
+  { value: 'rounded', label: 'حواف دائرية' },
+  { value: 'pill', label: 'حواف ناعمة جداً' },
+];
 
 // Tenant pages catalogue — derived from the real route/registry config
 // (config/tenantPageCatalog) so it never drifts from the actual app routes.
@@ -84,10 +137,13 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
   const [hiddenActions, setHiddenActions] = useState<string[]>([]);
   const [customLabels, setCustomLabels] = useState<Record<string, string>>({});
   const [formFieldRules, setFormFieldRules] = useState<Record<string, FormFieldRule>>({});
+  const [themeSettings, setThemeSettings] = useState<PlatformUiThemeSettings>(DEFAULT_THEME_SETTINGS);
+  const [savedSnapshot, setSavedSnapshot] = useState<string>('');
   const [currentVersion, setCurrentVersion] = useState<number>(1);
   const [selectedProfileId, setSelectedProfileId] = useState<string>('');
   const [versions, setVersions] = useState<PlatformTenantUiVersion[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [fieldsSearch, setFieldsSearch] = useState<string>('');
   const [loadError, setLoadError] = useState<string | null>(null);
   const savedTimerRef = React.useRef<number | null>(null);
 
@@ -132,11 +188,30 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
       }
 
       const row = (data ?? {}) as Record<string, unknown>;
-      setHiddenPages((row.hiddenPages as string[] | undefined) ?? []);
-      setHiddenActions((row.hiddenActions as string[] | undefined) ?? []);
-      setCustomLabels((row.customLabels as Record<string, string> | undefined) ?? {});
-      setFormFieldRules((row.formFieldRules as Record<string, FormFieldRule> | undefined) ?? {});
-      setSelectedProfileId(String(row.profileId ?? ''));
+      const nextHiddenPages = (row.hiddenPages as string[] | undefined) ?? [];
+      const nextHiddenActions = (row.hiddenActions as string[] | undefined) ?? [];
+      const nextCustomLabels = (row.customLabels as Record<string, string> | undefined) ?? {};
+      const nextFormFieldRules = (row.formFieldRules as Record<string, FormFieldRule> | undefined) ?? {};
+      const nextThemeSettings: PlatformUiThemeSettings = {
+        ...DEFAULT_THEME_SETTINGS,
+        ...((row.themeSettings as PlatformUiThemeSettings | undefined) ?? {}),
+      };
+      const nextProfileId = String(row.profileId ?? '');
+
+      setHiddenPages(nextHiddenPages);
+      setHiddenActions(nextHiddenActions);
+      setCustomLabels(nextCustomLabels);
+      setFormFieldRules(nextFormFieldRules);
+      setThemeSettings(nextThemeSettings);
+      setSelectedProfileId(nextProfileId);
+      setSavedSnapshot(JSON.stringify({
+        profileId: nextProfileId,
+        hiddenPages: nextHiddenPages,
+        hiddenActions: nextHiddenActions,
+        customLabels: nextCustomLabels,
+        formFieldRules: nextFormFieldRules,
+        themeSettings: nextThemeSettings,
+      }));
       setCurrentVersion(Number(row.version ?? 1) || 1);
       setVersions(vList);
       setLoadError(null);
@@ -183,6 +258,19 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
     });
   };
 
+  const handleToggleFieldRequired = (fieldId: string) => {
+    setFormFieldRules((prev) => {
+      const current = prev[fieldId] ?? { visible: true };
+      return {
+        ...prev,
+        [fieldId]: {
+          ...current,
+          required: !current.required,
+        },
+      };
+    });
+  };
+
   const handleApplyProfile = (profile: PlatformUiProfile) => {
     if (!canManageCustomization) { toast.warning('لا تملك صلاحية تخصيص الواجهة'); return; }
     if (!confirm(`هل تريد تطبيق قالب "${profile.name}" على هذا العميل؟ سيتم استبدال تخصيصات الصفحات والأزرار الحالية.`)) return;
@@ -190,6 +278,7 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
     setHiddenActions(profile.hiddenActions);
     setCustomLabels(profile.customLabels);
     setFormFieldRules(profile.formFieldRules);
+    setThemeSettings({ ...DEFAULT_THEME_SETTINGS, ...(profile.themeSettings ?? {}) });
     setSelectedProfileId(profile.id);
   };
 
@@ -206,6 +295,7 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
         hiddenActions,
         customLabels,
         formFieldRules,
+        themeSettings,
       };
 
       let updated: { version?: number };
@@ -257,6 +347,37 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
       (p) => p.label.toLowerCase().includes(q) || p.path.toLowerCase().includes(q) || p.category.toLowerCase().includes(q)
     );
   }, [searchQuery]);
+
+  const filteredFields = useMemo(() => {
+    if (!fieldsSearch) return SYSTEM_FIELDS;
+    const q = fieldsSearch.toLowerCase();
+    return SYSTEM_FIELDS.filter(
+      (f) => f.label.toLowerCase().includes(q) || f.module.toLowerCase().includes(q) || f.id.toLowerCase().includes(q)
+    );
+  }, [fieldsSearch]);
+
+  const hasUnsavedChanges = useMemo(() => {
+    if (!savedSnapshot) return false;
+    const current = JSON.stringify({
+      profileId: selectedProfileId,
+      hiddenPages,
+      hiddenActions,
+      customLabels,
+      formFieldRules,
+      themeSettings,
+    });
+    return current !== savedSnapshot;
+  }, [savedSnapshot, selectedProfileId, hiddenPages, hiddenActions, customLabels, formFieldRules, themeSettings]);
+
+  const handleShowAllFilteredPages = () => {
+    const filteredPaths = new Set(filteredPages.map((p) => p.path));
+    setHiddenPages((prev) => prev.filter((p) => !filteredPaths.has(p)));
+  };
+
+  const handleHideAllFilteredPages = () => {
+    const filteredPaths = filteredPages.map((p) => p.path);
+    setHiddenPages((prev) => Array.from(new Set([...prev, ...filteredPaths])));
+  };
 
   return (
     <div className="space-y-6">
@@ -322,6 +443,12 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-4 text-xs">
+          {hasUnsavedChanges && !savedSuccess && (
+            <span className="flex items-center gap-1.5 text-warning font-semibold bg-warning/15 px-3 py-1.5 rounded-lg border border-warning/30">
+              <AlertTriangle className="w-4 h-4" />
+              تغييرات غير محفوظة
+            </span>
+          )}
           {savedSuccess && (
             <span className="flex items-center gap-1.5 text-success font-semibold bg-success/40 px-3 py-1.5 rounded-lg border border-success/40">
               <CheckCircle2 className="w-4 h-4" />
@@ -364,6 +491,15 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
           حقول نماذج الإدخال
         </button>
         <button
+          onClick={() => setActiveTab('appearance')}
+          className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
+            activeTab === 'appearance' ? 'border-success text-success' : 'border-transparent text-muted hover:text-muted'
+          }`}
+        >
+          <Palette className="w-4 h-4" />
+          المظهر والألوان والخطوط
+        </button>
+        <button
           onClick={() => setActiveTab('profiles')}
           className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
             activeTab === 'profiles' ? 'border-success text-success' : 'border-transparent text-muted hover:text-muted'
@@ -398,9 +534,21 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
                 className={`${inputClass} pr-9`}
               />
             </div>
-            <div className="text-xs text-muted">
-              المخفية: <span className="text-danger font-semibold">{hiddenPages.length}</span> | 
-              الظاهرة: <span className="text-success font-semibold">{SYSTEM_PAGES.length - hiddenPages.length}</span>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
+              <div>
+                المخفية: <span className="text-danger font-semibold">{hiddenPages.length}</span> | 
+                الظاهرة: <span className="text-success font-semibold">{SYSTEM_PAGES.length - hiddenPages.length}</span>
+              </div>
+              {canManageCustomization && filteredPages.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <Button variant="secondary" size="sm" onClick={handleShowAllFilteredPages}>
+                    إظهار الكل
+                  </Button>
+                  <Button variant="danger" size="sm" onClick={handleHideAllFilteredPages}>
+                    إخفاء الكل
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -516,14 +664,26 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
       {/* ─── TAB 3: Form Fields ─────────────────────────────────────────────────── */}
       {activeTab === 'fields' && (
         <div className="space-y-3">
-          <div className="text-xs text-muted mb-2">
-            التحكم في الحقول الإضافية غير الإلزامية في بطاقات الأصناف ونماذج الفواتير:
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-primary/40 p-3 rounded-lg border border-line-strong">
+            <div className="text-xs text-muted">
+              التحكم في الحقول الإضافية في بطاقات الأصناف ونماذج الفواتير:
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="w-4 h-4 absolute right-3 top-3 text-muted" />
+              <input
+                type="text"
+                placeholder="بحث في الحقول..."
+                value={fieldsSearch}
+                onChange={(e) => setFieldsSearch(e.target.value)}
+                className={`${inputClass} pr-9`}
+              />
+            </div>
           </div>
 
           <div className="overflow-x-auto bg-primary/40 rounded-lg border border-line-strong">
             <DataTable
             ariaLabel="حقول النماذج القابلة للتخصيص"
-            rows={SYSTEM_FIELDS}
+            rows={filteredFields}
             rowKey={(field) => String(field.id)}
             tableClassName="text-sm"
             rowClassName={() => 'transition-colors hover:bg-primary/20'}
@@ -538,6 +698,24 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
                     <span className="rounded border border-success/20 bg-success/10 px-2.5 py-0.5 text-xs text-success">مُفعل وظاهر</span>
                   ) : (
                     <span className="rounded bg-primary px-2.5 py-0.5 text-xs text-muted">مخفي</span>
+                  );
+                },
+              },
+              {
+                key: 'required', header: 'إلزامي',
+                render: (field) => {
+                  const rule = formFieldRules[field.id] ?? { visible: true };
+                  return canManageCustomization ? (
+                    <Button
+                      variant={rule.required ? 'primary' : 'secondary'}
+                      size="sm"
+                      disabled={!rule.visible}
+                      onClick={() => handleToggleFieldRequired(field.id)}
+                    >
+                      {rule.required ? 'إلزامي' : 'اختياري'}
+                    </Button>
+                  ) : (
+                    <span className="text-xs text-muted">{rule.required ? 'إلزامي' : 'اختياري'}</span>
                   );
                 },
               },
@@ -558,6 +736,185 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
               },
             ]}
           />
+          </div>
+        </div>
+      )}
+
+      {/* ─── TAB 3.5: Appearance, Colors, Fonts & Layout ────────────────────────── */}
+      {activeTab === 'appearance' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-primary/40 p-3 rounded-lg border border-line-strong">
+            <div className="text-xs text-muted">
+              تخصيص الألوان، الخطوط، كثافة العرض، ونمط القائمة الجانبية لواجهة العميل:
+            </div>
+            {canManageCustomization && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setThemeSettings(DEFAULT_THEME_SETTINGS)}
+              >
+                <RotateCcw className="w-3.5 h-3.5 ml-1" />
+                استعادة المظهر الافتراضي
+              </Button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Primary Color */}
+              <div className="bg-primary/60 p-4 rounded-xl border border-line-strong space-y-3">
+                <label className="text-xs font-semibold text-muted block">اللون الأساسي للنظام</label>
+                <div className="flex flex-wrap items-center gap-2">
+                  {COLOR_PRESETS.map((c) => {
+                    const active = (themeSettings.primaryColor || DEFAULT_THEME_SETTINGS.primaryColor) === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        disabled={!canManageCustomization}
+                        onClick={() => setThemeSettings((prev) => ({ ...prev, primaryColor: c.id }))}
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition-all ${
+                          active ? 'border-success bg-success/10 font-semibold' : 'border-line-strong hover:border-success/40'
+                        }`}
+                      >
+                        <span className="w-3.5 h-3.5 rounded-full inline-block" style={{ backgroundColor: c.id }} />
+                        {c.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="color"
+                    disabled={!canManageCustomization}
+                    value={themeSettings.primaryColor || DEFAULT_THEME_SETTINGS.primaryColor}
+                    onChange={(e) => setThemeSettings((prev) => ({ ...prev, primaryColor: e.target.value }))}
+                    className="w-8 h-8 rounded cursor-pointer border border-line-strong bg-transparent"
+                  />
+                  <span className="text-xs font-mono text-muted">{themeSettings.primaryColor || DEFAULT_THEME_SETTINGS.primaryColor}</span>
+                </div>
+              </div>
+
+              {/* Font Family & Size */}
+              <div className="bg-primary/60 p-4 rounded-xl border border-line-strong space-y-3">
+                <div>
+                  <label className="text-xs font-semibold text-muted block mb-1.5">نوع الخط</label>
+                  <select
+                    disabled={!canManageCustomization}
+                    value={themeSettings.fontFamily || DEFAULT_THEME_SETTINGS.fontFamily}
+                    onChange={(e) => setThemeSettings((prev) => ({ ...prev, fontFamily: e.target.value as PlatformUiThemeSettings['fontFamily'] }))}
+                    className={inputClass}
+                  >
+                    {FONT_OPTIONS.map((f) => (
+                      <option key={f.value} value={f.value}>{f.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-muted block mb-1.5">حجم الخط</label>
+                  <select
+                    disabled={!canManageCustomization}
+                    value={themeSettings.fontSize || DEFAULT_THEME_SETTINGS.fontSize}
+                    onChange={(e) => setThemeSettings((prev) => ({ ...prev, fontSize: e.target.value as PlatformUiThemeSettings['fontSize'] }))}
+                    className={inputClass}
+                  >
+                    {FONT_SIZE_OPTIONS.map((s) => (
+                      <option key={s.value} value={s.value}>{s.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Layout Density */}
+              <div className="bg-primary/60 p-4 rounded-xl border border-line-strong space-y-2">
+                <label className="text-xs font-semibold text-muted block">كثافة التخطيط (Layout Density)</label>
+                <select
+                  disabled={!canManageCustomization}
+                  value={themeSettings.layoutDensity || DEFAULT_THEME_SETTINGS.layoutDensity}
+                  onChange={(e) => setThemeSettings((prev) => ({ ...prev, layoutDensity: e.target.value as PlatformUiThemeSettings['layoutDensity'] }))}
+                  className={inputClass}
+                >
+                  {DENSITY_OPTIONS.map((d) => (
+                    <option key={d.value} value={d.value}>{d.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Sidebar & Border Radius */}
+              <div className="bg-primary/60 p-4 rounded-xl border border-line-strong space-y-3">
+                <div>
+                  <label className="text-xs font-semibold text-muted block mb-1.5">نمط القائمة الجانبية</label>
+                  <select
+                    disabled={!canManageCustomization}
+                    value={themeSettings.sidebarStyle || DEFAULT_THEME_SETTINGS.sidebarStyle}
+                    onChange={(e) => setThemeSettings((prev) => ({ ...prev, sidebarStyle: e.target.value as PlatformUiThemeSettings['sidebarStyle'] }))}
+                    className={inputClass}
+                  >
+                    {SIDEBAR_OPTIONS.map((s) => (
+                      <option key={s.value} value={s.value}>{s.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-muted block mb-1.5">استدارة الحواف</label>
+                  <select
+                    disabled={!canManageCustomization}
+                    value={themeSettings.borderRadius || DEFAULT_THEME_SETTINGS.borderRadius}
+                    onChange={(e) => setThemeSettings((prev) => ({ ...prev, borderRadius: e.target.value as PlatformUiThemeSettings['borderRadius'] }))}
+                    className={inputClass}
+                  >
+                    {RADIUS_OPTIONS.map((r) => (
+                      <option key={r.value} value={r.value}>{r.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Live Preview Card */}
+            <div className="bg-primary/60 p-4 rounded-xl border border-line-strong flex flex-col justify-between space-y-4">
+              <div className="flex items-center gap-2 text-xs font-semibold text-muted">
+                <Sparkles className="w-4 h-4 text-success" />
+                معاينة حية للمظهر
+              </div>
+              <div
+                className="p-4 border border-line-strong bg-primary/80 space-y-3"
+                style={{
+                  borderRadius:
+                    themeSettings.borderRadius === 'sharp'
+                      ? '4px'
+                      : themeSettings.borderRadius === 'pill'
+                      ? '20px'
+                      : '12px',
+                  fontSize:
+                    themeSettings.fontSize === 'compact'
+                      ? '12px'
+                      : themeSettings.fontSize === 'large'
+                      ? '15px'
+                      : '13px',
+                }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-muted">بطاقة معاينة</span>
+                  <span
+                    className="px-2.5 py-1 text-white text-[11px] font-semibold"
+                    style={{
+                      backgroundColor: themeSettings.primaryColor || DEFAULT_THEME_SETTINGS.primaryColor,
+                      borderRadius: themeSettings.borderRadius === 'sharp' ? '4px' : '999px',
+                    }}
+                  >
+                    زر أساسي
+                  </span>
+                </div>
+                <p className="text-muted text-xs leading-relaxed">
+                  الخط: <strong>{FONT_OPTIONS.find((f) => f.value === themeSettings.fontFamily)?.label}</strong> •
+                  الكثافة: <strong>{DENSITY_OPTIONS.find((d) => d.value === themeSettings.layoutDensity)?.label}</strong>
+                </p>
+              </div>
+              <div className="text-[11px] text-muted">
+                يتم حفظ هذه الإعدادات ومزامنتها مع ملف تخصيص العميل عند الضغط على "حفظ التخصيصات وتطبيقها".
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -645,6 +1002,7 @@ export const PlatformCustomizationSettingsPage: React.FC = () => {
           )}
         </div>
       )}
+      <GlobalCustomizationPanel />
     </div>
   );
 };
