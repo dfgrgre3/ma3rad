@@ -1,0 +1,45 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+release/
+build/
+*.tsbuildinfo
+
+# Git & IDE/agent metadata
+.git/
+.github/
+.vscode/
+.idea/
+.claude/
+.codex/
+.devin/
+.cloud-attachments/
+.freebuff/
+
+# Electron & non-web-app directories
+electron/
+.electron-data/
+central-server/
+
+# Tests, docs & temporary data
+e2e/
+e2e-data/
+test/
+test-results/
+playwright-report/
+blob-report/
+coverage/
+docs/
+tmpapp/
+
+# Environment & local databases
+.env
+.env.*
+!.env.example
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log

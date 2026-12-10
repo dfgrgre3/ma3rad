@@ -4,25 +4,9 @@
     "app": {
       "root": ".",
       "framework": "vite"
-    },
-    "sync-server": {
-      "root": "sync-server",
-      "runtime": "node",
-      "entrypoint": "vercel.js",
-      "functions": {
-        "vercel.js": {
-          "includeFiles": "schema.sql"
-        }
-      }
     }
   },
   "rewrites": [
-    {
-      "source": "/sync/(.*)",
-      "destination": {
-        "service": "sync-server"
-      }
-    },
     {
       "source": "/(.*)",
       "destination": {

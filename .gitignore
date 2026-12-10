@@ -108,3 +108,5 @@ e2e-data/ceramisys-e2e-d0qghf/DevToolsActivePort
 .env.example/
 .env.example/*
 central-server/.env.example
+.vercel
+.env*

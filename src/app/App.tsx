@@ -49,25 +49,30 @@ export const App: React.FC = () => {
   const [isInitializing, setIsInitializing] = useState(true);
   const [initProgress, setInitProgress] = useState(0);
 
+  const isDesktopApp = typeof window !== 'undefined' && Boolean(window.ceramisys);
+  const skipActivationGate = BYPASS_FIRST_RUN_ACTIVATION || !isDesktopApp;
+
   const [showSetup, setShowSetup] = useState(false);
   const [activationComplete, setActivationComplete] = useState(
-    BYPASS_FIRST_RUN_ACTIVATION
+    skipActivationGate
   );
   // activationChecked stays false until the stored credential read settles, so
   // the gate never flashes for an already-activated device.
   const [activationChecked, setActivationChecked] = useState(
-    BYPASS_FIRST_RUN_ACTIVATION
+    skipActivationGate
   );
   const [licenseBlocked, setLicenseBlocked] = useState(false);
-  const centralActive = activationComplete && !BYPASS_FIRST_RUN_ACTIVATION;
+  const centralActive = activationComplete && !skipActivationGate;
   // فحص الترخيص يعمل فعلياً: أي إيقاف/تعليق من لوحة المنصة ينعكس على جهاز العميل
   // خلال دورة الفحص الدورية. CentralLicenseService.validate() يتعامل مع انقطاع
   // الشبكة عبر فترة سمحة محدودة ويغلق الوصول فور رفض الخادم صلاحية الجهاز.
   const [licenseRetrying, setLicenseRetrying] = useState(false);
 
   useEffect(() => {
-    if (BYPASS_FIRST_RUN_ACTIVATION) {
-      setIsInitializing(false);
+    if (skipActivationGate) {
+      if (BYPASS_FIRST_RUN_ACTIVATION) {
+        setIsInitializing(false);
+      }
       return;
     }
 
@@ -492,7 +497,7 @@ export const App: React.FC = () => {
   // covers the fresh install (pre-login) and any stale session on a device
   // that lost its credential. Platform staff roles are exempt — they manage
   // the platform itself and use their own auth flow.
-  if (!BYPASS_FIRST_RUN_ACTIVATION) {
+  if (!skipActivationGate) {
     if (!activationChecked) {
       return (
         <main className="min-h-screen bg-surface-sunken text-ink">
