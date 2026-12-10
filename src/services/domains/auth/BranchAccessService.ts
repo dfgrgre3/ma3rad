@@ -2,6 +2,7 @@ import { DatabaseManager } from '../../../database/repositories/databaseManager'
 import { authSession } from './session';
 import { PermissionService } from './PermissionService';
 import type { User } from '../../../types';
+import { setAuditBranchResolver } from '../security/auditWriter';
 
 export interface BranchSqlScope {
   clause: string;
@@ -334,3 +335,8 @@ export class BranchAccessService {
     };
   }
 }
+
+// Audit rows carry the active branch; registered here so the writer stays dependency-free.
+setAuditBranchResolver(() => {
+  try { return new BranchAccessService().getCurrentBranchId(); } catch { return null; }
+});

@@ -43,10 +43,12 @@ import { getActivityRows } from '../../config/activityCatalog';
 import { centralPlatformClient } from '../../services/domains/platform/CentralPlatformClient';
 import { getCentralDataSourceState } from '../../hooks/platform/useCentralDataSource';
 import { usePlatformControl } from '../../contexts/PlatformControlContext';
+import { PageVersionsPanel } from './components/PageVersionsPanel';
 import {
   FullCatalogScannerService,
   onFullScanProgress,
   type FullScanProgress,
+  type FullScanResult,
 } from '../../services/domains/platform/FullCatalogScannerService';
 
 type ActiveTab = 'PAGES' | 'UPDATES' | 'COMMANDS' | 'TEMPLATES' | 'CHANGELOG';
@@ -72,10 +74,15 @@ export const PlatformFullControlPage: React.FC = () => {
     createdBy?: string;
     createdAt: string;
     completedAt?: string | null;
+    targetCount?: number;
+    reported?: number;
+    expiresAt?: string | null;
+    results?: Array<{ deviceId: string; deviceName: string | null; ok: boolean; message: string | null; reportedAt: string }>;
   }>>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [scanProgress, setScanProgress] = useState<FullScanProgress | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [lastScan, setLastScan] = useState<FullScanResult | null>(null);
   const [changelogEntries, setChangelogEntries] = useState<ChangeLogEntry[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterByType, setFilterByType] = useState<ControlType | 'all'>('all');
@@ -83,6 +90,7 @@ export const PlatformFullControlPage: React.FC = () => {
   const [undoStack, setUndoStack] = useState<PageControlConfig[][]>([]);
   const [redoStack, setRedoStack] = useState<PageControlConfig[][]>([]);
   const [showLivePreview, setShowLivePreview] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
 
   // Page, Button & Text Control state — declared before the undo/redo effect
   // below so the keyboard shortcut can reference it safely.
@@ -176,6 +184,11 @@ export const PlatformFullControlPage: React.FC = () => {
     void loadTenants();
     setPolicies(PlatformControlOverridesService.listTenantUpdatePolicies());
     setTemplates(PlatformControlOverridesService.listPageTemplates());
+    if (getCentralDataSourceState().active) {
+      void PlatformControlOverridesService.fetchTemplatesFromServer()
+        .then(setTemplates)
+        .catch(() => toast.error('تعذر تحميل القوالب المركزية — يُعرض آخر نسخة محفوظة محليًا.'));
+    }
     // Pull the authoritative policies from the central server (another admin
     // session may have changed them).
     void PlatformControlOverridesService.fetchTenantUpdatePoliciesFromServer().then((remote) => {
@@ -314,7 +327,9 @@ export const PlatformFullControlPage: React.FC = () => {
   };
 
   // ─── Template Handlers ────────────────────────────────────────────────────
-  const handleSaveAsTemplate = () => {
+  const isCentral = () => getCentralDataSourceState().active;
+
+  const handleSaveAsTemplate = async () => {
     if (!newTemplateName.trim() || !activePage) return;
     const template: PageTemplate = {
       id: `template-${Date.now()}`,
@@ -324,11 +339,21 @@ export const PlatformFullControlPage: React.FC = () => {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    PlatformControlOverridesService.savePageTemplate(template);
-    setTemplates(PlatformControlOverridesService.listPageTemplates());
+    try {
+      if (isCentral()) {
+        await PlatformControlOverridesService.saveTemplateToServer(template);
+        setTemplates(await PlatformControlOverridesService.fetchTemplatesFromServer());
+      } else {
+        PlatformControlOverridesService.savePageTemplate(template);
+        setTemplates(PlatformControlOverridesService.listPageTemplates());
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذر حفظ القالب');
+      return;
+    }
     setNewTemplateName('');
     setNewTemplateDescription('');
-    toast.success('تم حفظ القالب بنجاح');
+    toast.success(isCentral() ? 'تم حفظ القالب مركزيًا' : 'تم حفظ القالب بنجاح');
   };
 
   const handleApplyTemplate = (templateId: string) => {
@@ -336,7 +361,8 @@ export const PlatformFullControlPage: React.FC = () => {
     const success = PlatformControlOverridesService.applyTemplateToPage(
       activePage.route,
       templateId,
-      scopeTenantId
+      scopeTenantId,
+      isCentral() ? templates : undefined,
     );
     if (success) {
       const updatedPages = PlatformControlOverridesService.listPageConfigs(scopeTenantId);
@@ -347,9 +373,19 @@ export const PlatformFullControlPage: React.FC = () => {
     }
   };
 
-  const handleDeleteTemplate = (templateId: string) => {
-    PlatformControlOverridesService.deletePageTemplate(templateId);
-    setTemplates(PlatformControlOverridesService.listPageTemplates());
+  const handleDeleteTemplate = async (templateId: string) => {
+    try {
+      if (isCentral()) {
+        await PlatformControlOverridesService.deleteTemplateFromServer(templateId);
+        setTemplates(await PlatformControlOverridesService.fetchTemplatesFromServer());
+      } else {
+        PlatformControlOverridesService.deletePageTemplate(templateId);
+        setTemplates(PlatformControlOverridesService.listPageTemplates());
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذر حذف القالب');
+      return;
+    }
     toast.success('تم حذف القالب');
   };
 
@@ -651,8 +687,12 @@ export const PlatformFullControlPage: React.FC = () => {
                   setScanProgress({ phase: 'start' });
                   const result = await FullCatalogScannerService.scan(scopeTenantId);
                   setScanning(false);
+                  setLastScan(result);
                   if (result.ok) {
                     toast.success(`تم مسح ${result.pages} صفحة واكتشاف ${result.controls} عنصراً وإرسالها للسيرفر`);
+                    if (result.warnings?.length) {
+                      toast.warning(`${result.warnings.length} صفحة قد يكون اكتشافها ناقصًا — راجع تفاصيل المسح أسفل الأزرار`);
+                    }
                     const { merged, configs } = await PlatformControlOverridesService.mergeDiscoveredIntoPageConfigs(scopeTenantId);
                     if (merged > 0) {
                       setPages(configs);
@@ -729,14 +769,63 @@ export const PlatformFullControlPage: React.FC = () => {
               >
                 معاينة حية
               </Button>
+              {getCentralDataSourceState().active && (
+                <Button
+                  variant={showVersions ? 'primary' : 'secondary'}
+                  size="sm"
+                  onClick={() => setShowVersions(!showVersions)}
+                  title="سجل الإصدارات المركزي والاستعادة"
+                >
+                  الإصدارات
+                </Button>
+              )}
             </div>
           </div>
+
+          {showVersions && (
+            <PageVersionsPanel
+              scopeTenantId={scopeTenantId}
+              onRestored={() => {
+                dirtyScopesRef.current.delete(scopeTenantId);
+                delete scopeDraftsRef.current[scopeTenantId];
+                setScopeDirty(false);
+                void PlatformControlOverridesService.fetchPageConfigsFromServer(scopeTenantId).then((remote) => {
+                  if (remote) setPages(remote);
+                });
+              }}
+            />
+          )}
 
           {scanning && scanProgress?.phase === 'page' && (
             <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-[11px] font-semibold text-primary">
               جارٍ فحص: {scanProgress.route} — تم اكتشاف {scanProgress.current} من {scanProgress.total} صفحة
             </div>
           )}
+
+          {lastScan && (lastScan.warnings?.length || lastScan.positionalIds) ? (
+            <details className="rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-[11px] text-ink-secondary">
+              <summary className="cursor-pointer font-bold text-warning">
+                تفاصيل آخر مسح شامل: {lastScan.warnings?.length ?? 0} صفحة بحاجة لمراجعة
+                {lastScan.positionalIds ? ` · ${lastScan.positionalIds} عنصرًا بمعرّف موضعي هش` : ''}
+              </summary>
+              <ul className="mt-2 space-y-1">
+                {(lastScan.warnings ?? []).map((w) => (
+                  <li key={`${w.route}-${w.reason}`} className="flex flex-wrap gap-2">
+                    <span dir="ltr" className="font-mono">{w.route}</span>
+                    <span className="font-semibold">
+                      {w.reason === 'timeout' ? 'لم تستقر الصفحة قبل المهلة (قد تكون البيانات لم تُحمَّل)'
+                        : w.reason === 'redirected' ? `أُعيد توجيهها${w.detail ? ` إلى ${w.detail}` : ''} (صلاحية أو ترخيص؟)`
+                        : w.reason === 'empty' ? 'لم تُظهر عناصر (فارغة أو تحتاج بيانات)'
+                        : 'تعذر مسحها'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {lastScan.positionalIds ? (
+                <p className="mt-2 text-muted">العناصر بلا id أو name أو data-control-id تُعرَّف بترتيبها في الصفحة، وقد تنتقل تعديلاتها إلى عنصر آخر إذا تغيّر التخطيط. أضف data-control-id للعناصر المهمة.</p>
+              ) : null}
+            </details>
+          ) : null}
 
           {showLivePreview && (
             <div className="rounded-lg border border-success/30 bg-success/5 px-3 py-2 text-[11px] font-semibold text-success">
@@ -2394,6 +2483,7 @@ export const PlatformFullControlPage: React.FC = () => {
                       <th className="px-3 py-2">العميل</th>
                       <th className="px-3 py-2">الأمر</th>
                       <th className="px-3 py-2">الحالة</th>
+                      <th className="px-3 py-2">نتائج الأجهزة</th>
                       <th className="px-3 py-2">المنفّذ</th>
                       <th className="px-3 py-2">الوقت</th>
                     </tr>
@@ -2406,12 +2496,32 @@ export const PlatformFullControlPage: React.FC = () => {
                         <td className="px-3 py-2">
                           <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                             cmd.status === 'DONE' ? 'bg-success/15 text-success'
-                              : cmd.status === 'FAILED' ? 'bg-danger/15 text-danger'
-                                : cmd.status === 'CLAIMED' ? 'bg-warning/15 text-warning'
+                              : cmd.status === 'FAILED' || cmd.status === 'EXPIRED' ? 'bg-danger/15 text-danger'
+                                : cmd.status === 'CLAIMED' || cmd.status === 'PARTIAL' ? 'bg-warning/15 text-warning'
                                   : 'bg-surface-sunken text-muted'
                           }`}>
                             {cmd.status}
                           </span>
+                        </td>
+                        <td className="px-3 py-2 text-[10px]">
+                          {cmd.results && cmd.results.length > 0 ? (
+                            <details>
+                              <summary className="cursor-pointer font-bold">
+                                {cmd.reported}/{cmd.targetCount ?? 1} أجهزة ردّت
+                              </summary>
+                              <ul className="mt-1 space-y-0.5">
+                                {cmd.results.map((r) => (
+                                  <li key={r.deviceId} className={r.ok ? 'text-success' : 'text-danger'}>
+                                    {r.ok ? '✓' : '✗'} {r.deviceName || r.deviceId}{r.message ? ` — ${r.message}` : ''}
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          ) : (
+                            <span className="text-muted">
+                              {cmd.status === 'EXPIRED' ? 'انتهت المهلة دون رد' : `بانتظار الرد (0/${cmd.targetCount ?? 1})`}
+                            </span>
+                          )}
                         </td>
                         <td className="px-3 py-2 text-[10px]">{cmd.createdBy || '—'}</td>
                         <td className="px-3 py-2 text-[10px] text-muted">

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Search, CheckCircle2, XCircle, Play, Settings2 } from 'lucide-react';
+import { RefreshCw, Search, CheckCircle2, XCircle, Play, Settings2, FolderOpen, Paperclip } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, StatCard } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -12,7 +12,7 @@ import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { localDateString } from '../../../utils/shared/date';
 import {
   RestaurantProfitLeakService,
-  type LeakKind, type LeakStatus, type LeakThresholds, type ProfitLeakAlert,
+  type LeakCase, type LeakKind, type LeakStatus, type LeakThresholds, type ProfitLeakAlert,
 } from '../../../services/domains/restaurant/RestaurantProfitLeakService';
 import { createRoutedRestaurantProfitLeakService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
 
@@ -53,6 +53,31 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
   const [thresholds, setThresholds] = useState<LeakThresholds | null>(null);
   const [thresholdsOpen, setThresholdsOpen] = useState(false);
   const [detecting, setDetecting] = useState(false);
+  const [caseView, setCaseView] = useState<{ alert: ProfitLeakAlert; data: LeakCase } | null>(null);
+  const [users, setUsers] = useState<Array<{ id: string; fullName: string }>>([]);
+  const [caseForm, setCaseForm] = useState({ assignee: '', note: '', findings: '', decision: '', file: null as { data: string; name: string } | null });
+
+  const openCase = (alert: ProfitLeakAlert) => {
+    try {
+      setUsers(service.getAssignableUsers());
+      setCaseView({ alert, data: service.getCase(alert.id) });
+      setCaseForm({ assignee: '', note: '', findings: '', decision: '', file: null });
+    } catch (e) { toast.error('تعذر فتح ملف الحالة', e instanceof Error ? e.message : undefined); }
+  };
+  const caseAction = async (run: () => Promise<unknown>, ok: string) => {
+    if (!caseView) return;
+    try {
+      await run(); toast.success(ok); load();
+      setCaseView({ alert: caseView.alert, data: service.getCase(caseView.alert.id) });
+      setCaseForm((f) => ({ ...f, note: '', findings: '', decision: '', file: null }));
+    } catch (e) { toast.error('تعذر تنفيذ الإجراء', e instanceof Error ? e.message : undefined); }
+  };
+  const pickFile = (file?: File) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setCaseForm((f) => ({ ...f, file: { data: String(reader.result), name: file.name } }));
+    reader.readAsDataURL(file);
+  };
 
   const load = useCallback(() => {
     setLoading(true);
@@ -118,6 +143,7 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
     { key: 'status', header: 'الحالة', render: (r) => <span className={`rounded px-2 py-0.5 text-xs ${STATUS_CLASS[r.status]}`}>{STATUS_LABEL[r.status]}</span> },
     { key: 'actions', header: '', render: (r) => canManage ? (
       <div className="flex gap-1">
+        <Button size="sm" variant="ghost" iconOnly title="ملف التحقيق" leadingIcon={<FolderOpen size={14} />} onClick={() => openCase(r)} />
         {r.status === 'OPEN' && <Button size="sm" variant="secondary" onClick={() => changeStatus(r, 'ACKNOWLEDGED')}>استلام</Button>}
         {(r.status === 'OPEN' || r.status === 'ACKNOWLEDGED') && <>
           <Button size="sm" variant="primary" leadingIcon={<CheckCircle2 size={12} />} onClick={() => changeStatus(r, 'RESOLVED')}>معالج</Button>
@@ -193,6 +219,60 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
           />
         )}
       </Card>
+
+      <Modal open={!!caseView} onClose={() => setCaseView(null)} title={`ملف التحقيق — ${caseView?.alert.alertNumber ?? ''}`} size="lg"
+        footer={<Button variant="secondary" onClick={() => setCaseView(null)}>إغلاق</Button>}>
+        {caseView && (() => {
+          const closed = caseView.alert.status === 'RESOLVED' || caseView.alert.status === 'DISMISSED';
+          const inputCls = 'w-full rounded-lg border bg-surface px-3 py-2 text-sm';
+          return (
+            <div className="space-y-3 text-sm">
+              <div className="rounded-lg border bg-surface-muted/40 p-3">
+                <div className="font-bold">{caseView.alert.title}</div>
+                <div className="text-xs text-muted">{caseView.alert.details}</div>
+                <div className="mt-1 text-xs">المسؤول الحالي: <b>{caseView.data.assigneeName ?? 'غير معيّن'}</b>{caseView.data.closurePending && <span className="mr-2 rounded bg-warning-soft px-2 py-0.5 text-warning">طلب إغلاق بانتظار الاعتماد</span>}</div>
+              </div>
+              <div className="max-h-56 space-y-2 overflow-auto">
+                {caseView.data.events.length === 0 ? <div className="text-muted">لا توجد إجراءات بعد.</div> : caseView.data.events.map((e) => (
+                  <div key={e.id} className="rounded border p-2">
+                    <div className="flex justify-between text-xs text-muted"><span>{({ ASSIGN: 'تعيين', NOTE: 'ملاحظة', EVIDENCE: 'دليل', CLOSE_REQUEST: 'طلب إغلاق', CLOSE_APPROVED: 'اعتماد الإغلاق', CLOSE_REJECTED: 'رفض الإغلاق' } as const)[e.eventType]} · {e.actorName ?? '—'}</span><span>{new Date(e.createdAt).toLocaleString('ar-EG')}</span></div>
+                    {e.eventType === 'ASSIGN' && <div>إلى: {e.assigneeName}</div>}
+                    {e.body && <div>{e.body}</div>}
+                    {e.attachment && <a className="flex items-center gap-1 text-xs text-primary" href={e.attachment} download={e.attachmentName ?? 'evidence'}><Paperclip size={12} /> {e.attachmentName}</a>}
+                  </div>
+                ))}
+              </div>
+              {!closed && (
+                <>
+                  <div className="flex items-end gap-2">
+                    <div className="flex-1"><FormField label="تعيين مسؤول"><select className={inputCls} value={caseForm.assignee} onChange={(e) => setCaseForm({ ...caseForm, assignee: e.target.value })}><option value="">اختر…</option>{users.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}</select></FormField></div>
+                    <Button variant="secondary" disabled={!caseForm.assignee} onClick={() => caseAction(() => service.assign(caseView.alert.id, caseForm.assignee), 'تم التعيين')}>تعيين</Button>
+                  </div>
+                  <FormField label="ملاحظة / دليل"><input className={inputCls} value={caseForm.note} onChange={(e) => setCaseForm({ ...caseForm, note: e.target.value })} /></FormField>
+                  <div className="flex items-center gap-2">
+                    <input type="file" onChange={(e) => pickFile(e.target.files?.[0])} />
+                    <Button variant="secondary" disabled={!caseForm.note.trim() && !caseForm.file} onClick={() => caseAction(() => service.addNote(caseView.alert.id, caseForm.note, caseForm.file), 'تمت الإضافة')}>إضافة</Button>
+                  </div>
+                  {caseView.data.closurePending ? (
+                    <div className="space-y-2 rounded-lg border p-2">
+                      <FormField label="ملاحظة القرار (إلزامية عند الرفض)"><input className={inputCls} value={caseForm.decision} onChange={(e) => setCaseForm({ ...caseForm, decision: e.target.value })} /></FormField>
+                      <div className="flex gap-2">
+                        <Button variant="primary" onClick={() => caseAction(() => service.decideClosure(caseView.alert.id, true, caseForm.decision), 'أُغلقت الحالة')}>اعتماد الإغلاق</Button>
+                        <Button variant="ghost" onClick={() => caseAction(() => service.decideClosure(caseView.alert.id, false, caseForm.decision), 'أُعيدت للتحقيق')}>رفض</Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-end gap-2">
+                      <div className="flex-1"><FormField label="نتيجة التحقيق (لطلب الإغلاق)"><input className={inputCls} value={caseForm.findings} onChange={(e) => setCaseForm({ ...caseForm, findings: e.target.value })} /></FormField></div>
+                      <Button variant="primary" disabled={!caseForm.findings.trim()} onClick={() => caseAction(() => service.requestClosure(caseView.alert.id, caseForm.findings), 'أُرسل طلب الإغلاق للاعتماد')}>طلب إغلاق</Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })()}
+      </Modal>
 
       <Modal open={thresholdsOpen} onClose={() => setThresholdsOpen(false)} title="عتبات كشف التسريب" size="md">
         {thresholds && <div className="space-y-3">

@@ -23,9 +23,10 @@ export interface GiftCard {
   id: string; code: string; branchId: string; initialAmount: number; balance: number; status: GiftCardStatus;
   expiresAt: string | null; recipientName: string | null; purchaserName: string | null;
   issueMethod: 'CASH' | 'CARD'; notes: string | null; createdAt: string; expired: boolean;
+  frozen: boolean; frozenReason: string | null; frozenAt: string | null;
 }
 export interface GiftCardTxn {
-  id: string; cardId: string; type: 'ISSUE' | 'REDEEM' | 'CANCEL'; amount: number; balanceAfter: number;
+  id: string; cardId: string; type: 'ISSUE' | 'REDEEM' | 'CANCEL' | 'FREEZE' | 'UNFREEZE'; amount: number; balanceAfter: number;
   orderId: string | null; invoiceId: string | null; notes: string | null; createdAt: string;
 }
 export interface IssueGiftCardInput {
@@ -35,7 +36,7 @@ export interface IssueGiftCardInput {
 
 const CARD_SELECT = `SELECT id, code, branch_id AS branchId, initial_minor AS initialMinor, balance_minor AS balanceMinor, status,
   expires_at AS expiresAt, recipient_name AS recipientName, purchaser_name AS purchaserName, issue_method AS issueMethod,
-  notes, created_at AS createdAt FROM restaurant_gift_cards`;
+  notes, created_at AS createdAt, COALESCE(is_frozen, 0) AS isFrozen, frozen_reason AS frozenReason, frozen_at AS frozenAt FROM restaurant_gift_cards`;
 
 /**
  * بطاقات هدايا المطعم: البيع = التزام (مدين نقد/بنك، دائن 2108)،
@@ -51,6 +52,7 @@ export class RestaurantGiftCardService {
       status: r.status, expiresAt: r.expiresAt ?? null, recipientName: r.recipientName ?? null, purchaserName: r.purchaserName ?? null,
       issueMethod: r.issueMethod, notes: r.notes ?? null, createdAt: r.createdAt,
       expired: !!r.expiresAt && r.expiresAt < localDateString(),
+      frozen: Number(r.isFrozen) === 1, frozenReason: r.frozenReason ?? null, frozenAt: r.frozenAt ?? null,
     };
   }
 
@@ -149,6 +151,7 @@ export class RestaurantGiftCardService {
     const card = this.getByCode(code);
     if (!card) throw new Error('بطاقة الهدية غير موجودة.');
     if (card.status !== 'ACTIVE') throw new Error(`بطاقة الهدية غير فعالة (${card.status === 'REDEEMED' ? 'مستنفدة' : 'ملغاة'}).`);
+    if (card.frozen) throw new Error(`بطاقة الهدية مجمّدة${card.frozenReason ? `: ${card.frozenReason}` : ''}.`);
     if (card.expired) throw new Error('بطاقة الهدية منتهية الصلاحية.');
     if (minor(amount) > minor(card.balance)) throw new Error(`رصيد البطاقة (${card.balance}) لا يكفي المبلغ المطلوب (${amount}).`);
     return card;
@@ -224,6 +227,7 @@ export class RestaurantGiftCardService {
     const card = this.mapCard(row);
     this.branchAccess.requireBranchAccess(card.branchId, actor);
     if (card.status !== 'ACTIVE') throw new Error('لا يمكن إلغاء بطاقة غير فعالة.');
+    if (card.frozen) throw new Error('البطاقة مجمّدة — ارفع التجميد أولاً.');
     if (minor(card.balance) !== minor(card.initialAmount)) throw new Error('لا يمكن إلغاء بطاقة استُخدم جزء من رصيدها.');
     const shift = card.issueMethod === 'CASH' ? this.openShift(actor.id) : null;
     this.db.executeTransaction((tx) => {
@@ -248,6 +252,30 @@ export class RestaurantGiftCardService {
       }
     });
     audit(actor, 'إلغاء بطاقة هدية مطعم', card.id, { code: card.code, refunded: card.balance, reason: reason.trim() });
+    return this.getByCode(card.code)!;
+  }
+
+  /** تجميد/رفع تجميد بطاقة فعالة (لا حركة مالية — يُسجَّل في كشف الحركات والتدقيق). */
+  public setFrozen(cardId: string, frozen: boolean, reason?: string): GiftCard {
+    const actor = this.requireManage();
+    const row = this.db.query<any>(`${CARD_SELECT} WHERE id = ?`, [cardId])[0];
+    if (!row) throw new Error('بطاقة الهدية غير موجودة.');
+    const card = this.mapCard(row);
+    this.branchAccess.requireBranchAccess(card.branchId, actor);
+    if (card.status !== 'ACTIVE') throw new Error('لا يمكن تجميد بطاقة غير فعالة.');
+    if (frozen && !reason?.trim()) throw new Error('سبب التجميد مطلوب.');
+    if (card.frozen === frozen) throw new Error(frozen ? 'البطاقة مجمّدة بالفعل.' : 'البطاقة غير مجمّدة.');
+    this.db.executeTransaction((tx) => {
+      tx.run(`UPDATE restaurant_gift_cards SET is_frozen = ?, frozen_reason = ?, frozen_at = ? WHERE id = ?`,
+        [frozen ? 1 : 0, frozen ? reason!.trim() : null, frozen ? new Date().toISOString() : null, card.id]);
+      tx.run(
+        `INSERT INTO restaurant_gift_card_txns (id, card_id, type, amount_minor, balance_after_minor, notes, created_by)
+         VALUES (?, ?, ?, 0, ?, ?, ?)`,
+        [`gct_${uuidv4().replace(/-/g, '').slice(0, 12)}`, card.id, frozen ? 'FREEZE' : 'UNFREEZE', minor(card.balance),
+          frozen ? reason!.trim() : 'رفع التجميد', actor.id]
+      );
+    });
+    audit(actor, frozen ? 'تجميد بطاقة هدية مطعم' : 'رفع تجميد بطاقة هدية مطعم', card.id, { code: card.code, reason: reason ?? null });
     return this.getByCode(card.code)!;
   }
 

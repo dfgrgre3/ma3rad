@@ -4,13 +4,16 @@ import { BellRing, BellOff, RefreshCw } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
+import { Modal } from '../../../components/ui/Modal';
+import { useToast } from '../../../components/ui/Toast';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import {
   RestaurantAlertsService,
-  type AlertScan, type AlertSeverity, type DashboardAlert,
+  type AlertLogEntry, type AlertScan, type AlertSeverity, type AlertState, type DashboardAlert,
 } from '../../../services/domains/restaurant/RestaurantAlertsService';
+import { createRoutedRestaurantAlertsService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
 import { addLocalDays, localDateString } from '../../../utils/shared/date';
 
 type PeriodKey = 'today' | 'last7' | 'last30';
@@ -45,6 +48,16 @@ export const RestaurantAlertsCenterPage: React.FC = () => {
   const can = usePermission();
   const user = AuthService.getCurrentUser();
   const service = useMemo(() => new RestaurantAlertsService(), []);
+  const routed = useMemo(() => createRoutedRestaurantAlertsService(), []);
+  const toast = useToast();
+  const canHandle = can('restaurant.manage');
+  const [states, setStates] = useState<Record<string, AlertState>>({});
+  const [showClosed, setShowClosed] = useState(false);
+  const [users, setUsers] = useState<Array<{ id: string; fullName: string }>>([]);
+  const [handling, setHandling] = useState<{ alert: DashboardAlert; assignee: string; note: string } | null>(null);
+  const [logView, setLogView] = useState<{ title: string; entries: AlertLogEntry[] } | null>(null);
+  const LIFECYCLE_LABEL: Record<string, string> = { OPEN: 'مفتوح', ACKNOWLEDGED: 'قيد المعالجة', CLOSED: 'مغلق' };
+  const ACTION_LABEL: Record<string, string> = { FIRST_SEEN: 'ظهر', ACKNOWLEDGE: 'استلام', ASSIGN: 'تعيين', CLOSE: 'إغلاق', REOPEN: 'إعادة فتح' };
   const branchAccess = useMemo(() => new BranchAccessService(), []);
 
   const [period, setPeriod] = useState<PeriodKey>('today');
@@ -72,9 +85,11 @@ export const RestaurantAlertsCenterPage: React.FC = () => {
         const info = await window.ceramisys?.lanHost?.getInfo?.();
         if (info?.running) lanDevices = info.devices.filter((d) => !d.revoked);
       } catch { lanDevices = null; }
-      setScan(service.scan({
+      const result = service.scan({
         dateFrom: range.from, dateTo: range.to, canPurchase: can('purchases.create'), lanDevices,
-      }));
+      });
+      setScan(result);
+      try { setStates(await routed.syncStates(result.alerts.map((a) => a.id))); } catch { setStates(service.getStates()); }
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذر فحص التنبيهات.');
@@ -82,7 +97,7 @@ export const RestaurantAlertsCenterPage: React.FC = () => {
       setLoading(false);
       setSnoozed(loadSnoozed(user?.id));
     }
-  }, [period, service, can, user?.id]);
+  }, [period, service, routed, can, user?.id]);
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
@@ -112,8 +127,20 @@ export const RestaurantAlertsCenterPage: React.FC = () => {
   const visible: DashboardAlert[] = all.filter((a) =>
     (!severity || a.severity === severity)
     && (!owner || a.owner === owner)
-    && (showSnoozed || !snoozed[a.id]));
+    && (showSnoozed || !snoozed[a.id])
+    && (showClosed || states[a.id]?.status !== 'CLOSED'));
   const hiddenBySnooze = all.filter((a) => snoozed[a.id]).length;
+  const openHandling = (alert: DashboardAlert) => {
+    try { setUsers(service.getAssignableUsers()); } catch { setUsers([]); }
+    setHandling({ alert, assignee: states[alert.id]?.assigneeId ?? '', note: '' });
+  };
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    try { await fn(); toast.success(ok); setHandling(null); void refresh(); }
+    catch (e) { toast.error('تعذر تنفيذ الإجراء', e instanceof Error ? e.message : undefined); }
+  };
+  const showLog = (alert: DashboardAlert) => {
+    try { setLogView({ title: alert.title, entries: service.getLog(alert.id, 50) }); } catch (e) { toast.error('تعذر تحميل السجل', e instanceof Error ? e.message : undefined); }
+  };
   const time = scan ? new Date(scan.scannedAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '—';
 
   return (
@@ -157,6 +184,9 @@ export const RestaurantAlertsCenterPage: React.FC = () => {
           <option value="">كل الجهات المسؤولة</option>
           {owners.map((o) => <option key={o} value={o}>{o}</option>)}
         </select>
+        <label className="flex items-center gap-1 text-[11px] font-bold">
+          <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> إظهار المغلقة
+        </label>
         {hiddenBySnooze > 0 && (
           <label className="flex items-center gap-1 text-[11px] font-bold">
             <input type="checkbox" checked={showSnoozed} onChange={(e) => setShowSnoozed(e.target.checked)} />
@@ -190,11 +220,18 @@ export const RestaurantAlertsCenterPage: React.FC = () => {
                 <p className="mt-1 text-[11px] leading-5">{a.detail}</p>
                 <div className="mt-1 flex flex-wrap gap-x-3 text-[10px] opacity-80">
                   <span>الفرع: {branchName || '—'}</span>
-                  <span>الوقت: {time}</span>
-                  <span>المسؤول: {a.owner}</span>
+                  <span>ظهر: {states[a.id]?.firstSeenAt ? new Date(String(states[a.id].firstSeenAt).replace(' ', 'T') + 'Z').toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : time}</span>
+                  <span>الجهة: {a.owner}</span>
+                  {states[a.id] && <span>الحالة: <b>{LIFECYCLE_LABEL[states[a.id].status]}</b></span>}
+                  {states[a.id]?.assigneeName && <span>المسؤول: <b>{states[a.id].assigneeName}</b></span>}
                 </div>
+                {states[a.id]?.status === 'CLOSED' && states[a.id].closeNote && <p className="mt-1 text-[10px]">أُغلق: {states[a.id].closeNote}</p>}
                 <div className="mt-2 flex items-center gap-3">
                   <button className="text-[11px] font-bold underline" onClick={() => navigate(a.actionPath)}>{a.actionLabel}</button>
+                  {canHandle && states[a.id] && states[a.id].status !== 'CLOSED' && (
+                    <button className="text-[11px] font-bold underline" onClick={() => openHandling(a)}>معالجة</button>
+                  )}
+                  <button className="text-[11px] underline" onClick={() => showLog(a)}>السجل</button>
                   {isSnoozed ? (
                     <button className="text-[11px] underline" onClick={() => unsnooze(a.id)}>إلغاء التأجيل</button>
                   ) : (
@@ -208,6 +245,43 @@ export const RestaurantAlertsCenterPage: React.FC = () => {
           })}
         </div>
       )}
+
+      <Modal open={!!handling} onClose={() => setHandling(null)} title={`معالجة — ${handling?.alert.title ?? ''}`} size="md"
+        footer={<Button variant="secondary" onClick={() => setHandling(null)}>إلغاء</Button>}>
+        {handling && (
+          <div className="space-y-3 text-sm">
+            {states[handling.alert.id]?.status === 'OPEN' && (
+              <Button size="sm" variant="secondary" onClick={() => run(() => routed.acknowledge(handling.alert.id), 'تم الاستلام')}>استلام التنبيه</Button>
+            )}
+            <div className="flex items-end gap-2">
+              <label className="flex-1 text-xs">تعيين مسؤول
+                <select className="mt-1 w-full rounded-lg border bg-surface px-3 py-2 text-sm" value={handling.assignee} onChange={(e) => setHandling({ ...handling, assignee: e.target.value })}>
+                  <option value="">اختر…</option>{users.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}
+                </select>
+              </label>
+              <Button size="sm" variant="secondary" disabled={!handling.assignee} onClick={() => run(() => routed.assign(handling.alert.id, handling.assignee), 'تم التعيين')}>تعيين</Button>
+            </div>
+            <label className="block text-xs">ما تم لمعالجة التنبيه (إلزامي للإغلاق)
+              <input className="mt-1 w-full rounded-lg border bg-surface px-3 py-2 text-sm" value={handling.note} onChange={(e) => setHandling({ ...handling, note: e.target.value })} />
+            </label>
+            <Button size="sm" variant="primary" disabled={!handling.note.trim()} onClick={() => run(() => routed.close(handling.alert.id, handling.note), 'أُغلق التنبيه')}>إغلاق التنبيه</Button>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!logView} onClose={() => setLogView(null)} title={`سجل المعالجة — ${logView?.title ?? ''}`} size="md"
+        footer={<Button variant="secondary" onClick={() => setLogView(null)}>إغلاق</Button>}>
+        {logView && (logView.entries.length === 0 ? <div className="text-sm text-muted">لا يوجد سجل.</div> : (
+          <ul className="space-y-2 text-sm">
+            {logView.entries.map((e) => (
+              <li key={e.id} className="rounded border p-2">
+                <div className="flex justify-between text-xs text-muted"><b>{ACTION_LABEL[e.action]}{e.assigneeName ? ` → ${e.assigneeName}` : ''}</b><span>{new Date(String(e.createdAt).replace(' ', 'T') + 'Z').toLocaleString('ar-EG')}</span></div>
+                <div className="text-xs">{e.actorName ?? 'النظام'}{e.note ? ` — ${e.note}` : ''}</div>
+              </li>
+            ))}
+          </ul>
+        ))}
+      </Modal>
     </div>
   );
 };

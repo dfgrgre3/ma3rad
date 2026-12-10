@@ -10,13 +10,16 @@ import { LoadingState } from '../../../components/ui/StateViews';
 import { useToast } from '../../../components/ui/Toast';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import {
-  RestaurantTaskService,
+  RESTAURANT_TASK_CATEGORIES,
   type RestaurantTask,
+  type RestaurantTaskRecurrence,
+  type RestaurantTaskPriority,
   type RestaurantTaskEmployee,
   type RestaurantTaskEvidence,
   type RestaurantTaskStatus,
 } from '../../../services/domains/restaurant/RestaurantTaskService';
 import { createRoutedRestaurantTaskService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
+import { AuthService } from '../../../services/domains/auth/AuthService';
 import { isLanClient } from '../../../services/domains/lan/LanClientService';
 
 const STATUS: Record<RestaurantTaskStatus, { label: string; className: string }> = {
@@ -27,7 +30,22 @@ const STATUS: Record<RestaurantTaskStatus, { label: string; className: string }>
   CANCELLED: { label: 'ملغاة', className: 'bg-muted/40 text-muted' },
 };
 
+const PRIORITY: Record<RestaurantTaskPriority, { label: string; className: string }> = {
+  LOW: { label: 'منخفضة', className: 'bg-muted/40 text-muted' },
+  NORMAL: { label: 'عادية', className: 'bg-primary/10 text-primary' },
+  HIGH: { label: 'مرتفعة', className: 'bg-warning-soft text-warning' },
+  URGENT: { label: 'عاجلة', className: 'bg-danger-soft text-danger' },
+};
+const categoryLabel = (id: string) => RESTAURANT_TASK_CATEGORIES.find((c) => c.id === id)?.label ?? id;
+const EMPTY_FORM: TaskForm = { checklistText: '', recurrence: 'NONE', title: '', description: '', assigneeEmployeeId: '', dueAt: '', priority: 'NORMAL', category: 'GENERAL', area: '', instructions: '' };
+
 interface TaskForm {
+  checklistText: string;
+  recurrence: RestaurantTaskRecurrence;
+  priority: RestaurantTaskPriority;
+  category: string;
+  area: string;
+  instructions: string;
   title: string;
   description: string;
   assigneeEmployeeId: string;
@@ -38,17 +56,24 @@ export const RestaurantTasksPage: React.FC = () => {
   const toast = useToast();
   const service = useMemo(() => createRoutedRestaurantTaskService(), []);
   const canManage = usePermission()('restaurant.tasks.manage');
+  const currentUserId = AuthService.getCurrentUser()?.id ?? null;
   const [tasks, setTasks] = useState<RestaurantTask[]>([]);
   const [employees, setEmployees] = useState<RestaurantTaskEmployee[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
-  const [form, setForm] = useState<TaskForm>({ title: '', description: '', assigneeEmployeeId: '', dueAt: '' });
+  const [form, setForm] = useState<TaskForm>(EMPTY_FORM);
   const [evidenceTask, setEvidenceTask] = useState<RestaurantTask | null>(null);
   const [evidence, setEvidence] = useState<RestaurantTaskEvidence[]>([]);
   const [reviewTask, setReviewTask] = useState<RestaurantTask | null>(null);
   const [reviewNote, setReviewNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<{ task: RestaurantTask; note: string } | null>(null);
+  const [fStatus, setFStatus] = useState<'ALL' | RestaurantTaskStatus>('ALL');
+  const [fPriority, setFPriority] = useState<'ALL' | RestaurantTaskPriority>('ALL');
+  const [fAssignee, setFAssignee] = useState('ALL');
+  const [fSearch, setFSearch] = useState('');
 
   const load = useCallback(() => {
     setLoading(true);
@@ -63,7 +88,52 @@ export const RestaurantTasksPage: React.FC = () => {
     }
   }, [service, canManage]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!canManage) { load(); return; }
+    // Daily series are materialised lazily: create today's occurrences, then load.
+    void Promise.resolve(service.generateRecurringTasks()).catch(() => 0).finally(() => load());
+  }, [load, canManage, service]);
+
+  const checklistItems = () => form.checklistText.split('\n').map((line) => line.trim()).filter(Boolean);
+
+  const openEdit = (task: RestaurantTask) => {
+    setEditingId(task.id);
+    setForm({
+      title: task.title, description: task.description ?? '', assigneeEmployeeId: task.assigneeEmployeeId ?? '',
+      dueAt: task.dueAt ? task.dueAt.slice(0, 16) : '', priority: task.priority, category: task.category,
+      area: task.area ?? '', instructions: task.instructions ?? '', checklistText: task.checklist.map((i) => i.text).join('\n'),
+      recurrence: task.recurrence,
+    });
+    setFormOpen(true);
+  };
+
+  const saveTask = async () => {
+    if (!editingId) return createTask();
+    try {
+      await service.updateTask(editingId, {
+        title: form.title, description: form.description, dueAt: form.dueAt ? new Date(form.dueAt).toISOString() : null,
+        priority: form.priority, category: form.category, area: form.area, instructions: form.instructions, checklist: checklistItems(),
+      });
+      setFormOpen(false); setEditingId(null); setForm(EMPTY_FORM);
+      toast.success('تم تعديل المهمة.');
+      load();
+    } catch (e) { toast.error('تعذر تعديل المهمة', e instanceof Error ? e.message : undefined); }
+  };
+
+  const confirmCancel = async () => {
+    if (!cancelTarget) return;
+    try {
+      await service.cancelTask(cancelTarget.task.id, cancelTarget.note);
+      toast.success('تم إلغاء المهمة.');
+      setCancelTarget(null);
+      load();
+    } catch (e) { toast.error('تعذر إلغاء المهمة', e instanceof Error ? e.message : undefined); }
+  };
+
+  const toggleItem = async (task: RestaurantTask, index: number, done: boolean) => {
+    try { await service.setChecklistItem(task.id, index, done); load(); }
+    catch (e) { toast.error('تعذر تحديث القائمة', e instanceof Error ? e.message : undefined); }
+  };
 
   const createTask = async () => {
     try {
@@ -72,9 +142,15 @@ export const RestaurantTasksPage: React.FC = () => {
         description: form.description,
         assigneeEmployeeId: form.assigneeEmployeeId,
         dueAt: form.dueAt ? new Date(form.dueAt).toISOString() : null,
+        priority: form.priority,
+        category: form.category,
+        area: form.area,
+        instructions: form.instructions,
+        checklist: checklistItems(),
+        recurrence: form.recurrence,
       });
       setFormOpen(false);
-      setForm({ title: '', description: '', assigneeEmployeeId: '', dueAt: '' });
+      setForm(EMPTY_FORM);
       toast.success('تم إنشاء المهمة وإسنادها.');
       load();
     } catch (e) {
@@ -141,7 +217,19 @@ export const RestaurantTasksPage: React.FC = () => {
 
   const columns: DataTableColumn<RestaurantTask>[] = [
     { key: 'number', header: 'رقم المهمة', render: (task) => <span className="font-mono text-xs">{task.taskNumber}</span> },
-    { key: 'title', header: 'المهمة', render: (task) => <div className="font-semibold">{task.title}<div className="text-xs font-normal text-muted">{task.description}</div></div> },
+    { key: 'title', header: 'المهمة', render: (task) => <div className="font-semibold">{task.title}<div className="text-xs font-normal text-muted">{categoryLabel(task.category)}{task.area ? ` — ${task.area}` : ''}</div><div className="text-xs font-normal text-muted">{task.description}</div>{task.recurrence === 'DAILY' && <div className="text-xs font-normal text-primary">↻ تتكرر يوميًا</div>}
+      {task.checklist.length > 0 && (
+        <ul className="mt-1 space-y-0.5 text-xs font-normal">
+          {task.checklist.map((item, i) => (
+            <li key={i}><label className="flex items-center gap-1">
+              <input type="checkbox" checked={item.done} disabled={!(task.status === 'ASSIGNED' || task.status === 'REJECTED') || task.assigneeUserId !== currentUserId}
+                onChange={(e) => void toggleItem(task, i, e.target.checked)} />{item.text}
+            </label></li>
+          ))}
+        </ul>
+      )}
+      {task.instructions && <details className="text-xs font-normal"><summary className="cursor-pointer text-primary">دليل التنفيذ</summary><p className="whitespace-pre-wrap">{task.instructions}</p></details>}</div> },
+    { key: 'priority', header: 'الأولوية', render: (task) => <span className={`rounded px-2 py-0.5 text-xs ${PRIORITY[task.priority]?.className ?? ''}`}>{PRIORITY[task.priority]?.label ?? task.priority}</span> },
     { key: 'assignee', header: 'الموظف', render: (task) => task.assigneeName },
     { key: 'due', header: 'الموعد', render: (task) => task.dueAt ? new Date(task.dueAt).toLocaleString('ar-EG') : '—' },
     { key: 'evidence', header: 'الدليل', render: (task) => task.evidenceCount },
@@ -163,6 +251,8 @@ export const RestaurantTasksPage: React.FC = () => {
               <Button size="sm" variant="primary" disabled={task.evidenceCount < 1} onClick={() => submitTask(task)}>إرسال للمراجعة</Button>
             </>
           ) : null}
+          {canManage && (task.status === 'ASSIGNED' || task.status === 'REJECTED') && <Button size="sm" variant="ghost" onClick={() => openEdit(task)}>تعديل</Button>}
+          {canManage && task.status !== 'APPROVED' && task.status !== 'CANCELLED' && <Button size="sm" variant="ghost" onClick={() => setCancelTarget({ task, note: '' })}>إلغاء</Button>}
           {canManage && task.status === 'SUBMITTED' && (
             <Button size="sm" variant="primary" leadingIcon={<ClipboardCheck size={13} />} onClick={() => setReviewTask(task)}>مراجعة واعتماد</Button>
           )}
@@ -170,6 +260,13 @@ export const RestaurantTasksPage: React.FC = () => {
       ),
     },
   ];
+
+  const visible = tasks.filter((t) =>
+    (fStatus === 'ALL' || t.status === fStatus)
+    && (fPriority === 'ALL' || t.priority === fPriority)
+    && (fAssignee === 'ALL' || t.assigneeUserId === fAssignee)
+    && (!fSearch.trim() || `${t.title} ${t.taskNumber} ${t.area ?? ''}`.toLowerCase().includes(fSearch.trim().toLowerCase())));
+  const assignees = [...new Map(tasks.map((t) => [t.assigneeUserId, t.assigneeName])).entries()];
 
   if (loading && tasks.length === 0) return <LoadingState />;
 
@@ -181,28 +278,68 @@ export const RestaurantTasksPage: React.FC = () => {
         actions={canManage ? <Button variant="primary" leadingIcon={<Plus size={14} />} onClick={() => setFormOpen(true)}>مهمة جديدة</Button> : undefined}
       />
       {error && <div role="alert" className="rounded-lg border border-danger-border bg-danger-soft p-3 text-sm text-danger">{error}</div>}
+      <Card className="flex flex-wrap items-center gap-2 p-3 text-xs">
+        <input className="rounded-lg border px-2 py-1" placeholder="بحث بالعنوان أو الرقم أو المحطة" value={fSearch} onChange={(e) => setFSearch(e.target.value)} />
+        <select className="rounded-lg border px-2 py-1" value={fStatus} onChange={(e) => setFStatus(e.target.value as typeof fStatus)}>
+          <option value="ALL">كل الحالات</option>
+          {(Object.keys(STATUS) as RestaurantTaskStatus[]).map((k) => <option key={k} value={k}>{STATUS[k].label}</option>)}
+        </select>
+        <select className="rounded-lg border px-2 py-1" value={fPriority} onChange={(e) => setFPriority(e.target.value as typeof fPriority)}>
+          <option value="ALL">كل الأولويات</option>
+          {(Object.keys(PRIORITY) as RestaurantTaskPriority[]).map((k) => <option key={k} value={k}>{PRIORITY[k].label}</option>)}
+        </select>
+        {canManage && (
+          <select className="rounded-lg border px-2 py-1" value={fAssignee} onChange={(e) => setFAssignee(e.target.value)}>
+            <option value="ALL">كل الموظفين</option>
+            {assignees.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        )}
+        <span className="text-ink-secondary">{visible.length} / {tasks.length}</span>
+      </Card>
       <Card className="p-3">
         <DataTable
           ariaLabel="مهام المطعم"
           columns={columns}
-          rows={tasks}
+          rows={visible}
           rowKey={(task) => task.id}
           emptyTitle="لا توجد مهام"
           emptyDescription="ستظهر هنا المهام المسندة إليك أو إلى الفروع التي تديرها."
         />
       </Card>
 
-      <Modal open={formOpen} onClose={() => setFormOpen(false)} title="إنشاء مهمة" size="md"
-        footer={<><Button variant="secondary" onClick={() => setFormOpen(false)}>إلغاء</Button><Button variant="primary" disabled={!form.title.trim() || !form.assigneeEmployeeId} onClick={createTask}>إسناد المهمة</Button></>}>
+      <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editingId ? 'تعديل مهمة' : 'إنشاء مهمة'} size="md"
+        footer={<><Button variant="secondary" onClick={() => { setFormOpen(false); setEditingId(null); }}>إلغاء</Button><Button variant="primary" disabled={!form.title.trim() || !form.assigneeEmployeeId} onClick={saveTask}>{editingId ? 'حفظ التعديل' : 'إسناد المهمة'}</Button></>}>
         <div className="space-y-3">
           <FormField label="عنوان المهمة" required><input className="w-full rounded-lg border px-3 py-2" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /></FormField>
           <FormField label="التفاصيل"><textarea className="w-full rounded-lg border px-3 py-2" rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></FormField>
           <FormField label="الموظف" required>
-            <select className="w-full rounded-lg border bg-surface px-3 py-2" value={form.assigneeEmployeeId} onChange={(event) => setForm({ ...form, assigneeEmployeeId: event.target.value })}>
+            <select disabled={!!editingId} className="w-full rounded-lg border bg-surface px-3 py-2" value={form.assigneeEmployeeId} onChange={(event) => setForm({ ...form, assigneeEmployeeId: event.target.value })}>
               <option value="">اختر الموظف</option>
               {employees.map((employee) => <option key={employee.employeeId} value={employee.employeeId}>{employee.name}</option>)}
             </select>
           </FormField>
+          <div className="grid grid-cols-2 gap-3">
+            <FormField label="الفئة">
+              <select className="w-full rounded-lg border bg-surface px-3 py-2" value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
+                {RESTAURANT_TASK_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+            </FormField>
+            <FormField label="الأولوية">
+              <select className="w-full rounded-lg border bg-surface px-3 py-2" value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value as RestaurantTaskPriority })}>
+                {(Object.keys(PRIORITY) as RestaurantTaskPriority[]).map((p) => <option key={p} value={p}>{PRIORITY[p].label}</option>)}
+              </select>
+            </FormField>
+          </div>
+          <FormField label="المحطة / المنطقة"><input className="w-full rounded-lg border px-3 py-2" value={form.area} onChange={(event) => setForm({ ...form, area: event.target.value })} placeholder="مثال: محطة المشروبات" /></FormField>
+          <FormField label="دليل التنفيذ (ما المطلوب إثباته؟)"><textarea className="w-full rounded-lg border px-3 py-2" rows={3} value={form.instructions} onChange={(event) => setForm({ ...form, instructions: event.target.value })} placeholder="مثال: صورة للثلاجة بعد الجرد مع قراءة الحرارة" /></FormField>
+          <FormField label="قائمة المراجعة (بند في كل سطر)"><textarea className="w-full rounded-lg border px-3 py-2" rows={3} value={form.checklistText} onChange={(event) => setForm({ ...form, checklistText: event.target.value })} placeholder={'تنظيف السطح\nقراءة الحرارة\nتصوير الثلاجة'} /></FormField>
+          {!editingId && (
+            <FormField label="التكرار">
+              <select className="w-full rounded-lg border bg-surface px-3 py-2" value={form.recurrence} onChange={(event) => setForm({ ...form, recurrence: event.target.value as RestaurantTaskRecurrence })}>
+                <option value="NONE">مرة واحدة</option><option value="DAILY">يوميًا (يحتاج موعد تسليم)</option>
+              </select>
+            </FormField>
+          )}
           <FormField label="موعد التسليم"><input type="datetime-local" className="w-full rounded-lg border px-3 py-2" value={form.dueAt} onChange={(event) => setForm({ ...form, dueAt: event.target.value })} /></FormField>
         </div>
       </Modal>
@@ -226,10 +363,17 @@ export const RestaurantTasksPage: React.FC = () => {
           <Button variant="primary" onClick={() => review('APPROVED')}>اعتماد الإنجاز</Button>
         </>}>
         <p className="mb-3 text-sm">{reviewTask?.title} — مرفقات: {reviewTask?.evidenceCount ?? 0}</p>
+        {reviewTask?.instructions && <p className="mb-3 whitespace-pre-wrap rounded-lg bg-surface-muted p-2 text-xs"><b>دليل التنفيذ المطلوب:</b> {reviewTask.instructions}</p>}
         <FormField label="ملاحظة المراجعة (مطلوبة عند الرفض)">
           <textarea className="w-full rounded-lg border px-3 py-2" rows={3} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} />
         </FormField>
         {reviewTask && <Button className="mt-3" size="sm" variant="secondary" onClick={() => openEvidence(reviewTask)}>عرض الأدلة</Button>}
+      </Modal>
+
+      <Modal open={!!cancelTarget} onClose={() => setCancelTarget(null)} title="إلغاء المهمة" size="sm"
+        footer={<><Button variant="secondary" onClick={() => setCancelTarget(null)}>رجوع</Button><Button variant="primary" disabled={!cancelTarget?.note.trim()} onClick={confirmCancel}>تأكيد الإلغاء</Button></>}>
+        <p className="mb-2 text-sm">{cancelTarget?.task.title}{cancelTarget?.task.recurrence === 'DAILY' ? ' — سيتوقف تكرارها أيضًا.' : ''}</p>
+        <FormField label="سبب الإلغاء" required><input className="w-full rounded-lg border px-3 py-2" value={cancelTarget?.note ?? ''} onChange={(e) => setCancelTarget(cancelTarget ? { ...cancelTarget, note: e.target.value } : null)} /></FormField>
       </Modal>
     </div>
   );

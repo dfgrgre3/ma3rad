@@ -50,6 +50,20 @@ const ROUTE_MANIFEST = [
     GET: ['platform.staff.view', 'platform.staff.manage_permissions'],
   }),
 
+  route('/api/v1/admin/staff/logins', ['GET'], {
+    GET: ['platform.staff.view', 'platform.security.view'],
+  }),
+  route('/api/v1/admin/staff/mfa/compliance', ['GET'], {
+    GET: ['platform.staff.view', 'platform.security.view'],
+  }),
+  route('/api/v1/admin/staff/:id/mfa/reset', ['POST'], {
+    POST: ['platform.staff.manage_permissions', 'platform.admincontrol.manage'],
+  }),
+  route('/api/v1/admin/admin-control/staff/:id/data-scope', ['GET', 'PUT'], {
+    GET: ['platform.staff.view', 'platform.admincontrol.view', 'platform.admincontrol.manage'],
+    PUT: ['platform.staff.manage_permissions', 'platform.admincontrol.manage'],
+  }),
+
   // ── Tenants ───────────────────────────────────────────────────────────────
   route('/api/v1/admin/tenants', ['GET', 'POST'], {
     GET: ['platform.tenants.view', 'platform.tenants.manage'],
@@ -100,6 +114,9 @@ const ROUTE_MANIFEST = [
   }),
   route('/api/v1/admin/tenants/:id/users/:userId/resend-invite', ['POST'], {
     POST: ['platform.tenants.update', 'platform.tenants.manage'],
+  }),
+  route('/api/v1/admin/tenants/:id/entitlements', ['GET'], {
+    GET: ['platform.tenants.view', 'platform.tenants.manage'],
   }),
   route('/api/v1/admin/tenants/:id/overrides', ['GET', 'POST'], {
     GET: ['platform.tenants.view', 'platform.tenants.manage'],
@@ -236,6 +253,9 @@ const ROUTE_MANIFEST = [
   }),
 
   // ── Devices ───────────────────────────────────────────────────────────────
+  route('/api/v1/admin/devices/health', ['GET'], {
+    GET: ['platform.devices.view'],
+  }),
   route('/api/v1/admin/devices', ['GET'], {
     GET: ['platform.devices.view'],
   }),
@@ -316,6 +336,22 @@ const ROUTE_MANIFEST = [
   }),
   route('/api/v1/admin/operations/usage/:tenantId', ['GET'], {
     GET: ['platform.operations.view', 'platform.platform-health.view', 'platform.tenants.view'],
+  }),
+  route('/api/v1/admin/operations/approval-policies', ['GET'], {
+    GET: ['platform.operations.view', 'platform.operations.approve', 'platform.settings.view'],
+  }),
+  route('/api/v1/admin/operations/approval-policies/:code', ['PUT'], {
+    PUT: ['platform.settings.update'],
+  }),
+  route('/api/v1/admin/operations/approvals', ['GET', 'POST'], {
+    GET: ['platform.operations.view'],
+    POST: ['platform.operations.create', 'platform.operations.approve'],
+  }),
+  route('/api/v1/admin/operations/approvals/:id/approve', ['POST'], {
+    POST: ['platform.operations.approve'],
+  }),
+  route('/api/v1/admin/operations/approvals/:id/reject', ['POST'], {
+    POST: ['platform.operations.approve'],
   }),
   route('/api/v1/admin/operations/maintenance-windows', ['GET', 'POST'], {
     GET: ['platform.operations.view'],
@@ -579,6 +615,16 @@ const ROUTE_MANIFEST = [
     GET: ['platform.security.view', 'platform.security.manage'],
     POST: ['platform.security.create', 'platform.security.manage'],
   }),
+  route('/api/v1/admin/security/api-keys/:id/rotate', ['POST'], {
+    POST: ['platform.security.update', 'platform.security.manage'],
+  }),
+  route('/api/v1/admin/security/incidents', ['GET', 'POST'], {
+    GET: ['platform.security.view', 'platform.security.manage'],
+    POST: ['platform.security.create', 'platform.security.manage'],
+  }),
+  route('/api/v1/admin/security/incidents/:id/respond', ['POST'], {
+    POST: ['platform.security.update', 'platform.security.manage'],
+  }),
   route('/api/v1/admin/security/api-keys/:id', ['DELETE'], {
     DELETE: ['platform.security.delete', 'platform.security.manage'],
   }),
@@ -659,6 +705,9 @@ const ROUTE_MANIFEST = [
 
   // ── Complex Analytics Endpoints ─────────────────────────────────────────
   route('/api/v1/admin/analytics/business-performance', ['GET'], {
+    GET: ['platform.analytics.view', 'platform.analytics.manage'],
+  }),
+  route('/api/v1/admin/analytics/tenant-report', ['GET'], {
     GET: ['platform.analytics.view', 'platform.analytics.manage'],
   }),
   route('/api/v1/admin/analytics/customer-metrics', ['GET'], {
@@ -851,6 +900,15 @@ const ROUTE_MANIFEST = [
   route('/api/v1/admin/full-control/pages/:tenantId', ['DELETE'], {
     DELETE: ['platform.settings.update'],
   }),
+  route('/api/v1/admin/full-control/pages/:tenantId/versions', ['GET'], {
+    GET: ['platform.settings.view'],
+  }),
+  route('/api/v1/admin/full-control/pages/:tenantId/versions/:versionId/diff', ['GET'], {
+    GET: ['platform.settings.view'],
+  }),
+  route('/api/v1/admin/full-control/pages/:tenantId/versions/:versionId/restore', ['POST'], {
+    POST: ['platform.settings.update'],
+  }),
   route('/api/v1/admin/full-control/update-policies', ['GET'], {
     GET: ['platform.releases.view'],
   }),
@@ -864,6 +922,13 @@ const ROUTE_MANIFEST = [
   route('/api/v1/admin/full-control/commands', ['GET', 'POST'], {
     GET: ['platform.operations.view'],
     POST: ['platform.operations.update'],
+  }),
+  route('/api/v1/admin/full-control/templates', ['GET'], {
+    GET: ['platform.settings.view'],
+  }),
+  route('/api/v1/admin/full-control/templates/:id', ['PUT', 'DELETE'], {
+    PUT: ['platform.settings.update'],
+    DELETE: ['platform.settings.update'],
   }),
   route('/api/v1/admin/full-control/live-devices', ['GET'], {
     GET: ['platform.devices.view'],

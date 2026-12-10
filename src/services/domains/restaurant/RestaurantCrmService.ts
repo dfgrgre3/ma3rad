@@ -21,7 +21,14 @@ export interface CrmOrderRow { id: string; orderNumber: string; serviceMode: str
 export interface CrmInvoiceRow { id: string; invoiceNumber: string; date: string; total: number; paymentStatus: string; }
 export interface CrmFavoriteRow { name: string; quantity: number; }
 export interface CrmContactRow { id: string; channel: ContactChannel; subject: string | null; message: string | null; createdAt: string; }
+export interface CrmCouponUseRow { code: string; discount: number; orderId: string | null; createdAt: string; }
+export interface CrmFeedbackRow {
+  id: string; rating: number; comment: string | null; isComplaint: boolean; status: string; response: string | null;
+  foodRating: number | null; serviceRating: number | null; speedRating: number | null; cleanlinessRating: number | null; createdAt: string;
+}
+export interface CrmProfile { allergies: string; foodPreferences: string; }
 export interface CrmCustomerDetail {
+  profile: CrmProfile; couponUses: CrmCouponUseRow[]; feedback: CrmFeedbackRow[]; avgInvoice: number; totalSpent: number;
   customer: Customer; orders: CrmOrderRow[]; invoices: CrmInvoiceRow[];
   favorites: CrmFavoriteRow[]; contacts: CrmContactRow[]; loyaltyPoints: number; loyaltyAccountId: string | null;
 }
@@ -107,7 +114,27 @@ export class RestaurantCrmService {
     const acc = this.db.query<{ id: string; points: number }>(
       `SELECT id, points_balance AS points FROM restaurant_loyalty_accounts WHERE customer_id = ? LIMIT 1`, [customerId]
     )[0];
-    return { customer, orders, invoices, favorites, contacts, loyaltyPoints: acc?.points ?? 0, loyaltyAccountId: acc?.id ?? null };
+    const profileRow = this.db.query<{ allergies: string | null; foodPreferences: string | null }>(
+      `SELECT allergies, food_preferences AS foodPreferences FROM restaurant_customer_profiles WHERE customer_id = ?`, [customerId]
+    )[0];
+    const couponUses = this.db.query<any>(
+      `SELECT cp.code AS code, r.discount_minor AS discountMinor, r.order_id AS orderId, r.created_at AS createdAt
+       FROM restaurant_coupon_redemptions r JOIN restaurant_coupons cp ON cp.id = r.coupon_id
+       WHERE r.customer_id = ? ORDER BY r.created_at DESC LIMIT 100`, [customerId]
+    ).map((r: any): CrmCouponUseRow => ({ code: r.code, discount: major(r.discountMinor), orderId: r.orderId ?? null, createdAt: r.createdAt }));
+    const feedback = this.db.query<any>(
+      `SELECT id, rating, comment, is_complaint AS isComplaint, COALESCE(status, 'OPEN') AS status, response,
+              food_rating AS foodRating, service_rating AS serviceRating, speed_rating AS speedRating,
+              cleanliness_rating AS cleanlinessRating, created_at AS createdAt
+       FROM restaurant_feedback WHERE customer_id = ? ORDER BY created_at DESC LIMIT 100`, [customerId]
+    ).map((r: any): CrmFeedbackRow => ({ ...r, isComplaint: r.isComplaint === 1 }));
+    const billed = orders.filter((o) => o.status === 'BILLED');
+    const totalSpent = billed.reduce((s, o) => s + o.total, 0);
+    return {
+      customer, orders, invoices, favorites, contacts, loyaltyPoints: acc?.points ?? 0, loyaltyAccountId: acc?.id ?? null,
+      profile: { allergies: profileRow?.allergies ?? '', foodPreferences: profileRow?.foodPreferences ?? '' },
+      couponUses, feedback, totalSpent, avgInvoice: billed.length ? totalSpent / billed.length : 0,
+    };
   }
 
   public createCustomer(input: { name: string; phone: string; email?: string; address?: string; city?: string; notes?: string }): Customer {
@@ -139,6 +166,19 @@ export class RestaurantCrmService {
   public setCustomerActive(customerId: string, active: boolean): void {
     this.require('restaurant.manage');
     this.customers.updateCustomer(customerId, { isActive: active ? 1 : 0 });
+  }
+
+  /** الحساسية الغذائية المعلنة وتفضيلات الطعام (تُعرض للكاشير والمطبخ). */
+  public saveCustomerProfile(customerId: string, input: { allergies?: string; foodPreferences?: string }): void {
+    const actor = this.require('restaurant.manage');
+    if (!this.customers.getCustomerById(customerId)) throw new Error('العميل غير موجود.');
+    this.db.run(
+      `INSERT INTO restaurant_customer_profiles (customer_id, allergies, food_preferences, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+       ON CONFLICT(customer_id) DO UPDATE SET allergies = excluded.allergies, food_preferences = excluded.food_preferences,
+         updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`,
+      [customerId, input.allergies?.trim() || null, input.foodPreferences?.trim() || null, actor.id]
+    );
   }
 
   public logContact(customerId: string, channel: ContactChannel, subject: string, message: string): void {

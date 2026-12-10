@@ -11,7 +11,7 @@ import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import {
-  RestaurantWasteService, type WasteReason, type WasteRecord, type WasteStatus, type WasteSummary,
+  RestaurantWasteService, WASTE_CATEGORY_LABEL, type WasteAnalytics, type WasteCategory, type WasteReason, type WasteRecord, type WasteStatus, type WasteSummary,
 } from '../../../services/domains/restaurant/RestaurantWasteService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { ProductService } from '../../../services/domains/products/ProductService';
@@ -56,6 +56,8 @@ export const RestaurantWastePage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [records, setRecords] = useState<WasteRecord[]>([]);
   const [summary, setSummary] = useState<WasteSummary | null>(null);
+  const [analytics, setAnalytics] = useState<WasteAnalytics | null>(null);
+  const [newCategory, setNewCategory] = useState<WasteCategory>('OTHER');
   const [reasons, setReasons] = useState<WasteReason[]>([]);
   const [warehouses, setWarehouses] = useState<Array<{ id: string; name: string }>>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -78,6 +80,7 @@ export const RestaurantWastePage: React.FC = () => {
     try {
       setRecords(service.getRecords(activeFilters()));
       setSummary(service.getSummary(activeFilters()));
+      setAnalytics(service.getAnalytics({ dateFrom: filters.dateFrom || undefined, dateTo: filters.dateTo || undefined, warehouseId: filters.warehouseId || undefined }));
       setReasons(service.getReasons(true));
       setWarehouses(inventory.getAllWarehouses());
       setProducts(productsService.getAllProducts().filter((p) => p.isActive));
@@ -144,11 +147,11 @@ export const RestaurantWastePage: React.FC = () => {
     { key: 'number', label: 'رقم العملية' }, { key: 'date', label: 'التاريخ' }, { key: 'warehouse', label: 'المخزن' },
     { key: 'product', label: 'الصنف' }, { key: 'qty', label: 'الكمية', type: 'number' as const },
     { key: 'unitCost', label: 'تكلفة الوحدة', type: 'number' as const }, { key: 'total', label: 'إجمالي القيمة', type: 'number' as const },
-    { key: 'reason', label: 'السبب' }, { key: 'employee', label: 'الموظف' }, { key: 'status', label: 'الحالة' },
+    { key: 'reason', label: 'السبب' }, { key: 'category', label: 'نوع الهالك' }, { key: 'employee', label: 'الموظف' }, { key: 'status', label: 'الحالة' },
   ];
   const exportRows = (list: WasteRecord[]) => list.map((r) => ({
     number: r.wasteNumber, date: r.date, warehouse: r.warehouseName, product: r.productName, qty: r.quantity,
-    unitCost: r.unitCost, total: r.totalValue, reason: r.reasonName, employee: r.employeeName ?? '', status: STATUS_LABEL[r.status],
+    unitCost: r.unitCost, total: r.totalValue, reason: r.reasonName, category: WASTE_CATEGORY_LABEL[r.reasonCategory] ?? '', employee: r.employeeName ?? '', status: STATUS_LABEL[r.status],
   }));
 
   const printRecord = (r: WasteRecord) => {
@@ -183,6 +186,7 @@ export const RestaurantWastePage: React.FC = () => {
     { key: 'unit', header: 'تكلفة الوحدة', render: (r) => currency.format(r.unitCost) },
     { key: 'total', header: 'إجمالي القيمة', render: (r) => <b className="text-danger">{currency.format(r.totalValue)}</b> },
     { key: 'reason', header: 'السبب', render: (r) => r.reasonName },
+    { key: 'cat', header: 'النوع', render: (r) => WASTE_CATEGORY_LABEL[r.reasonCategory] ?? r.reasonCategory },
     { key: 'emp', header: 'الموظف', render: (r) => r.employeeName ?? '—' },
     { key: 'att', header: '', render: (r) => (r.attachment ? <Paperclip size={14} /> : null) },
     { key: 'status', header: 'الحالة', render: (r) => <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_CLASS[r.status]}`}>{STATUS_LABEL[r.status]}</span> },
@@ -252,6 +256,48 @@ export const RestaurantWastePage: React.FC = () => {
         </Card>
       )}
 
+      {analytics && (
+        <Card className="space-y-3 p-3">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <StatCard label="مبيعات الفترة" value={currency.format(analytics.salesValue)} icon={<CheckCircle2 size={18} />} />
+            <StatCard label="الهالك من المبيعات" value={`${analytics.wastePctOfSales}%`} icon={<Trash2 size={18} />} tone={analytics.wastePctOfSales > 3 ? 'danger' : 'default'} />
+            <StatCard label="فرق غير مفسَّر (فعلي − نظري − هالك)" value={currency.format(analytics.unexplainedValue)} icon={<AlertTriangle size={18} />} tone={analytics.unexplainedValue > 0 ? 'warning' : 'default'} />
+            <StatCard label="هالك معتمد" value={currency.format(analytics.wasteValue)} icon={<Trash2 size={18} />} />
+          </div>
+          {analytics.byCategory.length > 0 && (
+            <div>
+              <div className="mb-1 text-sm font-semibold">الهالك المعتمد حسب نوع السبب</div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                {analytics.byCategory.map((c) => (
+                  <span key={c.category} className="rounded-full bg-surface-muted px-2 py-1">{c.label}: <b>{currency.format(c.value)}</b> ({c.pctOfWaste}%)</span>
+                ))}
+              </div>
+            </div>
+          )}
+          {analytics.consumption.length > 0 && (
+            <div className="overflow-x-auto">
+              <div className="mb-1 text-sm font-semibold">الاستهلاك الفعلي مقابل المفترض (حسب الوصفات)</div>
+              <table className="w-full text-xs">
+                <thead><tr className="text-start text-muted">
+                  <th className="p-1 text-start">الخامة</th><th className="p-1 text-start">المفترض</th><th className="p-1 text-start">هالك مسجل</th>
+                  <th className="p-1 text-start">الفعلي</th><th className="p-1 text-start">الفرق</th><th className="p-1 text-start">قيمة الفرق</th>
+                </tr></thead>
+                <tbody>
+                  {analytics.consumption.slice(0, 15).map((c) => (
+                    <tr key={c.productId} className="border-t">
+                      <td className="p-1">{c.productName}</td><td className="p-1">{c.theoreticalQty}</td><td className="p-1">{c.wasteQty}</td>
+                      <td className="p-1">{c.actualQty}</td>
+                      <td className={`p-1 ${c.varianceQty > 0 ? 'text-danger' : ''}`}>{c.varianceQty} ({c.variancePct}%)</td>
+                      <td className={`p-1 ${c.varianceValue > 0 ? 'text-danger' : ''}`}>{currency.format(c.varianceValue)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
       <Card className="p-4">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <input className="rounded-lg border px-2 py-1 text-xs" placeholder="بحث برقم العملية / الصنف / الموظف" value={filters.search}
@@ -308,7 +354,7 @@ export const RestaurantWastePage: React.FC = () => {
               <FormField label="سبب الهالك" required>
                 <select className="w-full rounded-lg border px-2 py-1.5" value={form.reasonId} onChange={(e) => setForm({ ...form, reasonId: e.target.value })}>
                   <option value="">اختر…</option>
-                  {reasons.filter((r) => r.isActive).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  {reasons.filter((r) => r.isActive).map((r) => <option key={r.id} value={r.id}>{r.name} — {WASTE_CATEGORY_LABEL[r.category]}</option>)}
                 </select>
               </FormField>
               <FormField label="الموظف" hint="يُسجَّل باسمك إن تُرك فارغًا">
@@ -374,13 +420,20 @@ export const RestaurantWastePage: React.FC = () => {
         <div className="space-y-3">
           <div className="flex gap-2">
             <input className="flex-1 rounded-lg border px-2 py-1.5 text-sm" placeholder="سبب جديد" value={newReason} onChange={(e) => setNewReason(e.target.value)} />
+            <select className="rounded-lg border px-2 py-1.5 text-sm" value={newCategory} onChange={(e) => setNewCategory(e.target.value as WasteCategory)}>
+              {(Object.keys(WASTE_CATEGORY_LABEL) as WasteCategory[]).map((c) => <option key={c} value={c}>{WASTE_CATEGORY_LABEL[c]}</option>)}
+            </select>
             <Button variant="primary" leadingIcon={<Plus size={14} />} disabled={!newReason.trim()}
-              onClick={async () => { try { await service.addReason(newReason); setNewReason(''); load(); } catch (e: any) { toast.error('تعذرت الإضافة', e?.message); } }}>إضافة</Button>
+              onClick={async () => { try { await service.addReason(newReason, newCategory); setNewReason(''); load(); } catch (e: any) { toast.error('تعذرت الإضافة', e?.message); } }}>إضافة</Button>
           </div>
           <ul className="space-y-1">
             {reasons.map((r) => (
               <li key={r.id} className="flex items-center justify-between rounded border px-2 py-1 text-sm">
                 <span className={r.isActive ? '' : 'text-[var(--cerami-muted)] line-through'}>{r.name}</span>
+                <select className="rounded border px-1 py-0.5 text-xs" value={r.category} disabled={!canManage}
+                  onChange={async (e) => { try { await service.setReasonCategory(r.id, e.target.value as WasteCategory); load(); } catch (err: any) { toast.error(err?.message); } }}>
+                  {(Object.keys(WASTE_CATEGORY_LABEL) as WasteCategory[]).map((c) => <option key={c} value={c}>{WASTE_CATEGORY_LABEL[c]}</option>)}
+                </select>
                 <Button size="sm" variant="ghost" onClick={async () => { try { await service.setReasonActive(r.id, !r.isActive); load(); } catch (e: any) { toast.error(e?.message); } }}>
                   {r.isActive ? 'إيقاف' : 'تفعيل'}
                 </Button>

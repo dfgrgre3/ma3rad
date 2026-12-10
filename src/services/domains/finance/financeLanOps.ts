@@ -59,7 +59,7 @@ export function createRoutedChequeEnterpriseService(): Routed<FinanceEnterpriseS
 
 /** Cash shifts, cash movements and expenses (cash_shifts / cash_transactions / expenses are Host-owned). */
 export const CASHIER_LAN_OPS = [
-  'openShift', 'closeShift', 'openReplacementShift', 'recordCashMovement',
+  'openShift', 'closeShift', 'openReplacementShift', 'recordCashMovement', 'recordCashCount',
   'addExpense', 'updateExpense', 'deleteExpense',
 ] as const satisfies readonly (keyof CashierService)[];
 

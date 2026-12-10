@@ -48,6 +48,9 @@ export const RestaurantBranchComparisonPage: React.FC = () => {
     { key: 'margin', header: 'هامش الربح', render: (r) => `${currency.format(r.grossMarginPct)}%` },
     { key: 'speed', header: 'زمن الخدمة', render: (r) => `${currency.format(r.avgServiceMinutes)} د` },
     { key: 'waste', header: 'الهالك', render: (r) => <span className={r.wastePct > (comparison?.averages.wastePct ?? 0) ? 'text-danger' : ''}>{currency.format(r.wastePct)}%</span> },
+    { key: 'labor', header: 'العمالة', render: (r) => r.laborCost == null ? '—' : <span>{currency.format(r.laborCost)}{r.laborPct != null && <span className="text-xs text-muted"> ({currency.format(r.laborPct)}%)</span>}</span> },
+    { key: 'net', header: 'صافي الربح', render: (r) => r.netProfit == null ? '—' : <span className={r.netProfit >= 0 ? 'text-success' : 'text-danger'}>{currency.format(r.netProfit)}</span> },
+    { key: 'rating', header: 'تقييم العملاء', render: (r) => r.avgRating == null ? '—' : `${currency.format(r.avgRating)} ★ (${r.ratingCount})` },
     { key: 'score', header: 'الدرجة', render: (r) => <span className={`font-bold ${scoreClass(r.performanceScore)}`}>{currency.format(r.performanceScore)}</span> },
   ];
 

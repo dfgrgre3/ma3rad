@@ -53,6 +53,19 @@ export interface SettingsApi {
   getLicenseMetrics(this: PlatformAdminApiCore): Promise<any>;
   getSubscriptionMetrics(this: PlatformAdminApiCore): Promise<any>;
   getOperationsMetrics(this: PlatformAdminApiCore): Promise<any>;
+  getTenantReport(this: PlatformAdminApiCore, query?: { planId?: string; status?: string }): Promise<TenantReport>;
+}
+
+export interface TenantReportRow {
+  id: string; code: string; name: string; status: string;
+  planId: string | null; planName: string | null;
+  activeRevenue: number; activeDevices: number;
+  lastSeenAt: string | null; nextLicenseExpiry: string | null;
+  licenseExpiringSoon: boolean; licenseExpired: boolean;
+}
+export interface TenantReport {
+  rows: TenantReportRow[];
+  totals: { tenants: number; revenue: number; devices: number; expiringSoon: number; expired: number };
 }
 
 export function createSettingsApi(): SettingsApi {
@@ -313,6 +326,17 @@ export function createSettingsApi(): SettingsApi {
     async getOperationsMetrics(this: PlatformAdminApiCore) {
       const envelope = await this.requestEnvelope<any>({ path: '/api/v1/admin/analytics/operations-metrics', method: 'GET' });
       if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+      return envelope.data;
+    },
+
+    async getTenantReport(this: PlatformAdminApiCore, query: { planId?: string; status?: string } = {}) {
+      const params = new URLSearchParams();
+      if (query.planId) params.set('planId', query.planId);
+      if (query.status) params.set('status', query.status);
+      const qs = params.toString();
+      const envelope = await this.requestEnvelope<TenantReport>({ path: `/api/v1/admin/analytics/tenant-report${qs ? `?${qs}` : ''}`, method: 'GET' });
+      if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+      if (!envelope.data) throw new CentralApiError({ status: 0, envelope });
       return envelope.data;
     },
   };

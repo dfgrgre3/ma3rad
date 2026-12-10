@@ -26,6 +26,12 @@ const CATEGORIES: Record<RestaurantComplaintCategory, string> = {
 const STATUSES: Record<RestaurantComplaintStatus, string> = { OPEN: 'مفتوحة', IN_PROGRESS: 'قيد المعالجة', RESOLVED: 'تم الحل', CLOSED: 'مغلقة' };
 const COMP_TYPES: Record<RestaurantCompensationType, string> = { POINTS: 'نقاط ولاء', COUPON: 'كوبون خصم', REFUND: 'استرداد مبلغ', COMP_ITEM: 'صنف مجاني' };
 
+const SUB_RATINGS = [
+  ['foodRating', 'الطعام'], ['serviceRating', 'الخدمة'], ['speedRating', 'سرعة التحضير'], ['cleanlinessRating', 'النظافة'],
+] as const;
+type SubKey = typeof SUB_RATINGS[number][0];
+const EMPTY_SUB: Record<SubKey, number> = { foodRating: 0, serviceRating: 0, speedRating: 0, cleanlinessRating: 0 };
+
 type StatusFilter = 'ALL' | 'COMPLAINTS' | 'UNANSWERED';
 
 export const RestaurantFeedbackPage: React.FC = () => {
@@ -48,6 +54,10 @@ export const RestaurantFeedbackPage: React.FC = () => {
   const [newComment, setNewComment] = useState('');
   const [newComplaint, setNewComplaint] = useState(false);
   const [newCategory, setNewCategory] = useState<RestaurantComplaintCategory>('OTHER');
+  const [newSub, setNewSub] = useState<Record<SubKey, number>>({ ...EMPTY_SUB });
+  const [newAssignee, setNewAssignee] = useState('');
+  const [newEmployee, setNewEmployee] = useState('');
+  const [staff, setStaff] = useState<Array<{ id: string; name: string }>>([]);
   const [stats, setStats] = useState<RestaurantRecoveryStats | null>(null);
   const [compFor, setCompFor] = useState<RestaurantFeedback | null>(null);
   const [compType, setCompType] = useState<RestaurantCompensationType>('POINTS');
@@ -55,7 +65,7 @@ export const RestaurantFeedbackPage: React.FC = () => {
   const [compNote, setCompNote] = useState('');
 
   const load = () => {
-    try { setItems(service.getFeedback()); setStats(service.getRecoveryStats()); setError(null); }
+    try { setItems(service.getFeedback()); setStats(service.getRecoveryStats()); setError(null); try { setStaff(service.getComplaintStaff()); } catch { /* اختياري */ } }
     catch (e) { setError(e instanceof Error ? e.message : 'تعذر تحميل التقييمات.'); }
     finally { setLoading(false); }
   };
@@ -84,6 +94,10 @@ export const RestaurantFeedbackPage: React.FC = () => {
   const complaintsCount = items.filter((f) => f.isComplaint).length;
   const unansweredCount = items.filter((f) => !f.response).length;
   const avg = items.length ? (items.reduce((s, f) => s + f.rating, 0) / items.length).toFixed(1) : '—';
+  const subAvg = SUB_RATINGS.map(([k, label]) => {
+    const vals = items.map((f) => f[k]).filter((v): v is number => typeof v === 'number' && v > 0);
+    return { label, avg: vals.length ? (vals.reduce((s, v) => s + v, 0) / vals.length).toFixed(1) : '—', count: vals.length };
+  });
   const hasFilters = !!(stars || search || from || to || filter !== 'ALL');
 
   const submitNew = async () => {
@@ -94,10 +108,14 @@ export const RestaurantFeedbackPage: React.FC = () => {
         comment: newComment.trim() || undefined,
         isComplaint: newComplaint,
         category: newComplaint ? newCategory : undefined,
+        foodRating: newSub.foodRating || undefined, serviceRating: newSub.serviceRating || undefined,
+        speedRating: newSub.speedRating || undefined, cleanlinessRating: newSub.cleanlinessRating || undefined,
+        assignedTo: newComplaint ? newAssignee.trim() || undefined : undefined,
+        employeeId: newComplaint ? newEmployee.trim() || undefined : undefined,
       });
       toast.success('تم تسجيل التقييم.');
       setNewOpen(false);
-      setNewCustomer(''); setNewComment(''); setNewComplaint(false); setNewRating(5);
+      setNewCustomer(''); setNewComment(''); setNewComplaint(false); setNewRating(5); setNewSub({ ...EMPTY_SUB }); setNewAssignee(''); setNewEmployee('');
       load();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل تسجيل التقييم.'); }
   };
@@ -184,6 +202,11 @@ export const RestaurantFeedbackPage: React.FC = () => {
             <div className="rounded-lg bg-warning-soft p-2"><div className="text-lg font-extrabold text-warning">{unansweredCount}</div>بدون رد</div>
           </div>
         </div>
+        <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs md:grid-cols-4">
+          {subAvg.map((s) => (
+            <div key={s.label} className="rounded-lg bg-muted/30 p-2"><div className="text-lg font-extrabold">{s.avg} ★</div>رضا عن {s.label} ({s.count})</div>
+          ))}
+        </div>
         {stats && (
           <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs md:grid-cols-4">
             <div className="rounded-lg bg-muted/30 p-2"><div className="text-lg font-extrabold">{stats.open}</div>شكاوى مفتوحة</div>
@@ -217,6 +240,11 @@ export const RestaurantFeedbackPage: React.FC = () => {
                   {f.isComplaint && <span className="flex items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-[10px] font-bold text-danger"><Flag className="h-3 w-3" />شكوى</span>}
                   <span className="text-[10px] text-muted">{new Date(f.createdAt).toLocaleString('ar-EG')}</span>
                 </div>
+                {SUB_RATINGS.some(([k]) => f[k]) && (
+                  <div className="mt-1 flex flex-wrap gap-3 text-[11px] text-muted">
+                    {SUB_RATINGS.map(([k, label]) => f[k] ? <span key={k}>{label}: <Stars rating={f[k]!} /></span> : null)}
+                  </div>
+                )}
                 {f.comment && <p className="mt-2 text-sm text-foreground/90">{f.comment}</p>}
                 {f.isComplaint && (
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
@@ -229,9 +257,29 @@ export const RestaurantFeedbackPage: React.FC = () => {
                       <option value="">السبب…</option>
                       {Object.entries(CATEGORIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                     </select>
+                    <label className="flex items-center gap-1">المسؤول:
+                      <select className="w-32 rounded-lg border px-2 py-1" value={f.assignedTo ?? ''}
+                        onChange={(e) => act(async () => await service.updateComplaint(f.id, { assignedTo: e.target.value }), 'تم تعيين المسؤول.')}>
+                        <option value="">غير معيّن</option>
+                        {staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                        {f.assignedTo && !staff.some((s) => s.id === f.assignedTo) && <option value={f.assignedTo}>{f.assignedTo}</option>}
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-1">الموظف المعني:
+                      <select className="w-32 rounded-lg border px-2 py-1" value={f.employeeId ?? ''}
+                        onChange={(e) => act(async () => await service.updateComplaint(f.id, { employeeId: e.target.value }), 'تم ربط الموظف.')}>
+                        <option value="">غير محدد</option>
+                        {staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                        {f.employeeId && !staff.some((s) => s.id === f.employeeId) && <option value={f.employeeId}>{f.employeeId}</option>}
+                      </select>
+                    </label>
                     {f.compensationType
                       ? <span className="rounded-full bg-success-soft px-2 py-0.5 font-bold text-success">تعويض: {COMP_TYPES[f.compensationType]} {f.compensationValue}{f.compensationNote ? ` — ${f.compensationNote}` : ''}</span>
-                      : f.status !== 'CLOSED' && <Button size="sm" variant="secondary" onClick={() => { setCompFor(f); setCompType(f.customerId ? 'POINTS' : 'COUPON'); }}>صرف تعويض</Button>}
+                      : f.status !== 'CLOSED' && <>
+                          <Button size="sm" variant="secondary" disabled={!f.customerId} title={f.customerId ? undefined : 'الشكوى غير مرتبطة بعميل'} onClick={() => { setCompFor(f); setCompType('POINTS'); }}>إضافة نقاط</Button>
+                          <Button size="sm" variant="secondary" onClick={() => { setCompFor(f); setCompType('COUPON'); }}>إصدار كوبون</Button>
+                          <Button size="sm" variant="ghost" onClick={() => { setCompFor(f); setCompType('REFUND'); }}>تعويض آخر</Button>
+                        </>}
                     {(f.status === 'RESOLVED' || f.status === 'CLOSED') && (f.followUpRating
                       ? <span className="text-muted">تقييم بعد الحل: <Stars rating={f.followUpRating} /></span>
                       : <span className="flex items-center gap-1 text-muted">تقييم العميل بعد الحل:
@@ -265,6 +313,18 @@ export const RestaurantFeedbackPage: React.FC = () => {
               ))}
             </div>
           </FormField>
+          <div className="grid grid-cols-2 gap-2">
+            {SUB_RATINGS.map(([k, label]) => (
+              <FormField key={k} label={`تقييم ${label}`}>
+                <div className="flex gap-0.5">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button key={n} type="button" onClick={() => setNewSub({ ...newSub, [k]: newSub[k] === n ? 0 : n })}
+                      className={`text-lg ${n <= newSub[k] ? 'text-warning' : 'text-muted/40'}`}>★</button>
+                  ))}
+                </div>
+              </FormField>
+            ))}
+          </div>
           <FormField label="اسم العميل">
             <input className="w-full rounded-lg border px-2 py-1.5" value={newCustomer} onChange={(e) => setNewCustomer(e.target.value)} placeholder="عميل هاتفي / صالة…" />
           </FormField>
@@ -281,6 +341,12 @@ export const RestaurantFeedbackPage: React.FC = () => {
                 {Object.entries(CATEGORIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </FormField>
+          )}
+          {newComplaint && (
+            <div className="grid grid-cols-2 gap-2">
+              <FormField label="المسؤول عن المعالجة"><select className="w-full rounded-lg border px-2 py-1.5" value={newAssignee} onChange={(e) => setNewAssignee(e.target.value)}><option value="">—</option>{staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></FormField>
+              <FormField label="الموظف المعني بالشكوى"><select className="w-full rounded-lg border px-2 py-1.5" value={newEmployee} onChange={(e) => setNewEmployee(e.target.value)}><option value="">—</option>{staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></FormField>
+            </div>
           )}
         </div>
       </Modal>

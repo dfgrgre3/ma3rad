@@ -90,8 +90,30 @@ export class PlatformBrandingService {
 
   // ─── Platform Branding ────────────────────────────────────────────────────────
 
+  private ensureTables(): void {
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS platform_branding (
+        id TEXT PRIMARY KEY,
+        version INTEGER NOT NULL DEFAULT 1,
+        config TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `);
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS platform_branding_versions (
+        id TEXT PRIMARY KEY,
+        branding_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        config TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL
+      )
+    `);
+  }
+
   public getPlatformBranding(): PlatformBrandingConfig {
     PlatformBrandingService.requirePlatformAccess('branding', 'platform.branding.view');
+    this.ensureTables();
 
     const row = this.db.query<any>('SELECT * FROM platform_branding WHERE id = \'platform\'')[0];
     if (!row) {
@@ -102,6 +124,7 @@ export class PlatformBrandingService {
 
   public getTenantBranding(tenantId?: string | null): PlatformBrandingConfig {
     PlatformBrandingService.requirePlatformAccess('branding', 'platform.branding.view');
+    this.ensureTables();
 
     if (tenantId) {
       const row = this.db.query<any>('SELECT * FROM platform_branding WHERE id = ?', [tenantId])[0];
@@ -112,6 +135,7 @@ export class PlatformBrandingService {
 
   public saveTenantBranding(input: PlatformBrandingInput): PlatformBrandingConfig {
     PlatformBrandingService.requirePlatformAccess('branding', 'platform.branding.update');
+    this.ensureTables();
 
     const tenantId = input.tenantId ?? 'platform';
     let tenant = null;

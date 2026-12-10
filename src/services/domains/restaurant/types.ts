@@ -514,6 +514,12 @@ export interface RestaurantCoupon {
   getPercent: number | null;
   menuItemIds: string[];
   categoryIds: string[];
+  /** من يتحمل تكلفة الخصم: المطعم أو منصة التوصيل أو مشتركة. */
+  /** عرض مقصور على عملاء مستوى ولاء معيّن فأعلى (null = الجميع). */
+  requiredTierId: string | null;
+  costBearer: 'RESTAURANT' | 'PLATFORM' | 'SHARED';
+  /** حصة المنصة من الخصم % (للحالة المشتركة؛ 100 للمنصة). */
+  platformSharePercent: number;
   /** Number of redemptions and total discount cost for reports. */
   redemptionCount?: number;
   discountCost?: number;
@@ -568,6 +574,12 @@ export interface RestaurantFeedback {
   compensationNote: string | null;
   resolvedAt: string | null;
   followUpRating: number | null;
+  foodRating: number | null;
+  serviceRating: number | null;
+  speedRating: number | null;
+  cleanlinessRating: number | null;
+  assignedTo: string | null;
+  employeeId: string | null;
 }
 
 export type RestaurantComplaintCategory = 'FOOD_QUALITY' | 'SERVICE' | 'DELAY' | 'CLEANLINESS' | 'WRONG_ORDER' | 'PRICE' | 'OTHER';

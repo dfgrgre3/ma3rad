@@ -34,14 +34,19 @@ export const PlatformUserPlatformPermissionsPage: React.FC = () => {
   const [config, setConfig] = React.useState<FeatureConfigData>(EMPTY_CONFIG);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [localFallback, setLocalFallback] = React.useState(false);
 
   React.useEffect(() => {
     Promise.all([
       centralPlatformClient.listTenants().catch(() => []),
       centralPlatformClient.listPlans().catch(() => []),
     ]).then(([tenantRows, planRows]) => {
-      if (Array.isArray(tenantRows)) setTenants(tenantRows as Array<{ id: string; name?: string; companyName?: string }>);
-      if (Array.isArray(planRows)) setPlans(planRows as Array<{ id: string; name?: string }>);
+      if (Array.isArray(tenantRows) && tenantRows.length > 0) {
+        setTenants(tenantRows as Array<{ id: string; name?: string; companyName?: string }>);
+      }
+      if (Array.isArray(planRows) && planRows.length > 0) {
+        setPlans(planRows as Array<{ id: string; name?: string }>);
+      }
     });
   }, []);
 
@@ -74,6 +79,26 @@ export const PlatformUserPlatformPermissionsPage: React.FC = () => {
 
   const [configVersion, setConfigVersion] = React.useState(0);
 
+  const localStorageKey = React.useMemo(
+    () => `platform_local_feature_config:${scope.tenantId ?? scope.planId ?? 'global'}`,
+    [scope.tenantId, scope.planId]
+  );
+
+  const readLocalConfig = React.useCallback((): FeatureConfigData => {
+    try {
+      const raw = window.localStorage.getItem(localStorageKey);
+      if (!raw) return EMPTY_CONFIG;
+      const parsed = JSON.parse(raw) as Partial<FeatureConfigData>;
+      return {
+        hiddenMenus: Array.isArray(parsed.hiddenMenus) ? parsed.hiddenMenus : [],
+        disabledPermissions: Array.isArray(parsed.disabledPermissions) ? parsed.disabledPermissions : [],
+        featurePermissions: Array.isArray(parsed.featurePermissions) ? parsed.featurePermissions : [],
+      };
+    } catch {
+      return EMPTY_CONFIG;
+    }
+  }, [localStorageKey]);
+
   const load = React.useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -84,13 +109,21 @@ export const PlatformUserPlatformPermissionsPage: React.FC = () => {
       } else {
         setConfig(await centralPlatformClient.getFeaturePermissions(scope));
       }
+      setLocalFallback(false);
       setConfigVersion((v) => v + 1);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'تعذر قراءة إعدادات الصلاحيات من السيرفر المركزي.');
+      const msg = loadError instanceof Error ? loadError.message : '';
+      if (msg.includes('Central API is not configured')) {
+        setLocalFallback(true);
+        setConfig(readLocalConfig());
+        setConfigVersion((v) => v + 1);
+      } else {
+        setError(msg || 'تعذر قراءة إعدادات الصلاحيات من السيرفر المركزي.');
+      }
     } finally {
       setLoading(false);
     }
-  }, [scope]);
+  }, [scope, readLocalConfig]);
 
   React.useEffect(() => {
     void load();
@@ -128,7 +161,16 @@ export const PlatformUserPlatformPermissionsPage: React.FC = () => {
       }
       await load();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'تعذر حفظ الإعدادات على السيرفر المركزي.');
+      const msg = saveError instanceof Error ? saveError.message : '';
+      if (msg.includes('Central API is not configured') || localFallback) {
+        window.localStorage.setItem(localStorageKey, JSON.stringify(payload));
+        setLocalFallback(true);
+        setConfig(payload as FeatureConfigData);
+        setConfigVersion((v) => v + 1);
+        toast.success('تم حفظ إعدادات الصلاحيات محلياً (وضع التطوير)');
+        return;
+      }
+      setError(msg || 'تعذر حفظ الإعدادات على السيرفر المركزي.');
       throw saveError;
     } finally {
       setLoading(false);

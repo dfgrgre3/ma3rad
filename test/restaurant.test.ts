@@ -656,7 +656,6 @@ test('restaurant operating models compose modules, service modes and three layer
   const capabilityModules: Partial<Record<RestaurantCapability, string>> = {
     RESERVATIONS: 'restaurant_reservations',
     DELIVERY: 'restaurant_delivery',
-    EXTERNAL_DELIVERY: 'restaurant_external_delivery',
     DRIVER_DISPATCH: 'restaurant_delivery_dispatch',
     LOYALTY: 'restaurant_loyalty',
     COUPONS: 'restaurant_coupons',
@@ -1048,6 +1047,59 @@ test('restaurant manager role completes the waste cycle (manage + approve)', asy
   } finally {
     AuthService.setCurrentUser(admin);
   }
+});
+
+test('stock control: expired lot is disposed only through approved waste; count differences and analytics work', async () => {
+  await boot();
+  ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'restaurant stock control test');
+  const { RestaurantStockControlService } = await import('../src/services/domains/restaurant/RestaurantStockControlService.ts');
+  const { RestaurantPurchasingService } = await import('../src/services/domains/restaurant/RestaurantPurchasingService.ts');
+  const control = new RestaurantStockControlService();
+  const waste = new RestaurantWasteService();
+  seedProduct('prod_rst_ctl', 20);
+  q(`UPDATE products SET track_expiry = 1 WHERE id = 'prod_rst_ctl'`);
+  q(`INSERT INTO product_expiry_lots (id, product_id, warehouse_id, lot_number, expiry_date, quantity, quantity_remaining, received_date, cost_price)
+     VALUES ('lot_ctl_old', 'prod_rst_ctl', 'wh_main', 'L-OLD', '2000-01-01', 5, 5, '1999-12-01', 5000),
+            ('lot_ctl_new', 'prod_rst_ctl', 'wh_main', 'L-NEW', '2999-01-01', 15, 15, '2026-01-01', 5000)`);
+
+  const overview = control.getExpiryOverview(7);
+  const old = overview.lots.find((l) => l.lotId === 'lot_ctl_old')!;
+  assert.equal(old.isExpired, true);
+  assert.equal(old.fefoRank, 1);
+  assert.equal(old.fefoAlert, true);
+
+  control.holdLot('lot_ctl_new', 'فحص جودة');
+  assert.throws(() => control.holdLot('lot_ctl_new', 'تكرار'), /محجورة/);
+
+  const disposal = control.disposeLot('lot_ctl_old');
+  assert.equal(q(`SELECT quantity_remaining AS r FROM product_expiry_lots WHERE id = 'lot_ctl_old'`)[0].r, 5, 'no write-off before approval');
+  waste.approve(disposal.wasteId);
+  assert.equal(q(`SELECT quantity_remaining AS r FROM product_expiry_lots WHERE id = 'lot_ctl_old'`)[0].r, 0);
+  assert.equal(q(`SELECT quantity_remaining AS r FROM product_expiry_lots WHERE id = 'lot_ctl_new'`)[0].r, 15, 'other lots untouched');
+  assert.equal(q(`SELECT status FROM restaurant_lot_quarantine WHERE waste_id = ?`, [disposal.wasteId])[0].status, 'DISPOSED');
+
+  const count = control.createCount({ countType: 'DAILY_SENSITIVE', warehouseId: 'wh_main' });
+  const line = control.getCount(count.id).lines!.find((l) => l.productId === 'prod_rst_ctl')!;
+  assert.throws(() => control.submitCount(count.id), /الكمية الفعلية/);
+  control.saveCountLines(count.id, control.getCount(count.id).lines!.map((l) => ({ lineId: l.id, countedQty: l.id === line.id ? l.bookQty - 1 : l.bookQty })));
+  control.submitCount(count.id);
+  const approved = control.approveCount(count.id);
+  assert.equal(approved.status, 'APPROVED');
+  assert.ok(approved.lines!.find((l) => l.id === line.id)!.adjustmentId, 'difference posted as an adjustment');
+
+  const analytics = waste.getAnalytics();
+  assert.ok(analytics.wasteValue >= 0 && Array.isArray(analytics.byCategory));
+  assert.equal(waste.getReasons().find((r) => r.id === 'rwr_expired')?.category, 'EXPIRY');
+
+  const purchasing = new RestaurantPurchasingService();
+  q(`INSERT OR REPLACE INTO product_warehouse_planning (product_id, warehouse_id, min_stock_level, max_stock_level) VALUES ('prod_rst_ctl', 'wh_main', 100, 200)`);
+  const suggestion = purchasing.getReorderSuggestions().find((s) => s.productId === 'prod_rst_ctl');
+  assert.ok(suggestion && suggestion.reason === 'BELOW_MIN' && suggestion.suggestedQty > 0);
+  const [request] = purchasing.createAutoRequests([{ productId: 'prod_rst_ctl', warehouseId: 'wh_main', quantity: suggestion!.suggestedQty }]);
+  assert.ok(request.requestNumber);
+  assert.equal(q(`SELECT COUNT(*) AS n FROM purchase_request_items WHERE request_id = ?`, [request.id])[0].n, 1);
+  assert.equal(purchasing.getReorderSuggestions().find((x) => x.productId === 'prod_rst_ctl')?.openRequestNumber, request.requestNumber);
+  assert.ok(q(`PRAGMA table_info(purchase_request_items)`).some((c: any) => c.name === 'suggested_supplier_id'));
 });
 
 // ── External delivery platform conversion ──────────────────────────────────

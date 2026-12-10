@@ -41,6 +41,7 @@ export interface PurchaseRequestItemInput {
   quantityM2: number;
   estimatedUnitCost?: number;
   notes?: string;
+  suggestedSupplierId?: string;
 }
 
 export class PurchaseRequestService {
@@ -193,11 +194,11 @@ export class PurchaseRequestService {
         if (!p?.name) throw new Error('صنف غير موجود.');
         db.run(
           `INSERT INTO purchase_request_items (id, request_id, product_id, product_name, quantity_m2,
-            estimated_unit_cost, notes)
-           VALUES (?, ?, ?, ?, ?, ROUND(?*100), ?)`,
+            estimated_unit_cost, notes, suggested_supplier_id)
+           VALUES (?, ?, ?, ?, ?, ROUND(?*100), ?, ?)`,
           [
             `pri_${uuidv4().substring(0, 8)}`, id, item.productId, p.name,
-            item.quantityM2, round2(item.estimatedUnitCost || 0), item.notes || null,
+            item.quantityM2, round2(item.estimatedUnitCost || 0), item.notes || null, item.suggestedSupplierId || null,
           ]
         );
       }

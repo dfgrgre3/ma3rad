@@ -285,6 +285,7 @@ export const PlatformTenantDetailPage: React.FC = () => {
           closeBranch={detail.closeBranch}
           overrides={detail.overrides}
           overrideForm={detail.overrideForm}
+          entitlements={detail.entitlements}
           setOverrideForm={detail.setOverrideForm}
           addOverride={detail.addOverride}
           removeOverride={detail.removeOverride}

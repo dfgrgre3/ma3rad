@@ -1,6 +1,8 @@
 'use strict';
 
 const express = require('express');
+const { requireApprovalFor } = require('../lib/approvalGate');
+
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
@@ -9,6 +11,8 @@ const { nowIso } = require('../lib/time');
 const { recordAuditEvent } = require('../lib/audit');
 const { signString, getKeyId } = require('../lib/signing');
 const { authenticatePlatformUser, requirePlatformPermission, getScopedTenantIds, assertTenantAccess, tenantScopePredicate } = require('../middleware/auth');
+
+const { explainTenantEntitlements, getEffectiveTenantLimits } = require('../lib/entitlements');
 
 const router = express.Router();
 
@@ -364,6 +368,7 @@ function mapOverrideRow(row) {
     value: row.value ?? null,
     isEnabled: Boolean(row.is_enabled),
     notes: row.notes ?? null,
+    expiresAt: row.expires_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -535,6 +540,8 @@ router.post(
       if (status !== tenant.status && !allowed.includes(status)) {
         return res.status(400).json({ error: `Cannot transition tenant from ${tenant.status} to ${status}` });
       }
+      if (status !== tenant.status && ['SUSPENDED', 'CANCELLED'].includes(status)
+        && !(await requireApprovalFor(req, res, db, { opType: 'TENANT_SUSPEND', targetId: id, tenantId: id }))) return;
       await db.run('UPDATE platform_tenants SET status = ?, updated_at = ? WHERE id = ?', [status, nowIso(), id]);
       await recordAuditEvent({
         actorId: req.platformUser?.id,
@@ -570,6 +577,8 @@ router.post(
       if (tenant.status === 'CANCELLED') {
         return res.status(400).json({ error: 'Tenant is already cancelled/archived' });
       }
+      // Archiving cancels the tenant, so it shares the suspension approval policy.
+      if (!(await requireApprovalFor(req, res, db, { opType: 'TENANT_SUSPEND', targetId: id, tenantId: id }))) return;
       await db.run(`UPDATE platform_tenants SET status = 'CANCELLED', updated_at = ? WHERE id = ?`, [nowIso(), id]);
       await recordAuditEvent({
         actorId: req.platformUser?.id,
@@ -1112,6 +1121,7 @@ router.delete(
       const existing = await db.get('SELECT * FROM platform_tenant_users WHERE id = ? AND tenant_id = ?', [userId, id]);
       if (!existing) return res.status(404).json({ error: 'User not found' });
       if (!(await assertTenantAccess(req, res, id))) return;
+      if (!(await requireApprovalFor(req, res, db, { opType: 'TENANT_USER_DELETE', targetId: userId, tenantId: id }))) return;
       await cancelPendingProvisioningJobs(db, userId);
       if (isProvisionableRow(existing)) {
         await enqueueProvisioningJob(db, {
@@ -1332,6 +1342,21 @@ router.post(
 // ─── Tenant overrides ────────────────────────────────────────────────────────
 
 router.get(
+  '/:id/entitlements',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.tenants.view', 'platform.tenants.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      if (!(await assertTenantAccess(req, res, req.params.id))) return;
+      const tenant = await db.get('SELECT id FROM platform_tenants WHERE id = ?', [req.params.id]);
+      if (!tenant) return res.status(404).json({ error: 'Tenant not found' });
+      res.json({ data: await explainTenantEntitlements(db, tenant.id), requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+router.get(
   '/:id/overrides',
   authenticatePlatformUser,
   requirePlatformPermission(['platform.tenants.view', 'platform.tenants.manage']),
@@ -1353,21 +1378,40 @@ router.post(
     try {
       const db = getDb();
       const { id } = req.params;
-      const { kind, code, value, isEnabled, notes } = req.body || {};
+      const { kind, code, value, isEnabled, notes, expiresAt } = req.body || {};
       if (!code || !String(code).trim()) return res.status(400).json({ error: 'code is required' });
+      const overrideKind = kind || 'MODULE';
+      if (!['MODULE', 'FEATURE', 'LIMIT', 'PERMISSION'].includes(overrideKind)) {
+        return res.status(400).json({ error: 'kind must be MODULE, FEATURE, LIMIT or PERMISSION' });
+      }
+      if (overrideKind === 'LIMIT') {
+        const n = Number(value);
+        if (value === null || value === undefined || value === '' || !Number.isFinite(n) || n < 0) {
+          return res.status(400).json({ error: 'LIMIT overrides need a non-negative numeric value' });
+        }
+        if (!['seats', 'devices', 'branches', 'storageMb'].includes(String(code).trim())) {
+          return res.status(400).json({ error: 'LIMIT code must be seats, devices, branches or storageMb' });
+        }
+      }
+      let expiresIso = null;
+      if (expiresAt) {
+        const t = Date.parse(String(expiresAt));
+        if (Number.isNaN(t) || t <= Date.now()) return res.status(400).json({ error: 'expiresAt must be a future date' });
+        expiresIso = new Date(t).toISOString();
+      }
       if (!(await assertTenantAccess(req, res, id))) return;
       const overrideId = `tover_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       const now = nowIso();
       await db.run(
-        `INSERT INTO platform_tenant_overrides (id, tenant_id, kind, code, value, is_enabled, notes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [overrideId, id, kind || 'MODULE', String(code).trim(), value ?? null, isEnabled === false ? 0 : 1, notes ?? null, now, now]
+        `INSERT INTO platform_tenant_overrides (id, tenant_id, kind, code, value, is_enabled, notes, expires_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [overrideId, id, overrideKind, String(code).trim(), value ?? null, isEnabled === false ? 0 : 1, notes ?? null, expiresIso, now, now]
       );
       const row = await db.get('SELECT * FROM platform_tenant_overrides WHERE id = ?', [overrideId]);
       await recordAuditEvent({
         actorId: req.platformUser?.id, actorName: req.platformUser?.full_name, tenantId: id,
         action: 'TENANT_OVERRIDE_ADDED', resourceType: 'platform_tenant_overrides', resourceId: overrideId,
-        afterData: { kind: kind || 'MODULE', code },
+        afterData: { kind: overrideKind, code, isEnabled: isEnabled !== false, expiresAt: expiresIso },
         ipAddress: req.ip, userAgent: req.headers['user-agent'],
       });
       res.status(201).json(mapOverrideRow(row));
@@ -1591,8 +1635,9 @@ router.post(
       const { c: used } = await db.get(
         "SELECT COUNT(*) AS c FROM platform_tenant_branches WHERE tenant_id = ? AND status != 'CLOSED'", [id]
       ) ?? { c: 0 };
-      if (used >= (tenant.branches_limit ?? 1)) {
-        return res.status(409).json({ error: `Branch limit reached (${tenant.branches_limit})` });
+      const { branches: branchLimit } = await getEffectiveTenantLimits(db, tenant);
+      if (used >= branchLimit.effective) {
+        return res.status(409).json({ error: `Branch limit reached (${branchLimit.effective})`, limit: branchLimit.effective, source: branchLimit.override !== null ? 'override' : 'tenant' });
       }
 
       const branchId = `br_${uuidv4().replace(/-/g, '').slice(0, 12)}`;

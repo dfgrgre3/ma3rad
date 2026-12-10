@@ -10,6 +10,10 @@
 import { listTenantPages } from '../../../config/tenantPageCatalog';
 import type { DiscoveredControlCatalog } from './PlatformControlOverridesService';
 import { PlatformControlOverridesService } from './PlatformControlOverridesService';
+import { scanVisibleControls, countPositionalIds } from './domControlScanner';
+import { waitForPageSettled } from './pageSettle';
+
+export { waitForPageSettled };
 
 const SCAN_EVENT = 'platform-full-catalog-scan-progress';
 
@@ -22,11 +26,23 @@ export interface FullScanProgress {
   error?: string;
 }
 
+export type ScanWarningReason = 'timeout' | 'redirected' | 'empty' | 'error';
+
+export interface ScanWarning {
+  route: string;
+  reason: ScanWarningReason;
+  detail?: string;
+}
+
 export interface FullScanResult {
   ok: boolean;
   pages: number;
   controls: number;
   error?: string;
+  /** Pages whose scan may be incomplete — shown so partial discovery is never silent. */
+  warnings?: ScanWarning[];
+  /** Elements relying on position-based ids (add data-control-id to stabilise). */
+  positionalIds?: number;
 }
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -43,154 +59,15 @@ export function onFullScanProgress(handler: (progress: FullScanProgress) => void
   return () => window.removeEventListener(SCAN_EVENT, listener);
 }
 
-/** Extract controls from the currently rendered React tree. */
+/** Extract controls from the currently rendered React tree (shared scanner). */
 function collectCurrentPage(route: string): DiscoveredControlCatalog {
-  const buttons: Array<{ id: string; label: string }> = [];
-  const seenButtons = new Set<string>();
-  for (const el of Array.from(document.querySelectorAll('button, [role="button"], a.erp-btn'))) {
-    const node = el as HTMLElement;
-    if (node.closest('[data-platform-scan-overlay]')) continue;
-    const label = (node.getAttribute('aria-label') || node.textContent || '').trim().replace(/\s+/g, ' ');
-    if (!label || label.length > 120 || /^[\s\u200e\u200f]*$/.test(label)) continue;
-    const id = node.id || node.getAttribute('data-control-id') || `btn-${label}`;
-    if (seenButtons.has(id)) continue;
-    seenButtons.add(id);
-    buttons.push({ id, label });
-  }
-
-  const texts: Array<{ key: string; originalText: string }> = [];
-  const seenTexts = new Set<string>();
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  let node: Node | null;
-  while ((node = walker.nextNode())) {
-    const parent = node.parentElement;
-    if (parent?.closest('[data-platform-scan-overlay]')) continue;
-    const value = (node.nodeValue || '').trim().replace(/\s+/g, ' ');
-    if (!value || value.length < 2 || value.length > 160) continue;
-    if (!/[\u0600-\u06FF\u0041-\u007a]/.test(value)) continue;
-    const key = `txt-${value.slice(0, 40)}`;
-    if (seenTexts.has(key)) continue;
-    seenTexts.add(key);
-    texts.push({ key, originalText: value });
-  }
-
-  // Extract input fields
-  const inputs: Array<{ id: string; label: string; type: string; placeholder?: string }> = [];
-  const seenInputs = new Set<string>();
-  for (const el of Array.from(document.querySelectorAll('input:not([type="hidden"]), textarea'))) {
-    const node = el as HTMLInputElement | HTMLTextAreaElement;
-    if (node.closest('[data-platform-scan-overlay]')) continue;
-    const id = node.id || node.getAttribute('name') || node.getAttribute('data-control-id') || `input-${inputs.length}`;
-    if (seenInputs.has(id)) continue;
-    seenInputs.add(id);
-    
-    const label = node.getAttribute('aria-label') || 
-                  node.getAttribute('placeholder') || 
-                  node.closest('label')?.textContent || 
-                  node.getAttribute('name') || 
-                  'حقل إدخال';
-    const type = node instanceof HTMLTextAreaElement ? 'textarea' : 
-                 (node.getAttribute('type') || 'text');
-    
-    inputs.push({ 
-      id, 
-      label: label.trim(), 
-      type,
-      placeholder: node.getAttribute('placeholder') || undefined
-    });
-  }
-
-  // Extract dropdowns (select elements)
-  const dropdowns: Array<{ id: string; label: string; options: Array<{ value: string; label: string }> }> = [];
-  const seenDropdowns = new Set<string>();
-  for (const el of Array.from(document.querySelectorAll('select'))) {
-    const node = el as HTMLSelectElement;
-    if (node.closest('[data-platform-scan-overlay]')) continue;
-    const id = node.id || node.getAttribute('name') || node.getAttribute('data-control-id') || `select-${dropdowns.length}`;
-    if (seenDropdowns.has(id)) continue;
-    seenDropdowns.add(id);
-    
-    const label = node.getAttribute('aria-label') || 
-                  node.closest('label')?.textContent || 
-                  node.getAttribute('name') || 
-                  'قائمة منسدلة';
-    
-    const options = Array.from(node.options).map(opt => ({
-      value: opt.value,
-      label: opt.textContent || opt.value
-    }));
-    
-    dropdowns.push({ id, label: label.trim(), options });
-  }
-
-  // Extract tables
-  const tables: Array<{ id: string; label: string; columns: Array<{ id: string; label: string }> }> = [];
-  const seenTables = new Set<string>();
-  for (const el of Array.from(document.querySelectorAll('table'))) {
-    const node = el as HTMLTableElement;
-    if (node.closest('[data-platform-scan-overlay]')) continue;
-    const id = node.id || node.getAttribute('data-control-id') || `table-${tables.length}`;
-    if (seenTables.has(id)) continue;
-    seenTables.add(id);
-
-    const label = node.getAttribute('aria-label') ||
-                  node.closest('[role="region"]')?.getAttribute('aria-label') ||
-                  'جدول';
-
-    const columns: Array<{ id: string; label: string }> = [];
-    const headerCells = node.querySelectorAll('thead th, thead td');
-    headerCells.forEach((th, index) => {
-      const thEl = th as HTMLElement;
-      const colId = thEl.id || thEl.getAttribute('data-column') || `col-${index}`;
-      const colLabel = thEl.textContent?.trim() || `عمود ${index + 1}`;
-      columns.push({ id: colId, label: colLabel });
-    });
-
-    tables.push({ id, label: label.trim(), columns });
-  }
-
-  // Extract icons (SVG, icon fonts)
-  const icons: Array<{ id: string; name: string; type: string }> = [];
-  const seenIcons = new Set<string>();
-  for (const el of Array.from(document.querySelectorAll('svg, [class*="icon"], [class*="lucide"]'))) {
-    const node = el as HTMLElement;
-    if (node.closest('[data-platform-scan-overlay]')) continue;
-    const id = node.id || node.getAttribute('data-control-id') || `icon-${icons.length}`;
-    if (seenIcons.has(id)) continue;
-    seenIcons.add(id);
-
-    const name = node.getAttribute('aria-label') ||
-                 node.getAttribute('class')?.split(' ').find(c => c.includes('icon')) ||
-                 node.tagName.toLowerCase();
-    const type = node.tagName === 'svg' ? 'svg' : 'icon-font';
-
-    icons.push({ id, name: name.trim(), type });
-  }
-
-  // Categorize controls by type for better organization
-  const categories = {
-    navigation: buttons.filter(b => b.label.includes('صفحة') || b.label.includes('تصفح')).length,
-    actions: buttons.filter(b => !b.label.includes('صفحة') && !b.label.includes('تصفح')).length,
-    forms: inputs.length + dropdowns.length,
-    data: tables.length,
-    icons: icons.length,
-    media: 0,
-    layout: 0,
-  };
-
+  const entry = scanVisibleControls(document.body, route);
   // Page-level labels come from the canonical catalog so even an empty/error
   // state still yields a controllable entry for that route.
   const known = listTenantPages().find((page) => page.path === route);
-  return {
-    route,
-    buttons,
-    texts: known ? [{ key: `title:${route}`, originalText: known.label }, ...texts] : texts,
-    inputs: inputs.length > 0 ? inputs : undefined,
-    dropdowns: dropdowns.length > 0 ? dropdowns : undefined,
-    tables: tables.length > 0 ? tables : undefined,
-    icons: icons.length > 0 ? icons : undefined,
-    categories: categories,
-  };
+  return known
+    ? { ...entry, texts: [{ key: `title:${route}`, originalText: known.label }, ...entry.texts] }
+    : entry;
 }
 
 /** Normalise parameterized routes to a concrete path React Router can render. */
@@ -207,6 +84,8 @@ export const FullCatalogScannerService = {
 
     const originalPath = `${window.location.pathname}${window.location.search}`;
     const catalog: DiscoveredControlCatalog[] = [];
+    const warnings: ScanWarning[] = [];
+    let positionalIds = 0;
     const pages = listTenantPages()
       .map((page) => page.path)
       .filter((path) => path !== '*' && !path.startsWith('/platform'));
@@ -220,9 +99,16 @@ export const FullCatalogScannerService = {
           const path = concretePath(route);
           window.history.pushState({ platformScanner: true }, '', path);
           window.dispatchEvent(new PopStateEvent('popstate', { state: { platformScanner: true } }));
-          // Let React Router commit the new route and lazy-load its chunk.
-          await wait(route.includes(':') ? 260 : 180);
+          // Let React Router commit the new route, lazy-load its chunk and finish
+          // its data fetches: wait for DOM quiescence, not a fixed delay.
+          await wait(30);
+          const settle = await waitForPageSettled();
+          const landed = window.location.pathname;
           const entry = collectCurrentPage(route);
+          positionalIds += countPositionalIds();
+          if (landed !== path) warnings.push({ route, reason: 'redirected', detail: landed });
+          else if (!settle.settled) warnings.push({ route, reason: 'timeout', detail: `${settle.waitedMs}ms` });
+          else if (entry.buttons.length + entry.texts.length <= 1) warnings.push({ route, reason: 'empty' });
           catalog.push(entry);
           publish({
             phase: 'page',
@@ -233,6 +119,7 @@ export const FullCatalogScannerService = {
           });
         } catch {
           // A broken page must not abort the whole catalog scan.
+          warnings.push({ route, reason: 'error' });
           catalog.push({ route, buttons: [], texts: [] });
         }
       }
@@ -253,6 +140,6 @@ export const FullCatalogScannerService = {
       0,
     );
     publish({ phase: result.ok ? 'done' : 'error', total: pages.length, count: controls, error: result.error });
-    return { ok: result.ok, pages: merged.size, controls, error: result.error };
+    return { ok: result.ok, pages: merged.size, controls, error: result.error, warnings, positionalIds };
   },
 };

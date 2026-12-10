@@ -11,6 +11,10 @@ import { RestaurantEngagementService } from '../../../services/domains/restauran
 import { RestaurantDeliveryService } from '../../../services/domains/restaurant/RestaurantDeliveryService';
 import { RestaurantRecipeService } from '../../../services/domains/restaurant/RestaurantRecipeService';
 import type { RestaurantLoyaltyAccount, RestaurantDriverSettlement } from '../../../services/domains/restaurant/types';
+import { LedgerProfitPanel } from './LedgerProfitPanel';
+import { RestaurantExtraReportsService, type AttendanceSummaryRow, type CustomerSpendReport, type DeliveryReport, type IngredientUse } from '../../../services/domains/restaurant/RestaurantExtraReportsService';
+import { RestaurantDashboardLiveService, type RestaurantCountVariance, type RestaurantStaffSales } from '../../../services/domains/restaurant/RestaurantDashboardLiveService';
+import { ExpiryService, type ExpiryLot } from '../../../services/domains/inventory/ExpiryService';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
@@ -27,6 +31,11 @@ const TABS = [
   { key: 'engineering', label: 'هندسة المنيو' },
   { key: 'foodCost', label: 'التكلفة الفعلية مقابل النظرية' },
   { key: 'turnover', label: 'دوران الطاولات' },
+  { key: 'ledger', label: 'الربحية المحاسبية' },
+  { key: 'customers', label: 'العملاء' },
+  { key: 'staff', label: 'إنتاجية الموظفين' },
+  { key: 'inventory', label: 'استهلاك المخزون' },
+  { key: 'delivery', label: 'أداء التوصيل' },
 ] as const;
 type TabKey = typeof TABS[number]['key'];
 
@@ -49,6 +58,16 @@ export const RestaurantReportsPage: React.FC = () => {
   const [waste, setWaste] = useState<{ totalOrders: number; billedOrders: number; cancelledOrders: number; voidItems: number; cancellationRate: number } | null>(null);
   const [loyaltyAccounts, setLoyaltyAccounts] = useState<RestaurantLoyaltyAccount[]>([]);
   const [settlements, setSettlements] = useState<RestaurantDriverSettlement[]>([]);
+  const extra = useMemo(() => new RestaurantExtraReportsService(), []);
+  const live = useMemo(() => new RestaurantDashboardLiveService(), []);
+  const [custReport, setCustReport] = useState<CustomerSpendReport | null>(null);
+  const [staffRows, setStaffRows] = useState<RestaurantStaffSales[]>([]);
+  const [usage, setUsage] = useState<IngredientUse[]>([]);
+  const [expiryLots, setExpiryLots] = useState<ExpiryLot[]>([]);
+  const [countVars, setCountVars] = useState<RestaurantCountVariance[]>([]);
+  const [lowStockRows, setLowStockRows] = useState<Array<{ productName: string; quantity: number; minStock: number }>>([]);
+  const [attendance, setAttendance] = useState<AttendanceSummaryRow[] | null>(null);
+  const [deliveryRep, setDeliveryRep] = useState<DeliveryReport | null>(null);
   const [recipeCostByProduct, setRecipeCostByProduct] = useState<Map<string, number>>(new Map());
 
   const load = (silent?: unknown) => {
@@ -63,6 +82,14 @@ export const RestaurantReportsPage: React.FC = () => {
       setWaiters(reports.salesByWaiter(from, to));
       setDineInWaiters(reports.salesByWaiter(from, to, true));
       setWaste(reports.voidAndCancellation(from, to));
+      try { setCustReport(extra.customerSpend(from, to)); } catch { setCustReport(null); }
+      try { setStaffRows(live.getStaffSales(from, to)); } catch { setStaffRows([]); }
+      try { setUsage(extra.ingredientConsumption(from, to)); } catch { setUsage([]); }
+      try { setExpiryLots(new ExpiryService().getLots().filter((l) => l.isExpired || l.isExpiringSoon)); } catch { setExpiryLots([]); }
+      try { setCountVars(live.getCountVariances(from, to)); } catch { setCountVars([]); }
+      try { setLowStockRows((reports.getDashboard(from, to).lowStock ?? []).map((r) => ({ productName: r.name, quantity: r.available, minStock: r.minStock }))); } catch { setLowStockRows([]); }
+      try { setAttendance(extra.attendanceSummary(from, to)); } catch { setAttendance(null); }
+      try { setDeliveryRep(extra.deliveryReport(from, to)); } catch { setDeliveryRep(null); }
       setLoyaltyAccounts(engagement.getLoyaltyAccounts());
       setSettlements(delivery.getDriverSettlements());
       const costMap = new Map<string, number>();
@@ -109,6 +136,21 @@ export const RestaurantReportsPage: React.FC = () => {
 
   const exportConfig = (): { columns: Array<{ key: string; label: string; type?: string }>; rows: Array<Record<string, unknown>>; title: string } => {
     switch (tab) {
+      case 'customers':
+        return { title: 'تقرير العملاء', columns: [{ key: 'name', label: 'العميل' }, { key: 'orders', label: 'الطلبات', type: 'number' }, { key: 'total', label: 'الإنفاق', type: 'number' }, { key: 'avg', label: 'متوسط الطلب', type: 'number' }],
+          rows: (custReport?.customers ?? []).map((c) => ({ name: c.name, orders: c.orders, total: c.total, avg: c.avgOrder })) };
+      case 'staff':
+        return { title: 'تقرير إنتاجية الموظفين', columns: [{ key: 'name', label: 'الموظف' }, { key: 'orders', label: 'الطلبات', type: 'number' }, { key: 'sales', label: 'المبيعات', type: 'number' }, { key: 'voids', label: 'بنود ملغاة', type: 'number' }, { key: 'minutes', label: 'متوسط زمن الطلب (د)', type: 'number' }],
+          rows: staffRows.map((s) => ({ name: s.name, orders: s.orders, sales: s.sales, voids: s.voidItems, minutes: s.avgOrderMinutes ?? '' })) };
+      case 'delivery':
+        return { title: 'تقرير أداء التوصيل', columns: [{ key: 'kind', label: 'النوع' }, { key: 'name', label: 'الاسم' }, { key: 'orders', label: 'الطلبات', type: 'number' }, { key: 'value', label: 'القيمة', type: 'number' }, { key: 'extra', label: 'تفصيل' }],
+          rows: [
+            ...(deliveryRep?.drivers ?? []).map((d) => ({ kind: 'سائق', name: d.driverName, orders: d.deliveries, value: d.feesTotal, extra: d.avgMinutes == null ? '' : `${d.avgMinutes} د` })),
+            ...(deliveryRep?.platforms ?? []).map((p) => ({ kind: 'منصة', name: p.platform, orders: p.orders, value: p.commission, extra: `${p.commissionPct}%` })),
+          ] };
+      case 'inventory':
+        return { title: 'تقرير استهلاك المكوّنات', columns: [{ key: 'name', label: 'المكوّن' }, { key: 'qty', label: 'الكمية المستهلكة', type: 'number' }, { key: 'orders', label: 'الطلبات', type: 'number' }],
+          rows: usage.map((u) => ({ name: u.productName, qty: u.quantity, orders: u.orders })) };
       case 'items':
         return { title: 'تقرير الأصناف الأكثر مبيعًا', columns: [{ key: 'name', label: 'الصنف' }, { key: 'qty', label: 'الكمية', type: 'number' }, { key: 'orders', label: 'الطلبات', type: 'number' }, { key: 'revenue', label: 'الإيراد', type: 'number' }],
           rows: topItems.map((r) => ({ name: r.productName, qty: r.quantity, orders: r.orders, revenue: r.revenue })) };
@@ -200,6 +242,103 @@ export const RestaurantReportsPage: React.FC = () => {
 
       {loading ? <LoadingState /> : (
         <>
+          {tab === 'customers' && (
+            <Card className="p-4">
+              <div className="mb-3 grid gap-3 sm:grid-cols-3 text-sm">
+                <div className="rounded-lg border p-3"><div className="text-xs text-muted">عملاء جدد</div><div className="text-xl font-bold">{custReport?.newCustomers ?? 0}</div></div>
+                <div className="rounded-lg border p-3"><div className="text-xs text-muted">عملاء متكررون</div><div className="text-xl font-bold">{custReport?.returningCustomers ?? 0}</div></div>
+                <div className="rounded-lg border p-3"><div className="text-xs text-muted">متوسط إنفاق العميل</div><div className="text-xl font-bold">{currency.format(custReport?.avgSpendPerCustomer ?? 0)}</div></div>
+              </div>
+              <table className="w-full text-sm">
+                <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">العميل</th><th>الطلبات</th><th>الإنفاق</th><th>متوسط الطلب</th></tr></thead>
+                <tbody>
+                  {(custReport?.customers ?? []).map((c) => <tr key={c.customerId} className="border-t"><td className="p-1.5 font-medium">{c.name}</td><td>{c.orders}</td><td>{currency.format(c.total)}</td><td>{currency.format(c.avgOrder)}</td></tr>)}
+                  {(custReport?.customers.length ?? 0) === 0 && <tr><td colSpan={4} className="py-4 text-center text-muted">لا توجد طلبات مرتبطة بعملاء في الفترة</td></tr>}
+                </tbody>
+              </table>
+            </Card>
+          )}
+          {tab === 'staff' && (
+            <Card className="p-4">
+              <table className="w-full text-sm">
+                <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">الموظف</th><th>الطلبات</th><th>المبيعات</th><th>بنود ملغاة</th><th>متوسط زمن الطلب (د)</th><th>التقييم</th></tr></thead>
+                <tbody>
+                  {staffRows.map((s) => <tr key={s.userId} className="border-t"><td className="p-1.5 font-medium">{s.name}</td><td>{s.orders}</td><td>{currency.format(s.sales)}</td><td>{s.voidItems}</td><td>{s.avgOrderMinutes ?? '—'}</td><td>{s.avgRating == null ? '—' : `${currency.format(s.avgRating)} (${s.ratingsCount})`}</td></tr>)}
+                  {staffRows.length === 0 && <tr><td colSpan={6} className="py-4 text-center text-muted">لا توجد بيانات</td></tr>}
+                </tbody>
+              </table>
+              <h3 className="mb-1 mt-4 font-semibold">الحضور</h3>
+              {attendance == null ? <p className="text-xs text-muted">يتطلب صلاحية عرض الحضور في الموارد البشرية.</p> : (
+                <table className="w-full text-sm">
+                  <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">الموظف</th><th>حضور</th><th>تأخير</th><th>غياب</th><th>إجازة</th></tr></thead>
+                  <tbody>
+                    {attendance.map((a) => <tr key={a.employeeId} className="border-t"><td className="p-1.5 font-medium">{a.name}</td><td>{a.present}</td><td className={a.late ? 'text-warning' : ''}>{a.late}</td><td className={a.absent ? 'text-danger' : ''}>{a.absent}</td><td>{a.leave}</td></tr>)}
+                    {attendance.length === 0 && <tr><td colSpan={5} className="py-3 text-center text-muted">لا سجلات حضور في الفترة</td></tr>}
+                  </tbody>
+                </table>
+              )}
+            </Card>
+          )}
+          {tab === 'delivery' && (
+            <div className="space-y-4">
+              <Card className="p-4">
+                <h3 className="mb-2 font-semibold">أداء السائقين</h3>
+                <table className="w-full text-sm">
+                  <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">السائق</th><th>التوصيلات</th><th>متوسط المدة (د)</th><th>رسوم التوصيل</th></tr></thead>
+                  <tbody>
+                    {(deliveryRep?.drivers ?? []).map((d) => <tr key={d.driverName} className="border-t"><td className="p-1.5 font-medium">{d.driverName}</td><td>{d.deliveries}</td><td>{d.avgMinutes ?? '—'}</td><td>{currency.format(d.feesTotal)}</td></tr>)}
+                    {(deliveryRep?.drivers.length ?? 0) === 0 && <tr><td colSpan={4} className="py-4 text-center text-muted">لا توجد توصيلات مكتملة في الفترة</td></tr>}
+                  </tbody>
+                </table>
+              </Card>
+              <Card className="p-4">
+                <h3 className="mb-2 font-semibold">عمولات منصات التوصيل</h3>
+                <table className="w-full text-sm">
+                  <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">المنصة</th><th>الطلبات</th><th>المبيعات</th><th>العمولة</th><th>نسبتها</th></tr></thead>
+                  <tbody>
+                    {(deliveryRep?.platforms ?? []).map((p) => <tr key={p.platform} className="border-t"><td className="p-1.5 font-medium">{p.platform}</td><td>{p.orders}</td><td>{currency.format(p.sales)}</td><td>{currency.format(p.commission)}</td><td>{currency.format(p.commissionPct)}%</td></tr>)}
+                    {(deliveryRep?.platforms.length ?? 0) === 0 && <tr><td colSpan={5} className="py-4 text-center text-muted">لا طلبات منصات في الفترة</td></tr>}
+                  </tbody>
+                </table>
+              </Card>
+            </div>
+          )}
+          {tab === 'inventory' && (
+            <Card className="p-4">
+              <p className="mb-2 text-xs text-muted">الاستهلاك النظري من خصم الوصفات عند الفوترة (الأصناف المفعّل لها خصم المخزون فقط).</p>
+              <table className="w-full text-sm">
+                <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">المكوّن</th><th>الكمية المستهلكة</th><th>الطلبات</th></tr></thead>
+                <tbody>
+                  {usage.map((u) => <tr key={u.productId} className="border-t"><td className="p-1.5 font-medium">{u.productName}</td><td>{currency.format(u.quantity)}</td><td>{u.orders}</td></tr>)}
+                  {usage.length === 0 && <tr><td colSpan={3} className="py-4 text-center text-muted">لا يوجد استهلاك مسجل في الفترة</td></tr>}
+                </tbody>
+              </table>
+              <h3 className="mb-1 mt-4 font-semibold">النفاد وحد إعادة الطلب</h3>
+              <table className="w-full text-sm">
+                <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">الصنف</th><th>الرصيد</th><th>الحد الأدنى</th></tr></thead>
+                <tbody>
+                  {lowStockRows.map((r, i) => <tr key={i} className="border-t"><td className="p-1.5 font-medium">{r.productName}</td><td className={r.quantity <= 0 ? 'font-bold text-danger' : ''}>{currency.format(r.quantity)}</td><td>{currency.format(r.minStock)}</td></tr>)}
+                  {lowStockRows.length === 0 && <tr><td colSpan={3} className="py-3 text-center text-muted">لا أصناف تحت حد الطلب</td></tr>}
+                </tbody>
+              </table>
+              <h3 className="mb-1 mt-4 font-semibold">الصلاحية (منتهية وقريبة الانتهاء)</h3>
+              <table className="w-full text-sm">
+                <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">المكوّن</th><th>الدفعة</th><th>تاريخ الانتهاء</th><th>المتبقي</th><th>الحالة</th></tr></thead>
+                <tbody>
+                  {expiryLots.map((l) => <tr key={l.id} className="border-t"><td className="p-1.5 font-medium">{l.productName}</td><td>{l.lotNumber ?? '—'}</td><td>{l.expiryDate}</td><td>{currency.format(l.quantityRemaining)}</td><td className={l.isExpired ? 'font-bold text-danger' : 'text-warning'}>{l.isExpired ? 'منتهية' : `بعد ${l.daysToExpiry} يوم`}</td></tr>)}
+                  {expiryLots.length === 0 && <tr><td colSpan={5} className="py-3 text-center text-muted">لا دفعات منتهية أو قريبة</td></tr>}
+                </tbody>
+              </table>
+              <h3 className="mb-1 mt-4 font-semibold">فروق الجرد</h3>
+              <table className="w-full text-sm">
+                <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">الجرد</th><th>المخزن</th><th>التاريخ</th><th>أصناف بفرق</th><th>قيمة الفرق</th></tr></thead>
+                <tbody>
+                  {countVars.map((c) => <tr key={c.id} className="border-t"><td className="p-1.5 font-medium">{c.countNumber}</td><td>{c.warehouseName}</td><td>{c.date}</td><td>{c.itemsWithVariance}</td><td className={c.varianceValue < 0 ? 'text-danger' : ''}>{currency.format(c.varianceValue)}</td></tr>)}
+                  {countVars.length === 0 && <tr><td colSpan={5} className="py-3 text-center text-muted">لا فروق جرد في الفترة</td></tr>}
+                </tbody>
+              </table>
+            </Card>
+          )}
           {tab === 'sales' && (
             <Card className="p-4">
               <h3 className="mb-4 font-semibold flex items-center gap-2"><BarChart3 size={16} /> المبيعات حسب الساعة</h3>
@@ -296,6 +435,8 @@ export const RestaurantReportsPage: React.FC = () => {
               <DataTable ariaLabel="أداء النُدُل" columns={waiterColumns} rows={waiters} rowKey={(r) => r.waiterName} emptyTitle="لا توجد بيانات" />
             </Card>
           )}
+
+          {tab === 'ledger' && <LedgerProfitPanel from={dateFrom || undefined} to={dateTo || undefined} />}
 
           {tab === 'turnover' && (
             <Card className="p-4 space-y-3">

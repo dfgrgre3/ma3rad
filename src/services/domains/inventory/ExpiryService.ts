@@ -29,6 +29,7 @@ function consumeFefoLots(db: DatabaseManager, productId: string, quantity: numbe
     `SELECT id, quantity_remaining AS remaining
      FROM product_expiry_lots
      WHERE product_id = ? AND quantity_remaining > 0 AND expiry_date >= ?
+       AND id NOT IN (SELECT lot_id FROM restaurant_lot_quarantine WHERE status IN ('HELD','DISPOSAL_PENDING'))
        ${warehouseId ? 'AND (warehouse_id = ? OR warehouse_id IS NULL)' : ''}
      ORDER BY expiry_date ASC, received_date ASC`,
     warehouseId ? [productId, localDateString(), warehouseId] : [productId, localDateString()]

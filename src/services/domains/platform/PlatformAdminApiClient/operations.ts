@@ -66,6 +66,11 @@ export interface OperationsApi {
   rollbackRelease(this: PlatformAdminApiCore, id: string): Promise<any>;
   deleteRelease(this: PlatformAdminApiCore, id: string): Promise<any>;
   listMaintenanceWindows(this: PlatformAdminApiCore, filters?: { status?: string }): Promise<PlatformMaintenanceWindow[]>;
+  listOpApprovals(this: PlatformAdminApiCore, filters?: { status?: string }): Promise<any[]>;
+  requestOpApproval(this: PlatformAdminApiCore, input: { opType: string; opPayload?: Record<string, unknown>; tenantId?: string }): Promise<any>;
+  decideOpApproval(this: PlatformAdminApiCore, id: string, decision: 'approve' | 'reject', notes?: string): Promise<any>;
+  listApprovalPolicies(this: PlatformAdminApiCore): Promise<Array<{ operationCode: string; mode: 'DIRECT' | 'APPROVAL' | 'DISABLED'; allowSelfApproval: boolean; expiresAfterHours: number; minApprovals: number }>>;
+  setApprovalPolicy(this: PlatformAdminApiCore, code: string, input: { mode: 'DIRECT' | 'APPROVAL' | 'DISABLED'; allowSelfApproval?: boolean; expiresAfterHours?: number; minApprovals?: number }): Promise<unknown>;
   createMaintenanceWindow(this: PlatformAdminApiCore, input: { title: string; description?: string; startsAt: string; endsAt: string; affectedServices?: string[] }): Promise<PlatformMaintenanceWindow>;
   cancelMaintenanceWindow(this: PlatformAdminApiCore, id: string): Promise<PlatformMaintenanceWindow>;
   listReleaseTargets(this: PlatformAdminApiCore, releaseId: string): Promise<PlatformReleaseTarget[]>;
@@ -237,6 +242,29 @@ export function createOperationsApi(): OperationsApi {
     },
 
     // ── Maintenance windows ──────────────────────────────────────────────────
+
+    async listOpApprovals(this: PlatformAdminApiCore, filters: { status?: string } = {}) {
+      const qs = filters.status ? `?status=${encodeURIComponent(filters.status)}` : '';
+      const rows = await this.request<any[]>({ path: `/api/v1/admin/operations/approvals${qs}`, method: 'GET' });
+      return Array.isArray(rows) ? rows : [];
+    },
+
+    async requestOpApproval(this: PlatformAdminApiCore, input: { opType: string; opPayload?: Record<string, unknown>; tenantId?: string }) {
+      return this.request<any>({ path: '/api/v1/admin/operations/approvals', method: 'POST', body: input });
+    },
+
+    async decideOpApproval(this: PlatformAdminApiCore, id: string, decision: 'approve' | 'reject', notes?: string) {
+      return this.request<any>({ path: `/api/v1/admin/operations/approvals/${encodeURIComponent(id)}/${decision}`, method: 'POST', body: { notes } });
+    },
+
+    async listApprovalPolicies(this: PlatformAdminApiCore) {
+      const rows = await this.request<any[]>({ path: '/api/v1/admin/operations/approval-policies', method: 'GET' });
+      return Array.isArray(rows) ? rows : [];
+    },
+
+    async setApprovalPolicy(this: PlatformAdminApiCore, code: string, input: { mode: 'DIRECT' | 'APPROVAL' | 'DISABLED'; allowSelfApproval?: boolean; expiresAfterHours?: number; minApprovals?: number }) {
+      return this.request<any>({ path: `/api/v1/admin/operations/approval-policies/${encodeURIComponent(code)}`, method: 'PUT', body: input });
+    },
 
     async listMaintenanceWindows(this: PlatformAdminApiCore, filters: { status?: string } = {}) {
       const params: Record<string, string> = {};

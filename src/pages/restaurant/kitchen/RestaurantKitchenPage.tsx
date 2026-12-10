@@ -60,6 +60,13 @@ export const RestaurantKitchenPage: React.FC = () => {
   const restaurant = useMemo(() => new RestaurantService(), []);
   const metricsService = useMemo(() => new RestaurantKitchenMetricsService(), []);
   const menuService = useMemo(() => new RestaurantMenuService(), []);
+  const [prepByMenuItem, setPrepByMenuItem] = useState<Record<string, number>>({});
+  /** Expected preparation minutes of an order = its slowest item (from the menu), or null when none is configured. */
+  const expectedMinutes = (items: Array<{ menuItemId: string | null }>) => {
+    const v = items.map((i) => (i.menuItemId ? prepByMenuItem[i.menuItemId] : 0) || 0);
+    const m = Math.max(0, ...v);
+    return m > 0 ? m : null;
+  };
   const [loading, setLoading] = useState(true);
   const [orders, setOrders] = useState<RestaurantOrder[]>([]);
   const [stations, setStations] = useState<RestaurantStation[]>([]);
@@ -94,6 +101,9 @@ export const RestaurantKitchenPage: React.FC = () => {
       const open = restaurant.getOpenOrders();
       setOrders(open);
       setStations(menuService.getStations().filter((s) => s.isActive));
+      try {
+        setPrepByMenuItem(Object.fromEntries(menuService.getMenuItems({ includeHidden: true }).filter((m) => m.prepMinutes && m.prepMinutes > 0).map((m) => [m.id, m.prepMinutes as number])));
+      } catch { /* expected times are optional */ }
       try {
         const from = new Date(Date.now() - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
         setStationMetrics(metricsService.getStationMetrics(from));
@@ -437,6 +447,12 @@ export const RestaurantKitchenPage: React.FC = () => {
                           <div className={`text-[11px] ${mins >= LATE_MINUTES ? 'font-bold text-danger' : mins >= 10 ? 'text-warning' : 'text-success'}`}>
                             انتظار {mins} د
                           </div>
+                          {(() => {
+                            const exp = expectedMinutes(g.items);
+                            if (exp == null) return null;
+                            const over = col.key !== 'DONE' && col.key !== 'READY' && mins > exp;
+                            return <div className={`text-[11px] ${over ? 'font-bold text-danger' : 'text-[var(--cerami-muted)]'}`}>المتوقع {exp} د{over ? ` — تجاوز بـ ${mins - exp} د` : ''}</div>;
+                          })()}
                           <OrderReadinessStrip order={g.order} onSet={(st) => void setReadyStatus(g.order, st)} />
                         </div>
                       </div>

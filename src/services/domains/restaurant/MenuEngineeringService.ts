@@ -1,3 +1,4 @@
+import { financialFieldVisibility } from '../auth/sensitiveFields';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
@@ -96,7 +97,7 @@ export class MenuEngineeringService {
     );
 
     const recipeCost = new Map<string, number>();
-    for (const recipe of this.recipes.getRecipes({ onlyActive: true })) {
+    for (const recipe of this.recipes.getRecipesWithCost({ onlyActive: true })) {
       recipeCost.set(recipe.menuItemId, Number(recipe.totalCost) || 0);
     }
     const priceByProduct = new Map<string, number>();
@@ -144,10 +145,15 @@ export class MenuEngineeringService {
       item.category = highPopularity && highProfit ? 'STAR' : highPopularity ? 'PLOWHORSE' : highProfit ? 'PUZZLE' : 'DOG';
     }
 
+    const canSeeCost = financialFieldVisibility().cost;
     const suggestions = this.buildSuggestions(items);
+    if (!canSeeCost) {
+      // Categories stay (they rank by popularity/profit), but the money figures behind them are withheld.
+      for (const item of items) { item.unitCost = null; item.totalCost = null; item.margin = null; item.marginPct = null; }
+    }
     const report: MenuEngineeringReport = {
-      periodFrom: dateFrom ?? null, periodTo: dateTo ?? null, items, suggestions,
-      averages: { quantity: round2(avgQty), margin: round2(avgMargin) },
+      periodFrom: dateFrom ?? null, periodTo: dateTo ?? null, items, suggestions: canSeeCost ? suggestions : [],
+      averages: { quantity: round2(avgQty), margin: canSeeCost ? round2(avgMargin) : 0 },
       generatedAt: new Date().toISOString(),
     };
     this.audit.record({

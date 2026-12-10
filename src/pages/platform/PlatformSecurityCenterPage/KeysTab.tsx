@@ -149,7 +149,7 @@ export const KeysTab: React.FC<KeysTabProps> = ({
               key: 'actions', header: 'إجراءات', align: 'center',
               render: (key) => key.isActive ? (
                 <div className="flex items-center justify-center gap-2">
-                  {!isCentral && (
+                  {(
                     <>
                       <button
                         disabled={!canManageSecurity}

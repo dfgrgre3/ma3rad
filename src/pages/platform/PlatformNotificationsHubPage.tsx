@@ -77,7 +77,12 @@ export const PlatformNotificationsHubPage: React.FC = () => {
       }));
       setLogs(mapped);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'تعذر تحميل سجل الإشعارات من السيرفر المركزي.');
+      const msg = loadError instanceof Error ? loadError.message : '';
+      if (msg.includes('Central API is not configured')) {
+        setLogs([]);
+      } else {
+        setError(msg || 'تعذر تحميل سجل الإشعارات من السيرفر المركزي.');
+      }
     } finally {
       setLoading(false);
     }

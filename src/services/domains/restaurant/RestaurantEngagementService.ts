@@ -450,6 +450,7 @@ export class RestaurantEngagementService {
               cp.applies_to AS appliesTo, cp.channel, cp.audience, cp.stackable AS stackableFlag,
               cp.per_customer_limit AS perCustomerLimit, cp.buy_qty AS buyQty,
               cp.get_qty AS getQty, cp.get_percent AS getPercent,
+              COALESCE(cp.cost_bearer, 'RESTAURANT') AS costBearer, COALESCE(cp.platform_share_percent, 0) AS platformShare, cp.required_tier_id AS requiredTierId,
               cp.starts_at AS startsAt, cp.ends_at AS endsAt, cp.is_active AS isActiveFlag
        FROM restaurant_coupons cp
        LEFT JOIN branches b ON b.id = cp.branch_id
@@ -482,6 +483,7 @@ export class RestaurantEngagementService {
       buyQty: row.buyQty == null ? null : Number(row.buyQty),
       getQty: row.getQty == null ? null : Number(row.getQty),
       getPercent: row.getPercent == null ? null : Number(row.getPercent),
+      requiredTierId: row.requiredTierId ?? null, costBearer: row.costBearer, platformSharePercent: Number(row.platformShare),
       menuItemIds: maps.items.get(row.id) ?? [],
       categoryIds: maps.categories.get(row.id) ?? [],
       redemptionCount: stats.get(row.id)?.count ?? 0,
@@ -497,6 +499,7 @@ export class RestaurantEngagementService {
     channel?: 'ALL' | 'POS' | 'QR' | 'DELIVERY'; audience?: 'ALL' | 'NEW' | 'EXISTING';
     stackable?: boolean; perCustomerLimit?: number | null;
     buyQty?: number | null; getQty?: number | null; getPercent?: number | null;
+    costBearer?: 'RESTAURANT' | 'PLATFORM' | 'SHARED'; platformSharePercent?: number; requiredTierId?: string | null;
     menuItemIds?: string[]; categoryIds?: string[];
   }): RestaurantCoupon {
     const actor = this.requirePermission('restaurant.coupons.manage');
@@ -516,6 +519,9 @@ export class RestaurantEngagementService {
       ? this.branchAccess.getDefaultAccessibleBranchId(actor)
       : input.branchId;
     if (branchId) this.branchAccess.requireBranchAccess(branchId, actor);
+    const bearer = input.costBearer ?? 'RESTAURANT';
+    const share = bearer === 'PLATFORM' ? 100 : bearer === 'SHARED' ? Number(input.platformSharePercent ?? 0) : 0;
+    if (bearer === 'SHARED' && !(share > 0 && share < 100)) throw new Error('حصة المنصة من الخصم يجب أن تكون بين 1 و99 للتحميل المشترك.');
     const now = new Date().toISOString();
     const id = input.id ?? `rcp_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     this.db.executeTransaction((db) => {
@@ -528,7 +534,7 @@ export class RestaurantEngagementService {
           `UPDATE restaurant_coupons SET code = ?, branch_id = ?, type = ?, percent_value = ?, value_minor = ?,
              min_order_minor = ?, max_uses = ?, starts_at = ?, ends_at = ?, is_active = ?,
              max_discount_minor = ?, applies_to = ?, channel = ?, audience = ?, stackable = ?,
-             per_customer_limit = ?, buy_qty = ?, get_qty = ?, get_percent = ?, updated_at = ?
+             per_customer_limit = ?, buy_qty = ?, get_qty = ?, get_percent = ?, cost_bearer = ?, platform_share_percent = ?, required_tier_id = ?, updated_at = ?
            WHERE id = ?`,
           [code, branchId, type, input.percentValue ?? null, minor(input.value ?? 0),
             minor(input.minOrder ?? 0), input.maxUses ?? null, input.startsAt || null,
@@ -536,20 +542,20 @@ export class RestaurantEngagementService {
             input.maxDiscount == null ? null : minor(input.maxDiscount),
             appliesTo, input.channel ?? 'ALL', input.audience ?? 'ALL', input.stackable ? 1 : 0,
             input.perCustomerLimit ?? null, input.buyQty ?? null, input.getQty ?? null,
-            input.getPercent ?? null, now, input.id]
+            input.getPercent ?? null, bearer, share, input.requiredTierId || null, now, input.id]
         );
       } else {
         db.run(
           `INSERT INTO restaurant_coupons
             (id, code, branch_id, type, percent_value, value_minor, min_order_minor, max_uses,
              starts_at, ends_at, max_discount_minor, applies_to, channel, audience, stackable,
-             per_customer_limit, buy_qty, get_qty, get_percent)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             per_customer_limit, buy_qty, get_qty, get_percent, cost_bearer, platform_share_percent, required_tier_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [id, code, branchId, type, input.percentValue ?? null, minor(input.value ?? 0),
             minor(input.minOrder ?? 0), input.maxUses ?? null, input.startsAt || null, input.endsAt || null,
             input.maxDiscount == null ? null : minor(input.maxDiscount), appliesTo,
             input.channel ?? 'ALL', input.audience ?? 'ALL', input.stackable ? 1 : 0,
-            input.perCustomerLimit ?? null, input.buyQty ?? null, input.getQty ?? null, input.getPercent ?? null]
+            input.perCustomerLimit ?? null, input.buyQty ?? null, input.getQty ?? null, input.getPercent ?? null, bearer, share, input.requiredTierId || null]
         );
       }
       db.run(`DELETE FROM restaurant_coupon_items WHERE coupon_id = ?`, [id]);
@@ -618,7 +624,7 @@ export class RestaurantEngagementService {
               cp.channel, cp.audience, cp.per_customer_limit AS perCustomerLimit,
               cp.buy_qty AS buyQty, cp.get_qty AS getQty, cp.get_percent AS getPercent,
               cp.starts_at AS startsAt, cp.ends_at AS endsAt, cp.is_active AS isActiveFlag,
-              cp.branch_id AS branchId
+              cp.branch_id AS branchId, cp.required_tier_id AS requiredTierId
        FROM restaurant_coupons cp WHERE cp.code = ?`,
       [code.trim().toUpperCase()]
     )[0];
@@ -641,6 +647,17 @@ export class RestaurantEngagementService {
       )[0]?.c ?? 0;
       if (row.audience === 'NEW' && prior > 0) throw new Error('هذا العرض للعملاء الجدد فقط.');
       if (row.audience === 'EXISTING' && prior === 0) throw new Error('هذا العرض للعملاء الحاليين فقط.');
+    }
+    if (row.requiredTierId) {
+      if (!context.customerId) throw new Error('هذا العرض مخصص لمستوى ولاء محدد — اختر العميل أولاً.');
+      const tier = this.db.query<{ name: string; minPoints: number }>(
+        `SELECT name, min_points AS minPoints FROM restaurant_loyalty_tiers WHERE id = ? AND is_active = 1`, [row.requiredTierId]
+      )[0];
+      if (!tier) throw new Error('مستوى الولاء المرتبط بالعرض غير متاح.');
+      const pts = this.db.query<{ p: number }>(
+        `SELECT points_balance AS p FROM restaurant_loyalty_accounts WHERE customer_id = ?`, [context.customerId]
+      )[0]?.p ?? 0;
+      if (pts < tier.minPoints) throw new Error(`هذا العرض لعملاء مستوى "${tier.name}" فأعلى.`);
     }
     if (row.perCustomerLimit != null && context.customerId) {
       const used = this.db.query<{ c: number }>(
@@ -769,6 +786,16 @@ export class RestaurantEngagementService {
 
   // ── Feedback ────────────────────────────────────────────────────────────
 
+  /** موظفو الفرع للربط بالشكاوى (المسؤول عن المعالجة / الموظف المعني). */
+  public getComplaintStaff(): Array<{ id: string; name: string }> {
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('e.branch_id', undefined, actor);
+    return this.db.query<{ id: string; name: string }>(
+      `SELECT e.id AS id, e.full_name AS name FROM employees e WHERE e.is_active = 1 AND ${scope.clause} ORDER BY e.full_name`,
+      scope.params
+    );
+  }
+
   public getFeedback(): RestaurantFeedback[] {
     const actor = this.requirePermission('restaurant.view');
     const scope = this.branchAccess.sqlScope('f.branch_id', undefined, actor);
@@ -780,7 +807,9 @@ export class RestaurantEngagementService {
               f.category, COALESCE(f.status, 'OPEN') AS status, f.customer_id AS customerId,
               f.compensation_type AS compensationType, f.compensation_value AS compensationValue,
               f.compensation_note AS compensationNote, f.resolved_at AS resolvedAt,
-              f.follow_up_rating AS followUpRating
+              f.follow_up_rating AS followUpRating,
+              f.food_rating AS foodRating, f.service_rating AS serviceRating, f.speed_rating AS speedRating,
+              f.cleanliness_rating AS cleanlinessRating, f.assigned_to AS assignedTo, f.employee_id AS employeeId
        FROM restaurant_feedback f
        LEFT JOIN restaurant_orders o ON o.id = f.order_id
        WHERE (f.branch_id IS NULL OR ${scope.clause})
@@ -795,11 +824,17 @@ export class RestaurantEngagementService {
     id?: string; orderId?: string; customerName?: string; rating: number;
     comment?: string; isComplaint?: boolean; branchId?: string;
     category?: RestaurantComplaintCategory; customerId?: string;
+    foodRating?: number; serviceRating?: number; speedRating?: number; cleanlinessRating?: number;
+    assignedTo?: string; employeeId?: string;
   }): RestaurantFeedback {
     const actor = this.requirePermission('restaurant.feedback.manage');
     if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) {
       throw new Error('التقييم يجب أن يكون بين 1 و 5.');
     }
+    for (const v of [input.foodRating, input.serviceRating, input.speedRating, input.cleanlinessRating]) {
+      if (v != null && (!Number.isInteger(v) || v < 1 || v > 5)) throw new Error('التقييمات التفصيلية يجب أن تكون بين 1 و 5.');
+    }
+    const sub = [input.foodRating ?? null, input.serviceRating ?? null, input.speedRating ?? null, input.cleanlinessRating ?? null];
     const branchId = input.branchId
       ?? this.db.query<{ branchId: string }>(
         `SELECT branch_id AS branchId FROM restaurant_orders WHERE id = ?`, [input.orderId ?? '']
@@ -808,17 +843,20 @@ export class RestaurantEngagementService {
     const id = input.id ?? `rfb_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     if (input.id) {
       this.db.run(
-        `UPDATE restaurant_feedback SET rating = ?, comment = ?, is_complaint = ?, customer_name = ? WHERE id = ?`,
+        `UPDATE restaurant_feedback SET rating = ?, comment = ?, is_complaint = ?, customer_name = ?,
+           food_rating = ?, service_rating = ?, speed_rating = ?, cleanliness_rating = ? WHERE id = ?`,
         [input.rating, input.comment?.trim() || null, input.isComplaint ? 1 : 0,
-          input.customerName?.trim() || null, input.id]
+          input.customerName?.trim() || null, ...sub, input.id]
       );
     } else {
       this.db.run(
-        `INSERT INTO restaurant_feedback (id, branch_id, order_id, customer_name, rating, comment, is_complaint, category, customer_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO restaurant_feedback (id, branch_id, order_id, customer_name, rating, comment, is_complaint, category, customer_id,
+           food_rating, service_rating, speed_rating, cleanliness_rating, assigned_to, employee_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, branchId, input.orderId || null, input.customerName?.trim() || null,
           input.rating, input.comment?.trim() || null, input.isComplaint ? 1 : 0,
-          input.category ?? null, this.resolveCustomerId(input.customerId, input.orderId)]
+          input.category ?? null, this.resolveCustomerId(input.customerId, input.orderId), ...sub,
+          input.assignedTo?.trim() || null, input.employeeId?.trim() || null]
       );
     }
     return this.getFeedback().find((f) => f.id === id)!;
@@ -859,7 +897,7 @@ export class RestaurantEngagementService {
     return row;
   }
 
-  public updateComplaint(id: string, input: { status?: RestaurantComplaintStatus; category?: RestaurantComplaintCategory }): void {
+  public updateComplaint(id: string, input: { status?: RestaurantComplaintStatus; category?: RestaurantComplaintCategory; assignedTo?: string; employeeId?: string }): void {
     const actor = this.requirePermission('restaurant.feedback.manage');
     const row = this.requireComplaint(id);
     if (input.status) {
@@ -873,6 +911,11 @@ export class RestaurantEngagementService {
         oldValues: { status: row.status } as unknown as object, newValues: { status: input.status } as unknown as object });
     }
     if (input.category) this.db.run(`UPDATE restaurant_feedback SET category = ? WHERE id = ?`, [input.category, id]);
+    if (input.assignedTo !== undefined) {
+      this.db.run(`UPDATE restaurant_feedback SET assigned_to = ? WHERE id = ?`, [input.assignedTo.trim() || null, id]);
+      this.audit.record({ actor, action: 'تعيين مسؤول لشكوى عميل', recordId: id, newValues: { assignedTo: input.assignedTo } as unknown as object });
+    }
+    if (input.employeeId !== undefined) this.db.run(`UPDATE restaurant_feedback SET employee_id = ? WHERE id = ?`, [input.employeeId.trim() || null, id]);
   }
 
   /** One compensation per complaint; points and coupons are issued, refunds / free items are recorded. */

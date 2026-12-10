@@ -10,7 +10,9 @@ import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { RestaurantEngagementService } from '../../../services/domains/restaurant/RestaurantEngagementService';
-import type { RestaurantCoupon } from '../../../services/domains/restaurant/types';
+import type { RestaurantCoupon, RestaurantCouponAudience, RestaurantCouponChannel, RestaurantMenuCategory, RestaurantMenuItem } from '../../../services/domains/restaurant/types';
+import { RestaurantCrmService, type LoyaltyTier } from '../../../services/domains/restaurant/RestaurantCrmService';
+import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
@@ -29,11 +31,58 @@ function couponState(c: RestaurantCoupon): CouponState {
   return 'ACTIVE';
 }
 
+type CouponKind = 'PERCENT' | 'FIXED' | 'BOGO';
+type CouponScope = 'ALL' | 'ITEMS' | 'CATEGORIES';
+const SCOPE_LABEL: Record<CouponScope, string> = { ALL: 'الطلب كاملًا', ITEMS: 'أصناف محددة', CATEGORIES: 'فئات محددة' };
+const CHANNEL_LABEL: Record<RestaurantCouponChannel, string> = { ALL: 'كل القنوات', POS: 'الكاشير', QR: 'منيو QR', DELIVERY: 'التوصيل' };
+const AUDIENCE_LABEL: Record<RestaurantCouponAudience, string> = { ALL: 'كل العملاء', NEW: 'عملاء جدد', EXISTING: 'عملاء حاليون' };
+
 interface CouponForm {
-  id?: string; code: string; type: 'PERCENT' | 'FIXED'; percentValue: number;
+  id?: string; code: string; kind: CouponKind; percentValue: number;
   value: number; minOrder: number; maxUses: number | null;
   startsAt: string; endsAt: string; isActive: boolean;
+  maxDiscount: number | null; appliesTo: CouponScope; channel: RestaurantCouponChannel; audience: RestaurantCouponAudience;
+  stackable: boolean; perCustomerLimit: number | null;
+  buyQty: number; getQty: number; getPercent: number;
+  costBearer: 'RESTAURANT' | 'PLATFORM' | 'SHARED'; platformSharePercent: number; requiredTierId: string;
+  menuItemIds: string[]; categoryIds: string[];
 }
+
+const EMPTY_COUPON: CouponForm = {
+  code: '', kind: 'PERCENT', percentValue: 10, value: 0, minOrder: 0, maxUses: null, startsAt: '', endsAt: '', isActive: true,
+  maxDiscount: null, appliesTo: 'ALL', channel: 'ALL', audience: 'ALL', stackable: false, perCustomerLimit: null,
+  buyQty: 1, getQty: 1, getPercent: 100, costBearer: 'RESTAURANT', platformSharePercent: 50, requiredTierId: '', menuItemIds: [], categoryIds: [],
+};
+const BEARER_LABEL = { RESTAURANT: 'المطعم', PLATFORM: 'منصة التوصيل', SHARED: 'مشتركة' } as const;
+
+const couponKind = (c: RestaurantCoupon): CouponKind => (c.buyQty && c.getQty ? 'BOGO' : c.type);
+
+const couponToForm = (c: RestaurantCoupon): CouponForm => ({
+  id: c.id, code: c.code, kind: couponKind(c), percentValue: c.percentValue ?? 0, value: c.value, minOrder: c.minOrder,
+  maxUses: c.maxUses, startsAt: c.startsAt?.slice(0, 10) ?? '', endsAt: c.endsAt?.slice(0, 10) ?? '', isActive: c.isActive,
+  maxDiscount: c.maxDiscount, appliesTo: c.appliesTo, channel: c.channel, audience: c.audience, stackable: c.stackable,
+  perCustomerLimit: c.perCustomerLimit, buyQty: c.buyQty ?? 1, getQty: c.getQty ?? 1, getPercent: c.getPercent ?? 100,
+  costBearer: c.costBearer, platformSharePercent: c.platformSharePercent || 50, requiredTierId: c.requiredTierId ?? '',
+  menuItemIds: c.menuItemIds, categoryIds: c.categoryIds,
+});
+
+const formToInput = (f: CouponForm) => ({
+  id: f.id, code: f.code,
+  type: f.kind === 'FIXED' ? 'FIXED' as const : 'PERCENT' as const,
+  percentValue: f.kind === 'PERCENT' ? f.percentValue : undefined,
+  value: f.kind === 'FIXED' ? f.value : undefined,
+  minOrder: f.minOrder, maxUses: f.maxUses,
+  startsAt: f.startsAt || undefined, endsAt: f.endsAt || undefined, isActive: f.isActive,
+  maxDiscount: f.maxDiscount, appliesTo: f.appliesTo, channel: f.channel, audience: f.audience,
+  stackable: f.stackable, perCustomerLimit: f.perCustomerLimit,
+  buyQty: f.kind === 'BOGO' ? f.buyQty : null, getQty: f.kind === 'BOGO' ? f.getQty : null,
+  getPercent: f.kind === 'BOGO' ? f.getPercent : null,
+  requiredTierId: f.requiredTierId || null, costBearer: f.costBearer, platformSharePercent: f.costBearer === 'SHARED' ? f.platformSharePercent : undefined,
+  menuItemIds: f.appliesTo === 'ITEMS' ? f.menuItemIds : [], categoryIds: f.appliesTo === 'CATEGORIES' ? f.categoryIds : [],
+});
+
+const numOrNull = (v: string) => (v === '' ? null : Number(v));
+const toggleId = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
 export const RestaurantCouponsPage: React.FC = () => {
   const toast = useToast();
@@ -44,10 +93,20 @@ export const RestaurantCouponsPage: React.FC = () => {
   const [test, setTest] = useState<{ code: string; total: number; result: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RestaurantCoupon | null>(null);
+  const [menuItems, setMenuItems] = useState<RestaurantMenuItem[]>([]);
+  const [categories, setCategories] = useState<RestaurantMenuCategory[]>([]);
+  const [tiers, setTiers] = useState<LoyaltyTier[]>([]);
 
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
-    try { setCoupons(service.getCoupons()); setError(null); }
+    try {
+      setCoupons(service.getCoupons()); setError(null);
+      try {
+        const menu = new RestaurantMenuService();
+        setMenuItems(menu.getMenuItems({ includeHidden: true })); setCategories(menu.getCategories());
+      } catch { /* الأصناف اختيارية لعرض الكوبونات */ }
+      try { setTiers(new RestaurantCrmService().getTiers().filter((t) => t.isActive)); } catch { /* المستويات اختيارية */ }
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'تعذر تحميل الكوبونات.'); }
     finally { setLoading(false); }
   };
@@ -57,14 +116,7 @@ export const RestaurantCouponsPage: React.FC = () => {
   const save = async () => {
     if (!form?.code.trim()) { toast.error('كود الكوبون مطلوب.'); return; }
     try {
-      await service.saveCoupon({
-        id: form.id, code: form.code, type: form.type,
-        percentValue: form.type === 'PERCENT' ? form.percentValue : undefined,
-        value: form.type === 'FIXED' ? form.value : undefined,
-        minOrder: form.minOrder, maxUses: form.maxUses,
-        startsAt: form.startsAt || undefined, endsAt: form.endsAt || undefined,
-        isActive: form.isActive,
-      } as any);
+      await service.saveCoupon(formToInput(form));
       toast.success('تم حفظ الكوبون.');
       setForm(null);
       load();
@@ -83,27 +135,23 @@ export const RestaurantCouponsPage: React.FC = () => {
 
   const columns: DataTableColumn<RestaurantCoupon>[] = [
     { key: 'code', header: 'الكود', render: (c) => <span className="font-mono font-extrabold">{c.code}</span> },
-    { key: 'value', header: 'الخصم', align: 'end', render: (c) => c.type === 'PERCENT' ? `${c.percentValue}%` : currency.format(c.value) },
+    { key: 'value', header: 'الخصم', align: 'end', render: (c) => c.buyQty && c.getQty ? `اشترِ ${c.buyQty} واحصل على ${c.getQty}${c.getPercent && c.getPercent < 100 ? ` (${c.getPercent}%)` : ''}` : c.type === 'PERCENT' ? `${c.percentValue}%` : currency.format(c.value) },
+    { key: 'scope', header: 'النطاق', render: (c) => `${SCOPE_LABEL[c.appliesTo]}${c.appliesTo === 'ITEMS' ? ` (${c.menuItemIds.length})` : c.appliesTo === 'CATEGORIES' ? ` (${c.categoryIds.length})` : ''}` },
+    { key: 'channel', header: 'القناة / الفئة', render: (c) => `${CHANNEL_LABEL[c.channel]} · ${AUDIENCE_LABEL[c.audience]}${c.requiredTierId ? ` · مستوى: ${tiers.find((t) => t.id === c.requiredTierId)?.name ?? '—'}+` : ''}` },
+    { key: 'bearer', header: 'تحمّل الخصم', render: (c) => c.costBearer === 'SHARED' ? `مشتركة (المنصة ${c.platformSharePercent}%)` : BEARER_LABEL[c.costBearer] },
+    { key: 'stack', header: 'الجمع', render: (c) => (c.stackable ? 'يُجمع مع عروض أخرى' : 'لا يُجمع') },
     { key: 'min', header: 'حد أدنى', align: 'end', render: (c) => currency.format(c.minOrder) },
     { key: 'uses', header: 'الاستخدام', align: 'end', render: (c) => `${c.usedCount}${c.maxUses ? ` / ${c.maxUses}` : ''}` },
-    { key: 'cost', header: 'تكلفة الخصم الفعلي', align: 'end', render: (c) => currency.format(c.discountCost ?? 0) },
+    { key: 'cost', header: 'تكلفة الخصم (مطعم / منصة)', align: 'end', render: (c) => { const total = c.discountCost ?? 0; const plat = total * (c.costBearer === 'PLATFORM' ? 100 : c.costBearer === 'SHARED' ? c.platformSharePercent : 0) / 100; return `${currency.format(total - plat)} / ${currency.format(plat)}`; } },
     { key: 'period', header: 'السريان', render: (c) => `${c.startsAt ?? '—'} → ${c.endsAt ?? '—'}` },
     { key: 'active', header: 'الحالة', render: (c) => COUPON_STATE_LABEL[couponState(c)] },
     {
       key: 'actions', header: '', render: (c) => (
         <div className="flex gap-1">
-          <Button size="sm" variant="ghost" onClick={() => setForm({
-            id: c.id, code: c.code, type: c.type, percentValue: c.percentValue ?? 0,
-            value: c.value, minOrder: c.minOrder, maxUses: c.maxUses,
-            startsAt: c.startsAt ?? '', endsAt: c.endsAt ?? '', isActive: c.isActive,
-          })}><Pencil className="h-3.5 w-3.5" /></Button>
+          <Button size="sm" variant="ghost" onClick={() => setForm(couponToForm(c))}><Pencil className="h-3.5 w-3.5" /></Button>
           <Button size="sm" variant="ghost" onClick={async () => {
             try {
-              await service.saveCoupon({
-                id: c.id, code: c.code, type: c.type, percentValue: c.percentValue ?? undefined,
-                value: c.value, minOrder: c.minOrder, maxUses: c.maxUses,
-                startsAt: c.startsAt ?? undefined, endsAt: c.endsAt ?? undefined, isActive: !c.isActive,
-              });
+              await service.saveCoupon(formToInput({ ...couponToForm(c), isActive: !c.isActive }));
               load();
             }
             catch (e) { toast.error(e instanceof Error ? e.message : 'فشل.'); }
@@ -151,7 +199,7 @@ export const RestaurantCouponsPage: React.FC = () => {
                 status: ({ ACTIVE: 'فعّال', EXPIRED: 'منتهي', USED_UP: 'استُنفد', INACTIVE: 'موقوف' } as const)[couponState(c)],
               }))}
             />
-            <Button size="sm" onClick={() => setForm({ code: '', type: 'PERCENT', percentValue: 10, value: 0, minOrder: 0, maxUses: null, startsAt: '', endsAt: '', isActive: true })}><Plus className="ml-1 h-4 w-4" />كوبون جديد</Button>
+            <Button size="sm" onClick={() => setForm({ ...EMPTY_COUPON })}><Plus className="ml-1 h-4 w-4" />كوبون جديد</Button>
             <Button size="sm" variant="ghost" onClick={load}><RefreshCw className="h-4 w-4" /></Button>
           </div>
         }
@@ -173,7 +221,7 @@ export const RestaurantCouponsPage: React.FC = () => {
         </Card>
       </div>
 
-      <Modal open={!!form} onClose={() => setForm(null)} title={form?.id ? 'تعديل كوبون' : 'كوبون جديد'} size="sm"
+      <Modal open={!!form} onClose={() => setForm(null)} title={form?.id ? 'تعديل كوبون' : 'كوبون جديد'} size="lg"
         footer={<><Button variant="secondary" onClick={() => setForm(null)}>إلغاء</Button><Button onClick={save}>حفظ</Button></>}>
         {form && (
           <div className="space-y-3">
@@ -182,21 +230,94 @@ export const RestaurantCouponsPage: React.FC = () => {
                 <input className="w-full rounded-lg border px-2 py-1.5 font-mono" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} />
               </FormField>
               <FormField label="النوع">
-                <select className="w-full rounded-lg border px-2 py-1.5" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as any })}>
+                <select className="w-full rounded-lg border px-2 py-1.5" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as CouponKind })}>
                   <option value="PERCENT">نسبة %</option>
                   <option value="FIXED">مبلغ ثابت</option>
+                  <option value="BOGO">اشترِ واحصل (BOGO)</option>
                 </select>
               </FormField>
             </div>
-            {form.type === 'PERCENT' ? (
+            {form.kind === 'PERCENT' && (
               <FormField label="النسبة %">
                 <input type="number" min={1} max={100} className="w-full rounded-lg border px-2 py-1.5" value={form.percentValue} onChange={(e) => setForm({ ...form, percentValue: Number(e.target.value) })} />
               </FormField>
-            ) : (
+            )}
+            {form.kind === 'FIXED' && (
               <FormField label="قيمة الخصم">
                 <input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={form.value} onChange={(e) => setForm({ ...form, value: Number(e.target.value) })} />
               </FormField>
             )}
+            {form.kind === 'BOGO' && (
+              <div className="grid grid-cols-3 gap-3">
+                <FormField label="اشترِ (وحدات)"><input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={form.buyQty} onChange={(e) => setForm({ ...form, buyQty: Math.max(1, Number(e.target.value)) })} /></FormField>
+                <FormField label="احصل على (وحدات)"><input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={form.getQty} onChange={(e) => setForm({ ...form, getQty: Math.max(1, Number(e.target.value)) })} /></FormField>
+                <FormField label="خصم الوحدة الممنوحة %"><input type="number" min={1} max={100} className="w-full rounded-lg border px-2 py-1.5" value={form.getPercent} onChange={(e) => setForm({ ...form, getPercent: Math.min(100, Math.max(1, Number(e.target.value))) })} /></FormField>
+              </div>
+            )}
+            <div className="grid grid-cols-3 gap-3">
+              <FormField label="ينطبق على">
+                <select className="w-full rounded-lg border px-2 py-1.5" value={form.appliesTo} onChange={(e) => setForm({ ...form, appliesTo: e.target.value as CouponScope })}>
+                  {(Object.keys(SCOPE_LABEL) as CouponScope[]).map((k) => <option key={k} value={k}>{SCOPE_LABEL[k]}</option>)}
+                </select>
+              </FormField>
+              <FormField label="القناة">
+                <select className="w-full rounded-lg border px-2 py-1.5" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value as RestaurantCouponChannel })}>
+                  {(Object.keys(CHANNEL_LABEL) as RestaurantCouponChannel[]).map((k) => <option key={k} value={k}>{CHANNEL_LABEL[k]}</option>)}
+                </select>
+              </FormField>
+              <FormField label="فئة العملاء">
+                <select className="w-full rounded-lg border px-2 py-1.5" value={form.audience} onChange={(e) => setForm({ ...form, audience: e.target.value as RestaurantCouponAudience })}>
+                  {(Object.keys(AUDIENCE_LABEL) as RestaurantCouponAudience[]).map((k) => <option key={k} value={k}>{AUDIENCE_LABEL[k]}</option>)}
+                </select>
+              </FormField>
+            </div>
+            {form.appliesTo === 'ITEMS' && (
+              <FormField label={`الأصناف المشمولة (${form.menuItemIds.length})`}>
+                <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border p-2 text-xs">
+                  {menuItems.map((m) => (
+                    <label key={m.id} className="flex items-center gap-2"><input type="checkbox" checked={form.menuItemIds.includes(m.id)} onChange={() => setForm({ ...form, menuItemIds: toggleId(form.menuItemIds, m.id) })} />{m.productName}</label>
+                  ))}
+                  {menuItems.length === 0 && <span className="text-muted">لا توجد أصناف في المنيو.</span>}
+                </div>
+              </FormField>
+            )}
+            {form.appliesTo === 'CATEGORIES' && (
+              <FormField label={`الفئات المشمولة (${form.categoryIds.length})`}>
+                <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border p-2 text-xs">
+                  {categories.map((cat) => (
+                    <label key={cat.id} className="flex items-center gap-2"><input type="checkbox" checked={form.categoryIds.includes(cat.id)} onChange={() => setForm({ ...form, categoryIds: toggleId(form.categoryIds, cat.id) })} />{cat.name}</label>
+                  ))}
+                  {categories.length === 0 && <span className="text-muted">لا توجد فئات.</span>}
+                </div>
+              </FormField>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="أقصى خصم للاستخدام الواحد">
+                <input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={form.maxDiscount ?? ''} onChange={(e) => setForm({ ...form, maxDiscount: numOrNull(e.target.value) })} />
+              </FormField>
+              <FormField label="حد الاستخدام لكل عميل">
+                <input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={form.perCustomerLimit ?? ''} onChange={(e) => setForm({ ...form, perCustomerLimit: numOrNull(e.target.value) })} />
+              </FormField>
+            </div>
+            <FormField label="مقصور على مستوى ولاء">
+              <select className="w-full rounded-lg border px-2 py-1.5" value={form.requiredTierId} onChange={(e) => setForm({ ...form, requiredTierId: e.target.value })}>
+                <option value="">كل المستويات</option>
+                {tiers.map((t) => <option key={t.id} value={t.id}>{t.name} (من {t.minPoints} نقطة)</option>)}
+              </select>
+            </FormField>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="من يتحمل تكلفة الخصم">
+                <select className="w-full rounded-lg border px-2 py-1.5" value={form.costBearer} onChange={(e) => setForm({ ...form, costBearer: e.target.value as CouponForm['costBearer'] })}>
+                  {(Object.keys(BEARER_LABEL) as Array<keyof typeof BEARER_LABEL>).map((k) => <option key={k} value={k}>{BEARER_LABEL[k]}</option>)}
+                </select>
+              </FormField>
+              {form.costBearer === 'SHARED' && (
+                <FormField label="حصة المنصة من الخصم %">
+                  <input type="number" min={1} max={99} className="w-full rounded-lg border px-2 py-1.5" value={form.platformSharePercent} onChange={(e) => setForm({ ...form, platformSharePercent: Number(e.target.value) })} />
+                </FormField>
+              )}
+            </div>
+            <label className="flex items-center gap-2 text-xs font-bold"><input type="checkbox" checked={form.stackable} onChange={(e) => setForm({ ...form, stackable: e.target.checked })} />يمكن جمعه مع عروض أخرى (عند التعطيل لا يُجمع مع أي عرض آخر)</label>
             <div className="grid grid-cols-2 gap-3">
               <FormField label="حد أدنى للطلب">
                 <input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={form.minOrder} onChange={(e) => setForm({ ...form, minOrder: Number(e.target.value) })} />

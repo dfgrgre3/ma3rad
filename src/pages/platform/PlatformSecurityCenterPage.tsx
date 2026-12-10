@@ -21,7 +21,6 @@ import type {
   PlatformSecurityEventSeverity,
 } from '../../services/domains/platform/platformTypes';
 import type { CentralSecurityEventRow } from '../../services/domains/platform/PlatformAdminApiClient/centralTypes';
-import { CentralUnsupportedNotice } from './components/CentralUnsupportedNotice';
 import type { PlatformOwnerAuditEntry } from '../../services/domains/platform/PlatformBootstrapService';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Button } from '../../components/ui/Button';
@@ -88,23 +87,6 @@ const mapCentralSecurityEvent = (row: CentralSecurityEventRow): PlatformSecurity
   staffName: row.staff_name ?? row.staffName ?? null,
   metadata: parseMetadata(row.metadata),
   createdAt: String(row.created_at ?? row.createdAt ?? ''),
-});
-
-/** Central mode has no incidents endpoint — surface CRITICAL security events as read-only incident candidates. */
-const eventToIncidentCandidate = (event: PlatformSecurityEvent): PlatformCentralSecurityIncident => ({
-  id: `evt-${event.id}`,
-  type: event.eventType,
-  severity: event.severity === 'INFO' || event.severity === 'LOW' ? 'MEDIUM' : (event.severity as PlatformCentralSecurityIncident['severity']),
-  title: event.title,
-  description: event.description ?? null,
-  details: event.description ?? null,
-  sourceIp: event.sourceIp ?? null,
-  ipAddress: event.sourceIp ?? null,
-  tenantId: event.tenantId ?? null,
-  staffId: event.staffId ?? null,
-  status: 'OPEN',
-  createdAt: event.createdAt,
-  updatedAt: event.createdAt,
 });
 
 const loginToSecurityEvent = (login: PlatformStaffLogin): PlatformSecurityEvent => ({
@@ -230,7 +212,7 @@ export const PlatformSecurityCenterPage: React.FC = () => {
       const centralState = getCentralDataSourceState();
       setIsCentral(centralState.active);
       if (centralState.active) {
-        const [overviewRaw, sessionsRaw, devicesRaw, keysRaw, tenantList, bans, signingRaw, settings, eventsRaw, staffRaw] = await Promise.all([
+        const [overviewRaw, sessionsRaw, devicesRaw, keysRaw, tenantList, bans, signingRaw, settings, eventsRaw, staffRaw, incidentsRaw] = await Promise.all([
           centralPlatformClient.getSecurityOverview(),
           centralPlatformClient.listStaffSessions(),
           centralPlatformClient.listStaffDevices(),
@@ -241,6 +223,7 @@ export const PlatformSecurityCenterPage: React.FC = () => {
           centralPlatformClient.getSettings().catch(() => ({} as Record<string, string>)),
           centralPlatformClient.listSecurityEvents({ limit: 200 }).catch(() => []),
           centralPlatformClient.listAdminControlStaff().catch(() => []),
+          centralPlatformClient.listSecurityIncidents().catch(() => []),
         ]);
         const overview = (overviewRaw ?? {}) as Record<string, any>;
         const signing = (signingRaw ?? {}) as { keys?: any[]; currentKeyId?: string | null };
@@ -266,11 +249,9 @@ export const PlatformSecurityCenterPage: React.FC = () => {
         const mfaFieldPresent = staffRows.some((row: any) => row.mfaEnabled !== undefined || row.mfa_enabled !== undefined);
         const compliantStaffCount = staffRows.filter((row: any) => Boolean(row.mfaEnabled ?? row.mfa_enabled)).length;
 
-        // CRITICAL security events double as read-only incident candidates centrally.
-        const incidentCandidates = securityEvents
-          .filter((event) => event.severity === 'CRITICAL')
-          .map(eventToIncidentCandidate);
-        const openIncidents = incidentCandidates.length;
+        // Real centrally-recorded incidents (open = not yet resolved).
+        const incidentCandidates = (incidentsRaw as PlatformCentralSecurityIncident[]);
+        const openIncidents = incidentCandidates.filter((i) => i.status !== 'RESOLVED').length;
 
         let securityScore = 100;
         securityScore -= Math.min(30, failedLogins24h * 2);
@@ -416,13 +397,15 @@ export const PlatformSecurityCenterPage: React.FC = () => {
   };
 
   // Rotate API Key — local-only: the central API has no rotate endpoint.
-  const handleRotateApiKey = (id: string) => {
-    if (isCentral) {
-      toast.error('تدوير مفاتيح API غير مدعوم في الوضع المركزي — أنشئ مفتاحًا جديدًا وألغِ القديم.');
-      return;
-    }
+  const handleRotateApiKey = async (id: string) => {
     if (!confirm('هل أنت متأكد من تدوير هذا المفتاح؟ سيتم إلغاء المفتاح الحالي فوراً وتوليد مفتاح جديد بنفس الصلاحيات.')) return;
     try {
+      if (isCentral) {
+        const rotated = (await centralPlatformClient.rotateApiKey(id)) as any;
+        setNewKeyResult({ plainTextKey: String(rotated?.key ?? ''), key: mapCentralApiKey({ ...rotated, is_active: 1 }) });
+        loadSecurity();
+        return;
+      }
       const res = platformAdminService.rotateApiKey(id);
       setNewKeyResult({
         plainTextKey: res.plainTextKey,
@@ -508,17 +491,21 @@ export const PlatformSecurityCenterPage: React.FC = () => {
   };
 
   // Create Incident — local store only; no central incidents endpoint exists.
-  const handleCreateIncident = () => {
-    if (isCentral) {
-      toast.error('تسجيل الحوادث الأمنية غير مدعوم في الوضع المركزي بعد.');
-      return;
-    }
+  const handleCreateIncident = async () => {
     if (!incidentForm.title.trim()) {
       toast.warning('عنوان الحادث مطلوب.');
       return;
     }
     try {
-      platformAdminService.recordSecurityIncident({
+      if (isCentral) {
+        await centralPlatformClient.createSecurityIncident({
+          type: incidentForm.type,
+          severity: incidentForm.severity,
+          title: incidentForm.title.trim(),
+          description: incidentForm.details || undefined,
+          sourceIp: incidentForm.sourceIp || undefined,
+        });
+      } else platformAdminService.recordSecurityIncident({
         type: incidentForm.type,
         severity: incidentForm.severity,
         title: incidentForm.title,
@@ -540,11 +527,7 @@ export const PlatformSecurityCenterPage: React.FC = () => {
   };
 
   // Contain/Resolve Incident — local store only (no central endpoint).
-  const handleRespondIncident = (id: string, resolve: boolean) => {
-    if (isCentral) {
-      toast.error('الاستجابة للحوادث الأمنية غير مدعومة في الوضع المركزي بعد.');
-      return;
-    }
+  const handleRespondIncident = async (id: string, resolve: boolean) => {
     const action = prompt(
       resolve
         ? 'أدخل ملخص الإجراء النهائي لحل الحادث الأمني وإغلاقه:'
@@ -552,7 +535,8 @@ export const PlatformSecurityCenterPage: React.FC = () => {
     );
     if (!action) return;
     try {
-      platformAdminService.respondToSecurityIncident(id, action, resolve);
+      if (isCentral) await centralPlatformClient.respondToSecurityIncident(id, action, resolve);
+      else platformAdminService.respondToSecurityIncident(id, action, resolve);
       loadSecurity();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'فشلت الاستجابة.');
@@ -824,7 +808,6 @@ export const PlatformSecurityCenterPage: React.FC = () => {
       {/* TAB 6: INCIDENTS & EMERGENCY PLAYBOOK — central shows CRITICAL events read-only */}
       {tab === 'INCIDENTS' && (
         <>
-          {isCentral && <CentralUnsupportedNotice feature="سجل الحوادث الأمنية والاستجابة لها" />}
           <IncidentsTab
             incidents={data.incidents}
             canManageSecurity={canManageSecurity}

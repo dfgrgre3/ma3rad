@@ -79,6 +79,8 @@ export const RestaurantAuditIntegrityPage: React.FC = () => {
     { key: 'time', header: 'الوقت', render: (r) => <span className="text-xs">{time(r.createdAt)}</span> },
     { key: 'actor', header: 'المستخدم', render: (r) => <span className="font-medium">{r.userName}</span> },
     { key: 'action', header: 'الإجراء', render: (r) => r.action },
+    { key: 'branch', header: 'الفرع', render: (r) => <span className="text-xs">{r.branchId ?? '—'}</span> },
+    { key: 'device', header: 'الجهاز', render: (r) => <span className="font-mono text-xs">{r.deviceCode ?? '—'}</span> },
     { key: 'record', header: 'السجل', render: (r) => <span className="font-mono text-xs">{r.recordId ?? '—'}</span> },
     { key: 'hash', header: 'البصمة', render: (r) => (
       <span className="flex items-center gap-1 font-mono text-[10px]" title={`السابق: ${r.prevHash ?? '—'}`}>

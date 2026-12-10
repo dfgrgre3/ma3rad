@@ -391,5 +391,8 @@ export function exportToExcel({ title, subtitle, columns, rows, fileName, kpis, 
 }
 
 export function exportToPdf(options: ExportOptions): void {
-  printHtml(buildExportHtml(options, true));
+  const html = buildExportHtml(options, true);
+  const name = `${options.fileName || 'report'}.pdf`;
+  // Real PDF through the Electron bridge when available; otherwise downloadPdf falls back to the print dialog.
+  void downloadPdf(html, name).catch(() => printHtml(html));
 }

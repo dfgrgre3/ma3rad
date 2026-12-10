@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { localDateString } from '../../../utils/shared/date';
 import { useNavigate } from 'react-router-dom';
-import { CalendarCheck, Plus, UserCheck, BellRing, Pencil } from 'lucide-react';
+import { CalendarCheck, Plus, UserCheck, BellRing, Pencil, MessageCircle, Smartphone, Settings2, Undo2 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -17,6 +17,11 @@ import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
+import { PromptModal } from '../shared/PromptModal';
+import {
+  loadReservationRules, saveReservationRules, loadReservationMeta, patchReservationMeta, fillTemplate, messageLink,
+  RESERVATION_RULES_DEFAULTS, type ReservationRules, type ReservationMetaDoc,
+} from '../../../services/domains/restaurant/restaurantFloorRules';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const STATUS_LABEL: Record<RestaurantReservationStatus, string> = {
@@ -30,11 +35,12 @@ const STATUS_COLOR: Record<RestaurantReservationStatus, string> = {
 interface ResForm {
   id?: string; customerName: string; phone: string; guestsCount: number;
   reservationDate: string; reservationTime: string; tableId: string;
-  occasion: string; deposit: number; notes: string; status: RestaurantReservationStatus;
+  occasion: string; deposit: number; depositMethod: 'CASH' | 'CARD' | 'BANK_TRANSFER'; notes: string; status: RestaurantReservationStatus;
+  isEvent: boolean; extraTableIds: string[];
 }
 const emptyRes: ResForm = {
   customerName: '', phone: '', guestsCount: 2, reservationDate: localDateString(),
-  reservationTime: '', tableId: '', occasion: '', deposit: 0, notes: '', status: 'PENDING',
+  reservationTime: '', tableId: '', occasion: '', deposit: 0, depositMethod: 'CASH', notes: '', status: 'PENDING', isEvent: false, extraTableIds: [],
 };
 interface WaitForm { customerName: string; phone: string; guestsCount: number; notes: string }
 const emptyWait: WaitForm = { customerName: '', phone: '', guestsCount: 2, notes: '' };
@@ -43,7 +49,13 @@ export const RestaurantReservationsPage: React.FC = () => {
   const toast = useToast();
   const navigate = useNavigate();
   const service = useMemo(() => new RestaurantService(), []);
-  const [tab, setTab] = useState<'today' | 'upcoming' | 'waitlist'>('today');
+  const [tab, setTab] = useState<'today' | 'upcoming' | 'cancelled' | 'waitlist'>('today');
+  const [rules, setRules] = useState<ReservationRules>(() => loadReservationRules());
+  const [meta, setMeta] = useState<ReservationMetaDoc>(() => loadReservationMeta());
+  const [rulesForm, setRulesForm] = useState<ReservationRules | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<{ r: RestaurantReservation; status: 'CANCELLED' | 'NO_SHOW' } | null>(null);
+  const [refundTarget, setRefundTarget] = useState<RestaurantReservation | null>(null);
+  const [seatWait, setSeatWait] = useState<RestaurantWaitlistEntry | null>(null);
   const [loading, setLoading] = useState(true);
   const [reservations, setReservations] = useState<RestaurantReservation[]>([]);
   const [waitlist, setWaitlist] = useState<RestaurantWaitlistEntry[]>([]);
@@ -65,6 +77,8 @@ export const RestaurantReservationsPage: React.FC = () => {
       setWaitlist(service.getWaitlist());
       setTables(service.getTables().filter((t) => t.isActive));
       try { setPolicy(restaurantSettingsService.getPolicySettings()); } catch { /* defaults */ }
+      setRules(loadReservationRules());
+      setMeta(loadReservationMeta());
       setNowTick(Date.now());
     } catch (e: any) {
       toast.error('تعذر تحميل الحجوزات', e?.message);
@@ -80,6 +94,7 @@ export const RestaurantReservationsPage: React.FC = () => {
     if (!matchesSearch(`${r.customerName} ${r.phone ?? ''}`)) return false;
     if (tab === 'today') return r.reservationDate === today;
     if (tab === 'upcoming') return r.reservationDate >= today && !['CANCELLED', 'SEATED', 'NO_SHOW'].includes(r.status);
+    if (tab === 'cancelled') return r.status === 'CANCELLED' || r.status === 'NO_SHOW';
     return false;
   });
   const shownWaitlist = waitlist.filter((w) => matchesSearch(`${w.customerName} ${w.phone ?? ''}`));
@@ -108,6 +123,48 @@ export const RestaurantReservationsPage: React.FC = () => {
     return null;
   };
 
+  const tableName = (id?: string | null) => { const t = tables.find((x) => x.id === id); return t ? (t.label ?? `طاولة ${t.tableNumber}`) : ''; };
+  const slotAt = (r: RestaurantReservation) => (r.reservationTime ? new Date(`${r.reservationDate}T${r.reservationTime}`).getTime() : NaN);
+  /** Minutes the guest is late (pending/confirmed, today). */
+  const lateMinutes = (r: RestaurantReservation) => {
+    const at = slotAt(r);
+    return r.reservationDate === today && ['PENDING', 'CONFIRMED'].includes(r.status) && Number.isFinite(at) && nowTick > at ? Math.floor((nowTick - at) / 60000) : 0;
+  };
+  const needsReminder = (r: RestaurantReservation) => {
+    const at = slotAt(r);
+    return Number.isFinite(at) && r.phone && !meta[r.id]?.reminderSentAt && ['PENDING', 'CONFIRMED'].includes(r.status)
+      && at > nowTick - 15 * 60000 && at - nowTick <= rules.reminderHoursBefore * 3600000;
+  };
+  const messageFor = (r: RestaurantReservation, kind: 'confirm' | 'reminder') => fillTemplate(
+    kind === 'confirm' ? rules.confirmTemplate : rules.reminderTemplate,
+    { name: r.customerName, guests: r.guestsCount, date: r.reservationDate, time: r.reservationTime ?? '', hold: policy.reservationHoldMinutes, table: tableName(r.tableId) },
+  );
+  const sendMessage = async (r: RestaurantReservation, kind: 'confirm' | 'reminder', channel: 'WHATSAPP' | 'SMS') => {
+    if (!r.phone) { toast.error('لا يوجد رقم هاتف لهذا الحجز'); return; }
+    const url = messageLink(channel, r.phone, messageFor(r, kind), rules.countryCode);
+    if (!url) { toast.error('رقم الهاتف غير صالح'); return; }
+    window.open(url, '_blank', 'noopener');
+    try { await patchReservationMeta(r.id, kind === 'confirm' ? { confirmationSentAt: new Date().toISOString() } : { reminderSentAt: new Date().toISOString() }); setMeta(loadReservationMeta()); } catch { /* best effort */ }
+  };
+  const setStatus = async (r: RestaurantReservation, status: RestaurantReservationStatus, reason?: string) => {
+    try {
+      await routeRestaurant(service, 'updateReservationStatus', r.id, status, reason ? { reason } : undefined);
+      if (status === 'CONFIRMED' && r.phone) toast.success('تم التأكيد', 'يمكنك إرسال رسالة التأكيد عبر زر واتساب / SMS');
+      load();
+    } catch (e: any) { toast.error(e?.message); }
+  };
+  const doRefund = async (reason: string) => {
+    if (!refundTarget) return;
+    try {
+      await routeRestaurant(service, 'refundReservationDeposit', refundTarget.id, reason || undefined);
+      toast.success('تم تسجيل استرداد العربون', 'سلّم المبلغ للعميل من الخزنة — سُجّل قيد الاسترداد في الدفتر.');
+      setRefundTarget(null); load();
+    } catch (e: any) { toast.error('تعذر استرداد العربون', e?.message); }
+  };
+  const suggestTables = (w: RestaurantWaitlistEntry) => tables
+    .filter((t) => !t.occupied && !t.needsCleaning && t.tableState === 'NORMAL' && Math.max(t.capacity, 0) >= w.guestsCount)
+    .sort((a, b) => a.capacity - b.capacity);
+
   const saveRes = async () => {
     if (!resForm) return;
     const violation = validateAgainstPolicy(resForm);
@@ -119,7 +176,8 @@ export const RestaurantReservationsPage: React.FC = () => {
         guestsCount: resForm.guestsCount, reservationDate: resForm.reservationDate,
         reservationTime: resForm.reservationTime || undefined, tableId: resForm.tableId || null,
         status: resForm.status, occasion: resForm.occasion || undefined,
-        depositMinor: Math.round(resForm.deposit * 100), notes: resForm.notes || undefined,
+        depositMinor: Math.round(resForm.deposit * 100), depositMethod: resForm.depositMethod, notes: resForm.notes || undefined,
+        isEvent: resForm.isEvent, extraTableIds: resForm.extraTableIds,
       });
       toast.success('تم حفظ الحجز');
       setResForm(null); load();
@@ -143,31 +201,51 @@ export const RestaurantReservationsPage: React.FC = () => {
     { key: 'name', header: 'الضيف', render: (r) => r.customerName },
     { key: 'phone', header: 'الهاتف', render: (r) => r.phone ?? '—' },
     { key: 'guests', header: 'الضيوف', render: (r) => r.guestsCount },
-    { key: 'table', header: 'الطاولة', render: (r) => r.tableNumber ?? '—' },
+    { key: 'table', header: 'الطاولة', render: (r) => <>{r.tableNumber ?? '—'}{(meta[r.id]?.extraTableIds ?? []).length ? <span className="text-xs"> +{meta[r.id]!.extraTableIds!.map(tableName).join('، ')}</span> : null}{meta[r.id]?.isEvent ? <span className="ms-1 rounded bg-accent-soft px-1 text-[10px] font-bold text-accent-text">مناسبة</span> : null}</> },
     { key: 'occasion', header: 'المناسبة', render: (r) => r.occasion ?? '—' },
     { key: 'deposit', header: 'العربون', render: (r) => r.depositMinor ? currency.format(r.depositMinor / 100) : '—' },
-    { key: 'status', header: 'الحالة', render: (r) => <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_COLOR[r.status]}`}>{STATUS_LABEL[r.status]}{isLate(r) ? ' · متأخر' : ''}</span> },
+    { key: 'status', header: 'الحالة', render: (r) => <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_COLOR[r.status]}`}>{STATUS_LABEL[r.status]}{isLate(r) ? ` · متأخر ${lateMinutes(r)} د` : lateMinutes(r) > 0 ? ` · ${lateMinutes(r)} د` : ''}</span> },
+    { key: 'deposit2', header: 'حالة العربون', render: (r) => {
+      if (!r.depositMinor) return '—';
+      const st = meta[r.id]?.depositState ?? 'HELD';
+      return <span className={`rounded-full px-2 py-0.5 text-xs ${st === 'REFUNDED' ? 'bg-success-soft text-success' : st === 'FORFEITED' ? 'bg-danger-soft text-danger' : 'bg-accent-soft text-accent-text'}`}>{st === 'REFUNDED' ? 'مُسترد' : st === 'FORFEITED' ? 'مصادَر (سياسة)' : 'محتجز'}</span>;
+    } },
     {
-      key: 'actions', header: '', render: (r) => (
-        <div className="flex flex-wrap gap-1">
-          {r.status === 'PENDING' && <Button size="sm" variant="secondary" onClick={async () => { try { await routeRestaurant(service, 'updateReservationStatus', r.id, 'CONFIRMED'); load(); } catch (e: any) { toast.error(e?.message); } }}>تأكيد</Button>}
-          {['PENDING', 'CONFIRMED'].includes(r.status) && <Button size="sm" variant="primary" leadingIcon={<UserCheck size={13} />} onClick={async () => { try { await routeRestaurant(service, 'updateReservationStatus', r.id, 'SEATED'); load(); } catch (e: any) { toast.error(e?.message); } }}>وصل ✓</Button>}
-          {['PENDING', 'CONFIRMED'].includes(r.status) && <Button size="sm" variant="secondary" onClick={async () => {
-            try {
-              await routeRestaurant(service, 'updateReservationStatus', r.id, 'SEATED');
-              navigate(`/restaurant/pos?mode=DINE_IN${r.tableId ? `&table=${r.tableId}` : ''}`);
-            } catch (e: any) { toast.error(e?.message); }
-          }}>تحويل إلى طلب</Button>}
-          {r.status !== 'CANCELLED' && r.status !== 'SEATED' && <Button size="sm" variant="ghost" onClick={async () => { try { await routeRestaurant(service, 'updateReservationStatus', r.id, 'NO_SHOW'); load(); } catch (e: any) { toast.error(e?.message); } }}>لم يحضر</Button>}
-          <Button size="sm" variant="ghost" iconOnly leadingIcon={<Pencil size={13} />}
-            onClick={() => setResForm({
-              id: r.id, customerName: r.customerName, phone: r.phone ?? '', guestsCount: r.guestsCount,
-              reservationDate: r.reservationDate, reservationTime: r.reservationTime ?? '', tableId: r.tableId ?? '',
-              occasion: r.occasion ?? '', deposit: r.depositMinor / 100, notes: r.notes ?? '', status: r.status,
-            })} />
-          {r.status !== 'CANCELLED' && <Button size="sm" variant="ghost" className="text-danger" onClick={async () => { try { await routeRestaurant(service, 'updateReservationStatus', r.id, 'CANCELLED'); load(); } catch (e: any) { toast.error(e?.message); } }}>إلغاء</Button>}
-        </div>
-      ),
+      key: 'actions', header: '', render: (r) => {
+        const active = ['PENDING', 'CONFIRMED'].includes(r.status);
+        const m = meta[r.id];
+        return (
+          <div className="flex flex-wrap gap-1">
+            {r.status === 'PENDING' && <Button size="sm" variant="secondary" onClick={() => setStatus(r, 'CONFIRMED')}>تأكيد</Button>}
+            {active && r.phone && (
+              <>
+                <Button size="sm" variant="ghost" iconOnly title={m?.confirmationSentAt ? 'أُرسل تأكيد — إعادة الإرسال (واتساب)' : 'إرسال تأكيد واتساب'} leadingIcon={<MessageCircle size={13} className={m?.confirmationSentAt ? 'text-success' : ''} />} onClick={() => sendMessage(r, 'confirm', 'WHATSAPP')} />
+                <Button size="sm" variant="ghost" iconOnly title="إرسال تأكيد SMS" leadingIcon={<Smartphone size={13} />} onClick={() => sendMessage(r, 'confirm', 'SMS')} />
+                {needsReminder(r) && <Button size="sm" variant="secondary" leadingIcon={<BellRing size={13} />} onClick={() => sendMessage(r, 'reminder', 'WHATSAPP')}>تذكير</Button>}
+              </>
+            )}
+            {active && <Button size="sm" variant="primary" leadingIcon={<UserCheck size={13} />} onClick={() => setStatus(r, 'SEATED')}>تسجيل وصول</Button>}
+            {active && <Button size="sm" variant="secondary" onClick={async () => {
+              try {
+                await routeRestaurant(service, 'updateReservationStatus', r.id, 'SEATED');
+                navigate(`/restaurant/pos?mode=DINE_IN${r.tableId ? `&table=${r.tableId}` : ''}`);
+              } catch (e: any) { toast.error(e?.message); }
+            }}>تحويل إلى طلب</Button>}
+            {active && <Button size="sm" variant="ghost" onClick={() => setCancelTarget({ r, status: 'NO_SHOW' })}>عدم حضور</Button>}
+            {r.depositMinor > 0 && m?.depositState !== 'REFUNDED' && ['CANCELLED', 'NO_SHOW'].includes(r.status) && (
+              <Button size="sm" variant="secondary" leadingIcon={<Undo2 size={13} />} onClick={() => setRefundTarget(r)}>استرداد العربون</Button>
+            )}
+            <Button size="sm" variant="ghost" iconOnly leadingIcon={<Pencil size={13} />}
+              onClick={() => setResForm({
+                id: r.id, customerName: r.customerName, phone: r.phone ?? '', guestsCount: r.guestsCount,
+                reservationDate: r.reservationDate, reservationTime: r.reservationTime ?? '', tableId: r.tableId ?? '',
+                occasion: r.occasion ?? '', deposit: r.depositMinor / 100, depositMethod: m?.depositMethod ?? 'CASH', notes: r.notes ?? '', status: r.status,
+                isEvent: !!m?.isEvent, extraTableIds: m?.extraTableIds ?? [],
+              })} />
+            {active && <Button size="sm" variant="ghost" className="text-danger" onClick={() => setCancelTarget({ r, status: 'CANCELLED' })}>إلغاء</Button>}
+          </div>
+        );
+      },
     },
   ];
 
@@ -176,12 +254,16 @@ export const RestaurantReservationsPage: React.FC = () => {
     { key: 'phone', header: 'الهاتف', render: (w) => w.phone ?? '—' },
     { key: 'guests', header: 'الضيوف', render: (w) => w.guestsCount },
     { key: 'notes', header: 'ملاحظات', render: (w) => w.notes ?? '—' },
-    { key: 'time', header: 'وقت الانتظار', render: (w) => new Date(w.createdAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) },
+    { key: 'time', header: 'مدة الانتظار', render: (w) => {
+      const ts = Date.parse(w.createdAt.includes('T') ? w.createdAt : `${w.createdAt.replace(' ', 'T')}Z`);
+      const mins = Number.isFinite(ts) ? Math.max(0, Math.floor((nowTick - ts) / 60000)) : 0;
+      return <span className={mins > 30 ? 'font-semibold text-warning' : ''}>{mins} د</span>;
+    } },
     {
       key: 'actions', header: '', render: (w) => (
         <div className="flex gap-1">
           <Button size="sm" variant="secondary" leadingIcon={<BellRing size={13} />} onClick={async () => { try { await routeRestaurant(service, 'updateWaitlistStatus', w.id, 'NOTIFIED'); load(); } catch (e: any) { toast.error(e?.message); } }}>نداء</Button>
-          <Button size="sm" variant="primary" leadingIcon={<UserCheck size={13} />} onClick={async () => { try { await routeRestaurant(service, 'updateWaitlistStatus', w.id, 'SEATED'); load(); } catch (e: any) { toast.error(e?.message); } }}>أجلس ✓</Button>
+          <Button size="sm" variant="primary" leadingIcon={<UserCheck size={13} />} onClick={() => setSeatWait(w)}>تحويل إلى طاولة</Button>
           <Button size="sm" variant="ghost" className="text-danger" onClick={async () => { try { await routeRestaurant(service, 'updateWaitlistStatus', w.id, 'CANCELLED'); load(); } catch (e: any) { toast.error(e?.message); } }}>إلغاء</Button>
         </div>
       ),
@@ -206,14 +288,29 @@ export const RestaurantReservationsPage: React.FC = () => {
                 : visible.map((r) => ({ date: r.reservationDate, time: r.reservationTime ?? '', name: r.customerName, phone: r.phone ?? '', guests: r.guestsCount,
                   table: r.tableNumber ?? '', deposit: r.depositMinor / 100, status: STATUS_LABEL[r.status] }))}
             />
+            <Button variant="secondary" leadingIcon={<Settings2 size={16} />} onClick={() => setRulesForm({ ...rules })}>سياسة الحجز</Button>
             <Button variant="secondary" onClick={() => window.print()}>طباعة القائمة</Button>
             <Button variant="secondary" leadingIcon={<Plus size={16} />} onClick={() => setWaitForm({ ...emptyWait })}>انتظار</Button>
             <Button variant="primary" leadingIcon={<CalendarCheck size={16} />} onClick={() => setResForm({ ...emptyRes })}>حجز جديد</Button>
           </div>
         } />
 
+      {(() => {
+        const due = reservations.filter(needsReminder);
+        return due.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">
+            <BellRing size={16} /> {due.length} حجز يحتاج تذكيرًا (خلال {rules.reminderHoursBefore} ساعات):
+            {due.slice(0, 4).map((r) => (
+              <button key={r.id} className="rounded-full border border-warning-border bg-white px-2 py-0.5 text-xs" onClick={() => sendMessage(r, 'reminder', 'WHATSAPP')}>
+                {r.customerName} {r.reservationTime}
+              </button>
+            ))}
+          </div>
+        ) : null;
+      })()}
+
       <div className="flex gap-2">
-        {([['today', 'حجوزات اليوم'], ['upcoming', 'القادمة'], ['waitlist', `قائمة الانتظار (${waitlist.length})`]] as const).map(([k, l]) => (
+        {([['today', 'حجوزات اليوم'], ['upcoming', 'القادمة'], ['cancelled', 'الملغاة'], ['waitlist', `قائمة الانتظار (${waitlist.length})`]] as const).map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={`rounded-full px-4 py-1.5 text-sm border ${tab === k ? 'bg-[var(--cerami-primary)] text-white border-transparent' : 'bg-white'}`}>{l}</button>
         ))}
       </div>
@@ -224,7 +321,7 @@ export const RestaurantReservationsPage: React.FC = () => {
             emptyTitle="لا يوجد منتظرون" emptyDescription="أضف ضيفاً لقائمة الانتظار" />
         ) : (
           <DataTable ariaLabel="الحجوزات" columns={resColumns} rows={visible} rowKey={(r) => r.id}
-            emptyTitle="لا توجد حجوزات" emptyDescription={tab === 'today' ? 'لا حجوزات اليوم' : 'لا حجوزات قادمة'} />
+            emptyTitle="لا توجد حجوزات" emptyDescription={tab === 'today' ? 'لا حجوزات اليوم' : tab === 'cancelled' ? 'لا حجوزات ملغاة' : 'لا حجوزات قادمة'} />
         )}
       </Card>
 
@@ -245,11 +342,38 @@ export const RestaurantReservationsPage: React.FC = () => {
             </FormField>
             <FormField label="المناسبة"><input className="w-full rounded-lg border px-2 py-1.5" value={resForm.occasion} onChange={(e) => setResForm({ ...resForm, occasion: e.target.value })} placeholder="عيد ميلاد، عمل…" /></FormField>
             <FormField label="العربون"><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={resForm.deposit} onChange={(e) => setResForm({ ...resForm, deposit: Number(e.target.value) })} /></FormField>
+            {resForm.deposit > 0 && (
+              <FormField label="طريقة دفع العربون">
+                <select className="w-full rounded-lg border px-2 py-1.5" value={resForm.depositMethod}
+                  disabled={!!resForm.id && (meta[resForm.id]?.depositPostedMinor ?? 0) > 0}
+                  onChange={(e) => setResForm({ ...resForm, depositMethod: e.target.value as ResForm['depositMethod'] })}>
+                  <option value="CASH">نقدًا (الصندوق)</option>
+                  <option value="CARD">بطاقة (البنك)</option>
+                  <option value="BANK_TRANSFER">تحويل بنكي</option>
+                </select>
+              </FormField>
+            )}
             <FormField label="الحالة">
               <select className="w-full rounded-lg border px-2 py-1.5" value={resForm.status} onChange={(e) => setResForm({ ...resForm, status: e.target.value as RestaurantReservationStatus })}>
                 {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </FormField>
+            <div className="col-span-2 flex flex-wrap items-center gap-3 md:col-span-3">
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={resForm.isEvent} onChange={(e) => setResForm({ ...resForm, isEvent: e.target.checked })} /> حجز جماعي / مناسبة (يسمح بطاولات محجوزة للمناسبات وبتجاوز السعة)</label>
+            </div>
+            {(resForm.isEvent || resForm.extraTableIds.length > 0 || resForm.guestsCount > (tables.find((t) => t.id === resForm.tableId)?.capacity ?? 99)) && (
+              <FormField label="طاولات إضافية (للمجموعات)" className="col-span-2 md:col-span-3">
+                <div className="flex flex-wrap gap-2">
+                  {tables.filter((t) => t.id !== resForm.tableId).map((t) => (
+                    <label key={t.id} className="flex items-center gap-1 rounded-lg border px-2 py-1 text-xs">
+                      <input type="checkbox" checked={resForm.extraTableIds.includes(t.id)}
+                        onChange={(e) => setResForm({ ...resForm, extraTableIds: e.target.checked ? [...resForm.extraTableIds, t.id] : resForm.extraTableIds.filter((x) => x !== t.id) })} />
+                      {t.label ?? `طاولة ${t.tableNumber}`} ({t.capacity})
+                    </label>
+                  ))}
+                </div>
+              </FormField>
+            )}
             <FormField label="ملاحظات" className="col-span-2 md:col-span-3"><input className="w-full rounded-lg border px-2 py-1.5" value={resForm.notes} onChange={(e) => setResForm({ ...resForm, notes: e.target.value })} placeholder="كرسي طفل، حساس من المكسرات…" /></FormField>
           </div>
         )}
@@ -265,6 +389,72 @@ export const RestaurantReservationsPage: React.FC = () => {
               <FormField label="عدد الضيوف"><input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={waitForm.guestsCount} onChange={(e) => setWaitForm({ ...waitForm, guestsCount: Number(e.target.value) })} /></FormField>
             </div>
             <FormField label="ملاحظات"><input className="w-full rounded-lg border px-2 py-1.5" value={waitForm.notes} onChange={(e) => setWaitForm({ ...waitForm, notes: e.target.value })} /></FormField>
+          </div>
+        )}
+      </Modal>
+
+      <PromptModal open={!!cancelTarget} onClose={() => setCancelTarget(null)}
+        title={cancelTarget?.status === 'NO_SHOW' ? 'تسجيل عدم حضور' : 'إلغاء الحجز'}
+        label={cancelTarget && cancelTarget.r.depositMinor > 0
+          ? `السبب (اختياري) — العربون ${currency.format(cancelTarget.r.depositMinor / 100)}: ${cancelTarget.status === 'NO_SHOW'
+            ? (rules.forfeitDepositOnNoShow ? 'يُصادَر حسب السياسة' : 'قابل للاسترداد')
+            : 'يُصادَر إن كان الإلغاء قبل الموعد بأقل من ' + rules.lateCancelHours + ' ساعة'}`
+          : 'السبب (اختياري)'}
+        confirmLabel="تأكيد" danger
+        onSubmit={(reason) => { const t = cancelTarget; setCancelTarget(null); if (t) setStatus(t.r, t.status, reason || undefined); }} />
+
+      <PromptModal open={!!refundTarget} onClose={() => setRefundTarget(null)} title="استرداد العربون"
+        label={refundTarget ? `سبب/ملاحظة الاسترداد — ${currency.format(refundTarget.depositMinor / 100)} (${meta[refundTarget.id]?.depositState === 'FORFEITED' ? 'عربون مصادَر: استثناء من السياسة' : 'عربون قابل للاسترداد'})` : ''}
+        confirmLabel="تسجيل الاسترداد" onSubmit={doRefund} />
+
+      <Modal open={!!seatWait} onClose={() => setSeatWait(null)} title={seatWait ? `إجلاس ${seatWait.customerName} (${seatWait.guestsCount} أفراد)` : ''} size="sm"
+        footer={<Button variant="secondary" onClick={() => setSeatWait(null)}>إغلاق</Button>}>
+        {seatWait && (() => {
+          const options = suggestTables(seatWait);
+          return options.length === 0
+            ? <p className="text-sm text-[var(--cerami-muted)]">لا توجد طاولة فارغة تتسع لـ {seatWait.guestsCount} أفراد حاليًا.</p>
+            : (
+              <div className="space-y-2">
+                <p className="text-xs text-[var(--cerami-muted)]">طاولات فارغة مناسبة (الأصغر أولًا):</p>
+                {options.map((t) => (
+                  <button key={t.id} className="flex w-full items-center justify-between rounded-lg border px-3 py-2 text-sm hover:bg-surface-muted"
+                    onClick={async () => {
+                      try {
+                        await routeRestaurant(service, 'updateWaitlistStatus', seatWait.id, 'SEATED');
+                        setSeatWait(null);
+                        navigate(`/restaurant/pos?mode=DINE_IN&table=${t.id}`);
+                      } catch (e: any) { toast.error(e?.message); }
+                    }}>
+                    <span className="font-semibold">{t.label ?? `طاولة ${t.tableNumber}`}</span>
+                    <span className="text-xs text-[var(--cerami-muted)]">{t.sectionName ?? ''} · {t.capacity} مقاعد</span>
+                  </button>
+                ))}
+              </div>
+            );
+        })()}
+      </Modal>
+
+      <Modal open={!!rulesForm} onClose={() => setRulesForm(null)} title="سياسة الحجز" size="lg"
+        footer={<>
+          <Button variant="ghost" onClick={() => setRulesForm({ ...RESERVATION_RULES_DEFAULTS })}>القيم الافتراضية</Button>
+          <Button variant="secondary" onClick={() => setRulesForm(null)}>إلغاء</Button>
+          <Button variant="primary" onClick={async () => {
+            if (!rulesForm) return;
+            try { await saveReservationRules(rulesForm); setRules(rulesForm); setRulesForm(null); toast.success('تم حفظ سياسة الحجز'); }
+            catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
+          }}>حفظ</Button>
+        </>}>
+        {rulesForm && (
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+            <FormField label="مدة الفترة (دقيقة)"><input type="number" min={5} className="w-full rounded-lg border px-2 py-1.5" value={rulesForm.slotMinutes} onChange={(e) => setRulesForm({ ...rulesForm, slotMinutes: Math.max(5, Number(e.target.value) || 30) })} /></FormField>
+            <FormField label="الحد الأقصى للحجوزات لكل فترة" hint="0 = بلا حد"><input type="number" min={0} className="w-full rounded-lg border px-2 py-1.5" value={rulesForm.maxPerSlot} onChange={(e) => setRulesForm({ ...rulesForm, maxPerSlot: Math.max(0, Number(e.target.value) || 0) })} /></FormField>
+            <FormField label="مدة إشغال الطاولة (دقيقة)" hint="يمنع حجز الطاولة مرتين ضمن هذه المدة"><input type="number" min={15} className="w-full rounded-lg border px-2 py-1.5" value={rulesForm.durationMinutes} onChange={(e) => setRulesForm({ ...rulesForm, durationMinutes: Math.max(15, Number(e.target.value) || 90) })} /></FormField>
+            <FormField label="الإلغاء المتأخر (ساعات قبل الموعد)" hint="أقل من ذلك يُصادَر العربون"><input type="number" min={0} className="w-full rounded-lg border px-2 py-1.5" value={rulesForm.lateCancelHours} onChange={(e) => setRulesForm({ ...rulesForm, lateCancelHours: Math.max(0, Number(e.target.value) || 0) })} /></FormField>
+            <FormField label="التذكير قبل (ساعات)"><input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={rulesForm.reminderHoursBefore} onChange={(e) => setRulesForm({ ...rulesForm, reminderHoursBefore: Math.max(1, Number(e.target.value) || 3) })} /></FormField>
+            <FormField label="كود الدولة للأرقام المحلية"><input className="w-full rounded-lg border px-2 py-1.5" dir="ltr" value={rulesForm.countryCode} onChange={(e) => setRulesForm({ ...rulesForm, countryCode: e.target.value.replace(/\D/g, '') })} /></FormField>
+            <label className="col-span-2 flex items-center gap-2 text-sm md:col-span-3"><input type="checkbox" checked={rulesForm.forfeitDepositOnNoShow} onChange={(e) => setRulesForm({ ...rulesForm, forfeitDepositOnNoShow: e.target.checked })} /> مصادرة العربون عند عدم الحضور</label>
+            <FormField label="نص رسالة التأكيد" className="col-span-2 md:col-span-3" hint="المتغيرات: {name} {guests} {date} {time} {table}"><textarea rows={2} className="w-full rounded-lg border px-2 py-1.5" value={rulesForm.confirmTemplate} onChange={(e) => setRulesForm({ ...rulesForm, confirmTemplate: e.target.value })} /></FormField>
+            <FormField label="نص رسالة التذكير" className="col-span-2 md:col-span-3" hint="إضافة: {hold} = مدة الاحتفاظ بالحجز"><textarea rows={2} className="w-full rounded-lg border px-2 py-1.5" value={rulesForm.reminderTemplate} onChange={(e) => setRulesForm({ ...rulesForm, reminderTemplate: e.target.value })} /></FormField>
           </div>
         )}
       </Modal>

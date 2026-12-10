@@ -45,6 +45,7 @@ import { EmptyState, formatDateTime, formatNumber, inputClass } from './componen
 
 import { useToast } from '../../components/ui/Toast';
 import { DataTable } from '../../components/ui/DataTable';
+import { ApprovalPoliciesPanel } from './components/ApprovalPoliciesPanel';
 type OperationsTab = 'jobs' | 'scheduled' | 'sync' | 'approvals' | 'maintenance' | 'errors' | 'usage';
 
 const CENTRAL_JOB_TYPE_MAP: Record<string, string> = {
@@ -83,6 +84,20 @@ interface TenantUsageRow {
   payments_total?: number;
   open_tickets?: number;
   last_activity_at?: string | null;
+}
+
+function mapCentralSyncEvent(row: Record<string, any>): PlatformSyncLogEntry {
+  const raw = String(row.status ?? '').toUpperCase();
+  return {
+    id: String(row.id),
+    tenantId: row.tenant_id ?? undefined,
+    deviceId: row.device_id ?? undefined,
+    syncType: String(row.event_type ?? 'SYNC'),
+    status: raw === 'COMPLETED' ? 'SUCCESS' : raw === 'FAILED' ? 'FAIL' : 'PARTIAL',
+    recordsSynced: Number(row.records_synced ?? 0),
+    errorDetail: row.error ?? undefined,
+    createdAt: String(row.created_at ?? ''),
+  };
 }
 
 function mapCentralJob(row: Record<string, unknown>): PlatformOpsJob {
@@ -214,9 +229,25 @@ export const PlatformOperationsSettingsPage: React.FC = () => {
           .finally(() => setLoading(false));
         return;
       }
-      setMaintenanceWindows([]);
-      setApprovals([]);
-      setSyncLogs([]);
+      if (activeTab === 'approvals') {
+        centralPlatformClient.listOpApprovals()
+          .then((rows) => { setApprovals(rows as PlatformOpApproval[]); setLoadError(null); })
+          .catch((e) => setLoadError(e instanceof Error ? e.message : 'تعذر تحميل طلبات الموافقة.'))
+          .finally(() => setLoading(false));
+        return;
+      }
+      if (activeTab === 'sync') {
+        const serverStatus = syncStatusFilter === 'SUCCESS' ? 'COMPLETED' : syncStatusFilter === 'FAIL' ? 'FAILED' : undefined;
+        centralPlatformClient.listSyncEvents({ status: serverStatus, limit: 100 })
+          .then((rows) => {
+            const mapped = rows.map(mapCentralSyncEvent);
+            setSyncLogs(syncStatusFilter === 'PARTIAL' ? mapped.filter((l) => l.status === 'PARTIAL') : mapped);
+            setLoadError(null);
+          })
+          .catch((e) => setLoadError(e instanceof Error ? e.message : 'تعذر تحميل سجلات المزامنة.'))
+          .finally(() => setLoading(false));
+        return;
+      }
       setLoadError(null);
       setLoading(false);
       return;
@@ -389,14 +420,16 @@ export const PlatformOperationsSettingsPage: React.FC = () => {
     }
   };
 
-  const handleConfirmApprovalAction = () => {
+  const handleConfirmApprovalAction = async () => {
     if (!approvalActionModal) return;
     if (!canManageOperations) {
       toast.warning('لا تملك صلاحية إدارة العمليات.');
       return;
     }
     try {
-      if (approvalActionModal.type === 'approve') {
+      if (centralActive) {
+        await centralPlatformClient.decideOpApproval(approvalActionModal.id, approvalActionModal.type, approvalNotes);
+      } else if (approvalActionModal.type === 'approve') {
         platformAdminService.approveOp(approvalActionModal.id, approvalNotes);
       } else {
         platformAdminService.rejectOp(approvalActionModal.id, approvalNotes);
@@ -579,9 +612,9 @@ export const PlatformOperationsSettingsPage: React.FC = () => {
         </button>
       </div>
 
-      {centralActive && (activeTab === 'sync' || activeTab === 'approvals') && (
-        <div className="rounded-lg border border-warning/50 bg-warning/20 px-4 py-3 text-xs font-semibold text-warning">
-          هذا القسم غير متاح في الوضع المركزي بعد — بياناته تُدار على المصدر المحلي فقط.
+      {centralActive && activeTab === 'approvals' && (
+        <div className="rounded-lg border border-info/40 bg-info/10 px-4 py-3 text-xs font-semibold text-ink-secondary">
+          قاعدة الشخصين مفعّلة مركزيًا: لا يستطيع طالب العملية الموافقة على طلبه، ويُسجَّل كل قرار في سجل التدقيق.
         </div>
       )}
 
@@ -770,6 +803,8 @@ export const PlatformOperationsSettingsPage: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {centralActive && <ApprovalPoliciesPanel canEdit={canPlatform('platform.settings.update')} />}
 
           <DataTable
                       ariaLabel="طلبات الموافقة"

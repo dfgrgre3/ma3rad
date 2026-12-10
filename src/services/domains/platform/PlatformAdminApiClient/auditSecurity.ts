@@ -7,6 +7,7 @@ import type {
   PlatformAuditVerification,
 } from './core';
 import { CentralApiError } from './core';
+import { runWithApproval } from './approvalFlow';
 import type {
   CentralErrorReport,
   CentralErrorReportsSummary,
@@ -40,6 +41,10 @@ export interface AuditSecurityApi {
   listApiKeys(this: PlatformAdminApiCore): Promise<CentralApiKeyRow[]>;
   createApiKey(this: PlatformAdminApiCore, input: { name: string; scopes?: string[]; expiresInDays?: number }): Promise<CentralApiKeyCreated>;
   revokeApiKey(this: PlatformAdminApiCore, id: string): Promise<CentralMutationResult>;
+  rotateApiKey(this: PlatformAdminApiCore, id: string): Promise<CentralApiKeyCreated & { rotatedFrom?: string }>;
+  listSecurityIncidents(this: PlatformAdminApiCore, filters?: { status?: string }): Promise<any[]>;
+  createSecurityIncident(this: PlatformAdminApiCore, input: { type: string; severity: string; title: string; description?: string; sourceIp?: string; tenantId?: string }): Promise<any>;
+  respondToSecurityIncident(this: PlatformAdminApiCore, id: string, action: string, resolve: boolean): Promise<any>;
   listIpBans(this: PlatformAdminApiCore, filters?: { activeOnly?: boolean }): Promise<CentralIpBanRow[]>;
   banIp(this: PlatformAdminApiCore, input: { ipAddress: string; reason?: string; expiresAt?: string }): Promise<CentralIpBanRow>;
   liftIpBan(this: PlatformAdminApiCore, id: string): Promise<CentralMutationResult>;
@@ -206,6 +211,37 @@ export function createAuditSecurityApi(): AuditSecurityApi {
       const envelope = await this.requestEnvelope<CentralApiKeyCreated>({ path: '/api/v1/admin/security/api-keys', method: 'POST', body: input });
       if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
       return envelope.data as CentralApiKeyCreated;
+    },
+
+    async rotateApiKey(this: PlatformAdminApiCore, id: string) {
+      return runWithApproval(this, { opType: 'API_KEY_ROTATE', targetId: id }, async (approvalId) => {
+        const envelope = await this.requestEnvelope<any>({
+          path: `/api/v1/admin/security/api-keys/${encodeURIComponent(id)}/rotate`,
+          method: 'POST',
+          body: approvalId ? { approvalId } : undefined,
+        });
+        if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+        return envelope.data;
+      });
+    },
+
+    async listSecurityIncidents(this: PlatformAdminApiCore, filters: { status?: string } = {}) {
+      const qs = filters.status ? `?status=${encodeURIComponent(filters.status)}` : '';
+      const envelope = await this.requestEnvelope<any[]>({ path: `/api/v1/admin/security/incidents${qs}`, method: 'GET' });
+      if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+      return Array.isArray(envelope.data) ? envelope.data : [];
+    },
+
+    async createSecurityIncident(this: PlatformAdminApiCore, input: { type: string; severity: string; title: string; description?: string; sourceIp?: string; tenantId?: string }) {
+      const envelope = await this.requestEnvelope<any>({ path: '/api/v1/admin/security/incidents', method: 'POST', body: input });
+      if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+      return envelope.data;
+    },
+
+    async respondToSecurityIncident(this: PlatformAdminApiCore, id: string, action: string, resolve: boolean) {
+      const envelope = await this.requestEnvelope<any>({ path: `/api/v1/admin/security/incidents/${encodeURIComponent(id)}/respond`, method: 'POST', body: { action, resolve } });
+      if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+      return envelope.data;
     },
 
     async revokeApiKey(this: PlatformAdminApiCore, id: string) {

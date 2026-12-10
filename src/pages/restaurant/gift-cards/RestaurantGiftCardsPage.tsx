@@ -18,7 +18,7 @@ const STATUS_LABEL: Record<GiftCardStatus, string> = { ACTIVE: 'فعالة', RED
 const STATUS_CLASS: Record<GiftCardStatus, string> = {
   ACTIVE: 'bg-success-soft text-success', REDEEMED: 'bg-surface-muted text-muted', CANCELLED: 'bg-danger-soft text-danger',
 };
-const TXN_LABEL = { ISSUE: 'بيع', REDEEM: 'استبدال', CANCEL: 'إلغاء/استرداد' } as const;
+const TXN_LABEL = { ISSUE: 'بيع', REDEEM: 'استبدال', CANCEL: 'إلغاء/استرداد', FREEZE: 'تجميد', UNFREEZE: 'رفع التجميد' } as const;
 
 interface IssueForm { amount: string; method: 'CASH' | 'CARD'; expiresAt: string; recipientName: string; purchaserName: string; notes: string }
 const EMPTY_FORM: IssueForm = { amount: '', method: 'CASH', expiresAt: '', recipientName: '', purchaserName: '', notes: '' };
@@ -36,6 +36,9 @@ export const RestaurantGiftCardsPage: React.FC = () => {
   const [detail, setDetail] = useState<GiftCard | null>(null);
   const [txns, setTxns] = useState<GiftCardTxn[]>([]);
   const [cancelReason, setCancelReason] = useState('');
+  const [freezeReason, setFreezeReason] = useState('');
+  const [lookupCode, setLookupCode] = useState('');
+  const [lookupResult, setLookupResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
@@ -49,7 +52,7 @@ export const RestaurantGiftCardsPage: React.FC = () => {
   useEffect(load, [load]);
 
   const openDetail = (card: GiftCard) => {
-    setDetail(card); setCancelReason('');
+    setDetail(card); setCancelReason(''); setFreezeReason('');
     try { setTxns(service.getGiftCardTransactions(card.id)); } catch { setTxns([]); }
   };
 
@@ -77,13 +80,31 @@ export const RestaurantGiftCardsPage: React.FC = () => {
     finally { setBusy(false); }
   };
 
+  const toggleFreeze = async () => {
+    if (!detail) return;
+    setBusy(true);
+    try {
+      const updated = await routeRestaurant(service, 'setGiftCardFrozen', detail.id, !detail.frozen, freezeReason);
+      toast.success(updated.frozen ? 'تم تجميد البطاقة' : 'تم رفع التجميد');
+      setFreezeReason(''); setDetail(updated); setTxns(service.getGiftCardTransactions(updated.id)); load();
+    } catch (e: any) { toast.error('تعذر تغيير حالة التجميد', e?.message); }
+    finally { setBusy(false); }
+  };
+
+  const runLookup = () => {
+    try {
+      const c = service.lookupGiftCard(lookupCode);
+      setLookupResult(`الرصيد المتبقي: ${currency.format(c.balance)} من ${currency.format(c.initialAmount)} — ${c.frozen ? 'مجمّدة' : c.expired ? 'منتهية' : STATUS_LABEL[c.status]}${c.expiresAt ? ` — تنتهي ${c.expiresAt}` : ''}`);
+    } catch (e: any) { setLookupResult(e?.message ?? 'بطاقة غير موجودة.'); }
+  };
+
   const columns: DataTableColumn<GiftCard>[] = [
     { key: 'code', header: 'الكود', render: (c) => <span className="font-mono font-bold">{c.code}</span> },
     { key: 'recipient', header: 'المستلم', render: (c) => c.recipientName ?? '—' },
     { key: 'initial', header: 'القيمة', align: 'end', render: (c) => currency.format(c.initialAmount) },
     { key: 'balance', header: 'الرصيد', align: 'end', render: (c) => <b>{currency.format(c.balance)}</b> },
     { key: 'expires', header: 'الانتهاء', render: (c) => c.expiresAt ? <span className={c.expired ? 'text-danger' : ''}>{c.expiresAt}{c.expired ? ' (منتهية)' : ''}</span> : '—' },
-    { key: 'status', header: 'الحالة', render: (c) => <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_CLASS[c.status]}`}>{STATUS_LABEL[c.status]}</span> },
+    { key: 'status', header: 'الحالة', render: (c) => <span className={`rounded-full px-2 py-0.5 text-xs ${c.frozen ? 'bg-warning-soft text-warning' : STATUS_CLASS[c.status]}`}>{c.frozen ? 'مجمّدة' : STATUS_LABEL[c.status]}</span> },
   ];
 
   return (
@@ -98,6 +119,14 @@ export const RestaurantGiftCardsPage: React.FC = () => {
         <StatCard label="بطاقات فعالة" value={liability.activeCards} icon={<Gift size={16} />} />
         <StatCard label="الالتزام القائم (حساب 2108)" value={currency.format(liability.outstanding)} />
       </div>
+      <Card className="p-4">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <b>استعلام عن رصيد بطاقة:</b>
+          <input className="rounded-lg border px-3 py-1.5 font-mono text-sm" dir="ltr" placeholder="GC-XXXX-XXXX" value={lookupCode} onChange={(e) => setLookupCode(e.target.value)} />
+          <Button size="sm" variant="secondary" onClick={runLookup} disabled={!lookupCode.trim()}>استعلام</Button>
+          {lookupResult && <span className="text-xs font-bold">{lookupResult}</span>}
+        </div>
+      </Card>
       <Card className="p-4">
         <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
           {(['ACTIVE', 'REDEEMED', 'CANCELLED', 'ALL'] as const).map((s) => (
@@ -150,20 +179,31 @@ export const RestaurantGiftCardsPage: React.FC = () => {
           <div className="space-y-3 text-sm">
             <div className="flex flex-wrap gap-4 rounded-xl bg-surface-muted p-3 text-xs">
               <div>الرصيد: <b>{currency.format(detail.balance)}</b> من {currency.format(detail.initialAmount)}</div>
-              <div>الحالة: <b>{STATUS_LABEL[detail.status]}</b></div>
+              <div>الحالة: <b>{detail.frozen ? 'مجمّدة' : STATUS_LABEL[detail.status]}</b></div>
+              {detail.frozen && detail.frozenReason && <div>سبب التجميد: {detail.frozenReason}</div>}
               {detail.purchaserName && <div>المشتري: {detail.purchaserName}</div>}
             </div>
             <table className="w-full text-xs">
-              <thead><tr className="border-b text-start"><th className="py-1">الحركة</th><th>المبلغ</th><th>الرصيد بعدها</th><th>التاريخ</th></tr></thead>
+              <thead><tr className="border-b text-start"><th className="py-1">الحركة</th><th>المبلغ</th><th>الرصيد بعدها</th><th>الفاتورة</th><th>التاريخ</th></tr></thead>
               <tbody>
                 {txns.map((t) => (
                   <tr key={t.id} className="border-b last:border-0">
-                    <td className="py-1">{TXN_LABEL[t.type]}</td><td>{currency.format(t.amount)}</td><td>{currency.format(t.balanceAfter)}</td><td>{t.createdAt}</td>
+                    <td className="py-1">{TXN_LABEL[t.type]}</td><td>{currency.format(t.amount)}</td><td>{currency.format(t.balanceAfter)}</td><td className="font-mono">{t.invoiceId ?? '—'}</td><td>{t.createdAt}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {detail.status === 'ACTIVE' && detail.balance === detail.initialAmount && (
+            {detail.status === 'ACTIVE' && (
+              <div className="flex items-end gap-2">
+                {!detail.frozen && (
+                  <FormField label="سبب التجميد" required className="flex-1">
+                    <input className="w-full rounded-lg border px-2 py-1.5" value={freezeReason} onChange={(e) => setFreezeReason(e.target.value)} />
+                  </FormField>
+                )}
+                <Button variant="secondary" loading={busy} disabled={!detail.frozen && !freezeReason.trim()} onClick={toggleFreeze}>{detail.frozen ? 'رفع التجميد' : 'تجميد البطاقة'}</Button>
+              </div>
+            )}
+            {detail.status === 'ACTIVE' && !detail.frozen && detail.balance === detail.initialAmount && (
               <div className="flex items-end gap-2">
                 <FormField label="سبب الإلغاء واسترداد الثمن" required className="flex-1">
                   <input className="w-full rounded-lg border px-2 py-1.5" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />

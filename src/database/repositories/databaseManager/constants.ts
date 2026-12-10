@@ -117,9 +117,10 @@ const REPLICA_PROTECTED_TABLES = [
   'restaurant_price_lists', 'restaurant_price_list_items',
   // Restaurant recipes and waste: routed to the Host (see restaurantRecipeWasteLanOps.ts).
   'restaurant_recipes', 'restaurant_recipe_items', 'restaurant_recipe_size_factors', 'restaurant_recipe_size_items',
-  'restaurant_recipe_branch_items', 'restaurant_recipe_consumptions', 'restaurant_waste_reasons', 'restaurant_waste_records',
+  'restaurant_recipe_branch_items', 'restaurant_recipe_consumptions', 'restaurant_recipe_versions',
+  'restaurant_haccp_checkpoints', 'restaurant_haccp_logs', 'restaurant_menu_item_nutrition', 'restaurant_profit_leak_case_events', 'restaurant_alert_states', 'restaurant_print_failures', 'restaurant_alert_log', 'restaurant_prep_plans', 'restaurant_report_schedules', 'restaurant_report_runs', 'restaurant_prep_plan_items', 'restaurant_prep_batches', 'restaurant_waste_reasons', 'restaurant_waste_records', 'restaurant_stock_counts', 'restaurant_stock_count_lines', 'restaurant_lot_quarantine',
   // Restaurant customers, loyalty, coupons and feedback: routed to the Host (see restaurantCrmLanOps.ts).
-  'restaurant_customer_contacts', 'restaurant_loyalty_accounts', 'restaurant_loyalty_rewards', 'restaurant_loyalty_tiers',
+  'restaurant_customer_profiles', 'restaurant_customer_contacts', 'restaurant_loyalty_accounts', 'restaurant_loyalty_rewards', 'restaurant_loyalty_tiers',
   'restaurant_loyalty_transactions', 'restaurant_loyalty_personalized_offers', 'restaurant_coupons',
   'restaurant_coupon_categories', 'restaurant_coupon_items', 'restaurant_coupon_redemptions', 'restaurant_feedback',
   // Restaurant delivery, drivers and external platforms: routed to the Host (see restaurantDeliveryLanOps.ts).

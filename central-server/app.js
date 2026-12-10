@@ -63,7 +63,8 @@ function createApp() {
   }));
   app.use('/api/v1', createRateLimiter({
     windowMs: 60_000,
-    max: 300,
+    // Overridable so the route-coverage test can sweep the whole API surface.
+    max: Number.parseInt(process.env.API_RATE_LIMIT_MAX || '', 10) > 0 ? Number.parseInt(process.env.API_RATE_LIMIT_MAX, 10) : 300,
     message: 'Too many requests, please try again later.',
     keyGenerator: (req) => `api:${req.ip || req.socket?.remoteAddress || 'unknown'}`,
   }));

@@ -242,9 +242,9 @@ export class TreasuryService {
     }
     if (kind === 'REGISTER') {
       const moves = this.db.query<any>(
-        `SELECT id, direction, amount / 100.0 AS amount, notes, substr(created_at, 1, 10) AS date FROM cash_movements
+        `SELECT id, direction, amount / 100.0 AS amount, notes, substr(created_at, 1, 10) AS date, counter_kind AS counterKind FROM cash_movements
          WHERE register_id = ? AND substr(created_at, 1, 10) BETWEEN ? AND ?`, [accountId, from, to]);
-      for (const m of moves) rows.push({ id: m.id, date: m.date, kind: m.direction === 'IN' ? 'عهدة/إيداع بالوردية' : 'سحب بالوردية', description: m.notes || '', reference: '',
+      for (const m of moves) rows.push({ id: m.id, date: m.date, kind: m.counterKind === 'DEPOSIT' ? (m.direction === 'IN' ? 'عربون حجز (استلام)' : 'عربون حجز (استرداد)') : m.direction === 'IN' ? 'عهدة/إيداع بالوردية' : 'سحب بالوردية', description: m.notes || '', reference: '',
         incoming: m.direction === 'IN' ? Number(m.amount) : 0, outgoing: m.direction === 'OUT' ? Number(m.amount) : 0 });
       const exps = this.db.query<any>(
         `SELECT id, date, description, expense_number AS number, amount / 100.0 AS amount FROM expenses

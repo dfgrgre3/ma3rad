@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { PosWaiterBillPanel } from './components/PosWaiterBillPanel';
+import { isLanClient } from '../../../services/domains/lan/LanClientService';
 import { useNavigate } from 'react-router-dom';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
-import { isLanClient } from '../../../services/domains/lan/LanClientService';
 import { PosShiftModal, PosNotificationsModal, PosLockScreen, type PosNotice } from './components/PosHeaderPanels';
 import { PinLoginModal } from '../../sales/pos/components/PosModals_part08';
 import { LoadingState } from '../../../components/ui/StateViews';
@@ -69,6 +70,16 @@ export const RestaurantPosPage: React.FC = () => {
   const [locked, setLocked] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  // Screen mode follows permissions: only users who may collect payment get the cashier screen,
+  // and they may still switch to the lighter waiter view.
+  const canCollect = can('restaurant.invoices.create');
+  const [preferWaiter, setPreferWaiter] = useState(() => { try { return localStorage.getItem('restaurant.pos.viewMode') === 'WAITER'; } catch { return false; } });
+  const waiterMode = !canCollect || preferWaiter;
+  const toggleViewMode = () => setPreferWaiter((v) => {
+    const next = !v;
+    try { localStorage.setItem('restaurant.pos.viewMode', next ? 'WAITER' : 'CASHIER'); } catch { /* ignore */ }
+    return next;
+  });
   const [itemAction, setItemAction] = useState<ItemAction>(null);
   const itemImages = useMemo(() => Object.fromEntries(menuItems.filter((m) => m.imagePath).map((m) => [m.id, m.imagePath as string])), [menuItems]);
   const orderPaid = useMemo(() => (order ? vm.getOpenPaid()[order.id] ?? 0 : 0), [order?.id, orderItems]);  // eslint-disable-line react-hooks/exhaustive-deps
@@ -86,9 +97,12 @@ export const RestaurantPosPage: React.FC = () => {
 
   const notices = useMemo<PosNotice[]>(() => {
     const list: PosNotice[] = [];
-    if (!online) list.push({ id: 'offline', level: 'danger', text: 'الجهاز غير متصل — العمليات تُحفظ محلياً.' });
-    if (!activeShift) list.push({ id: 'shift', level: 'warning', text: 'لا توجد وردية مفتوحة — لا يمكن استقبال المدفوعات.' });
-    if (!printerName) list.push({ id: 'printer', level: 'warning', text: 'لا توجد طابعة إيصالات مضبوطة.' });
+    if (!online) list.push({ id: 'offline', level: 'danger', text: isLanClient()
+      ? 'لا يوجد اتصال بالشبكة — يمكن إنشاء طلبات جديدة وإرسالها للمطبخ (تُحفظ محلياً وتُرسل عند عودة الاتصال). الدفع والفوترة وتعديل الطلبات القائمة متوقفة لمنع تكرار الفواتير وأخطاء المخزون.'
+      : 'لا يوجد اتصال بالإنترنت — البيع المحلي يعمل، لكن التكاملات الخارجية والمزامنة السحابية متوقفة.' });
+    if (vm.offlineOrders.length > 0) list.push({ id: 'offline-queue', level: 'warning', text: `${vm.offlineOrders.length} طلب محفوظ محلياً بانتظار عودة الاتصال بالجهاز الرئيسي: ${vm.offlineOrders.map((o) => o.localNumber).join('، ')}` });
+    if (!waiterMode && !activeShift) list.push({ id: 'shift', level: 'warning', text: 'لا توجد وردية مفتوحة — لا يمكن استقبال المدفوعات.' });
+    if (!waiterMode && !printerName) list.push({ id: 'printer', level: 'warning', text: 'لا توجد طابعة إيصالات مضبوطة.' });
     vm.kotFailures.forEach((f, i) => list.push({ id: `kot-${i}`, level: 'danger', text: `فشلت طباعة تذكرة المطبخ (${f.stationName}): ${f.error}` }));
     const now = Date.now();
     openOrders.forEach((o) => {
@@ -175,6 +189,14 @@ export const RestaurantPosPage: React.FC = () => {
           </span>
         </div>
       ))}
+      <div className="flex items-center gap-2 px-1 text-[11px] font-bold text-muted">
+        <span>{waiterMode ? 'شاشة النادل' : 'شاشة الكاشير'}</span>
+        {canCollect && (
+          <button type="button" onClick={toggleViewMode} className="rounded-md border px-2 py-0.5 hover:bg-surface">
+            التبديل إلى {waiterMode ? 'شاشة الكاشير' : 'شاشة النادل'}
+          </button>
+        )}
+      </div>
       <PosHeaderBar
         orderNumber={order?.orderNumber ?? null}
         orderStatus={order?.status ?? null}
@@ -327,6 +349,15 @@ export const RestaurantPosPage: React.FC = () => {
             onlinePaymentTx={onlinePaymentTx}
             onVerifyOnlinePayment={verifyOnlinePayment}
           />
+          {waiterMode ? (
+            <PosWaiterBillPanel
+              total={activeBillPreview?.total ?? null}
+              orderLabel={order?.orderNumber ?? null}
+              billRequested={!!order?.billRequested}
+              pendingServeCount={pendingServeCount}
+              onRequestBill={vm.requestBillNow}
+            />
+          ) : (
           <RestaurantCheckoutPanel
             cartSubtotal={cartSubtotal}
             cartCount={draft.lines.length}
@@ -354,6 +385,7 @@ export const RestaurantPosPage: React.FC = () => {
             onSetFees={vm.setOrderFees}
             onRecalc={vm.recalcOrder}
           />
+          )}
         </div>
       </div>
 

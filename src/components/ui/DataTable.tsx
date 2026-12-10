@@ -1,6 +1,8 @@
 import React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from './StateViews';
+import { CentralFeaturePermissionService } from '../../services/domains/licensing/CentralFeaturePermissionService';
+import { usePlatformControl } from '../../contexts/PlatformControlContext';
 
 export interface DataTableColumn<T> {
   key: string;
@@ -85,6 +87,34 @@ export function DataTable<T>({
   dense = false,
   footer,
 }: DataTableProps<T>) {
+  const currentPath =
+    CentralFeaturePermissionService.getCurrentPath() ||
+    (typeof window !== 'undefined' ? window.location.pathname : '');
+  const isPlatformRoute = currentPath.startsWith('/platform');
+  const { getTableOverride } = usePlatformControl();
+  const tableOverride = !isPlatformRoute ? getTableOverride(currentPath, ariaLabel) : null;
+
+  if (tableOverride && tableOverride.visible === false) {
+    return null;
+  }
+
+  const effectiveColumns = React.useMemo(() => {
+    if (!tableOverride?.columns?.length) return columns;
+    return columns
+      .map((col) => {
+        const headerText = typeof col.header === 'string' ? col.header : '';
+        const colOverride = tableOverride.columns.find(
+          (c) => c.id === col.key || (headerText && c.label === headerText),
+        );
+        if (!colOverride) return col;
+        if (colOverride.visible === false) return null;
+        return colOverride.customLabel ? { ...col, header: colOverride.customLabel } : col;
+      })
+      .filter((col): col is DataTableColumn<T> => col !== null);
+  }, [columns, tableOverride]);
+
+  const effectiveOnRowClick = tableOverride?.readOnly ? undefined : onRowClick;
+
   if (loading) return <LoadingState />;
   if (error) return <ErrorState message={error} onRetry={onRetry} />;
   if (rows.length === 0) return <EmptyState title={emptyTitle} description={emptyDescription} />;
@@ -99,11 +129,12 @@ export function DataTable<T>({
         <table
           className={`ui-data-table ${stickyHeader ? 'erp-table--sticky' : ''} ${dense ? 'erp-table--dense' : ''} ${tableClassName}`}
           style={minWidth ? { minWidth } : undefined}
+          data-control-id={ariaLabel}
         >
           <caption className="sr-only">{ariaLabel}</caption>
           <thead>
             <tr>
-              {columns.map((column) => (
+              {effectiveColumns.map((column) => (
                 <th
                   key={column.key}
                   scope="col"
@@ -121,10 +152,10 @@ export function DataTable<T>({
               return (
                 <React.Fragment key={rowKey(row)}>
                   <tr
-                    className={`${rowClassName?.(row) ?? ''} ${onRowClick ? 'cursor-pointer' : ''}`}
-                    onClick={onRowClick ? () => onRowClick(row) : undefined}
+                    className={`${rowClassName?.(row) ?? ''} ${effectiveOnRowClick ? 'cursor-pointer' : ''}`}
+                    onClick={effectiveOnRowClick ? () => effectiveOnRowClick(row) : undefined}
                   >
-                    {columns.map((column) => (
+                    {effectiveColumns.map((column) => (
                       <td
                         key={column.key}
                         className={`${ALIGN_CLASS[column.align ?? 'start']} ${column.hideBelow ? HIDE_BELOW_CLASS[column.hideBelow] : ''} ${column.className ?? ''}`}
@@ -135,7 +166,7 @@ export function DataTable<T>({
                   </tr>
                   {subRow != null && (
                     <tr className={expandedRowClassName}>
-                      <td colSpan={columns.length}>{subRow}</td>
+                      <td colSpan={effectiveColumns.length}>{subRow}</td>
                     </tr>
                   )}
                 </React.Fragment>

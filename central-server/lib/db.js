@@ -962,6 +962,23 @@ async function createTables() {
     -- Scheduled maintenance windows announced to tenant admins. The stored
     -- status only persists CANCELLED; SCHEDULED/ACTIVE/COMPLETED are derived
     -- from the start/end timestamps at read time.
+    CREATE TABLE IF NOT EXISTS platform_op_approvals (
+      id TEXT PRIMARY KEY,
+      op_type TEXT NOT NULL,
+      op_payload TEXT NOT NULL DEFAULT '{}',
+      tenant_id TEXT,
+      requested_by TEXT NOT NULL,
+      requested_by_name TEXT,
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','APPROVED','REJECTED','CANCELLED')),
+      decided_by TEXT,
+      decided_by_name TEXT,
+      decided_at TEXT,
+      notes TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_platform_op_approvals_status ON platform_op_approvals(status, created_at);
+
     CREATE TABLE IF NOT EXISTS platform_maintenance_windows (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -1318,6 +1335,25 @@ async function createTables() {
     CREATE INDEX IF NOT EXISTS idx_platform_security_events_type ON platform_security_events(event_type, created_at);
     CREATE INDEX IF NOT EXISTS idx_platform_security_events_severity ON platform_security_events(severity, created_at);
 
+    CREATE TABLE IF NOT EXISTS platform_security_incidents (
+      id TEXT PRIMARY KEY,
+      type TEXT NOT NULL,
+      severity TEXT NOT NULL CHECK(severity IN ('LOW','MEDIUM','HIGH','CRITICAL')),
+      title TEXT NOT NULL,
+      description TEXT,
+      source_ip TEXT,
+      tenant_id TEXT,
+      staff_id TEXT,
+      status TEXT NOT NULL DEFAULT 'OPEN' CHECK(status IN ('OPEN','INVESTIGATING','CONTAINED','RESOLVED')),
+      containment_action TEXT,
+      response TEXT,
+      reported_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      resolved_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_platform_security_incidents_status ON platform_security_incidents(status, created_at);
+
     CREATE TABLE IF NOT EXISTS platform_api_keys (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -1478,6 +1514,8 @@ async function createTables() {
     ['tenant_id', 'tenant_id TEXT'],
     ['key_type', "key_type TEXT NOT NULL DEFAULT 'STAFF'"],
   ]);
+  // Time-boxed tenant overrides (e.g. a feature trial for one customer).
+  await ensureColumns('platform_tenant_overrides', [['expires_at', 'expires_at TEXT']]);
   await db.exec('CREATE INDEX IF NOT EXISTS idx_platform_api_keys_tenant ON platform_api_keys(tenant_id)');
   await db.exec(`
     CREATE INDEX IF NOT EXISTS idx_platform_health_metrics_device

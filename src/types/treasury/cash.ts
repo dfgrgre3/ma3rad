@@ -53,6 +53,9 @@ export interface ExpenseCategory {
   id: string;
   name: string;
   description?: string;
+  account_code?: string | null;
+  is_restaurant?: number;
+  requires_receipt?: number;
 }
 
 export interface Expense {
@@ -74,6 +77,9 @@ export interface Expense {
   branchName?: string | null;
   attachment?: string | null;
   attachmentName?: string | null;
+  accountCode?: string | null;
+  costCenterId?: string | null;
+  approvalId?: string | null;
 }
 
 export interface CustomerPayment {
@@ -270,3 +276,8 @@ export interface SystemSettings {
 }
 
 // ─── HR / Employees ────────────────────────────────────────────────────────────
+
+/** Arabic names for cash_movements.counter_kind. */
+export const CASH_COUNTER_KIND_LABEL: Record<string, string> = {
+  BANK: 'بنك', SAFE: 'خزنة داخلية', OTHER: 'أخرى', DEPOSIT: 'عربون حجز',
+};

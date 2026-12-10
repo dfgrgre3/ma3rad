@@ -13,7 +13,7 @@
 const express = require('express');
 const { getDb } = require('../lib/db');
 const { authenticateApiKey, requireApiScope } = require('../lib/apiKeyAuth');
-const { parseJsonArray } = require('../lib/entitlements');
+const { parseJsonArray, getEffectiveTenantLimits } = require('../lib/entitlements');
 const {
   ensureTenantSyncTable,
   mapSyncEventRow,
@@ -154,12 +154,13 @@ router.get('/usage', async (req, res, next) => {
     for (const row of licenseRows || []) {
       for (const code of parseJsonArray(row.modules)) moduleSet.add(code);
     }
+    const lim = await getEffectiveTenantLimits(db, tenant);
     res.json({
       usage: {
-        seatsLimit: Number(tenant.seats_limit) || 1,
-        devicesLimit: Number(tenant.devices_limit) || 1,
+        seatsLimit: lim.seats.effective,
+        devicesLimit: lim.devices.effective,
         devicesUsed: Number(devicesUsed?.c) || 0,
-        branchesLimit: Number(tenant.branches_limit) || 1,
+        branchesLimit: lim.branches.effective,
         branchesUsed: Number(branchRow?.c) || 0,
         modulesCount: moduleSet.size,
       },

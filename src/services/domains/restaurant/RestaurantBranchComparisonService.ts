@@ -1,8 +1,10 @@
+import { financialFieldVisibility } from '../auth/sensitiveFields';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
+import { localDateString } from '../../../utils/shared/date';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
 import { round2 } from './restaurantMoney';
 
@@ -21,6 +23,14 @@ export interface BranchMetrics {
   discountValue: number;
   cancellationRate: number;
   performanceScore: number;
+  /** Average customer rating (1–5) from restaurant feedback in the period; null when none. */
+  avgRating: number | null;
+  ratingCount: number;
+  /** Payroll gross for months overlapping the period; null without payroll.view or without payroll data. */
+  laborCost: number | null;
+  laborPct: number | null;
+  /** grossProfit − laborCost; null when laborCost is unknown. */
+  netProfit: number | null;
   causes: string[];
 }
 
@@ -104,6 +114,30 @@ export class RestaurantBranchComparisonService {
       wasteByBranch.set(row.branchId, major(row.valueMinor));
     }
 
+    const ratingByBranch = new Map<string, { avg: number; n: number }>();
+    for (const row of this.db.query<any>(
+      `SELECT branch_id AS branchId, AVG(rating) AS avg, COUNT(rating) AS n
+       FROM restaurant_feedback
+       WHERE rating IS NOT NULL AND branch_id IS NOT NULL
+         ${dateFrom ? `AND date(created_at) >= date('${dateFrom.replace(/'/g, "''")}')` : ''}
+         ${dateTo ? `AND date(created_at) <= date('${dateTo.replace(/'/g, "''")}')` : ''}
+       GROUP BY branch_id`, []
+    )) ratingByBranch.set(row.branchId, { avg: Number(row.avg), n: Number(row.n) });
+
+    // Labor comes from approved payroll (monthly), so only HR-authorized users see it.
+    const canSeeLabor = PermissionService.can(actor, 'payroll.view');
+    const laborByBranch = new Map<string, number>();
+    if (canSeeLabor) {
+      const fromMonth = (dateFrom ?? '0000-00-00').slice(0, 7);
+      const toMonth = (dateTo ?? localDateString(new Date())).slice(0, 7);
+      for (const row of this.db.query<any>(
+        `SELECT pr.branch_id AS branchId, COALESCE(SUM(pri.gross_amount), 0) AS grossMinor
+         FROM payroll_run_items pri JOIN payroll_runs pr ON pr.id = pri.payroll_run_id
+         WHERE pr.status != 'DRAFT' AND pr.period >= ? AND pr.period <= ?
+         GROUP BY pr.branch_id`, [fromMonth, toMonth]
+      )) laborByBranch.set(row.branchId, major(row.grossMinor));
+    }
+
     const branches: BranchMetrics[] = rows.map((row) => {
       const sales = round2(major(row.grossMinor));
       const grossProfit = round2(major(row.grossProfitMinor));
@@ -126,6 +160,11 @@ export class RestaurantBranchComparisonService {
         discountValue: round2(major(row.discountMinor)),
         cancellationRate,
         performanceScore: 0,
+        avgRating: ratingByBranch.has(row.branchId) ? round2(ratingByBranch.get(row.branchId)!.avg) : null,
+        ratingCount: ratingByBranch.get(row.branchId)?.n ?? 0,
+        laborCost: laborByBranch.has(row.branchId) ? round2(laborByBranch.get(row.branchId)!) : null,
+        laborPct: laborByBranch.has(row.branchId) && sales > 0 ? round2((laborByBranch.get(row.branchId)! / sales) * 100) : null,
+        netProfit: laborByBranch.has(row.branchId) ? round2(grossProfit - laborByBranch.get(row.branchId)!) : null,
         causes: [],
       };
     });
@@ -168,6 +207,15 @@ export class RestaurantBranchComparisonService {
       branch.causes = causes.length ? causes : ['الأداء ضمن المتوسط — لا انحرافات جوهرية'];
     }
 
+    if (!financialFieldVisibility().profit) {
+      // Margin/profit are hidden from users without finance.profit.view; the score already ranked on the full data.
+      for (const b of branches) {
+        b.grossProfit = 0; b.grossMarginPct = 0; b.totalCost = 0; b.netProfit = null;
+        b.causes = b.causes.filter((c) => !c.includes('هامش'));
+        if (b.causes.length === 0) b.causes = ['الأداء ضمن المتوسط — لا انحرافات جوهرية'];
+      }
+      averages.grossMarginPct = 0;
+    }
     const sorted = [...branches].sort((a, b) => b.performanceScore - a.performanceScore);
     const comparison: BranchComparison = {
       periodFrom: dateFrom ?? null,

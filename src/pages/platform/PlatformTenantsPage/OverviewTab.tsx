@@ -51,6 +51,7 @@ interface OverviewTabProps {
   setAccountOpen: React.Dispatch<React.SetStateAction<boolean>>;
   overrides: PlatformTenantOverride[];
   overrideForm: PlatformTenantOverrideInput;
+  entitlements?: import('../../../services/domains/platform/PlatformAdminApiClient/tenants').TenantEntitlementsReport | null;
   setOverrideForm: React.Dispatch<React.SetStateAction<PlatformTenantOverrideInput>>;
   addOverride: () => void;
   removeOverride: (id: string) => void;
@@ -74,6 +75,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   setAccountOpen,
   overrides,
   overrideForm,
+  entitlements,
   setOverrideForm,
   addOverride,
   removeOverride,
@@ -250,6 +252,15 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                       <Field label="القيمة">
                         <input className={inputClass} value={overrideForm.value ?? ''} onChange={(event) => setOverrideForm({ ...overrideForm, value: event.target.value })} placeholder="true / 5000" />
                       </Field>
+                      <Field label="الإجراء">
+                        <select className={inputClass} value={overrideForm.isEnabled === false ? 'deny' : 'grant'} onChange={(event) => setOverrideForm({ ...overrideForm, isEnabled: event.target.value !== 'deny' })}>
+                          <option value="grant">منح / تفعيل</option>
+                          <option value="deny">حظر / تعطيل (يتغلب على المنح)</option>
+                        </select>
+                      </Field>
+                      <Field label="ينتهي في (اختياري — للتجربة المؤقتة)">
+                        <input type="datetime-local" className={inputClass} value={overrideForm.expiresAt ?? ''} onChange={(event) => setOverrideForm({ ...overrideForm, expiresAt: event.target.value })} />
+                      </Field>
                       <div className="flex items-end">
                         <Button variant="primary" size="sm" block leadingIcon={<Plus className="h-3.5 w-3.5" />} onClick={addOverride} loading={working} disabled={!canManageTenants}>
                           إضافة
@@ -271,6 +282,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                           { key: 'value', header: 'القيمة', render: (item) => <span className="text-[10.5px]">{item.value || (item.isEnabled ? 'مفعّل' : 'معطّل')}</span> },
                           { key: 'status', header: 'الحالة', render: (item) => <StatusBadge value={item.isEnabled ? 'ACTIVE' : 'CANCELLED'} label={item.isEnabled ? 'مفعّل' : 'معطّل'} /> },
                           {
+                            key: 'expires', header: 'الانتهاء',
+                            render: (item) => {
+                              if (!item.expiresAt) return <span className="text-[10.5px] text-muted">دائم</span>;
+                              const expired = Date.parse(item.expiresAt) <= Date.now();
+                              return <span className={`text-[10.5px] font-semibold ${expired ? 'text-danger' : 'text-warning'}`}>{expired ? 'منتهي — ' : ''}{new Date(item.expiresAt).toLocaleDateString('ar-EG')}</span>;
+                            },
+                          },
+                          {
                             key: 'action', header: 'إجراء',
                             render: (item) => (
                               <button type="button" disabled={!canManageTenants} onClick={() => removeOverride(item.id)} className="rounded p-1.5 text-muted hover:bg-danger-soft hover:text-danger" title="حذف">
@@ -283,5 +302,40 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                     )}
                   </div>
                 </SectionCard>
+                {entitlements && (
+                  <SectionCard title="الصلاحيات الفعلية للعميل" subtitle={`الباقة: ${entitlements.planName ?? 'بدون باقة'} — الأولوية: افتراضات المنصة ← النشاط ← الباقة ← استثناء العميل. الحظر يتغلب على المنح، والمنتهي يُتجاهل.`} icon={<Layers3 className="h-4 w-4" />}>
+                    <div className="space-y-3 p-3 text-[11px]">
+                      {([['الوحدات', entitlements.modules], ['الميزات', entitlements.features]] as const).map(([title, list]) => (
+                        <div key={title}>
+                          <p className="mb-1 font-bold text-ink">{title}</p>
+                          {list.length === 0 ? <p className="text-muted">لا توجد عناصر.</p> : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {list.map((item) => (
+                                <span key={item.code} dir="ltr" title={({ plan: 'من الباقة', license: 'من الترخيص', activity: 'افتراضي النشاط', platform: 'افتراضي المنصة', 'override-grant': 'منح خاص', 'override-deny': 'حظر خاص' } as Record<string, string>)[item.source] ?? item.source}
+                                  className={`rounded-full border px-2 py-0.5 font-mono text-[10px] ${item.enabled ? 'border-success-border bg-success-soft text-success' : 'border-danger-border bg-danger-soft text-danger line-through'}`}>
+                                  {item.code}{item.source.startsWith('override') ? ' •' : ''}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                      <div>
+                        <p className="mb-1 font-bold text-ink">الحدود</p>
+                        <div className="grid gap-1.5 sm:grid-cols-4">
+                          {Object.entries(entitlements.limits).map(([key, v]) => (
+                            <div key={key} className="rounded-lg border border-line bg-surface-sunken px-2 py-1.5">
+                              <p className="text-muted" dir="ltr">{key}</p>
+                              <p className="font-bold text-ink">{v.effective ?? '—'}{v.override !== null ? ' (استثناء)' : ''}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                      {entitlements.expiringSoon.length > 0 && (
+                        <p className="font-semibold text-warning">تنتهي قريبًا: {entitlements.expiringSoon.map((e) => `${e.code} (${new Date(e.expiresAt).toLocaleDateString('ar-EG')})`).join('، ')}</p>
+                      )}
+                    </div>
+                  </SectionCard>
+                )}
               </div>
 );

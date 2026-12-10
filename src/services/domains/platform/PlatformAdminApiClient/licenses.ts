@@ -1,6 +1,7 @@
 // License & device endpoints: issuing, renew/suspend/revoke/reactivate/transfer,
 // device seat management and cross-tenant clone detection.
 import type { PlatformAdminApiCore } from './core';
+import { runWithApproval } from './approvalFlow';
 import { CentralApiError, mapCentralDevice, mapCentralLicense } from './core';
 import type {
   CentralLicenseIssueRequest,
@@ -28,11 +29,12 @@ async function deviceAction(
   action: 'suspend' | 'release' | 'revoke',
   reason?: string
 ): Promise<CentralDeviceStatusResult> {
-  return client.request<CentralDeviceStatusResult>({
+  const send = (approvalId?: string) => client.request<CentralDeviceStatusResult>({
     path: `/api/v1/admin/devices/${encodeURIComponent(id)}/${action}`,
     method: 'POST',
-    body: { reason },
+    body: { reason, approvalId },
   });
+  return action === 'revoke' ? runWithApproval(client, { opType: 'DEVICE_REVOKE', targetId: id }, send) : send();
 }
 
 export interface LicenseUpdateFields {
@@ -164,11 +166,12 @@ export function createLicenseApi(): LicenseApi {
     },
 
     async revokeLicense(this: PlatformAdminApiCore, licenseId: string, reason?: string) {
-      return this.request<CentralLicenseRevokeResponse>({
-        path: `/api/v1/admin/licenses/${encodeURIComponent(licenseId)}/revoke`,
-        method: 'POST',
-        body: { reason },
-      });
+      return runWithApproval(this, { opType: 'LICENSE_REVOKE', targetId: licenseId }, (approvalId) =>
+        this.request<CentralLicenseRevokeResponse>({
+          path: `/api/v1/admin/licenses/${encodeURIComponent(licenseId)}/revoke`,
+          method: 'POST',
+          body: { reason, approvalId },
+        }));
     },
 
     /**

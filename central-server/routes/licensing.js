@@ -20,6 +20,7 @@
  */
 
 const express = require('express');
+const { getEffectiveTenantLimits } = require('../lib/entitlements');
 const crypto = require('node:crypto');
 const { v4: uuidv4 } = require('uuid');
 const bcrypt = require('bcryptjs');
@@ -83,6 +84,9 @@ function licenseExpired(license) {
 
 /** Effective device ceiling: the strictest limit among tenant/license/plan. */
 async function deviceLimitFor(db, tenant, license, planId) {
+  // An active LIMIT override ("devices") replaces every other ceiling (exceptions may raise or lower it).
+  const { devices } = await getEffectiveTenantLimits(db, tenant);
+  if (devices.override !== null) return devices.override;
   const limits = [Number(tenant.devices_limit) || 1];
   if (license?.device_limit) limits.push(Number(license.device_limit));
   if (planId) {

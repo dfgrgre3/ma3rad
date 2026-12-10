@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
+import { PurchaseRequestService } from '../../../services/domains/purchases/PurchaseRequestService';
 import { SupplierService } from '../../../services/domains/suppliers/SupplierService';
 import { OperationsService } from '../../../services/domains/operations/OperationsService';
 import type { PurchaseRequest } from '../../../services/domains/purchases/PurchaseRequestService';
@@ -27,6 +28,15 @@ export const ConvertToOrderModal: React.FC<Props> = ({ request, onClose, onConfi
     try {
       setSuppliers(new SupplierService().getAllSuppliers());
       setWarehouses(new OperationsService().getWarehouses().map((w) => ({ id: w.id, name: w.name })));
+      // Preselect the supplier most often suggested on the request lines (restaurant auto-requests).
+      try {
+        const tally = new Map<string, number>();
+        for (const it of new PurchaseRequestService().getItems(request.id)) {
+          if (it.suggested_supplier_id) tally.set(it.suggested_supplier_id, (tally.get(it.suggested_supplier_id) ?? 0) + 1);
+        }
+        const top = [...tally.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+        if (top) setSupplierId(top);
+      } catch { /* suggestion is optional */ }
     } catch (e: any) {
       setError(e?.message || p.convErrorLoad);
     }

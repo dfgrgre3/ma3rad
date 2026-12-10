@@ -1,11 +1,12 @@
 import React from 'react';
-import { FileSpreadsheet, Printer } from 'lucide-react';
+import { FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
 import { useToast } from '../../../components/ui/Toast';
 import { ExportService } from '../../../services/shared/ExportService';
 import {
   buildExportHtml,
   exportToExcel,
+  exportToPdf,
   printHtml,
   type ExportColumn,
 } from '../../../utils/export/export';
@@ -22,7 +23,7 @@ export interface RestaurantExportBarProps {
   disabled?: boolean;
 }
 
-/** Excel export + print buttons shared by every restaurant list/report page. */
+/** Excel / PDF export + print buttons shared by every restaurant list/report page. */
 export const RestaurantExportBar: React.FC<RestaurantExportBarProps> = ({
   title, subtitle, fileName, columns, rows, kpis, disabled,
 }) => {
@@ -41,6 +42,8 @@ export const RestaurantExportBar: React.FC<RestaurantExportBarProps> = ({
     <>
       <Button size="sm" variant="secondary" disabled={empty} leadingIcon={<FileSpreadsheet size={14} />}
         onClick={() => run(() => exportToExcel(options()))}>Excel</Button>
+      <Button size="sm" variant="secondary" disabled={empty} leadingIcon={<FileText size={14} />}
+        onClick={() => run(() => exportToPdf(options()))}>PDF</Button>
       <Button size="sm" variant="secondary" disabled={empty} leadingIcon={<Printer size={14} />}
         onClick={() => run(() => printHtml(buildExportHtml(options())))}>طباعة</Button>
     </>

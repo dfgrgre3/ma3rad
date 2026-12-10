@@ -56,6 +56,7 @@ export const APPROVAL_OPERATIONS: ApprovalOperationDefinition[] = [
   { code: 'purchases.receive', label: 'استلام بضاعة', category: 'المشتريات', permission: 'ui.purchases.orders.create', integrated: false },
   { code: 'purchases.invoice.create', label: 'إنشاء فاتورة شراء', category: 'المشتريات', permission: 'ui.purchases.invoices.create', integrated: false },
   { code: 'purchases.return.create', label: 'مرتجع مورد', category: 'المشتريات', permission: 'ui.purchases.returns.return', integrated: false },
+  { code: 'cashier.variance.settle', label: 'تسوية فرق صندوق وردية (عجز/زيادة)', category: 'الحسابات والخزينة', permission: 'ui.cashier.cashier.close_shift', integrated: true },
   { code: 'finance.expense.create', label: 'إضافة مصروف كبير أو تجاوز سقف المصروفات', category: 'الحسابات والخزينة', permission: 'ui.cashier.expenses.expense', integrated: true },
   { code: 'purchases.supplier.payment', label: 'صرف دفعة لمورد فوق الحد المالي', category: 'المشتريات', permission: 'ui.suppliers.suppliers.payment', integrated: true },
   { code: 'finance.income.create', label: 'إضافة إيراد أو صرف أموال', category: 'الحسابات والخزينة', permission: 'finance.approve', integrated: false },

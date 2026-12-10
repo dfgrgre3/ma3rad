@@ -16,11 +16,13 @@ import { RestaurantDeliveryService } from '../../../services/domains/restaurant/
 import { RestaurantEngagementService } from '../../../services/domains/restaurant/RestaurantEngagementService';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
-import { getLanClientSnapshot } from '../../../services/domains/lan/LanClientService';
+import { getLanClientSnapshot, isLanClient } from '../../../services/domains/lan/LanClientService';
+import { HOST_OFFLINE_MARKER, isHostOfflineError, loadOfflineOrders, newOfflineOrder, saveOfflineOrders, type OfflineOrder } from './posOfflineQueue';
 import { CashierService } from '../../../services/domains/finance/CashierService';
 import { SalesService } from '../../../services/domains/sales/SalesService';
 import { ElectronicInvoiceService } from '../../../services/domains/sales/ElectronicInvoiceService';
 import { PrintService } from '../../../services/shared/PrintService';
+import { createRoutedRestaurantPrintFailureService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
 import { printKitchenTicketsByStation, printKitchenModificationTicket, type KotPrintFailure } from '../../../services/domains/restaurant/kitchenTicketPrinter';
 import { printOrderTypeTickets, orderTypeHeaderLines, extraChannelsFor, loadPrintRouting } from '../../../services/domains/restaurant/orderTypePrinting';
 import { stockPolicyService, type StockShortagePolicy } from '../../../services/domains/restaurant/StockPolicyService';
@@ -165,16 +167,25 @@ const nextLineKey = () => `line-${Date.now()}-${++lineKeySeq}`;
 export function useRestaurantPos() {
   const toast = useToast();
   const [kotFailures, setKotFailures] = useState<KotPrintFailure[]>([]);
+  const printFailureService = useMemo(() => createRoutedRestaurantPrintFailureService(), []);
+  const addKotFailures = useCallback((failed: KotPrintFailure[]) => {
+    setKotFailures((list) => [...list, ...failed]);
+    for (const f of failed) void printFailureService.record(f.stationName, f.error).catch(() => { /* alerting must never block printing */ });
+  }, [printFailureService]);
   const retryKotFailure = useCallback(async (f: KotPrintFailure) => {
     const ok = await f.retry();
     if (ok) {
+      void printFailureService.resolveStation(f.stationName).catch(() => { /* best effort */ });
       setKotFailures((list) => list.filter((x) => x !== f));
       toast.success(`تمت طباعة تذكرة ${f.stationName}`);
     } else {
       toast.error(`تعذرت طباعة تذكرة ${f.stationName}`, f.error);
     }
-  }, [toast]);
-  const dismissKotFailure = useCallback((f: KotPrintFailure) => setKotFailures((list) => list.filter((x) => x !== f)), []);
+  }, [toast, printFailureService]);
+  const dismissKotFailure = useCallback((f: KotPrintFailure) => {
+    setKotFailures((list) => list.filter((x) => x !== f));
+    void printFailureService.resolveStation(f.stationName).catch(() => { /* best effort */ });
+  }, [printFailureService]);
   const restaurant = useMemo(() => new RestaurantService(), []);
   const menuService = useMemo(() => new RestaurantMenuService(), []);
   const deliveryService = useMemo(() => new RestaurantDeliveryService(), []);
@@ -223,6 +234,7 @@ export function useRestaurantPos() {
   const [availableOnly, setAvailableOnly] = useState(true);
   const [openOrders, setOpenOrders] = useState<RestaurantOrder[]>([]);
   const [heldOrders, setHeldOrders] = useState<HeldPosOrder[]>(() => loadHeldOrders());
+  const [offlineOrders, setOfflineOrders] = useState<OfflineOrder[]>(() => loadOfflineOrders());
 
   const [quickView, setQuickView] = useState<'ALL' | 'FAVORITES' | 'RECENT' | 'BEST' | 'OFFERS'>('ALL');
   const [favorites, setFavorites] = useState<PosFavorites>(() => loadFavorites(AuthService.getCurrentUser()?.id ?? ''));
@@ -819,6 +831,46 @@ export function useRestaurantPos() {
   }, []);
 
   /** Submit cart lines to the kitchen: creates the order or appends to the open one. */
+  /** Host unreachable: keep the NEW order locally, print the kitchen ticket, replay when the Host is back. */
+  const queueOfflineOrder = (input: Record<string, unknown>, lines: PosCartLine[], submittedKeys: Set<string>) => {
+    const entry = newOfflineOrder(input, { ...draft, lines: lines.map((l) => ({ ...l })) });
+    try {
+      const next = [...offlineOrders, entry];
+      saveOfflineOrders(next);
+      setOfflineOrders(next);
+    } catch {
+      toast.error('تعذر حفظ الطلب محلياً', 'مساحة التخزين ممتلئة أو غير متاحة — لم يُرسل الطلب.');
+      return;
+    }
+    setDraft((d) => ({ ...d, lines: d.lines.filter((l) => !submittedKeys.has(l.key)) }));
+    toast.warning(
+      `لا يوجد اتصال بالجهاز الرئيسي — حُفظ الطلب ${entry.localNumber} محلياً`,
+      'طُبعت تذكرة المطبخ، وسيُرسل الطلب تلقائياً عند عودة الاتصال. الدفع غير متاح قبل ذلك.',
+    );
+    const tableNo = tables.find((t) => t.id === draft.tableId)?.tableNumber;
+    void printKitchenTicketsByStation({
+      orderNumber: entry.localNumber,
+      serviceMode: draft.mode,
+      headerLines: ['طلب بدون اتصال — لم يُسجَّل في النظام بعد'],
+      tableName: tableNo != null ? String(tableNo) : null,
+      items: lines.map((l) => ({
+        productName: l.menuItem.productName,
+        quantity: l.quantity,
+        kitchenStationId: l.menuItem.stationId ?? null,
+        seatNumber: null,
+        notes: l.notes ?? null,
+        modifiers: l.modifiers.map((m) => m.name),
+        exclusions: l.exclusions ?? [],
+        priority: l.priority ? 1 : 0,
+        course: l.course ? COURSE_LABELS[l.course] : null,
+        groupLabel: l.groupLabel || null,
+      })),
+      stations: menuService.getStations(),
+    }).then((r) => {
+      if (r.failed.length) addKotFailures(r.failed);
+    }).catch(() => { /* ticket failures are already surfaced by the toast above */ });
+  };
+
   const sendLinesToOrder = useCallback(async (lines: PosCartLine[]) => {
     if (processing || !lines.length) return;
     if (!draft.customerId) {
@@ -836,6 +888,7 @@ export function useRestaurantPos() {
       return;
     }
     setProcessing(true);
+    let createInput: Record<string, unknown> | null = null;
     try {
       const items = cartToItemInputs(lines);
       const hasDelivery = ORDER_TYPE_PROFILES[draft.mode].fields.includes('delivery');
@@ -843,7 +896,7 @@ export function useRestaurantPos() {
       if (order) {
         updated = await routeRestaurant(restaurant, 'addItemsToOrder', order.id, items);
       } else {
-        updated = await routeRestaurant(restaurant, 'createOrder', {
+        createInput = {
           serviceMode: draft.mode,
           tableId: draft.tableId || undefined,
           customerId: draft.customerId,
@@ -860,7 +913,8 @@ export function useRestaurantPos() {
           deliveryLat: geo?.lat ?? null,
           deliveryLng: geo?.lng ?? null,
           items,
-        });
+        };
+        updated = await routeRestaurant(restaurant, 'createOrder', createInput as unknown as Parameters<RestaurantService['createOrder']>[0]);
         if (draft.mode === 'DELIVERY' || draft.mode === 'CATERING') {
           try { await routeCall('restaurant.ensureDeliveryOrder', deliveryService, 'ensureDeliveryOrder', [updated.id]); } catch { /* optional */ }
         }
@@ -892,7 +946,7 @@ export function useRestaurantPos() {
         stations: menuService.getStations(),
       }).then((r) => {
         if (r.failed.length) {
-          setKotFailures((list) => [...list, ...r.failed]);
+          addKotFailures(r.failed);
           toast.error('فشلت طباعة تذكرة المطبخ', r.failed.map((f) => `${f.stationName}: ${f.error}`).join(' | '));
         }
       }).catch((err) => toast.error('فشلت طباعة تذكرة المطبخ', err?.message));
@@ -906,12 +960,16 @@ export function useRestaurantPos() {
         items: lines.map((l) => ({ productName: l.menuItem.productName, quantity: l.quantity, notes: l.notes || null, exclusions: l.exclusions ?? [] })),
       }).then((r) => {
         if (r.failed.length) {
-          setKotFailures((list) => [...list, ...r.failed]);
+          addKotFailures(r.failed);
           toast.error('فشلت طباعة تذاكر الطلب', r.failed.map((f) => `${f.stationName}: ${f.error}`).join(' | '));
         }
       }).catch((err) => toast.error('فشلت طباعة تذاكر الطلب', err?.message));
     } catch (e: any) {
-      toast.error('تعذر إرسال الطلب', e?.message);
+      if (createInput && isLanClient() && isHostOfflineError(e)) {
+        queueOfflineOrder(createInput, lines, submittedKeys);
+      } else {
+        toast.error('تعذر إرسال الطلب', e?.message);
+      }
     } finally {
       setProcessing(false);
     }
@@ -1375,7 +1433,7 @@ export function useRestaurantPos() {
       items: orderItems.filter((i) => i.kitchenStatus !== 'VOID').map((i) => ({ productName: i.productName, quantity: i.quantity, notes: i.notes, exclusions: (i.exclusions ?? []).map((x) => x.name) })),
     });
     if (r.failed.length) {
-      setKotFailures((list) => [...list, ...r.failed]);
+      addKotFailures(r.failed);
       toast.error('فشلت إعادة الطباعة', r.failed.map((f) => `${f.stationName}: ${f.error}`).join(' | '));
     } else toast.success(`تمت إعادة طباعة ${r.printed} تذكرة`);
   }, [order, orderItems, toast]);
@@ -1628,6 +1686,11 @@ export function useRestaurantPos() {
     const next = round2(item.quantity + delta);
     if (next <= 0) { removeOrderItemNow(item); return; }
     const wasSent = item.kitchenStatus === 'PREPARING' || item.kitchenStatus === 'READY';
+    if (wasSent && next < item.quantity) {
+      toast.error('الصنف بدأ تحضيره', 'لا يمكن تقليل الكمية؛ استخدم إلغاء الصنف لتسجيل السبب والموافقة.');
+      setVoidTarget(item);
+      return;
+    }
     try {
       const updated = await routeRestaurant(restaurant, 'updateItemQuantity', item.id, next);
       setOrder(updated);
@@ -1642,6 +1705,11 @@ export function useRestaurantPos() {
   const setItemQty = useCallback(async (item: RestaurantOrderItem, qty: number) => {
     if (!Number.isFinite(qty) || qty <= 0) return;
     const wasSent = item.kitchenStatus === 'PREPARING' || item.kitchenStatus === 'READY';
+    if (wasSent && qty < item.quantity) {
+      toast.error('الصنف بدأ تحضيره', 'لا يمكن تقليل الكمية؛ استخدم إلغاء الصنف لتسجيل السبب والموافقة.');
+      setVoidTarget(item);
+      return;
+    }
     try {
       const updated = await routeRestaurant(restaurant, 'updateItemQuantity', item.id, qty);
       setOrder(updated);
@@ -1672,6 +1740,7 @@ export function useRestaurantPos() {
   }, [restaurant, order, printItemModification, toast]);
 
   const removeOrderItemNow = useCallback(async (item: RestaurantOrderItem) => {
+    if (item.kitchenStatus !== 'NEW') { setVoidTarget(item); return; }
     try {
       const updated = await routeRestaurant(restaurant, 'removeOrderItem', item.id);
       setOrder(updated ?? null);
@@ -1821,24 +1890,100 @@ export function useRestaurantPos() {
     finally { setProcessing(false); }
   }, [order, restaurant, toast]);
 
+  /**
+   * Cancels the open order. A reason is mandatory. After items reached the kitchen the
+   * cancellation goes through the approval policy: users who may cancel are told which
+   * approval is pending, and users who may only request (captain/cashier) file a request.
+   */
   const cancelOrderNow = useCallback(() => {
     if (!order) { clearCart(); return; }
     const target = order;
-    setConfirmDialog({
-      title: `إلغاء الطلب ${target.orderNumber}؟`,
-      message: 'سيتم إلغاء الطلب نهائياً.',
-      confirmLabel: 'إلغاء الطلب',
+    const sentToKitchen = target.items.some((i) => i.kitchenStatus === 'PREPARING' || i.kitchenStatus === 'READY' || i.kitchenStatus === 'SERVED');
+    const canCancel = can('restaurant.orders.cancel');
+    const canRequest = can('restaurant.invoices.cancel_request');
+    if (!canCancel && !canRequest) { toast.error('ليست لديك صلاحية إلغاء الطلب'); return; }
+    setPromptDialog({
+      title: `${canCancel ? 'إلغاء' : 'طلب إلغاء'} الطلب ${target.orderNumber}`,
+      label: sentToKitchen ? 'سبب الإلغاء (الطلب وصل للمطبخ — قد يتطلب موافقة)' : 'سبب الإلغاء',
+      placeholder: 'مثال: العميل غادر، خطأ في الإدخال',
+      confirmLabel: canCancel ? 'إلغاء الطلب' : 'إرسال طلب الإلغاء',
+      required: true,
       danger: true,
-      onConfirm: async () => {
+      onSubmit: async (value: string) => {
+        const reason = value.trim();
+        if (!reason) { toast.error('سبب الإلغاء مطلوب'); return; }
         try {
-          await routeRestaurant(restaurant, 'cancelOrder', target.id);
+          if (!canCancel) {
+            await routeRestaurant(restaurant, 'requestOrderCancellation', target.id, reason);
+            toast.success('تم إرسال طلب الإلغاء للمدير للموافقة');
+            return;
+          }
+          await routeRestaurant(restaurant, 'cancelOrder', target.id, reason);
           setOrder(null);
           setOpenOrders(restaurant.getOpenOrders());
           toast.success('تم إلغاء الطلب');
-        } catch (e: any) { toast.error(e?.message); }
+        } catch (e: any) {
+          if (isApprovalRequiredError(e?.message)) {
+            toast.error('الإلغاء يتطلب موافقة', `${e?.message ?? ''} — بعد اعتماد الطلب أعد المحاولة.`);
+          } else toast.error(e?.message);
+        }
       },
     });
-  }, [order, restaurant, clearCart, toast]);
+  }, [order, restaurant, clearCart, toast, can]);
+
+  const flushingOfflineRef = useRef(false);
+  const flushOfflineOrders = useCallback(async () => {
+    if (flushingOfflineRef.current || !isLanClient()) return;
+    flushingOfflineRef.current = true;
+    try {
+      let queue = loadOfflineOrders();
+      for (const item of queue) {
+        try {
+          const created = await routeCall('restaurant.createOrder', restaurant, 'createOrder', [item.input as never], item.key);
+          if (item.input.serviceMode === 'DELIVERY' || item.input.serviceMode === 'CATERING') {
+            try { await routeCall('restaurant.ensureDeliveryOrder', deliveryService, 'ensureDeliveryOrder', [(created as RestaurantOrder).id]); } catch { /* optional */ }
+          }
+          queue = queue.filter((q) => q.id !== item.id);
+          saveOfflineOrders(queue);
+          toast.success(`أُرسل الطلب ${item.localNumber} إلى النظام برقم ${(created as RestaurantOrder).orderNumber}`);
+        } catch (e: any) {
+          if (isHostOfflineError(e)) break; // still offline — keep everything and retry later
+          // Rejected by the Host (e.g. table taken meanwhile): never lose it — restore as a held order.
+          queue = queue.filter((q) => q.id !== item.id);
+          saveOfflineOrders(queue);
+          const held: HeldPosOrder = {
+            id: `held_${Date.now()}`, savedAt: item.savedAt,
+            label: `تعارض بعد الاتصال (${item.localNumber}): ${e?.message ?? ''}`.slice(0, 120),
+            draft: item.draft,
+          };
+          const heldNext = [...loadHeldOrders(), held];
+          saveHeldOrders(heldNext);
+          setHeldOrders(heldNext);
+          toast.error(`تعذر تسجيل الطلب ${item.localNumber}`, `${e?.message ?? ''} — أُعيد إلى الطلبات المعلّقة لمراجعته.`);
+        }
+      }
+      setOfflineOrders(queue);
+      setOpenOrders(restaurant.getOpenOrders());
+    } finally { flushingOfflineRef.current = false; }
+  }, [restaurant, deliveryService, toast]);
+
+  useEffect(() => {
+    if (!isLanClient()) return undefined;
+    void flushOfflineOrders();
+    const timer = window.setInterval(() => { if (loadOfflineOrders().length > 0) void flushOfflineOrders(); }, 15_000);
+    window.addEventListener('online', flushOfflineOrders);
+    return () => { window.clearInterval(timer); window.removeEventListener('online', flushOfflineOrders); };
+  }, [flushOfflineOrders]);
+
+  /** Waiter flow: flags the table as asking for the bill so the cashier collects it. */
+  const requestBillNow = useCallback(async () => {
+    if (!order) { toast.error('لا يوجد طلب مفتوح'); return; }
+    try {
+      await routeRestaurant(restaurant, 'requestBill', order.id);
+      setOpenOrders(restaurant.getOpenOrders());
+      toast.success(`تم إرسال طلب الحساب للكاشير (${order.orderNumber})`);
+    } catch (e: any) { toast.error(e?.message); }
+  }, [order, restaurant, toast]);
 
   // ── Payment ──────────────────────────────────────────────────────────────
 
@@ -2096,7 +2241,7 @@ export function useRestaurantPos() {
     addCartLine, updateCartLine, removeCartLine, clearCart,
     sendPendingToKitchen, fireHeldToKitchen, holdOrder, resumeHeld, deleteHeld, resumeOpenOrder, refreshOrder,
     changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow, voidTarget, setVoidTarget, submitVoidItem, editSentItemNotes,
-    saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow, splitOpen, setSplitOpen, splitOrderNow,
+    offlineOrders, requestBillNow, saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow, splitOpen, setSplitOpen, splitOrderNow,
     defaultPrepMinutes, tablePickerOpen, setTablePickerOpen, restaurant, refreshFloor, setOrderFees, recalcOrder,
     payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
     cashReceived, setCashReceived, splitAmounts, setSplitAmounts,

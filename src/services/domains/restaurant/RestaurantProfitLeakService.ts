@@ -44,6 +44,31 @@ export interface ProfitLeakAlert {
   createdAt: string;
 }
 
+export type LeakCaseEventType = 'ASSIGN' | 'NOTE' | 'EVIDENCE' | 'CLOSE_REQUEST' | 'CLOSE_APPROVED' | 'CLOSE_REJECTED';
+export interface LeakCaseEvent {
+  id: string;
+  alertId: string;
+  eventType: LeakCaseEventType;
+  body: string | null;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  attachment: string | null;
+  attachmentName: string | null;
+  actorId: string;
+  actorName: string | null;
+  createdAt: string;
+}
+export interface LeakCase {
+  alertId: string;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  /** A closure was requested and neither approved nor rejected yet. */
+  closurePending: boolean;
+  closureRequestedBy: string | null;
+  events: LeakCaseEvent[];
+}
+const MAX_LEAK_ATTACHMENT_CHARS = 2_800_000;
+
 export interface LeakDetectionResult {
   periodFrom: string | null;
   periodTo: string | null;
@@ -497,5 +522,100 @@ export class RestaurantProfitLeakService {
       newValues: { status, notes: notes?.trim() || null } as unknown as object,
     });
     return this.getAlerts({ limit: 1000 }).find((a) => a.id === id)!;
+  }
+
+  // ── Case file: assignment, notes, evidence, closure with approval ──
+
+  private requireOpenAlert(id: string): ProfitLeakAlert {
+    const alert = this.getAlerts({ limit: 1000 }).find((a) => a.id === id);
+    if (!alert) throw new Error('التنبيه غير موجود.');
+    if (alert.branchId) this.branchAccess.requireBranchAccess(alert.branchId, AuthService.requireAuth());
+    return alert;
+  }
+
+  private addEvent(alertId: string, type: LeakCaseEventType, actorId: string, extra: { body?: string | null; assigneeId?: string | null; attachment?: string | null; attachmentName?: string | null } = {}): void {
+    if (extra.attachment && extra.attachment.length > MAX_LEAK_ATTACHMENT_CHARS) throw new Error('المرفق كبير جدًا (الحد 2 ميجابايت).');
+    this.db.run(
+      `INSERT INTO restaurant_profit_leak_case_events (id, alert_id, event_type, body, assignee_id, attachment, attachment_name, actor_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [`rlc_${uuidv4().replace(/-/g, '').slice(0, 12)}`, alertId, type, extra.body?.trim() || null, extra.assigneeId ?? null,
+        extra.attachment ?? null, extra.attachmentName ?? null, actorId]
+    );
+  }
+
+  public getCase(alertId: string): LeakCase {
+    this.requirePermission('restaurant.leaks.view');
+    this.requireOpenAlert(alertId);
+    const events: LeakCaseEvent[] = this.db.query<any>(
+      `SELECT e.id, e.alert_id AS alertId, e.event_type AS eventType, e.body, e.assignee_id AS assigneeId, a.full_name AS assigneeName,
+              e.attachment, e.attachment_name AS attachmentName, e.actor_id AS actorId, u.full_name AS actorName, e.created_at AS createdAt
+       FROM restaurant_profit_leak_case_events e
+       LEFT JOIN users u ON u.id = e.actor_id LEFT JOIN users a ON a.id = e.assignee_id
+       WHERE e.alert_id = ? ORDER BY e.created_at, e.rowid`, [alertId]);
+    const lastAssign = [...events].reverse().find((e) => e.eventType === 'ASSIGN');
+    const lastClosure = [...events].reverse().find((e) => e.eventType === 'CLOSE_REQUEST' || e.eventType === 'CLOSE_APPROVED' || e.eventType === 'CLOSE_REJECTED');
+    return {
+      alertId,
+      assigneeId: lastAssign?.assigneeId ?? null, assigneeName: lastAssign?.assigneeName ?? null,
+      closurePending: lastClosure?.eventType === 'CLOSE_REQUEST',
+      closureRequestedBy: lastClosure?.eventType === 'CLOSE_REQUEST' ? lastClosure.actorId : null,
+      events,
+    };
+  }
+
+  public getAssignableUsers(): Array<{ id: string; fullName: string }> {
+    this.requirePermission('restaurant.leaks.view');
+    return this.db.query<{ id: string; fullName: string }>(`SELECT id, full_name AS fullName FROM users WHERE is_active = 1 ORDER BY full_name`);
+  }
+
+  public assign(alertId: string, userId: string): void {
+    const actor = this.requirePermission('restaurant.leaks.manage');
+    const alert = this.requireOpenAlert(alertId);
+    if (alert.status === 'RESOLVED' || alert.status === 'DISMISSED') throw new Error('الحالة مغلقة.');
+    const user = this.db.query<{ id: string; fullName: string }>(`SELECT id, full_name AS fullName FROM users WHERE id = ? AND is_active = 1`, [userId])[0];
+    if (!user) throw new Error('المستخدم غير موجود أو غير نشط.');
+    this.addEvent(alertId, 'ASSIGN', actor.id, { assigneeId: user.id });
+    if (alert.status === 'OPEN') this.db.run(`UPDATE restaurant_profit_leak_alerts SET status = 'ACKNOWLEDGED' WHERE id = ?`, [alertId]);
+    this.audit.record({ actor, action: 'تعيين مسؤول لتنبيه تسريب', recordId: alertId, newValues: { assigneeId: user.id, assignee: user.fullName } });
+  }
+
+  /** Adds an investigation note, optionally with an evidence attachment. */
+  public addNote(alertId: string, body: string, attachment?: { data: string; name: string } | null): void {
+    const actor = this.requirePermission('restaurant.leaks.manage');
+    const alert = this.requireOpenAlert(alertId);
+    if (alert.status === 'RESOLVED' || alert.status === 'DISMISSED') throw new Error('الحالة مغلقة.');
+    if (!body?.trim() && !attachment) throw new Error('اكتب ملاحظة أو أرفق دليلًا.');
+    this.addEvent(alertId, attachment ? 'EVIDENCE' : 'NOTE', actor.id, { body, attachment: attachment?.data ?? null, attachmentName: attachment?.name ?? null });
+    this.audit.record({ actor, action: attachment ? 'إرفاق دليل لتنبيه تسريب' : 'ملاحظة تحقيق لتنبيه تسريب', recordId: alertId, newValues: { attachmentName: attachment?.name ?? null } });
+  }
+
+  /** Investigator asks to close the case; someone else must approve. */
+  public requestClosure(alertId: string, findings: string): void {
+    const actor = this.requirePermission('restaurant.leaks.manage');
+    const alert = this.requireOpenAlert(alertId);
+    if (alert.status === 'RESOLVED' || alert.status === 'DISMISSED') throw new Error('الحالة مغلقة.');
+    if (!findings?.trim()) throw new Error('اكتب نتيجة التحقيق قبل طلب الإغلاق.');
+    if (this.getCase(alertId).closurePending) throw new Error('يوجد طلب إغلاق بانتظار الاعتماد.');
+    this.addEvent(alertId, 'CLOSE_REQUEST', actor.id, { body: findings });
+    this.audit.record({ actor, action: 'طلب إغلاق تنبيه تسريب', recordId: alertId, newValues: { findings: findings.trim() } });
+  }
+
+  /** Approver (not the requester, unless admin) closes or sends the case back. */
+  public decideClosure(alertId: string, approve: boolean, note?: string): ProfitLeakAlert {
+    const actor = this.requirePermission('restaurant.leaks.manage');
+    this.requireOpenAlert(alertId);
+    const c = this.getCase(alertId);
+    if (!c.closurePending) throw new Error('لا يوجد طلب إغلاق معلّق.');
+    const isAdmin = actor.role === 'ADMIN' || actor.role === 'SUPER_ADMIN';
+    if (c.closureRequestedBy === actor.id && !isAdmin) throw new Error('لا يمكنك اعتماد طلب إغلاق قدّمته بنفسك.');
+    if (!approve) {
+      if (!note?.trim()) throw new Error('اكتب سبب الرفض.');
+      this.addEvent(alertId, 'CLOSE_REJECTED', actor.id, { body: note });
+      this.audit.record({ actor, action: 'رفض إغلاق تنبيه تسريب', recordId: alertId, newValues: { note: note.trim() } });
+      return this.requireOpenAlert(alertId);
+    }
+    const request = [...c.events].reverse().find((e) => e.eventType === 'CLOSE_REQUEST');
+    this.addEvent(alertId, 'CLOSE_APPROVED', actor.id, { body: note });
+    return this.updateStatus(alertId, 'RESOLVED', request?.body ?? note);
   }
 }

@@ -123,7 +123,6 @@ export type RestaurantCapability =
   | 'RESERVATIONS'
   | 'WAITLIST'
   | 'DELIVERY'
-  | 'EXTERNAL_DELIVERY'
   | 'DRIVER_DISPATCH'
   | 'QR_MENU'
   | 'LOYALTY'
@@ -162,6 +161,8 @@ const MANAGEMENT_CORE = [
   '/restaurant/menu',
   '/restaurant/modifiers',
   '/restaurant/waste',
+  '/restaurant/stock-control',
+  '/restaurant/purchasing',
   '/restaurant/audit',
   '/restaurant/settings',
   '/restaurant/settings/stock-policy',
@@ -171,7 +172,7 @@ const INTELLIGENCE_CORE = ['/restaurant/reports'];
 
 const FLOOR_PATHS = ['/restaurant/floor', '/restaurant/tables'];
 const RESERVATION_PATHS = ['/restaurant/reservations'];
-const DELIVERY_PATHS = ['/restaurant/delivery', '/restaurant/delivery/dispatch', '/restaurant/external-delivery'];
+const DELIVERY_PATHS = ['/restaurant/delivery', '/restaurant/delivery/dispatch'];
 const CRM_PATHS = ['/restaurant/customers', '/restaurant/loyalty', '/restaurant/coupons', '/restaurant/gift-cards', '/restaurant/feedback'];
 const SHIFT_PATHS = ['/restaurant/shifts'];
 const RECIPE_PATHS = ['/restaurant/recipes'];
@@ -262,9 +263,9 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     id: 'CLOUD_KITCHEN',
     name: { ar: 'مطبخ سحابي', en: 'Cloud kitchen' },
     description: 'بدون صالة: طلبات توصيل ومنصات خارجية ومطبخ مركزي وتوزيع سائقين.',
-    modules: ['restaurant', 'restaurant_delivery', 'restaurant_delivery_dispatch', 'restaurant_external_delivery', 'restaurant_crm', 'sales', 'inventory', 'customers'],
+    modules: ['restaurant', 'restaurant_delivery', 'restaurant_delivery_dispatch', 'restaurant_crm', 'sales', 'inventory', 'customers'],
     serviceModes: ['DELIVERY', 'TAKEAWAY'],
-    capabilities: ['DELIVERY', 'EXTERNAL_DELIVERY', 'DRIVER_DISPATCH', 'KITCHEN_STATIONS', 'WASTE'],
+    capabilities: ['DELIVERY', 'DRIVER_DISPATCH', 'KITCHEN_STATIONS', 'WASTE'],
     layers: {
       OPERATIONS: [...OPERATIONS_CORE, ...DELIVERY_PATHS, ...SHIFT_PATHS],
       MANAGEMENT: [...MANAGEMENT_CORE, ...INTEGRATION_PATHS, ...CRM_PATHS],
@@ -292,9 +293,9 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     id: 'DELIVERY_FIRST',
     name: { ar: 'مطعم يعتمد على التوصيل', en: 'Delivery-first restaurant' },
     description: 'التوصيل هو القلب: مناطق، سائقون، منصات خارجية، تسويات، وتجربة تغليف.',
-    modules: ['restaurant', 'restaurant_delivery', 'restaurant_delivery_dispatch', 'restaurant_external_delivery', 'restaurant_crm', 'restaurant_loyalty', 'restaurant_coupons', 'sales', 'inventory', 'customers'],
+    modules: ['restaurant', 'restaurant_delivery', 'restaurant_delivery_dispatch', 'restaurant_crm', 'restaurant_loyalty', 'restaurant_coupons', 'sales', 'inventory', 'customers'],
     serviceModes: ['DELIVERY', 'TAKEAWAY', 'DINE_IN'],
-    capabilities: ['DELIVERY', 'EXTERNAL_DELIVERY', 'DRIVER_DISPATCH', 'LOYALTY', 'COUPONS', 'KITCHEN_STATIONS', 'SHIFTS'],
+    capabilities: ['DELIVERY', 'DRIVER_DISPATCH', 'LOYALTY', 'COUPONS', 'KITCHEN_STATIONS', 'SHIFTS'],
     layers: {
       OPERATIONS: [...OPERATIONS_CORE, ...DELIVERY_PATHS, ...SHIFT_PATHS],
       MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS, ...INTEGRATION_PATHS],

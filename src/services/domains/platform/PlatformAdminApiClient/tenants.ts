@@ -1,6 +1,7 @@
 // Tenant-scoped endpoints: tenant CRUD, accounts, directory users, overrides,
 // payments, remote control and branches.
 import type { PlatformAdminApiCore } from './core';
+import { runWithApproval } from './approvalFlow';
 import type {
   PlatformTenant,
   PlatformTenantInput,
@@ -21,6 +22,20 @@ import type {
   CentralTenantArchiveResult,
   CentralMutationResult,
 } from './centralTypes';
+
+/** Effective entitlements of a tenant, with the layer that decided each code. */
+export interface TenantEntitlementsReport {
+  tenantId: string;
+  planId: string | null;
+  planName: string | null;
+  rules: string[];
+  layerOrder?: string[];
+  modules: Array<{ code: string; enabled: boolean; source: 'license' | 'plan' | 'activity' | 'platform' | 'override-grant' | 'override-deny' }>;
+  features: Array<{ code: string; enabled: boolean; source: 'license' | 'plan' | 'activity' | 'platform' | 'override-grant' | 'override-deny' }>;
+  limits: Record<string, { plan: number | null; override: number | null; effective: number | null }>;
+  expiredOverrides: Array<{ id: string; kind: string; code: string; expiresAt: string }>;
+  expiringSoon: Array<{ id: string; kind: string; code: string; expiresAt: string }>;
+}
 
 export interface TenantApi {
   listTenants(this: PlatformAdminApiCore, search?: string, status?: string, planId?: string): Promise<PlatformTenant[]>;
@@ -51,6 +66,7 @@ export interface TenantApi {
   listTenantOverrides(this: PlatformAdminApiCore, tenantId: string): Promise<PlatformTenantOverride[]>;
   addTenantOverride(this: PlatformAdminApiCore, tenantId: string, input: Record<string, any>): Promise<PlatformTenantOverride>;
   removeTenantOverride(this: PlatformAdminApiCore, tenantId: string, overrideId: string): Promise<CentralMutationResult>;
+  getTenantEntitlements(this: PlatformAdminApiCore, tenantId: string): Promise<TenantEntitlementsReport>;
   recordTenantPayment(this: PlatformAdminApiCore, tenantId: string, input: Record<string, any>): Promise<PlatformPayment>;
   getTenantRemoteControl(this: PlatformAdminApiCore, tenantId: string): Promise<CentralTenantRemoteControl>;
   pushTenantConfig(this: PlatformAdminApiCore, tenantId: string, input: { key: string; value: any; scope?: string; targetDeviceIds?: string[] }): Promise<CentralRemoteConfigRow>;
@@ -99,11 +115,12 @@ export function createTenantApi(): TenantApi {
     },
 
     async setTenantStatus(this: PlatformAdminApiCore, id: string, status: string) {
-      return this.request<PlatformTenant>({
+      const send = (approvalId?: string) => this.request<PlatformTenant>({
         path: `/api/v1/admin/tenants/${encodeURIComponent(id)}/status`,
         method: 'POST',
-        body: { status },
+        body: { status, approvalId },
       });
+      return runWithApproval(this, { opType: 'TENANT_SUSPEND', targetId: id }, send);
     },
 
     async archiveTenant(this: PlatformAdminApiCore, id: string) {
@@ -223,6 +240,10 @@ export function createTenantApi(): TenantApi {
     async listTenantOverrides(this: PlatformAdminApiCore, tenantId: string) {
       const rows = await this.request<PlatformTenantOverride[]>({ path: `/api/v1/admin/tenants/${encodeURIComponent(tenantId)}/overrides`, method: 'GET' });
       return Array.isArray(rows) ? rows : [];
+    },
+
+    async getTenantEntitlements(this: PlatformAdminApiCore, tenantId: string) {
+      return this.request<TenantEntitlementsReport>({ path: `/api/v1/admin/tenants/${encodeURIComponent(tenantId)}/entitlements`, method: 'GET' });
     },
 
     async addTenantOverride(this: PlatformAdminApiCore, tenantId: string, input: Record<string, any>) {

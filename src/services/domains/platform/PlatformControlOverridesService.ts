@@ -268,6 +268,15 @@ export interface LiveControlCommand {
   payload: Record<string, unknown>;
   status: string;
   createdAt: string;
+  createdBy?: string;
+  completedAt?: string | null;
+  targetDeviceId?: string | null;
+  /** Devices expected to answer (broadcast commands run on every active device). */
+  targetCount?: number;
+  expiresAt?: string | null;
+  /** How many devices have reported an outcome so far. */
+  reported?: number;
+  results?: Array<{ deviceId: string; deviceName: string | null; ok: boolean; message: string | null; reportedAt: string }>;
 }
 
 export interface LiveControlsPayload {
@@ -314,6 +323,7 @@ export const FULL_CONTROL_UPDATED_EVENT = 'platform-full-control-updated';
 import { listTenantPages } from '../../../config/tenantPageCatalog';
 import { CentralLicenseService } from '../licensing/CentralLicenseService';
 import { ChangeLogService } from './ChangeLogService';
+import { runWithApproval } from './PlatformAdminApiClient/approvalFlow';
 
 /**
  * Curated example buttons/texts for the most commonly customised pages.
@@ -929,8 +939,33 @@ export const PlatformControlOverridesService = {
     writeJson(PAGE_TEMPLATES_KEY, templates);
   },
 
-  applyTemplateToPage(pageRoute: string, templateId: string, scopeTenantId = 'GLOBAL'): boolean {
-    const templates = this.listPageTemplates();
+  // ── Central (shared) templates ──────────────────────────────────────────
+  // The server is the source of truth in Central mode; localStorage is only a
+  // read cache so templates stay visible if the server is briefly unreachable.
+  async fetchTemplatesFromServer(): Promise<PageTemplate[]> {
+    const res = await sendAdminRequest('/api/v1/admin/full-control/templates', 'GET');
+    if (!res.ok) throw new Error('تعذر تحميل القوالب من السيرفر المركزي.');
+    const list: PageTemplate[] = Array.isArray(res.data) ? res.data : [];
+    writeJson(PAGE_TEMPLATES_KEY, list);
+    return list;
+  },
+
+  async saveTemplateToServer(template: PageTemplate): Promise<void> {
+    const res = await sendAdminRequest(
+      `/api/v1/admin/full-control/templates/${encodeURIComponent(template.id)}`,
+      'PUT',
+      { name: template.name, description: template.description, config: template.config },
+    );
+    if (!res.ok) throw new Error(res.data?.error || 'تعذر حفظ القالب على السيرفر المركزي.');
+  },
+
+  async deleteTemplateFromServer(id: string): Promise<void> {
+    const res = await sendAdminRequest(`/api/v1/admin/full-control/templates/${encodeURIComponent(id)}`, 'DELETE');
+    if (!res.ok) throw new Error(res.data?.error || 'تعذر حذف القالب من السيرفر المركزي.');
+  },
+
+  applyTemplateToPage(pageRoute: string, templateId: string, scopeTenantId = 'GLOBAL', source?: PageTemplate[]): boolean {
+    const templates = source ?? this.listPageTemplates();
     const template = templates.find((t) => t.id === templateId);
     if (!template) return false;
 
@@ -1093,7 +1128,66 @@ export const PlatformControlOverridesService = {
     }
   },
 
+  // ─── Central version history (auto-snapshot before every save/reset) ─────────
+
+  async listPageVersions(scopeTenantId = 'GLOBAL'): Promise<Array<{ id: string; pageCount: number; reason: string; createdBy: string | null; createdAt: string }>> {
+    try {
+      const res = await sendAdminRequest(`/api/v1/admin/full-control/pages/${encodeURIComponent(scopeTenantId)}/versions`, 'GET');
+      return Array.isArray(res.data?.versions) ? res.data.versions : [];
+    } catch {
+      return [];
+    }
+  },
+
+  /** Preview of what restoring a version would change (nothing is written). */
+  async previewPageVersion(scopeTenantId: string, versionId: string): Promise<{ willAdd: string[]; willRemove: string[]; willChange: string[]; changedFields?: Record<string, string[]>; unchanged: boolean } | null> {
+    try {
+      const res = await sendAdminRequest(`/api/v1/admin/full-control/pages/${encodeURIComponent(scopeTenantId)}/versions/${encodeURIComponent(versionId)}/diff`, 'GET');
+      return res.ok ? res.data : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async restorePageVersion(scopeTenantId: string, versionId: string): Promise<boolean> {
+    // Restoring may be approval-gated; adapt sendAdminRequest to the approval-flow client shape.
+    const core = {
+      request: async (req: { path: string; method: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: unknown }) => {
+        const res = await sendAdminRequest(req.path, req.method, req.body);
+        if (!res.ok) {
+          throw Object.assign(new Error(typeof res.data?.error === 'string' ? res.data.error : 'Request failed'), { status: res.status });
+        }
+        return res.data;
+      },
+    } as unknown as import('./PlatformAdminApiClient/core').PlatformAdminApiCore;
+    try {
+      await runWithApproval(core, { opType: 'PAGE_CONTROLS_RESTORE', targetId: scopeTenantId }, (approvalId) =>
+        core.request({
+          path: `/api/v1/admin/full-control/pages/${encodeURIComponent(scopeTenantId)}/versions/${encodeURIComponent(versionId)}/restore`,
+          method: 'POST',
+          body: { approvalId },
+        }));
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
   /** Currently connected live-channel devices (for the admin devices console). */
+  /** Fleet connectivity summary (ONLINE ≤15m, STALE ≤60m, OFFLINE beyond, NEVER_SEEN). */
+  async fetchFleetHealth(): Promise<{
+    totals: { ONLINE: number; STALE: number; OFFLINE: number; NEVER_SEEN: number; cloneSuspected: number; total: number };
+    offline: Array<{ id: string; tenantId: string; tenantName: string | null; name: string | null; appVersion: string | null; lastSeenAt: string | null; state: string }>;
+    versions: Record<string, number>;
+  } | null> {
+    try {
+      const res = await sendAdminRequest('/api/v1/admin/devices/health', 'GET');
+      return res.data?.totals ? res.data : null;
+    } catch {
+      return null;
+    }
+  },
+
   async fetchLiveDevices(): Promise<Array<{
     deviceId: string | null;
     hardwareId: string | null;

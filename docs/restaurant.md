@@ -43,6 +43,18 @@ test/restaurant.test.ts          ← اختبارات
 | `RestaurantReportsService` | `RestaurantReportsService.ts` | `getDashboard()` (نظرة عامة شاملة للوحة التحكم) + تقارير: مبيعات بالساعة، أكثر الأصناف، أوقات تحضير المطبخ، مبيعات بالفروع، مرتجعات/إلغاءات، مبيعات بالنادل |
 | `RestaurantDashboardLiveService` | `RestaurantDashboardLiveService.ts` | تجميعات لوحة التحكم: خط المطبخ اللحظي، إحصاءات الفترة (ملغاة، خصومات، متوسط زمن الطلب، العملاء جدد/عائدون)، مبيعات وتقييمات الموظفين، المخزون الراكد، فروق الجرد، فروق إغلاق الخزينة، ملخص التقييمات |
 | `RestaurantTaskService` | `RestaurantTaskService.ts` | إسناد مهام الموظفين، مواعيدها، أدلة التنفيذ، ومراجعة المدير |
+| `MenuEngineeringService` | `MenuEngineeringService.ts` | تصنيف الأصناف (نجم/حصان عمل/لغز/ضعيف) واقتراحات التسعير وتطبيقها مع تدقيق |
+| `RestaurantItem360Service` | `RestaurantItem360Service.ts` | بطاقة الصنف 360: مبيعات + تكلفة نظرية + هامش + مكوّنات، دون جداول جديدة |
+| `RestaurantFoodCostService` | `RestaurantFoodCostService.ts` | تكلفة الأغذية النظرية مقابل الفعلية |
+| `RestaurantProfitLeakService` | `RestaurantProfitLeakService.ts` | كشف تسريبات الأرباح |
+| `RestaurantBranchComparisonService` | `RestaurantBranchComparisonService.ts` | مقارنة أداء الفروع وأسباب الاختلاف |
+| `RestaurantIntelligenceService` | `RestaurantIntelligenceService.ts` | الذكاء المالي والتنبؤات |
+| `RestaurantSupplierContractService` | `RestaurantSupplierContractService.ts` | عقود الموردين ومقارنة العروض |
+| `RestaurantWasteService` | `RestaurantWasteService.ts` | تسجيل الهالك وتحليله |
+| `RestaurantAuditIntegrityService` | `RestaurantAuditIntegrityService.ts` | سجل التدقيق المقاوم للتلاعب |
+| `RestaurantAlertsService` | `RestaurantAlertsService.ts` | مركز التنبيهات |
+
+> ملاحظة: يوجد في المجلد أكثر من 30 خدمة وملف مساعد (`restaurant*LanOps.ts` لتوجيه الكتابة عبر LAN، `payment`، `delivery`…)؛ الجدول أعلاه يغطي الأهم. المرجع النهائي هو محتوى `src/services/domains/restaurant/`.
 | `RestaurantKitchenMetricsService` | `RestaurantKitchenMetricsService.ts` | أزمنة التحضير والتأخير والإلغاء ومؤشرات محطات المطبخ |
 | `RestaurantProfitLeakService` | `RestaurantProfitLeakService.ts` | كشف الانحرافات بين استهلاك الوصفات الفعلي والنظري، والهالك والخصومات والمرتجعات |
 | `RestaurantBranchComparisonService` | `RestaurantBranchComparisonService.ts` | مقارنة مؤشرات المبيعات والتكلفة والخدمة والهالك بين الفروع |

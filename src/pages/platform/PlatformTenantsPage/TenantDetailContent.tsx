@@ -106,6 +106,7 @@ export interface TenantDetailContentProps {
   closeBranch: (branchId: string) => void;
   overrides: PlatformTenantOverride[];
   overrideForm: PlatformTenantOverrideInput;
+  entitlements?: import('../../../services/domains/platform/PlatformAdminApiClient/tenants').TenantEntitlementsReport | null;
   setOverrideForm: React.Dispatch<React.SetStateAction<PlatformTenantOverrideInput>>;
   addOverride: () => void;
   removeOverride: (id: string) => void;
@@ -171,6 +172,7 @@ export const TenantDetailContent: React.FC<TenantDetailContentProps> = ({
   closeBranch,
   overrides,
   overrideForm,
+  entitlements,
   setOverrideForm,
   addOverride,
   removeOverride,
@@ -394,6 +396,7 @@ export const TenantDetailContent: React.FC<TenantDetailContentProps> = ({
           setAccountOpen={setAccountOpen}
           overrides={overrides}
           overrideForm={overrideForm}
+          entitlements={entitlements}
           setOverrideForm={setOverrideForm}
           addOverride={addOverride}
           removeOverride={removeOverride}

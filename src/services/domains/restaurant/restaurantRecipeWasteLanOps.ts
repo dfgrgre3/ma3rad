@@ -25,6 +25,7 @@ export const createRoutedRestaurantRecipeService = () => createRoutedByOps(new R
 export const RESTAURANT_WASTE_LAN_OPS = [
   'addReason',
   'setReasonActive',
+  'setReasonCategory',
   'saveDraft',
   'submitForApproval',
   'approve',

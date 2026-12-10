@@ -12,6 +12,7 @@ export const RESTAURANT_CRM_LAN_OPS = [
   'updateCustomer',
   'setCustomerActive',
   'logContact',
+  'saveCustomerProfile',
   'saveReward',
   'setRewardActive',
   'saveTier',

@@ -89,6 +89,16 @@ export const PlatformIntegrationsPage: React.FC = () => {
       setWebhooks(rows);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذر تحميل نقاط الربط';
+      if (msg.includes('Central API is not configured')) {
+        try {
+          const localRows = await platformAdminApiClient.listWebhooks();
+          setWebhooks(localRows);
+          return;
+        } catch {
+          setWebhooks([]);
+          return;
+        }
+      }
       setWebhooksError(msg);
       toast.error('تعذر تحميل نقاط الويب هوك', msg);
     } finally {

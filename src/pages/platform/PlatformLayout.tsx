@@ -34,6 +34,7 @@ import type { User } from '../../types';
 import { PLATFORM_ROUTE_PERMISSION_MAP, PlatformAuthorizationService } from '../../services/domains/platform/PlatformAuthorizationService';
 import { PlatformStaffAuthService } from '../../services/domains/platform/PlatformStaffAuthService';
 import { PlatformStaffForcePasswordChange } from './PlatformStaffForcePasswordChange';
+import { CentralConnectionGuard } from './components/CentralConnectionGuard';
 import { PlatformCommandPalette, type CommandPaletteItem } from './components/PlatformCommandPalette';
 
 interface PlatformLayoutProps {
@@ -94,6 +95,7 @@ const NAV_GROUPS: NavGroup[] = [
       { to: '/platform/roles', label: 'الأدوار والصلاحيات', icon: ShieldCheck },
       { to: '/platform/user-platform-permissions', label: 'صفحات وصلاحيات المستخدمين', icon: ShieldCheck },
       { to: '/platform/staff', label: 'فريق ومستخدمي المنصة', icon: Users },
+      { to: '/platform/users-control', label: 'التحكم في المستخدمين المسجلين', icon: Users },
       { to: '/platform/audit', label: 'سجل العمليات', icon: ScrollText },
       { to: '/platform/devices', label: 'الأجهزة', icon: ShieldCheck },
     ],
@@ -126,6 +128,7 @@ const TITLES: Record<string, string> = {
   '/platform/billing': 'المبيعات والفواتير',
   '/platform/plans': 'خطط الاشتراك',
   '/platform/staff': 'مركز التحكم في حسابات الإدارة',
+  '/platform/users-control': 'التحكم في المستخدمين المسجلين',
   '/platform/roles': 'مصفوفة الأدوار والصلاحيات',
   '/platform/releases': 'حزم الإصدارات والتحديثات',
   '/platform/product': 'التحكم في المنتج',
@@ -463,9 +466,11 @@ export const PlatformLayout: React.FC<PlatformLayoutProps> = ({ currentUser, onL
           </div>
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
-          <Suspense fallback={null}>
-            <Outlet />
-          </Suspense>
+          <CentralConnectionGuard pathname={location.pathname}>
+            <Suspense fallback={null}>
+              <Outlet />
+            </Suspense>
+          </CentralConnectionGuard>
         </main>
       </div>
       <PlatformCommandPalette

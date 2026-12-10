@@ -9,7 +9,7 @@
  * hidden menus (manual + feature-owned) and feature permissions.
  */
 
-const { resolveDeviceEntitlements, parseJsonArray } = require('./entitlements');
+const { resolveDeviceEntitlements, parseJsonArray, applyOverrides, isOverrideActive } = require('./entitlements');
 const { FEATURE_CODE_TO_PAGE_PATHS } = require('./featurePageMap');
 
 /**
@@ -51,21 +51,15 @@ async function loadEffectiveFeatureConfig(db, tenantId, planId) {
  */
 async function resolveFeatureHiddenPaths(db, tenantId, baseFeatures) {
   const featureOverrides = await db.all(
-    `SELECT code, is_enabled AS isEnabled FROM platform_tenant_overrides
+    `SELECT code, is_enabled AS isEnabled, expires_at AS expiresAt FROM platform_tenant_overrides
      WHERE tenant_id = ? AND kind = 'FEATURE'`,
     [tenantId]
   );
-  const effectiveFeatureCodes = new Set(baseFeatures.map(String));
-  for (const row of featureOverrides) {
-    const code = String(row.code || '');
-    if (!code) continue;
-    if (row.isEnabled) effectiveFeatureCodes.add(code);
-    else effectiveFeatureCodes.delete(code);
-  }
+  const { effective: effectiveFeatureCodes } = applyOverrides(baseFeatures, featureOverrides);
   // Only gate feature-owned pages when the tenant actually has a feature
   // set (license/plan features or explicit overrides) — otherwise tenants
   // without plan features would lose pages they never had gated.
-  const featureGatingActive = baseFeatures.length > 0 || featureOverrides.length > 0;
+  const featureGatingActive = baseFeatures.length > 0 || featureOverrides.some((r) => isOverrideActive(r));
   if (!featureGatingActive) return [];
   // Dynamic page ownership: page_paths stored on each feature flag
   // (admin-managed) merged over the built-in static map.

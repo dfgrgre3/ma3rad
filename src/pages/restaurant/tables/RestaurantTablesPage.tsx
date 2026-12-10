@@ -16,14 +16,16 @@ import { ConfirmModal } from '../shared/ConfirmModal';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
+import { loadTableRules, saveTableRule, type TableRule } from '../../../services/domains/restaurant/restaurantFloorRules';
 
 interface TableForm {
   id?: string; tableNumber: number; label: string; capacity: number;
   sectionId: string; shape: RestaurantTableShape; isActive: boolean;
+  rule: TableRule;
 }
 interface SectionForm { id?: string; name: string; color: string; sortOrder: number; isActive: boolean }
 
-const emptyTable: TableForm = { tableNumber: 1, label: '', capacity: 2, sectionId: '', shape: 'SQUARE', isActive: true };
+const emptyTable: TableForm = { tableNumber: 1, label: '', capacity: 2, sectionId: '', shape: 'SQUARE', isActive: true, rule: {} };
 const emptySection: SectionForm = { name: '', color: '#3b82f6', sortOrder: 0, isActive: true };
 
 export const RestaurantTablesPage: React.FC = () => {
@@ -42,6 +44,7 @@ export const RestaurantTablesPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [tableSearch, setTableSearch] = useState('');
   const [tableSection, setTableSection] = useState('ALL');
+  const [rules, setRules] = useState(() => loadTableRules());
 
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
@@ -134,11 +137,16 @@ export const RestaurantTablesPage: React.FC = () => {
     if (!tableModal) return;
     setBusy(true);
     try {
-      await routeRestaurant(service, 'saveTable', {
+      const saved = await routeRestaurant(service, 'saveTable', {
         id: tableModal.id, tableNumber: tableModal.tableNumber, label: tableModal.label || undefined,
         capacity: tableModal.capacity, sectionId: tableModal.sectionId || null,
         shape: tableModal.shape, isActive: tableModal.isActive,
       });
+      const rule = tableModal.rule;
+      if (rule.minCapacity && rule.minCapacity > tableModal.capacity) throw new Error('الحد الأدنى للضيوف أكبر من السعة.');
+      if (rule.maxCapacity && rule.maxCapacity < tableModal.capacity) throw new Error('السعة القصوى المرنة يجب ألا تقل عن السعة الأساسية.');
+      await saveTableRule((saved as { id?: string } | undefined)?.id ?? tableModal.id!, rule);
+      setRules(loadTableRules());
       toast.success('تم حفظ الطاولة');
       setTableModal(null); load();
     } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
@@ -169,7 +177,19 @@ export const RestaurantTablesPage: React.FC = () => {
     { key: 'num', header: 'رقم الطاولة', render: (t) => <span className="font-bold">{t.tableNumber}</span> },
     { key: 'label', header: 'الاسم', render: (t) => t.label ?? '—' },
     { key: 'section', header: 'القسم', render: (t) => t.sectionName ?? '—' },
-    { key: 'capacity', header: 'السعة', render: (t) => t.capacity },
+    { key: 'capacity', header: 'السعة', render: (t) => {
+      const r = rules[t.id];
+      return <>{t.capacity}{r?.maxCapacity && r.maxCapacity > t.capacity ? <span className="text-xs text-[var(--cerami-muted)]"> (حتى {r.maxCapacity})</span> : null}</>;
+    } },
+    { key: 'rules', header: 'القواعد', render: (t) => {
+      const r = rules[t.id];
+      if (!r) return '—';
+      const tags = [
+        r.eventsOnly ? 'مناسبات' : '', r.mergeable === false ? 'غير قابلة للدمج' : r.mergeGroup ? `دمج: ${r.mergeGroup}` : '',
+        r.serviceFrom ? `${r.serviceFrom}–${r.serviceTo}` : '', r.minCapacity ? `حد أدنى ${r.minCapacity}` : '',
+      ].filter(Boolean);
+      return tags.length ? <span className="text-xs">{tags.join(' · ')}</span> : '—';
+    } },
     { key: 'shape', header: 'الشكل', render: (t) => t.shape === 'ROUND' ? 'دائري' : t.shape === 'RECTANGLE' ? 'مستطيل' : 'مربع' },
     { key: 'status', header: 'الحالة', render: (t) => (
       <span className={`rounded-full px-2 py-0.5 text-xs ${!t.isActive ? 'bg-surface-muted' : t.occupied ? 'bg-danger-soft text-danger' : t.needsCleaning ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success'}`}>
@@ -180,7 +200,7 @@ export const RestaurantTablesPage: React.FC = () => {
       key: 'actions', header: '', render: (t) => (
         <div className="flex gap-1">
           <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<Pencil size={14} />}
-            onClick={() => setTableModal({ id: t.id, tableNumber: t.tableNumber, label: t.label ?? '', capacity: t.capacity, sectionId: t.sectionId ?? '', shape: t.shape, isActive: t.isActive })} />
+            onClick={() => setTableModal({ id: t.id, tableNumber: t.tableNumber, label: t.label ?? '', capacity: t.capacity, sectionId: t.sectionId ?? '', shape: t.shape, isActive: t.isActive, rule: { ...(rules[t.id] ?? {}) } })} />
           <Button size="sm" variant="ghost" iconOnly title={t.isActive ? 'إيقاف' : 'تفعيل'}
             leadingIcon={<Power size={14} className={t.isActive ? 'text-success' : 'text-muted'} />}
             onClick={async () => { try { await routeRestaurant(service, 'setTableActive', t.id, !t.isActive); load(); } catch (e: any) { toast.error(e?.message); } }} />
@@ -278,6 +298,16 @@ export const RestaurantTablesPage: React.FC = () => {
                 <option value="1">نشطة</option><option value="0">موقوفة</option>
               </select>
             </FormField>
+            <div className="col-span-2 mt-1 border-t pt-2 text-xs font-bold">قواعد الحجز والدمج والسعة المرنة</div>
+            <FormField label="الحد الأدنى للضيوف"><input type="number" min={0} className="w-full rounded-lg border px-2 py-1.5" value={tableModal.rule.minCapacity ?? ''} onChange={(e) => setTableModal({ ...tableModal, rule: { ...tableModal.rule, minCapacity: Number(e.target.value) || undefined } })} /></FormField>
+            <FormField label="السعة القصوى (بكراسي إضافية)"><input type="number" min={0} className="w-full rounded-lg border px-2 py-1.5" value={tableModal.rule.maxCapacity ?? ''} onChange={(e) => setTableModal({ ...tableModal, rule: { ...tableModal.rule, maxCapacity: Number(e.target.value) || undefined } })} /></FormField>
+            <FormField label="مجموعة الدمج" hint="الطاولات في نفس المجموعة فقط يمكن دمجها"><input className="w-full rounded-lg border px-2 py-1.5" value={tableModal.rule.mergeGroup ?? ''} onChange={(e) => setTableModal({ ...tableModal, rule: { ...tableModal.rule, mergeGroup: e.target.value } })} placeholder="مثال: تراس" /></FormField>
+            <div className="flex flex-col justify-end gap-1 pb-1 text-sm">
+              <label className="flex items-center gap-2"><input type="checkbox" checked={tableModal.rule.mergeable !== false} onChange={(e) => setTableModal({ ...tableModal, rule: { ...tableModal.rule, mergeable: e.target.checked } })} /> قابلة للدمج</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={!!tableModal.rule.eventsOnly} onChange={(e) => setTableModal({ ...tableModal, rule: { ...tableModal.rule, eventsOnly: e.target.checked } })} /> محجوزة للمناسبات فقط</label>
+            </div>
+            <FormField label="بداية وقت الخدمة"><input type="time" className="w-full rounded-lg border px-2 py-1.5" value={tableModal.rule.serviceFrom ?? ''} onChange={(e) => setTableModal({ ...tableModal, rule: { ...tableModal.rule, serviceFrom: e.target.value } })} /></FormField>
+            <FormField label="نهاية وقت الخدمة"><input type="time" className="w-full rounded-lg border px-2 py-1.5" value={tableModal.rule.serviceTo ?? ''} onChange={(e) => setTableModal({ ...tableModal, rule: { ...tableModal.rule, serviceTo: e.target.value } })} /></FormField>
           </div>
         )}
       </Modal>

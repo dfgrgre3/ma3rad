@@ -6,6 +6,7 @@ import { BASE_PERMISSIONS } from './basePermissions';
 // single source of truth and the admin can change anything from the UI.
 export const ALL = PERMISSIONS.map((p) => p.code);
 export const MANAGER_RESTRICTED = new Set([
+  'ui.cashier.cashier.approve_variance',
   ...ALL.filter((code) => code.endsWith('.delete')),
   'roles.manage',
   'approvals.settings.manage',

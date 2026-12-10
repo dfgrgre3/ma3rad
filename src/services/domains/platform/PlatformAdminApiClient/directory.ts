@@ -64,6 +64,14 @@ export interface DirectoryApi {
   listStaffInvites(this: PlatformAdminApiCore): Promise<CentralStaffInviteRow[]>;
   createStaffInvite(this: PlatformAdminApiCore, input: { email: string; fullName: string; phone?: string; role?: string; expiresInDays?: number }): Promise<CentralStaffInviteRow>;
   revokeStaffInvite(this: PlatformAdminApiCore, id: string): Promise<CentralMutationResult>;
+  listStaffLogins(this: PlatformAdminApiCore, params?: { limit?: number; failedOnly?: boolean }): Promise<any[]>;
+  getStaffMfaCompliance(this: PlatformAdminApiCore): Promise<{ total: number; enabled: number; missing: number; percent: number; missingStaff: Array<{ id: string; username: string; fullName: string; role: string }> }>;
+  resetStaffMfa(this: PlatformAdminApiCore, staffId: string): Promise<CentralMutationResult>;
+  getStaffDataScope(this: PlatformAdminApiCore, staffId: string): Promise<{ dataScope: 'ALL' | 'LIMITED'; tenantIds: string[] }>;
+  setStaffDataScope(this: PlatformAdminApiCore, staffId: string, dataScope: 'ALL' | 'LIMITED', tenantIds: string[]): Promise<{ dataScope: 'ALL' | 'LIMITED'; tenantIds: string[] }>;
+  startOwnMfaSetup(this: PlatformAdminApiCore): Promise<{ secret: string; provisioningUri: string; backupCodes: string[] }>;
+  confirmOwnMfa(this: PlatformAdminApiCore, code: string): Promise<void>;
+  disableOwnMfa(this: PlatformAdminApiCore, code: string): Promise<void>;
   listNotifications(this: PlatformAdminApiCore, params?: {
     tenantId?: string | null;
     status?: string | null;
@@ -398,6 +406,55 @@ export function createDirectoryApi(): DirectoryApi {
       const envelope = await this.requestEnvelope<CentralMutationResult>({ path: `/api/v1/admin/staff/devices/${encodeURIComponent(id)}`, method: 'DELETE' });
       if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
       return envelope.data as CentralMutationResult;
+    },
+
+    async listStaffLogins(this: PlatformAdminApiCore, params?: { limit?: number; failedOnly?: boolean }) {
+      const q = new URLSearchParams();
+      if (params?.limit) q.set('limit', String(params.limit));
+      if (params?.failedOnly) q.set('failedOnly', 'true');
+      const envelope = await this.requestEnvelope<any[]>({ path: `/api/v1/admin/staff/logins?${q.toString()}`, method: 'GET' });
+      if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+      return Array.isArray(envelope.data) ? envelope.data : [];
+    },
+
+    async getStaffMfaCompliance(this: PlatformAdminApiCore) {
+      const envelope = await this.requestEnvelope<any>({ path: '/api/v1/admin/staff/mfa/compliance', method: 'GET' });
+      if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+      return envelope.data;
+    },
+
+    async resetStaffMfa(this: PlatformAdminApiCore, staffId: string) {
+      const envelope = await this.requestEnvelope<CentralMutationResult>({ path: `/api/v1/admin/staff/${encodeURIComponent(staffId)}/mfa/reset`, method: 'POST' });
+      if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+      return envelope.data as CentralMutationResult;
+    },
+
+    async getStaffDataScope(this: PlatformAdminApiCore, staffId: string) {
+      const envelope = await this.requestEnvelope<any>({ path: `/api/v1/admin/admin-control/staff/${encodeURIComponent(staffId)}/data-scope`, method: 'GET' });
+      if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+      return envelope.data;
+    },
+
+    async setStaffDataScope(this: PlatformAdminApiCore, staffId: string, dataScope: 'ALL' | 'LIMITED', tenantIds: string[]) {
+      const envelope = await this.requestEnvelope<any>({ path: `/api/v1/admin/admin-control/staff/${encodeURIComponent(staffId)}/data-scope`, method: 'PUT', body: { dataScope, tenantIds } });
+      if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+      return envelope.data;
+    },
+
+    async startOwnMfaSetup(this: PlatformAdminApiCore) {
+      const envelope = await this.requestEnvelope<any>({ path: '/api/v1/admin/auth/mfa/setup', method: 'POST' });
+      if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+      return envelope.data;
+    },
+
+    async confirmOwnMfa(this: PlatformAdminApiCore, code: string) {
+      const envelope = await this.requestEnvelope<any>({ path: '/api/v1/admin/auth/mfa/verify', method: 'POST', body: { code } });
+      if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
+    },
+
+    async disableOwnMfa(this: PlatformAdminApiCore, code: string) {
+      const envelope = await this.requestEnvelope<any>({ path: '/api/v1/admin/auth/mfa/disable', method: 'POST', body: { code } });
+      if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
     },
 
     async listStaffInvites(this: PlatformAdminApiCore) {

@@ -80,6 +80,19 @@ const mapCentralStaff = (row: any): PlatformStaff => ({
   updatedAt: String(row.updatedAt ?? row.updated_at ?? ''),
 });
 
+const mapCentralLogin = (row: any): PlatformStaffLogin => ({
+  id: String(row.id),
+  staffId: row.user_id ?? null,
+  username: row.username ?? null,
+  email: "",
+  ipAddress: row.ip_address ?? null,
+  userAgent: row.user_agent ?? null,
+  status: row.success ? 'SUCCESS' : 'FAILED',
+  failureReason: row.failure_reason ?? null,
+  mfaUsed: false,
+  attemptedAt: String(row.created_at),
+});
+
 const mapCentralRole = (row: any): PlatformStaffRoleDefinition => ({
   role: String(row.role ?? row.code ?? '') as PlatformStaffRole,
   title: String(row.title ?? row.name ?? row.code ?? ''),
@@ -312,12 +325,11 @@ export const PlatformStaffPage: React.FC = () => {
     }
   }, []);
 
-  const loadLogins = useCallback(() => {
+  const loadLogins = useCallback(async () => {
     try {
-      // No central endpoint exposes the staff login-attempt log yet — keep the
-      // list empty in central mode; the tab renders CentralUnsupportedNotice.
       if (getCentralDataSourceState().active) {
-        setLogins([]);
+        const rows = await centralPlatformClient.listStaffLogins({ limit: 100, failedOnly });
+        setLogins(rows.map(mapCentralLogin));
         return;
       }
       setLogins(platformAdminService.listStaffLogins(100, failedOnly));
@@ -326,11 +338,22 @@ export const PlatformStaffPage: React.FC = () => {
     }
   }, [failedOnly]);
 
-  const loadMfa = useCallback(() => {
+  const loadMfa = useCallback(async () => {
     try {
-      // MFA enrollment/compliance live in the local staff store — there is no
-      // central API for them, so skip in central mode (the tab shows a notice).
-      if (getCentralDataSourceState().active) return;
+      if (getCentralDataSourceState().active) {
+        const c = await centralPlatformClient.getStaffMfaCompliance();
+        const missing = c.missingStaff.map((m) => ({
+          id: m.id, username: m.username, fullName: m.fullName, email: m.username, role: m.role,
+        })) as unknown as PlatformStaff[];
+        setMfaCompliance({
+          enforcement: 'optional', total: c.total, enabled: c.enabled, compliant: c.enabled,
+          requiredButDisabled: 0, byRole: {}, missing,
+        });
+        // Enforcement policy is not centrally managed yet; reflect own status only.
+        const selfId = AuthService.getCurrentUser()?.id;
+        setMfaStatus({ enabled: !c.missingStaff.some((m) => m.id === selfId), enforcement: 'optional' });
+        return;
+      }
       setMfaStatus(platformAdminService.getOwnStaffMfaStatus());
       setMfaCompliance(platformAdminService.getStaffMfaCompliance());
     } catch {
@@ -338,7 +361,7 @@ export const PlatformStaffPage: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => { if (tab === 'accounts') loadStaff(); }, [tab, loadStaff]);
+  useEffect(() => { if (tab === 'accounts') { loadStaff(); loadMfa(); } }, [tab, loadStaff, loadMfa]);
   useEffect(() => { if (tab === 'sessions') loadSessions(); }, [tab, loadSessions]);
   useEffect(() => { if (tab === 'invites') loadInvites(); }, [tab, loadInvites]);
   useEffect(() => { if (tab === 'logins') loadLogins(); }, [tab, loadLogins]);
@@ -514,30 +537,44 @@ export const PlatformStaffPage: React.FC = () => {
     }
   };
 
-  const openScopeEditor = (staff: PlatformStaff) => {
-    if (!requireLocalStaffAction('نطاق البيانات')) return;
+  const openScopeEditor = async (staff: PlatformStaff) => {
+    const central = getCentralDataSourceState().active;
     try {
-      const state = platformAdminService.getStaffDataScope(staff.id);
-      setScope(state.scope);
-      setScopeTenantIds(state.tenantIds);
+      if (central) {
+        const state = await centralPlatformClient.getStaffDataScope(staff.id);
+        setScope(state.dataScope);
+        setScopeTenantIds(state.tenantIds);
+      } else {
+        const state = platformAdminService.getStaffDataScope(staff.id);
+        setScope(state.scope);
+        setScopeTenantIds(state.tenantIds);
+      }
     } catch {
       setScope('ALL');
       setScopeTenantIds([]);
     }
     setTenantSearch('');
     try {
-      setTenantOptions(platformAdminService.listTenants('', '', '').map((t) => ({ id: t.id, name: t.name, code: t.code })));
+      if (central) {
+        const tenants = await centralPlatformClient.listTenants();
+        setTenantOptions((tenants as any[]).map((t) => ({ id: t.id, name: t.name, code: t.code })));
+      } else {
+        setTenantOptions(platformAdminService.listTenants('', '', '').map((t) => ({ id: t.id, name: t.name, code: t.code })));
+      }
     } catch {
       setTenantOptions([]);
     }
     setScopeTarget(staff);
   };
 
-  const handleSaveScope = () => {
+  const handleSaveScope = async () => {
     if (!scopeTarget) return;
-    if (!requireLocalStaffAction('نطاق البيانات')) return;
     try {
-      platformAdminService.setStaffDataScope(scopeTarget.id, scope, scope === 'LIMITED' ? scopeTenantIds : []);
+      if (getCentralDataSourceState().active) {
+        await centralPlatformClient.setStaffDataScope(scopeTarget.id, scope, scope === 'LIMITED' ? scopeTenantIds : []);
+      } else {
+        platformAdminService.setStaffDataScope(scopeTarget.id, scope, scope === 'LIMITED' ? scopeTenantIds : []);
+      }
       toast.success('تم تحديث نطاق البيانات للموظف.');
       setScopeTarget(null);
       loadStaff();
@@ -688,11 +725,14 @@ export const PlatformStaffPage: React.FC = () => {
     }
   };
 
-  const handleResetStaffMfa = (staff: PlatformStaff) => {
-    if (!requireLocalStaffAction('إعادة تعيين المصادقة الثنائية')) return;
+  const handleResetStaffMfa = async (staff: PlatformStaff) => {
     if (!window.confirm(`إعادة تعيين المصادقة الثنائية للموظف "${staff.fullName}"؟ سيحتاج إلى إعدادها من جديد.`)) return;
     try {
-      platformAdminService.resetStaffMfa(staff.id);
+      if (getCentralDataSourceState().active) {
+        await centralPlatformClient.resetStaffMfa(staff.id);
+      } else {
+        platformAdminService.resetStaffMfa(staff.id);
+      }
       toast.success('تمت إعادة تعيين المصادقة الثنائية.');
       loadMfa();
       loadStaff();
@@ -703,7 +743,9 @@ export const PlatformStaffPage: React.FC = () => {
 
   const handleStartMfaEnrollment = async () => {
     try {
-      const setup = await platformAdminService.startMfaEnrollmentForStaffSelf();
+      const setup = getCentralDataSourceState().active
+        ? await centralPlatformClient.startOwnMfaSetup().then((r) => ({ secret: r.secret, uri: r.provisioningUri, backupCodes: r.backupCodes }))
+        : await platformAdminService.startMfaEnrollmentForStaffSelf();
       // Service contract: { secret, uri (otpauth://), backupCodes }.
       const otpauth = setup.uri?.startsWith('otpauth://')
         ? setup.uri
@@ -725,7 +767,8 @@ export const PlatformStaffPage: React.FC = () => {
 
   const handleConfirmMfaEnrollment = async () => {
     try {
-      await platformAdminService.confirmMfaForStaffSelf(mfaCode);
+      if (getCentralDataSourceState().active) await centralPlatformClient.confirmOwnMfa(mfaCode);
+      else await platformAdminService.confirmMfaForStaffSelf(mfaCode);
       toast.success('تم تفعيل المصادقة الثنائية لحسابك.');
       setMfaEnrollOpen(false);
       setMfaSetup(null);
@@ -737,7 +780,8 @@ export const PlatformStaffPage: React.FC = () => {
 
   const handleDisableMfa = async () => {
     try {
-      await platformAdminService.disableMfaForStaffSelf(mfaDisableCode);
+      if (getCentralDataSourceState().active) await centralPlatformClient.disableOwnMfa(mfaDisableCode);
+      else await platformAdminService.disableMfaForStaffSelf(mfaDisableCode);
       toast.success('تم تعطيل المصادقة الثنائية لحسابك.');
       setMfaDisableOpen(false);
       setMfaDisableCode('');
@@ -849,22 +893,16 @@ export const PlatformStaffPage: React.FC = () => {
 
       {/* ─── TAB: Logins ───────────────────────────────────────────────── */}
       {tab === 'logins' && (
-        centralActive ? (
-          <CentralUnsupportedNotice feature="سجل محاولات دخول الموظفين" />
-        ) : (
-          <LoginsTab
-            failedOnly={failedOnly}
-            onFailedOnlyChange={setFailedOnly}
-            logins={logins}
-          />
-        )
+        <LoginsTab
+          failedOnly={failedOnly}
+          onFailedOnlyChange={setFailedOnly}
+          logins={logins}
+        />
       )}
 
       {/* ─── TAB: Security / MFA ───────────────────────────────────────── */}
       {tab === 'security' && (
-        centralActive ? (
-          <CentralUnsupportedNotice feature="المصادقة الثنائية (MFA) وامتثال الموظفين" />
-        ) : (
+        (
           <SecurityTab
           mfaStatus={mfaStatus}
           mfaCompliance={mfaCompliance}

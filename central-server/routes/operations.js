@@ -1,5 +1,7 @@
 'use strict';
 const express = require('express');
+const { requireApprovalFor } = require('../lib/approvalGate');
+
 const crypto = require('crypto');
 const { getDb } = require('../lib/db');
 const { nowIso } = require('../lib/time');
@@ -68,6 +70,213 @@ function mapMaintenanceWindowRow(row) {
     updatedAt: row.updated_at,
   };
 }
+
+// ── Sensitive-operation approvals (two-person rule) ────────────────────────
+function mapApprovalRow(row) {
+  let payload = {};
+  try { payload = JSON.parse(row.op_payload || '{}'); } catch { /* keep empty */ }
+  return {
+    id: row.id,
+    opType: row.op_type,
+    opPayload: payload,
+    tenantId: row.tenant_id ?? null,
+    requestedBy: row.requested_by_name || row.requested_by,
+    requestedById: row.requested_by,
+    approvedBy: row.decided_by_name || row.decided_by || undefined,
+    status: row.status,
+    notes: row.notes ?? undefined,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+router.get(
+  '/approvals',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.operations.view']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const status = req.query.status ? String(req.query.status) : null;
+      const scoped = await getScopedTenantIds(req);
+      let sql = 'SELECT * FROM platform_op_approvals WHERE 1=1';
+      const params = [];
+      if (status) { sql += ' AND status = ?'; params.push(status); }
+      if (Array.isArray(scoped)) {
+        // Limited-scope staff see only approvals tied to their tenants (fail closed).
+        if (!scoped.length) return res.json({ data: [], requestId: req.requestId });
+        sql += ` AND tenant_id IN (${scoped.map(() => '?').join(',')})`;
+        params.push(...scoped.map(String));
+      }
+      sql += ' ORDER BY created_at DESC LIMIT 500';
+      const rows = await db.all(sql, params);
+      res.json({ data: rows.map(mapApprovalRow), requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+router.post(
+  '/approvals',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.operations.create', 'platform.operations.approve']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const { opType, opPayload, tenantId } = req.body || {};
+      if (!opType || typeof opType !== 'string' || opType.length > 100) {
+        return res.status(400).json({ error: 'opType is required' });
+      }
+      if (tenantId && !(await assertTenantAccess(req, res, String(tenantId)))) return;
+      const id = `opa_${crypto.randomBytes(6).toString('hex')}`;
+      const now = nowIso();
+      await db.run(
+        `INSERT INTO platform_op_approvals (id, op_type, op_payload, tenant_id, requested_by, requested_by_name, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`,
+        [id, opType, JSON.stringify(opPayload ?? {}), tenantId ?? null, req.platformUser.id, req.platformUser.full_name ?? null, now, now]
+      );
+      await recordAuditEvent({
+        actorId: req.platformUser.id, actorName: req.platformUser.full_name,
+        action: 'OP_APPROVAL_REQUESTED', resourceType: 'platform_op_approvals', resourceId: id,
+        afterData: { opType, tenantId: tenantId ?? null }, ipAddress: req.ip, userAgent: req.headers['user-agent'],
+      });
+      const row = await db.get('SELECT * FROM platform_op_approvals WHERE id = ?', [id]);
+      res.status(201).json({ data: mapApprovalRow(row), requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+function decideApproval(decision) {
+  return async (req, res, next) => {
+    try {
+      const db = getDb();
+      const row = await db.get('SELECT * FROM platform_op_approvals WHERE id = ?', [req.params.id]);
+      if (!row) return res.status(404).json({ error: 'Approval request not found' });
+      if (row.tenant_id && !(await assertTenantAccess(req, res, row.tenant_id))) return;
+      if (row.status !== 'PENDING') return res.status(409).json({ error: `Request already ${row.status}` });
+
+      // Two-person rule: the requester cannot decide their own request unless
+      // an explicit policy for this operation allows self-approval.
+      if (row.requested_by === req.platformUser.id) {
+        const policy = await db.get('SELECT allow_self_approval FROM platform_approval_policies WHERE operation_code = ?', [row.op_type]);
+        if (!policy || !policy.allow_self_approval) {
+          return res.status(403).json({ error: 'Requester cannot approve or reject their own request' });
+        }
+      }
+
+      const notes = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 1000) : null;
+      const now = nowIso();
+
+      // Multi-approver policies: record this approver's vote and only finalise once enough
+      // distinct approvers agreed. A rejection is final immediately.
+      if (decision === 'APPROVED') {
+        const pol = await db.get('SELECT min_approvals FROM platform_approval_policies WHERE operation_code = ?', [row.op_type]);
+        const needed = Math.max(1, Number(pol?.min_approvals) || 1);
+        if (needed > 1) {
+          await db.exec(`CREATE TABLE IF NOT EXISTS platform_op_approval_decisions (
+            approval_id TEXT NOT NULL, decided_by TEXT NOT NULL, decided_by_name TEXT, notes TEXT, created_at TEXT NOT NULL,
+            PRIMARY KEY (approval_id, decided_by))`);
+          const vote = await db.run(
+            `INSERT OR IGNORE INTO platform_op_approval_decisions (approval_id, decided_by, decided_by_name, notes, created_at) VALUES (?, ?, ?, ?, ?)`,
+            [row.id, req.platformUser.id, req.platformUser.full_name ?? null, notes, now]
+          );
+          if (vote && vote.changes === 0) return res.status(409).json({ error: 'You already approved this request' });
+          const { c } = await db.get('SELECT COUNT(*) AS c FROM platform_op_approval_decisions WHERE approval_id = ?', [row.id]);
+          await recordAuditEvent({
+            actorId: req.platformUser.id, actorName: req.platformUser.full_name,
+            action: 'OP_APPROVAL_VOTE', resourceType: 'platform_op_approvals', resourceId: row.id,
+            afterData: { opType: row.op_type, votes: c, needed }, ipAddress: req.ip, userAgent: req.headers['user-agent'],
+          });
+          if (c < needed) {
+            return res.json({ data: { ...mapApprovalRow(row), votes: c, minApprovals: needed }, requestId: req.requestId });
+          }
+        }
+      }
+      // Conditional update makes the decision atomic against concurrent approvers.
+      const result = await db.run(
+        `UPDATE platform_op_approvals SET status = ?, decided_by = ?, decided_by_name = ?, decided_at = ?, notes = ?, updated_at = ?
+         WHERE id = ? AND status = 'PENDING'`,
+        [decision, req.platformUser.id, req.platformUser.full_name ?? null, now, notes, now, row.id]
+      );
+      if (result && result.changes === 0) return res.status(409).json({ error: 'Request was already decided' });
+      await recordAuditEvent({
+        actorId: req.platformUser.id, actorName: req.platformUser.full_name,
+        action: decision === 'APPROVED' ? 'OP_APPROVAL_APPROVED' : 'OP_APPROVAL_REJECTED',
+        resourceType: 'platform_op_approvals', resourceId: row.id,
+        beforeData: { status: 'PENDING' }, afterData: { status: decision, opType: row.op_type, notes },
+        ipAddress: req.ip, userAgent: req.headers['user-agent'],
+      });
+      const updated = await db.get('SELECT * FROM platform_op_approvals WHERE id = ?', [row.id]);
+      res.json({ data: mapApprovalRow(updated), requestId: req.requestId });
+    } catch (err) { next(err); }
+  };
+}
+
+const GATED_OPERATIONS = ['LICENSE_REVOKE', 'DEVICE_REVOKE', 'TENANT_SUSPEND', 'API_KEY_ROTATE', 'PAGE_CONTROLS_RESTORE', 'DEVICE_LOCK', 'TENANT_USER_DELETE'];
+
+router.get(
+  '/approval-policies',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.operations.view', 'platform.operations.approve', 'platform.settings.view']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const rows = await db.all('SELECT * FROM platform_approval_policies');
+      const byCode = new Map(rows.map((r) => [r.operation_code, r]));
+      res.json({
+        data: GATED_OPERATIONS.map((code) => {
+          const r = byCode.get(code);
+          return {
+            operationCode: code,
+            mode: r?.mode || 'DIRECT',
+            allowSelfApproval: Boolean(r?.allow_self_approval),
+            expiresAfterHours: r?.expires_after_hours ?? 24,
+            minApprovals: r?.min_approvals ?? 1,
+          };
+        }),
+        requestId: req.requestId,
+      });
+    } catch (err) { next(err); }
+  }
+);
+
+router.put(
+  '/approval-policies/:code',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.settings.update']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const code = String(req.params.code);
+      if (!GATED_OPERATIONS.includes(code)) return res.status(404).json({ error: 'Operation is not gateable' });
+      const { mode, allowSelfApproval, expiresAfterHours } = req.body || {};
+      const minApprovals = req.body?.minApprovals === undefined ? 1 : Number(req.body.minApprovals);
+      if (!Number.isInteger(minApprovals) || minApprovals < 1 || minApprovals > 5) return res.status(400).json({ error: 'minApprovals must be 1-5' });
+      if (!['DIRECT', 'APPROVAL', 'DISABLED'].includes(mode)) return res.status(400).json({ error: 'mode must be DIRECT, APPROVAL or DISABLED' });
+      const ttl = expiresAfterHours === undefined ? 24 : Number(expiresAfterHours);
+      if (!Number.isInteger(ttl) || ttl < 1 || ttl > 720) return res.status(400).json({ error: 'expiresAfterHours must be 1-720' });
+      const now = nowIso();
+      const before = await db.get('SELECT mode FROM platform_approval_policies WHERE operation_code = ?', [code]);
+      await db.run(
+        `INSERT INTO platform_approval_policies (id, operation_code, mode, allow_self_approval, expires_after_hours, min_approvals, updated_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(operation_code) DO UPDATE SET mode = excluded.mode, allow_self_approval = excluded.allow_self_approval,
+           expires_after_hours = excluded.expires_after_hours, min_approvals = excluded.min_approvals, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+        [`apol_${crypto.randomBytes(6).toString('hex')}`, code, mode, allowSelfApproval ? 1 : 0, ttl, minApprovals, req.platformUser.id, now, now]
+      );
+      await recordAuditEvent({
+        actorId: req.platformUser.id, actorName: req.platformUser.full_name,
+        action: 'OP_APPROVAL_POLICY_CHANGED', resourceType: 'platform_approval_policies', resourceId: code,
+        beforeData: { mode: before?.mode || 'DIRECT' }, afterData: { mode, allowSelfApproval: Boolean(allowSelfApproval), expiresAfterHours: ttl, minApprovals },
+        ipAddress: req.ip, userAgent: req.headers['user-agent'],
+      });
+      res.json({ data: { operationCode: code, mode, allowSelfApproval: Boolean(allowSelfApproval), expiresAfterHours: ttl, minApprovals }, requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+router.post('/approvals/:id/approve', authenticatePlatformUser, requirePlatformPermission(['platform.operations.approve']), decideApproval('APPROVED'));
+router.post('/approvals/:id/reject', authenticatePlatformUser, requirePlatformPermission(['platform.operations.approve']), decideApproval('REJECTED'));
+
 
 router.get(
   '/maintenance-windows',

@@ -1,3 +1,4 @@
+import { financialFieldVisibility } from '../auth/sensitiveFields';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../auth/AuthService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
@@ -104,6 +105,7 @@ export class RestaurantFoodCostService {
 
   public getReport(days = 30): FoodCostReport {
     this.requirePermission('restaurant.view');
+    if (!financialFieldVisibility().cost) throw new Error('ليست لديك صلاحية عرض التكاليف (finance.cost.view).');
     const window = Math.min(Math.max(Math.floor(days) || 30, 1), 365);
     const settings = this.getSettings();
     const rows = this.db.query<any>(
@@ -122,7 +124,7 @@ export class RestaurantFoodCostService {
       else byProduct.set(r.productId, { productName: r.productName, oldCost: Number(r.oldCost), newCost: Number(r.newCost), changedAt: r.changedAt });
     }
 
-    const recipes = this.recipes.getRecipes({ onlyActive: true });
+    const recipes = this.recipes.getRecipesWithCost({ onlyActive: true });
     const changes: IngredientCostChange[] = [];
     for (const [productId, c] of byProduct) {
       if (c.oldCost === c.newCost) continue;

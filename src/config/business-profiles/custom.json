@@ -43,7 +43,6 @@
       "restaurant_reservations",
       "restaurant_delivery",
       "restaurant_delivery_dispatch",
-      "restaurant_external_delivery",
       "restaurant_crm",
       "restaurant_loyalty",
       "restaurant_coupons",

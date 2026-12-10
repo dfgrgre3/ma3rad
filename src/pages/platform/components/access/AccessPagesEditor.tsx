@@ -1,5 +1,5 @@
 import React from 'react';
-import { Eye, EyeOff, Layers, Lock, MonitorSmartphone, RotateCcw, Save, Search, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Eye, EyeOff, Layers, Lock, MonitorSmartphone, RotateCcw, Save, Search, Sparkles } from 'lucide-react';
 import type { TenantPage, TenantPageGroup } from '../../../../config/tenantPageCatalog';
 import { listTenantPageGroups, listTenantPages } from '../../../../config/tenantPageCatalog';
 import type { FeatureConfigData } from './featureConfigDraft';
@@ -69,6 +69,8 @@ export const AccessPagesEditor: React.FC<AccessPagesEditorProps> = ({
   const [loaded, setLoaded] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [search, setSearch] = React.useState('');
+  const [statusFilter, setStatusFilter] = React.useState<'all' | 'visible' | 'hidden' | 'restricted'>('all');
+  const [expandedGroups, setExpandedGroups] = React.useState<Set<string>>(() => new Set());
   const [pagePermTarget, setPagePermTarget] = React.useState<TenantPage | null>(null);
 
   const pageGroups = React.useMemo(defaultPageGroups, []);
@@ -128,17 +130,55 @@ export const AccessPagesEditor: React.FC<AccessPagesEditorProps> = ({
   }, [pageGroups, draft.hiddenMenus, gating, permissionHiddenPaths, hasRestrictions]);
 
   const term = search.trim().toLowerCase();
+  const isFiltering = Boolean(term) || statusFilter !== 'all';
   const filteredGroups = React.useMemo(() => {
-    if (!term) return pageGroups;
     return pageGroups
       .map((group) => ({
         ...group,
-        pages: group.pages.filter(
-          (page) => page.path.toLowerCase().includes(term) || page.label.toLowerCase().includes(term)
-        ),
+        pages: group.pages.filter((page) => {
+          if (term && !page.path.toLowerCase().includes(term) && !page.label.toLowerCase().includes(term)) {
+            return false;
+          }
+          if (statusFilter !== 'all') {
+            const v = visibility.get(page.path);
+            if (statusFilter === 'visible' && v?.status !== 'visible') return false;
+            if (statusFilter === 'hidden' && v?.status === 'visible') return false;
+            if (statusFilter === 'restricted' && !v?.restricted) return false;
+          }
+          return true;
+        }),
       }))
       .filter((group) => group.pages.length > 0);
-  }, [pageGroups, term]);
+  }, [pageGroups, term, statusFilter, visibility]);
+
+  const toggleGroup = (groupId: string) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+  };
+
+  const toggleAllGroups = () => {
+    if (expandedGroups.size >= filteredGroups.length) {
+      setExpandedGroups(new Set());
+    } else {
+      setExpandedGroups(new Set(filteredGroups.map((g) => g.id)));
+    }
+  };
+
+  const setGroupVisibility = (group: TenantPageGroup, visible: boolean) => {
+    setDraft((current) => {
+      const hiddenMenus = new Set(current.hiddenMenus);
+      for (const page of group.pages) {
+        if (visible) hiddenMenus.delete(page.path);
+        else hiddenMenus.add(page.path);
+      }
+      return { ...current, hiddenMenus };
+    });
+    toast.success(visible ? 'تم إظهار صفحات القسم في المسودة' : 'تم إخفاء صفحات القسم في المسودة', group.label);
+  };
 
   const pagePermCodes = React.useCallback(
     (path: string) => new Set(permissionsForPagePath(path).map((perm) => perm.code)),
@@ -226,12 +266,37 @@ export const AccessPagesEditor: React.FC<AccessPagesEditorProps> = ({
               'الإعدادات تُحفظ على السيرفر المركزي وتصل للعميل عبر التكوين الموقّع — الإخفاء يخفي القائمة والمسار معًا، وقيود القدرات تعطّل التعديل/الحذف/التصدير داخل الصفحة.'}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10.5px] font-bold">
-            <span className="rounded-full bg-success-soft px-2.5 py-1 text-success">{counts.visible} ظاهرة</span>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('all')}
+              className={`rounded-full px-2.5 py-1 transition ${statusFilter === 'all' ? 'bg-ink text-surface' : 'bg-surface-sunken text-ink-secondary hover:bg-line'}`}
+            >
+              الكل ({visibility.size})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter((prev) => (prev === 'visible' ? 'all' : 'visible'))}
+              className={`rounded-full px-2.5 py-1 transition ${statusFilter === 'visible' ? 'bg-success text-white' : 'bg-success-soft text-success hover:opacity-85'}`}
+            >
+              {counts.visible} ظاهرة
+            </button>
             {counts.restricted > 0 && (
-              <span className="rounded-full bg-accent-soft px-2.5 py-1 text-primary">{counts.restricted} بقيود</span>
+              <button
+                type="button"
+                onClick={() => setStatusFilter((prev) => (prev === 'restricted' ? 'all' : 'restricted'))}
+                className={`rounded-full px-2.5 py-1 transition ${statusFilter === 'restricted' ? 'bg-primary text-white' : 'bg-accent-soft text-primary hover:opacity-85'}`}
+              >
+                {counts.restricted} بقيود
+              </button>
             )}
             {counts.hidden > 0 && (
-              <span className="rounded-full bg-danger-soft px-2.5 py-1 text-danger">{counts.hidden} مخفية</span>
+              <button
+                type="button"
+                onClick={() => setStatusFilter((prev) => (prev === 'hidden' ? 'all' : 'hidden'))}
+                className={`rounded-full px-2.5 py-1 transition ${statusFilter === 'hidden' ? 'bg-danger text-white' : 'bg-danger-soft text-danger hover:opacity-85'}`}
+              >
+                {counts.hidden} مخفية
+              </button>
             )}
             {dirty && <span className="rounded-full bg-warning-soft px-2.5 py-1 text-warning">تغييرات غير محفوظة</span>}
           </div>
@@ -246,6 +311,11 @@ export const AccessPagesEditor: React.FC<AccessPagesEditorProps> = ({
               className={`${inputClass} w-56 py-1.5 pl-3 pr-8 text-[11.5px]`}
             />
           </div>
+          {!isFiltering && filteredGroups.length > 0 && (
+            <Button variant="ghost" size="sm" onClick={toggleAllGroups}>
+              {expandedGroups.size >= filteredGroups.length ? 'طي الكل' : 'توسيع الكل'}
+            </Button>
+          )}
           <Button variant="ghost" size="sm" onClick={reset} disabled={!dirty || saving} leadingIcon={<RotateCcw className="h-3.5 w-3.5" />}>
             تراجع
           </Button>
@@ -273,40 +343,74 @@ export const AccessPagesEditor: React.FC<AccessPagesEditorProps> = ({
         <div className="grid gap-3 lg:grid-cols-2">
           {filteredGroups.map((group) => {
             const visibleInGroup = group.pages.filter((page) => visibility.get(page.path)?.status === 'visible').length;
+            const isExpanded = isFiltering || expandedGroups.has(group.id);
             return (
               <div key={group.id} className="overflow-hidden rounded-2xl border border-line bg-surface shadow-sm">
                 <div className="flex items-center justify-between border-b border-line bg-surface-muted px-3.5 py-2.5">
-                  <p className="text-[12px] font-black text-ink">{group.label}</p>
-                  <span className="text-[10px] font-semibold text-muted">
-                    {visibleInGroup}/{group.pages.length} متاحة
-                  </span>
-                </div>
-                <div className="divide-y divide-line/60">
-                  {group.pages.map((page) => {
-                    const v = visibility.get(page.path);
-                    const meta = STATUS_META[v?.status ?? 'visible'];
-                    const hasPagePerms = draft.featurePerms.has(page.path) || v?.restricted;
-                    return (
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.id)}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-right"
+                  >
+                    {isExpanded ? (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-muted" />
+                    ) : (
+                      <ChevronLeft className="h-4 w-4 shrink-0 text-muted" />
+                    )}
+                    <p className="truncate text-[12px] font-black text-ink">{group.label}</p>
+                    <span className="shrink-0 text-[10px] font-semibold text-muted">
+                      ({visibleInGroup}/{group.pages.length} متاحة)
+                    </span>
+                  </button>
+                  {canManage && (
+                    <div className="flex shrink-0 items-center gap-1">
                       <button
-                        key={page.path}
                         type="button"
-                        onClick={() => setPagePermTarget(page)}
-                        className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-right transition hover:bg-surface-muted/70"
+                        onClick={() => setGroupVisibility(group, true)}
+                        className="rounded-md px-2 py-0.5 text-[10px] font-bold text-success hover:bg-success-soft"
+                        title="إظهار كل صفحات القسم"
                       >
-                        <span className="min-w-0">
-                          <span className={`block truncate text-[11.5px] font-semibold ${v?.status === 'visible' ? 'text-ink' : 'text-muted line-through'}`}>
-                            {page.label}
-                          </span>
-                          <span className="block truncate font-mono text-[9px] text-muted" dir="ltr">{page.path}</span>
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          {hasPagePerms && <Lock className="h-3 w-3 text-warning" />}
-                          <StatusBadge value={v?.status ?? 'visible'} label={meta.label} />
-                        </span>
+                        إظهار الكل
                       </button>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        onClick={() => setGroupVisibility(group, false)}
+                        className="rounded-md px-2 py-0.5 text-[10px] font-bold text-danger hover:bg-danger-soft"
+                        title="إخفاء كل صفحات القسم"
+                      >
+                        إخفاء الكل
+                      </button>
+                    </div>
+                  )}
                 </div>
+                {isExpanded && (
+                  <div className="divide-y divide-line/60">
+                    {group.pages.map((page) => {
+                      const v = visibility.get(page.path);
+                      const meta = STATUS_META[v?.status ?? 'visible'];
+                      const hasPagePerms = draft.featurePerms.has(page.path) || v?.restricted;
+                      return (
+                        <button
+                          key={page.path}
+                          type="button"
+                          onClick={() => setPagePermTarget(page)}
+                          className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-right transition hover:bg-surface-muted/70"
+                        >
+                          <span className="min-w-0">
+                            <span className={`block truncate text-[11.5px] font-semibold ${v?.status === 'visible' ? 'text-ink' : 'text-muted line-through'}`}>
+                              {page.label}
+                            </span>
+                            <span className="block truncate font-mono text-[9px] text-muted" dir="ltr">{page.path}</span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            {hasPagePerms && <Lock className="h-3 w-3 text-warning" />}
+                            <StatusBadge value={v?.status ?? 'visible'} label={meta.label} />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
           })}

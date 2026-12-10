@@ -22,8 +22,8 @@ export const IncidentsTab: React.FC<IncidentsTabProps> = ({ incidents, canManage
       </h3>
       <Button
         size="sm"
-        disabled={!canManageSecurity || isCentral}
-        onClick={() => { if (!canManageSecurity || isCentral) return; onOpenIncidentModal(); }}
+        disabled={!canManageSecurity}
+        onClick={() => { if (!canManageSecurity) return; onOpenIncidentModal(); }}
         leadingIcon={<ShieldAlert className="h-4 w-4" />}
       >
         تسجيل بلاغ أمني يدوي
@@ -106,7 +106,7 @@ export const IncidentsTab: React.FC<IncidentsTabProps> = ({ incidents, canManage
                       حظر IP
                     </Button>
                   )}
-                  {inc.status !== 'RESOLVED' && !isCentral && (
+                  {inc.status !== 'RESOLVED' && (
                     <Button
                       size="sm"
                       variant="secondary"

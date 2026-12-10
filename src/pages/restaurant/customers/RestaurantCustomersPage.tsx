@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Users, Plus, Pencil, EyeOff, Eye, RefreshCw, Send, PlusCircle, MinusCircle } from 'lucide-react';
+import { Users, Plus, Pencil, EyeOff, Eye, RefreshCw, Send, PlusCircle, MinusCircle, MessageCircle, History } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -18,10 +18,10 @@ import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { createRoutedRestaurantCrmService, createRoutedRestaurantEngagementService } from '../../../services/domains/restaurant/restaurantCrmLanOps';
 
-type DetailTab = 'info' | 'orders' | 'invoices' | 'favorites' | 'loyalty' | 'contacts';
+type DetailTab = 'info' | 'orders' | 'invoices' | 'favorites' | 'loyalty' | 'coupons' | 'feedback' | 'contacts';
 const TABS: Array<[DetailTab, string]> = [
   ['info', 'البيانات'], ['orders', 'الطلبات'], ['invoices', 'الفواتير'],
-  ['favorites', 'المفضلات'], ['loyalty', 'الولاء والرصيد'], ['contacts', 'سجل التواصل'],
+  ['favorites', 'المفضلات'], ['loyalty', 'الولاء والرصيد'], ['coupons', 'الكوبونات المستخدمة'], ['feedback', 'الشكاوى والتقييمات'], ['contacts', 'سجل التواصل'],
 ];
 const CHANNEL_LABEL: Record<ContactChannel, string> = { CALL: 'اتصال', WHATSAPP: 'واتساب', SMS: 'رسالة نصية', EMAIL: 'بريد إلكتروني', VISIT: 'زيارة' };
 const MODE_LABEL: Record<string, string> = { DINE_IN: 'صالة', TAKEAWAY: 'سفري', DELIVERY: 'توصيل', COUNTER: 'كاونتر' };
@@ -53,6 +53,7 @@ export const RestaurantCustomersPage: React.FC = () => {
   const [tab, setTab] = useState<DetailTab>('info');
   const [rewardsList, setRewardsList] = useState<LoyaltyReward[]>([]);
   const [rewardTarget, setRewardTarget] = useState<LoyaltyReward | null>(null);
+  const [profileForm, setProfileForm] = useState<{ allergies: string; foodPreferences: string } | null>(null);
 
   const load = () => {
     try { setRows(crm.getCustomers(search || undefined, showHidden)); setError(null); }
@@ -66,6 +67,25 @@ export const RestaurantCustomersPage: React.FC = () => {
     try { setDetail(crm.getCustomerDetail(customerId)); setRewardsList(crm.getRewards().filter((r) => r.isActive)); setTab(nextTab); }
     catch (e) { toast.error(e instanceof Error ? e.message : 'تعذر فتح العميل.'); }
   };
+  const saveProfile = async () => {
+    if (!detail || !profileForm) return;
+    try {
+      await crm.saveCustomerProfile(detail.customer.id, profileForm);
+      toast.success('تم حفظ الحساسية والتفضيلات.');
+      setProfileForm(null); refreshDetail();
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل الحفظ.'); }
+  };
+
+  const quickWhatsapp = async (name: string, id: string, phone: string) => {
+    const digits = phone.replace(/[^\d]/g, '');
+    if (!digits) { toast.error('لا يوجد رقم هاتف لهذا العميل.'); return; }
+    try {
+      await crm.logContact(id, 'WHATSAPP', 'واتساب', `فتح محادثة واتساب مع ${name}`);
+      window.open(`https://wa.me/${digits}`, '_blank');
+      refreshDetail();
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل.'); }
+  };
+
   const refreshDetail = () => { if (detail) openDetail(detail.customer.id, tab); };
 
   const saveCustomer = async () => {
@@ -142,6 +162,8 @@ export const RestaurantCustomersPage: React.FC = () => {
           <Button size="sm" variant="ghost" title="إضافة نقاط" onClick={() => setPointsForm({ customerId: r.id, name: r.name, points: 0, type: 'EARN', notes: '' })}><PlusCircle className="h-3.5 w-3.5 text-success" /></Button>
           <Button size="sm" variant="ghost" title="خصم نقاط" onClick={() => setPointsForm({ customerId: r.id, name: r.name, points: 0, type: 'REDEEM', notes: '' })}><MinusCircle className="h-3.5 w-3.5 text-warning" /></Button>
           <Button size="sm" variant="ghost" title="إرسال رسالة" onClick={() => openMessage(r.name, r.id, r.phone, r.email)}><Send className="h-3.5 w-3.5" /></Button>
+          <Button size="sm" variant="ghost" title="واتساب" disabled={!r.phone} onClick={() => quickWhatsapp(r.name, r.id, r.phone)}><MessageCircle className="h-3.5 w-3.5 text-success" /></Button>
+          <Button size="sm" variant="ghost" title="سجل التواصل" onClick={() => openDetail(r.id, 'contacts')}><History className="h-3.5 w-3.5" /></Button>
           <Button size="sm" variant="ghost" title="تعديل" onClick={() => {
             try { const c = crm.getCustomerDetail(r.id).customer; setForm({ id: c.id, name: c.name, phone: c.phone ?? '', email: c.email ?? '', address: c.address ?? '', city: c.city ?? '', notes: c.notes ?? '' }); }
             catch (e) { toast.error(e instanceof Error ? e.message : 'فشل.'); }
@@ -211,6 +233,22 @@ export const RestaurantCustomersPage: React.FC = () => {
                   <div><span className="text-muted">البريد: </span>{c.email || '—'}</div>
                   <div><span className="text-muted">العنوان: </span>{[c.address, c.city].filter(Boolean).join('، ') || '—'}</div>
                 </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <Card><div className="text-[11px] text-muted">إجمالي المشتريات</div><div className="font-extrabold text-primary">{fmt(detail.totalSpent)}</div></Card>
+                  <Card><div className="text-[11px] text-muted">متوسط الفاتورة</div><div className="font-extrabold">{fmt(detail.avgInvoice)}</div></Card>
+                  <Card><div className="text-[11px] text-muted">نقاط الولاء</div><div className="font-extrabold">{detail.loyaltyPoints}</div></Card>
+                </div>
+                <div className="rounded-lg border border-danger-border bg-danger-soft/40 p-2">
+                  <div className="mb-1 flex items-center justify-between text-xs font-bold text-danger">
+                    <span>الحساسية الغذائية المعلنة</span>
+                    <Button size="sm" variant="ghost" onClick={() => setProfileForm({ ...detail.profile })}>تعديل</Button>
+                  </div>
+                  <div className="text-xs">{detail.profile.allergies || 'لم يُعلن عن حساسية.'}</div>
+                </div>
+                <div className="rounded-lg bg-muted/10 p-2">
+                  <div className="mb-1 text-xs font-bold text-muted">تفضيلات الطعام</div>
+                  <div className="text-xs">{detail.profile.foodPreferences || 'لا توجد تفضيلات مسجلة.'}</div>
+                </div>
                 <div><div className="mb-1 text-xs font-bold text-muted">الملاحظات</div><div className="rounded-lg bg-muted/10 p-2 text-xs">{c.notes || 'لا توجد ملاحظات.'}</div></div>
               </div>
             )}
@@ -256,6 +294,22 @@ export const RestaurantCustomersPage: React.FC = () => {
                   ]} />
                 </div>
               </div>
+            )}
+            {tab === 'coupons' && (
+              <DataTable ariaLabel="الكوبونات المستخدمة" rowKey={(x) => `${x.code}-${x.createdAt}`} rows={detail.couponUses} emptyTitle="لم يستخدم أي كوبون" columns={[
+                { key: 'c', header: 'الكوبون', render: (x) => <span className="font-mono font-bold">{x.code}</span> },
+                { key: 'd', header: 'قيمة الخصم', align: 'end', render: (x) => fmt(x.discount) },
+                { key: 't', header: 'التاريخ', render: (x) => new Date(x.createdAt).toLocaleString('ar-EG') },
+              ]} />
+            )}
+            {tab === 'feedback' && (
+              <DataTable ariaLabel="شكاوى وتقييمات العميل" rowKey={(x) => x.id} rows={detail.feedback} emptyTitle="لا توجد تقييمات أو شكاوى" columns={[
+                { key: 'r', header: 'التقييم', render: (x) => `${'★'.repeat(x.rating)}${'☆'.repeat(5 - x.rating)}` },
+                { key: 'sub', header: 'طعام/خدمة/سرعة/نظافة', render: (x) => [x.foodRating, x.serviceRating, x.speedRating, x.cleanlinessRating].map((v) => v ?? '—').join(' / ') },
+                { key: 'k', header: 'النوع', render: (x) => (x.isComplaint ? `شكوى (${x.status})` : 'تقييم') },
+                { key: 'm', header: 'التعليق', render: (x) => x.comment ?? '—' },
+                { key: 'd', header: 'التاريخ', render: (x) => new Date(x.createdAt).toLocaleString('ar-EG') },
+              ]} />
             )}
             {tab === 'contacts' && (
               <DataTable ariaLabel="سجل التواصل" rowKey={(x) => x.id} rows={detail.contacts} emptyTitle="لا يوجد سجل تواصل" columns={[
@@ -307,6 +361,16 @@ export const RestaurantCustomersPage: React.FC = () => {
           <div className="space-y-3">
             <FormField label="عدد النقاط" required><input type="number" min={1} className={inputCls} value={pointsForm.points} onChange={(e) => setPointsForm({ ...pointsForm, points: Number(e.target.value) })} /></FormField>
             <FormField label="ملاحظات"><input className={inputCls} value={pointsForm.notes} onChange={(e) => setPointsForm({ ...pointsForm, notes: e.target.value })} /></FormField>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!profileForm} onClose={() => setProfileForm(null)} title="الحساسية والتفضيلات" size="md"
+        footer={<><Button variant="secondary" onClick={() => setProfileForm(null)}>إلغاء</Button><Button onClick={saveProfile}>حفظ</Button></>}>
+        {profileForm && (
+          <div className="space-y-3">
+            <FormField label="الحساسية الغذائية المعلنة" hint="مثال: مكسرات، لاكتوز، جلوتين"><textarea className={inputCls} rows={3} value={profileForm.allergies} onChange={(e) => setProfileForm({ ...profileForm, allergies: e.target.value })} /></FormField>
+            <FormField label="تفضيلات الطعام"><textarea className={inputCls} rows={3} value={profileForm.foodPreferences} onChange={(e) => setProfileForm({ ...profileForm, foodPreferences: e.target.value })} /></FormField>
           </div>
         )}
       </Modal>

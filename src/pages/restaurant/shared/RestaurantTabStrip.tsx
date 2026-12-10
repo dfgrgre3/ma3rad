@@ -13,12 +13,13 @@ export const RESTAURANT_TAB_GROUPS = {
     { to: '/restaurant/reports', label: 'التقارير' },
     { to: '/restaurant/orders-analysis', label: 'تحليل الطلبات' },
     { to: '/restaurant/menu-engineering', label: 'ربحية المنيو' },
+    { to: '/restaurant/item-360', label: 'بطاقة الصنف' },
     { to: '/restaurant/branch-comparison', label: 'مقارنة الفروع' },
+    { to: '/restaurant/scheduled-reports', label: 'التقارير المجدولة' },
   ],
   delivery: [
     { to: '/restaurant/delivery', label: 'طلبات التوصيل' },
     { to: '/restaurant/delivery/dispatch', label: 'السائقون' },
-    { to: '/restaurant/external-delivery', label: 'المنصات الخارجية' },
     { to: '/restaurant/integrations', label: 'التكاملات (API)' },
   ],
   settings: [

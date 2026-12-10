@@ -27,11 +27,72 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   { id: 'floor', label: 'خريطة الصالة المصغرة', anyOf: ['restaurant.view'] },
 ];
 
+export interface DashboardItemMeta { id: string; widget: DashboardWidgetId; label: string }
+
+/** Individual cards / charts inside a widget that can be hidden on their own. */
+export const DASHBOARD_ITEMS: DashboardItemMeta[] = [
+  { id: 'kpi.grossSales', widget: 'kpis', label: 'إجمالي المبيعات' },
+  { id: 'kpi.profit', widget: 'kpis', label: 'صافي الربح' },
+  { id: 'kpi.orders', widget: 'kpis', label: 'عدد الطلبات' },
+  { id: 'kpi.avgTicket', widget: 'kpis', label: 'متوسط قيمة الطلب' },
+  { id: 'kpi.cogs', widget: 'kpis', label: 'تكلفة المواد' },
+  { id: 'kpi.margin', widget: 'kpis', label: 'هامش الربح' },
+  { id: 'kpi.customers', widget: 'kpis', label: 'عدد العملاء' },
+  { id: 'kpi.avgTime', widget: 'kpis', label: 'متوسط وقت الطلب' },
+  { id: 'kpi.netSales', widget: 'kpis', label: 'صافي المبيعات' },
+  { id: 'kpi.expenses', widget: 'kpis', label: 'المصروفات' },
+  { id: 'kpi.openOrders', widget: 'kpis', label: 'الطلبات المفتوحة' },
+  { id: 'kpi.topItem', widget: 'kpis', label: 'الأكثر مبيعاً' },
+  { id: 'sales.summary', widget: 'salesAnalysis', label: 'ملخص المبيعات (البطاقات الأربع)' },
+  { id: 'sales.daily', widget: 'salesAnalysis', label: 'مخطط المبيعات اليومية' },
+  { id: 'sales.branch', widget: 'salesAnalysis', label: 'المبيعات حسب الفرع' },
+  { id: 'sales.mode', widget: 'salesAnalysis', label: 'المبيعات حسب نوع الطلب' },
+  { id: 'sales.payment', widget: 'salesAnalysis', label: 'المبيعات حسب وسيلة الدفع' },
+  { id: 'sales.top', widget: 'salesAnalysis', label: 'أفضل 10 منتجات' },
+  { id: 'sales.hour', widget: 'salesAnalysis', label: 'المبيعات حسب الساعة' },
+  { id: 'qa.order', widget: 'quickActions', label: 'طلب جديد' },
+  { id: 'qa.reservation', widget: 'quickActions', label: 'حجز جديد' },
+  { id: 'qa.expense', widget: 'quickActions', label: 'إضافة مصروف' },
+  { id: 'qa.item', widget: 'quickActions', label: 'إضافة صنف' },
+  { id: 'qa.receive', widget: 'quickActions', label: 'استلام مخزون' },
+  { id: 'qa.purchase', widget: 'quickActions', label: 'طلب شراء' },
+  { id: 'qa.customer', widget: 'quickActions', label: 'إضافة عميل' },
+  { id: 'qa.employee', widget: 'quickActions', label: 'إضافة موظف' },
+  { id: 'qa.report', widget: 'quickActions', label: 'تقرير المبيعات' },
+  { id: 'live.new', widget: 'liveOps', label: 'طلبات جديدة' },
+  { id: 'live.preparing', widget: 'liveOps', label: 'قيد التحضير' },
+  { id: 'live.ready', widget: 'liveOps', label: 'جاهزة' },
+  { id: 'live.late', widget: 'liveOps', label: 'متأخرة' },
+  { id: 'live.occupied', widget: 'liveOps', label: 'طاولات مشغولة' },
+  { id: 'live.available', widget: 'liveOps', label: 'طاولات متاحة' },
+  { id: 'live.reservations', widget: 'liveOps', label: 'حجوزات قادمة' },
+  { id: 'menu.chips', widget: 'menuPerformance', label: 'ملخص تصنيفات المنيو' },
+  { id: 'menu.table', widget: 'menuPerformance', label: 'جدول الأصناف' },
+  { id: 'inv.pending', widget: 'inventory', label: 'طلبات شراء معلقة' },
+  { id: 'inv.counts', widget: 'inventory', label: 'جرد به فروق' },
+  { id: 'inv.stagnant', widget: 'inventory', label: 'أصناف راكدة' },
+  { id: 'inv.expired', widget: 'inventory', label: 'دفعات منتهية' },
+  { id: 'inv.expiring', widget: 'inventory', label: 'قريبة من الانتهاء' },
+  { id: 'inv.out', widget: 'inventory', label: 'مواد نفدت' },
+  { id: 'inv.low', widget: 'inventory', label: 'وصلت لحد إعادة الطلب' },
+  { id: 'inv.table', widget: 'inventory', label: 'جدول الأصناف تحت الحد' },
+  { id: 'staff.workforce', widget: 'staff', label: 'الحضور (موجودون/متأخرون/غائبون)' },
+  { id: 'staff.feedback', widget: 'staff', label: 'تقييمات العملاء' },
+  { id: 'staff.table', widget: 'staff', label: 'جدول مبيعات الموظفين' },
+  { id: 'ops.orders', widget: 'operations', label: 'آخر الطلبات' },
+  { id: 'ops.shifts', widget: 'operations', label: 'الورديات المفتوحة' },
+  { id: 'ops.invoices', widget: 'operations', label: 'آخر عمليات البيع' },
+  { id: 'ops.due', widget: 'operations', label: 'فواتير مستحقة' },
+];
+const ALL_ITEM_IDS = new Set(DASHBOARD_ITEMS.map((i) => i.id));
+
 export interface DashboardLayout {
   id: string;
   name: string;
   order: DashboardWidgetId[];
   hidden: DashboardWidgetId[];
+  /** Individually hidden cards/charts (optional: older saved layouts lack it). */
+  hiddenItems?: string[];
 }
 
 export interface DashboardLayoutStore {
@@ -58,6 +119,7 @@ export const normalizeLayout = (layout: DashboardLayout): DashboardLayout => {
     ...layout,
     order,
     hidden: layout.hidden.filter((id, i, arr) => known.has(id) && arr.indexOf(id) === i),
+    hiddenItems: (layout.hiddenItems ?? []).filter((id, i, arr) => ALL_ITEM_IDS.has(id) && arr.indexOf(id) === i),
   };
 };
 

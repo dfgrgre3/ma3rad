@@ -153,6 +153,8 @@ export function createRoutedTrainingService(): RoutedTrainingService {
 
 /** PerformanceService writes (static class). Run on the Host when called from a LAN client. */
 export const HR_PERFORMANCE_LAN_OPS = [
+  'addEvaluationItem',
+  'submitEvaluation',
   'autoCreateEvaluations',
   'autoScoreAllAttendance',
   'createCycle',

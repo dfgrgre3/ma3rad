@@ -37,6 +37,7 @@ export const RestaurantDispatchPage: React.FC = () => {
   const [drivers, setDrivers] = useState<RestaurantDriver[]>([]);
   const [driverForm, setDriverForm] = useState<DriverForm | null>(null);
   const [ledgerForm, setLedgerForm] = useState<LedgerForm | null>(null);
+  const [reportFor, setReportFor] = useState<RestaurantDriver | null>(null);
   const [assignFor, setAssignFor] = useState<{ driverId: string; deliveryIds: string[] } | null>(null);
 
   const run = async (fn: () => void | Promise<unknown>, ok: string) => {
@@ -151,6 +152,8 @@ export const RestaurantDispatchPage: React.FC = () => {
                 : <Button size="sm" variant="secondary" onClick={() => run(async () => await service.setDriverShift(d.id, false), 'انتهت الوردية.')}>إنهاء وردية</Button>)}
               <Button size="sm" variant="secondary" onClick={() => setLedgerForm({ driverId: d.id, type: 'CUSTODY', amount: 0, notes: '' })}>تسجيل عهدة</Button>
               <Button size="sm" variant="secondary" onClick={() => setLedgerForm({ driverId: d.id, type: 'COLLECTION_SETTLEMENT', amount: d.balance > 0 ? d.balance : 0, notes: '' })}>تسوية التحصيل</Button>
+              <Button size="sm" variant="secondary" onClick={() => setReportFor(d)}>تقرير السائق</Button>
+              <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.saveDriver({ id: d.id, name: d.name, phone: d.phone ?? '', vehicle: d.vehicle, isActive: !d.isActive }); }, d.isActive ? 'تم إيقاف المندوب.' : 'تم تفعيل المندوب.')}>{d.isActive ? 'إيقاف' : 'تفعيل'}</Button>
             </div>
           </Card>
         ))}
@@ -161,6 +164,42 @@ export const RestaurantDispatchPage: React.FC = () => {
         <h3 className="mb-3 text-sm font-extrabold">تسويات المستحقات</h3>
         <DataTable ariaLabel="تسويات السائقين" columns={settleCols} rows={shownSettlements} rowKey={(s) => s.id} emptyTitle="لا توجد تسويات" />
       </Card>
+
+      <Modal open={!!reportFor} onClose={() => setReportFor(null)} title={`تقرير السائق — ${reportFor?.name ?? ''}`} size="lg"
+        footer={<Button variant="secondary" onClick={() => setReportFor(null)}>إغلاق</Button>}>
+        {reportFor && (() => {
+          const mine = deliveries.filter((x) => x.driverId === reportFor.id || (!x.driverId && x.driverName === reportFor.name));
+          const delivered = mine.filter((x) => x.status === 'DELIVERED');
+          const failed = mine.filter((x) => x.status === 'FAILED');
+          const active = mine.filter((x) => !['DELIVERED', 'FAILED', 'CANCELLED', 'REJECTED'].includes(x.status));
+          const sum = (list: RestaurantDeliveryOrder[], f: (x: RestaurantDeliveryOrder) => number) => list.reduce((t, x) => t + f(x), 0);
+          const stats: Array<[string, string | number]> = [
+            ['طلبات مسلّمة', delivered.length], ['فاشلة', failed.length], ['جارية', active.length],
+            ['إجمالي قيمة المسلَّم', currency.format(sum(delivered, (x) => x.total))],
+            ['رسوم التوصيل المنجزة', currency.format(sum(delivered, (x) => x.deliveryFee))],
+            ['في ذمته', currency.format(reportFor.balance)],
+          ];
+          return (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+                {stats.map(([label, value]) => (
+                  <div key={label} className="rounded-xl border p-2.5"><div className="text-[10px] font-semibold text-muted">{label}</div><div className="text-base font-extrabold">{value}</div></div>
+                ))}
+              </div>
+              <p className="text-[10px] text-muted">رسوم التوصيل المنجزة = مجموع رسوم الطلبات المسلّمة (لا توجد نسبة عمولة مضبوطة للسائق).</p>
+              <DataTable ariaLabel="سجل السائق" rows={mine} rowKey={(x) => x.id} emptyTitle="لا توجد طلبات لهذا السائق"
+                columns={[
+                  { key: 'n', header: 'الطلب', render: (x: RestaurantDeliveryOrder) => <span className="font-mono text-xs font-bold">{x.orderNumber}</span> },
+                  { key: 'c', header: 'العميل', render: (x: RestaurantDeliveryOrder) => x.customerName },
+                  { key: 'z', header: 'المنطقة', render: (x: RestaurantDeliveryOrder) => x.zoneName ?? '—' },
+                  { key: 't', header: 'الإجمالي', align: 'end' as const, render: (x: RestaurantDeliveryOrder) => currency.format(x.total) },
+                  { key: 's', header: 'الحالة', render: (x: RestaurantDeliveryOrder) => x.status + (x.failureReason ? ` — ${x.failureReason}` : '') },
+                  { key: 'd', header: 'التاريخ', render: (x: RestaurantDeliveryOrder) => x.createdAt.slice(0, 16).replace('T', ' ') },
+                ]} />
+            </div>
+          );
+        })()}
+      </Modal>
 
       <Modal open={!!form} onClose={() => setForm(null)} title="تسوية مستحقات سائق" size="sm"
         footer={<><Button variant="secondary" onClick={() => setForm(null)}>إلغاء</Button><Button onClick={createSettlement}>إنشاء</Button></>}>

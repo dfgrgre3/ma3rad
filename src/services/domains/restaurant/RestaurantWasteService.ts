@@ -11,9 +11,22 @@ import { round2 } from './restaurantMoney';
 
 export type WasteStatus = 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED';
 
+export type WasteCategory = 'SPOILAGE' | 'PREP' | 'EXPIRY' | 'KITCHEN_ERROR' | 'CUSTOMER_RETURN' | 'UNUSUAL' | 'OTHER';
+
+export const WASTE_CATEGORY_LABEL: Record<WasteCategory, string> = {
+  SPOILAGE: 'مواد تالفة',
+  PREP: 'هالك أثناء التحضير',
+  EXPIRY: 'انتهاء الصلاحية',
+  KITCHEN_ERROR: 'أخطاء المطبخ',
+  CUSTOMER_RETURN: 'مرتجعات العملاء',
+  UNUSUAL: 'هالك غير معتاد',
+  OTHER: 'أخرى',
+};
+
 export interface WasteReason {
   id: string;
   name: string;
+  category: WasteCategory;
   isActive: boolean;
   sortOrder: number;
 }
@@ -33,6 +46,7 @@ export interface WasteRecord {
   totalValue: number;
   reasonId: string;
   reasonName: string;
+  reasonCategory: WasteCategory;
   employeeName: string | null;
   notes: string | null;
   attachment: string | null;
@@ -75,6 +89,20 @@ export interface WasteSummary {
   pendingValue: number;
   draftCount: number;
   byReason: Array<{ reasonName: string; count: number; value: number }>;
+}
+
+export interface WasteAnalytics {
+  salesValue: number;
+  wasteValue: number;
+  /** Approved waste value as a percentage of billed sales in the same period. */
+  wastePctOfSales: number;
+  byCategory: Array<{ category: WasteCategory; label: string; count: number; value: number; pctOfWaste: number }>;
+  /** Per ingredient: what the recipes say was consumed vs what actually left stock. */
+  consumption: Array<{
+    productId: string; productName: string; theoreticalQty: number; wasteQty: number; actualQty: number;
+    varianceQty: number; variancePct: number; varianceValue: number;
+  }>;
+  unexplainedValue: number;
 }
 
 const MAX_ATTACHMENT_CHARS = 3_000_000; // ≈2.2MB of binary as a data URL
@@ -141,28 +169,29 @@ export class RestaurantWasteService {
   public getReasons(includeInactive = false): WasteReason[] {
     this.requirePermission('restaurant.view');
     return this.db.query<any>(
-      `SELECT id, name, is_active AS isActive, sort_order AS sortOrder FROM restaurant_waste_reasons
+      `SELECT id, name, category, is_active AS isActive, sort_order AS sortOrder FROM restaurant_waste_reasons
        ${includeInactive ? '' : 'WHERE is_active = 1'} ORDER BY sort_order, name`
-    ).map((r) => ({ id: r.id, name: r.name, isActive: r.isActive === 1, sortOrder: r.sortOrder }));
+    ).map((r) => ({ id: r.id, name: r.name, category: (r.category || 'OTHER') as WasteCategory, isActive: r.isActive === 1, sortOrder: r.sortOrder }));
   }
 
-  public addReason(name: string): WasteReason {
+  public addReason(name: string, category: WasteCategory = 'OTHER'): WasteReason {
     const actor = this.requirePermission('restaurant.waste.manage');
     const clean = name.trim();
     if (!clean) throw new Error('اكتب اسم السبب.');
+    if (!(category in WASTE_CATEGORY_LABEL)) throw new Error('نوع الهالك غير صالح.');
     const existing = this.db.query<{ id: string; isActive: number }>(
       `SELECT id, is_active AS isActive FROM restaurant_waste_reasons WHERE name = ?`, [clean]
     )[0];
     if (existing) {
       if (existing.isActive === 1) throw new Error('السبب موجود بالفعل.');
-      this.db.run(`UPDATE restaurant_waste_reasons SET is_active = 1 WHERE id = ?`, [existing.id]);
+      this.db.run(`UPDATE restaurant_waste_reasons SET is_active = 1, category = ? WHERE id = ?`, [category, existing.id]);
       return this.getReasons(true).find((r) => r.id === existing.id)!;
     }
     const id = `rwr_${uuidv4().replace(/-/g, '').slice(0, 10)}`;
     const next = this.db.query<{ n: number }>(`SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM restaurant_waste_reasons`)[0]?.n ?? 1;
-    this.db.run(`INSERT INTO restaurant_waste_reasons (id, name, sort_order) VALUES (?, ?, ?)`, [id, clean, next]);
-    this.audit(actor, 'إضافة سبب هالك', id, null, { name: clean } as unknown as WasteRecord);
-    return { id, name: clean, isActive: true, sortOrder: next };
+    this.db.run(`INSERT INTO restaurant_waste_reasons (id, name, category, sort_order) VALUES (?, ?, ?, ?)`, [id, clean, category, next]);
+    this.audit(actor, 'إضافة سبب هالك', id, null, { name: clean, category } as unknown as WasteRecord);
+    return { id, name: clean, category, isActive: true, sortOrder: next };
   }
 
   public setReasonActive(id: string, isActive: boolean): void {
@@ -173,6 +202,17 @@ export class RestaurantWasteService {
     if (!before) throw new Error('سبب الهالك غير موجود.');
     this.db.run(`UPDATE restaurant_waste_reasons SET is_active = ? WHERE id = ?`, [isActive ? 1 : 0, id]);
     this.audit(actor, isActive ? 'تفعيل سبب هالك' : 'إيقاف سبب هالك', id, before, { ...before, isActive: isActive ? 1 : 0 } as unknown as WasteRecord);
+  }
+
+  public setReasonCategory(id: string, category: WasteCategory): void {
+    const actor = this.requirePermission('restaurant.waste.manage');
+    if (!(category in WASTE_CATEGORY_LABEL)) throw new Error('نوع الهالك غير صالح.');
+    const before = this.db.query<{ id: string; name: string; category: string }>(
+      `SELECT id, name, category FROM restaurant_waste_reasons WHERE id = ?`, [id]
+    )[0];
+    if (!before) throw new Error('سبب الهالك غير موجود.');
+    this.db.run(`UPDATE restaurant_waste_reasons SET category = ? WHERE id = ?`, [category, id]);
+    this.audit(actor, 'تغيير نوع سبب هالك', id, before, { ...before, category } as unknown as WasteRecord);
   }
 
   // ── Records ─────────────────────────────────────────────────────────────
@@ -196,13 +236,14 @@ export class RestaurantWasteService {
       `SELECT r.id, r.waste_number AS wasteNumber, r.date, r.warehouse_id AS warehouseId, w.name AS warehouseName,
               r.branch_id AS branchId, r.product_id AS productId, p.name AS productName, p.sku AS productSku,
               r.quantity, r.unit_cost AS unitCost, r.total_value AS totalValue, r.reason_id AS reasonId,
-              r.reason_name AS reasonName, r.employee_name AS employeeName, r.notes, r.attachment,
+              r.reason_name AS reasonName, COALESCE(rr.category, 'OTHER') AS reasonCategory, r.employee_name AS employeeName, r.notes, r.attachment,
               r.attachment_name AS attachmentName, r.status, r.issue_id AS issueId,
               r.rejection_reason AS rejectionReason, cu.full_name AS createdByName, au.full_name AS approvedByName,
               r.submitted_at AS submittedAt, r.approved_at AS approvedAt, r.created_at AS createdAt
        FROM restaurant_waste_records r
        JOIN warehouses w ON w.id = r.warehouse_id
        JOIN products p ON p.id = r.product_id
+       LEFT JOIN restaurant_waste_reasons rr ON rr.id = r.reason_id
        LEFT JOIN users cu ON cu.id = r.created_by
        LEFT JOIN users au ON au.id = r.approved_by
        WHERE ${clauses.join(' AND ')}
@@ -236,6 +277,102 @@ export class RestaurantWasteService {
       .map(([reasonName, v]) => ({ reasonName, count: v.count, value: round2(v.value) }))
       .sort((a, b) => b.value - a.value);
     return summary;
+  }
+
+  /**
+   * Waste analysis for a period: waste as % of billed sales, waste by cause category, and per-ingredient
+   * comparison of recipe (theoretical) consumption with the stock that actually left the warehouses.
+   * Unexplained = actual − theoretical − approved waste (shrinkage, over-portioning, missing bills).
+   */
+  public getAnalytics(filters: { dateFrom?: string; dateTo?: string; warehouseId?: string } = {}): WasteAnalytics {
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.warehouseBranchScope('w', undefined, actor);
+    const from = filters.dateFrom || '0000-01-01';
+    const to = filters.dateTo || '9999-12-31';
+    const whClause = filters.warehouseId ? 'AND w.id = ?' : '';
+    const whParams = filters.warehouseId ? [filters.warehouseId] : [];
+
+    const waste = this.getRecords({ status: 'APPROVED', dateFrom: filters.dateFrom, dateTo: filters.dateTo, warehouseId: filters.warehouseId });
+    const wasteValue = round2(waste.reduce((sum, r) => sum + r.totalValue, 0));
+
+    const salesRow = this.db.query<{ total: number }>(
+      `SELECT COALESCE(SUM(oi.quantity * oi.unit_price_minor - oi.discount_minor), 0) AS total
+       FROM restaurant_order_items oi
+       JOIN restaurant_orders o ON o.id = oi.order_id
+       JOIN warehouses w ON w.id = o.warehouse_id
+       WHERE o.status = 'BILLED' AND oi.kitchen_status != 'VOID' AND date(o.created_at) BETWEEN ? AND ?
+         AND ${scope.clause} ${whClause}`,
+      [from, to, ...scope.params, ...whParams]
+    )[0];
+    const salesValue = round2(major(salesRow?.total));
+
+    const catMap = new Map<WasteCategory, { count: number; value: number }>();
+    for (const r of waste) {
+      const cur = catMap.get(r.reasonCategory) ?? { count: 0, value: 0 };
+      catMap.set(r.reasonCategory, { count: cur.count + 1, value: cur.value + r.totalValue });
+    }
+    const byCategory = [...catMap.entries()].map(([category, v]) => ({
+      category, label: WASTE_CATEGORY_LABEL[category] ?? category, count: v.count, value: round2(v.value),
+      pctOfWaste: wasteValue > 0 ? round2((v.value / wasteValue) * 100) : 0,
+    })).sort((a, b) => b.value - a.value);
+
+    const theoretical = new Map<string, { name: string; qty: number }>();
+    const consumptions = this.db.query<{ linesJson: string }>(
+      `SELECT c.lines_json AS linesJson FROM restaurant_recipe_consumptions c
+       JOIN warehouses w ON w.id = c.warehouse_id
+       WHERE c.status = 'DONE' AND date(c.created_at) BETWEEN ? AND ? AND ${scope.clause} ${whClause}`,
+      [from, to, ...scope.params, ...whParams]
+    );
+    for (const c of consumptions) {
+      let lines: Array<{ productId: string; productName: string; quantity: number }> = [];
+      try { lines = JSON.parse(c.linesJson); } catch { continue; }
+      for (const l of lines) {
+        const cur = theoretical.get(l.productId) ?? { name: l.productName, qty: 0 };
+        cur.qty += Number(l.quantity) || 0;
+        theoretical.set(l.productId, cur);
+      }
+    }
+
+    const wasteQty = new Map<string, number>();
+    for (const r of waste) wasteQty.set(r.productId, (wasteQty.get(r.productId) ?? 0) + r.quantity);
+
+    const actualRows = this.db.query<{ productId: string; productName: string; qty: number; cost: number }>(
+      `SELECT it.product_id AS productId, p.name AS productName, -SUM(it.quantity_m2) AS qty, p.cost_price AS cost
+       FROM inventory_transactions it
+       JOIN warehouses w ON w.id = it.warehouse_id
+       JOIN products p ON p.id = it.product_id
+       WHERE it.quantity_m2 < 0 AND COALESCE(it.reference_type, '') IN ('MATERIAL_ISSUE')
+         AND date(it.created_at) BETWEEN ? AND ? AND ${scope.clause} ${whClause}
+         AND it.product_id IN (SELECT DISTINCT ri.product_id FROM restaurant_recipe_items ri)
+       GROUP BY it.product_id`,
+      [from, to, ...scope.params, ...whParams]
+    );
+    const actual = new Map(actualRows.map((r) => [r.productId, r]));
+    const ids = new Set<string>([...theoretical.keys(), ...actual.keys()]);
+    const consumption: WasteAnalytics['consumption'] = [];
+    let unexplainedValue = 0;
+    for (const id of ids) {
+      const t = theoretical.get(id);
+      const a = actual.get(id);
+      const theoreticalQty = round2(t?.qty ?? 0);
+      const wQty = round2(wasteQty.get(id) ?? 0);
+      const actualQty = round2(a?.qty ?? 0);
+      const varianceQty = round2(actualQty - theoreticalQty - wQty);
+      const unitCost = major(a?.cost ?? 0);
+      const varianceValue = round2(varianceQty * unitCost);
+      unexplainedValue += varianceValue;
+      consumption.push({
+        productId: id, productName: t?.name ?? a?.productName ?? id, theoreticalQty, wasteQty: wQty, actualQty, varianceQty,
+        variancePct: theoreticalQty > 0 ? round2((varianceQty / theoreticalQty) * 100) : 0, varianceValue,
+      });
+    }
+    consumption.sort((x, y) => Math.abs(y.varianceValue) - Math.abs(x.varianceValue));
+
+    return {
+      salesValue, wasteValue,
+      wastePctOfSales: salesValue > 0 ? round2((wasteValue / salesValue) * 100) : 0,
+      byCategory, consumption, unexplainedValue: round2(unexplainedValue),
+    };
   }
 
   private getRecord(id: string): WasteRecord {
@@ -332,6 +469,16 @@ export class RestaurantWasteService {
     if (record.status !== 'PENDING' && record.status !== 'DRAFT') throw new Error('لا يمكن اعتماد هذه العملية في حالتها الحالية.');
     this.branchAccess.requireWarehouseAuthorization(record.warehouseId, actor);
 
+    // A lot disposal (restaurant stock control) writes the lot off only through this approved stock movement.
+    const disposal = this.db.query<{ id: string; lotId: string; quantity: number }>(
+      `SELECT id, lot_id AS lotId, quantity FROM restaurant_lot_quarantine WHERE waste_id = ? AND status = 'DISPOSAL_PENDING'`, [id]
+    )[0];
+    const lotSnapshot = disposal
+      ? this.db.query<{ id: string; remaining: number }>(
+        `SELECT id, quantity_remaining AS remaining FROM product_expiry_lots WHERE product_id = ? AND (warehouse_id = ? OR warehouse_id IS NULL)`,
+        [record.productId, record.warehouseId])
+      : [];
+
     const issue = new MaterialIssueService().postSystemIssue({
       requestorType: 'SALES',
       requestorId: record.id,
@@ -340,6 +487,12 @@ export class RestaurantWasteService {
       items: [{ productId: record.productId, quantity: record.quantity, notes: record.reasonName }],
       notes: `هالك مطعم ${record.wasteNumber} — ${record.reasonName}`,
     });
+    if (disposal) {
+      // The issue's FEFO hook may have drawn from other lots: restore them, then write off exactly the disposed lot.
+      for (const l of lotSnapshot) this.db.run(`UPDATE product_expiry_lots SET quantity_remaining = ? WHERE id = ?`, [l.remaining, l.id]);
+      this.db.run(`UPDATE product_expiry_lots SET quantity_remaining = MAX(0, quantity_remaining - ?) WHERE id = ?`, [disposal.quantity, disposal.lotId]);
+      this.db.run(`UPDATE restaurant_lot_quarantine SET status = 'DISPOSED', resolved_at = CURRENT_TIMESTAMP WHERE id = ?`, [disposal.id]);
+    }
     const unitCost = issue.items[0]?.unitCost ?? record.unitCost;
     const total = issue.totalValue || round2(unitCost * record.quantity);
     this.db.run(
@@ -361,6 +514,7 @@ export class RestaurantWasteService {
       `UPDATE restaurant_waste_records SET status = 'REJECTED', rejection_reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [reason.trim(), id]
     );
+    this.db.run(`UPDATE restaurant_lot_quarantine SET status = 'HELD', waste_id = NULL WHERE waste_id = ? AND status = 'DISPOSAL_PENDING'`, [id]);
     this.audit(actor, 'رفض هالك', id, this.wasteAuditSnapshot(record), this.wasteAuditSnapshot(this.getRecord(id)));
     return this.getRecord(id);
   }

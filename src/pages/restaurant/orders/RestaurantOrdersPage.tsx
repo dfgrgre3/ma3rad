@@ -3,7 +3,7 @@ import { localDateString } from '../../../utils/shared/date';
 import { VoidItemModal, type VoidItemSubmit } from '../shared/VoidItemModal';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ClipboardList, Eye, Ban, Banknote, Printer, Bike, UserRound, StickyNote } from 'lucide-react';
+import { ClipboardList, Eye, Ban, Banknote, Printer, Bike, UserRound, StickyNote, RotateCcw } from 'lucide-react';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { RestaurantRecipeService, type RestorableConsumption } from '../../../services/domains/restaurant/RestaurantRecipeService';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -19,6 +19,7 @@ import { RestaurantService } from '../../../services/domains/restaurant/Restaura
 import { SERVICE_MODE_LABELS, READY_STATUS_LABELS, tracksReadiness } from '../../../services/domains/restaurant/restaurantConstants';
 import type { RestaurantKitchenStatus, RestaurantOrder, RestaurantServiceMode } from '../../../services/domains/restaurant/types';
 import { PromptModal } from '../shared/PromptModal';
+import { OrderTimeline } from './OrderTimeline';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
@@ -43,11 +44,27 @@ const KITCHEN_COLOR: Record<RestaurantKitchenStatus, string> = {
 };
 const MODE_LABEL: Record<RestaurantServiceMode, string> = SERVICE_MODE_LABELS;
 
+/** Overall kitchen stage of an open order, derived from its non-void items. */
+function kitchenStage(o: RestaurantOrder): 'NEW' | 'PREPARING' | 'READY' | 'SERVED' | null {
+  if (o.status !== 'OPEN') return null;
+  const live = o.items.filter((i) => i.kitchenStatus !== 'VOID');
+  if (!live.length) return null;
+  if (live.every((i) => i.kitchenStatus === 'SERVED')) return 'SERVED';
+  if (live.some((i) => i.kitchenStatus === 'PREPARING')) return 'PREPARING';
+  if (live.some((i) => i.kitchenStatus === 'NEW')) return 'NEW';
+  return 'READY';
+}
+
 const TABS = [
-  { key: 'OPEN', label: 'نشطة' },
+  { key: 'ALL', label: 'جميع الطلبات' },
   { key: 'TODAY', label: 'اليوم' },
-  { key: 'ALL', label: 'الكل' },
-  { key: 'CANCELLED', label: 'ملغاة' },
+  { key: 'NEW', label: 'الجديدة' },
+  { key: 'PREPARING', label: 'قيد التحضير' },
+  { key: 'READY', label: 'الجاهزة' },
+  { key: 'SERVED', label: 'المسلّمة' },
+  { key: 'OPEN', label: 'المفتوحة' },
+  { key: 'BILLED', label: 'المفوترة' },
+  { key: 'CANCELLED', label: 'الملغاة' },
 ] as const;
 type TabKey = typeof TABS[number]['key'];
 
@@ -62,6 +79,7 @@ export const RestaurantOrdersPage: React.FC = () => {
   const canRequestCancel = !canCancel && can('restaurant.invoices.cancel_request');
   const canCollect = can('restaurant.invoices.create');
   const canRestore = can('restaurant.inventory.approve');
+  const canReturn = can('ui.returns.returns.create');
   const service = useMemo(() => new RestaurantService(), []);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<TabKey>('OPEN');
@@ -81,6 +99,7 @@ export const RestaurantOrdersPage: React.FC = () => {
   const [restoreRows, setRestoreRows] = useState<RestorableConsumption[] | null>(null);
   const [restoreSel, setRestoreSel] = useState<Record<string, boolean>>({});
   const [noteOpen, setNoteOpen] = useState(false);
+  const [delayOpen, setDelayOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
   const [customerId, setCustomerId] = useState('');
   const customers = useMemo(() => { try { return new CustomerService().getAllCustomers(); } catch { return []; } }, []);
@@ -100,13 +119,17 @@ export const RestaurantOrdersPage: React.FC = () => {
         ? { status: 'ALL' as const, dateFrom: today, dateTo: today, search: search || undefined }
         : tab === 'CANCELLED'
           ? { status: 'CANCELLED' as const, search: search || undefined }
-          : { status: tab === 'OPEN' ? 'OPEN' as const : 'ALL' as const, search: search || undefined };
+          : { status: ['OPEN', 'NEW', 'PREPARING', 'READY', 'SERVED'].includes(tab) ? 'OPEN' as const : 'ALL' as const, search: search || undefined };
       if (modeFilter) (filters as any).serviceMode = modeFilter;
       if (dateFrom) (filters as any).dateFrom = dateFrom;
       if (dateTo) (filters as any).dateTo = dateTo;
       const list = service.getOrders(filters);
       setAllOrders(list);
+      const kitchenTab = ['NEW', 'PREPARING', 'READY', 'SERVED'].includes(tab);
       setOrders(list.filter((o) =>
+        (!kitchenTab || kitchenStage(o) === tab)
+        && (tab !== 'BILLED' || o.status === 'BILLED')
+        &&
         (!waiterFilter || (o.waiterName ?? '').includes(waiterFilter))
         && (!payFilter || (payFilter === 'PAID' ? o.status === 'BILLED' : o.status === 'OPEN'))
         && (!minTotal || o.total >= Number(minTotal))
@@ -349,6 +372,13 @@ export const RestaurantOrdersPage: React.FC = () => {
       <PromptModal open={noteOpen} onClose={() => setNoteOpen(false)} title="إضافة ملاحظة" label="الملاحظة" confirmLabel="حفظ"
         onSubmit={(text) => { setNoteOpen(false); if (selected) act(() => routeRestaurant(service, 'addOrderNote', selected.id, text), 'تمت إضافة الملاحظة'); }} />
 
+      <PromptModal open={delayOpen} onClose={() => setDelayOpen(false)} title="تسجيل سبب التأخير" label="سبب التأخير (مطلوب)" confirmLabel="حفظ"
+        onSubmit={(text) => {
+          if (!text?.trim()) { toast.error('سبب التأخير مطلوب'); return; }
+          setDelayOpen(false);
+          if (selected) act(() => routeRestaurant(service, 'logOrderDelayReason', selected.id, text.trim()), 'تم تسجيل سبب التأخير');
+        }} />
+
       <Modal open={!!restoreRows} onClose={() => setRestoreRows(null)} title="ردّ مكونات الوصفات إلى المخزون" size="lg"
         footer={<>
           <Button variant="secondary" onClick={() => setRestoreRows(null)}>إغلاق</Button>
@@ -403,6 +433,12 @@ export const RestaurantOrdersPage: React.FC = () => {
         ) : (
           <div className="flex flex-wrap gap-2">
             {selected?.status === 'BILLED' && <Button variant="secondary" leadingIcon={<Printer size={14} />} onClick={() => printOrder('INVOICE')}>إعادة طباعة الفاتورة</Button>}
+            {selected?.status === 'BILLED' && canReturn && Array.from(new Set(selected.items.map((i) => i.billedInvoiceId).filter((x): x is string => !!x))).map((invId, idx, all) => (
+              <Button key={invId} variant="secondary" leadingIcon={<RotateCcw size={14} />}
+                onClick={() => navigate('/returns', { state: { invoiceId: invId } })}>
+                {all.length > 1 ? `مرتجع / استرداد (فاتورة ${idx + 1})` : 'مرتجع / استرداد'}
+              </Button>
+            ))}
             {selected?.status === 'BILLED' && canRestore && <Button variant="secondary" onClick={openRestore}>ردّ المكونات للمخزون</Button>}
             {canUpdate && <Button variant="secondary" leadingIcon={<StickyNote size={14} />} onClick={() => setNoteOpen(true)}>إضافة ملاحظة</Button>}
           </div>
@@ -466,17 +502,13 @@ export const RestaurantOrdersPage: React.FC = () => {
               </tbody>
             </table>
 
-            <div className="text-sm">
-              <div className="mb-1 font-bold">سجل المراجعة والحالة</div>
-              <ul className="max-h-40 space-y-1 overflow-auto text-xs">
-                {(() => { try { return service.getOrderAuditLog(selected.id); } catch { return []; } })().map((a) => (
-                  <li key={a.id} className="flex gap-2 border-b py-1">
-                    <span className="text-[var(--cerami-muted)]">{a.createdAt}</span>
-                    <b>{a.action}</b><span>— {a.userName}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <OrderTimeline
+              createdAt={selected.createdAt}
+              createdBy={selected.waiterName}
+              audit={(() => { try { return service.getOrderAuditLog(selected.id); } catch { return []; } })()}
+              open={selected.status === 'OPEN'}
+              onLogDelay={canUpdate ? () => setDelayOpen(true) : undefined}
+            />
 
             <div className="flex justify-end gap-6 text-sm border-t pt-3">
               <span>الإجمالي الفرعي: <b>{currency.format(selected.subtotal)}</b></span>

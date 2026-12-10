@@ -3,7 +3,7 @@
  * Source: central-server/routeManifest.js
  * Regenerate with: node central-server/scripts/generate-routes.mjs
  *
- * 278 allowlisted endpoint pattern(s).
+ * 298 allowlisted endpoint pattern(s).
  */
 
 const ROUTE_DEFINITIONS = [
@@ -91,6 +91,31 @@ const ROUTE_DEFINITIONS = [
     "pattern": "/api/v1/admin/permissions/catalog",
     "methods": [
       "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/staff/logins",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/staff/mfa/compliance",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/staff/:id/mfa/reset",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/admin-control/staff/:id/data-scope",
+    "methods": [
+      "GET",
+      "PUT"
     ]
   },
   {
@@ -186,6 +211,12 @@ const ROUTE_DEFINITIONS = [
     "pattern": "/api/v1/admin/tenants/:id/users/:userId/resend-invite",
     "methods": [
       "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/tenants/:id/entitlements",
+    "methods": [
+      "GET"
     ]
   },
   {
@@ -433,6 +464,12 @@ const ROUTE_DEFINITIONS = [
     ]
   },
   {
+    "pattern": "/api/v1/admin/devices/health",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
     "pattern": "/api/v1/admin/devices",
     "methods": [
       "GET"
@@ -577,6 +614,37 @@ const ROUTE_DEFINITIONS = [
     "pattern": "/api/v1/admin/operations/usage/:tenantId",
     "methods": [
       "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/operations/approval-policies",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/operations/approval-policies/:code",
+    "methods": [
+      "PUT"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/operations/approvals",
+    "methods": [
+      "GET",
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/operations/approvals/:id/approve",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/operations/approvals/:id/reject",
+    "methods": [
+      "POST"
     ]
   },
   {
@@ -1046,6 +1114,25 @@ const ROUTE_DEFINITIONS = [
     ]
   },
   {
+    "pattern": "/api/v1/admin/security/api-keys/:id/rotate",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/security/incidents",
+    "methods": [
+      "GET",
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/security/incidents/:id/respond",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
     "pattern": "/api/v1/admin/security/api-keys/:id",
     "methods": [
       "DELETE"
@@ -1190,6 +1277,12 @@ const ROUTE_DEFINITIONS = [
   },
   {
     "pattern": "/api/v1/admin/analytics/business-performance",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/analytics/tenant-report",
     "methods": [
       "GET"
     ]
@@ -1686,6 +1779,24 @@ const ROUTE_DEFINITIONS = [
     ]
   },
   {
+    "pattern": "/api/v1/admin/full-control/pages/:tenantId/versions",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/full-control/pages/:tenantId/versions/:versionId/diff",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/full-control/pages/:tenantId/versions/:versionId/restore",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
     "pattern": "/api/v1/admin/full-control/update-policies",
     "methods": [
       "GET"
@@ -1709,6 +1820,19 @@ const ROUTE_DEFINITIONS = [
     "methods": [
       "GET",
       "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/full-control/templates",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/full-control/templates/:id",
+    "methods": [
+      "PUT",
+      "DELETE"
     ]
   },
   {

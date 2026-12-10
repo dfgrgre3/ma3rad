@@ -13,8 +13,9 @@ import type { RestaurantStaffMember } from '../../../services/domains/restaurant
 import type { ExpiryLot } from '../../../services/domains/inventory/ExpiryService';
 import type { RestaurantDashboardLowStock } from '../../../services/domains/restaurant/RestaurantReportsService';
 import type { RestaurantReservation, RestaurantTable } from '../../../services/domains/restaurant/types';
+import { ItemGate } from './itemGate';
 import {
-  DASHBOARD_WIDGETS, type DashboardLayout, type DashboardLayoutStore, type DashboardWidgetId,
+  DASHBOARD_WIDGETS, DASHBOARD_ITEMS, type DashboardLayout, type DashboardLayoutStore, type DashboardWidgetId,
 } from './dashboardLayout';
 
 const fmt = (n: number | null | undefined) =>
@@ -31,7 +32,7 @@ export const QuickActionsBar: React.FC<{ actions: QuickAction[]; onGo: (path: st
     <Card className="flex flex-wrap items-center gap-2 p-3">
       <span className="text-xs font-extrabold">إجراءات سريعة</span>
       {visible.map((a) => (
-        <Button key={a.id} size="sm" variant="secondary" onClick={() => onGo(a.path)}>{a.label}</Button>
+        <ItemGate key={a.id} id={`qa.${a.id}`}><Button size="sm" variant="secondary" onClick={() => onGo(a.path)}>{a.label}</Button></ItemGate>
       ))}
     </Card>
   );
@@ -85,10 +86,10 @@ export const AlertsSection: React.FC<{
 
 /* ───────────────────────── Live operations ───────────────────────── */
 
-const LiveStat: React.FC<{ label: string; value: React.ReactNode; hint?: string; tone?: 'danger' | 'warning' | 'success'; onClick: () => void }> = ({
-  label, value, hint, tone, onClick,
+const LiveStat: React.FC<{ id: string; label: string; value: React.ReactNode; hint?: string; tone?: 'danger' | 'warning' | 'success'; onClick: () => void }> = ({
+  id, label, value, hint, tone, onClick,
 }) => (
-  <button
+  <ItemGate id={id}><button
     type="button"
     onClick={onClick}
     className="rounded-xl border bg-surface p-3 text-right transition hover:border-[var(--win-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--win-accent)]"
@@ -96,7 +97,7 @@ const LiveStat: React.FC<{ label: string; value: React.ReactNode; hint?: string;
     <div className="text-[11px] font-semibold text-muted">{label}</div>
     <div className={`mt-1 text-xl font-extrabold ${tone === 'danger' ? 'text-danger' : tone === 'warning' ? 'text-warning' : tone === 'success' ? 'text-success' : ''}`}>{value}</div>
     {hint && <div className="mt-0.5 text-[10px] text-muted">{hint}</div>}
-  </button>
+  </button></ItemGate>
 );
 
 export const LiveOpsSection: React.FC<{
@@ -114,13 +115,13 @@ export const LiveOpsSection: React.FC<{
         <span className="text-[10px] text-muted">لحظي — لا يتأثر بالفترة المختارة</span>
       </div>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-7">
-        <LiveStat label="طلبات جديدة" value={live?.newOrders ?? '—'} hint="بانتظار بدء التحضير" onClick={() => onGo('/restaurant/kitchen')} />
-        <LiveStat label="قيد التحضير" value={live?.preparingOrders ?? '—'} hint="في المطبخ" tone={(live?.preparingOrders ?? 0) > 0 ? 'warning' : undefined} onClick={() => onGo('/restaurant/kitchen')} />
-        <LiveStat label="جاهزة" value={live?.readyOrders ?? '—'} hint="بانتظار التقديم/التسليم" tone={(live?.readyOrders ?? 0) > 0 ? 'success' : undefined} onClick={() => onGo('/restaurant/orders')} />
-        <LiveStat label="متأخرة" value={live?.lateOrders ?? '—'} hint={`تجاوزت ${live?.lateMinutes ?? 20} دقيقة`} tone={(live?.lateOrders ?? 0) > 0 ? 'danger' : undefined} onClick={() => onGo('/restaurant/kitchen')} />
-        <LiveStat label="طاولات مشغولة" value={occupied} hint={`من ${tables.length}`} onClick={() => onGo('/restaurant/floor')} />
-        <LiveStat label="طاولات متاحة" value={available} hint="جاهزة للاستقبال" tone="success" onClick={() => onGo('/restaurant/floor')} />
-        <LiveStat label="حجوزات قادمة" value={upcomingReservations.length} hint={upcomingReservations[0] ? `التالي ${upcomingReservations[0].reservationTime ?? '—'} · ${upcomingReservations[0].customerName}` : 'لا حجوزات متبقية اليوم'} onClick={() => onGo('/restaurant/reservations')} />
+        <LiveStat id="live.new" label="طلبات جديدة" value={live?.newOrders ?? '—'} hint="بانتظار بدء التحضير" onClick={() => onGo('/restaurant/kitchen')} />
+        <LiveStat id="live.preparing" label="قيد التحضير" value={live?.preparingOrders ?? '—'} hint="في المطبخ" tone={(live?.preparingOrders ?? 0) > 0 ? 'warning' : undefined} onClick={() => onGo('/restaurant/kitchen')} />
+        <LiveStat id="live.ready" label="جاهزة" value={live?.readyOrders ?? '—'} hint="بانتظار التقديم/التسليم" tone={(live?.readyOrders ?? 0) > 0 ? 'success' : undefined} onClick={() => onGo('/restaurant/orders')} />
+        <LiveStat id="live.late" label="متأخرة" value={live?.lateOrders ?? '—'} hint={`تجاوزت ${live?.lateMinutes ?? 20} دقيقة`} tone={(live?.lateOrders ?? 0) > 0 ? 'danger' : undefined} onClick={() => onGo('/restaurant/kitchen')} />
+        <LiveStat id="live.occupied" label="طاولات مشغولة" value={occupied} hint={`من ${tables.length}`} onClick={() => onGo('/restaurant/floor')} />
+        <LiveStat id="live.available" label="طاولات متاحة" value={available} hint="جاهزة للاستقبال" tone="success" onClick={() => onGo('/restaurant/floor')} />
+        <LiveStat id="live.reservations" label="حجوزات قادمة" value={upcomingReservations.length} hint={upcomingReservations[0] ? `التالي ${upcomingReservations[0].reservationTime ?? '—'} · ${upcomingReservations[0].customerName}` : 'لا حجوزات متبقية اليوم'} onClick={() => onGo('/restaurant/reservations')} />
       </div>
     </Card>
   );
@@ -153,14 +154,14 @@ export const MenuPerformanceSection: React.FC<{
         <p className="py-6 text-center text-xs text-muted">لا توجد مبيعات في هذه الفترة</p>
       ) : (
         <>
-          <div className="mb-3 flex flex-wrap gap-2">
+          <ItemGate id="menu.chips"><div className="mb-3 flex flex-wrap gap-2">
             {(Object.keys(CATEGORY_META) as MenuCategory[]).filter((c) => counts[c]).map((c) => (
               <span key={c} title={CATEGORY_META[c].hint} className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${CATEGORY_META[c].tone}`}>
                 {CATEGORY_META[c].label}: {counts[c]}
               </span>
             ))}
-          </div>
-          <div className="overflow-x-auto">
+          </div></ItemGate>
+          <ItemGate id="menu.table"><div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b text-muted">
@@ -194,7 +195,7 @@ export const MenuPerformanceSection: React.FC<{
                 })}
               </tbody>
             </table>
-          </div>
+          </div></ItemGate>
           <p className="mt-2 text-[10px] text-muted">التصنيف يقارن كل صنف بمتوسط الكمية والهامش، ويعتمد على تكلفة الوصفات المسجلة.</p>
         </>
       )}
@@ -228,46 +229,47 @@ export const InventorySection: React.FC<{
         </div>
       </div>
       <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-7">
-        {pendingRequests !== null && (
+        <ItemGate id="inv.pending">{pendingRequests !== null && (
           <button type="button" onClick={() => onGo('/purchases/requests')} className="rounded-xl border p-3 text-right transition hover:border-[var(--win-accent)]">
             <div className="text-[11px] font-semibold text-muted">طلبات شراء معلقة</div>
             <div className="text-xl font-extrabold">{pendingRequests}</div>
           </button>
-        )}
-        {countVariances && (
+        )}</ItemGate>
+        <ItemGate id="inv.counts">{countVariances && (
           <button type="button" onClick={() => onGo('/inventory/counts')} className="rounded-xl border p-3 text-right transition hover:border-[var(--win-accent)]"
             title={countVariances.slice(0, 3).map((c) => `${c.countNumber}: ${fmt(c.varianceValue)}`).join('، ')}>
             <div className="text-[11px] font-semibold text-muted">جرد به فروق</div>
             <div className={`text-xl font-extrabold ${countVariances.some((c) => c.varianceValue < 0) ? 'text-danger' : ''}`}>{countVariances.length}</div>
           </button>
-        )}
-        {stagnant && (
+        )}</ItemGate>
+        <ItemGate id="inv.stagnant">{stagnant && (
           <div className="rounded-xl border p-3" title={stagnant.slice(0, 3).map((x) => `${x.name} (${x.daysIdle} يوم)`).join('، ')}>
             <div className="text-[11px] font-semibold text-muted">راكدة {STAGNANT_DAYS} يومًا+</div>
             <div className="text-xl font-extrabold">{stagnant.length}</div>
           </div>
-        )}
+        )}</ItemGate>
         {expiryLots && (
           <>
-            <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-danger" title={expired.slice(0, 3).map((l) => l.productName).join('، ')}>
+<ItemGate id="inv.expired">            <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-danger" title={expired.slice(0, 3).map((l) => l.productName).join('، ')}>
               <div className="text-[11px] font-semibold">دفعات منتهية الصلاحية</div>
               <div className="text-xl font-extrabold">{expired.length}</div>
-            </div>
-            <div className="rounded-xl border border-warning-border bg-warning-soft p-3 text-warning" title={expiring.slice(0, 3).map((l) => `${l.productName} (${l.daysToExpiry} يوم)`).join('، ')}>
+            </div></ItemGate>
+<ItemGate id="inv.expiring">            <div className="rounded-xl border border-warning-border bg-warning-soft p-3 text-warning" title={expiring.slice(0, 3).map((l) => `${l.productName} (${l.daysToExpiry} يوم)`).join('، ')}>
               <div className="text-[11px] font-semibold">قريبة من الانتهاء</div>
               <div className="text-xl font-extrabold">{expiring.length}</div>
-            </div>
+            </div></ItemGate>
           </>
         )}
-        <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-danger">
+<ItemGate id="inv.out">        <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-danger">
           <div className="text-[11px] font-semibold">مواد نفدت</div>
           <div className="text-xl font-extrabold">{out.length}</div>
-        </div>
-        <div className="rounded-xl border border-warning-border bg-warning-soft p-3 text-warning">
+        </div></ItemGate>
+<ItemGate id="inv.low">        <div className="rounded-xl border border-warning-border bg-warning-soft p-3 text-warning">
           <div className="text-[11px] font-semibold">وصلت لحد إعادة الطلب</div>
           <div className="text-xl font-extrabold">{low.length}</div>
-        </div>
+        </div></ItemGate>
       </div>
+<ItemGate id="inv.table">
       {lowStock.length === 0 ? (
         <p className="py-4 text-center text-xs text-muted">لا توجد أصناف تحت حد الطلب</p>
       ) : (
@@ -298,6 +300,7 @@ export const InventorySection: React.FC<{
           </tbody>
         </table>
       )}
+</ItemGate>
       <p className="mt-2 text-[10px] text-muted">فروق الجرد تخص عمليات الجرد في الفترة المختارة. الراكد = رصيد موجود دون حركة صرف لمدة 30 يومًا أو أكثر.</p>
     </Card>
   );
@@ -340,6 +343,7 @@ export const StaffSection: React.FC<{
         <h3 className="flex items-center gap-1.5 text-sm font-extrabold"><Users className="h-4 w-4" />أداء الموظفين</h3>
         <Button size="sm" variant="ghost" onClick={() => onGo('/restaurant/staff')}>إدارة الطاقم</Button>
       </div>
+<ItemGate id="staff.workforce">
       {workforceError ? (
         <p className="mb-3 text-[11px] text-muted">{workforceError}</p>
       ) : workforce && (
@@ -357,11 +361,15 @@ export const StaffSection: React.FC<{
           ))}
         </div>
       )}
+</ItemGate>
+<ItemGate id="staff.feedback">
       {feedback && (
         <p className="mb-3 text-[11px] text-muted">
           تقييمات العملاء في الفترة: {feedback.count === 0 ? 'لا توجد' : `${feedback.count} (المتوسط ${feedback.avgRating == null ? '—' : fmt(feedback.avgRating)} من 5 · شكاوى: ${feedback.complaints})`}
         </p>
       )}
+</ItemGate>
+<ItemGate id="staff.table">
       {salesError ? (
         <p className="text-[11px] text-muted">{salesError}</p>
       ) : sales.length === 0 ? (
@@ -394,6 +402,7 @@ export const StaffSection: React.FC<{
           </table>
         </div>
       )}
+</ItemGate>
       <p className="mt-2 text-[10px] text-muted">
         الأرقام خام وتُقرأ مع حجم العمل: الإلغاءات والخصومات تُقارن بعدد الطلبات، وزمن التنفيذ يتأثر بالوردية ونوع الطلب.  التقييم مرتبط بالموظف عبر الطلب المقيَّم فقط.
       </p>
@@ -431,6 +440,10 @@ export const CustomizePanel: React.FC<{
     const hidden = layout.hidden.includes(id) ? layout.hidden.filter((h) => h !== id) : [...layout.hidden, id];
     onChange({ ...layout, hidden });
   };
+  const toggleItem = (id: string) => {
+    const cur = layout.hiddenItems ?? [];
+    onChange({ ...layout, hiddenItems: cur.includes(id) ? cur.filter((h) => h !== id) : [...cur, id] });
+  };
   const visibleOrder = layout.order.filter((id) => allowedIds.has(id));
   return (
     <Card className="space-y-3 p-4">
@@ -462,7 +475,19 @@ export const CustomizePanel: React.FC<{
           const hidden = layout.hidden.includes(id);
           return (
             <li key={id} className="flex items-center justify-between gap-2 px-3 py-2">
-              <span className={`text-xs font-bold ${hidden ? 'text-muted line-through' : ''}`}>{labels.get(id)}</span>
+              <span className="min-w-0 flex-1">
+                <span className={`text-xs font-bold ${hidden ? 'text-muted line-through' : ''}`}>{labels.get(id)}</span>
+                {DASHBOARD_ITEMS.some((it) => it.widget === id) && (
+                  <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                    {DASHBOARD_ITEMS.filter((it) => it.widget === id).map((it) => (
+                      <label key={it.id} className="flex items-center gap-1 text-[11px]">
+                        <input type="checkbox" checked={!(layout.hiddenItems ?? []).includes(it.id)} onChange={() => toggleItem(it.id)} />
+                        {it.label}
+                      </label>
+                    ))}
+                  </span>
+                )}
+              </span>
               <span className="flex items-center gap-1">
                 <button type="button" className="rounded p-1 hover:bg-surface disabled:opacity-30" disabled={idx === 0} onClick={() => move(id, -1)} aria-label="تحريك لأعلى"><ChevronUp className="h-4 w-4" /></button>
                 <button type="button" className="rounded p-1 hover:bg-surface disabled:opacity-30" disabled={idx === visibleOrder.length - 1} onClick={() => move(id, 1)} aria-label="تحريك لأسفل"><ChevronDown className="h-4 w-4" /></button>

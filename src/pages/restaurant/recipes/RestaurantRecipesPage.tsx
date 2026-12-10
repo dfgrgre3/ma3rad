@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChefHat, Plus, Pencil, Trash2, AlertTriangle, Percent, Building2 } from 'lucide-react';
+import { ChefHat, Plus, Pencil, Trash2, AlertTriangle, Percent, Building2, History } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, StatCard } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -9,7 +9,7 @@ import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { routeCall } from '../../../services/domains/lan/LanClientService';
-import { RestaurantRecipeService, type BranchStandardRow, type FailedRecipeConsumption, type RestaurantRecipe } from '../../../services/domains/restaurant/RestaurantRecipeService';
+import { RestaurantRecipeService, type BranchStandardRow, type FailedRecipeConsumption, type RestaurantRecipe, type RestaurantRecipeVersion } from '../../../services/domains/restaurant/RestaurantRecipeService';
 import { RestaurantFoodCostService, type FoodCostReport, type FoodCostSettings } from '../../../services/domains/restaurant/RestaurantFoodCostService';
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
 import { ProductService } from '../../../services/domains/products/ProductService';
@@ -59,13 +59,16 @@ export const RestaurantRecipesPage: React.FC = () => {
   const [form, setForm] = useState<RecipeForm | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [history, setHistory] = useState<{ name: string; versions: RestaurantRecipeVersion[] } | null>(null);
   const [failedDeductions, setFailedDeductions] = useState<FailedRecipeConsumption[]>([]);
+  const [variance, setVariance] = useState<ReturnType<RestaurantRecipeService['getUsageVariance']>>([]);
 
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
     try {
       setRecipes(service.getRecipes());
       setFailedDeductions(service.getFailedConsumptions());
+      try { setVariance(service.getUsageVariance(30)); } catch { setVariance([]); }
       try { setFoodCost(foodCostService.getReport(30)); } catch { setFoodCost(null); }
       try { setBranches(menuService.getBranchOptions()); setStandards(service.getBranchStandards()); } catch { setStandards([]); }
       setMissing(service.getItemsWithoutRecipe());
@@ -204,6 +207,7 @@ export const RestaurantRecipesPage: React.FC = () => {
         <div className="flex gap-1">
           <Button size="sm" variant="ghost" iconOnly title="عرض المكونات" leadingIcon={<ChefHat size={14} />} onClick={() => setExpanded(expanded === r.id ? null : r.id)} />
           {branches.length > 1 && <Button size="sm" variant="ghost" iconOnly title="تخصيص حسب الفرع" leadingIcon={<Building2 size={14} />} onClick={() => openBranchForm(r, branches.find((b) => !b.isCurrent)?.id ?? branches[0].id)} />}
+          <Button size="sm" variant="ghost" iconOnly title="سجل الإصدارات والتكلفة" leadingIcon={<History size={14} />} onClick={() => { try { setHistory({ name: r.productName, versions: service.getVersionHistory(r.menuItemId) }); } catch (e: any) { toast.error(e?.message); } }} />
           <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<Pencil size={14} />} onClick={() => openEdit(r)} />
           <Button size="sm" variant="ghost" iconOnly title="حذف" leadingIcon={<Trash2 size={14} className="text-danger" />}
             onClick={() => setPendingConfirm({ title: 'حذف وصفة', message: `حذف وصفة «${r.productName}»؟`, run: async () => { try { await service.deleteRecipe(r.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
@@ -281,6 +285,24 @@ export const RestaurantRecipesPage: React.FC = () => {
         <StatCard label="متوسط الهامش" value={`${recipes.length ? (recipes.reduce((s, r) => s + r.marginPercent, 0) / recipes.length).toFixed(0) : 0}%`} icon={<Percent size={18} />} />
       </div>
 
+      {variance.some((v) => Math.abs(v.varianceQty) > 0) && (
+        <Card className="p-4">
+          <div className="mb-2 font-semibold">الاستهلاك الفعلي مقابل النظري (آخر 30 يوم)</div>
+          <table className="w-full text-sm">
+            <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">المكوّن</th><th>نظري (حسب المبيعات)</th><th>فعلي (صرف المخزون)</th><th>الفرق</th><th>%</th><th>قيمة الفرق</th></tr></thead>
+            <tbody>
+              {variance.slice(0, 15).map((v) => (
+                <tr key={v.productId} className="border-t">
+                  <td className="p-1.5">{v.productName}</td><td>{currency.format(v.theoreticalQty)}</td><td>{currency.format(v.actualQty)}</td>
+                  <td className={v.varianceQty > 0 ? 'text-danger' : ''}>{currency.format(v.varianceQty)}</td>
+                  <td>{v.variancePct == null ? '—' : `${currency.format(v.variancePct)}٪`}</td><td>{currency.format(v.varianceValue)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-2 text-xs text-muted">الفرق الموجب = صرف لا تفسره المبيعات (هالك، تلف، تفاوت حصص، صرف يدوي).</p>
+        </Card>
+      )}
       {foodCost && (foodCost.changes.length > 0 || foodCost.lowMarginRecipes.length > 0) && (
         <Card className="p-4 space-y-3">
           <div className="font-semibold">ذكاء تكلفة الوجبات (آخر {foodCost.days} يوم)</div>
@@ -568,6 +590,29 @@ export const RestaurantRecipesPage: React.FC = () => {
             </select>
           </div>
         )}
+      </Modal>
+
+      <Modal open={!!history} onClose={() => setHistory(null)} title={`سجل إصدارات وصفة «${history?.name ?? ''}»`} size="lg"
+        footer={<Button variant="secondary" onClick={() => setHistory(null)}>إغلاق</Button>}>
+        {history && (history.versions.length === 0 ? <div className="text-sm text-muted">لا توجد إصدارات مسجلة بعد؛ يبدأ التسجيل من أول حفظ للوصفة.</div> : (
+          <div className="space-y-3">
+            {history.versions.map((v) => (
+              <div key={v.id} className="rounded-lg border p-3 text-sm">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <b>الإصدار {v.versionNo}</b>
+                  <span className="text-xs text-muted">{new Date(v.createdAt).toLocaleString('ar-EG')}{v.changedByName ? ` · ${v.changedByName}` : ''}</span>
+                </div>
+                <div className="mb-1">
+                  تكلفة الوحدة: <b>{v.totalCost.toFixed(2)}</b>
+                  {v.costDelta != null && v.costDelta !== 0 && <span className={v.costDelta > 0 ? 'mr-2 text-danger' : 'mr-2 text-success'}>{v.costDelta > 0 ? '▲' : '▼'} {Math.abs(v.costDelta).toFixed(2)}</span>}
+                  <span className="mr-3 text-xs text-muted">سعر البيع وقتها: {v.sellingPrice.toFixed(2)}</span>
+                </div>
+                {v.changeNote && <div className="mb-1 text-xs text-muted">{v.changeNote}</div>}
+                <div className="text-xs">{v.items.map((i) => `${i.productName} ×${i.quantity}${i.unit ? ' ' + i.unit : ''}`).join(' · ')}</div>
+              </div>
+            ))}
+          </div>
+        ))}
       </Modal>
 
       <Modal open={!!fcSettings} onClose={() => setFcSettings(null)} title="عتبات تكلفة الوجبات" size="md"

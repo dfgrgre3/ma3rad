@@ -1,6 +1,8 @@
 'use strict';
 
 const express = require('express');
+const { requireApprovalFor } = require('../lib/approvalGate');
+
 const { v4: uuidv4 } = require('uuid');
 const { getDb } = require('../lib/db');
 const { nowIso, addMonths } = require('../lib/time');
@@ -587,6 +589,7 @@ router.post(
       const license = await db.get('SELECT * FROM platform_licenses WHERE id = ?', [id]);
       if (!license) return res.status(404).json({ error: 'License not found' });
       if (!(await assertTenantAccess(req, res, license.tenant_id))) return;
+      if (!(await requireApprovalFor(req, res, db, { opType: 'LICENSE_REVOKE', targetId: id, tenantId: license.tenant_id }))) return;
 
       await db.run(
         `UPDATE platform_licenses SET status = 'REVOKED', updated_at = ? WHERE id = ?`,

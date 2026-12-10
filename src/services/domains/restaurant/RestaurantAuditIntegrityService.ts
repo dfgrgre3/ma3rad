@@ -19,6 +19,8 @@ export interface AuditIntegrityEntry {
   prevHash: string | null;
   recordHash: string | null;
   createdAt: string;
+  branchId: string | null;
+  deviceCode: string | null;
 }
 
 export interface AuditIntegrityIssue {
@@ -111,7 +113,7 @@ export class RestaurantAuditIntegrityService {
       `SELECT id, user_id AS userId, user_name AS userName, action, module,
               record_id AS recordId, old_values AS oldValues, new_values AS newValues,
               source, status, prev_hash AS prevHash, record_hash AS recordHash,
-              created_at AS createdAt
+              created_at AS createdAt, branch_id AS branchId, device_code AS deviceCode
        FROM audit_logs
        ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
        ORDER BY created_at DESC, id DESC LIMIT ?`,
@@ -120,6 +122,8 @@ export class RestaurantAuditIntegrityService {
       ...row,
       source: row.source || 'APP',
       status: row.status || 'SUCCESS',
+      branchId: row.branchId ?? null,
+      deviceCode: row.deviceCode ?? null,
     }));
   }
 
@@ -132,8 +136,9 @@ export class RestaurantAuditIntegrityService {
     const rows = this.db.query<any>(
       `SELECT id, user_id AS userId, user_name AS userName, action, module,
               record_id AS recordId, old_values AS oldValues, new_values AS newValues,
-              prev_hash AS prevHash, record_hash AS recordHash, created_at AS createdAt
-       FROM audit_logs ORDER BY created_at, id`
+              prev_hash AS prevHash, record_hash AS recordHash, created_at AS createdAt,
+              branch_id AS branchId, device_code AS deviceCode
+       FROM audit_logs ORDER BY created_at, rowid`
     );
     const issues: AuditIntegrityIssue[] = [];
     let expectedPrev = AUDIT_GENESIS_HASH;
@@ -156,6 +161,8 @@ export class RestaurantAuditIntegrityService {
         oldValues: row.oldValues ?? null,
         newValues: row.newValues ?? null,
         createdAt: row.createdAt,
+        branchId: row.branchId ?? null,
+        deviceCode: row.deviceCode ?? null,
       });
       if (recomputed !== row.recordHash) {
         issues.push({ id: row.id, index, kind: 'HASH_MISMATCH', expected: recomputed, actual: row.recordHash });

@@ -15,7 +15,7 @@ export const RESTAURANT_LAN_OPS = [
   'setTableWaiter', 'setTableCleaning', 'startTableCleaning', 'setTableState', 'splitTable', 'mergeSplitTableBack',
   // Floor/section configuration, QR tokens, reservations and waitlist.
   'saveSection', 'deleteSection', 'saveTable', 'updateTablePosition', 'setTableActive', 'ensureTableQrToken',
-  'regenerateTableQrToken', 'distributeTips', 'issueGiftCard', 'cancelGiftCard', 'saveReservation', 'updateReservationStatus', 'addToWaitlist', 'updateWaitlistStatus',
+  'regenerateTableQrToken', 'distributeTips', 'issueGiftCard', 'cancelGiftCard', 'setGiftCardFrozen', 'saveReservation', 'updateReservationStatus', 'refundReservationDeposit', 'logOrderDelayReason', 'addToWaitlist', 'updateWaitlistStatus',
 ] as const;
 
 export type RestaurantLanOp = typeof RESTAURANT_LAN_OPS[number];

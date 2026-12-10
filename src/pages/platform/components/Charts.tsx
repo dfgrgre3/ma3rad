@@ -85,7 +85,7 @@ export const LineChart: React.FC<ChartProps> = ({
     <div className={`relative w-full ${className}`} style={{ height }} role="img" aria-label={ariaLabel}>
       <svg className="w-full h-full" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
         {/* Y-axis grid lines */}
-        <g stroke="#e2e8f0" stroke-width="0.5">
+        <g stroke="#e2e8f0" strokeWidth="0.5">
           {yTickValues.map((val, i) => {
             const y = getYPosition(val, min, max, height, 24);
             return (

@@ -40,8 +40,8 @@ export function getRolePermissionMatrix(ctx: StaffServiceContext): PlatformRoleM
 
   for (const [role, def] of Object.entries(PLATFORM_ROLE_DEFINITIONS)) {
     const permissions = (def as any).permissions ?? [];
-    const rows = ctx.db.query<any>('SELECT permission_codes FROM platform_role_permissions WHERE role = ?', [role])[0];
-    const customCodes = rows ? safeJsonArray(rows.permission_codes) : [];
+    const rows = ctx.db.query<any>('SELECT permission_code FROM platform_role_permissions WHERE role_code = ?', [role]);
+    const customCodes = rows.map((r: any) => String(r.permission_code)).filter(Boolean);
     matrix[role] = [...new Set([...permissions, ...customCodes])].sort();
   }
 
@@ -50,11 +50,12 @@ export function getRolePermissionMatrix(ctx: StaffServiceContext): PlatformRoleM
     module,
     title: section.title,
     standardActions: section.actions ?? [],
-    permissions: (section.permissions ?? []).map((code: string) => ({
-      code,
-      action: code.split('.').pop() ?? '',
-      name: STANDARD_ACTION_LABELS[code] ?? code,
-    })),
+    permissions: (section.permissions ?? []).map((item: any) => {
+      const code = typeof item === 'string' ? item : String(item?.code ?? '');
+      const action = typeof item === 'object' && item?.action ? item.action : (code.split('.').pop() ?? '');
+      const name = typeof item === 'object' && item?.name ? item.name : (STANDARD_ACTION_LABELS[code] ?? code);
+      return { code, action, name };
+    }),
   }));
 
   return {

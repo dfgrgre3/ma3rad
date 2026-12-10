@@ -4,6 +4,7 @@ import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
+import { financialFieldVisibility } from '../auth/sensitiveFields';
 import { MaterialIssueService } from '../inventory/MaterialIssueService';
 import { StockTrackedProductPolicy } from '../inventory/StockTrackedProductPolicy';
 import { UnitConsistencyService } from '../products/UnitConsistencyService';
@@ -111,6 +112,20 @@ export interface BranchStandardRow {
   marginPct: number;
 }
 
+export interface RestaurantRecipeVersion {
+  id: string;
+  versionNo: number;
+  yieldQuantity: number;
+  totalCost: number;
+  sellingPrice: number;
+  /** Change in unit cost vs the previous version (null for the first). */
+  costDelta: number | null;
+  changeNote: string | null;
+  changedByName: string | null;
+  createdAt: string;
+  items: Array<{ productId: string; productName: string; quantity: number; unit: string | null; wastePercent: number; unitCost: number; lineCost: number }>;
+}
+
 export interface RestaurantRecipe {
   /** Ingredients as defined by the standard recipe (before this branch's overrides). */
   baseItems: RestaurantRecipeItem[];
@@ -132,6 +147,16 @@ export interface RestaurantRecipe {
   totalCost: number;
   margin: number;
   marginPercent: number;
+}
+
+const zeroItemCost = <T extends { unitCost: number; lineCost: number }>(i: T): T => ({ ...i, unitCost: 0, lineCost: 0 });
+/** Hides every cost/margin figure of a recipe (quantities stay visible so kitchens can still cook). */
+export function maskRecipeCosts(r: RestaurantRecipe): RestaurantRecipe {
+  return {
+    ...r, totalCost: 0, margin: 0, marginPercent: 0,
+    items: r.items.map(zeroItemCost), baseItems: r.baseItems.map(zeroItemCost),
+    sizePlans: r.sizePlans.map((p) => ({ ...p, totalCost: 0, margin: 0, marginPercent: 0, items: p.items.map(zeroItemCost) })),
+  };
 }
 
 export class RestaurantRecipeService {
@@ -270,7 +295,7 @@ export class RestaurantRecipeService {
     plans: Array<{ sizeId: string; multiplier: number; overrides: Array<{ productId: string; quantity: number }> }>
   ): RestaurantRecipe {
     const actor = this.requirePermission('restaurant.recipes.manage');
-    const recipe = this.getRecipes({ menuItemId })[0];
+    const recipe = this.getRecipesWithCost({ menuItemId })[0];
     if (!recipe) throw new Error('احفظ الوصفة الأساسية أولًا.');
     const sizeIds = new Set(this.db.query<{ id: string }>(`SELECT id FROM restaurant_menu_item_sizes WHERE menu_item_id = ?`, [menuItemId]).map((z) => z.id));
     const ingredientIds = new Set(recipe.items.map((i) => i.productId));
@@ -302,7 +327,7 @@ export class RestaurantRecipeService {
    */
   public checkIngredientStock(menuItemId: string, sizeId: string | null, quantity: number, warehouseId?: string): IngredientStockCheck {
     const actor = this.requirePermission('restaurant.view');
-    const recipe = this.getRecipes({ menuItemId, onlyActive: true })[0];
+    const recipe = this.getRecipesWithCost({ menuItemId, onlyActive: true })[0];
     if (!recipe || recipe.items.length === 0) return { ok: true, servings: null, shortages: [] };
     const plan = sizeId ? recipe.sizePlans.find((p) => p.sizeId === sizeId) : undefined;
     const lines = plan
@@ -385,7 +410,7 @@ export class RestaurantRecipeService {
         if (!item.menuItemId) continue;
         const done = this.db.query<{ id: string }>(`SELECT id FROM restaurant_recipe_consumptions WHERE order_item_id = ?`, [item.id])[0];
         if (done) continue;
-        const recipe = this.getRecipes({ menuItemId: item.menuItemId, onlyActive: true })[0];
+        const recipe = this.getRecipesWithCost({ menuItemId: item.menuItemId, onlyActive: true })[0];
         const sizeName = item.modifierNames.find((n) => n.startsWith('الحجم: '))?.slice('الحجم: '.length);
         const plan = sizeName ? recipe?.sizePlans.find((p) => p.sizeName === sizeName) : undefined;
         const lines: FailedRecipeConsumption['lines'] = [];
@@ -585,7 +610,14 @@ export class RestaurantRecipeService {
     } catch { /* audit is best-effort */ }
   }
 
+  /** Recipes for display: cost and margin figures are zeroed unless the user may see costs (finance.cost.view). */
   public getRecipes(filters: { menuItemId?: string; onlyActive?: boolean } = {}): RestaurantRecipe[] {
+    const recipes = this.getRecipesWithCost(filters);
+    return financialFieldVisibility().cost ? recipes : recipes.map(maskRecipeCosts);
+  }
+
+  /** Unmasked recipes for server-side calculations only; callers must mask what they return to users. */
+  public getRecipesWithCost(filters: { menuItemId?: string; onlyActive?: boolean } = {}): RestaurantRecipe[] {
     const actor = this.requirePermission('restaurant.view');
     const scope = this.branchAccess.sqlScope('r.branch_id', undefined, actor);
     // A menu item shared with this branch must bring its recipe along (cost, stock check, deduction).
@@ -601,7 +633,7 @@ export class RestaurantRecipeService {
   }
 
   public getRecipeForMenuItem(menuItemId: string): RestaurantRecipe | null {
-    return this.getRecipes({ menuItemId })[0] ?? null;
+    return this.getRecipesWithCost({ menuItemId })[0] ?? null;
   }
 
   public saveRecipe(input: {
@@ -626,10 +658,12 @@ export class RestaurantRecipeService {
       if (!Number.isFinite(wastePercent) || wastePercent < 0 || wastePercent > 100) {
         throw new Error('نسبة الهالك في مكونات الوصفة يجب أن تكون بين 0 و100%.');
       }
-      const exists = this.db.query<{ id: string; name: string }>(
-        `SELECT id, name FROM products WHERE id = ? AND is_active = 1`, [item.productId]
+      const exists = this.db.query<{ id: string; name: string; itemClass: string | null }>(
+        `SELECT id, name, item_class AS itemClass FROM products WHERE id = ? AND is_active = 1`, [item.productId]
       )[0];
       if (!exists) throw new Error(`المكوّن ${item.productId} غير موجود.`);
+      if (item.productId === menuItem.productId) throw new Error('لا يمكن أن يكون الصنف مكوّنًا في وصفته.');
+      if (exists.itemClass === 'SERVICES') throw new Error(`«${exists.name}» خدمة وليست مكوّنًا مخزنيًا — اختر خامة أو منتجًا نصف مصنّع.`);
       const normalized = this.units.normalizeRecipeQuantity(item.productId, item.quantity, item.unit, exists.name);
       normalizedItems.push({ ...item, ...normalized, wastePercent });
     }
@@ -672,7 +706,85 @@ export class RestaurantRecipeService {
         items: normalizedItems,
       });
     });
-    return this.getRecipes({ menuItemId: input.menuItemId })[0];
+    const saved = this.getRecipesWithCost({ menuItemId: input.menuItemId })[0];
+    this.recordVersion(saved, actor.id, input.notes);
+    return financialFieldVisibility().cost ? saved : maskRecipeCosts(saved);
+  }
+
+  /**
+   * Theoretical vs actual usage per ingredient over the last `days`.
+   * Theoretical = quantities frozen on DONE recipe consumptions (what sales should have used);
+   * actual = every stock outflow of that product (issues, adjustments, damage). The gap is usage no sale explains
+   * (prep waste, spoilage, over-portioning, manual issues, count corrections).
+   */
+  public getUsageVariance(days = 30): Array<{ productId: string; productName: string; theoreticalQty: number; actualQty: number; varianceQty: number; variancePct: number | null; varianceValue: number }> {
+    this.requirePermission('restaurant.recipes.manage');
+    const since = new Date(Date.now() - Math.max(1, days) * 86400000).toISOString().slice(0, 19).replace('T', ' ');
+    const theo = new Map<string, number>();
+    for (const row of this.db.query<{ lines: string }>(
+      `SELECT lines_json AS lines FROM restaurant_recipe_consumptions WHERE status = 'DONE' AND created_at >= ?`, [since])) {
+      try { for (const l of JSON.parse(row.lines) as Array<{ productId: string; quantity: number }>) theo.set(l.productId, (theo.get(l.productId) ?? 0) + Number(l.quantity || 0)); } catch { /* skip corrupt row */ }
+    }
+    if (!theo.size) return [];
+    const showCost = financialFieldVisibility().cost;
+    const ids = [...theo.keys()];
+    const actual = new Map(this.db.query<{ pid: string; q: number; c: number }>(
+      `SELECT product_id AS pid, SUM(ABS(quantity_m2)) AS q, SUM(ABS(total_cost)) AS c FROM inventory_transactions
+       WHERE type IN ('ADJUSTMENT_SUB','DAMAGE') AND created_at >= ? AND product_id IN (${ids.map(() => '?').join(',')}) GROUP BY product_id`,
+      [since, ...ids]).map((r) => [r.pid, r]));
+    const names = new Map(this.db.query<{ id: string; name: string }>(`SELECT id, name FROM products WHERE id IN (${ids.map(() => '?').join(',')})`, ids).map((r) => [r.id, r.name]));
+    return ids.map((id) => {
+      const t = theo.get(id) ?? 0; const a = actual.get(id);
+      const aq = Number(a?.q || 0); const v = aq - t;
+      const unit = aq > 0 ? Number(a?.c || 0) / aq / 100 : 0;
+      return { productId: id, productName: names.get(id) ?? id, theoreticalQty: Math.round(t * 1e3) / 1e3, actualQty: Math.round(aq * 1e3) / 1e3,
+        varianceQty: Math.round(v * 1e3) / 1e3, variancePct: t > 0 ? Math.round((v / t) * 1000) / 10 : null, varianceValue: showCost ? Math.round(v * unit * 100) / 100 : 0 };
+    }).sort((x, y) => Math.abs(y.varianceValue) - Math.abs(x.varianceValue));
+  }
+
+  /** Appends an immutable snapshot (ingredients + theoretical cost) after each recipe save. */
+  private recordVersion(recipe: RestaurantRecipe, actorId: string, note?: string): void {
+    const last = this.db.query<{ n: number }>(
+      `SELECT COALESCE(MAX(version_no), 0) AS n FROM restaurant_recipe_versions WHERE recipe_id = ?`, [recipe.id]
+    )[0]?.n ?? 0;
+    const branch = this.db.query<{ branchId: string | null }>(
+      `SELECT branch_id AS branchId FROM restaurant_recipes WHERE id = ?`, [recipe.id]
+    )[0]?.branchId ?? null;
+    this.db.run(
+      `INSERT INTO restaurant_recipe_versions
+         (id, recipe_id, menu_item_id, branch_id, version_no, yield_quantity, yield_unit, total_cost, selling_price, items_json, changed_by, change_note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [`rrv_${uuidv4().replace(/-/g, '').slice(0, 12)}`, recipe.id, recipe.menuItemId, branch, last + 1,
+        recipe.yieldQuantity, recipe.yieldUnit, recipe.totalCost, recipe.sellingPrice,
+        JSON.stringify(recipe.items.map((i) => ({ productId: i.productId, productName: i.productName, quantity: i.quantity, unit: i.unit, wastePercent: i.wastePercent, unitCost: i.unitCost, lineCost: i.lineCost }))),
+        actorId, note?.trim() || null]
+    );
+  }
+
+  /** Recipe versions for a menu item, newest first, each with the cost delta vs the previous version. */
+  public getVersionHistory(menuItemId: string): RestaurantRecipeVersion[] {
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('v.branch_id', undefined, actor);
+    const rows = this.db.query<any>(
+      `SELECT v.id, v.version_no AS versionNo, v.yield_quantity AS yieldQuantity, v.total_cost AS totalCost,
+              v.selling_price AS sellingPrice, v.items_json AS itemsJson, v.change_note AS changeNote, v.created_at AS createdAt,
+              u.full_name AS changedByName
+       FROM restaurant_recipe_versions v LEFT JOIN users u ON u.id = v.changed_by
+       WHERE v.menu_item_id = ? AND ${scope.clause} ORDER BY v.version_no DESC`,
+      [menuItemId, ...scope.params]
+    );
+    const showCost = financialFieldVisibility().cost;
+    return rows.map((r, i) => {
+      const prev = rows[i + 1];
+      let items: RestaurantRecipeVersion['items'] = [];
+      try { items = JSON.parse(r.itemsJson); } catch { /* corrupt snapshot: show header only */ }
+      if (!showCost) items = items.map((it) => ({ ...it, unitCost: 0, lineCost: 0 }));
+      return {
+        id: r.id, versionNo: r.versionNo, yieldQuantity: r.yieldQuantity, totalCost: showCost ? r.totalCost : 0,
+        sellingPrice: r.sellingPrice, costDelta: showCost && prev ? Math.round((r.totalCost - prev.totalCost) * 100) / 100 : null,
+        changeNote: r.changeNote, changedByName: r.changedByName ?? null, createdAt: r.createdAt, items,
+      };
+    });
   }
 
   /** Marker in bills_of_materials.notes identifying BOMs owned by a restaurant recipe. */
@@ -830,7 +942,8 @@ export class RestaurantRecipeService {
   public getBranchStandards(): BranchStandardRow[] {
     const actor = this.requirePermission('restaurant.view');
     const selectable = new Map(this.branchAccess.getSelectableBranches(actor).map((b) => [b.id, b.name]));
-    const recipes = this.getRecipes();
+    const recipes = this.getRecipesWithCost();
+    const showCost = financialFieldVisibility().cost;
     const out: BranchStandardRow[] = [];
     for (const r of recipes) {
       const home = this.db.query<{ branchId: string; priceMinor: number }>(
@@ -857,9 +970,9 @@ export class RestaurantRecipeService {
           priceDeviationPct: standardPrice > 0 ? Math.round(((price - standardPrice) / standardPrice) * 10000) / 100 : 0,
           recipeOverrides: eff.overridden ? this.db.query<{ c: number }>(
             `SELECT COUNT(*) AS c FROM restaurant_recipe_branch_items WHERE recipe_id = ? AND branch_id = ?`, [r.id, branchId])[0].c : 0,
-          standardCost, cost,
-          standardMarginPct: standardPrice > 0 ? ((standardPrice - standardCost) / standardPrice) * 100 : 0,
-          marginPct: price > 0 ? ((price - cost) / price) * 100 : 0,
+          standardCost: showCost ? standardCost : 0, cost: showCost ? cost : 0,
+          standardMarginPct: showCost && standardPrice > 0 ? ((standardPrice - standardCost) / standardPrice) * 100 : 0,
+          marginPct: showCost && price > 0 ? ((price - cost) / price) * 100 : 0,
         });
       }
     }

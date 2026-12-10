@@ -441,7 +441,95 @@ export class CashierService {
     if (actor.id !== shift.userId && actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN') {
       PermissionService.require(actor, 'ui.cashier.cashier.manage');
     }
-    return this.closeShiftInternal(shiftId, actualEndingCash, closingNotes, actor.id, false, denominations ?? null, managerName?.trim() || null, differenceReason?.trim() || null, approvalId?.trim() || null);
+    const settlement = this.resolveVarianceSettlement(shiftId, actualEndingCash, actor, approvalId?.trim() || null, differenceReason?.trim() || null);
+    return this.closeShiftInternal(shiftId, actualEndingCash, closingNotes, actor.id, false, denominations ?? null, managerName?.trim() || null, differenceReason?.trim() || null, settlement);
+  }
+
+  /**
+   * A non-zero cash difference can only be settled by (a) a user holding the independent
+   * `approve_variance` permission, or (b) an approval request decided by a *different* user.
+   * A free-text approval id is no longer accepted: it is validated against the approvals inbox.
+   * Returns the reference stored on the shift (`direct:<userId>` or the consumed approval id).
+   */
+  private resolveVarianceSettlement(
+    shiftId: string,
+    actualEndingCash: number | null,
+    actor: ReturnType<typeof AuthService.requireAuth>,
+    approvalId: string | null,
+    reason: string | null
+  ): string | null {
+    if (actualEndingCash === null) return null;
+    const row = this.db.query<CashShift>(`SELECT * FROM cash_shifts WHERE id = ? AND status = 'OPEN'`, [shiftId])
+      .map((r) => unscaleMoneyRow(r, CASH_SHIFT_MONEY_FIELDS))[0];
+    if (!row) throw new Error('الوردية غير موجودة أو مغلقة مسبقاً.');
+    const diff = Number((actualEndingCash - this.calculateExpectedEndingCash(row)).toFixed(2));
+    if (diff === 0) return null;
+    if (!reason) throw new Error('سبب فرق الصندوق مطلوب لتسوية العجز أو الزيادة.');
+
+    if (!approvalId && PermissionService.can(actor, 'ui.cashier.cashier.approve_variance')) {
+      return `direct:${actor.id}`;
+    }
+    const gate = new OperationApprovalGate(this.db);
+    const details = { shiftId, difference: diff };
+    if (approvalId) {
+      gate.assertApproved(approvalId, 'cashier.variance.settle', details);
+      return approvalId;
+    }
+    const found = gate.findApproved('cashier.variance.settle', 'OTHER', details);
+    if (found) return found;
+    const requested = gate.requestApproval({
+      operationCode: 'cashier.variance.settle',
+      requestType: 'OTHER',
+      title: `تسوية فرق صندوق وردية ${row.shiftNumber}: ${diff > 0 ? 'زيادة' : 'عجز'} ${Math.abs(diff)}`,
+      description: reason,
+      branchId: row.branchId,
+      requestedValue: Math.abs(diff),
+      details: { ...details, reason, dedupeKey: `variance:${shiftId}` },
+    });
+    return gate.throwRequested(requested);
+  }
+
+  /**
+   * Spot count of an open drawer (جرد الصندوق): records the counted cash against the expected
+   * balance in the audit trail without closing the shift or posting anything.
+   */
+  public recordCashCount(shiftId: string, countedCash: number, notes = ''): { expected: number; counted: number; difference: number } {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.cashier.cashier.manage');
+    if (!Number.isFinite(countedCash) || countedCash < 0) throw new Error('المبلغ المعدود غير صالح.');
+    const shift = this.db.query<CashShift>(`SELECT * FROM cash_shifts WHERE id = ? AND status = 'OPEN'`, [shiftId])
+      .map((r) => unscaleMoneyRow(r, CASH_SHIFT_MONEY_FIELDS))[0];
+    if (!shift) throw new Error('الوردية غير موجودة أو مغلقة.');
+    this.branchAccess.requireShiftAccess(shiftId, actor, shift.registerId);
+    const expected = this.calculateExpectedEndingCash(shift);
+    const difference = Number((countedCash - expected).toFixed(2));
+    this.db.run(
+      `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
+       VALUES (?, ?, ?, 'جرد صندوق', 'CASHIER', ?, ?)`,
+      [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, shiftId, JSON.stringify({ expected, counted: round2(countedCash), difference, notes })]
+    );
+    return { expected, counted: round2(countedCash), difference };
+  }
+
+  private branchCostCenter(branchId?: string | null): string | undefined {
+    if (!branchId) return undefined;
+    try {
+      return this.db.query<{ cc: string | null }>('SELECT cost_center_id AS cc FROM branches WHERE id = ?', [branchId])[0]?.cc ?? undefined;
+    } catch { return undefined; }
+  }
+
+  /** GL account for an expense category (restaurant categories carry their own account). */
+  private expenseAccountFor(category: string): { accountCode: string; requiresReceipt: boolean } {
+    try {
+      const row = this.db.query<{ code: string | null; receipt: number | null }>(
+        'SELECT account_code AS code, requires_receipt AS receipt FROM expense_categories WHERE name = ?', [category]
+      )[0];
+      const code = row?.code;
+      if (code && this.db.query('SELECT 1 FROM chart_of_accounts WHERE code = ? AND is_active = 1', [code]).length) {
+        return { accountCode: code, requiresReceipt: !!row?.receipt };
+      }
+      return { accountCode: '5201', requiresReceipt: !!row?.receipt };
+    } catch { return { accountCode: '5201', requiresReceipt: false }; }
   }
 
   private calculateExpectedEndingCash(shift: CashShift): number {
@@ -459,16 +547,56 @@ export class CashierService {
     ).toFixed(2));
   }
 
+  /** The signed-in user's open shift (throws when none) — used by flows that must move cash through a drawer. */
+  public requireOwnOpenShift(): { id: string; registerId: string; branchId: string } {
+    const actor = AuthService.requireAuth();
+    const row = this.db.query<{ id: string; registerId: string; branchId: string }>(
+      `SELECT id, register_id AS registerId, branch_id AS branchId FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' ORDER BY opened_at DESC LIMIT 1`,
+      [actor.id]
+    )[0];
+    if (!row) throw new Error('افتح وردية نقدية أولًا — حركة العربون النقدي تُسجَّل على وردية الكاشير المفتوحة.');
+    return row;
+  }
+
+  /**
+   * Cash moved by a reservation deposit (IN on receipt, OUT on refund) is booked on the drawer of the actor's open
+   * shift so it counts in the shift's expected cash. The ledger entry is posted by the caller (reservation flow).
+   */
+  public recordReservationDepositMovement(direction: 'IN' | 'OUT', amount: number, notes: string, shiftId?: string): string {
+    const actor = AuthService.requireAuth();
+    const shift = shiftId
+      ? this.db.query<{ id: string; registerId: string; branchId: string }>(
+        `SELECT id, register_id AS registerId, branch_id AS branchId FROM cash_shifts WHERE id = ? AND status = 'OPEN'`, [shiftId])[0]
+      : this.requireOwnOpenShift();
+    if (!shift) throw new Error('الوردية غير موجودة أو مغلقة.');
+    const id = `cm_${uuidv4().substring(0, 8)}`;
+    const signed = direction === 'IN' ? 1 : -1;
+    this.db.executeTransaction((db) => {
+      db.run('UPDATE cash_registers SET current_balance = current_balance + ROUND(?*100) WHERE id = ?', [signed * amount, shift.registerId]);
+      db.run(direction === 'IN'
+        ? 'UPDATE cash_shifts SET cash_in_total = cash_in_total + ROUND(?*100) WHERE id = ?'
+        : 'UPDATE cash_shifts SET cash_out_total = cash_out_total + ROUND(?*100) WHERE id = ?', [amount, shift.id]);
+      db.run(
+        `INSERT INTO cash_movements (id, shift_id, register_id, branch_id, direction, amount, notes, created_by, counter_kind)
+         VALUES (?, ?, ?, ?, ?, ROUND(?*100), ?, ?, 'DEPOSIT')`,
+        [id, shift.id, shift.registerId, shift.branchId, direction, amount, notes, actor.id]
+      );
+    });
+    return id;
+  }
+
   /** Cash deposit (IN) or withdrawal (OUT) recorded against an open shift's drawer. */
   public recordCashMovement(
     shiftId: string,
     direction: 'IN' | 'OUT',
     amount: number,
-    notes = ''
+    notes = '',
+    counterKind: 'BANK' | 'SAFE' | 'OTHER' = 'OTHER'
   ): { id: string; direction: 'IN' | 'OUT'; amount: number } {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.cashier.cashier.manage');
     if (!Number.isFinite(amount) || amount <= 0) throw new Error('مبلغ الحركة النقدية غير صالح.');
+    if (direction === 'OUT' && !notes.trim()) throw new Error('سبب السحب النقدي مطلوب.');
     const shift = this.db.query<{ registerId: string; branchId: string }>(
       `SELECT register_id AS registerId, branch_id AS branchId FROM cash_shifts WHERE id = ? AND status = 'OPEN'`,
       [shiftId]
@@ -485,27 +613,38 @@ export class CashierService {
         : 'UPDATE cash_shifts SET cash_out_total = cash_out_total + ROUND(?*100) WHERE id = ?',
         [amount, shiftId]);
       db.run(
-        `INSERT INTO cash_movements (id, shift_id, register_id, branch_id, direction, amount, notes, created_by)
-         VALUES (?, ?, ?, ?, ?, ROUND(?*100), ?, ?)`,
+        `INSERT INTO cash_movements (id, shift_id, register_id, branch_id, direction, amount, notes, created_by, counter_kind)
+         VALUES (?, ?, ?, ?, ?, ROUND(?*100), ?, ?, ?)`,
         [id, shiftId, shift.registerId, shift.branchId, direction, amount,
-          notes.trim() || null, actor.id]
+          notes.trim() || null, actor.id, counterKind]
       );
+      // A bank deposit/withdrawal moves value between the drawer (1101) and the bank (1102).
+      if (counterKind === 'BANK') {
+        postLedgerEntry(db.getDatabase(), {
+          date: localDateString(),
+          description: `${direction === 'OUT' ? 'إيداع بنكي من الصندوق' : 'سحب من البنك إلى الصندوق'}${notes.trim() ? ` — ${notes.trim()}` : ''}`,
+          referenceType: 'CASH_MOVEMENT', referenceId: id, createdBy: actor.id, branchId: shift.branchId,
+          lines: direction === 'OUT'
+            ? [{ accountCode: '1102', debit: amount, credit: 0 }, { accountCode: '1101', debit: 0, credit: amount }]
+            : [{ accountCode: '1101', debit: amount, credit: 0 }, { accountCode: '1102', debit: 0, credit: amount }],
+        });
+      }
       db.run(
         `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
          VALUES (?, ?, ?, ?, 'CASHIER', ?, ?)`,
         [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName,
           direction === 'IN' ? 'إيداع نقدي في الوردية' : 'سحب نقدي من الوردية',
-          shiftId, JSON.stringify({ direction, amount, notes })]
+          shiftId, JSON.stringify({ direction, amount, notes, counterKind })]
       );
     }, { immediatePersist: true, durableSync: true });
     return { id, direction, amount: round2(amount) };
   }
 
-  public getCashMovements(shiftId: string): { id: string; direction: 'IN' | 'OUT'; amount: number; notes: string | null; createdAt: string; userName: string | null }[] {
+  public getCashMovements(shiftId: string): { id: string; direction: 'IN' | 'OUT'; amount: number; notes: string | null; createdAt: string; userName: string | null; counterKind: string | null }[] {
     const actor = AuthService.requireAuth();
     const rows = this.db.query<any>(
       `SELECT cm.id, cm.direction, cm.amount / 100.0 AS amount, cm.notes, cm.created_at AS createdAt,
-              u.full_name AS userName
+              cm.counter_kind AS counterKind, u.full_name AS userName
        FROM cash_movements cm
        LEFT JOIN users u ON u.id = cm.created_by
        JOIN cash_shifts cs ON cs.id = cm.shift_id
@@ -540,7 +679,8 @@ export class CashierService {
         : Number((actualEndingCash - expected).toFixed(2));
 
       // Blind close (actualEndingCash === null) skips the count entirely; any
-      // non-blind close that still differs requires a manager approval record.
+      // non-blind close that still differs needs a settlement reference produced by
+      // resolveVarianceSettlement (independent permission or an approval from another user).
       if (!autoClosed && diff !== null && diff !== 0 && !approvalId) {
         throw new Error('فرق مبلغ الوردية يجب أن يُعتمد من المدير قبل إغلاقها.');
       }
@@ -561,6 +701,25 @@ export class CashierService {
         WHERE id = ?
       `, [expected, actualEndingCash, diff, closingNotes, autoClosed ? 1 : 0,
         denominations ? JSON.stringify(denominations) : null, managerName, differenceReason ?? null, approvalId ?? null, shiftId]);
+
+      // Settle the difference in the books: shortage → expense, overage → income (account 5292).
+      if (diff !== null && diff !== 0) {
+        if (approvalId && !approvalId.startsWith('direct:')) {
+          new OperationApprovalGate(this.db).consume(approvalId, 'CASH_VARIANCE', shiftId, sqliteDb);
+        }
+        const amount = Math.abs(diff);
+        postLedgerEntry(sqliteDb.getDatabase(), {
+          date: localDateString(),
+          description: `${diff < 0 ? 'عجز' : 'زيادة'} صندوق وردية ${shift.shiftNumber}`,
+          referenceType: 'CASH_VARIANCE',
+          referenceId: shiftId,
+          createdBy: performedBy,
+          branchId: shift.branchId ?? null,
+          lines: diff < 0
+            ? [{ accountCode: '5292', debit: amount, credit: 0, costCenterId: this.branchCostCenter(shift.branchId) }, { accountCode: '1101', debit: 0, credit: amount }]
+            : [{ accountCode: '1101', debit: amount, credit: 0 }, { accountCode: '5292', debit: 0, credit: amount, costCenterId: this.branchCostCenter(shift.branchId) }],
+        });
+      }
 
       // Shift reconciliation: restaurant bills of this shift whose ingredient
       // deduction FAILED leave stock overstated; surface them in the close record.
@@ -584,7 +743,7 @@ export class CashierService {
         autoClosed ? 'النظام - إغلاق تلقائي' : 'الكاشير',
         autoClosed ? 'إغلاق وردية تلقائي' : 'إغلاق وردية الكاشير',
         shiftId,
-        JSON.stringify({ expected, actualEndingCash, diff, autoClosed, pendingRecipeDeductions }),
+        JSON.stringify({ expected, actualEndingCash, diff, autoClosed, pendingRecipeDeductions, varianceSettlement: approvalId ?? null, differenceReason: differenceReason ?? null }),
       ]);
 
       return this.db.query<CashShift>(`SELECT * FROM cash_shifts WHERE id = ?`, [shiftId]).map((row) => unscaleMoneyRow(row, CASH_SHIFT_MONEY_FIELDS))[0];
@@ -607,6 +766,7 @@ export class CashierService {
              e.payment_type AS paymentType, e.date, e.recipient, e.description,
              e.performed_by AS performedBy, e.created_at AS createdAt,
              u.full_name AS performedByName, e.expense_number AS expenseNumber, e.attachment, e.attachment_name AS attachmentName,
+             e.account_code AS accountCode, e.cost_center_id AS costCenterId, e.approval_id AS approvalId,
              b.name AS branchName
       FROM expenses e
       LEFT JOIN users u ON e.performed_by = u.id
@@ -651,13 +811,16 @@ export class CashierService {
     paymentType: PaymentType = 'CASH',
     recipient = '',
     performedBy = 'usr_admin',
-    options: { approvalId?: string; attachment?: string | null; attachmentName?: string | null } = {}
+    options: { approvalId?: string; attachment?: string | null; attachmentName?: string | null; costCenterId?: string | null; enforceReceipt?: boolean } = {}
   ): Expense {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.cashier.expenses.expense');
     if (amount <= 0) throw new Error('مبلغ المصروف يجب أن يكون أكبر من الصفر.');
     if (options.attachment && options.attachment.length > 3_000_000) throw new Error('المرفق كبير جدًا (الحد 2 ميجابايت).');
     const branchId = this.branchAccess.requireRegisterAccess(registerId, actor);
+    const { accountCode: expenseAccount, requiresReceipt } = this.expenseAccountFor(category);
+    if (options.enforceReceipt && requiresReceipt && !options.attachment) throw new Error(`تصنيف «${category}» يتطلب إرفاق مستند إثبات (فاتورة/إيصال).`);
+    const costCenterId = options.costCenterId || this.branchCostCenter(branchId) || null;
 
     // ── Approval gate: سقف المصروف-policy.maxValue أو الحد اليومي للمصروفات ──
     const gate = new OperationApprovalGate(this.db);
@@ -726,10 +889,10 @@ export class CashierService {
       sqliteDb.run(`
         INSERT INTO expenses (
           id, category, amount, register_id, shift_id, branch_id, payment_type, date, recipient, description, performed_by,
-          expense_number, attachment, attachment_name
-        ) VALUES (?, ?, ROUND(?*100), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          expense_number, attachment, attachment_name, account_code, cost_center_id, approval_id
+        ) VALUES (?, ?, ROUND(?*100), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [expId, category, amount, registerId, shiftId || null, branchId, paymentType, today, recipient || null, description, actor.id,
-        sqliteDb.nextNumber('EXP'), options.attachment ?? null, options.attachmentName ?? null]);
+        sqliteDb.nextNumber('EXP'), options.attachment ?? null, options.attachmentName ?? null, expenseAccount, costCenterId, resolvedApprovalId]);
 
       // 2. Deduct from Cash register if cash
       if (paymentType === 'CASH') {
@@ -741,8 +904,9 @@ export class CashierService {
         referenceType: 'EXPENSE',
         referenceId: expId,
         createdBy: actor.id,
+        branchId,
         lines: [
-          { accountCode: '5201', debit: amount, credit: 0 },
+          { accountCode: expenseAccount, debit: amount, credit: 0, costCenterId: costCenterId ?? undefined },
           { accountCode: paymentAccountCode(paymentType), debit: 0, credit: amount },
         ],
       });
@@ -797,6 +961,7 @@ export class CashierService {
 
     const registerId = patch.registerId || current.register_id || 'cr_main';
     const branchId = this.branchAccess.requireRegisterAccess(registerId, actor, current.branchId);
+    const updatedAccount = this.expenseAccountFor(patch.category).accountCode;
     this.db.executeTransaction((db) => {
       const ledgerDb = db.getDatabase();
       const currentPosting = ledgerDb.exec(`
@@ -829,15 +994,16 @@ export class CashierService {
         }
       }
       db.run(
-        `UPDATE expenses SET category = ?, amount = ROUND(?*100), description = ?, recipient = ?, payment_type = ?, register_id = ?, branch_id = ?
+        `UPDATE expenses SET category = ?, amount = ROUND(?*100), description = ?, recipient = ?, payment_type = ?, register_id = ?, branch_id = ?, account_code = ?
          WHERE id = ?`,
-        [patch.category, patch.amount, patch.description.trim(), patch.recipient || null, patch.paymentType, registerId, branchId, id]
+        [patch.category, patch.amount, patch.description.trim(), patch.recipient || null, patch.paymentType, registerId, branchId, updatedAccount, id]
       );
       postLedgerEntry(ledgerDb, {
         date: localDateString(), description: patch.description.trim(),
         referenceType: 'EXPENSE_EDIT', referenceId: `${id}:${uuidv4()}`, createdBy: actor.id,
+        branchId,
         lines: [
-          { accountCode: '5201', debit: patch.amount, credit: 0 },
+          { accountCode: updatedAccount, debit: patch.amount, credit: 0, costCenterId: current.cost_center_id ?? undefined },
           { accountCode: paymentAccountCode(patch.paymentType), debit: 0, credit: patch.amount },
         ],
       });

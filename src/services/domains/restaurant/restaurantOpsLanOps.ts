@@ -1,3 +1,5 @@
+import { RestaurantAlertsService } from './RestaurantAlertsService';
+import { RestaurantPrintFailureService } from './RestaurantPrintFailureService';
 import { createRoutedByOps } from '../lan/routedService';
 import { RestaurantSupplierContractService } from './RestaurantSupplierContractService';
 import { RestaurantTaskService } from './RestaurantTaskService';
@@ -23,6 +25,10 @@ export const RESTAURANT_TASK_LAN_OPS = [
   'addEvidence',
   'submitTask',
   'reviewTask',
+  'updateTask',
+  'cancelTask',
+  'setChecklistItem',
+  'generateRecurringTasks',
 ] as const satisfies readonly (keyof RestaurantTaskService)[];
 export type RoutedRestaurantTaskService = {
   [K in keyof RestaurantTaskService]: K extends typeof RESTAURANT_TASK_LAN_OPS[number]
@@ -35,6 +41,10 @@ export const RESTAURANT_PROFIT_LEAK_LAN_OPS = [
   'setThresholds',
   'runDetection',
   'updateStatus',
+  'assign',
+  'addNote',
+  'requestClosure',
+  'decideClosure',
 ] as const satisfies readonly (keyof RestaurantProfitLeakService)[];
 export type RoutedRestaurantProfitLeakService = {
   [K in keyof RestaurantProfitLeakService]: K extends typeof RESTAURANT_PROFIT_LEAK_LAN_OPS[number]
@@ -68,6 +78,8 @@ export const createRoutedRestaurantWorkforcePlanService = () => createRoutedByOp
 /** Staffing requirements entered from the restaurant staff page (HR labor-requirement table lives on the Host). */
 export const RESTAURANT_STAFF_LAN_OPS = [
   'saveStaffingRequirement',
+  'assignStation',
+  'setEmployeePhoto',
 ] as const satisfies readonly (keyof RestaurantStaffService)[];
 export type RoutedRestaurantStaffService = {
   [K in keyof RestaurantStaffService]: K extends typeof RESTAURANT_STAFF_LAN_OPS[number]
@@ -75,3 +87,24 @@ export type RoutedRestaurantStaffService = {
     : RestaurantStaffService[K];
 };
 export const createRoutedRestaurantStaffService = () => createRoutedByOps(new RestaurantStaffService(), 'restaurantStaff', RESTAURANT_STAFF_LAN_OPS) as unknown as RoutedRestaurantStaffService;
+
+export const RESTAURANT_ALERTS_LAN_OPS = [
+  'syncStates',
+  'acknowledge',
+  'assign',
+  'close',
+] as const satisfies readonly (keyof RestaurantAlertsService)[];
+export type RoutedRestaurantAlertsService = {
+  [K in keyof RestaurantAlertsService]: K extends typeof RESTAURANT_ALERTS_LAN_OPS[number]
+    ? (...args: Parameters<RestaurantAlertsService[K]>) => Promise<ReturnType<RestaurantAlertsService[K]>>
+    : RestaurantAlertsService[K];
+};
+export const createRoutedRestaurantAlertsService = () => createRoutedByOps(new RestaurantAlertsService(), 'restaurantAlerts', RESTAURANT_ALERTS_LAN_OPS) as unknown as RoutedRestaurantAlertsService;
+
+export const RESTAURANT_PRINT_FAILURE_LAN_OPS = ['record', 'resolveStation'] as const satisfies readonly (keyof RestaurantPrintFailureService)[];
+export type RoutedRestaurantPrintFailureService = {
+  [K in keyof RestaurantPrintFailureService]: K extends typeof RESTAURANT_PRINT_FAILURE_LAN_OPS[number]
+    ? (...args: Parameters<RestaurantPrintFailureService[K]>) => Promise<ReturnType<RestaurantPrintFailureService[K]>>
+    : RestaurantPrintFailureService[K];
+};
+export const createRoutedRestaurantPrintFailureService = () => createRoutedByOps(new RestaurantPrintFailureService(), 'restaurantPrintFailure', RESTAURANT_PRINT_FAILURE_LAN_OPS) as unknown as RoutedRestaurantPrintFailureService;

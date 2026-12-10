@@ -1,3 +1,13 @@
+import { v4 as uuidv4 } from 'uuid';
+import { DatabaseManager } from '../../../database/repositories/databaseManager';
+import { AuthService } from '../auth/AuthService';
+import { BranchAccessService } from '../auth/BranchAccessService';
+import { ModuleRegistryService } from '../config/ModuleRegistryService';
+import { PermissionService } from '../auth/PermissionService';
+import { writeAuditLog } from '../security/auditWriter';
+import { RestaurantPrintFailureService } from './RestaurantPrintFailureService';
+import { RestaurantSupplierContractService } from './RestaurantSupplierContractService';
+import { localDateString } from '../../../utils/shared/date';
 import { isActivityPathHidden } from '../../../config/activityPageVisibility';
 import { ExpiryService } from '../inventory/ExpiryService';
 import { PurchaseRequestService } from '../purchases/PurchaseRequestService';
@@ -20,6 +30,21 @@ export interface DashboardAlert {
   owner: string;
   actionLabel: string;
   actionPath: string;
+}
+
+export type AlertLifecycleStatus = 'OPEN' | 'ACKNOWLEDGED' | 'CLOSED';
+export interface AlertState {
+  alertKey: string;
+  status: AlertLifecycleStatus;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  firstSeenAt: string;
+  closedAt: string | null;
+  closeNote: string | null;
+}
+export interface AlertLogEntry {
+  id: string; alertKey: string; action: 'FIRST_SEEN' | 'ACKNOWLEDGE' | 'ASSIGN' | 'CLOSE' | 'REOPEN';
+  note: string | null; assigneeName: string | null; actorName: string | null; createdAt: string;
 }
 
 export interface AlertScanOptions {
@@ -58,6 +83,111 @@ export class RestaurantAlertsService {
   private recipes = new RestaurantRecipeService();
   private foodCost = new RestaurantFoodCostService();
 
+  private db = DatabaseManager.getInstance();
+  private branchAccess = new BranchAccessService();
+
+  private requirePermission(permission: string) {
+    ModuleRegistryService.assertModuleEnabled('restaurant');
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, permission);
+    return actor;
+  }
+
+  private branchKey(actor: Parameters<BranchAccessService['getCurrentBranchId']>[0]): string {
+    return this.branchAccess.getCurrentBranchId(actor) ?? '';
+  }
+
+  private logAction(alertKey: string, branch: string, action: AlertLogEntry['action'], actorId: string | null, extra: { note?: string | null; assigneeId?: string | null } = {}): void {
+    this.db.run(
+      `INSERT INTO restaurant_alert_log (id, alert_key, branch_id, action, note, assignee_id, actor_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [`ral_${uuidv4().replace(/-/g, '').slice(0, 12)}`, alertKey, branch, action, extra.note?.trim() || null, extra.assigneeId ?? null, actorId]
+    );
+  }
+
+  /**
+   * Records the alerts currently firing: first sighting creates an OPEN state, and an alert that was
+   * closed on a previous day but still fires is reopened. Returns the state of every given key.
+   */
+  public syncStates(alertKeys: string[]): Record<string, AlertState> {
+    const actor = this.requirePermission('restaurant.view');
+    const branch = this.branchKey(actor);
+    const today = localDateString(new Date());
+    for (const key of alertKeys) {
+      const cur = this.db.query<any>(`SELECT status, closed_at AS closedAt FROM restaurant_alert_states WHERE alert_key = ? AND branch_id = ?`, [key, branch])[0];
+      if (!cur) {
+        this.db.run(`INSERT INTO restaurant_alert_states (alert_key, branch_id) VALUES (?, ?)`, [key, branch]);
+        this.logAction(key, branch, 'FIRST_SEEN', null);
+      } else if (cur.status === 'CLOSED' && cur.closedAt && String(cur.closedAt).slice(0, 10) < today) {
+        this.db.run(`UPDATE restaurant_alert_states SET status = 'OPEN', closed_at = NULL, closed_by = NULL, close_note = NULL, first_seen_at = CURRENT_TIMESTAMP WHERE alert_key = ? AND branch_id = ?`, [key, branch]);
+        this.logAction(key, branch, 'REOPEN', null, { note: 'ما زال الشرط قائمًا بعد الإغلاق' });
+      }
+    }
+    return this.getStates();
+  }
+
+  public getStates(): Record<string, AlertState> {
+    const actor = this.requirePermission('restaurant.view');
+    const rows = this.db.query<any>(
+      `SELECT s.alert_key AS alertKey, s.status, s.assignee_id AS assigneeId, u.full_name AS assigneeName,
+              s.first_seen_at AS firstSeenAt, s.closed_at AS closedAt, s.close_note AS closeNote
+       FROM restaurant_alert_states s LEFT JOIN users u ON u.id = s.assignee_id WHERE s.branch_id = ?`, [this.branchKey(actor)]);
+    return Object.fromEntries(rows.map((r) => [r.alertKey, r as AlertState]));
+  }
+
+  private requireState(alertKey: string, branch: string): AlertState {
+    const s = this.getStates()[alertKey];
+    if (!s) throw new Error('التنبيه غير مسجل بعد؛ حدّث الصفحة.');
+    return s;
+  }
+
+  public acknowledge(alertKey: string): void {
+    const actor = this.requirePermission('restaurant.manage');
+    const branch = this.branchKey(actor);
+    const s = this.requireState(alertKey, branch);
+    if (s.status === 'CLOSED') throw new Error('التنبيه مغلق.');
+    this.db.run(`UPDATE restaurant_alert_states SET status = 'ACKNOWLEDGED' WHERE alert_key = ? AND branch_id = ?`, [alertKey, branch]);
+    this.logAction(alertKey, branch, 'ACKNOWLEDGE', actor.id);
+  }
+
+  public assign(alertKey: string, userId: string): void {
+    const actor = this.requirePermission('restaurant.manage');
+    const branch = this.branchKey(actor);
+    const s = this.requireState(alertKey, branch);
+    if (s.status === 'CLOSED') throw new Error('التنبيه مغلق.');
+    const user = this.db.query<{ id: string }>(`SELECT id FROM users WHERE id = ? AND is_active = 1`, [userId])[0];
+    if (!user) throw new Error('المستخدم غير موجود أو غير نشط.');
+    this.db.run(`UPDATE restaurant_alert_states SET assignee_id = ?, status = 'ACKNOWLEDGED' WHERE alert_key = ? AND branch_id = ?`, [userId, alertKey, branch]);
+    this.logAction(alertKey, branch, 'ASSIGN', actor.id, { assigneeId: userId });
+  }
+
+  /** Closing needs a handling note; the alert returns the next day if the condition still holds. */
+  public close(alertKey: string, note: string): void {
+    const actor = this.requirePermission('restaurant.manage');
+    const branch = this.branchKey(actor);
+    const s = this.requireState(alertKey, branch);
+    if (s.status === 'CLOSED') throw new Error('التنبيه مغلق بالفعل.');
+    if (!note?.trim()) throw new Error('اكتب ما تم لمعالجة التنبيه.');
+    this.db.run(`UPDATE restaurant_alert_states SET status = 'CLOSED', closed_at = CURRENT_TIMESTAMP, closed_by = ?, close_note = ? WHERE alert_key = ? AND branch_id = ?`, [actor.id, note.trim(), alertKey, branch]);
+    this.logAction(alertKey, branch, 'CLOSE', actor.id, { note });
+    writeAuditLog({ userId: actor.id, userName: actor.fullName, action: 'إغلاق تنبيه مطعم', module: 'RESTAURANT', recordId: alertKey, newValues: JSON.stringify({ note: note.trim() }), source: 'RESTAURANT' });
+  }
+
+  public getLog(alertKey?: string, limit = 100): AlertLogEntry[] {
+    const actor = this.requirePermission('restaurant.view');
+    const params: unknown[] = [this.branchKey(actor)];
+    let extra = '';
+    if (alertKey) { extra = ' AND l.alert_key = ?'; params.push(alertKey); }
+    return this.db.query<AlertLogEntry>(
+      `SELECT l.id, l.alert_key AS alertKey, l.action, l.note, a.full_name AS assigneeName, u.full_name AS actorName, l.created_at AS createdAt
+       FROM restaurant_alert_log l LEFT JOIN users u ON u.id = l.actor_id LEFT JOIN users a ON a.id = l.assignee_id
+       WHERE l.branch_id = ?${extra} ORDER BY l.created_at DESC, l.rowid DESC LIMIT ${Math.min(Math.max(limit, 1), 500)}`, params);
+  }
+
+  public getAssignableUsers(): Array<{ id: string; fullName: string }> {
+    this.requirePermission('restaurant.view');
+    return this.db.query(`SELECT id, full_name AS fullName FROM users WHERE is_active = 1 ORDER BY full_name`);
+  }
+
   public scan(options: AlertScanOptions = {}): AlertScan {
     const unavailable: string[] = [];
     const read = <T,>(label: string, fn: () => T): T | null => {
@@ -79,6 +209,17 @@ export class RestaurantAlertsService {
     const counts = read('الجرد', () => this.live.getCountVariances(dateFrom, dateTo));
     const cash = read('الخزينة', () => this.live.getCashVariances(dateFrom, dateTo));
     const foodCost = read('تكلفة الوجبات', () => this.foodCost.getReport(7));
+    const contracts = read('عقود الموردين', () => new RestaurantSupplierContractService().getExpiring(30));
+    const reservations = read('الحجوزات', () => this.service.getReservations(localDateString(new Date())));
+    const syncFailures = read('المزامنة', () => {
+      const actor = this.requirePermission('restaurant.view');
+      const branch = this.branchAccess.getCurrentBranchId(actor);
+      const row = this.db.query<{ n: number; dead: number; lastError: string | null }>(
+        `SELECT COUNT(*) AS n, COALESCE(SUM(delivery_status = 'DEAD_LETTER'), 0) AS dead, MAX(last_error) AS lastError
+         FROM sync_outbox WHERE delivery_status IN ('FAILED','DEAD_LETTER') AND branch_id = ?`, [branch])[0];
+      return row && row.n > 0 ? row : null;
+    });
+    const printFailures = read('طباعة المطبخ', () => new RestaurantPrintFailureService().getOpen(24));
     const failedDeductions = read('خصم مكونات الوصفات', () => this.recipes.getFailedConsumptions());
 
     const list: DashboardAlert[] = [];
@@ -203,6 +344,54 @@ export class RestaurantAlertsService {
         id: 'cancel-rate', severity: 'WARNING', title: 'ارتفاع نسبة الإلغاء',
         detail: `${cancelled} طلب ملغى مقابل ${completed} مكتمل في الفترة.`,
         owner: 'مدير الفرع', actionLabel: 'مراجعة سجل التدقيق', actionPath: '/restaurant/audit',
+      });
+    }
+
+    if ((printFailures ?? []).length > 0) {
+      const stations = [...new Set(printFailures!.map((p) => p.stationName))];
+      list.push({
+        id: 'print-failures', severity: 'CRITICAL', title: 'تعطل طباعة تذاكر المطبخ',
+        detail: `${stations.slice(0, 4).join('، ')} — ${printFailures![0].error ?? 'تعذر الاتصال بالطابعة'}`,
+        owner: 'مسؤول النظام / مدير المطبخ', actionLabel: 'فتح إعدادات الطباعة', actionPath: '/restaurant/settings',
+      });
+    }
+
+    if (syncFailures) {
+      list.push({
+        id: 'sync-failures', severity: syncFailures.dead > 0 ? 'CRITICAL' : 'WARNING', title: 'فشل في مزامنة البيانات',
+        detail: `${syncFailures.n} حدث لم يُرسل${syncFailures.dead > 0 ? ` (${syncFailures.dead} منها متوقف نهائيًا)` : ''}${syncFailures.lastError ? ` — ${String(syncFailures.lastError).slice(0, 80)}` : ''}`,
+        owner: 'مسؤول النظام', actionLabel: 'فتح إعدادات المزامنة', actionPath: '/settings/multi-device',
+      });
+    }
+
+    const lateRes = (reservations ?? []).filter((r) => {
+      if ((r.status !== 'PENDING' && r.status !== 'CONFIRMED') || !r.reservationTime) return false;
+      const due = new Date(`${r.reservationDate}T${r.reservationTime.slice(0, 5)}:00`).getTime();
+      return Number.isFinite(due) && Date.now() - due > 15 * 60_000;
+    });
+    if (lateRes.length > 0) {
+      list.push({
+        id: 'late-reservations', severity: 'WARNING', title: 'حجوزات تأخر وصولها',
+        detail: lateRes.slice(0, 4).map((r) => `${r.customerName} (${r.reservationTime?.slice(0, 5)})`).join('، '),
+        owner: 'مسؤول الحجوزات', actionLabel: 'فتح الحجوزات', actionPath: '/restaurant/reservations',
+      });
+    }
+
+    if ((contracts ?? []).length > 0) {
+      const expired = contracts!.filter((c) => c.daysLeft < 0).length;
+      list.push({
+        id: 'expiring-supplier-contracts', severity: expired > 0 ? 'CRITICAL' : 'WARNING', title: 'عقود موردين تنتهي قريبًا',
+        detail: contracts!.slice(0, 3).map((c) => `${c.supplierName ?? c.id} (${c.daysLeft < 0 ? 'منتهٍ' : `${c.daysLeft} يوم`})`).join('، '),
+        owner: 'مسؤول المشتريات', actionLabel: 'فتح عقود الموردين', actionPath: '/restaurant/supplier-contracts',
+      });
+    }
+
+    const grossSales = overview?.grossSales ?? 0;
+    if (stats && grossSales > 0 && stats.discountsTotal / grossSales > 0.1) {
+      list.push({
+        id: 'discount-overrun', severity: 'WARNING', title: 'تجاوز نسبة الخصومات',
+        detail: `الخصومات ${major2(stats.discountsTotal)} تمثل ${major2((stats.discountsTotal / grossSales) * 100)}% من المبيعات (الحد 10%).`,
+        owner: 'مدير الفرع', actionLabel: 'مراجعة كاشف التسريب', actionPath: '/restaurant/profit-leaks',
       });
     }
 

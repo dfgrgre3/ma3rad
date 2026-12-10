@@ -1,4 +1,6 @@
 import React from 'react';
+import { CentralFeaturePermissionService } from '../../services/domains/licensing/CentralFeaturePermissionService';
+import { usePlatformControl } from '../../contexts/PlatformControlContext';
 
 export interface FormFieldProps {
   id?: string;
@@ -23,16 +25,37 @@ export const FormField: React.FC<FormFieldProps> = ({
     ? children as React.ReactElement<{
         id?: string;
         required?: boolean;
+        disabled?: boolean;
+        readOnly?: boolean;
+        placeholder?: string;
         'aria-describedby'?: string;
         'aria-required'?: boolean | 'true' | 'false';
       }>
     : null;
   const controlId = id || childElement?.props.id || `field-${label.replace(/\s+/g, '-').toLowerCase()}`;
-  const isRequired = required ?? Boolean(
+
+  const currentPath =
+    CentralFeaturePermissionService.getCurrentPath() ||
+    (typeof window !== 'undefined' ? window.location.pathname : '');
+  const isPlatformRoute = currentPath.startsWith('/platform');
+  const { getInputOverride, getDropdownOverride } = usePlatformControl();
+  // The scanner reports this field under its rendered id (controlId); fall back to the label for older saved overrides.
+  const inputOverride = !isPlatformRoute ? (getInputOverride(currentPath, controlId) ?? getInputOverride(currentPath, label)) : null;
+  const dropdownOverride = !isPlatformRoute ? (getDropdownOverride(currentPath, controlId) ?? getDropdownOverride(currentPath, label)) : null;
+
+  if ((inputOverride && inputOverride.visible === false) || (dropdownOverride && dropdownOverride.visible === false)) {
+    return null;
+  }
+
+  const isRequired = Boolean(inputOverride?.required) || (required ?? Boolean(
     childElement?.props.required ||
     childElement?.props['aria-required'] === true ||
     childElement?.props['aria-required'] === 'true'
-  );
+  ));
+  const isDisabled = Boolean(childElement?.props.disabled || inputOverride?.disabled || dropdownOverride?.disabled);
+  const isReadOnly = Boolean(childElement?.props.readOnly || inputOverride?.readOnly);
+  const effectivePlaceholder = inputOverride?.customPlaceholder || childElement?.props.placeholder;
+
   const fieldChildren = React.isValidElement(children)
     ? (() => {
         const element = childElement!;
@@ -41,6 +64,10 @@ export const FormField: React.FC<FormFieldProps> = ({
 
         return React.cloneElement(element, {
           id: controlId,
+          ...({ 'data-control-id': controlId } as Record<string, string>),
+          ...(isDisabled ? { disabled: true } : {}),
+          ...(isReadOnly ? { readOnly: true } : {}),
+          ...(effectivePlaceholder !== undefined ? { placeholder: effectivePlaceholder } : {}),
           ...(describedBy.size ? { 'aria-describedby': Array.from(describedBy).join(' ') } : {}),
           ...(isRequired || required === false
             ? { required: isRequired, 'aria-required': isRequired }

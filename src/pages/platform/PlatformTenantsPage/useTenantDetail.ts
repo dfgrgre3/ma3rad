@@ -1,5 +1,6 @@
 import React from 'react';
 import { platformAdminService, PLATFORM_TENANT_STATUS_LABELS } from '../../../services/domains/platform/PlatformAdminService';
+import type { TenantEntitlementsReport } from '../../../services/domains/platform/PlatformAdminApiClient/tenants';
 import { centralPlatformClient } from '../../../services/domains/platform/CentralPlatformClient';
 import type {
   PlatformActivationDetails,
@@ -41,6 +42,7 @@ export function useTenantDetail({ plans, centralActive, canManageTenants, load }
   const [channels, setChannels] = React.useState<string[]>(['EMAIL']);
   const [working, setWorking] = React.useState(false);
   const [overrides, setOverrides] = React.useState<PlatformTenantOverride[]>([]);
+  const [entitlements, setEntitlements] = React.useState<TenantEntitlementsReport | null>(null);
   const [overrideForm, setOverrideForm] = React.useState<PlatformTenantOverrideInput>({ kind: 'MODULE', code: '', value: '', isEnabled: true });
   const [users, setUsers] = React.useState<PlatformTenantUser[]>([]);
   const [userOpen, setUserOpen] = React.useState(false);
@@ -69,9 +71,11 @@ export function useTenantDetail({ plans, centralActive, canManageTenants, load }
         centralPlatformClient.listTenantOverrides(id),
         centralPlatformClient.listTenantUsers(id),
         centralPlatformClient.listTenantBranches(id),
+        centralPlatformClient.getTenantEntitlements(id).catch(() => null),
       ])
-        .then(([next, nextOverrides, nextUsers, nextBranches]) => {
+        .then(([next, nextOverrides, nextUsers, nextBranches, nextEntitlements]) => {
           if (!isCurrent()) return;
+          setEntitlements(nextEntitlements);
           applyProfile(next as PlatformTenantProfile);
           setOverrides(nextOverrides as PlatformTenantOverride[]);
           setUsers(nextUsers);
@@ -89,6 +93,7 @@ export function useTenantDetail({ plans, centralActive, canManageTenants, load }
       const next = platformAdminService.getTenantProfile(id);
       applyProfile(next);
       setOverrides(platformAdminService.listTenantOverrides(id));
+      setEntitlements(null);
       setUsers(platformAdminService.listTenantUsers(id));
       setBranches([]);
     } catch (err) {
@@ -337,10 +342,14 @@ export function useTenantDetail({ plans, centralActive, canManageTenants, load }
       toast.error('أدخل رمز الميزة أو الحد');
       return;
     }
+    const payload = {
+      ...overrideForm,
+      expiresAt: overrideForm.expiresAt ? new Date(overrideForm.expiresAt).toISOString() : undefined,
+    };
     run(
       () => (centralActive
-        ? centralPlatformClient.addTenantOverride(detailId, overrideForm)
-        : platformAdminService.addTenantOverride(detailId, overrideForm)),
+        ? centralPlatformClient.addTenantOverride(detailId, payload)
+        : platformAdminService.addTenantOverride(detailId, payload)),
       'تم إضافة ميزة/حد خاص للعميل'
     );
     setOverrideForm({ kind: 'MODULE', code: '', value: '', isEnabled: true });
@@ -626,6 +635,7 @@ export function useTenantDetail({ plans, centralActive, canManageTenants, load }
     setOverrides,
     overrideForm,
     setOverrideForm,
+    entitlements,
     users,
     setUsers,
     userOpen,

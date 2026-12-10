@@ -38,6 +38,7 @@ export const PlatformDevicesPage: React.FC = () => {
   const [cloneAlerts, setCloneAlerts] = React.useState<string[]>([]);
   const [detailsTarget, setDetailsTarget] = React.useState<PlatformDevice | null>(null);
   const [centralMode, setCentralMode] = React.useState(false);
+  const [health, setHealth] = React.useState<Awaited<ReturnType<typeof PlatformControlOverridesService.fetchFleetHealth>>>(null);
   const [liveDevices, setLiveDevices] = React.useState<Map<string, LiveDeviceConnection>>(new Map());
 
   // Refresh the live WebSocket connection snapshot; the admin console shows a
@@ -54,7 +55,9 @@ export const PlatformDevicesPage: React.FC = () => {
 
   React.useEffect(() => {
     void loadLive();
-    const timer = window.setInterval(() => void loadLive(), 15 * 1000);
+    const loadHealth = () => { if (isCentralMode()) void PlatformControlOverridesService.fetchFleetHealth().then(setHealth); };
+    loadHealth();
+    const timer = window.setInterval(() => { void loadLive(); loadHealth(); }, 15 * 1000);
     return () => window.clearInterval(timer);
   }, [loadLive]);
 
@@ -193,6 +196,31 @@ export const PlatformDevicesPage: React.FC = () => {
         {statCard('متصل الآن', liveDevices.size, 'text-success')}
         {statCard('مشتبه', stats.suspected, stats.suspected > 0 ? 'text-warning' : 'text-ink')}
       </div>
+
+      {centralMode && health && (
+        <section className="rounded-xl border border-border bg-surface p-3 text-xs">
+          <div className="mb-2 flex flex-wrap items-center gap-3 font-bold">
+            <span>صحة الأسطول:</span>
+            <span className="text-success">متصل {health.totals.ONLINE}</span>
+            <span className="text-warning">متأخر {health.totals.STALE}</span>
+            <span className="text-danger">منقطع {health.totals.OFFLINE}</span>
+            <span className="text-muted">لم يتصل قط {health.totals.NEVER_SEEN}</span>
+          </div>
+          {health.offline.length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-danger">أجهزة منقطعة ({health.offline.length})</summary>
+              <ul className="mt-1 max-h-48 space-y-0.5 overflow-y-auto">
+                {health.offline.map((d) => (
+                  <li key={d.id}>
+                    {d.name || d.id} — {d.tenantName || d.tenantId} — {d.appVersion || '—'} —{' '}
+                    {d.lastSeenAt ? formatDateTime(d.lastSeenAt) : 'لم يتصل'}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
 
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface p-3 shadow-sm">
         <div className="relative min-w-[220px] flex-1">

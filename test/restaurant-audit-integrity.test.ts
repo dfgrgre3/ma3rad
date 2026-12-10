@@ -64,8 +64,29 @@ test('audit writer links every record to its predecessor with SHA-256', async ()
     oldValues: after.oldValues,
     newValues: after.newValues,
     createdAt: after.createdAt,
+    branchId: after.branchId,
+    deviceCode: after.deviceCode,
   });
   assert.equal(after.recordHash, recomputed);
+});
+
+test('audit rows carry branch and device, and both are covered by the hash chain', async () => {
+  await boot();
+  const svc = new RestaurantAuditIntegrityService();
+  writeAuditLog({ userId: 'u1', userName: 'مستخدم', action: 'اختبار فرع وجهاز', module: 'RESTAURANT', recordId: 'br-dev-1', branchId: 'br_x', deviceCode: 'DEV-X' });
+  writeAuditLog({ userId: 'u1', userName: 'مستخدم', action: 'اختبار بلا تحديد', module: 'RESTAURANT', recordId: 'br-dev-2' });
+  const [explicit] = svc.getEntries({ recordId: 'br-dev-1' });
+  assert.equal(explicit.branchId, 'br_x');
+  assert.equal(explicit.deviceCode, 'DEV-X');
+  const [auto] = svc.getEntries({ recordId: 'br-dev-2' });
+  assert.ok(auto.branchId === null || typeof auto.branchId === 'string');
+  assert.equal(svc.verifyChain().healthy, true);
+  // The append-only trigger blocks UPDATE, so simulate tampering by recomputing without the branch.
+  const withBranch = computeAuditRecordHash({ prevHash: 'p', id: 'i', userId: 'u', userName: 'n', action: 'a', module: 'm', recordId: null, oldValues: null, newValues: null, createdAt: 't', branchId: 'b1', deviceCode: 'd1' });
+  const otherBranch = computeAuditRecordHash({ prevHash: 'p', id: 'i', userId: 'u', userName: 'n', action: 'a', module: 'm', recordId: null, oldValues: null, newValues: null, createdAt: 't', branchId: 'b2', deviceCode: 'd1' });
+  const legacy = computeAuditRecordHash({ prevHash: 'p', id: 'i', userId: 'u', userName: 'n', action: 'a', module: 'm', recordId: null, oldValues: null, newValues: null, createdAt: 't' });
+  assert.notEqual(withBranch, otherBranch);
+  assert.notEqual(withBranch, legacy);
 });
 
 test('integrity service verifies a healthy chain and detects a tampered row', async () => {

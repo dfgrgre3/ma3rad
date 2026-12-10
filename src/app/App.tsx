@@ -31,6 +31,7 @@ import { CentralRestoreNotification } from '../components/shared/CentralRestoreN
 import { NotificationCenter } from '../components/notifications/NotificationCenter';
 import { BarcodeScanBridge } from '../components/shared/BarcodeScanBridge';
 import { DevicePunchBridge } from '../components/shared/DevicePunchBridge';
+import { ScheduledReportsBridge } from '../components/shared/ScheduledReportsBridge';
 import { useAppStartup } from '../hooks/domains/auth/useAppStartup';
 import { useAppSession } from '../hooks/domains/auth/useAppSession';
 
@@ -593,6 +594,7 @@ export const App: React.FC = () => {
             <HashRouter>
               <BarcodeScanBridge />
               <DevicePunchBridge />
+              <ScheduledReportsBridge />
               <GuardedRouter>
                 <AppRouter
                   key={centralConfigTick}

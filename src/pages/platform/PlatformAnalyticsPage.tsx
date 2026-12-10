@@ -14,14 +14,13 @@ import {
 } from 'lucide-react';
 import { platformAdminService } from '../../services/domains/platform/PlatformAdminService';
 import { centralPlatformClient } from '../../services/domains/platform/CentralPlatformClient';
+import {
+  adaptBusiness, adaptCustomers, adaptSubscriptions, adaptLicenses, adaptOperations,
+} from './centralAnalyticsAdapter';
+import type { TenantReport } from '../../services/domains/platform/PlatformAdminApiClient/settings';
 import { getCentralDataSourceState } from '../../hooks/platform/useCentralDataSource';
 import { InstallationAnalyticsService, type InstallationEvent } from '../../services/domains/platform/InstallationAnalyticsService';
 import type {
-  PlatformBusinessPerformance,
-  PlatformCustomerMetrics,
-  PlatformSubscriptionMetrics,
-  PlatformLicenseMetrics,
-  PlatformOperationsMetrics,
   PlatformPeriod,
   PlatformPlan,
 } from '../../services/domains/platform/platformTypes';
@@ -43,13 +42,14 @@ export const PlatformAnalyticsPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   // Analytics states
-  const [businessPerf, setBusinessPerf] = useState<PlatformBusinessPerformance | null>(null);
-  const [customerMetrics, setCustomerMetrics] = useState<PlatformCustomerMetrics | null>(null);
-  const [subMetrics, setSubMetrics] = useState<PlatformSubscriptionMetrics | null>(null);
-  const [licenseMetrics, setLicenseMetrics] = useState<PlatformLicenseMetrics | null>(null);
-  const [opsMetrics, setOpsMetrics] = useState<PlatformOperationsMetrics | null>(null);
+  const [businessPerf, setBusinessPerf] = useState<ReturnType<typeof adaptBusiness> | null>(null);
+  const [customerMetrics, setCustomerMetrics] = useState<ReturnType<typeof adaptCustomers> | null>(null);
+  const [subMetrics, setSubMetrics] = useState<ReturnType<typeof adaptSubscriptions> | null>(null);
+  const [licenseMetrics, setLicenseMetrics] = useState<ReturnType<typeof adaptLicenses> | null>(null);
+  const [opsMetrics, setOpsMetrics] = useState<ReturnType<typeof adaptOperations> | null>(null);
   const [installationEvents, setInstallationEvents] = useState<InstallationEvent[]>([]);
   const [isCentral, setIsCentral] = useState(false);
+  const [tenantReport, setTenantReport] = useState<TenantReport | null>(null);
   // Guards against stale responses when filters change quickly.
   const requestSeq = useRef(0);
 
@@ -74,12 +74,17 @@ export const PlatformAnalyticsPage: React.FC = () => {
         ]);
         if (seq !== requestSeq.current) return;
         setPlans(plns);
-        setBusinessPerf(bp);
-        setCustomerMetrics(cm);
-        setSubMetrics(sm);
-        setLicenseMetrics(lm);
-        setOpsMetrics(om);
+        setBusinessPerf(adaptBusiness(bp));
+        setCustomerMetrics(adaptCustomers(cm));
+        setSubMetrics(adaptSubscriptions(sm));
+        setLicenseMetrics(adaptLicenses(lm));
+        setOpsMetrics(adaptOperations(om));
+        // Optional: a failure here must not blank the rest of the page.
+        void centralPlatformClient.getTenantReport({ planId: planId || undefined })
+          .then((r) => { if (seq === requestSeq.current) setTenantReport(r); })
+          .catch(() => { if (seq === requestSeq.current) setTenantReport(null); });
       } else {
+        setTenantReport(null);
         if (seq !== requestSeq.current) return;
         const plns = platformAdminService.listPlans();
         setPlans(plns);
@@ -131,16 +136,23 @@ export const PlatformAnalyticsPage: React.FC = () => {
     // Raw numeric values (no locale formatting) so the CSV stays machine-readable.
     downloadCsv(`platform-analytics-${period}.csv`, [
       ['المؤشر', 'القيمة الحالية', 'الفترة السابقة', 'نسبة التغير %'],
-      ['الإيرادات المحصلة', businessPerf.revenue.total.current, businessPerf.revenue.total.previous, businessPerf.revenue.total.changePercent],
-      ['MRR الإيراد الشهري المتكرر', businessPerf.revenue.mrr.current, businessPerf.revenue.mrr.previous, businessPerf.revenue.mrr.changePercent],
-      ['ARR الإيراد السنوي المتوقع', businessPerf.revenue.arr.current, businessPerf.revenue.arr.previous, businessPerf.revenue.arr.changePercent],
-      ['العملاء النشطون', customerMetrics.activeCustomers.current, customerMetrics.activeCustomers.previous, customerMetrics.activeCustomers.changePercent],
-      ['عملاء جدد', customerMetrics.newCustomers.current, customerMetrics.newCustomers.previous, customerMetrics.newCustomers.changePercent],
-      ['متوسط قيمة العميل ARPU', customerMetrics.averageRevenuePerCustomer.current, customerMetrics.averageRevenuePerCustomer.previous, customerMetrics.averageRevenuePerCustomer.changePercent],
-      ['تجديدات قادمة', subMetrics.upcomingRenewals.current, subMetrics.upcomingRenewals.previous, subMetrics.upcomingRenewals.changePercent],
-      ['معدل فقدان العملاء Churn Rate', customerMetrics.churnRate.current, customerMetrics.churnRate.previous, customerMetrics.churnRate.changePercent],
+      ['الإيرادات المحصلة', businessPerf.revenue.total.current ?? '', businessPerf.revenue.total.previous ?? '', businessPerf.revenue.total.changePercent ?? ''],
+      ['MRR الإيراد الشهري المتكرر', businessPerf.revenue.mrr.current ?? '', businessPerf.revenue.mrr.previous ?? '', businessPerf.revenue.mrr.changePercent ?? ''],
+      ['ARR الإيراد السنوي المتوقع', businessPerf.revenue.arr.current ?? '', businessPerf.revenue.arr.previous ?? '', businessPerf.revenue.arr.changePercent ?? ''],
+      ['العملاء النشطون', customerMetrics.activeCustomers.current ?? '', customerMetrics.activeCustomers.previous ?? '', customerMetrics.activeCustomers.changePercent ?? ''],
+      ['عملاء جدد', customerMetrics.newCustomers.current ?? '', customerMetrics.newCustomers.previous ?? '', customerMetrics.newCustomers.changePercent ?? ''],
+      ['متوسط قيمة العميل ARPU', customerMetrics.averageRevenuePerCustomer.current ?? '', customerMetrics.averageRevenuePerCustomer.previous ?? '', customerMetrics.averageRevenuePerCustomer.changePercent ?? ''],
+      ['تجديدات قادمة', subMetrics.upcomingRenewals.current ?? '', subMetrics.upcomingRenewals.previous ?? '', subMetrics.upcomingRenewals.changePercent ?? ''],
+      ['معدل فقدان العملاء Churn Rate', customerMetrics.churnRate.current ?? '', customerMetrics.churnRate.previous ?? '', customerMetrics.churnRate.changePercent ?? ''],
     ]);
   };
+
+  // Metrics the central server cannot derive (no history / not tracked) arrive as null.
+  const show = (m: { current: number | null } | undefined, fmt: (n: number) => string = String) =>
+    m == null || m.current == null ? '—' : fmt(m.current);
+
+  const showPrev = (m: { previous: number | null } | undefined, fmt: (n: number) => string = String) =>
+    m == null || m.previous == null ? 'غير متاحة' : fmt(m.previous);
 
   const hasMetrics = Boolean(businessPerf || customerMetrics || subMetrics || licenseMetrics || opsMetrics);
 
@@ -194,8 +206,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
           <select
             value={planId}
             onChange={(e) => setPlanId(e.target.value)}
-            disabled={isCentral}
-            title={isCentral ? 'تصفية الباقات غير مدعومة في الوضع المركزي' : undefined}
+            title={isCentral ? 'يُطبَّق الفلتر على تقرير العملاء فقط' : undefined}
             className={`${inputClass} max-w-[200px] disabled:opacity-50`}
           >
             <option value="">جميع الباقات</option>
@@ -244,10 +255,10 @@ export const PlatformAnalyticsPage: React.FC = () => {
                 {renderDelta(businessPerf?.revenue.total.changePercent)}
               </div>
               <p className="text-2xl font-black text-muted mt-2">
-                {formatMoney(businessPerf?.revenue.total.current || 0)}
+                {show(businessPerf?.revenue.total, formatMoney)}
               </p>
               <p className="text-[10px] text-muted mt-1">
-                الفترة السابقة: {formatMoney(businessPerf?.revenue.total.previous || 0)}
+                الفترة السابقة: {showPrev(businessPerf?.revenue.total, formatMoney)}
               </p>
             </div>
 
@@ -257,10 +268,10 @@ export const PlatformAnalyticsPage: React.FC = () => {
                 {renderDelta(businessPerf?.revenue.mrr.changePercent)}
               </div>
               <p className="text-2xl font-black text-success mt-2">
-                {formatMoney(businessPerf?.revenue.mrr.current || 0)}
+                {show(businessPerf?.revenue.mrr, formatMoney)}
               </p>
               <p className="text-[10px] text-success/70 mt-1">
-                الفترة السابقة: {formatMoney(businessPerf?.revenue.mrr.previous || 0)}
+                الفترة السابقة: {showPrev(businessPerf?.revenue.mrr, formatMoney)}
               </p>
             </div>
 
@@ -270,10 +281,10 @@ export const PlatformAnalyticsPage: React.FC = () => {
                 {renderDelta(businessPerf?.revenue.arr.changePercent)}
               </div>
               <p className="text-2xl font-black text-primary mt-2">
-                {formatMoney(businessPerf?.revenue.arr.current || 0)}
+                {show(businessPerf?.revenue.arr, formatMoney)}
               </p>
               <p className="text-[10px] text-primary/70 mt-1">
-                الفترة السابقة: {formatMoney(businessPerf?.revenue.arr.previous || 0)}
+                الفترة السابقة: {showPrev(businessPerf?.revenue.arr, formatMoney)}
               </p>
             </div>
 
@@ -283,10 +294,10 @@ export const PlatformAnalyticsPage: React.FC = () => {
                 {renderDelta(customerMetrics?.averageRevenuePerCustomer.changePercent)}
               </div>
               <p className="text-2xl font-black text-primary mt-2">
-                {formatMoney(customerMetrics?.averageRevenuePerCustomer.current || 0)}
+                {show(customerMetrics?.averageRevenuePerCustomer, formatMoney)}
               </p>
               <p className="text-[10px] text-primary/70 mt-1">
-                الفترة السابقة: {formatMoney(customerMetrics?.averageRevenuePerCustomer.previous || 0)}
+                الفترة السابقة: {showPrev(customerMetrics?.averageRevenuePerCustomer, formatMoney)}
               </p>
             </div>
           </div>
@@ -303,7 +314,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
                 <div className="p-2.5 bg-primary/60 rounded-lg border border-line-strong">
                   <p className="text-[11px] text-muted">العملاء النشطون</p>
                   <p className="text-lg font-black text-muted mt-0.5">
-                    {formatNumber(customerMetrics?.activeCustomers.current || 0)}
+                    {show(customerMetrics?.activeCustomers, formatNumber)}
                   </p>
                   {renderDelta(customerMetrics?.activeCustomers.changePercent)}
                 </div>
@@ -311,7 +322,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
                 <div className="p-2.5 bg-primary/60 rounded-lg border border-line-strong">
                   <p className="text-[11px] text-muted">عملاء جدد</p>
                   <p className="text-lg font-black text-success mt-0.5">
-                    +{formatNumber(customerMetrics?.newCustomers.current || 0)}
+                    +{show(customerMetrics?.newCustomers, formatNumber)}
                   </p>
                   {renderDelta(customerMetrics?.newCustomers.changePercent)}
                 </div>
@@ -319,7 +330,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
                 <div className="p-2.5 bg-primary/60 rounded-lg border border-line-strong">
                   <p className="text-[11px] text-muted">معدل الفقد (Churn)</p>
                   <p className="text-lg font-black text-danger mt-0.5">
-                    {customerMetrics?.churnRate.current || 0}%
+                    {show(customerMetrics?.churnRate, (n) => `${n}%`)}
                   </p>
                   {renderDelta(customerMetrics?.churnRate.changePercent, true)}
                 </div>
@@ -336,7 +347,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
                 <div className="p-2.5 bg-primary/60 rounded-lg border border-line-strong">
                   <p className="text-[11px] text-muted">تجديدات قادمة</p>
                   <p className="text-lg font-black text-muted mt-0.5">
-                    {formatNumber(subMetrics?.upcomingRenewals.current || 0)}
+                    {show(subMetrics?.upcomingRenewals, formatNumber)}
                   </p>
                   {renderDelta(subMetrics?.upcomingRenewals.changePercent)}
                 </div>
@@ -344,7 +355,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
                 <div className="p-2.5 bg-primary/60 rounded-lg border border-line-strong">
                   <p className="text-[11px] text-muted">فترات تجريبية منتهية</p>
                   <p className="text-lg font-black text-warning mt-0.5">
-                    {formatNumber(subMetrics?.expiredTrials.current || 0)}
+                    {show(subMetrics?.expiredTrials, formatNumber)}
                   </p>
                   {renderDelta(subMetrics?.expiredTrials.changePercent)}
                 </div>
@@ -352,7 +363,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
                 <div className="p-2.5 bg-primary/60 rounded-lg border border-line-strong">
                   <p className="text-[11px] text-muted">نسبة التحويل التجريبي</p>
                   <p className="text-lg font-black text-primary mt-0.5">
-                    {subMetrics?.trialConversionRate.current || 0}%
+                    {show(subMetrics?.trialConversionRate, (n) => `${n}%`)}
                   </p>
                   {renderDelta(subMetrics?.trialConversionRate.changePercent)}
                 </div>
@@ -371,7 +382,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
               <div className="p-3 bg-primary/60 rounded-lg border border-line-strong">
                 <p className="text-[11px] text-muted">الأجهزة المنشطة</p>
                 <p className="text-lg font-black text-muted mt-1">
-                  {formatNumber(licenseMetrics?.activatedDevices.current || 0)}
+                  {show(licenseMetrics?.activatedDevices, formatNumber)}
                 </p>
                 {renderDelta(licenseMetrics?.activatedDevices.changePercent)}
               </div>
@@ -379,7 +390,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
               <div className="p-3 bg-primary/60 rounded-lg border border-line-strong">
                 <p className="text-[11px] text-muted">نسبة استخدام التراخيص</p>
                 <p className="text-lg font-black text-primary mt-1">
-                  {licenseMetrics?.utilizationRate.current || 0}%
+                  {show(licenseMetrics?.utilizationRate, (n) => `${n}%`)}
                 </p>
                 {renderDelta(licenseMetrics?.utilizationRate.changePercent)}
               </div>
@@ -387,7 +398,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
               <div className="p-3 bg-primary/60 rounded-lg border border-line-strong">
                 <p className="text-[11px] text-muted">أخطاء المزامنة المسجلة</p>
                 <p className="text-lg font-black text-warning mt-1">
-                  {formatNumber(opsMetrics?.syncErrors.current || 0)}
+                  {show(opsMetrics?.syncErrors, formatNumber)}
                 </p>
                 {renderDelta(opsMetrics?.syncErrors.changePercent, true)}
               </div>
@@ -395,7 +406,7 @@ export const PlatformAnalyticsPage: React.FC = () => {
               <div className="p-3 bg-primary/60 rounded-lg border border-line-strong">
                 <p className="text-[11px] text-muted">صحة واجهات API</p>
                 <p className="text-lg font-black text-success mt-1">
-                  {opsMetrics?.apiHealth.current || 0}%
+                  {show(opsMetrics?.apiHealth, (n) => `${n}%`)}
                 </p>
                 {renderDelta(opsMetrics?.apiHealth.changePercent)}
               </div>
@@ -441,6 +452,45 @@ export const PlatformAnalyticsPage: React.FC = () => {
             </div>
           )}
         </>
+      )}
+      {isCentral && tenantReport && (
+        <section className="space-y-2 rounded-xl border border-line-strong bg-primary/80 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-bold text-muted">تقرير العملاء ({tenantReport.totals.tenants}) — إيراد نشط {tenantReport.totals.revenue.toLocaleString('en-US')} — أجهزة نشطة {tenantReport.totals.devices}</h3>
+            <Button
+              size="sm"
+              variant="secondary"
+              leadingIcon={<Download className="h-4 w-4" />}
+              onClick={() => downloadCsv('platform-tenant-report.csv', [
+                ['الكود', 'العميل', 'الحالة', 'الباقة', 'الإيراد النشط', 'أجهزة نشطة', 'آخر ظهور', 'انتهاء أقرب ترخيص'],
+                ...tenantReport.rows.map((r) => [r.code, r.name, r.status, r.planName || '', r.activeRevenue, r.activeDevices, r.lastSeenAt || '', r.nextLicenseExpiry || '']),
+              ])}
+            >
+              تصدير CSV
+            </Button>
+          </div>
+          <p className="text-[11px] text-muted">تراخيص تنتهي خلال 30 يومًا: {tenantReport.totals.expiringSoon} — منتهية: {tenantReport.totals.expired}</p>
+          <div className="max-h-72 overflow-auto">
+            <table className="w-full text-right text-xs">
+              <thead className="text-muted"><tr><th className="p-1">العميل</th><th>الحالة</th><th>الباقة</th><th>الإيراد</th><th>أجهزة</th><th>آخر ظهور</th><th>انتهاء الترخيص</th></tr></thead>
+              <tbody>
+                {tenantReport.rows.map((r) => (
+                  <tr key={r.id} className="border-t border-line-strong">
+                    <td className="p-1 font-bold">{r.name}</td>
+                    <td>{r.status}</td>
+                    <td>{r.planName || '—'}</td>
+                    <td>{r.activeRevenue.toLocaleString('en-US')}</td>
+                    <td>{r.activeDevices}</td>
+                    <td>{r.lastSeenAt ? new Date(r.lastSeenAt).toLocaleDateString('ar-SA') : '—'}</td>
+                    <td className={r.licenseExpired ? 'text-danger' : r.licenseExpiringSoon ? 'text-warning' : ''}>
+                      {r.nextLicenseExpiry ? new Date(r.nextLicenseExpiry).toLocaleDateString('ar-SA') : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
       <AnalyticsSummaryPanel />
     </div>

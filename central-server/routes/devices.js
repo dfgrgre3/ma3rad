@@ -1,6 +1,8 @@
 'use strict';
 
 const express = require('express');
+const { requireApprovalFor } = require('../lib/approvalGate');
+
 const { v4: uuidv4 } = require('uuid');
 const { getDb } = require('../lib/db');
 const { nowIso } = require('../lib/time');
@@ -62,6 +64,73 @@ router.get(
     } catch (err) {
       next(err);
     }
+  }
+);
+
+// ── Fleet connectivity health ──────────────────────────────────────────────
+// Derived from last_seen_at (heartbeat/sync): ONLINE ≤ 15 min, STALE ≤ 60 min,
+// otherwise OFFLINE; devices that never reported are NEVER_SEEN.
+const ONLINE_WINDOW_MS = 15 * 60 * 1000;
+const STALE_WINDOW_MS = 60 * 60 * 1000;
+
+function connectivityOf(lastSeenAt, nowMs) {
+  if (!lastSeenAt) return 'NEVER_SEEN';
+  const t = Date.parse(String(lastSeenAt).includes('T') ? lastSeenAt : `${lastSeenAt.replace(' ', 'T')}Z`);
+  if (Number.isNaN(t)) return 'NEVER_SEEN';
+  const age = nowMs - t;
+  if (age <= ONLINE_WINDOW_MS) return 'ONLINE';
+  if (age <= STALE_WINDOW_MS) return 'STALE';
+  return 'OFFLINE';
+}
+
+router.get(
+  '/health',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.devices.view']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const scoped = await getScopedTenantIds(req);
+      if (Array.isArray(scoped) && scoped.length === 0) {
+        return res.json({ data: { totals: {}, tenants: [], offline: [], windows: { onlineMinutes: 15, staleMinutes: 60 } }, requestId: req.requestId });
+      }
+      const scope = tenantScopePredicate('d.tenant_id', scoped);
+      const rows = await db.all(
+        `SELECT d.id, d.tenant_id, d.name, d.os, d.app_version, d.status, d.last_seen_at, d.clone_suspected, t.name AS tenant_name
+           FROM platform_devices d LEFT JOIN platform_tenants t ON t.id = d.tenant_id
+          WHERE d.status IN ('ACTIVE','OFFLINE')${scope.clause || ''}`,
+        scope.params || []
+      );
+      const nowMs = Date.now();
+      const totals = { ONLINE: 0, STALE: 0, OFFLINE: 0, NEVER_SEEN: 0, cloneSuspected: 0, total: rows.length };
+      const perTenant = new Map();
+      const offline = [];
+      for (const r of rows) {
+        const state = connectivityOf(r.last_seen_at, nowMs);
+        totals[state] += 1;
+        if (Number(r.clone_suspected)) totals.cloneSuspected += 1;
+        const t = perTenant.get(r.tenant_id) || { tenantId: r.tenant_id, tenantName: r.tenant_name, ONLINE: 0, STALE: 0, OFFLINE: 0, NEVER_SEEN: 0, total: 0 };
+        t[state] += 1; t.total += 1;
+        perTenant.set(r.tenant_id, t);
+        if (state === 'OFFLINE' || state === 'NEVER_SEEN') {
+          offline.push({ id: r.id, tenantId: r.tenant_id, tenantName: r.tenant_name, name: r.name, appVersion: r.app_version, lastSeenAt: r.last_seen_at, state });
+        }
+      }
+      offline.sort((a, b) => String(a.lastSeenAt || '').localeCompare(String(b.lastSeenAt || '')));
+      // Version spread highlights devices lagging behind after a release.
+      const versions = {};
+      for (const r of rows) { const v = r.app_version || 'unknown'; versions[v] = (versions[v] || 0) + 1; }
+      res.json({
+        data: {
+          totals,
+          tenants: [...perTenant.values()].sort((a, b) => b.OFFLINE - a.OFFLINE),
+          offline: offline.slice(0, 200),
+          versions,
+          windows: { onlineMinutes: 15, staleMinutes: 60 },
+        },
+        requestId: req.requestId,
+      });
+    } catch (err) { next(err); }
   }
 );
 
@@ -232,6 +301,7 @@ router.post(
       const device = await db.get('SELECT * FROM platform_devices WHERE id = ?', [id]);
       if (!device) return res.status(404).json({ error: 'Device not found' });
       if (!(await assertTenantAccess(req, res, device.tenant_id))) return;
+      if (!(await requireApprovalFor(req, res, db, { opType: 'DEVICE_REVOKE', targetId: id, tenantId: device.tenant_id }))) return;
 
       await db.run(
         `UPDATE platform_devices SET status = 'REVOKED', clone_suspected = 1, updated_at = ? WHERE id = ?`,

@@ -31,6 +31,69 @@ export interface RestaurantStaffMember {
   scheduleStartTime: string | null;
   scheduleEndTime: string | null;
   isRest: boolean;
+  phone: string | null;
+  photoUrl: string | null;
+  hiredAt: string | null;
+  employmentStatus: string | null;
+  branchName: string | null;
+}
+
+export interface RestaurantAttendanceSummary {
+  employeeId: string;
+  name: string;
+  jobTitle: string;
+  presentDays: number;
+  absentDays: number;
+  lateDays: number;
+  lateMinutes: number;
+  overtimeMinutes: number;
+  leaveDays: number;
+}
+
+export interface RestaurantOvertimeRow {
+  attendanceId: string;
+  employeeId: string;
+  status: string;
+  checkInAt: string | null;
+  lateMinutes: number;
+  employeeName: string;
+  date: string;
+  overtimeMinutes: number;
+  approved: boolean;
+  hasCheckOut: boolean;
+}
+
+export interface RestaurantSwappableShift {
+  employeeId: string;
+  shiftId: string;
+  label: string;
+}
+
+export interface RestaurantSwapRow {
+  id: string;
+  requesterName: string;
+  targetName: string;
+  requesterShift: string;
+  targetShift: string;
+  status: string;
+  requestedAt: string;
+}
+
+export interface RestaurantSuspendedStaff { id: string; code: string; name: string; jobTitle: string }
+export interface RestaurantScheduleRow { id: string; name: string; startDate: string; endDate: string; status: string }
+export interface RestaurantScheduleEntryRow {
+  id: string; employeeName: string; workDate: string; shiftName: string | null; isRest: boolean; area: string | null;
+}
+
+export interface RestaurantStaffFinance {
+  employeeId: string;
+  name: string;
+  jobTitle: string;
+  baseSalary: number;
+  pendingCommissions: number;
+  estimatedDue: number;
+  payrollStatus: string | null;
+  payrollNet: number | null;
 }
 
 export interface RestaurantStaffingRequirement {
@@ -94,8 +157,10 @@ export class RestaurantStaffService {
               se.id AS scheduleEntryId, se.shift_id AS scheduleShiftId,
               se.work_center_id AS scheduleWorkCenterId,
               s.name AS scheduleShiftName, s.start_time AS scheduleStartTime,
-              s.end_time AS scheduleEndTime, se.is_rest AS isRest
+              s.end_time AS scheduleEndTime, se.is_rest AS isRest,
+              e.phone AS phone, e.photo_url AS photoUrl, e.hired_at AS hiredAt, e.status AS employmentStatus, b.name AS branchName
        FROM employees e
+       LEFT JOIN branches b ON b.id = e.branch_id
        LEFT JOIN attendance a ON a.employee_id = e.id AND a.date = ?
        LEFT JOIN hr_shift_schedule_entries se
          ON se.employee_id = e.id AND se.branch_id = e.branch_id AND se.work_date = ?
@@ -112,6 +177,214 @@ export class RestaurantStaffService {
        ORDER BY e.job_title, e.full_name`,
       [date, date, date, date, ...branchScope.params, ...departmentScope.params],
     ).map((row) => ({ ...row, isRest: Boolean(row.isRest) }));
+  }
+
+  /**
+   * Financial view of the branch staff for one month (YYYY-MM): base salary, tips/commissions still
+   * pending and the HR payroll run result when one exists. Approval and posting stay in HR payroll.
+   */
+  public getFinancialSnapshot(month: string): RestaurantStaffFinance[] {
+    const actor = this.require('restaurant.staff.view');
+    PermissionService.requireAny(actor, ['employees.payroll.view', 'employees.payroll.manage']);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('الشهر غير صالح.');
+    const branchScope = this.branchAccess.sqlScope('e.branch_id', undefined, actor);
+    const departmentScope = this.departmentAccess.sqlScope('e.department_id', actor);
+    return this.db.query<{
+      employeeId: string; name: string; jobTitle: string; baseSalary: number | null;
+      pendingMinor: number | null; payrollStatus: string | null; payrollNet: number | null;
+    }>(
+      `SELECT e.id AS employeeId, e.full_name AS name, e.job_title AS jobTitle, e.base_salary / 100.0 AS baseSalary,
+              (SELECT SUM(c.commission_amount) FROM commissions c
+                WHERE c.employee_id = e.id AND c.period_month = ? AND c.status = 'PENDING') AS pendingMinor,
+              (SELECT r.status FROM payroll_run_items i JOIN payroll_runs r ON r.id = i.payroll_run_id
+                WHERE i.employee_id = e.id AND r.period = ? LIMIT 1) AS payrollStatus,
+              (SELECT i.net_amount FROM payroll_run_items i JOIN payroll_runs r ON r.id = i.payroll_run_id
+                WHERE i.employee_id = e.id AND r.period = ? LIMIT 1) AS payrollNet
+       FROM employees e
+       WHERE e.is_active = 1 AND COALESCE(e.status, 'ACTIVE') NOT IN ('SUSPENDED', 'TERMINATED', 'INACTIVE')
+         AND ${branchScope.clause} AND ${departmentScope.clause}
+       ORDER BY e.job_title, e.full_name`,
+      [month, month, month, ...branchScope.params, ...departmentScope.params],
+    ).map((row) => {
+      const baseSalary = Number(row.baseSalary ?? 0);
+      const pendingCommissions = Number(row.pendingMinor ?? 0) / 100;
+      return {
+        employeeId: row.employeeId, name: row.name, jobTitle: row.jobTitle, baseSalary, pendingCommissions,
+        estimatedDue: Math.round((baseSalary + pendingCommissions) * 100) / 100,
+        payrollStatus: row.payrollStatus, payrollNet: row.payrollNet == null ? null : Number(row.payrollNet),
+      };
+    });
+  }
+
+  /** Absence, lateness, overtime and approved-leave totals per employee for a date range. */
+  public getAttendanceSummary(from: string, to: string): RestaurantAttendanceSummary[] {
+    const actor = this.require('restaurant.staff.view');
+    if (!isValidDate(from) || !isValidDate(to) || from > to) throw new Error('الفترة غير صالحة.');
+    const branchScope = this.branchAccess.sqlScope('e.branch_id', undefined, actor);
+    const departmentScope = this.departmentAccess.sqlScope('e.department_id', actor);
+    return this.db.query<RestaurantAttendanceSummary>(
+      `SELECT e.id AS employeeId, e.full_name AS name, e.job_title AS jobTitle,
+              COALESCE(SUM(CASE WHEN a.status IN ('PRESENT','LATE') THEN 1 ELSE 0 END), 0) AS presentDays,
+              COALESCE(SUM(CASE WHEN a.status = 'ABSENT' THEN 1 ELSE 0 END), 0) AS absentDays,
+              COALESCE(SUM(CASE WHEN a.status = 'LATE' OR a.late_minutes > 0 THEN 1 ELSE 0 END), 0) AS lateDays,
+              COALESCE(SUM(a.late_minutes), 0) AS lateMinutes,
+              COALESCE(SUM(a.overtime_minutes), 0) AS overtimeMinutes,
+              COALESCE(SUM(CASE WHEN a.status = 'LEAVE' THEN 1 ELSE 0 END), 0) AS leaveDays
+       FROM employees e
+       LEFT JOIN attendance a ON a.employee_id = e.id AND a.date BETWEEN ? AND ?
+       WHERE e.is_active = 1 AND COALESCE(e.status, 'ACTIVE') NOT IN ('SUSPENDED', 'TERMINATED', 'INACTIVE')
+         AND ${branchScope.clause} AND ${departmentScope.clause}
+       GROUP BY e.id ORDER BY e.job_title, e.full_name`,
+      [from, to, ...branchScope.params, ...departmentScope.params],
+    );
+  }
+
+  public getOvertimeRecords(from: string, to: string): RestaurantOvertimeRow[] {
+    const actor = this.require('restaurant.staff.view');
+    if (!isValidDate(from) || !isValidDate(to) || from > to) throw new Error('الفترة غير صالحة.');
+    const branchScope = this.branchAccess.sqlScope('e.branch_id', undefined, actor);
+    const departmentScope = this.departmentAccess.sqlScope('e.department_id', actor);
+    return this.db.query<{ attendanceId: string; employeeId: string; status: string; checkInAt: string | null; lateMinutes: number | null; employeeName: string; date: string; overtimeMinutes: number; approved: number; checkOutAt: string | null }>(
+      `SELECT a.id AS attendanceId, a.employee_id AS employeeId, a.status, a.check_in_at AS checkInAt, a.late_minutes AS lateMinutes, e.full_name AS employeeName, a.date, a.overtime_minutes AS overtimeMinutes,
+              a.overtime_approved AS approved, a.check_out_at AS checkOutAt
+       FROM attendance a JOIN employees e ON e.id = a.employee_id
+       WHERE a.date BETWEEN ? AND ? AND a.overtime_minutes > 0 AND ${branchScope.clause} AND ${departmentScope.clause}
+       ORDER BY a.date DESC, e.full_name LIMIT 200`,
+      [from, to, ...branchScope.params, ...departmentScope.params],
+    ).map((r) => ({
+      attendanceId: r.attendanceId, employeeId: r.employeeId, status: r.status, checkInAt: r.checkInAt,
+      lateMinutes: Number(r.lateMinutes ?? 0), employeeName: r.employeeName, date: r.date,
+      overtimeMinutes: Number(r.overtimeMinutes), approved: Boolean(r.approved), hasCheckOut: Boolean(r.checkOutAt),
+    }));
+  }
+
+  /** Upcoming not-yet-started operation shifts each employee is rostered on (candidates for a swap). */
+  public getSwappableShifts(fromDate: string): RestaurantSwappableShift[] {
+    const actor = this.require('restaurant.staff.view');
+    if (!isValidDate(fromDate)) throw new Error('التاريخ غير صالح.');
+    const branchScope = this.branchAccess.sqlScope('e.branch_id', undefined, actor);
+    const departmentScope = this.departmentAccess.sqlScope('e.department_id', actor);
+    return this.db.query<RestaurantSwappableShift>(
+      `SELECT st.employee_id AS employeeId, os.id AS shiftId,
+              os.shift_number || ' — ' || os.business_date || ' ' || substr(os.scheduled_start, 12, 5) AS label
+       FROM operation_shift_staff st
+       JOIN operation_shifts os ON os.id = st.operation_shift_id
+       JOIN employees e ON e.id = st.employee_id
+       WHERE os.status = 'PLANNED' AND os.business_date >= ? AND st.status NOT IN ('ABSENT', 'LEAVE')
+         AND e.is_active = 1 AND ${branchScope.clause} AND ${departmentScope.clause}
+       ORDER BY os.business_date, os.scheduled_start LIMIT 500`,
+      [fromDate, ...branchScope.params, ...departmentScope.params],
+    );
+  }
+
+  public getShiftSwapRequests(): RestaurantSwapRow[] {
+    const actor = this.require('restaurant.staff.view');
+    const branchScope = this.branchAccess.sqlScope('e.branch_id', undefined, actor);
+    const departmentScope = this.departmentAccess.sqlScope('e.department_id', actor);
+    return this.db.query<RestaurantSwapRow>(
+      `SELECT w.id, e.full_name AS requesterName, t.full_name AS targetName,
+              rs.shift_number || ' (' || rs.business_date || ')' AS requesterShift,
+              ts.shift_number || ' (' || ts.business_date || ')' AS targetShift,
+              w.status, w.requested_at AS requestedAt
+       FROM operation_shift_swap_requests w
+       JOIN employees e ON e.id = w.requester_employee_id
+       JOIN employees t ON t.id = w.target_employee_id
+       JOIN operation_shifts rs ON rs.id = w.requester_shift_id
+       JOIN operation_shifts ts ON ts.id = w.target_shift_id
+       WHERE ${branchScope.clause} AND ${departmentScope.clause}
+       ORDER BY w.requested_at DESC LIMIT 100`,
+      [...branchScope.params, ...departmentScope.params],
+    );
+  }
+
+  public getSchedules(): RestaurantScheduleRow[] {
+    const actor = this.require('restaurant.staff.view');
+    const scope = this.branchAccess.sqlScope('branch_id', undefined, actor);
+    return this.db.query<RestaurantScheduleRow>(
+      `SELECT id, name, start_date AS startDate, end_date AS endDate, status FROM hr_shift_schedules
+       WHERE ${scope.clause} AND status <> 'cancelled' ORDER BY start_date DESC LIMIT 30`,
+      scope.params,
+    );
+  }
+
+  public getScheduleEntries(scheduleId: string): RestaurantScheduleEntryRow[] {
+    const actor = this.require('restaurant.staff.view');
+    const scope = this.branchAccess.sqlScope('se.branch_id', undefined, actor);
+    return this.db.query<{ id: string; employeeName: string; workDate: string; shiftName: string | null; isRest: number; workCenterId: string | null }>(
+      `SELECT se.id, e.full_name AS employeeName, se.work_date AS workDate, s.name AS shiftName,
+              se.is_rest AS isRest, se.work_center_id AS workCenterId
+       FROM hr_shift_schedule_entries se
+       JOIN employees e ON e.id = se.employee_id
+       LEFT JOIN attendance_shifts s ON s.id = se.shift_id
+       WHERE se.schedule_id = ? AND ${scope.clause}
+       ORDER BY se.work_date, e.full_name LIMIT 1000`,
+      [scheduleId, ...scope.params],
+    ).map((r) => ({
+      id: r.id, employeeName: r.employeeName, workDate: r.workDate, shiftName: r.shiftName, isRest: Boolean(r.isRest),
+      area: r.workCenterId?.startsWith(RESTAURANT_STAFF_AREA_PREFIX)
+        ? AREA_LABELS.get(r.workCenterId.slice(RESTAURANT_STAFF_AREA_PREFIX.length)) ?? null : null,
+    }));
+  }
+
+  /** Staff suspended from HR, so a manager can reactivate them. */
+  public getSuspendedStaff(): RestaurantSuspendedStaff[] {
+    const actor = this.require('restaurant.staff.view');
+    const branchScope = this.branchAccess.sqlScope('e.branch_id', undefined, actor);
+    const departmentScope = this.departmentAccess.sqlScope('e.department_id', actor);
+    return this.db.query<RestaurantSuspendedStaff>(
+      `SELECT e.id, e.code, e.full_name AS name, e.job_title AS jobTitle FROM employees e
+       WHERE e.status = 'SUSPENDED' AND ${branchScope.clause} AND ${departmentScope.clause} ORDER BY e.full_name`,
+      [...branchScope.params, ...departmentScope.params],
+    );
+  }
+
+  /** Stores a small profile photo (PNG/JPEG/WebP data URL, max ~300 KB) on the employee record. */
+  public setEmployeePhoto(employeeId: string, dataUrl: string | null): void {
+    const actor = this.require('restaurant.staff.manage');
+    PermissionService.require(actor, 'employees.update');
+    if (dataUrl !== null) {
+      const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl);
+      if (!match) throw new Error('الصورة يجب أن تكون PNG أو JPEG أو WebP.');
+      if ((match[2].length * 3) / 4 > 300 * 1024) throw new Error('حجم الصورة يتجاوز 300 كيلوبايت.');
+    }
+    const branchScope = this.branchAccess.sqlScope('e.branch_id', undefined, actor);
+    const departmentScope = this.departmentAccess.sqlScope('e.department_id', actor);
+    const found = this.db.query<{ id: string }>(
+      `SELECT e.id FROM employees e WHERE e.id = ? AND ${branchScope.clause} AND ${departmentScope.clause}`,
+      [employeeId, ...branchScope.params, ...departmentScope.params],
+    )[0];
+    if (!found) throw new Error('الموظف غير موجود ضمن نطاقك.');
+    this.db.run('UPDATE employees SET photo_url = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [dataUrl, employeeId]);
+    this.audit.record({
+      actor, action: dataUrl ? 'تحديث صورة موظف' : 'حذف صورة موظف', recordId: employeeId,
+      newValues: { hasPhoto: dataUrl !== null },
+    });
+  }
+
+  public getTransferBranches(): Array<{ id: string; name: string }> {
+    const actor = this.require('restaurant.staff.view');
+    return this.branchAccess.getSelectableBranches(actor).map((b) => ({ id: b.id, name: b.name }));
+  }
+
+  /** Assigns a rostered employee to a station for the day of an existing schedule entry. */
+  public assignStation(scheduleEntryId: string, area: RestaurantStaffArea): void {
+    const actor = this.require('restaurant.staff.manage');
+    const label = AREA_LABELS.get(area);
+    if (!label) throw new Error('محطة العمل غير صالحة.');
+    const scope = this.branchAccess.sqlScope('branch_id', undefined, actor);
+    const entry = this.db.query<{ id: string; workCenterId: string | null; isRest: number }>(
+      `SELECT id, work_center_id AS workCenterId, is_rest AS isRest FROM hr_shift_schedule_entries
+       WHERE id = ? AND ${scope.clause}`,
+      [scheduleEntryId, ...scope.params],
+    )[0];
+    if (!entry) throw new Error('بند الجدول غير موجود ضمن نطاقك.');
+    if (entry.isRest) throw new Error('الموظف في يوم راحة؛ لا يمكن تعيينه على محطة.');
+    this.db.run('UPDATE hr_shift_schedule_entries SET work_center_id = ? WHERE id = ?',
+      [`${RESTAURANT_STAFF_AREA_PREFIX}${area}`, scheduleEntryId]);
+    this.audit.record({
+      actor, action: 'تعيين موظف على محطة مطعم', recordId: scheduleEntryId,
+      oldValues: { workCenterId: entry.workCenterId }, newValues: { workCenterId: `${RESTAURANT_STAFF_AREA_PREFIX}${area}`, area },
+    });
   }
 
   public getShiftTemplates(): Array<{ id: string; name: string; startTime: string; endTime: string }> {

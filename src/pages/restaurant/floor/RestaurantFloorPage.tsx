@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Armchair, UtensilsCrossed, Sparkles, Printer, CalendarCheck, ArrowLeftRight, Clock3, LayoutGrid, Move } from 'lucide-react';
+import { Armchair, UtensilsCrossed, Sparkles, Printer, CalendarCheck, ArrowLeftRight, Clock3, LayoutGrid, Move, Trash2, Save } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -17,6 +17,10 @@ import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
+import {
+  FLOOR_DECOR_DEFAULTS, FLOOR_DECOR_LABEL, loadFloorLayout, saveFloorLayout, loadTableRules, mergeViolation,
+  type FloorDecor, type FloorDecorKind, type FloorLayoutDoc,
+} from '../../../services/domains/restaurant/restaurantFloorRules';
 
 type Filter = 'ALL' | 'FREE' | 'OCCUPIED' | 'CLEANING' | 'BILL' | 'CLOSED' | 'MANAGER';
 
@@ -58,6 +62,58 @@ export const RestaurantFloorPage: React.FC = () => {
     originX: number; originY: number; started: boolean; lastX: number; lastY: number;
   } | null>(null);
 
+  // ── Layout editor (aisles / service zones / walls / labels) ──
+  const [editMode, setEditMode] = useState(false);
+  const [snap, setSnap] = useState(true);
+  const [layout, setLayout] = useState<FloorLayoutDoc>(() => loadFloorLayout());
+  const [layoutDirty, setLayoutDirty] = useState(false);
+  const [selDecor, setSelDecor] = useState<{ section: string; id: string } | null>(null);
+  const tableRules = useMemo(() => loadTableRules(), [tables.length]);
+  const decorDrag = useRef<{ section: string; id: string; pointerId: number; sx: number; sy: number; ox: number; oy: number } | null>(null);
+  const snapPct = (v: number) => (snap ? Math.round(v / 2.5) * 2.5 : v);
+
+  const updateDecor = (section: string, id: string, patch: Partial<FloorDecor>) => {
+    setLayout((l) => ({ ...l, [section]: (l[section] ?? []).map((d) => (d.id === id ? { ...d, ...patch } : d)) }));
+    setLayoutDirty(true);
+  };
+  const addDecor = (section: string, kind: FloorDecorKind) => {
+    const id = `fd_${Math.random().toString(36).slice(2, 9)}`;
+    setLayout((l) => ({ ...l, [section]: [...(l[section] ?? []), { id, ...FLOOR_DECOR_DEFAULTS[kind] }] }));
+    setSelDecor({ section, id });
+    setLayoutDirty(true);
+  };
+  const removeDecor = (section: string, id: string) => {
+    setLayout((l) => ({ ...l, [section]: (l[section] ?? []).filter((d) => d.id !== id) }));
+    setSelDecor(null);
+    setLayoutDirty(true);
+  };
+  const persistLayout = async () => {
+    try { await saveFloorLayout(layout); setLayoutDirty(false); toast.success('تم حفظ تخطيط الصالة'); }
+    catch (e: any) { toast.error('تعذر حفظ التخطيط', e?.message); }
+  };
+  const beginDecorDrag = (e: React.PointerEvent<HTMLDivElement>, section: string, d: FloorDecor) => {
+    if (!editMode) return;
+    e.stopPropagation();
+    setSelDecor({ section, id: d.id });
+    decorDrag.current = { section, id: d.id, pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, ox: d.x, oy: d.y };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const moveDecorDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = decorDrag.current;
+    if (!d) return;
+    const canvas = canvasRefs.current[d.section];
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    updateDecor(d.section, d.id, {
+      x: Math.min(100, Math.max(0, snapPct(d.ox + ((e.clientX - d.sx) / rect.width) * 100))),
+      y: Math.min(100, Math.max(0, snapPct(d.oy + ((e.clientY - d.sy) / rect.height) * 100))),
+    });
+  };
+  const endDecorDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (decorDrag.current && e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    decorDrag.current = null;
+  };
+
   const MAP_PADDING = 5;
   const defaultPos = (index: number) => ({
     x: 10 + (index % 4) * 22,
@@ -66,7 +122,6 @@ export const RestaurantFloorPage: React.FC = () => {
   const clampPct = (v: number) => Math.min(100 - MAP_PADDING, Math.max(MAP_PADDING, v));
 
   const beginDrag = (e: React.PointerEvent<HTMLDivElement>, t: RestaurantTable) => {
-    if (!canManageLayout) return;
     const canvas = canvasRefs.current[t.sectionName ?? 'بدون قسم'];
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -82,7 +137,7 @@ export const RestaurantFloorPage: React.FC = () => {
 
   const moveDrag = (e: React.PointerEvent<HTMLDivElement>, t: RestaurantTable) => {
     const d = dragRef.current;
-    if (!d || d.id !== t.id) return;
+    if (!d || d.id !== t.id || !canManageLayout || !editMode) return;
     const canvas = canvasRefs.current[t.sectionName ?? 'بدون قسم'];
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -90,8 +145,8 @@ export const RestaurantFloorPage: React.FC = () => {
     const dy = e.clientY - d.startY;
     if (!d.started && Math.hypot(dx, dy) < 4) return;
     d.started = true;
-    const x = clampPct(d.originX + (dx / rect.width) * 100);
-    const y = clampPct(d.originY + (dy / rect.height) * 100);
+    const x = clampPct(snapPct(d.originX + (dx / rect.width) * 100));
+    const y = clampPct(snapPct(d.originY + (dy / rect.height) * 100));
     d.lastX = x;
     d.lastY = y;
     setPositions((p) => ({ ...p, [t.id]: { x, y } }));
@@ -142,7 +197,7 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
   };
 
   useEffect(() => { load(); }, [service]);
-  const { autoRefresh, setAutoRefresh } = useAutoRefresh(load, 30000, true);
+  const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => { if (!decorDrag.current && !dragRef.current) load(); }, 15000, true);
 
   const orderByTable = useMemo(() => {
     const map = new Map<string, RestaurantOrder>();
@@ -234,7 +289,7 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
       load();
     } catch (e: any) { toast.error('تعذر تحديث النادل', e?.message); }
   };
-  const mergeTargets = tables.filter((t) => t.id !== mergeFrom?.id && orderByTable.has(t.id));
+  const mergeTargets = tables.filter((t) => t.id !== mergeFrom?.id && orderByTable.has(t.id) && (!mergeFrom || !mergeViolation(mergeFrom.id, t.id, tableRules)));
 
   const requestBill = async (t: RestaurantTable) => {
     const o = orderByTable.get(t.id);
@@ -273,6 +328,8 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
     const source = orderByTable.get(mergeFrom.id);
     const target = orderByTable.get(mergeWith);
     if (!source || !target) return;
+    const violation = mergeViolation(mergeFrom.id, mergeWith, tableRules);
+    if (violation) { toast.error('لا يمكن دمج الطاولتين', violation); return; }
     try {
       await routeRestaurant(service, 'mergeOrders', target.id, source.id);
       await routeRestaurant(service, 'setTableCleaning', mergeFrom.id, true);
@@ -366,10 +423,23 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
       </div>
 
       {viewMode === 'MAP' && !loading && (
-        <div className="rounded-lg border border-dashed bg-surface-muted/50 px-3 py-2 text-xs text-muted">
-          {canManageLayout
-            ? 'اسحب أي طاولة لضبط موقعها على الخريطة، ثم أفلت لحفظ الموقع تلقائيًا.'
-            : 'عرض الخريطة — تعديل المواقع يحتاج صلاحية إدارة المطعم.'}
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed bg-surface-muted/50 px-3 py-2 text-xs text-muted">
+          <span className="flex-1">
+            {!canManageLayout
+              ? 'عرض الخريطة — تعديل المواقع يحتاج صلاحية إدارة المطعم.'
+              : editMode
+                ? 'وضع التحرير: اسحب الطاولات والعناصر لضبطها (تُحفظ مواقع الطاولات تلقائيًا، أما الممرات والمناطق فاضغط «حفظ التخطيط»).'
+                : 'عرض حي — يتحدّث تلقائيًا كل 15 ثانية. فعّل «تحرير التخطيط» لتحريك الطاولات وإضافة ممرات ومناطق خدمة.'}
+          </span>
+          {canManageLayout && (
+            <>
+              <label className="flex items-center gap-1"><input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> محاذاة للشبكة</label>
+              {layoutDirty && <Button size="sm" variant="primary" leadingIcon={<Save size={13} />} onClick={persistLayout}>حفظ التخطيط</Button>}
+              <Button size="sm" variant={editMode ? 'primary' : 'secondary'} onClick={() => { setEditMode((v) => !v); setSelDecor(null); }}>
+                {editMode ? 'إنهاء التحرير' : 'تحرير التخطيط'}
+              </Button>
+            </>
+          )}
         </div>
       )}
 
@@ -379,42 +449,95 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
           لا توجد طاولات — <button className="text-[var(--cerami-primary)] underline" onClick={() => navigate('/restaurant/tables')}>أضف طاولات من صفحة الإدارة</button>
         </Card>
       ) : viewMode === 'MAP' ? (
-        grouped.map(([sectionName, items]) => (
+        grouped.map(([sectionName, items]) => {
+          const decors = layout[sectionName] ?? [];
+          const sel = selDecor?.section === sectionName ? decors.find((d) => d.id === selDecor.id) : undefined;
+          return (
           <Card key={sectionName}>
-            <h3 className="mb-3 font-semibold flex items-center gap-2"><Armchair size={16} /> {sectionName}</h3>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <h3 className="flex items-center gap-2 font-semibold"><Armchair size={16} /> {sectionName}</h3>
+              {editMode && canManageLayout && (
+                <div className="ms-auto flex flex-wrap gap-1">
+                  {(Object.keys(FLOOR_DECOR_LABEL) as FloorDecorKind[]).map((k) => (
+                    <Button key={k} size="sm" variant="secondary" onClick={() => addDecor(sectionName, k)}>+ {FLOOR_DECOR_LABEL[k]}</Button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {sel && editMode && (
+              <div className="mb-2 flex flex-wrap items-end gap-2 rounded-lg border bg-surface-muted/50 p-2 text-xs">
+                <span className="font-semibold">{FLOOR_DECOR_LABEL[sel.kind]}</span>
+                <label>الاسم <input className="w-28 rounded border px-1 py-0.5" value={sel.label} onChange={(e) => updateDecor(sectionName, sel.id, { label: e.target.value })} /></label>
+                <label>العرض % <input type="number" min={1} max={100} className="w-16 rounded border px-1 py-0.5" value={sel.w} onChange={(e) => updateDecor(sectionName, sel.id, { w: Math.min(100, Math.max(1, Number(e.target.value) || 1)) })} /></label>
+                <label>الارتفاع % <input type="number" min={1} max={100} className="w-16 rounded border px-1 py-0.5" value={sel.h} onChange={(e) => updateDecor(sectionName, sel.id, { h: Math.min(100, Math.max(1, Number(e.target.value) || 1)) })} /></label>
+                <label>اللون <input type="color" value={sel.color} onChange={(e) => updateDecor(sectionName, sel.id, { color: e.target.value })} /></label>
+                <Button size="sm" variant="ghost" className="text-danger" leadingIcon={<Trash2 size={12} />} onClick={() => removeDecor(sectionName, sel.id)}>حذف</Button>
+              </div>
+            )}
             <div
               ref={(el) => { canvasRefs.current[sectionName] = el; }}
               className="relative w-full overflow-hidden rounded-xl border-2 border-dashed border-line bg-white"
-              style={{ minHeight: 460, touchAction: 'none' }}
+              style={{
+                minHeight: 460, touchAction: 'none',
+                ...(editMode && snap ? { backgroundImage: 'radial-gradient(circle, #cbd5e1 1px, transparent 1px)', backgroundSize: '5% 5%' } : {}),
+              }}
+              onPointerDown={() => setSelDecor(null)}
             >
+              {decors.map((d) => (
+                <div
+                  key={d.id}
+                  onPointerDown={(e) => beginDecorDrag(e, sectionName, d)}
+                  onPointerMove={moveDecorDrag}
+                  onPointerUp={endDecorDrag}
+                  onPointerCancel={endDecorDrag}
+                  style={{
+                    left: `${d.x}%`, top: `${d.y}%`, width: `${d.w}%`, height: `${d.h}%`, touchAction: 'none',
+                    backgroundColor: d.kind === 'LABEL' ? 'transparent' : `${d.color}${d.kind === 'ZONE' ? '22' : d.kind === 'AISLE' ? '55' : 'ff'}`,
+                    borderColor: d.color, color: d.color,
+                  }}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex items-center justify-center overflow-hidden text-[11px] font-semibold select-none ${
+                    d.kind === 'ZONE' ? 'rounded-xl border-2 border-dashed' : d.kind === 'AISLE' ? 'rounded border' : d.kind === 'WALL' ? 'rounded-sm' : ''
+                  } ${editMode ? 'cursor-move' : 'pointer-events-none'} ${selDecor?.id === d.id && editMode ? 'ring-2 ring-[var(--cerami-primary)]' : ''}`}
+                >
+                  {d.label}
+                </div>
+              ))}
               {items.map((t, i) => {
                 const order = orderByTable.get(t.id);
                 const pos = positions[t.id]
                   ?? (t.posX != null && t.posY != null ? { x: t.posX, y: t.posY } : defaultPos(i));
+                const longStay = order ? (now - Date.parse(order.createdAt.includes('T') ? order.createdAt : `${order.createdAt.replace(' ', 'T')}Z`)) / 60000 > 90 : false;
                 return (
                   <div
                     key={t.id}
                     role="button"
                     tabIndex={0}
-                    onPointerDown={(e) => beginDrag(e, t)}
+                    onPointerDown={(e) => { e.stopPropagation(); beginDrag(e, t); }}
                     onPointerMove={(e) => moveDrag(e, t)}
                     onPointerUp={(e) => endDrag(e, t)}
                     onPointerCancel={(e) => endDrag(e, t)}
                     onKeyDown={(e) => { if (e.key === 'Enter') setDetail(t); }}
                     style={{ left: `${pos.x}%`, top: `${pos.y}%`, touchAction: 'none' }}
-                    className={`absolute w-24 -translate-x-1/2 -translate-y-1/2 select-none rounded-xl border-2 p-2 text-center shadow-sm sm:w-28 ${tableColor(t)} ${canManageLayout ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}`}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 select-none border-2 p-2 text-center shadow-sm ${
+                      t.shape === 'ROUND' ? 'flex h-24 w-24 flex-col items-center justify-center rounded-full' : t.shape === 'RECTANGLE' ? 'w-32 rounded-lg sm:w-36' : 'w-24 rounded-xl sm:w-28'
+                    } ${tableColor(t)} ${canManageLayout && editMode ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}`}
                   >
                     <div className="truncate text-sm font-bold">{t.label ?? `طاولة ${t.tableNumber}`}</div>
                     <div className="truncate text-[10px] opacity-80">
-                      {t.tableState === 'CLOSED' ? 'مغلقة' : t.tableState === 'MANAGER' ? 'تحتاج مدير' : t.billRequested ? 'طلبت الحساب' : t.occupied ? 'مشغولة' : t.needsCleaning ? 'للتنظيف' : 'فارغة'}
+                      {t.tableState === 'CLOSED' ? 'مغلقة' : t.tableState === 'MANAGER' ? 'تحتاج مدير' : t.billRequested ? 'طلبت الحساب' : t.occupied ? 'مشغولة' : t.needsCleaning ? 'للتنظيف' : `فارغة · ${t.capacity}`}
                     </div>
-                    {order && <div className="text-[10px] font-extrabold">{formatMoney(order.total)}</div>}
+                    {order && (
+                      <div className={`text-[10px] font-extrabold ${longStay ? 'text-danger' : ''}`}>
+                        {formatMoney(order.total)} · {elapsed(order.createdAt, now)}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           </Card>
-        ))
+          );
+        })
       ) : (
         grouped.map(([sectionName, items]) => (
           <Card key={sectionName}>

@@ -1,3 +1,5 @@
+import { scanVisibleControls } from '../services/domains/platform/domControlScanner';
+import { applyControlOverrides, pageStyleFromOverrides } from './controlOverridesApplier';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   FULL_CONTROL_UPDATED_EVENT,
@@ -105,237 +107,6 @@ function matchByIdOrLabel<T extends { id: string; label: string }>(
   ) ?? null;
 }
 
-/**
- * Scan a DOM root for real buttons and text strings. Used both for the live
- * page the user is on and for the background full-catalog scanner.
- */
-function scanVisibleControls(root: ParentNode = document.body, routeHint = ''): DiscoveredControlCatalog {
-  const route = routeHint || window.location.pathname || '/';
-  const buttons: Array<{ id: string; label: string }> = [];
-  const seenButtons = new Set<string>();
-  for (const el of Array.from(root.querySelectorAll('button, [role="button"], a.erp-btn'))) {
-    const node = el as HTMLElement;
-    const label = (node.getAttribute('aria-label') || node.textContent || '').trim().replace(/\s+/g, ' ');
-    if (!label || label.length > 120) continue;
-    const id = node.id || node.getAttribute('data-control-id') || `btn-${label}`;
-    if (seenButtons.has(id)) continue;
-    seenButtons.add(id);
-    buttons.push({ id, label });
-  }
-
-  const texts: Array<{ key: string; originalText: string }> = [];
-  const seenTexts = new Set<string>();
-  const walker = document.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT);
-  let node: Node | null;
-  while ((node = walker.nextNode())) {
-    const value = (node.nodeValue || '').trim().replace(/\s+/g, ' ');
-    if (!value || value.length < 2 || value.length > 160) continue;
-    if (!/[\u0600-\u06FF\u0041-\u007a]/.test(value)) continue;
-    const key = `txt-${value.slice(0, 40)}`;
-    if (seenTexts.has(key)) continue;
-    seenTexts.add(key);
-    texts.push({ key, originalText: value });
-  }
-
-  // Extract input fields
-  const inputs: Array<{ id: string; label: string; type: string; placeholder?: string }> = [];
-  const seenInputs = new Set<string>();
-  for (const el of Array.from(root.querySelectorAll('input:not([type="hidden"]), textarea'))) {
-    const node = el as HTMLInputElement | HTMLTextAreaElement;
-    const id = node.id || node.getAttribute('name') || node.getAttribute('data-control-id') || `input-${inputs.length}`;
-    if (seenInputs.has(id)) continue;
-    seenInputs.add(id);
-
-    const label = node.getAttribute('aria-label') ||
-                  node.getAttribute('placeholder') ||
-                  node.closest('label')?.textContent ||
-                  node.getAttribute('name') ||
-                  'حقل إدخال';
-    const type = node instanceof HTMLTextAreaElement ? 'textarea' :
-                 (node.getAttribute('type') || 'text');
-
-    inputs.push({
-      id,
-      label: label.trim(),
-      type,
-      placeholder: node.getAttribute('placeholder') || undefined
-    });
-  }
-
-  // Extract dropdowns
-  const dropdowns: Array<{ id: string; label: string; options: Array<{ value: string; label: string }> }> = [];
-  const seenDropdowns = new Set<string>();
-  for (const el of Array.from(root.querySelectorAll('select'))) {
-    const node = el as HTMLSelectElement;
-    const id = node.id || node.getAttribute('name') || node.getAttribute('data-control-id') || `select-${dropdowns.length}`;
-    if (seenDropdowns.has(id)) continue;
-    seenDropdowns.add(id);
-
-    const label = node.getAttribute('aria-label') ||
-                  node.closest('label')?.textContent ||
-                  node.getAttribute('name') ||
-                  'قائمة منسدلة';
-
-    const options = Array.from(node.options).map(opt => ({
-      value: opt.value,
-      label: opt.textContent || opt.value
-    }));
-
-    dropdowns.push({ id, label: label.trim(), options });
-  }
-
-  // Extract tables
-  const tables: Array<{ id: string; label: string; columns: Array<{ id: string; label: string }> }> = [];
-  const seenTables = new Set<string>();
-  for (const el of Array.from(root.querySelectorAll('table'))) {
-    const node = el as HTMLTableElement;
-    const id = node.id || node.getAttribute('data-control-id') || `table-${tables.length}`;
-    if (seenTables.has(id)) continue;
-    seenTables.add(id);
-
-    const label = node.getAttribute('aria-label') ||
-                  node.closest('[role="region"]')?.getAttribute('aria-label') ||
-                  'جدول';
-
-    const columns: Array<{ id: string; label: string }> = [];
-    const headerCells = node.querySelectorAll('thead th, thead td');
-    headerCells.forEach((th, index) => {
-      const thEl = th as HTMLElement;
-      const colId = thEl.id || thEl.getAttribute('data-column') || `col-${index}`;
-      const colLabel = thEl.textContent?.trim() || `عمود ${index + 1}`;
-      columns.push({ id: colId, label: colLabel });
-    });
-
-    tables.push({ id, label: label.trim(), columns });
-  }
-
-  // Extract icons
-  const icons: Array<{ id: string; name: string; type: string }> = [];
-  const seenIcons = new Set<string>();
-  for (const el of Array.from(root.querySelectorAll('svg, [class*="icon"], [class*="lucide"]'))) {
-    const node = el as HTMLElement;
-    const id = node.id || node.getAttribute('data-control-id') || `icon-${icons.length}`;
-    if (seenIcons.has(id)) continue;
-    seenIcons.add(id);
-
-    const name = node.getAttribute('aria-label') ||
-                 node.getAttribute('class')?.split(' ').find(c => c.includes('icon')) ||
-                 node.tagName.toLowerCase();
-    const type = node.tagName === 'svg' ? 'svg' : 'icon-font';
-
-    icons.push({ id, name: name.trim(), type });
-  }
-
-  // Categorize controls
-  const categories = {
-    navigation: buttons.filter(b => b.label.includes('صفحة') || b.label.includes('تصفح')).length,
-    actions: buttons.filter(b => !b.label.includes('صفحة') && !b.label.includes('تصفح')).length,
-    forms: inputs.length + dropdowns.length,
-    data: tables.length,
-    icons: icons.length,
-    media: 0,
-    layout: 0,
-  };
-
-  // Extract links
-  const links: Array<{ id: string; label: string; href: string }> = [];
-  const seenLinks = new Set<string>();
-  for (const el of Array.from(root.querySelectorAll('a[href]:not([role="button"]):not(.erp-btn)'))) {
-    const node = el as HTMLAnchorElement;
-    const id = node.id || node.getAttribute('data-control-id') || `link-${links.length}`;
-    if (seenLinks.has(id)) continue;
-    seenLinks.add(id);
-
-    const label = node.textContent?.trim() || node.getAttribute('aria-label') || 'رابط';
-    const href = node.getAttribute('href') || '#';
-
-    links.push({ id, label, href });
-    categories.media++;
-  }
-
-  // Extract images
-  const images: Array<{ id: string; src: string; alt: string }> = [];
-  const seenImages = new Set<string>();
-  for (const el of Array.from(root.querySelectorAll('img'))) {
-    const node = el as HTMLImageElement;
-    const id = node.id || node.getAttribute('data-control-id') || `img-${images.length}`;
-    if (seenImages.has(id)) continue;
-    seenImages.add(id);
-
-    const src = node.getAttribute('src') || '';
-    const alt = node.getAttribute('alt') || '';
-
-    images.push({ id, src, alt });
-    categories.media++;
-  }
-
-  // Extract videos
-  const videos: Array<{ id: string; src: string }> = [];
-  const seenVideos = new Set<string>();
-  for (const el of Array.from(root.querySelectorAll('video'))) {
-    const node = el as HTMLVideoElement;
-    const id = node.id || node.getAttribute('data-control-id') || `video-${videos.length}`;
-    if (seenVideos.has(id)) continue;
-    seenVideos.add(id);
-
-    const src = node.getAttribute('src') || node.querySelector('source')?.getAttribute('src') || '';
-
-    videos.push({ id, src });
-    categories.media++;
-  }
-
-  // Extract containers (divs with data-container or specific classes)
-  const containers: Array<{ id: string; label: string }> = [];
-  const seenContainers = new Set<string>();
-  for (const el of Array.from(root.querySelectorAll('[data-container], [class*="container"], [class*="card"], [class*="panel"]'))) {
-    const node = el as HTMLElement;
-    const id = node.id || node.getAttribute('data-control-id') || `container-${containers.length}`;
-    if (seenContainers.has(id)) continue;
-    seenContainers.add(id);
-
-    const label = node.getAttribute('aria-label') ||
-                  node.getAttribute('data-label') ||
-                  node.querySelector('h1, h2, h3, h4, h5, h6')?.textContent?.trim() ||
-                  'حاوية';
-
-    containers.push({ id, label });
-    categories.layout++;
-  }
-
-  // Extract sections
-  const sections: Array<{ id: string; label: string }> = [];
-  const seenSections = new Set<string>();
-  for (const el of Array.from(root.querySelectorAll('section, [data-section]'))) {
-    const node = el as HTMLElement;
-    const id = node.id || node.getAttribute('data-control-id') || `section-${sections.length}`;
-    if (seenSections.has(id)) continue;
-    seenSections.add(id);
-
-    const label = node.getAttribute('aria-label') ||
-                  node.getAttribute('data-label') ||
-                  node.querySelector('h1, h2, h3, h4, h5, h6')?.textContent?.trim() ||
-                  'قسم';
-
-    sections.push({ id, label });
-    categories.layout++;
-  }
-
-  return {
-    route,
-    buttons,
-    texts,
-    inputs: inputs.length > 0 ? inputs : undefined,
-    dropdowns: dropdowns.length > 0 ? dropdowns : undefined,
-    tables: tables.length > 0 ? tables : undefined,
-    icons: icons.length > 0 ? icons : undefined,
-    links: links.length > 0 ? links : undefined,
-    images: images.length > 0 ? images : undefined,
-    videos: videos.length > 0 ? videos : undefined,
-    containers: containers.length > 0 ? containers : undefined,
-    sections: sections.length > 0 ? sections : undefined,
-    categories,
-  };
-}
 
 function applyInstantCommand(command: LiveControlCommand): boolean {
   const payload = command.payload || {};
@@ -792,7 +563,14 @@ export const PageControlGuard: React.FC<{ route: string; children: React.ReactNo
       (t) => t.originalText && t.customText && t.originalText !== t.customText,
     );
     const activeButtons = pageConfig?.buttons ?? [];
-    if (activeTexts.length === 0 && activeButtons.length === 0) return;
+    const hasExtraOverrides = Boolean(
+      pageConfig && (
+        pageConfig.inputs?.length || pageConfig.dropdowns?.length || pageConfig.tables?.length ||
+        pageConfig.links?.length || pageConfig.images?.length || pageConfig.videos?.length ||
+        pageConfig.containers?.length || pageConfig.sections?.length || pageConfig.styles?.length
+      ),
+    );
+    if (activeTexts.length === 0 && activeButtons.length === 0 && !hasExtraOverrides) return;
 
     const replaceText = (val: string): string => {
       let next = val;
@@ -893,9 +671,22 @@ export const PageControlGuard: React.FC<{ route: string; children: React.ReactNo
       document.addEventListener(type, blockEditing, true);
     }
 
+    // Element-level overrides need the whole page (ids can be positional), so
+    // they run on the full body, coalesced to one pass per frame.
+    let rafId = 0;
+    const scheduleExtra = () => {
+      if (!hasExtraOverrides || !pageConfig || rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        applyControlOverrides(document.body, pageConfig);
+      });
+    };
+
     runApply(document.body);
+    scheduleExtra();
     const observer = new MutationObserver((mutations) => {
       if (applying) return;
+      scheduleExtra();
       for (const m of mutations) {
         if (m.type === 'characterData') {
           // React updates existing text nodes by writing nodeValue; that is a
@@ -924,6 +715,7 @@ export const PageControlGuard: React.FC<{ route: string; children: React.ReactNo
     });
     return () => {
       observer.disconnect();
+      if (rafId) window.cancelAnimationFrame(rafId);
       for (const type of ['beforeinput', 'change', 'submit'] as const) {
         document.removeEventListener(type, blockEditing, true);
       }
@@ -972,7 +764,10 @@ export const PageControlGuard: React.FC<{ route: string; children: React.ReactNo
           وضع القراءة فقط مفعل لهذه الصفحة من إدارة المنصة — التعديلات معطلة مؤقتاً.
         </div>
       )}
-      <div className={!isPlatformRoute && pageConfig?.readOnly ? 'pointer-events-none select-none opacity-85' : undefined}>
+      <div
+        className={!isPlatformRoute && pageConfig?.readOnly ? 'pointer-events-none select-none opacity-85' : undefined}
+        style={isPlatformRoute ? undefined : pageStyleFromOverrides(pageConfig?.styles)}
+      >
         {children}
       </div>
     </>

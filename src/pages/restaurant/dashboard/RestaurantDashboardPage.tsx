@@ -57,6 +57,7 @@ import {
   DASHBOARD_WIDGETS, loadLayoutStore, parseLayoutStore, newLayoutId, saveLayoutStore, saveRoleTemplate,
   type DashboardLayout, type DashboardLayoutStore, type DashboardWidgetId,
 } from './dashboardLayout';
+import { HiddenItemsContext, ItemGate } from './itemGate';
 
 const STATUS_LABEL: Record<string, string> = {
   OPEN: 'مفتوح', BILLED: 'مفوتر', CANCELLED: 'ملغى',
@@ -156,8 +157,8 @@ interface KpiCardProps {
   onOpen?: () => void;
 }
 
-const KpiCard: React.FC<KpiCardProps> = ({ label, value, icon, tone = 'default', delta, hint, onOpen }) => (
-  <button
+const KpiCard: React.FC<KpiCardProps & { id: string }> = ({ id, label, value, icon, tone = 'default', delta, hint, onOpen }) => (
+  <ItemGate id={id}><button
     type="button"
     onClick={onOpen}
     className="erp-stat erp-stat--default block w-full cursor-pointer text-right transition hover:border-[var(--win-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--win-accent)]"
@@ -171,7 +172,7 @@ const KpiCard: React.FC<KpiCardProps> = ({ label, value, icon, tone = 'default',
       {delta !== undefined ? <DeltaBadge pct={delta} /> : hint ? <span>{hint}</span> : null}
       {onOpen && <span className="font-bold text-[var(--win-accent)]">عرض التفاصيل</span>}
     </p>
-  </button>
+  </button></ItemGate>
 );
 
 const ChartTooltipStyle = {
@@ -601,11 +602,13 @@ export const RestaurantDashboardPage: React.FC = () => {
       <div className="space-y-3">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <KpiCard
+            id="kpi.grossSales"
             label="إجمالي المبيعات" icon={<Receipt className="h-4 w-4" />}
             value={fmt(overview?.grossSales)} delta={cmp?.salesDeltaPct}
             onOpen={() => navigate('/restaurant/reports')}
           />
           <KpiCard
+            id="kpi.profit"
             label="صافي الربح" icon={<HandCoins className="h-4 w-4" />}
             value={profitValue == null || !canFinance ? '—' : fmt(profitValue)}
             tone={profitValue != null && profitValue < 0 ? 'danger' : 'success'}
@@ -613,17 +616,20 @@ export const RestaurantDashboardPage: React.FC = () => {
             onOpen={() => navigate(isActivityPathHidden('/reports/profit-loss') ? '/restaurant/reports' : '/reports/profit-loss')}
           />
           <KpiCard
+            id="kpi.orders"
             label="عدد الطلبات" icon={<ShoppingCart className="h-4 w-4" />}
             value={overview?.ordersCount ?? '—'} delta={cmp?.ordersDeltaPct}
             onOpen={() => navigate('/restaurant/orders')}
           />
           <KpiCard
+            id="kpi.avgTicket"
             label="متوسط قيمة الطلب" icon={<ReceiptText className="h-4 w-4" />}
             value={fmt(overview?.avgTicket)}
             hint="صافي المبيعات ÷ الطلبات المؤهلة"
             onOpen={() => navigate('/restaurant/orders-analysis')}
           />
           <KpiCard
+            id="kpi.cogs"
             label="تكلفة المواد" icon={<Boxes className="h-4 w-4" />}
             value={canFinance && cogs.hasData ? fmt(cogs.total) : '—'}
             hint={!canFinance ? 'يتطلب صلاحية مالية المطعم'
@@ -632,6 +638,7 @@ export const RestaurantDashboardPage: React.FC = () => {
             onOpen={() => navigate('/restaurant/menu-engineering')}
           />
           <KpiCard
+            id="kpi.margin"
             label="هامش الربح" icon={<Percent className="h-4 w-4" />}
             value={marginPct == null || !canFinance ? '—' : `${fmt(marginPct)}%`}
             tone={marginPct != null && marginPct < 0 ? 'danger' : 'default'}
@@ -639,12 +646,14 @@ export const RestaurantDashboardPage: React.FC = () => {
             onOpen={() => navigate('/restaurant/reports')}
           />
           <KpiCard
+            id="kpi.customers"
             label="عدد العملاء" icon={<Users className="h-4 w-4" />}
             value={periodStats ? periodStats.customersTotal : '—'}
             hint={periodStats ? `جدد: ${periodStats.customersNew} · عائدون: ${periodStats.customersReturning}` : undefined}
             onOpen={() => navigate('/restaurant/customers')}
           />
           <KpiCard
+            id="kpi.avgTime"
             label="متوسط وقت الطلب" icon={<Timer className="h-4 w-4" />}
             value={periodStats?.avgOrderMinutes == null ? '—' : `${fmt(periodStats.avgOrderMinutes)} د`}
             hint={periodStats?.ordersWithTiming ? `من تسجيل الطلب حتى الجاهزية (${periodStats.ordersWithTiming} طلب)` : 'لا توجد أحداث مطبخ مسجلة'}
@@ -653,24 +662,28 @@ export const RestaurantDashboardPage: React.FC = () => {
         </div>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <KpiCard
+            id="kpi.netSales"
             label="صافي المبيعات" icon={<TrendingUp className="h-4 w-4" />}
             value={fmt(overview?.netSales)} delta={cmp?.salesDeltaPct}
             hint={overview?.returnedAmount ? `مرتجعات: ${fmt(overview.returnedAmount)}` : undefined}
             onOpen={() => navigate('/restaurant/reports')}
           />
           <KpiCard
+            id="kpi.expenses"
             label="المصروفات" icon={<Wallet className="h-4 w-4" />}
             value={overview?.expensesTotal === null || overview === null ? '—' : fmt(overview.expensesTotal)}
             hint={overview?.expensesTotal === null ? 'يتطلب صلاحية عرض المصروفات' : 'مصروفات الفترة'}
             onOpen={() => navigate('/finance/expenses')}
           />
           <KpiCard
+            id="kpi.openOrders"
             label="الطلبات المفتوحة" icon={<Clock3 className="h-4 w-4" />}
             value={kpis?.openOrders ?? '—'} tone={(kpis?.openOrders ?? 0) > 0 ? 'warning' : 'default'}
             hint={`${kpis?.occupiedTables ?? 0} من ${kpis?.totalTables ?? 0} طاولة مشغولة`}
             onOpen={() => navigate('/restaurant/orders')}
           />
           <KpiCard
+            id="kpi.topItem"
             label="الأكثر مبيعاً" icon={<PackageSearch className="h-4 w-4" />}
             value={topItem ? topItem.productName : '—'}
             hint={topItem ? `${fmt(topItem.revenue)} — ${topItem.quantity} قطعة` : 'لا توجد مبيعات'}
@@ -731,7 +744,7 @@ export const RestaurantDashboardPage: React.FC = () => {
     ) : null,
     salesAnalysis: overview ? (
       <div className="space-y-4">
-        <Card>
+        <ItemGate id="sales.daily"><Card>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-extrabold">تحليل المبيعات</h3>
@@ -759,7 +772,7 @@ export const RestaurantDashboardPage: React.FC = () => {
               )}
             </div>
           </div>
-          <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4">
+          <ItemGate id="sales.summary"><div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4">
             {([
               ['إجمالي المبيعات', fmt(overview.grossSales), ''],
               ['إجمالي الخصومات', periodStats ? fmt(periodStats.discountsTotal) : '—', ''],
@@ -771,7 +784,7 @@ export const RestaurantDashboardPage: React.FC = () => {
                 <div className={`text-base font-extrabold ${tone}`}>{value}</div>
               </div>
             ))}
-          </div>
+          </div></ItemGate>
           {dailyChart.length === 0 ? (
             <p className="py-10 text-center text-xs text-muted">لا توجد مبيعات في هذه الفترة</p>
           ) : (
@@ -809,9 +822,9 @@ export const RestaurantDashboardPage: React.FC = () => {
             </div>
           )}
           {compare && <p className="mt-1 text-[10px] text-muted">المقارنة تضع كل يوم بجانب اليوم المقابل له من الفترة السابقة بنفس الطول.</p>}
-        </Card>
+        </Card></ItemGate>
         <div className="grid gap-4 lg:grid-cols-2">
-            <Card>
+            <ItemGate id="sales.branch"><Card>
               <h3 className="mb-1 text-sm font-extrabold">المبيعات حسب الفرع</h3>
               <p className="mb-2 text-[10px] text-muted">{rangeLabel}</p>
               {overview.byBranch.length === 0 ? <p className="py-8 text-center text-xs text-muted">لا توجد بيانات</p> : (
@@ -827,9 +840,9 @@ export const RestaurantDashboardPage: React.FC = () => {
                   </ResponsiveContainer>
                 </div>
               )}
-            </Card>
+            </Card></ItemGate>
 
-            <Card>
+            <ItemGate id="sales.mode"><Card>
               <h3 className="mb-1 text-sm font-extrabold">المبيعات حسب نوع الطلب</h3>
               <p className="mb-2 text-[10px] text-muted">توزيع صافي المبيعات</p>
               {pieData(overview.byServiceMode).length === 0 ? <p className="py-8 text-center text-xs text-muted">لا توجد بيانات</p> : (
@@ -845,9 +858,9 @@ export const RestaurantDashboardPage: React.FC = () => {
                   </ResponsiveContainer>
                 </div>
               )}
-            </Card>
+            </Card></ItemGate>
 
-            <Card>
+            <ItemGate id="sales.payment"><Card>
               <h3 className="mb-1 text-sm font-extrabold">المبيعات حسب وسيلة الدفع</h3>
               <p className="mb-2 text-[10px] text-muted">الفواتير المفوترة في الفترة</p>
               {pieData(overview.byPaymentMethod).length === 0 ? <p className="py-8 text-center text-xs text-muted">لا توجد بيانات</p> : (
@@ -863,9 +876,9 @@ export const RestaurantDashboardPage: React.FC = () => {
                   </ResponsiveContainer>
                 </div>
               )}
-            </Card>
+            </Card></ItemGate>
 
-            <Card>
+            <ItemGate id="sales.top"><Card>
               <h3 className="mb-1 text-sm font-extrabold">أفضل 10 منتجات</h3>
               <p className="mb-2 text-[10px] text-muted">حسب الإيراد — {rangeLabel}</p>
               {overview.topItems.length === 0 ? <p className="py-8 text-center text-xs text-muted">لا توجد بيانات</p> : (
@@ -881,9 +894,9 @@ export const RestaurantDashboardPage: React.FC = () => {
                   </ResponsiveContainer>
                 </div>
               )}
-            </Card>
+            </Card></ItemGate>
 
-            <Card className="lg:col-span-2">
+            <ItemGate id="sales.hour" wide><Card className="lg:col-span-2">
               <h3 className="mb-1 text-sm font-extrabold">المبيعات حسب الساعة</h3>
               <p className="mb-2 text-[10px] text-muted">توزيع الطلبات على مدار اليوم — {rangeLabel}</p>
               <div className="h-44" dir="ltr">
@@ -897,7 +910,7 @@ export const RestaurantDashboardPage: React.FC = () => {
                   </BarChart>
                 </ResponsiveContainer>
               </div>
-            </Card>
+            </Card></ItemGate>
         </div>
       </div>
     ) : null,
@@ -934,7 +947,7 @@ export const RestaurantDashboardPage: React.FC = () => {
     ),
     operations: overview ? (
       <div className="grid gap-4 lg:grid-cols-3">
-            <Card className="lg:col-span-2">
+            <ItemGate id="ops.orders" wide><Card className="lg:col-span-2">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-extrabold">آخر الطلبات</h3>
                 <Button size="sm" variant="ghost" onClick={() => navigate('/restaurant/orders')}>عرض جميع الطلبات</Button>
@@ -946,9 +959,9 @@ export const RestaurantDashboardPage: React.FC = () => {
                 emptyTitle="لا توجد طلبات"
                 columns={orderColumns}
               />
-            </Card>
+            </Card></ItemGate>
 
-            <Card>
+            <ItemGate id="ops.shifts"><Card>
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-extrabold">الورديات المفتوحة</h3>
                 <Button size="sm" variant="ghost" onClick={() => navigate('/restaurant/shifts')}>الكاشير</Button>
@@ -968,9 +981,9 @@ export const RestaurantDashboardPage: React.FC = () => {
                   </tbody>
                 </table>
               )}
-            </Card>
+            </Card></ItemGate>
 
-            <Card className="lg:col-span-2">
+            <ItemGate id="ops.invoices" wide><Card className="lg:col-span-2">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-extrabold">آخر عمليات البيع</h3>
                 <Button size="sm" variant="ghost" onClick={() => navigate('/restaurant/reports')}>التقارير</Button>
@@ -982,9 +995,9 @@ export const RestaurantDashboardPage: React.FC = () => {
                 emptyTitle="لا توجد فواتير"
                 columns={invoiceColumns}
               />
-            </Card>
+            </Card></ItemGate>
 
-            <Card>
+            <ItemGate id="ops.due"><Card>
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-extrabold">فواتير مستحقة</h3>
                 {!isActivityPathHidden('/finance/debts') && (
@@ -1006,7 +1019,7 @@ export const RestaurantDashboardPage: React.FC = () => {
                   </tbody>
                 </table>
               )}
-            </Card>
+            </Card></ItemGate>
       </div>
     ) : null,
     floor: (
@@ -1042,6 +1055,7 @@ export const RestaurantDashboardPage: React.FC = () => {
   };
 
   const hiddenSet = new Set(activeLayout.hidden);
+  const hiddenItemSet = useMemo(() => new Set(activeLayout.hiddenItems ?? []), [activeLayout.hiddenItems]);
   const renderedOrder = activeLayout.order.filter((id) => allowedWidgetIds.has(id) && !hiddenSet.has(id));
 
   return (
@@ -1149,10 +1163,12 @@ export const RestaurantDashboardPage: React.FC = () => {
         </div>
       )}
 
+      <HiddenItemsContext.Provider value={hiddenItemSet}>
       {renderedOrder.map((id) => {
         const node = sections[id];
         return node ? <section key={id} aria-label={DASHBOARD_WIDGETS.find((w) => w.id === id)?.label}>{node}</section> : null;
       })}
+      </HiddenItemsContext.Provider>
     </div>
   );
 };

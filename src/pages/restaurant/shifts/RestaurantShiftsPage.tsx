@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
-import { Wallet, Play, Square, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
+import { Wallet, Play, Square, ArrowDownToLine, ArrowUpFromLine, Receipt, Calculator, Printer } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, StatCard } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -9,6 +9,7 @@ import { Modal } from '../../../components/ui/Modal';
 import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
+import { CASH_COUNTER_KIND_LABEL } from '../../../types/treasury/cash';
 import { createRoutedCashierService } from '../../../services/domains/finance/financeLanOps';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
 import {
@@ -17,6 +18,9 @@ import {
   type RestaurantTipsPoolingConfig,
 } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
+import { usePermission } from '../../../hooks/domains/auth/usePermission';
+import { FinanceEnterpriseService } from '../../../services/domains/finance/FinanceEnterpriseService';
+import type { ExpenseCategory } from '../../../types/treasury/cash';
 import type { CashRegister, CashShift } from '../../../types/treasury/cash';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { TipsDistributionPanel } from './TipsDistributionPanel';
@@ -28,7 +32,9 @@ const dtFmt = new Intl.DateTimeFormat('ar-EG', { dateStyle: 'short', timeStyle: 
 
 interface OpenForm { registerId: string; openingBalance: number }
 interface CloseForm { shift: CashShift; actualEndingCash: number; notes: string; blind: boolean; denominationJson: string; managerName: string; differenceReason: string; approvalId: string }
-interface MoveForm { shiftId: string; direction: 'IN' | 'OUT'; amount: number; notes: string }
+interface MoveForm { shiftId: string; direction: 'IN' | 'OUT'; amount: number; notes: string; counterKind: 'BANK' | 'SAFE' | 'OTHER' }
+interface ExpenseForm { shiftId: string; registerId: string; category: string; amount: number; description: string; recipient: string; costCenterId: string; attachment: string | null; attachmentName: string | null }
+interface CountForm { shiftId: string; counted: number; notes: string; result: { expected: number; difference: number } | null }
 
 export const RestaurantShiftsPage: React.FC = () => {
   const toast = useToast();
@@ -40,6 +46,12 @@ export const RestaurantShiftsPage: React.FC = () => {
   const [openForm, setOpenForm] = useState<OpenForm | null>(null);
   const [closeForm, setCloseForm] = useState<CloseForm | null>(null);
   const [moveForm, setMoveForm] = useState<MoveForm | null>(null);
+  const can = usePermission();
+  const canApproveVariance = can('ui.cashier.cashier.approve_variance');
+  const [expenseForm, setExpenseForm] = useState<ExpenseForm | null>(null);
+  const [countForm, setCountForm] = useState<CountForm | null>(null);
+  const [categories, setCategories] = useState<ExpenseCategory[]>([]);
+  const [costCenters, setCostCenters] = useState<Array<{ id: string; code: string; name: string }>>([]);
   const [tipsCfg, setTipsCfg] = useState<RestaurantTipsPoolingConfig>(() => {
     try { return restaurantSettingsService.getTipsPoolingConfig(); }
     catch { return RESTAURANT_TIPS_POOLING_DEFAULTS; }
@@ -88,6 +100,8 @@ export const RestaurantShiftsPage: React.FC = () => {
     try {
       setRegisters(cashier.getAllRegisters().filter((r) => r.isActive));
       setShifts(cashier.getRecentShifts(50));
+      try { setCategories((cashier.getExpenseCategories() as ExpenseCategory[]).filter((c) => c.is_restaurant)); } catch { /* optional */ }
+      try { setCostCenters(new FinanceEnterpriseService().getCostCenters().map((c: any) => ({ id: c.id, code: c.code, name: c.name }))); } catch { /* no finance view permission */ }
     } catch (e: any) {
       toast.error('تعذر تحميل الورديات', e?.message);
     } finally {
@@ -149,11 +163,60 @@ export const RestaurantShiftsPage: React.FC = () => {
     if (!moveForm) return;
     setBusy(true);
     try {
-      await cashier.recordCashMovement(moveForm.shiftId, moveForm.direction, moveForm.amount, moveForm.notes);
+      await cashier.recordCashMovement(moveForm.shiftId, moveForm.direction, moveForm.amount, moveForm.notes, moveForm.counterKind);
       toast.success('تم تسجيل الحركة');
       setMoveForm(null); load();
     } catch (e: any) { toast.error('تعذر التسجيل', e?.message); }
     finally { setBusy(false); }
+  };
+
+  const saveExpense = async () => {
+    if (!expenseForm) return;
+    setBusy(true);
+    try {
+      await cashier.addExpense(
+        expenseForm.category, expenseForm.amount, expenseForm.description, expenseForm.registerId, expenseForm.shiftId,
+        'CASH', expenseForm.recipient, actor?.id ?? 'usr_admin',
+        { attachment: expenseForm.attachment, attachmentName: expenseForm.attachmentName, costCenterId: expenseForm.costCenterId || null, enforceReceipt: true },
+      );
+      toast.success('تم تسجيل المصروف النقدي وترحيله محاسبيًا');
+      setExpenseForm(null); load();
+    } catch (e: any) { toast.error('تعذر تسجيل المصروف', e?.message); }
+    finally { setBusy(false); }
+  };
+
+  const saveCount = async () => {
+    if (!countForm) return;
+    setBusy(true);
+    try {
+      const res = await cashier.recordCashCount(countForm.shiftId, countForm.counted, countForm.notes);
+      setCountForm({ ...countForm, result: { expected: res.expected, difference: res.difference } });
+      toast.success('تم تسجيل الجرد');
+    } catch (e: any) { toast.error('تعذر تسجيل الجرد', e?.message); }
+    finally { setBusy(false); }
+  };
+
+  const printShiftReport = (s: CashShift) => {
+    let moves: ReturnType<typeof cashier.getCashMovements> = [];
+    let exps: Array<{ category: string; amount: number; description: string }> = [];
+    try { moves = cashier.getCashMovements(s.id); } catch { /* no access */ }
+    try { exps = cashier.getAllExpenses().filter((e) => e.shiftId === s.id); } catch { /* no access */ }
+    const esc = (v: unknown) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
+    const win = window.open('', '_blank', 'width=720,height=900');
+    if (!win) { toast.error('تعذر فتح نافذة الطباعة'); return; }
+    const row = (a: string, b: unknown) => `<tr><td>${esc(a)}</td><td style="text-align:left"><b>${esc(b)}</b></td></tr>`;
+    win.document.write(`<html dir="rtl"><head><title>تقرير وردية ${esc(s.shiftNumber)}</title><style>body{font-family:Tahoma;padding:20px}table{width:100%;border-collapse:collapse;margin-bottom:14px}td,th{border-bottom:1px solid #ddd;padding:5px;font-size:13px;text-align:right}h3{margin:14px 0 6px}</style></head><body>
+      <h2>تقرير الوردية ${esc(s.shiftNumber)}</h2>
+      <table>${row('الكاشير', s.userName)}${row('الخزينة', s.registerName)}${row('فُتحت', dtFmt.format(new Date(s.openedAt)))}${row('أُغلقت', s.closedAt ? dtFmt.format(new Date(s.closedAt)) : '—')}
+      ${row('رصيد الافتتاح', currency.format(s.openingBalance))}${row('مبيعات نقدية', currency.format(s.totalSalesCash ?? 0))}${row('مبيعات بطاقة', currency.format(s.totalSalesCard ?? 0))}
+      ${row('مقبوضات عملاء', currency.format(s.totalCustomerPayments ?? 0))}${row('مدفوعات موردين', currency.format(s.totalSupplierPayments ?? 0))}${row('مصروفات نقدية', currency.format(s.totalExpenses ?? 0))}
+      ${row('مرتجعات', currency.format(s.totalRefunds ?? 0))}${row('إيداعات', currency.format(s.cashInTotal ?? 0))}${row('سحوبات', currency.format(s.cashOutTotal ?? 0))}
+      ${row('الرصيد المتوقع', currency.format(s.expectedEndingCash ?? 0))}${row('النقد الفعلي', s.actualEndingCash != null ? currency.format(s.actualEndingCash) : '—')}${row('فرق الصندوق', s.cashDifference != null ? currency.format(s.cashDifference) : '—')}
+      ${s.differenceReason ? row('سبب الفرق', s.differenceReason) : ''}${s.approvalId ? row('اعتماد التسوية', String(s.approvalId).startsWith('direct:') ? 'صلاحية اعتماد مستقلة' : s.approvalId) : ''}</table>
+      <h3>الحركات النقدية</h3><table>${moves.map((m) => `<tr><td>${m.direction === 'IN' ? 'إيداع' : 'سحب'}${m.counterKind && CASH_COUNTER_KIND_LABEL[m.counterKind] ? ` (${CASH_COUNTER_KIND_LABEL[m.counterKind]})` : ''}</td><td>${esc(m.notes ?? '')}</td><td>${currency.format(m.amount)}</td></tr>`).join('') || '<tr><td>لا توجد</td></tr>'}</table>
+      <h3>المصروفات</h3><table>${exps.map((e) => `<tr><td>${esc(e.category)}</td><td>${esc(e.description)}</td><td>${currency.format(e.amount)}</td></tr>`).join('') || '<tr><td>لا توجد</td></tr>'}</table>
+      <script>window.onload=function(){window.print();}</script></body></html>`);
+    win.document.close();
   };
 
   const shownShifts = shifts.filter((s) => statusFilter === 'ALL' || (statusFilter === 'OPEN' ? s.status === 'OPEN' : s.status !== 'OPEN'));
@@ -176,11 +239,16 @@ export const RestaurantShiftsPage: React.FC = () => {
     {
       key: 'actions', header: '', render: (s) => s.status === 'OPEN' ? (
         <div className="flex gap-1">
-          <Button size="sm" variant="secondary" leadingIcon={<ArrowDownToLine size={13} />} onClick={() => setMoveForm({ shiftId: s.id, direction: 'IN', amount: 0, notes: '' })}>إيداع</Button>
-          <Button size="sm" variant="secondary" leadingIcon={<ArrowUpFromLine size={13} />} onClick={() => setMoveForm({ shiftId: s.id, direction: 'OUT', amount: 0, notes: '' })}>سحب</Button>
+          <Button size="sm" variant="ghost" iconOnly title="طباعة تقرير الوردية" leadingIcon={<Printer size={13} />} onClick={() => printShiftReport(s)} />
+          <Button size="sm" variant="secondary" leadingIcon={<ArrowDownToLine size={13} />} onClick={() => setMoveForm({ shiftId: s.id, direction: 'IN', amount: 0, notes: '', counterKind: 'OTHER' })}>إيداع</Button>
+          <Button size="sm" variant="secondary" leadingIcon={<ArrowUpFromLine size={13} />} onClick={() => setMoveForm({ shiftId: s.id, direction: 'OUT', amount: 0, notes: '', counterKind: 'BANK' })}>سحب</Button>
+          <Button size="sm" variant="secondary" leadingIcon={<Receipt size={13} />} onClick={() => setExpenseForm({ shiftId: s.id, registerId: s.registerId, category: categories[0]?.name ?? '', amount: 0, description: '', recipient: '', costCenterId: '', attachment: null, attachmentName: null })}>مصروف</Button>
+          <Button size="sm" variant="secondary" leadingIcon={<Calculator size={13} />} onClick={() => setCountForm({ shiftId: s.id, counted: s.expectedEndingCash ?? 0, notes: '', result: null })}>جرد</Button>
           <Button size="sm" variant="primary" leadingIcon={<Square size={13} />} onClick={() => setCloseForm({ shift: s, actualEndingCash: s.expectedEndingCash ?? 0, notes: '', blind: false, denominationJson: '', managerName: '', differenceReason: '', approvalId: '' })}>إغلاق</Button>
         </div>
-      ) : null,
+      ) : (
+        <Button size="sm" variant="ghost" leadingIcon={<Printer size={13} />} onClick={() => printShiftReport(s)}>تقرير</Button>
+      ),
     },
   ];
 
@@ -303,9 +371,17 @@ export const RestaurantShiftsPage: React.FC = () => {
               />
             </FormField>
             <FormField label="ملاحظات الإغلاق"><input className="w-full rounded-lg border px-2 py-1.5" value={closeForm.notes} onChange={(e) => setCloseForm({ ...closeForm, notes: e.target.value })} /></FormField>
-            <FormField label="مدير الاعتماد (اختياري)"><input className="w-full rounded-lg border px-2 py-1.5" value={closeForm.managerName} onChange={(e) => setCloseForm({ ...closeForm, managerName: e.target.value })} placeholder="اسم المدير الذي يُعتمد عن الفرق" /></FormField>
-            <FormField label="سبب الفرق (عجز / زيادة)"><input className="w-full rounded-lg border px-2 py-1.5" value={closeForm.differenceReason} onChange={(e) => setCloseForm({ ...closeForm, differenceReason: e.target.value })} placeholder="فرق بسبب …" /></FormField>
-            <FormField label="معرّف اعتماد المدير"><input className="w-full rounded-lg border px-2 py-1.5" value={closeForm.approvalId} onChange={(e) => setCloseForm({ ...closeForm, approvalId: e.target.value })} placeholder="معرّف موافقة التسويات" /></FormField>
+            <FormField label="سبب الفرق (عجز / زيادة)" hint="مطلوب عند وجود فرق بين المتوقع والفعلي"><input className="w-full rounded-lg border px-2 py-1.5" value={closeForm.differenceReason} onChange={(e) => setCloseForm({ ...closeForm, differenceReason: e.target.value })} placeholder="فرق بسبب …" /></FormField>
+            {!closeForm.blind && closeForm.actualEndingCash !== (closeForm.shift.expectedEndingCash ?? 0) && (
+              <div className="rounded-lg border border-warning-border bg-warning-soft p-2 text-xs text-warning">
+                {canApproveVariance
+                  ? 'لديك صلاحية «اعتماد تسوية فرق الصندوق» — ستُعتمد التسوية مباشرة وتُسجَّل باسمك ويُرحَّل الفرق محاسبيًا.'
+                  : 'لا تملك صلاحية اعتماد فرق الصندوق. سيُسجَّل طلب موافقة يقرّره مستخدم آخر، ثم أعد الإغلاق وأدخل رقم الاعتماد.'}
+              </div>
+            )}
+            {!canApproveVariance && (
+              <FormField label="رقم اعتماد التسوية (بعد موافقة المدير)"><input className="w-full rounded-lg border px-2 py-1.5" value={closeForm.approvalId} onChange={(e) => setCloseForm({ ...closeForm, approvalId: e.target.value })} placeholder="apr_…" /></FormField>
+            )}
             <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold">
               <input type="checkbox" checked={closeForm.blind} onChange={(e) => setCloseForm({ ...closeForm, blind: e.target.checked })} />
               إغلاق بلا عدّ نقدي (إخفاء المتوقع قبل العد)
@@ -319,7 +395,68 @@ export const RestaurantShiftsPage: React.FC = () => {
         {moveForm && (
           <div className="space-y-3">
             <FormField label="المبلغ" required><input type="number" min={0.01} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={moveForm.amount} onChange={(e) => setMoveForm({ ...moveForm, amount: Number(e.target.value) })} /></FormField>
-            <FormField label="السبب"><input className="w-full rounded-lg border px-2 py-1.5" value={moveForm.notes} onChange={(e) => setMoveForm({ ...moveForm, notes: e.target.value })} placeholder="تغذية صحن، مصروفات…" /></FormField>
+            <FormField label={moveForm.direction === 'OUT' ? 'السبب (مطلوب)' : 'السبب'}><input className="w-full rounded-lg border px-2 py-1.5" value={moveForm.notes} onChange={(e) => setMoveForm({ ...moveForm, notes: e.target.value })} placeholder="تغذية صحن، توريد للخزنة…" /></FormField>
+            <FormField label="الطرف المقابل" hint="«البنك» يُرحَّل محاسبيًا بين الصندوق وحساب البنك">
+              <select className="w-full rounded-lg border px-2 py-1.5" value={moveForm.counterKind} onChange={(e) => setMoveForm({ ...moveForm, counterKind: e.target.value as MoveForm['counterKind'] })}>
+                <option value="BANK">{moveForm.direction === 'OUT' ? 'إيداع في البنك' : 'سحب من البنك'}</option>
+                <option value="SAFE">خزنة داخلية</option>
+                <option value="OTHER">أخرى</option>
+              </select>
+            </FormField>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!expenseForm} onClose={() => setExpenseForm(null)} title="مصروف نقدي من الوردية" size="sm"
+        footer={<><Button variant="secondary" onClick={() => setExpenseForm(null)}>إلغاء</Button><Button variant="primary" loading={busy} onClick={saveExpense}>تسجيل</Button></>}>
+        {expenseForm && (() => {
+          const cat = categories.find((c) => c.name === expenseForm.category);
+          return (
+            <div className="space-y-3">
+              <FormField label="التصنيف" required hint={cat?.account_code ? `يُرحَّل على الحساب ${cat.account_code}` : undefined}>
+                <select className="w-full rounded-lg border px-2 py-1.5" value={expenseForm.category} onChange={(e) => setExpenseForm({ ...expenseForm, category: e.target.value })}>
+                  {categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                </select>
+              </FormField>
+              <FormField label="المبلغ" required><input type="number" min={0.01} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={expenseForm.amount} onChange={(e) => setExpenseForm({ ...expenseForm, amount: Number(e.target.value) })} /></FormField>
+              <FormField label="البيان" required><input className="w-full rounded-lg border px-2 py-1.5" value={expenseForm.description} onChange={(e) => setExpenseForm({ ...expenseForm, description: e.target.value })} /></FormField>
+              <FormField label="المستفيد"><input className="w-full rounded-lg border px-2 py-1.5" value={expenseForm.recipient} onChange={(e) => setExpenseForm({ ...expenseForm, recipient: e.target.value })} /></FormField>
+              <FormField label="مركز التكلفة" hint="الافتراضي: مركز تكلفة الفرع">
+                <select className="w-full rounded-lg border px-2 py-1.5" value={expenseForm.costCenterId} onChange={(e) => setExpenseForm({ ...expenseForm, costCenterId: e.target.value })}>
+                  <option value="">مركز تكلفة الفرع</option>
+                  {costCenters.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}
+                </select>
+              </FormField>
+              <FormField label={`مستند الإثبات${cat?.requires_receipt ? ' (مطلوب)' : ''}`}>
+                <input type="file" accept="image/*,application/pdf" className="w-full text-xs"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) { setExpenseForm({ ...expenseForm, attachment: null, attachmentName: null }); return; }
+                    if (f.size > 2_000_000) { toast.error('المرفق كبير (الحد 2 ميجابايت)'); return; }
+                    const reader = new FileReader();
+                    reader.onload = () => setExpenseForm((prev) => prev ? { ...prev, attachment: String(reader.result), attachmentName: f.name } : prev);
+                    reader.readAsDataURL(f);
+                  }} />
+              </FormField>
+              <p className="text-[11px] text-[var(--cerami-muted)]">قد يتطلب المصروف موافقة إذا تجاوز سقف سياسة الموافقات أو الحد اليومي.</p>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      <Modal open={!!countForm} onClose={() => setCountForm(null)} title="جرد الصندوق (بدون إغلاق)" size="sm"
+        footer={<><Button variant="secondary" onClick={() => setCountForm(null)}>إغلاق</Button><Button variant="primary" loading={busy} onClick={saveCount}>تسجيل الجرد</Button></>}>
+        {countForm && (
+          <div className="space-y-3">
+            <FormField label="النقد المعدود" required><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={countForm.counted} onChange={(e) => setCountForm({ ...countForm, counted: Number(e.target.value), result: null })} /></FormField>
+            <FormField label="ملاحظات"><input className="w-full rounded-lg border px-2 py-1.5" value={countForm.notes} onChange={(e) => setCountForm({ ...countForm, notes: e.target.value })} /></FormField>
+            {countForm.result && (
+              <div className="rounded-lg bg-[var(--cerami-surface-2)] p-3 text-sm">
+                المتوقع: <b>{currency.format(countForm.result.expected)}</b> — الفرق:{' '}
+                <b className={countForm.result.difference < 0 ? 'text-danger' : countForm.result.difference > 0 ? 'text-success' : ''}>{currency.format(countForm.result.difference)}</b>
+                <div className="mt-1 text-[11px] text-[var(--cerami-muted)]">الجرد يُسجَّل في سجل المراجعة ولا يُرحَّل محاسبيًا إلا عند إغلاق الوردية.</div>
+              </div>
+            )}
           </div>
         )}
       </Modal>

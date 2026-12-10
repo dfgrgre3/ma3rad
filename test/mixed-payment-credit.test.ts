@@ -153,9 +153,11 @@ test('void reverses split tender totals on the invoice shift and cash from its n
   assert.equal(Number(q('SELECT current_balance / 100.0 AS balance FROM cash_registers WHERE id = ?', [registerId])[0].balance), 100);
   assert.equal(Number(q('SELECT current_balance / 100.0 AS balance FROM cash_registers WHERE id = ?', ['cr_main'])[0].balance), 0);
   assert.deepEqual(Object.values(q('SELECT total_sales_cash / 100.0 AS cash, total_sales_card / 100.0 AS card, total_sales_transfer / 100.0 AS transfer FROM cash_shifts WHERE id = ?', [shift.id])[0]).map(Number), [0, 0, 0]);
-  db.run('DELETE FROM cash_shifts WHERE id = ?', [shift.id]);
-  db.run('DELETE FROM cash_registers WHERE id = ?', [registerId]);
-  db.run('DELETE FROM bank_accounts WHERE id = ?', ['bank_void_test']);
+  // The voided invoice keeps pointing at its shift/register/bank, so these rows cannot be deleted
+  // (FOREIGN KEY). Close and deactivate them instead so later tests are unaffected.
+  db.run(`UPDATE cash_shifts SET status = 'CLOSED', closed_at = CURRENT_TIMESTAMP WHERE id = ?`, [shift.id]);
+  db.run('UPDATE cash_registers SET is_active = 0 WHERE id = ?', [registerId]);
+  db.run('UPDATE bank_accounts SET is_active = 0 WHERE id = ?', ['bank_void_test']);
 });
 
 test('mixed payment: إطار آجل يصل في payments لا يُسجَّل كدفعة (يبقى متبقياً على العميل)', async () => {

@@ -1,12 +1,14 @@
 'use strict';
 
 const express = require('express');
+const { requireApprovalFor } = require('../lib/approvalGate');
+
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
 const { getDb } = require('../lib/db');
 const { recordAuditEvent } = require('../lib/audit');
-const { invalidatePermissionsCache } = require('../identity');
+const { invalidatePermissionsCache, invalidateScopesCache } = require('../identity');
 const {
   authenticatePlatformUser,
   requirePlatformPermission,
@@ -798,6 +800,168 @@ router.delete(
   }
 );
 
+// ── API key rotation ───────────────────────────────────────────────────────
+router.post(
+  '/admin/security/api-keys/:id/rotate',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.security.update', 'platform.security.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const old = await db.get('SELECT * FROM platform_api_keys WHERE id = ?', [req.params.id]);
+      if (!old) return res.status(404).json({ error: 'API key not found' });
+      if (old.tenant_id && !(await assertTenantAccess(req, res, old.tenant_id))) return;
+      if (!old.is_active || old.revoked_at) return res.status(409).json({ error: 'Only active keys can be rotated' });
+      if (!(await requireApprovalFor(req, res, db, { opType: 'API_KEY_ROTATE', targetId: old.id, tenantId: old.tenant_id || null }))) return;
+
+      const id = `key_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+      const key = `pk_${uuidv4().replace(/-/g, '')}`;
+      const keyHash = crypto.createHash('sha256').update(key).digest('hex');
+      const now = nowIso();
+      // Revoke first with a conditional update so two concurrent rotations
+      // cannot both succeed and leave two live successors.
+      const revoked = await db.run(
+        'UPDATE platform_api_keys SET is_active = 0, revoked_at = ? WHERE id = ? AND is_active = 1',
+        [now, old.id]
+      );
+      if (revoked && revoked.changes === 0) return res.status(409).json({ error: 'Key was already rotated or revoked' });
+      await db.run(
+        `INSERT INTO platform_api_keys (id, name, key_hash, prefix, scopes, is_active, expires_at, created_by, created_at, tenant_id, key_type)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+        [id, old.name, keyHash, key.slice(0, 12), old.scopes, old.expires_at, req.platformUser?.id, now, old.tenant_id ?? null, old.key_type || 'STAFF']
+      );
+      await recordAuditEvent({
+        actorId: req.platformUser?.id,
+        actorName: req.platformUser?.full_name,
+        action: 'API_KEY_ROTATED',
+        resourceType: 'platform_api_keys',
+        resourceId: old.id,
+        afterData: { newKeyId: id },
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
+      const created = await db.get('SELECT id, name, prefix, scopes, is_active, expires_at, created_at FROM platform_api_keys WHERE id = ?', [id]);
+      res.status(201).json({ data: { ...created, key, rotatedFrom: old.id }, requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+// ── Security incidents ─────────────────────────────────────────────────────
+const INCIDENT_SEVERITIES = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
+
+function mapIncidentRow(row) {
+  return {
+    id: row.id,
+    type: row.type,
+    severity: row.severity,
+    title: row.title,
+    description: row.description ?? null,
+    details: row.description ?? null,
+    sourceIp: row.source_ip ?? null,
+    ipAddress: row.source_ip ?? null,
+    tenantId: row.tenant_id ?? null,
+    staffId: row.staff_id ?? null,
+    status: row.status,
+    containmentAction: row.containment_action ?? null,
+    response: row.response ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    resolvedAt: row.resolved_at ?? null,
+  };
+}
+
+router.get(
+  '/admin/security/incidents',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.security.view', 'platform.security.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const scoped = await getScopedTenantIds(req);
+      let sql = 'SELECT * FROM platform_security_incidents WHERE 1=1';
+      const params = [];
+      if (req.query.status) { sql += ' AND status = ?'; params.push(String(req.query.status)); }
+      if (Array.isArray(scoped)) {
+        // Platform-wide incidents (no tenant) are hidden from limited-scope staff.
+        if (!scoped.length) return res.json({ data: [], requestId: req.requestId });
+        sql += ` AND tenant_id IN (${scoped.map(() => '?').join(',')})`;
+        params.push(...scoped.map(String));
+      }
+      sql += ' ORDER BY created_at DESC LIMIT 500';
+      const rows = await db.all(sql, params);
+      res.json({ data: rows.map(mapIncidentRow), requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+router.post(
+  '/admin/security/incidents',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.security.create', 'platform.security.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const { type, severity, title, description, sourceIp, tenantId } = req.body || {};
+      if (!title || typeof title !== 'string' || title.length > 200) return res.status(400).json({ error: 'title is required (max 200 chars)' });
+      if (!INCIDENT_SEVERITIES.includes(severity)) return res.status(400).json({ error: `severity must be one of ${INCIDENT_SEVERITIES.join(', ')}` });
+      if (tenantId && !(await assertTenantAccess(req, res, String(tenantId)))) return;
+      const id = `inc_${crypto.randomBytes(6).toString('hex')}`;
+      const now = nowIso();
+      await db.run(
+        `INSERT INTO platform_security_incidents
+           (id, type, severity, title, description, source_ip, tenant_id, status, reported_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)`,
+        [id, String(type || 'OTHER').slice(0, 60), severity, title.trim(),
+         typeof description === 'string' ? description.slice(0, 4000) : null,
+         typeof sourceIp === 'string' ? sourceIp.slice(0, 64) : null,
+         tenantId ?? null, req.platformUser?.id, now, now]
+      );
+      await recordAuditEvent({
+        actorId: req.platformUser?.id, actorName: req.platformUser?.full_name,
+        action: 'SECURITY_INCIDENT_REPORTED', resourceType: 'platform_security_incidents', resourceId: id,
+        afterData: { severity, title: title.trim() }, ipAddress: req.ip, userAgent: req.headers['user-agent'],
+      });
+      const row = await db.get('SELECT * FROM platform_security_incidents WHERE id = ?', [id]);
+      res.status(201).json({ data: mapIncidentRow(row), requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+router.post(
+  '/admin/security/incidents/:id/respond',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.security.update', 'platform.security.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const row = await db.get('SELECT * FROM platform_security_incidents WHERE id = ?', [req.params.id]);
+      if (!row) return res.status(404).json({ error: 'Incident not found' });
+      if (row.tenant_id && !(await assertTenantAccess(req, res, row.tenant_id))) return;
+      const scoped = await getScopedTenantIds(req);
+      if (!row.tenant_id && Array.isArray(scoped)) return res.status(403).json({ error: 'Platform-wide incident is outside your data scope' });
+      if (row.status === 'RESOLVED') return res.status(409).json({ error: 'Incident already resolved' });
+      const action = typeof req.body?.action === 'string' ? req.body.action.trim().slice(0, 2000) : '';
+      if (!action) return res.status(400).json({ error: 'action is required' });
+      const resolve = req.body?.resolve === true;
+      const now = nowIso();
+      await db.run(
+        resolve
+          ? `UPDATE platform_security_incidents SET status = 'RESOLVED', response = ?, resolved_at = ?, updated_at = ? WHERE id = ?`
+          : `UPDATE platform_security_incidents SET status = 'CONTAINED', containment_action = ?, updated_at = ? WHERE id = ?`,
+        resolve ? [action, now, now, row.id] : [action, now, row.id]
+      );
+      await recordAuditEvent({
+        actorId: req.platformUser?.id, actorName: req.platformUser?.full_name,
+        action: resolve ? 'SECURITY_INCIDENT_RESOLVED' : 'SECURITY_INCIDENT_CONTAINED',
+        resourceType: 'platform_security_incidents', resourceId: row.id,
+        beforeData: { status: row.status }, afterData: { action }, ipAddress: req.ip, userAgent: req.headers['user-agent'],
+      });
+      const updated = await db.get('SELECT * FROM platform_security_incidents WHERE id = ?', [row.id]);
+      res.json({ data: mapIncidentRow(updated), requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
 // ── Signing Keys ───────────────────────────────────────────────────────────
 router.get(
   '/admin/security/signing-keys',
@@ -973,8 +1137,9 @@ router.get(
     try {
       const db = getDb();
       const { eventType, tenantId, limit = 100 } = req.query;
-      let query = 'SELECT * FROM platform_analytics_events WHERE 1=1';
-      const params = [];
+      const sc = await analyticsScope(req, 'tenant_id');
+      let query = `SELECT * FROM platform_analytics_events WHERE 1=1${sc.sql}`;
+      const params = [...sc.params];
       if (eventType) { query += ' AND event_type = ?'; params.push(eventType); }
       if (tenantId) { query += ' AND tenant_id = ?'; params.push(tenantId); }
       query += ' ORDER BY created_at DESC LIMIT ?';
@@ -994,10 +1159,11 @@ router.get(
   async (req, res, next) => {
     try {
       const db = getDb();
+      const sc = await analyticsScope(req, 'tenant_id');
       const [eventTypes, tenantActivity, dailyEvents] = await Promise.all([
-        db.all('SELECT event_type, COUNT(*) as count FROM platform_analytics_events GROUP BY event_type ORDER BY count DESC'),
-        db.all('SELECT tenant_id, COUNT(*) as count FROM platform_analytics_events WHERE tenant_id IS NOT NULL GROUP BY tenant_id ORDER BY count DESC LIMIT 10'),
-        db.all(`SELECT DATE(created_at) as date, COUNT(*) as count FROM platform_analytics_events WHERE created_at > datetime("now", "-30 days") GROUP BY DATE(created_at) ORDER BY date`),
+        db.all(`SELECT event_type, COUNT(*) as count FROM platform_analytics_events WHERE 1=1${sc.sql} GROUP BY event_type ORDER BY count DESC`, sc.params),
+        db.all(`SELECT tenant_id, COUNT(*) as count FROM platform_analytics_events WHERE tenant_id IS NOT NULL${sc.sql} GROUP BY tenant_id ORDER BY count DESC LIMIT 10`, sc.params),
+        db.all(`SELECT DATE(created_at) as date, COUNT(*) as count FROM platform_analytics_events WHERE created_at > datetime("now", "-30 days")${sc.sql} GROUP BY DATE(created_at) ORDER BY date`, sc.params),
       ]);
       res.json({
         data: { eventTypes, tenantActivity, dailyEvents },
@@ -1602,6 +1768,36 @@ router.post(
 );
 
 // ── Analytics (Complex Metrics) ───────────────────────────────────────────
+/**
+ * Data-scope filter for analytics. Returns an SQL fragment ("" for unrestricted
+ * callers) plus params; a LIMITED operator with no tenants gets `AND 0`.
+ * Rows without a tenant (platform-wide) are never visible to scoped callers.
+ */
+const MONTHLY_DIVISOR = { MONTHLY: 1, QUARTERLY: 3, SEMI_ANNUAL: 6, YEARLY: 12, ANNUAL: 12 };
+/** {current, previous}; previous is null when the platform keeps no history to derive it from. */
+const metricPair = (current, previous = null) => ({
+  current: Number(current) || 0,
+  previous: previous === null || previous === undefined ? null : Number(previous) || 0,
+});
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+/** Monthly recurring revenue of subscriptions active at `at` (ISO) — start_date <= at. */
+async function mrrAt(db, scopeSql, scopeParams, at) {
+  const rows = await db.all(
+    `SELECT price, discount, billing_cycle FROM platform_subscriptions s
+      WHERE s.status = 'ACTIVE' AND s.start_date <= ?${scopeSql}`,
+    [at, ...scopeParams]
+  );
+  return round2(rows.reduce((sum, r) => sum + ((Number(r.price) || 0) - (Number(r.discount) || 0)) / (MONTHLY_DIVISOR[String(r.billing_cycle).toUpperCase()] || 12), 0));
+}
+
+async function analyticsScope(req, column) {
+  const scoped = await getScopedTenantIds(req);
+  const pred = tenantScopePredicate(column, scoped);
+  if (pred.deny) return { sql: ' AND 0', params: [] };
+  return { sql: pred.clause || '', params: pred.params || [] };
+}
+
 router.get(
   '/admin/analytics/business-performance',
   authenticatePlatformUser,
@@ -1612,14 +1808,27 @@ router.get(
       const { period = '30d' } = req.query;
       const days = period === '7d' ? 7 : period === '90d' ? 90 : 30;
       const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+      const sT = await analyticsScope(req, 'tenant_id');
+      const sId = await analyticsScope(req, 'id');
       const [revenue, tenants, licenses, invoices] = await Promise.all([
-        db.all('SELECT SUM(amount) as total FROM platform_payments WHERE created_at > ?', [since]),
-        db.all('SELECT COUNT(*) as count FROM platform_tenants WHERE created_at > ?', [since]),
-        db.all('SELECT COUNT(*) as count FROM platform_licenses WHERE created_at > ?', [since]),
-        db.all('SELECT COUNT(*) as count, SUM(total) as total FROM platform_invoices WHERE created_at > ?', [since]),
+        db.all(`SELECT SUM(amount) as total FROM platform_payments WHERE created_at > ?${sT.sql}`, [since, ...sT.params]),
+        db.all(`SELECT COUNT(*) as count FROM platform_tenants WHERE created_at > ?${sId.sql}`, [since, ...sId.params]),
+        db.all(`SELECT COUNT(*) as count FROM platform_licenses WHERE created_at > ?${sT.sql}`, [since, ...sT.params]),
+        db.all(`SELECT COUNT(*) as count, SUM(total) as total FROM platform_invoices WHERE created_at > ?${sT.sql}`, [since, ...sT.params]),
       ]);
+      const prevSince = new Date(Date.now() - 2 * days * 24 * 60 * 60 * 1000).toISOString();
+      const nowIsoStr = new Date().toISOString();
+      const prevRevenue = await db.all(`SELECT SUM(amount) as total FROM platform_payments WHERE created_at > ? AND created_at <= ?${sT.sql}`, [prevSince, since, ...sT.params]);
+      const sSub = await analyticsScope(req, 's.tenant_id');
+      const mrrNow = await mrrAt(db, sSub.sql, sSub.params, nowIsoStr);
+      const mrrBefore = await mrrAt(db, sSub.sql, sSub.params, since);
       res.json({
         data: {
+          comparison: {
+            revenueTotal: metricPair(revenue[0]?.total, prevRevenue[0]?.total),
+            mrr: metricPair(mrrNow, mrrBefore),
+            arr: metricPair(mrrNow * 12, mrrBefore * 12),
+          },
           period,
           revenue: revenue[0]?.total || 0,
           newTenants: tenants[0]?.count || 0,
@@ -1643,14 +1852,30 @@ router.get(
       const { period = '30d' } = req.query;
       const days = period === '7d' ? 7 : period === '90d' ? 90 : 30;
       const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+      const sc = await analyticsScope(req, 'id');
       const [total, active, trial, churned] = await Promise.all([
-        db.all('SELECT COUNT(*) as count FROM platform_tenants'),
-        db.all("SELECT COUNT(*) as count FROM platform_tenants WHERE status = 'ACTIVE'"),
-        db.all("SELECT COUNT(*) as count FROM platform_tenants WHERE status = 'TRIAL'"),
-        db.all("SELECT COUNT(*) as count FROM platform_tenants WHERE status = 'CANCELLED' AND updated_at > ?", [since]),
+        db.all(`SELECT COUNT(*) as count FROM platform_tenants WHERE 1=1${sc.sql}`, sc.params),
+        db.all(`SELECT COUNT(*) as count FROM platform_tenants WHERE status = 'ACTIVE'${sc.sql}`, sc.params),
+        db.all(`SELECT COUNT(*) as count FROM platform_tenants WHERE status = 'TRIAL'${sc.sql}`, sc.params),
+        db.all(`SELECT COUNT(*) as count FROM platform_tenants WHERE status = 'CANCELLED' AND updated_at > ?${sc.sql}`, [since, ...sc.params]),
       ]);
+      const prevSince = new Date(Date.now() - 2 * days * 24 * 60 * 60 * 1000).toISOString();
+      const [newNow, newPrev, churnedPrev, revNow] = await Promise.all([
+        db.all(`SELECT COUNT(*) as count FROM platform_tenants WHERE created_at > ?${sc.sql}`, [since, ...sc.params]),
+        db.all(`SELECT COUNT(*) as count FROM platform_tenants WHERE created_at > ? AND created_at <= ?${sc.sql}`, [prevSince, since, ...sc.params]),
+        db.all(`SELECT COUNT(*) as count FROM platform_tenants WHERE status = 'CANCELLED' AND updated_at > ? AND updated_at <= ?${sc.sql}`, [prevSince, since, ...sc.params]),
+        (async () => { const t = await analyticsScope(req, 'tenant_id'); return db.all(`SELECT SUM(amount) as total FROM platform_payments WHERE created_at > ?${t.sql}`, [since, ...t.params]); })(),
+      ]);
+      const totalN = total[0]?.count || 0;
+      const activeN = active[0]?.count || 0;
       res.json({
         data: {
+          comparison: {
+            activeCustomers: metricPair(activeN),
+            newCustomers: metricPair(newNow[0]?.count, newPrev[0]?.count),
+            churnRate: metricPair(totalN ? ((churned[0]?.count || 0) / totalN) * 100 : 0, totalN ? ((churnedPrev[0]?.count || 0) / totalN) * 100 : 0),
+            averageRevenuePerCustomer: metricPair(activeN ? round2((revNow[0]?.total || 0) / activeN) : 0),
+          },
           total: total[0]?.count || 0,
           active: active[0]?.count || 0,
           trial: trial[0]?.count || 0,
@@ -1663,6 +1888,61 @@ router.get(
   }
 );
 
+// Per-tenant report: plan, subscription revenue, devices, licence expiry and
+// activity. Honours the caller's data scope (unlike the aggregate metrics).
+router.get(
+  '/admin/analytics/tenant-report',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.analytics.view', 'platform.analytics.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const scoped = await getScopedTenantIds(req);
+      const scope = tenantScopePredicate('t.id', scoped);
+      if (scope.deny) return res.json({ data: { rows: [], totals: {} }, requestId: req.requestId });
+      const planId = req.query.planId ? String(req.query.planId) : null;
+      const status = req.query.status ? String(req.query.status) : null;
+      let where = `WHERE 1=1${scope.clause}`;
+      const params = [...scope.params];
+      if (planId) { where += ' AND t.plan_id = ?'; params.push(planId); }
+      if (status) { where += ' AND t.status = ?'; params.push(status); }
+      const rows = await db.all(
+        `SELECT t.id, t.code, t.name, t.status, t.plan_id, p.name AS plan_name,
+                (SELECT COALESCE(SUM(s.price - s.discount),0) FROM platform_subscriptions s WHERE s.tenant_id = t.id AND s.status = 'ACTIVE') AS active_revenue,
+                (SELECT COUNT(*) FROM platform_devices d WHERE d.tenant_id = t.id AND d.status = 'ACTIVE') AS active_devices,
+                (SELECT MAX(d.last_seen_at) FROM platform_devices d WHERE d.tenant_id = t.id) AS last_seen_at,
+                (SELECT MIN(l.expires_at) FROM platform_licenses l WHERE l.tenant_id = t.id AND l.status = 'ACTIVE' AND l.expires_at IS NOT NULL) AS next_license_expiry
+           FROM platform_tenants t LEFT JOIN platform_plans p ON p.id = t.plan_id
+           ${where} ORDER BY t.name`,
+        params
+      );
+      const now = Date.now();
+      const soon = now + 30 * 24 * 60 * 60 * 1000;
+      const out = rows.map((r) => {
+        const exp = r.next_license_expiry ? Date.parse(r.next_license_expiry) : NaN;
+        return {
+          id: r.id, code: r.code, name: r.name, status: r.status,
+          planId: r.plan_id, planName: r.plan_name,
+          activeRevenue: Number(r.active_revenue) || 0,
+          activeDevices: Number(r.active_devices) || 0,
+          lastSeenAt: r.last_seen_at,
+          nextLicenseExpiry: r.next_license_expiry,
+          licenseExpiringSoon: Number.isFinite(exp) && exp <= soon && exp >= now,
+          licenseExpired: Number.isFinite(exp) && exp < now,
+        };
+      });
+      const totals = {
+        tenants: out.length,
+        revenue: out.reduce((a, r) => a + r.activeRevenue, 0),
+        devices: out.reduce((a, r) => a + r.activeDevices, 0),
+        expiringSoon: out.filter((r) => r.licenseExpiringSoon).length,
+        expired: out.filter((r) => r.licenseExpired).length,
+      };
+      res.json({ data: { rows: out, totals }, requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
 router.get(
   '/admin/analytics/license-metrics',
   authenticatePlatformUser,
@@ -1670,14 +1950,24 @@ router.get(
   async (req, res, next) => {
     try {
       const db = getDb();
+      const sc = await analyticsScope(req, 'tenant_id');
       const [total, active, revoked, expiring] = await Promise.all([
-        db.all('SELECT COUNT(*) as count FROM platform_licenses'),
-        db.all("SELECT COUNT(*) as count FROM platform_licenses WHERE status = 'ACTIVE'"),
-        db.all("SELECT COUNT(*) as count FROM platform_licenses WHERE status = 'REVOKED'"),
-        db.all("SELECT COUNT(*) as count FROM platform_licenses WHERE status = 'ACTIVE' AND expires_at < datetime('now', '+30 days')"),
+        db.all(`SELECT COUNT(*) as count FROM platform_licenses WHERE 1=1${sc.sql}`, sc.params),
+        db.all(`SELECT COUNT(*) as count FROM platform_licenses WHERE status = 'ACTIVE'${sc.sql}`, sc.params),
+        db.all(`SELECT COUNT(*) as count FROM platform_licenses WHERE status = 'REVOKED'${sc.sql}`, sc.params),
+        db.all(`SELECT COUNT(*) as count FROM platform_licenses WHERE status = 'ACTIVE' AND expires_at < datetime('now', '+30 days')${sc.sql}`, sc.params),
+      ]);
+      const sD = await analyticsScope(req, 'tenant_id');
+      const [devs, cap] = await Promise.all([
+        db.all(`SELECT COUNT(*) as count FROM platform_devices WHERE status = 'ACTIVE'${sD.sql}`, sD.params),
+        db.all(`SELECT SUM(device_limit) as total FROM platform_licenses WHERE status = 'ACTIVE'${sD.sql}`, sD.params),
       ]);
       res.json({
         data: {
+          comparison: {
+            activatedDevices: metricPair(devs[0]?.count),
+            utilizationRate: metricPair(cap[0]?.total ? round2(((devs[0]?.count || 0) / cap[0].total) * 100) : 0),
+          },
           total: total[0]?.count || 0,
           active: active[0]?.count || 0,
           revoked: revoked[0]?.count || 0,
@@ -1696,14 +1986,24 @@ router.get(
   async (req, res, next) => {
     try {
       const db = getDb();
+      const sc = await analyticsScope(req, 'tenant_id');
+      const sS = await analyticsScope(req, 's.tenant_id');
       const [total, active, cancelled, mrr] = await Promise.all([
-        db.all('SELECT COUNT(*) as count FROM platform_subscriptions'),
-        db.all("SELECT COUNT(*) as count FROM platform_subscriptions WHERE status = 'ACTIVE'"),
-        db.all("SELECT COUNT(*) as count FROM platform_subscriptions WHERE status = 'CANCELLED'"),
-        db.all("SELECT SUM(p.price) as total FROM platform_subscriptions s JOIN platform_plans p ON p.id = s.plan_id WHERE s.status = 'ACTIVE'"),
+        db.all(`SELECT COUNT(*) as count FROM platform_subscriptions WHERE 1=1${sc.sql}`, sc.params),
+        db.all(`SELECT COUNT(*) as count FROM platform_subscriptions WHERE status = 'ACTIVE'${sc.sql}`, sc.params),
+        db.all(`SELECT COUNT(*) as count FROM platform_subscriptions WHERE status = 'CANCELLED'${sc.sql}`, sc.params),
+        db.all(`SELECT SUM(p.price) as total FROM platform_subscriptions s JOIN platform_plans p ON p.id = s.plan_id WHERE s.status = 'ACTIVE'${sS.sql}`, sS.params),
+      ]);
+      const [renew, trialsExpired] = await Promise.all([
+        db.all(`SELECT COUNT(*) as count FROM platform_subscriptions WHERE status = 'ACTIVE' AND end_date IS NOT NULL AND end_date >= datetime('now') AND end_date <= datetime('now', '+30 days')${sc.sql}`, sc.params),
+        db.all(`SELECT COUNT(*) as count FROM platform_subscriptions WHERE status IN ('TRIAL','EXPIRED') AND end_date IS NOT NULL AND end_date < datetime('now')${sc.sql}`, sc.params),
       ]);
       res.json({
         data: {
+          comparison: {
+            upcomingRenewals: metricPair(renew[0]?.count),
+            expiredTrials: metricPair(trialsExpired[0]?.count),
+          },
           total: total[0]?.count || 0,
           active: active[0]?.count || 0,
           cancelled: cancelled[0]?.count || 0,
@@ -1722,12 +2022,25 @@ router.get(
   async (req, res, next) => {
     try {
       const db = getDb();
+      const sc = await analyticsScope(req, 'tenant_id');
       const [jobs, backups, errors] = await Promise.all([
-        db.all('SELECT status, COUNT(*) as count FROM platform_ops_jobs GROUP BY status'),
-        db.all('SELECT status, COUNT(*) as count FROM platform_backups GROUP BY status'),
-        db.all('SELECT status, COUNT(*) as count FROM platform_error_reports GROUP BY status'),
+        db.all(`SELECT status, COUNT(*) as count FROM platform_ops_jobs WHERE 1=1${sc.sql} GROUP BY status`, sc.params),
+        db.all(`SELECT status, COUNT(*) as count FROM platform_backups WHERE 1=1${sc.sql} GROUP BY status`, sc.params),
+        db.all(`SELECT status, COUNT(*) as count FROM platform_error_reports WHERE 1=1${sc.sql} GROUP BY status`, sc.params),
       ]);
-      res.json({ data: { jobs, backups, errors }, requestId: req.requestId });
+      const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      const prevSince = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
+      const [errNow, errPrev] = await Promise.all([
+        db.all(`SELECT COUNT(*) as count FROM platform_error_reports WHERE first_seen_at > ?${sc.sql}`, [since, ...sc.params]),
+        db.all(`SELECT COUNT(*) as count FROM platform_error_reports WHERE first_seen_at > ? AND first_seen_at <= ?${sc.sql}`, [prevSince, since, ...sc.params]),
+      ]);
+      res.json({
+        data: {
+          comparison: { syncErrors: metricPair(errNow[0]?.count, errPrev[0]?.count) },
+          jobs, backups, errors,
+        },
+        requestId: req.requestId,
+      });
     } catch (err) { next(err); }
   }
 );
@@ -2932,6 +3245,148 @@ router.get(
   }
 );
 
+// ── Staff login log, MFA compliance and data scope (central) ───────────────
+router.get(
+  '/admin/staff/logins',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.staff.view', 'platform.security.view']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const limit = Math.min(Math.max(parseInt(String(req.query.limit || '100'), 10) || 100, 1), 500);
+      const failedOnly = String(req.query.failedOnly || '') === 'true' || req.query.failedOnly === '1';
+      const rows = await db.all(
+        `SELECT id, username, user_id, success, failure_reason, ip_address, user_agent, created_at
+         FROM platform_login_attempts ${failedOnly ? 'WHERE success = 0' : ''}
+         ORDER BY created_at DESC LIMIT ?`,
+        [limit]
+      );
+      res.json({ data: rows, requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
 
+router.get(
+  '/admin/staff/mfa/compliance',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.staff.view', 'platform.security.view']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const rows = await db.all(
+        `SELECT u.id, u.username, u.full_name, u.role,
+                COALESCE((SELECT m.enabled FROM platform_mfa m WHERE m.user_id = u.id), 0) AS mfa_enabled
+         FROM platform_users u WHERE u.is_active = 1 AND u.deleted_at IS NULL`
+      );
+      const enabled = rows.filter((r) => Number(r.mfa_enabled) === 1);
+      const missing = rows.filter((r) => Number(r.mfa_enabled) !== 1);
+      res.json({
+        data: {
+          total: rows.length,
+          enabled: enabled.length,
+          missing: missing.length,
+          percent: rows.length ? Math.round((enabled.length / rows.length) * 100) : 0,
+          missingStaff: missing.map((r) => ({ id: r.id, username: r.username, fullName: r.full_name, role: r.role })),
+        },
+        requestId: req.requestId,
+      });
+    } catch (err) { next(err); }
+  }
+);
+
+router.post(
+  '/admin/staff/:id/mfa/reset',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.staff.manage_permissions', 'platform.admincontrol.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const target = await db.get('SELECT id, username FROM platform_users WHERE id = ? AND deleted_at IS NULL', [req.params.id]);
+      if (!target) return res.status(404).json({ error: 'Staff member not found' });
+      await db.run('DELETE FROM platform_mfa WHERE user_id = ?', [target.id]);
+      // Force re-authentication: existing sessions were established under the old factor.
+      await db.run('UPDATE platform_staff_sessions SET is_active = 0 WHERE staff_id = ?', [target.id]);
+      await db.run('DELETE FROM platform_sessions WHERE user_id = ?', [target.id]).catch(() => {});
+      await recordAuditEvent({
+        actorId: req.platformUser?.id,
+        actorName: req.platformUser?.full_name,
+        action: 'STAFF_MFA_RESET',
+        resourceType: 'platform_mfa',
+        resourceId: target.id,
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
+      res.json({ data: { reset: true }, requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+router.get(
+  '/admin/admin-control/staff/:id/data-scope',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.staff.view', 'platform.admincontrol.view', 'platform.admincontrol.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const user = await db.get('SELECT id, data_scope FROM platform_users WHERE id = ? AND deleted_at IS NULL', [req.params.id]);
+      if (!user) return res.status(404).json({ error: 'Staff member not found' });
+      const scopes = await db.all("SELECT scope_id FROM platform_scopes WHERE user_id = ? AND scope_type = 'TENANT'", [user.id]);
+      res.json({
+        data: { dataScope: user.data_scope || 'ALL', tenantIds: scopes.map((r) => r.scope_id) },
+        requestId: req.requestId,
+      });
+    } catch (err) { next(err); }
+  }
+);
+
+router.put(
+  '/admin/admin-control/staff/:id/data-scope',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.staff.manage_permissions', 'platform.admincontrol.manage']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const { dataScope, tenantIds } = req.body || {};
+      if (!['ALL', 'LIMITED'].includes(dataScope)) {
+        return res.status(400).json({ error: "dataScope must be 'ALL' or 'LIMITED'" });
+      }
+      const user = await db.get('SELECT id FROM platform_users WHERE id = ? AND deleted_at IS NULL', [req.params.id]);
+      if (!user) return res.status(404).json({ error: 'Staff member not found' });
+      // A caller who is themselves scope-limited must not widen anyone's scope beyond their own.
+      const callerScope = await getScopedTenantIds(req);
+      const ids = Array.isArray(tenantIds) ? [...new Set(tenantIds.map(String).filter(Boolean))] : [];
+      if (Array.isArray(callerScope)) {
+        if (dataScope === 'ALL') return res.status(403).json({ error: 'Limited-scope staff cannot grant ALL scope' });
+        const allowed = new Set(callerScope.map(String));
+        if (ids.some((id) => !allowed.has(id))) return res.status(403).json({ error: 'Tenant outside your own data scope' });
+      }
+      if (dataScope === 'LIMITED') {
+        for (const id of ids) {
+          const t = await db.get('SELECT id FROM platform_tenants WHERE id = ?', [id]);
+          if (!t) return res.status(400).json({ error: `Unknown tenant: ${id}` });
+        }
+      }
+      await db.run('UPDATE platform_users SET data_scope = ?, updated_at = ? WHERE id = ?', [dataScope, nowIso(), user.id]);
+      await db.run("DELETE FROM platform_scopes WHERE user_id = ? AND scope_type = 'TENANT'", [user.id]);
+      if (dataScope === 'LIMITED') {
+        for (const id of ids) {
+          await db.run("INSERT INTO platform_scopes (user_id, scope_type, scope_id) VALUES (?, 'TENANT', ?)", [user.id, id]);
+        }
+      }
+      invalidateScopesCache(user.id);
+      await recordAuditEvent({
+        actorId: req.platformUser?.id,
+        actorName: req.platformUser?.full_name,
+        action: 'STAFF_DATA_SCOPE_CHANGED',
+        resourceType: 'platform_users',
+        resourceId: user.id,
+        afterData: { dataScope, tenantIds: dataScope === 'LIMITED' ? ids : [] },
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
+      res.json({ data: { dataScope, tenantIds: dataScope === 'LIMITED' ? ids : [] }, requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
 
 module.exports = router;

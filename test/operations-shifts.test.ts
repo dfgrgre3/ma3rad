@@ -298,6 +298,9 @@ test('workforce schedule balances staffing, records absences, approves overtime 
   assert.ok(report.laborCost > 0);
   assert.equal(report.approvedOvertimeMinutes, 60);
   assert.ok(report.productivityPerLaborHour > 0);
+  // The definition recurs weekly. Deactivate it so later tests that generate schedules on the same
+  // weekday (the swap test uses fixed 2031 dates) don't auto-staff it and collide.
+  service.deactivateShiftDefinition(definition.id);
 });
 
 test('shift swaps move both scheduled employees only after manager approval', async () => {

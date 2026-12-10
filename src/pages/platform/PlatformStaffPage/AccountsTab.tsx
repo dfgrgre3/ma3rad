@@ -123,7 +123,7 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
     </div>
 
     {centralActive && (
-      <CentralUnsupportedNotice feature="بعض إجراءات الحسابات (إعادة تعيين كلمة المرور، فرض التغيير، نقل الصلاحيات، نطاق البيانات، MFA)" />
+      <CentralUnsupportedNotice feature="إعادة تعيين كلمة المرور وفرض تغييرها ونقل الصلاحيات" />
     )}
     {error && (
       <div className="p-3 bg-danger/10 border border-danger/20 rounded-lg text-xs font-bold text-danger">{error}</div>
@@ -159,9 +159,7 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
             { key: 'role', header: 'الدور', render: (staff) => <RoleBadge role={staff.role} /> },
             {
               key: 'mfa', header: 'MFA',
-              render: (staff) => centralActive ? (
-                <span className="text-[10.5px] text-muted">—</span>
-              ) : mfaMissingIds.has(staff.id) ? (
+              render: (staff) => mfaMissingIds.has(staff.id) ? (
                 <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-warning"><ShieldOff className="h-3 w-3" /> غير مفعّلة</span>
               ) : (
                 <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-success"><ShieldCheck className="h-3 w-3" /> مفعّلة</span>
@@ -196,8 +194,10 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
                       <button onClick={() => onForcePasswordChange(staff)} className={`p-1 ${staff.mustChangePassword ? 'text-warning hover:text-warning' : 'text-muted hover:text-muted'}`} title={staff.mustChangePassword ? 'إلغاء فرض تغيير كلمة المرور' : 'فرض تغيير كلمة المرور'}><Lock className="h-3.5 w-3.5" /></button>
                     )}
                     {!centralActive && canManagePermissions && !isSuperAdmin && (
+                      <button onClick={() => onRequestTransfer(staff)} className="text-success hover:text-success p-1" title="نقل الصلاحيات إلى موظف آخر"><ArrowLeftRight className="h-3.5 w-3.5" /></button>
+                    )}
+                    {canManagePermissions && !isSuperAdmin && (
                       <>
-                        <button onClick={() => onRequestTransfer(staff)} className="text-success hover:text-success p-1" title="نقل الصلاحيات إلى موظف آخر"><ArrowLeftRight className="h-3.5 w-3.5" /></button>
                         <button onClick={() => onOpenScope(staff)} className="text-warning hover:text-warning p-1" title="نطاق البيانات (العملاء المرئيون)"><Shield className="h-3.5 w-3.5" /></button>
                       </>
                     )}

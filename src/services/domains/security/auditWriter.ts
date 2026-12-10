@@ -18,6 +18,9 @@ export interface AuditWriteEntry {
   source?: string;
   /** Outcome of the action; defaults to SUCCESS. */
   status?: string;
+  /** Branch and device that produced the entry; filled automatically when omitted. */
+  branchId?: string | null;
+  deviceCode?: string | null;
 }
 
 /**
@@ -38,12 +41,20 @@ let auditForwarder: AuditForwarder | null = null;
  * vanish. The client registers a forwarder that ships the entry to the Host, which appends it to its
  * own hash chain. Returning true means the entry was handed off and must not be written locally.
  */
+let auditBranchResolver: (() => string | null) | null = null;
+/** Lets the branch layer tell the writer which branch is active without a dependency cycle. */
+export function setAuditBranchResolver(resolver: (() => string | null) | null): void {
+  auditBranchResolver = resolver;
+}
+
 export function setAuditForwarder(forwarder: AuditForwarder | null): void {
   auditForwarder = forwarder;
 }
 
 export function writeAuditLog(entry: AuditWriteEntry): void {
   try {
+    if (entry.branchId === undefined) { try { entry.branchId = auditBranchResolver?.() ?? null; } catch { entry.branchId = null; } }
+    if (entry.deviceCode === undefined) { try { entry.deviceCode = DatabaseManager.getDeviceCode() || null; } catch { entry.deviceCode = null; } }
     if (auditForwarder?.(entry)) return;
     const db = DatabaseManager.getInstance();
     const id = `aud_${uuidv4().substring(0, 10)}`;
@@ -55,7 +66,7 @@ export function writeAuditLog(entry: AuditWriteEntry): void {
     const recordId = entry.recordId || null;
 
     const latest = db.query<{ recordHash: string | null; record_hash?: string | null }>(
-      'SELECT record_hash AS recordHash FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT 1'
+      'SELECT record_hash AS recordHash FROM audit_logs ORDER BY created_at DESC, rowid DESC LIMIT 1'
     )[0];
     const prevHash = latest?.recordHash ?? latest?.record_hash ?? AUDIT_GENESIS_HASH;
     const recordHash = computeAuditRecordHash({
@@ -69,13 +80,15 @@ export function writeAuditLog(entry: AuditWriteEntry): void {
       oldValues,
       newValues,
       createdAt,
+      branchId: entry.branchId ?? null,
+      deviceCode: entry.deviceCode ?? null,
     });
 
     db.run(
       `INSERT INTO audit_logs
          (id, user_id, user_name, action, module, record_id, old_values, new_values,
-          ip_address, page, reason, session_id, source, status, prev_hash, record_hash, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ip_address, page, reason, session_id, source, status, prev_hash, record_hash, created_at, branch_id, device_code)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         userId,
@@ -94,6 +107,8 @@ export function writeAuditLog(entry: AuditWriteEntry): void {
         prevHash,
         recordHash,
         createdAt,
+        entry.branchId ?? null,
+        entry.deviceCode ?? null,
       ]
     );
   } catch (error) {

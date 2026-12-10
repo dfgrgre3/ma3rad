@@ -5,7 +5,9 @@ const fs = require('fs');
 const path = require('path');
 const { getDb } = require('../lib/db');
 const { nowIso } = require('../lib/time');
-const { authenticatePlatformUser, requirePlatformPermission } = require('../middleware/auth');
+const { recordAuditEvent } = require('../lib/audit');
+const { requireApprovalFor, policyModeFor } = require('../lib/approvalGate');
+const { authenticatePlatformUser, requirePlatformPermission, getScopedTenantIds, assertTenantAccess } = require('../middleware/auth');
 const { authenticateDevice } = require('../lib/deviceAuth');
 const { broadcastCommand, broadcastUpdatePolicy, broadcastPageControls, connectedDeviceCount, listConnectedDevices } = require('../lib/liveChannel');
 
@@ -91,6 +93,14 @@ async function ensureTables(db) {
     await db.exec('ALTER TABLE platform_tenant_commands ADD COLUMN claimed_by_device_id TEXT');
   }
 
+  // Command delivery tracking: per-device targeting, expected recipients, expiry.
+  if (commandColumns.length) {
+    const have = new Set(commandColumns.map((col) => col.name));
+    if (!have.has('target_device_id')) await db.exec('ALTER TABLE platform_tenant_commands ADD COLUMN target_device_id TEXT');
+    if (!have.has('target_count')) await db.exec('ALTER TABLE platform_tenant_commands ADD COLUMN target_count INTEGER NOT NULL DEFAULT 1');
+    if (!have.has('expires_at')) await db.exec('ALTER TABLE platform_tenant_commands ADD COLUMN expires_at TEXT');
+  }
+
   // Migration for platform_tenant_update_policies new columns
   const policyColumns = await db.all('PRAGMA table_info(platform_tenant_update_policies)').catch(() => []);
   if (policyColumns.length) {
@@ -129,11 +139,31 @@ async function ensureTables(db) {
   }
 
   await db.exec(`
+    CREATE TABLE IF NOT EXISTS platform_control_templates (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT,
+      config_json TEXT NOT NULL,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS platform_page_controls (
       scope_tenant_id TEXT PRIMARY KEY,
       configs_json TEXT NOT NULL DEFAULT '[]',
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS platform_page_control_versions (
+      id TEXT PRIMARY KEY,
+      scope_tenant_id TEXT NOT NULL,
+      configs_json TEXT NOT NULL,
+      page_count INTEGER NOT NULL DEFAULT 0,
+      reason TEXT NOT NULL DEFAULT 'SAVE',
+      created_by TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_page_control_versions_scope ON platform_page_control_versions(scope_tenant_id, created_at);
     CREATE TABLE IF NOT EXISTS platform_tenant_update_policies (
       tenant_id TEXT PRIMARY KEY,
       tenant_name TEXT NOT NULL DEFAULT '',
@@ -164,10 +194,23 @@ async function ensureTables(db) {
       payload_json TEXT NOT NULL DEFAULT '{}',
       status TEXT NOT NULL DEFAULT 'PENDING',
       claimed_by_device_id TEXT,
+      target_device_id TEXT,
+      target_count INTEGER NOT NULL DEFAULT 1,
+      expires_at TEXT,
       created_by TEXT DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL DEFAULT '',
       completed_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS platform_command_results (
+      command_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      ok INTEGER NOT NULL CHECK(ok IN (0,1)),
+      message TEXT,
+      data_json TEXT,
+      reported_at TEXT NOT NULL,
+      PRIMARY KEY (command_id, device_id)
     );
     CREATE INDEX IF NOT EXISTS idx_platform_tenant_commands_pending
       ON platform_tenant_commands (tenant_id, status, created_at);
@@ -480,6 +523,51 @@ function mapCommand(row) {
     createdBy: row.created_by || '',
     createdAt: row.created_at,
     completedAt: row.completed_at ?? null,
+    targetDeviceId: row.target_device_id ?? null,
+    targetCount: Number(row.target_count ?? 1),
+    expiresAt: row.expires_at ?? null,
+  };
+}
+
+const BROADCAST_COMMANDS = new Set(['LOCK', 'UNLOCK', 'RELOAD']);
+const COMMAND_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_RESULT_MESSAGE = 1000;
+
+/** Commands nobody completed before their deadline become EXPIRED (never stuck PENDING forever). */
+async function expireStaleCommands(db, now = nowIso()) {
+  await db.run(
+    `UPDATE platform_tenant_commands SET status = 'EXPIRED', completed_at = ?, updated_at = ?
+      WHERE status IN ('PENDING','CLAIMED') AND expires_at IS NOT NULL AND expires_at <= ?`,
+    [now, now, now]
+  );
+}
+
+/**
+ * Recompute a command's aggregate status from per-device outcomes.
+ * Single-recipient: DONE / FAILED. Multi-recipient (broadcast): stays PENDING
+ * until every expected device reported, then DONE (all ok), FAILED (all failed)
+ * or PARTIAL (mixed).
+ */
+async function settleCommand(db, commandId, now = nowIso()) {
+  const cmd = await db.get('SELECT * FROM platform_tenant_commands WHERE id = ?', [commandId]);
+  if (!cmd || ['EXPIRED', 'CANCELLED'].includes(cmd.status)) return cmd;
+  const rows = await db.all('SELECT ok FROM platform_command_results WHERE command_id = ?', [commandId]);
+  const total = Math.max(1, Number(cmd.target_count || 1));
+  if (rows.length < total) return cmd;
+  const okCount = rows.filter((r) => Number(r.ok) === 1).length;
+  const status = okCount === rows.length ? 'DONE' : okCount === 0 ? 'FAILED' : 'PARTIAL';
+  await db.run('UPDATE platform_tenant_commands SET status = ?, completed_at = ?, updated_at = ? WHERE id = ?', [status, now, now, commandId]);
+  return db.get('SELECT * FROM platform_tenant_commands WHERE id = ?', [commandId]);
+}
+
+function mapCommandResult(row) {
+  return {
+    deviceId: row.device_id,
+    deviceName: row.device_name ?? null,
+    ok: Number(row.ok) === 1,
+    message: row.message ?? null,
+    data: safeParseObject(row.data_json),
+    reportedAt: row.reported_at,
   };
 }
 
@@ -761,6 +849,82 @@ router.get(
   }
 );
 
+const MAX_CONTROL_VERSIONS = 30;
+
+/** Re-broadcast the effective (inherited) page controls to every tenant a scope affects. */
+async function broadcastScope(db, scopeTenantId) {
+  let affectedTenantIds = [];
+  if (scopeTenantId === 'GLOBAL') {
+    const tenants = await db.all('SELECT id FROM platform_tenants WHERE status != ?', ['ARCHIVED']);
+    affectedTenantIds = tenants.map((tenant) => String(tenant.id));
+  } else if (activityScopeId(scopeTenantId)) {
+    const rows = await db.all(
+      `SELECT p.tenant_id
+         FROM platform_tenant_activity p
+         JOIN (
+           SELECT tenant_id, MAX(version) AS max_version
+           FROM platform_tenant_activity
+           GROUP BY tenant_id
+         ) latest ON latest.tenant_id = p.tenant_id AND latest.max_version = p.version
+        WHERE p.activity_id = ?`,
+      [activityScopeId(scopeTenantId)]
+    );
+    affectedTenantIds = rows.map((row) => String(row.tenant_id));
+  } else {
+    affectedTenantIds = [scopeTenantId];
+  }
+  for (const tenantId of affectedTenantIds) {
+    const effective = await loadEffectiveFullControl(db, tenantId);
+    broadcastPageControls(tenantId, effective.pageControls);
+  }
+}
+
+/** Save the scope's current configs as a restorable version (skips no-op duplicates). */
+async function snapshotScope(db, scopeTenantId, reason, userId) {
+  const row = await db.get('SELECT configs_json FROM platform_page_controls WHERE scope_tenant_id = ?', [scopeTenantId]);
+  if (!row) return null;
+  const last = await db.get(
+    'SELECT configs_json FROM platform_page_control_versions WHERE scope_tenant_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1',
+    [scopeTenantId]
+  );
+  if (last && last.configs_json === row.configs_json) return null;
+  let count = 0;
+  try { count = JSON.parse(row.configs_json).length; } catch { /* keep 0 */ }
+  const id = `pcv_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  await db.run(
+    `INSERT INTO platform_page_control_versions (id, scope_tenant_id, configs_json, page_count, reason, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [id, scopeTenantId, row.configs_json, count, reason, userId || null, nowIso()]
+  );
+  await db.run(
+    `DELETE FROM platform_page_control_versions WHERE scope_tenant_id = ? AND id NOT IN (
+       SELECT id FROM platform_page_control_versions WHERE scope_tenant_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
+    [scopeTenantId, scopeTenantId, MAX_CONTROL_VERSIONS]
+  );
+  return id;
+}
+
+/** Page-level diff between two config arrays: added / removed / changed routes. */
+function diffPageConfigs(fromPages, toPages) {
+  const key = (p) => String(p.route);
+  const fromMap = new Map(fromPages.map((p) => [key(p), p]));
+  const toMap = new Map(toPages.map((p) => [key(p), p]));
+  const strip = (p) => JSON.stringify({ ...p, version: undefined, updatedAt: undefined });
+  const added = []; const removed = []; const changed = []; const fields = {};
+  for (const [r, p] of toMap) {
+    if (!fromMap.has(r)) added.push(r);
+    else if (strip(fromMap.get(r)) !== strip(p)) {
+      changed.push(r);
+      // Which top-level properties differ (buttons, texts, styles, enabled, ...).
+      const a = fromMap.get(r);
+      const keys = new Set([...Object.keys(a), ...Object.keys(p)]);
+      fields[r] = [...keys].filter((k) => !['version', 'updatedAt'].includes(k) && JSON.stringify(a[k]) !== JSON.stringify(p[k])).sort();
+    }
+  }
+  for (const r of fromMap.keys()) if (!toMap.has(r)) removed.push(r);
+  return { added, removed, changed, fields };
+}
+
 router.put(
   '/admin/full-control/pages',
   authenticatePlatformUser,
@@ -804,38 +968,14 @@ router.put(
       }));
       
       const now = nowIso();
+      await snapshotScope(db, scopeTenantId, 'SAVE', req.platformUser.id);
       await db.run(
         `INSERT INTO platform_page_controls (scope_tenant_id, configs_json, updated_at)
          VALUES (?, ?, ?)
          ON CONFLICT(scope_tenant_id) DO UPDATE SET configs_json = excluded.configs_json, updated_at = excluded.updated_at`,
         [scopeTenantId, JSON.stringify(normalizedPages), now]
       );
-      // Broadcast the effective inherited merge, never an isolated scope payload.
-      let affectedTenantIds = [];
-      if (scopeTenantId === 'GLOBAL') {
-        const tenants = await db.all('SELECT id FROM platform_tenants WHERE status != ?', ['ARCHIVED']);
-        affectedTenantIds = tenants.map((tenant) => String(tenant.id));
-      } else if (activityScopeId(scopeTenantId)) {
-        const activityId = activityScopeId(scopeTenantId);
-        const rows = await db.all(
-          `SELECT p.tenant_id
-             FROM platform_tenant_activity p
-             JOIN (
-               SELECT tenant_id, MAX(version) AS max_version
-               FROM platform_tenant_activity
-               GROUP BY tenant_id
-             ) latest ON latest.tenant_id = p.tenant_id AND latest.max_version = p.version
-            WHERE p.activity_id = ?`,
-          [activityId]
-        );
-        affectedTenantIds = rows.map((row) => String(row.tenant_id));
-      } else {
-        affectedTenantIds = [scopeTenantId];
-      }
-      for (const tenantId of affectedTenantIds) {
-        const effective = await loadEffectiveFullControl(db, tenantId);
-        broadcastPageControls(tenantId, effective.pageControls);
-      }
+      await broadcastScope(db, scopeTenantId);
       res.json({ ok: true, scopeTenantId, count: normalizedPages.length, updatedAt: now });
     } catch (err) {
       next(err);
@@ -857,31 +997,9 @@ router.delete(
       }
       const scopeError = await validateControlScope(db, scopeTenantId);
       if (scopeError) return res.status(400).json({ error: scopeError });
+      await snapshotScope(db, scopeTenantId, 'RESET', req.platformUser.id);
       await db.run('DELETE FROM platform_page_controls WHERE scope_tenant_id = ?', [scopeTenantId]);
-
-      let affectedTenantIds = [];
-      const deletedActivityId = activityScopeId(scopeTenantId);
-      if (deletedActivityId) {
-        const rows = await db.all(
-          `SELECT p.tenant_id
-             FROM platform_tenant_activity p
-             JOIN (
-               SELECT tenant_id, MAX(version) AS max_version
-               FROM platform_tenant_activity
-               GROUP BY tenant_id
-             ) latest ON latest.tenant_id = p.tenant_id AND latest.max_version = p.version
-            WHERE p.activity_id = ?`,
-          [deletedActivityId]
-        );
-        affectedTenantIds = rows.map((row) => String(row.tenant_id));
-      } else {
-        affectedTenantIds = [scopeTenantId];
-      }
-
-      for (const tenantId of affectedTenantIds) {
-        const effective = await loadEffectiveFullControl(db, tenantId);
-        broadcastPageControls(tenantId, effective.pageControls);
-      }
+      await broadcastScope(db, scopeTenantId);
       res.json({ ok: true, scopeTenantId, reset: true });
     } catch (err) {
       next(err);
@@ -889,7 +1007,196 @@ router.delete(
   }
 );
 
+const versionScope = async (db, req, res) => {
+  const scopeTenantId = String(req.params.tenantId || 'GLOBAL');
+  const scopeError = await validateControlScope(db, scopeTenantId);
+  if (scopeError) { res.status(400).json({ error: scopeError }); return null; }
+  return scopeTenantId;
+};
+
+router.get(
+  '/admin/full-control/pages/:tenantId/versions',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.settings.view']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      await ensureTables(db);
+      const scopeTenantId = await versionScope(db, req, res);
+      if (!scopeTenantId) return;
+      const rows = await db.all(
+        `SELECT id, page_count, reason, created_by, created_at FROM platform_page_control_versions
+          WHERE scope_tenant_id = ? ORDER BY created_at DESC, rowid DESC`,
+        [scopeTenantId]
+      );
+      res.json({
+        data: { versions: rows.map((r) => ({ id: r.id, pageCount: r.page_count, reason: r.reason, createdBy: r.created_by, createdAt: r.created_at })) },
+        requestId: req.requestId,
+      });
+    } catch (err) { next(err); }
+  }
+);
+
+// Preview: what restoring this version would change relative to the live config.
+router.get(
+  '/admin/full-control/pages/:tenantId/versions/:versionId/diff',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.settings.view']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      await ensureTables(db);
+      const scopeTenantId = await versionScope(db, req, res);
+      if (!scopeTenantId) return;
+      const version = await db.get(
+        'SELECT * FROM platform_page_control_versions WHERE id = ? AND scope_tenant_id = ?',
+        [req.params.versionId, scopeTenantId]
+      );
+      if (!version) return res.status(404).json({ error: 'Version not found' });
+      const current = await db.get('SELECT configs_json FROM platform_page_controls WHERE scope_tenant_id = ?', [scopeTenantId]);
+      let from = []; let to = [];
+      try { from = JSON.parse(current?.configs_json || '[]'); } catch { /* empty */ }
+      try { to = JSON.parse(version.configs_json); } catch { /* empty */ }
+      // Restoring turns the live config (from) into the snapshot (to).
+      const d = diffPageConfigs(from, to);
+      res.json({
+        data: {
+          versionId: version.id, createdAt: version.created_at,
+          willAdd: d.added, willRemove: d.removed, willChange: d.changed, changedFields: d.fields,
+          unchanged: d.added.length + d.removed.length + d.changed.length === 0,
+        },
+        requestId: req.requestId,
+      });
+    } catch (err) { next(err); }
+  }
+);
+
+router.post(
+  '/admin/full-control/pages/:tenantId/versions/:versionId/restore',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.settings.update']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      await ensureTables(db);
+      const scopeTenantId = await versionScope(db, req, res);
+      if (!scopeTenantId) return;
+      const version = await db.get(
+        'SELECT * FROM platform_page_control_versions WHERE id = ? AND scope_tenant_id = ?',
+        [req.params.versionId, scopeTenantId]
+      );
+      if (!version) return res.status(404).json({ error: 'Version not found' });
+      if (!(await requireApprovalFor(req, res, db, { opType: 'PAGE_CONTROLS_RESTORE', targetId: scopeTenantId }))) return;
+      // Keep the pre-restore state so the restore itself can be undone.
+      await snapshotScope(db, scopeTenantId, 'PRE_RESTORE', req.platformUser.id);
+      const now = nowIso();
+      await db.run(
+        `INSERT INTO platform_page_controls (scope_tenant_id, configs_json, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(scope_tenant_id) DO UPDATE SET configs_json = excluded.configs_json, updated_at = excluded.updated_at`,
+        [scopeTenantId, version.configs_json, now]
+      );
+      await broadcastScope(db, scopeTenantId);
+      await recordAuditEvent({
+        actorId: req.platformUser.id, actorName: req.platformUser.full_name,
+        action: 'PAGE_CONTROLS_RESTORED', resourceType: 'platform_page_controls', resourceId: scopeTenantId,
+        afterData: { versionId: version.id, versionCreatedAt: version.created_at }, ipAddress: req.ip, userAgent: req.headers['user-agent'],
+      });
+      res.json({ ok: true, scopeTenantId, restoredVersionId: version.id, pageCount: version.page_count, updatedAt: now });
+    } catch (err) { next(err); }
+  }
+);
+
 /** Live WebSocket device connections, for the admin devices console. */
+// ── Shared page-control templates (central, visible to every admin/device) ──
+function mapTemplateRow(row) {
+  let config = {};
+  try { config = JSON.parse(row.config_json); } catch { /* keep empty */ }
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description ?? undefined,
+    config,
+    createdBy: row.created_by ?? undefined,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+router.get(
+  '/admin/full-control/templates',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.settings.view']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      await ensureTables(db);
+      const rows = await db.all('SELECT * FROM platform_control_templates ORDER BY updated_at DESC LIMIT 500');
+      res.json({ data: rows.map(mapTemplateRow), requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+router.put(
+  '/admin/full-control/templates/:id',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.settings.update']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      await ensureTables(db);
+      const id = String(req.params.id || '');
+      if (!/^[A-Za-z0-9_.-]{1,80}$/.test(id)) return res.status(400).json({ error: 'Invalid template id' });
+      const { name, description, config } = req.body || {};
+      if (!name || typeof name !== 'string' || name.trim().length > 120) {
+        return res.status(400).json({ error: 'Template name is required (max 120 chars)' });
+      }
+      if (!config || typeof config !== 'object' || Array.isArray(config)) {
+        return res.status(400).json({ error: 'Template config must be an object' });
+      }
+      // A template is route-independent: the target route is supplied on apply.
+      const { route: _route, templateId: _tid, ...clean } = config;
+      const json = JSON.stringify(clean);
+      if (json.length > 200000) return res.status(413).json({ error: 'Template too large' });
+      const now = nowIso();
+      await db.run(
+        `INSERT INTO platform_control_templates (id, name, description, config_json, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description,
+           config_json = excluded.config_json, updated_at = excluded.updated_at`,
+        [id, name.trim(), typeof description === 'string' ? description.slice(0, 500) : null, json, req.platformUser.id, now, now]
+      );
+      await recordAuditEvent({
+        actorId: req.platformUser.id, actorName: req.platformUser.full_name,
+        action: 'CONTROL_TEMPLATE_SAVED', resourceType: 'platform_control_templates', resourceId: id,
+        afterData: { name: name.trim() }, ipAddress: req.ip, userAgent: req.headers['user-agent'],
+      });
+      const row = await db.get('SELECT * FROM platform_control_templates WHERE id = ?', [id]);
+      res.json({ data: mapTemplateRow(row), requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+router.delete(
+  '/admin/full-control/templates/:id',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.settings.update']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      await ensureTables(db);
+      const result = await db.run('DELETE FROM platform_control_templates WHERE id = ?', [req.params.id]);
+      if (result && result.changes === 0) return res.status(404).json({ error: 'Template not found' });
+      await recordAuditEvent({
+        actorId: req.platformUser.id, actorName: req.platformUser.full_name,
+        action: 'CONTROL_TEMPLATE_DELETED', resourceType: 'platform_control_templates', resourceId: req.params.id,
+        ipAddress: req.ip, userAgent: req.headers['user-agent'],
+      });
+      res.json({ data: { deleted: true }, requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+
 router.get(
   '/admin/full-control/live-devices',
   authenticatePlatformUser,
@@ -1128,18 +1435,53 @@ router.post(
           ? [String(req.body.tenantId)]
           : [];
       if (!tenantIds.length) return res.status(400).json({ error: 'At least one tenant is required' });
+      // A command executes on a customer's machines: the caller must be allowed
+      // to touch every target tenant, and each tenant must exist.
+      for (const tenantId of tenantIds) {
+        if (!(await assertTenantAccess(req, res, tenantId))) return;
+        const exists = await db.get('SELECT id FROM platform_tenants WHERE id = ?', [tenantId]);
+        if (!exists) return res.status(404).json({ error: `Tenant not found: ${tenantId}` });
+      }
+      // LOCK is approval-gated per tenant: one approved request covers exactly one tenant,
+      // so with a gating policy a LOCK must be sent for a single tenant at a time.
+      if (command === 'LOCK') {
+        if (tenantIds.length > 1 && (await policyModeFor(db, 'DEVICE_LOCK')) !== 'DIRECT') {
+          return res.status(400).json({ error: 'LOCK needs a separate request (and approval) per tenant' });
+        }
+        if (!(await requireApprovalFor(req, res, db, { opType: 'DEVICE_LOCK', targetId: tenantIds[0], tenantId: tenantIds[0] }))) return;
+      }
+      const targetDeviceId = req.body?.deviceId ? String(req.body.deviceId) : null;
+      if (targetDeviceId) {
+        if (tenantIds.length !== 1) return res.status(400).json({ error: 'deviceId targeting requires exactly one tenant' });
+        const dev = await db.get('SELECT id, status FROM platform_devices WHERE id = ? AND tenant_id = ?', [targetDeviceId, tenantIds[0]]);
+        if (!dev) return res.status(404).json({ error: 'Device not found in this tenant' });
+        if (dev.status !== 'ACTIVE') return res.status(409).json({ error: `Device is ${dev.status}` });
+      }
 
       const created = [];
       const now = nowIso();
       const actor = req.platformUser?.username || req.platformUser?.id || 'platform-admin';
       for (const tenantId of tenantIds) {
         const id = `cmd_${require('node:crypto').randomUUID()}`;
+        // Broadcast commands run on every active device of the tenant; track how
+        // many results to wait for before declaring the command settled.
+        let targetCount = 1;
+        if (!targetDeviceId && BROADCAST_COMMANDS.has(command)) {
+          const row = await db.get("SELECT COUNT(*) AS c FROM platform_devices WHERE tenant_id = ? AND status = 'ACTIVE'", [tenantId]);
+          targetCount = Math.max(1, Number(row?.c || 0));
+        }
+        const expiresAt = new Date(Date.now() + COMMAND_TTL_MS).toISOString();
         await db.run(
           `INSERT INTO platform_tenant_commands
-             (id, tenant_id, command, payload_json, status, created_by, created_at)
-           VALUES (?, ?, ?, ?, 'PENDING', ?, ?)`,
-          [id, tenantId, command, JSON.stringify(req.body?.payload || {}), String(actor), now]
+             (id, tenant_id, command, payload_json, status, created_by, created_at, updated_at, target_device_id, target_count, expires_at)
+           VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?)`,
+          [id, tenantId, command, JSON.stringify(req.body?.payload || {}), String(actor), now, now, targetDeviceId, targetCount, expiresAt]
         );
+        await recordAuditEvent({
+          actorId: req.platformUser?.id, actorName: req.platformUser?.full_name, tenantId,
+          action: 'DEVICE_COMMAND_SENT', resourceType: 'platform_tenant_commands', resourceId: id,
+          afterData: { command, targetDeviceId, targetCount }, ipAddress: req.ip, userAgent: req.headers['user-agent'],
+        });
         const mapped = mapCommand(await db.get('SELECT * FROM platform_tenant_commands WHERE id = ?', [id]));
         created.push(mapped);
         // Push instantly to connected devices; the HTTP poll remains a fallback
@@ -1163,14 +1505,41 @@ router.get(
     try {
       const db = getDb();
       await ensureTables(db);
+      await expireStaleCommands(db);
       const tenantId = String(req.query.tenantId || '');
-      const rows = tenantId
+      const scoped = await getScopedTenantIds(req);
+      if (Array.isArray(scoped) && !scoped.length) return res.json({ commands: [] });
+      if (tenantId && !(await assertTenantAccess(req, res, tenantId))) return;
+      let sql = 'SELECT * FROM platform_tenant_commands WHERE 1=1';
+      const params = [];
+      if (tenantId) { sql += ' AND tenant_id = ?'; params.push(tenantId); }
+      if (Array.isArray(scoped)) {
+        // Limited-scope staff only see commands for their own tenants.
+        sql += ` AND tenant_id IN (${scoped.map(() => '?').join(',')})`;
+        params.push(...scoped.map(String));
+      }
+      sql += ' ORDER BY created_at DESC LIMIT 100';
+      const rows = await db.all(sql, params);
+      const ids = rows.map((r) => r.id);
+      const results = ids.length
         ? await db.all(
-            'SELECT * FROM platform_tenant_commands WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 100',
-            [tenantId]
+            `SELECT r.*, d.name AS device_name FROM platform_command_results r
+               LEFT JOIN platform_devices d ON d.id = r.device_id
+              WHERE r.command_id IN (${ids.map(() => '?').join(',')}) ORDER BY r.reported_at ASC`,
+            ids
           )
-        : await db.all('SELECT * FROM platform_tenant_commands ORDER BY created_at DESC LIMIT 100');
-      res.json({ commands: rows.map(mapCommand) });
+        : [];
+      const byCommand = new Map();
+      for (const r of results) {
+        if (!byCommand.has(r.command_id)) byCommand.set(r.command_id, []);
+        byCommand.get(r.command_id).push(mapCommandResult(r));
+      }
+      res.json({
+        commands: rows.map((row) => {
+          const list = byCommand.get(row.id) || [];
+          return { ...mapCommand(row), results: list, reported: list.length };
+        }),
+      });
     } catch (err) {
       next(err);
     }
@@ -1290,13 +1659,47 @@ router.post(
       if (!command || command.tenant_id !== req.device.tenant_id) {
         return res.status(404).json({ error: 'Command not found' });
       }
+      if (['EXPIRED', 'CANCELLED'].includes(command.status)) {
+        return res.status(409).json({ error: `Command is ${command.status}` });
+      }
+      // A device may only report on commands addressed to it: the targeted
+      // device, the claimant of a one-shot command, or any device of the tenant
+      // for broadcast commands.
+      const isBroadcast = BROADCAST_COMMANDS.has(command.command) && !command.target_device_id;
+      if (command.target_device_id && command.target_device_id !== req.device.id) {
+        return res.status(403).json({ error: 'Command is addressed to another device' });
+      }
+      if (!isBroadcast && !command.target_device_id && command.claimed_by_device_id && command.claimed_by_device_id !== req.device.id) {
+        return res.status(403).json({ error: 'Command was claimed by another device' });
+      }
       const ok = req.body?.ok === true;
+      const message = typeof req.body?.message === 'string' ? req.body.message.slice(0, MAX_RESULT_MESSAGE) : null;
+      let dataJson = null;
+      if (req.body?.data !== undefined) {
+        dataJson = JSON.stringify(req.body.data);
+        if (dataJson.length > 20000) dataJson = JSON.stringify({ truncated: true });
+      }
       const now = nowIso();
+      // One outcome per (command, device): the first report wins; a repeat of the
+      // same outcome is idempotent, a contradicting one is rejected.
+      const existing = await db.get('SELECT ok FROM platform_command_results WHERE command_id = ? AND device_id = ?', [command.id, req.device.id]);
+      if (existing) {
+        if (Number(existing.ok) === (ok ? 1 : 0)) return res.json({ ok: true, status: command.status, duplicate: true });
+        return res.status(409).json({ error: 'A different result was already reported by this device' });
+      }
       await db.run(
-        `UPDATE platform_tenant_commands SET status = ?, completed_at = ? WHERE id = ?`,
-        [ok ? 'DONE' : 'FAILED', now, command.id]
+        `INSERT INTO platform_command_results (command_id, device_id, tenant_id, ok, message, data_json, reported_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [command.id, req.device.id, command.tenant_id, ok ? 1 : 0, message, dataJson, now]
       );
-      res.json({ ok: true, status: ok ? 'DONE' : 'FAILED' });
+      const settled = await settleCommand(db, command.id, now);
+      await recordAuditEvent({
+        actorType: 'SYSTEM', actorId: req.device.id, tenantId: command.tenant_id,
+        action: ok ? 'DEVICE_COMMAND_SUCCEEDED' : 'DEVICE_COMMAND_FAILED',
+        resourceType: 'platform_tenant_commands', resourceId: command.id,
+        afterData: { command: command.command, message }, ipAddress: req.ip,
+      }).catch(() => {});
+      res.json({ ok: true, status: settled?.status ?? command.status });
     } catch (err) {
       next(err);
     }
@@ -1320,15 +1723,20 @@ router.get('/client/live-controls', authenticateDevice, async (req, res, next) =
     // LOCK/UNLOCK/CONFIGURE apply to every device, so they stay claimable by each
     // device independently; one-shot actions are claimed by the first device.
     const now = nowIso();
+    await expireStaleCommands(db, now);
+    // Skip commands addressed to other devices and broadcasts this device already answered.
     const candidates = await db.all(
-      `SELECT * FROM platform_tenant_commands
-        WHERE tenant_id = ? AND status = 'PENDING' ORDER BY created_at ASC LIMIT 20`,
-      [tenantId]
+      `SELECT c.* FROM platform_tenant_commands c
+        WHERE c.tenant_id = ? AND c.status = 'PENDING'
+          AND (c.target_device_id IS NULL OR c.target_device_id = ?)
+          AND NOT EXISTS (SELECT 1 FROM platform_command_results r WHERE r.command_id = c.id AND r.device_id = ?)
+        ORDER BY c.created_at ASC LIMIT 20`,
+      [tenantId, req.device.id, req.device.id]
     );
-    const broadcastTypes = new Set(['LOCK', 'UNLOCK', 'RELOAD']);
+    const broadcastTypes = BROADCAST_COMMANDS;
     const commands = [];
     for (const row of candidates) {
-      if (broadcastTypes.has(row.command)) {
+      if (broadcastTypes.has(row.command) && !row.target_device_id) {
         commands.push(mapCommand(row));
         continue;
       }

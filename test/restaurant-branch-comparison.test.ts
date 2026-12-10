@@ -72,7 +72,24 @@ test('branch comparison includes sales, profit, service speed, waste and cause a
   assert.ok(b.causes.some((c) => c.includes('الهالك') || c.includes('زمن الخدمة') || c.includes('هامش الربح')));
   assert.equal(result.bestBranchId, a.branchId, 'branch A should score higher');
   assert.equal(result.worstBranchId, b.branchId);
+  // Rating and labor/net-profit fields: null when there is no feedback / no payroll data.
+  assert.equal(a.avgRating, null);
+  assert.equal(a.ratingCount, 0);
+  assert.equal(a.laborCost, null);
+  assert.equal(a.netProfit, null);
 
   const audit = q<any>(`SELECT id FROM audit_logs WHERE action = 'إنشاء مقارنة أداء الفروع'`);
   assert.ok(audit.length >= 1, 'comparison must be audited');
+});
+
+test('branch comparison adds customer rating, labor and net profit from feedback and payroll', async () => {
+  await boot();
+  const db = DatabaseManager.getInstance();
+  db.run(`INSERT INTO restaurant_feedback (id, branch_id, rating) VALUES ('fb_lab_1', 'br_a', 5), ('fb_lab_2', 'br_a', 3)`);
+  const result = new RestaurantBranchComparisonService().compare('2020-01-01', '2099-12-31');
+  const a = result.branches.find((b) => b.branchId === 'br_a')!;
+  assert.equal(a.avgRating, 4);
+  assert.equal(a.ratingCount, 2);
+  assert.equal(result.branches.find((b) => b.branchId === 'br_b')!.avgRating, null);
+  assert.ok(result.branches.every((b) => 'laborCost' in b && 'netProfit' in b));
 });

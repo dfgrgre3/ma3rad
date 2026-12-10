@@ -13,6 +13,7 @@ import { round2 } from '../finance/financials';
 import { RestaurantEngagementService } from './RestaurantEngagementService';
 import { RestaurantRecipeService } from './RestaurantRecipeService';
 import { restaurantSettingsService } from './RestaurantSettingsService';
+import { loadReservationRules, loadReservationMeta, patchReservationMetaLocal, loadTableRules, toMinutes, withinWindow } from './restaurantFloorRules';
 import { applyTimePricing } from './timePricing';
 import { loadTimePriceRules } from './timePricingStore';
 import { RestaurantGiftCardService, GIFT_CARD_REFERENCE_PREFIX, type IssueGiftCardInput, type GiftCardStatus } from './RestaurantGiftCardService';
@@ -21,6 +22,8 @@ import { computeTax } from './restaurantTax';
 import { roundingAdjustment } from './billAdjustments';
 import { OperationApprovalGate } from '../approvals/OperationApprovalGate';
 import { ApprovalPolicyService } from '../approvals/ApprovalPolicyService';
+import { CashierService } from '../finance/CashierService';
+import { paymentAccountCode, postLedgerEntry } from '../../../database/repositories/ledger';
 import { writeAuditLog } from '../security/auditWriter';
 import { isServiceProduct } from '../../../utils/products/productUnits';
 import type { PaymentType, SalesInvoice } from '../../../types';
@@ -1235,6 +1238,10 @@ export class RestaurantService {
     const actor = this.requirePermission('restaurant.orders.update');
     const item = this.getItemForUpdate(itemId, actor);
     if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('الكمية غير صالحة.');
+    // Once the kitchen started the line, only increases are allowed; reductions go through voidOrderItem (reason + approval policy).
+    if (item.kitchenStatus !== 'NEW' && quantity < item.quantity) {
+      throw new Error('لا يمكن تقليل كمية صنف بدأ تحضيره؛ استخدم «إلغاء صنف» لتسجيل السبب والموافقة.');
+    }
     this.db.run(
       `UPDATE restaurant_order_items SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [quantity, itemId]
@@ -2139,6 +2146,7 @@ export class RestaurantService {
   // ── بطاقات الهدايا ────────────────────────────────────────────────────────
   public issueGiftCard(input: IssueGiftCardInput) { return this.giftCards.issue(input); }
   public cancelGiftCard(cardId: string, reason: string) { return this.giftCards.cancel(cardId, reason); }
+  public setGiftCardFrozen(cardId: string, frozen: boolean, reason?: string) { return this.giftCards.setFrozen(cardId, frozen, reason); }
   public lookupGiftCard(code: string) { return this.giftCards.lookup(code); }
   public listGiftCards(filter: { status?: GiftCardStatus | 'ALL'; search?: string } = {}) { return this.giftCards.list(filter); }
   public getGiftCardTransactions(cardId: string) { return this.giftCards.getTransactions(cardId); }
@@ -2212,6 +2220,7 @@ export class RestaurantService {
     id?: string; customerName: string; phone?: string; guestsCount?: number;
     reservationDate: string; reservationTime?: string; tableId?: string | null;
     status?: RestaurantReservationStatus; occasion?: string; depositMinor?: number; notes?: string;
+    extraTableIds?: string[]; isEvent?: boolean; depositMethod?: 'CASH' | 'CARD' | 'BANK_TRANSFER';
   }): RestaurantReservation {
     const actor = this.requirePermission('restaurant.reservations.manage');
     const name = input.customerName.trim();
@@ -2220,11 +2229,28 @@ export class RestaurantService {
     const branchId = this.branchAccess.getDefaultAccessibleBranchId(actor);
     const now = new Date().toISOString();
     let resultId = input.id;
+    let oldDeposit = 0;
+    const status = input.status ?? 'PENDING';
+    if (status !== 'CANCELLED' && status !== 'NO_SHOW') {
+      this.assertReservationAllowed(input, branchId);
+    }
+    {
+      const prev = input.id
+        ? this.db.query<{ deposit: number }>(`SELECT deposit_minor AS deposit FROM restaurant_reservations WHERE id = ?`, [input.id])[0]
+        : undefined;
+      const m = input.id ? loadReservationMeta()[input.id] : undefined;
+      const legacy = !!prev && prev.deposit > 0 && m?.depositPostedMinor === undefined;
+      const held = (m?.depositState ?? 'HELD') === 'HELD';
+      const target = Math.round(input.depositMinor ?? 0);
+      const changes = held && !legacy && target !== (m?.depositPostedMinor ?? 0) && status !== 'CANCELLED' && status !== 'NO_SHOW';
+      this.assertCashShiftIfNeeded(input.depositMethod ?? m?.depositMethod, changes);
+    }
     if (input.id) {
-      const existing = this.db.query<{ id: string; branchId: string }>(
-        `SELECT id, branch_id AS branchId FROM restaurant_reservations WHERE id = ?`, [input.id]
+      const existing = this.db.query<{ id: string; branchId: string; deposit: number }>(
+        `SELECT id, branch_id AS branchId, deposit_minor AS deposit FROM restaurant_reservations WHERE id = ?`, [input.id]
       )[0];
       if (!existing) throw new Error('الحجز غير موجود.');
+      oldDeposit = existing.deposit;
       this.branchAccess.requireBranchAccess(existing.branchId, actor);
       this.db.run(
         `UPDATE restaurant_reservations SET customer_name = ?, phone = ?, guests_count = ?,
@@ -2250,13 +2276,144 @@ export class RestaurantService {
       this.audit(actor.id, actor.fullName, 'إضافة حجز مطعم', id, { customerName: name });
       resultId = id;
     }
+    if (input.id) this.audit(actor.id, actor.fullName, 'تعديل حجز مطعم', input.id, { customerName: name });
+    if (resultId && (input.extraTableIds !== undefined || input.isEvent !== undefined)) {
+      patchReservationMetaLocal(resultId, {
+        extraTableIds: (input.extraTableIds ?? []).filter((t) => t && t !== input.tableId),
+        isEvent: !!input.isEvent,
+        ...(!input.id && (input.depositMinor ?? 0) > 0 ? { depositState: 'HELD' as const } : {}),
+      });
+    } else if (resultId && !input.id && (input.depositMinor ?? 0) > 0) {
+      patchReservationMetaLocal(resultId, { depositState: 'HELD' });
+    }
+    if (resultId && input.depositMethod && ['CASH', 'CARD', 'BANK_TRANSFER'].includes(input.depositMethod)
+        && (loadReservationMeta()[resultId]?.depositPostedMinor ?? 0) === 0) {
+      patchReservationMetaLocal(resultId, { depositMethod: input.depositMethod });
+    }
+    if (resultId && status !== 'CANCELLED' && status !== 'NO_SHOW') {
+      this.syncDepositReceipt(resultId, branchId, actor.id, oldDeposit, input.depositMinor ?? 0, name);
+    }
     return this.getReservations().find((r) => r.id === resultId)!;
   }
 
-  public updateReservationStatus(id: string, status: RestaurantReservationStatus): void {
+  /**
+   * Booking rules: table conflicts (primary + extra tables) inside the occupancy window,
+   * per-slot cap, table capacity (flexible max), events-only tables and service hours.
+   */
+  private assertReservationAllowed(input: {
+    id?: string; guestsCount?: number; reservationDate: string; reservationTime?: string;
+    tableId?: string | null; extraTableIds?: string[]; isEvent?: boolean;
+  }, branchId: string): void {
+    const rules = loadReservationRules();
+    const tableRules = loadTableRules();
+    const meta = loadReservationMeta();
+    const time = input.reservationTime || '';
+    const tableIds = [input.tableId, ...(input.extraTableIds ?? [])].filter((t): t is string => !!t);
+    if (tableIds.length && !time) throw new Error('حدد وقت الحجز عند اختيار طاولة.');
+
+    if (tableIds.length) {
+      const caps = this.db.query<{ id: string; label: string | null; tableNumber: number; capacity: number; isActive: number }>(
+        `SELECT id, label, table_number AS tableNumber, capacity, is_active AS isActive FROM restaurant_tables WHERE id IN (${tableIds.map(() => '?').join(',')})`,
+        tableIds
+      );
+      const nameOf = (id: string) => { const t = caps.find((c) => c.id === id); return t ? (t.label ?? `طاولة ${t.tableNumber}`) : id; };
+      for (const t of caps) {
+        if (!t.isActive) throw new Error(`${nameOf(t.id)} معطّلة.`);
+        const r = tableRules[t.id] ?? {};
+        if (r.eventsOnly && !input.isEvent) throw new Error(`${nameOf(t.id)} محجوزة للمناسبات فقط.`);
+        if (!withinWindow(time, r.serviceFrom, r.serviceTo)) throw new Error(`${nameOf(t.id)} خارج وقت خدمتها (${r.serviceFrom} – ${r.serviceTo}).`);
+      }
+      const guests = input.guestsCount ?? 2;
+      const seats = caps.reduce((sum, t) => sum + Math.max(t.capacity, tableRules[t.id]?.maxCapacity ?? 0), 0);
+      if (!input.isEvent && guests > seats) throw new Error(`عدد الضيوف (${guests}) أكبر من سعة الطاولات المختارة (${seats}). أضف طاولة أو علّمه كحجز جماعي/مناسبة.`);
+      if (caps.length === 1) {
+        const min = tableRules[caps[0].id]?.minCapacity;
+        if (min && guests < min && !input.isEvent) throw new Error(`${nameOf(caps[0].id)} تتطلب ${min} أفراد على الأقل.`);
+      }
+
+      const start = toMinutes(time);
+      const others = this.db.query<{ id: string; tableId: string | null; time: string | null; customerName: string }>(
+        `SELECT id, table_id AS tableId, reservation_time AS time, customer_name AS customerName FROM restaurant_reservations
+         WHERE branch_id = ? AND reservation_date = ? AND status IN ('PENDING','CONFIRMED','SEATED')`,
+        [branchId, input.reservationDate]
+      );
+      for (const o of others) {
+        if (o.id === input.id || !o.time) continue;
+        const oTables = [o.tableId, ...(meta[o.id]?.extraTableIds ?? [])].filter((t): t is string => !!t);
+        const clash = tableIds.find((t) => oTables.includes(t));
+        if (!clash) continue;
+        if (Math.abs(toMinutes(o.time) - start) < rules.durationMinutes) {
+          throw new Error(`${nameOf(clash)} محجوزة بالفعل للضيف ${o.customerName} الساعة ${o.time} (مدة الحجز ${rules.durationMinutes} د).`);
+        }
+      }
+    }
+
+    if (rules.maxPerSlot > 0 && time) {
+      const slot = Math.floor(toMinutes(time) / rules.slotMinutes);
+      const same = this.db.query<{ id: string; time: string | null }>(
+        `SELECT id, reservation_time AS time FROM restaurant_reservations
+         WHERE branch_id = ? AND reservation_date = ? AND status IN ('PENDING','CONFIRMED','SEATED')`,
+        [branchId, input.reservationDate]
+      ).filter((o) => o.id !== input.id && o.time && Math.floor(toMinutes(o.time) / rules.slotMinutes) === slot);
+      if (same.length >= rules.maxPerSlot) throw new Error(`اكتمل الحد الأقصى للحجوزات في هذه الفترة (${rules.maxPerSlot}).`);
+    }
+  }
+
+  /** Ledger posting for reservation deposits: receipt (DR cash / CR 2109), forfeiture (DR 2109 / CR 4195), refund. */
+  private postDepositEntry(
+    reservationId: string, branchId: string, userId: string, kind: 'RECEIVE' | 'FORFEIT' | 'REFUND' | 'REFUND_FORFEITED',
+    amountMinor: number, description: string, refSuffix: string
+  ): void {
+    if (amountMinor <= 0) return;
+    const amount = amountMinor / 100;
+    const method = loadReservationMeta()[reservationId]?.depositMethod ?? 'CASH';
+    const asset = paymentAccountCode(method);
+    // Cash deposits/refunds go through the drawer of the actor's open shift (counted in expected cash).
+    if (method === 'CASH' && kind !== 'FORFEIT') {
+      new CashierService().recordReservationDepositMovement(kind === 'RECEIVE' ? 'IN' : 'OUT', amount, description);
+    }
+    const lines = kind === 'RECEIVE'
+      ? [{ accountCode: asset, debit: amount, credit: 0 }, { accountCode: '2109', debit: 0, credit: amount }]
+      : kind === 'FORFEIT'
+        ? [{ accountCode: '2109', debit: amount, credit: 0 }, { accountCode: '4195', debit: 0, credit: amount }]
+        : kind === 'REFUND'
+          ? [{ accountCode: '2109', debit: amount, credit: 0 }, { accountCode: asset, debit: 0, credit: amount }]
+          : [{ accountCode: '4195', debit: amount, credit: 0 }, { accountCode: asset, debit: 0, credit: amount }];
+    this.db.executeTransaction((db) => {
+      postLedgerEntry(db.getDatabase(), {
+        date: localDateString(), description, referenceType: 'RESERVATION_DEPOSIT',
+        referenceId: `${reservationId}:${refSuffix}`, createdBy: userId, branchId, lines,
+      });
+    });
+  }
+
+  /** Cash deposits need an open shift: fail before anything is written. */
+  private assertCashShiftIfNeeded(method: string | undefined, willMoveCash: boolean): void {
+    if (willMoveCash && (method ?? 'CASH') === 'CASH') new CashierService().requireOwnOpenShift();
+  }
+
+  /** Keeps the deposit liability in step with the reservation's deposit amount while it is still held. */
+  private syncDepositReceipt(id: string, branchId: string, userId: string, oldMinor: number, newMinor: number, name: string): void {
+    const meta = loadReservationMeta()[id];
+    const state = meta?.depositState ?? 'HELD';
+    if (state !== 'HELD') return;
+    const posted = meta?.depositPostedMinor;
+    if (posted === undefined && oldMinor > 0) return; // legacy deposit collected before ledger tracking
+    const target = Math.max(0, Math.round(newMinor));
+    const current = posted ?? 0;
+    if (target === current) return;
+    const delta = target - current;
+    const stamp = Date.now().toString(36);
+    if (delta > 0) this.postDepositEntry(id, branchId, userId, 'RECEIVE', delta, `استلام عربون حجز — ${name}`, `rcv:${stamp}`);
+    else this.postDepositEntry(id, branchId, userId, 'REFUND', -delta, `تخفيض عربون حجز — ${name}`, `adj:${stamp}`);
+    patchReservationMetaLocal(id, { depositPostedMinor: target });
+  }
+
+  public updateReservationStatus(id: string, status: RestaurantReservationStatus, opts?: { reason?: string }): void {
     const actor = this.requirePermission('restaurant.reservations.manage');
-    const row = this.db.query<{ id: string; branchId: string }>(
-      `SELECT id, branch_id AS branchId FROM restaurant_reservations WHERE id = ?`, [id]
+    const row = this.db.query<{ id: string; branchId: string; date: string; time: string | null; deposit: number; status: string }>(
+      `SELECT id, branch_id AS branchId, reservation_date AS date, reservation_time AS time, deposit_minor AS deposit, status
+       FROM restaurant_reservations WHERE id = ?`, [id]
     )[0];
     if (!row) throw new Error('الحجز غير موجود.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
@@ -2264,6 +2421,53 @@ export class RestaurantService {
       `UPDATE restaurant_reservations SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [status, id]
     );
+    const values: Record<string, unknown> = { from: row.status, to: status, reason: opts?.reason ?? null };
+    // Deposit policy: late cancellation / no-show forfeits it, an early cancellation leaves it refundable.
+    if ((status === 'CANCELLED' || status === 'NO_SHOW') && row.deposit > 0 && (loadReservationMeta()[id]?.depositState ?? 'HELD') === 'HELD') {
+      const rules = loadReservationRules();
+      const at = row.time ? new Date(`${row.date}T${row.time}`).getTime() : NaN;
+      const late = Number.isFinite(at) && at - Date.now() < rules.lateCancelHours * 3600000;
+      const forfeit = status === 'NO_SHOW' ? rules.forfeitDepositOnNoShow : late;
+      patchReservationMetaLocal(id, { depositState: forfeit ? 'FORFEITED' : 'HELD', cancelReason: opts?.reason });
+      const posted = loadReservationMeta()[id]?.depositPostedMinor ?? 0;
+      if (forfeit && posted > 0) {
+        this.postDepositEntry(id, row.branchId, actor.id, 'FORFEIT', posted, 'مصادرة عربون حجز', 'forfeit');
+      }
+      values.deposit = forfeit ? 'FORFEITED' : 'REFUNDABLE';
+    } else if (opts?.reason) {
+      patchReservationMetaLocal(id, { cancelReason: opts.reason });
+    }
+    this.audit(actor.id, actor.fullName, `حجز مطعم: ${status}`, id, values);
+  }
+
+  /** Marks a deposit as refunded (audited) and reverses its liability / forfeited revenue when it was posted to the ledger. */
+  public refundReservationDeposit(id: string, reason?: string): void {
+    const actor = this.requirePermission('restaurant.reservations.manage');
+    const row = this.db.query<{ id: string; branchId: string; deposit: number }>(
+      `SELECT id, branch_id AS branchId, deposit_minor AS deposit FROM restaurant_reservations WHERE id = ?`, [id]
+    )[0];
+    if (!row) throw new Error('الحجز غير موجود.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    if (row.deposit <= 0) throw new Error('لا يوجد عربون على هذا الحجز.');
+    const state = loadReservationMeta()[id]?.depositState ?? 'HELD';
+    if (state === 'REFUNDED') throw new Error('العربون مُسترد بالفعل.');
+    const posted = loadReservationMeta()[id]?.depositPostedMinor ?? 0;
+    this.assertCashShiftIfNeeded(loadReservationMeta()[id]?.depositMethod, posted > 0);
+    if (posted > 0) {
+      this.postDepositEntry(id, row.branchId, actor.id, state === 'FORFEITED' ? 'REFUND_FORFEITED' : 'REFUND', posted, 'استرداد عربون حجز', 'refund');
+    }
+    patchReservationMetaLocal(id, { depositState: 'REFUNDED', depositNote: reason?.trim() || undefined });
+    this.audit(actor.id, actor.fullName, 'استرداد عربون حجز', id, { amountMinor: row.deposit, reason: reason ?? null, wasForfeited: state === 'FORFEITED', ledgerPosted: posted > 0 });
+  }
+
+  /** Records why an order is late (shown in the order timeline). */
+  public logOrderDelayReason(orderId: string, reason: string): void {
+    const actor = this.requirePermission('restaurant.orders.update');
+    const order = this.getOrder(orderId);
+    if (!order) throw new Error('طلب المطعم غير موجود.');
+    const text = reason.trim();
+    if (!text) throw new Error('سبب التأخير مطلوب.');
+    this.audit(actor.id, actor.fullName, 'سبب تأخير', orderId, { orderNumber: order.orderNumber, reason: text });
   }
 
   // ── Waitlist ────────────────────────────────────────────────────────────

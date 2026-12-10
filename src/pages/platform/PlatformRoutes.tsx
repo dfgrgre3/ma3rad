@@ -40,6 +40,7 @@ const PlatformEmergencyCenterPage = React.lazy(() => import('./PlatformEmergency
 const PlatformCustomerPortalSimulatorPage = React.lazy(() => import('./PlatformCustomerPortalSimulatorPage').then(m => ({ default: m.PlatformCustomerPortalSimulatorPage })));
 const PlatformPlanWizardPage = React.lazy(() => import('./PlatformPlanWizardPage').then(m => ({ default: m.PlatformPlanWizardPage })));
 const PlatformFullControlPage = React.lazy(() => import('./PlatformFullControlPage').then(m => ({ default: m.PlatformFullControlPage })));
+const PlatformUsersControlPage = React.lazy(() => import('./PlatformUsersControlPage').then(m => ({ default: m.PlatformUsersControlPage })));
 import { PlatformSuperAdminDashboard, PlatformUserPlatformPermissionsPage } from '../../router/lazyPages';
 import { PlatformAuthorizationService } from '../../services/domains/platform/PlatformAuthorizationService';
 import { PlatformStaffAuthService } from '../../services/domains/platform/PlatformStaffAuthService';
@@ -274,6 +275,14 @@ export const PlatformRoutes: React.FC<PlatformRoutesProps> = ({ currentUser, onL
           element={
             <PlatformRouteGuard currentUser={currentUser} targetModule="staff">
               <PlatformStaffPage />
+            </PlatformRouteGuard>
+          }
+        />
+        <Route
+          path="users-control"
+          element={
+            <PlatformRouteGuard currentUser={currentUser} targetModule="staff">
+              <PlatformUsersControlPage />
             </PlatformRouteGuard>
           }
         />
