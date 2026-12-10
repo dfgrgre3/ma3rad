@@ -20,7 +20,6 @@ export const RESTAURANT_TAB_GROUPS = {
   delivery: [
     { to: '/restaurant/delivery', label: 'طلبات التوصيل' },
     { to: '/restaurant/delivery/dispatch', label: 'السائقون' },
-    { to: '/restaurant/integrations', label: 'التكاملات (API)' },
   ],
   settings: [
     { to: '/restaurant/settings', label: 'الإعدادات' },

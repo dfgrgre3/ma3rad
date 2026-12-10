@@ -135,7 +135,6 @@ export const NAV_GROUPS_02: NavGroupDef[] = [
     items: [
       { label: 'التوصيل', to: '/restaurant/delivery', icon: Bike, anyPerms: ['restaurant.delivery.manage', 'restaurant.view'] },
       { label: 'سائقي التوصيل', to: '/restaurant/delivery/dispatch', icon: Truck, anyPerms: ['restaurant.delivery.manage', 'restaurant.view'] },
-      { label: 'التكاملات الخارجية (API)', to: '/restaurant/integrations', icon: Truck, anyPerms: ['restaurant.delivery.manage', 'restaurant.view'] },
       { label: 'عملاء المطعم (CRM)', to: '/restaurant/customers', icon: UserRound, anyPerms: ['restaurant.view', 'restaurant.manage'] },
       { label: 'نقاط الولاء', to: '/restaurant/loyalty', icon: Star, anyPerms: ['restaurant.loyalty.manage', 'restaurant.view'] },
       { label: 'الكوبونات', to: '/restaurant/coupons', icon: Percent, anyPerms: ['restaurant.coupons.manage', 'restaurant.view'] },
