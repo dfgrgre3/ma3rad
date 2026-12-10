@@ -398,12 +398,13 @@ function getCentralBaseUrl(): string {
       localStorage.getItem('central_server_url') ||
       localStorage.getItem('VITE_CENTRAL_SERVER_URL');
     if (stored) return stored.replace(/\/$/, '');
-    const envUrl = (import.meta as unknown as { env?: Record<string, string> })?.env?.VITE_CENTRAL_SERVER_URL;
+    const env = (import.meta as unknown as { env?: Record<string, string> })?.env;
+    const envUrl = env?.VITE_CENTRAL_SERVER_URL || env?.CENTRAL_API_URL;
     if (envUrl) return envUrl.replace(/\/$/, '');
   } catch {
     // ignore
   }
-  return 'http://localhost:3001';
+  return 'https://ma3rad-tau.vercel.app';
 }
 
 function getPlatformAuthToken(): string | null {

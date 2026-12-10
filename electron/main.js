@@ -66,18 +66,20 @@ if (LICENSE_MODE !== 'account' && LICENSE_MODE !== 'hardwa') {
 }
 console.info(`[init] LICENSE_MODE=${LICENSE_MODE}`);
 
-// Load the documented local .env file for development launches. Explicit
-// process environment values take precedence; packaged deployments can set the
-// same variables in the process environment.
-try {
-  const envFile = fsSync.readFileSync(path.join(__dirname, '..', '.env'), 'utf8');
-  for (const line of envFile.split(/\r?\n/)) {
-    const match = line.match(/^\s*(CENTRAL_API_URL|CERAMISYS_USER_DATA_DIR|VITE_DEV_SERVER_URL)\s*=\s*(.*?)\s*$/);
-    if (!match || process.env[match[1]]) continue;
-    const value = match[2].replace(/^(['"])(.*)\1$/, '$2');
-    process.env[match[1]] = value;
-  }
-} catch { /* .env is optional */ }
+// Load the documented local .env.local and .env files for development launches.
+// Explicit process environment values take precedence, followed by .env.local,
+// then .env; packaged deployments can set the same variables in the process environment.
+for (const envName of ['.env.local', '.env']) {
+  try {
+    const envFile = fsSync.readFileSync(path.join(__dirname, '..', envName), 'utf8');
+    for (const line of envFile.split(/\r?\n/)) {
+      const match = line.match(/^\s*(CENTRAL_API_URL|CERAMISYS_USER_DATA_DIR|VITE_DEV_SERVER_URL)\s*=\s*(.*?)\s*$/);
+      if (!match || process.env[match[1]]) continue;
+      const value = match[2].replace(/^(['"])(.*)\1$/, '$2');
+      process.env[match[1]] = value;
+    }
+  } catch { /* env file is optional */ }
+}
 
 // Keep application data in the OS-standard roaming profile. This is always
 // writable, even when the app itself is installed under Program Files.

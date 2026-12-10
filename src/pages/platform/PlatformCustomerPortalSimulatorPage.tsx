@@ -51,14 +51,26 @@ export const PlatformCustomerPortalSimulatorPage: React.FC = () => {
 
   const fetchTenantEndpoint = React.useCallback(
     async (path: string, key: string) => {
-      const baseUrl = (centralPlatformClient as unknown as { getBaseUrl?: () => string }).getBaseUrl?.() || '';
+      const headers = {
+        'X-API-Key': key.trim(),
+        'Content-Type': 'application/json',
+      };
+      const bridge = typeof window !== 'undefined' ? window.ceramisys?.central?.request : undefined;
+      if (bridge) {
+        const res = await bridge({
+          path: `/api/v1/tenant/v1${path}`,
+          method: 'GET',
+          headers,
+        });
+        const json = (res?.body && typeof res.body === 'object' ? res.body : {}) as { error?: string; message?: string };
+        if (!res?.ok) {
+          throw new Error(json.error || json.message || `HTTP ${res?.status ?? 0}`);
+        }
+        return json;
+      }
+      const baseUrl = (centralPlatformClient as unknown as { getBaseUrl?: () => string }).getBaseUrl?.() || 'https://ma3rad-tau.vercel.app';
       const url = `${baseUrl.replace(/\/$/, '')}/api/v1/tenant/v1${path}`;
-      const res = await fetch(url, {
-        headers: {
-          'X-API-Key': key.trim(),
-          'Content-Type': 'application/json',
-        },
-      });
+      const res = await fetch(url, { headers });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error((json as { error?: string; message?: string })?.error || (json as { message?: string })?.message || `HTTP ${res.status}`);
