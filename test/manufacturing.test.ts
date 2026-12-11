@@ -1,6 +1,7 @@
 import './integration.setup.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { DatabaseManager } from '../src/database/repositories/databaseManager.ts';
 import { AuthService } from '../src/services/domains/auth/AuthService.ts';
 import { PermissionService } from '../src/services/domains/auth/PermissionService.ts';
@@ -1176,4 +1177,130 @@ test('updateWorkCenter updates rates and deactivates safely', async () => {
   const inactive = service.updateWorkCenter(wc.id, { isActive: false });
   assert.ok(!inactive.isActive);
   assert.ok(service.getWorkCenters().some((row) => row.id === wc.id && !row.isActive));
+});
+
+test('factory comparison aggregates completed-month orders in one query per site', async () => {
+  const db = await boot();
+  const branch = db.query<{ id: string; companyId: string }>(
+    'SELECT id, company_id AS companyId FROM branches WHERE company_id IS NOT NULL LIMIT 1'
+  )[0];
+  assert.ok(branch, 'test requires a company-owned branch');
+
+  const product = db.query<{ id: string }>('SELECT id FROM products LIMIT 1')[0] ?? (() => {
+    const category = db.query<{ id: string }>('SELECT id FROM categories LIMIT 1')[0];
+    const brand = db.query<{ id: string }>('SELECT id FROM brands LIMIT 1')[0];
+    db.run(
+      `INSERT INTO products (id, product_type, sku, barcode, name, category_id, brand_id, size)
+       VALUES ('factory_kpi_product', 'CERAMIC', 'FACTORY-KPI', 'FACTORY-KPI', 'Factory KPI Product', ?, ?, '60x60')`,
+      [category?.id ?? 'cat1', brand?.id ?? 'brd1']
+    );
+    return { id: 'factory_kpi_product' };
+  })();
+  const bom = db.query<{ id: string }>(
+    'SELECT id FROM bills_of_materials WHERE product_id = ? LIMIT 1',
+    [product.id]
+  )[0] ?? (() => {
+    db.run(
+      `INSERT INTO bills_of_materials (id, product_id, name, status, created_by)
+       VALUES ('factory_kpi_bom', ?, 'Factory KPI BOM', 'ACTIVE', ?)`,
+      [product.id, admin.id]
+    );
+    return { id: 'factory_kpi_bom' };
+  })();
+
+  const today = localDateString();
+  db.run(
+    `INSERT INTO sites (id, company_id, branch_id, code, name, site_type, is_active)
+     VALUES ('factory_kpi_site_a', ?, ?, 'FKPI-A', 'Factory KPI Site A', 'PLANT', 1),
+            ('factory_kpi_site_b', ?, ?, 'FKPI-B', 'Factory KPI Site B', 'PLANT', 1)`,
+    [branch.companyId, branch.id, branch.companyId, branch.id]
+  );
+  db.run(
+    `INSERT INTO production_orders
+       (id, order_number, product_id, bom_id, quantity, status, branch_id, company_id, site_id, created_by, completed_at)
+     VALUES ('factory_kpi_completed', 'FKPI-ORDER', ?, ?, 1, 'COMPLETED', ?, ?, 'factory_kpi_site_a', ?, ?)`,
+    [product.id, bom.id, branch.id, branch.companyId, admin.id, `${today}T12:00:00`]
+  );
+
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'http://localhost',
+    pretendToBeVisual: true,
+  });
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: dom.window });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: dom.window.document });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator });
+  Object.defineProperty(globalThis, 'HTMLElement', { configurable: true, value: dom.window.HTMLElement });
+  Object.defineProperty(globalThis, 'MutationObserver', { configurable: true, value: dom.window.MutationObserver });
+  Object.defineProperty(globalThis, 'getComputedStyle', {
+    configurable: true,
+    value: dom.window.getComputedStyle.bind(dom.window),
+  });
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', {
+    configurable: true,
+    writable: true,
+    value: true,
+  });
+
+  const { cleanup, fireEvent, render, screen, waitFor } = await import('@testing-library/react');
+  const React = await import('react');
+  const { MemoryRouter } = await import('react-router-dom');
+  const { ThemeContext } = await import('../src/contexts/ThemeContext.ts');
+  const { FactoryDashboardPage } = await import('../src/pages/operations/factories/FactoryDashboardPage.tsx');
+  const originalQuery = db.query;
+  const orderQueries: string[] = [];
+  (db as any).query = function (sql: string, params?: unknown[]) {
+    if (/FROM production_orders o\b/i.test(sql) && !/production_order_materials/i.test(sql)) {
+      orderQueries.push(sql);
+    }
+    return originalQuery.call(db, sql, params);
+  };
+
+  try {
+    render(React.createElement(
+      ThemeContext.Provider,
+      {
+        value: {
+          settings: {},
+          mode: 'light',
+          resolvedMode: 'light',
+          isDark: false,
+          setMode: () => {},
+          toggleMode: () => {},
+          refresh: () => {},
+          applyBrand: () => {},
+        },
+      },
+      React.createElement(
+        MemoryRouter,
+        null,
+        React.createElement(FactoryDashboardPage)
+      )
+    ));
+    const selector = await screen.findByRole('combobox', { name: 'المصنع:' });
+    await waitFor(() => {
+      assert.ok(Array.from((selector as HTMLSelectElement).options)
+        .some((option) => option.value === '__ALL__'));
+    });
+    await waitFor(() => {
+      assert.equal((screen.getByRole('button', { name: 'تحديث' }) as HTMLButtonElement).disabled, false);
+    });
+    const plantCount = Array.from((selector as HTMLSelectElement).options)
+      .filter((option) => option.value && option.value !== '__ALL__').length;
+    orderQueries.length = 0;
+
+    fireEvent.change(selector, { target: { value: '__ALL__' } });
+    await screen.findByText('مقارنة المصانع — المؤشرات التشغيلية');
+
+    const siteRow = screen.getByText('Factory KPI Site A').closest('tr');
+    assert.equal(siteRow?.querySelectorAll('td')[4]?.textContent, '1');
+    assert.equal(
+      orderQueries.length,
+      plantCount,
+      'each plant should use one production-order aggregate, not a second completed-order scan'
+    );
+  } finally {
+    cleanup();
+    db.query = originalQuery;
+    dom.window.close();
+  }
 });

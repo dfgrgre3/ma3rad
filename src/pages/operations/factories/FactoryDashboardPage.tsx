@@ -148,35 +148,28 @@ export const FactoryDashboardPage: React.FC = () => {
       : 'wc.site_id = ?';
     const wcParams = site.branchId ? [site.id, site.branchId] : [site.id];
 
-      const orderStats = db.query<{ status: string; n: number; late: number }>(
-        `SELECT o.status AS status, COUNT(*) AS n,
-                SUM(CASE WHEN o.due_date IS NOT NULL AND o.due_date < ? AND o.status NOT IN ('COMPLETED','CANCELLED') THEN 1 ELSE 0 END) AS late
+      const orderStats = db.query<{
+        openOrders: number;
+        inProgress: number;
+        lateOrders: number;
+        completedThisMonth: number;
+      }>(
+        `SELECT
+           SUM(CASE WHEN o.status NOT IN ('COMPLETED','CANCELLED') THEN 1 ELSE 0 END) AS openOrders,
+           SUM(CASE WHEN o.status = 'IN_PROGRESS' THEN 1 ELSE 0 END) AS inProgress,
+           SUM(CASE WHEN o.due_date IS NOT NULL AND o.due_date < ?
+                         AND o.status NOT IN ('COMPLETED','CANCELLED') THEN 1 ELSE 0 END) AS lateOrders,
+           SUM(CASE WHEN o.status = 'COMPLETED'
+                         AND substr(COALESCE(o.completed_at, o.updated_at), 1, 7) = ?
+                    THEN 1 ELSE 0 END) AS completedThisMonth
          FROM production_orders o
-         WHERE ${orderScope}
-         GROUP BY o.status`,
-        [today, ...orderParams]
-      );
-      let openOrders = 0;
-      let inProgress = 0;
-      let lateOrders = 0;
-      let completedThisMonth = 0;
-      for (const row of orderStats) {
-        const n = Number(row.n) || 0;
-        if (row.status === 'IN_PROGRESS') inProgress = n;
-        if (!['COMPLETED', 'CANCELLED'].includes(row.status)) {
-          openOrders += n;
-          lateOrders += Number(row.late) || 0;
-        }
-        if (row.status === 'COMPLETED') {
-          const done = db.query<{ n: number }>(
-            `SELECT COUNT(*) AS n FROM production_orders o
-             WHERE ${orderScope} AND o.status = 'COMPLETED'
-               AND substr(COALESCE(o.completed_at, o.updated_at), 1, 7) = ?`,
-            [...orderParams, monthPrefix]
-          )[0];
-          completedThisMonth = Number(done?.n) || 0;
-        }
-      }
+         WHERE ${orderScope}`,
+        [today, monthPrefix, ...orderParams]
+      )[0];
+      const openOrders = Number(orderStats?.openOrders) || 0;
+      const inProgress = Number(orderStats?.inProgress) || 0;
+      const lateOrders = Number(orderStats?.lateOrders) || 0;
+      const completedThisMonth = Number(orderStats?.completedThisMonth) || 0;
 
       const downtime = db.query<{ minutes: number; events: number }>(
         `SELECT COALESCE(SUM(d.minutes), 0) AS minutes, COUNT(*) AS events

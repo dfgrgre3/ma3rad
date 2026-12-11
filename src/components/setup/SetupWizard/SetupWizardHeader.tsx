@@ -5,14 +5,15 @@ import { STEPS } from './setupConstants';
 interface SetupWizardHeaderProps {
   step: number;
   welcomeMessage?: string;
+  preEntry?: boolean;
 }
 
-export const SetupWizardHeader: React.FC<SetupWizardHeaderProps> = ({ step, welcomeMessage }) => (
-  <header className="shrink-0 bg-gradient-to-l from-primary to-primary px-4 py-4 text-white sm:px-6 sm:py-5">
+export const SetupWizardHeader: React.FC<SetupWizardHeaderProps> = ({ step, welcomeMessage, preEntry = false }) => (
+  <header className="shrink-0 bg-gradient-to-l from-primary to-success px-4 py-4 text-white sm:px-6 sm:py-5">
     {welcomeMessage && (
       <div className="mb-3 rounded-lg border border-white/20 bg-surface/10 p-3 text-xs text-white">
         <div className="flex items-start gap-2">
-          <Info className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          <Info className="h-4 w-4 shrink-0 text-white/90" aria-hidden="true" />
           <p className="leading-relaxed">{welcomeMessage}</p>
         </div>
       </div>
@@ -24,15 +25,24 @@ export const SetupWizardHeader: React.FC<SetupWizardHeaderProps> = ({ step, welc
         </div>
         <div className="min-w-0">
           <h1 className="truncate text-base font-black sm:text-lg">إعداد نظام ERP</h1>
-          <p className="truncate text-[11px] text-primary sm:text-xs">خصص النظام لنشاط معرضك قبل بدء العمل</p>
+          <p className="truncate text-xs text-white/85 sm:text-sm">
+            {preEntry ? 'إعداد أول مرة قبل الدخول إلى النظام' : 'خصص النظام لنشاط معرضك قبل بدء العمل'}
+          </p>
         </div>
       </div>
-      <span
-        className="shrink-0 rounded-full border border-white/25 bg-surface/10 px-2.5 py-1 text-[10px] font-bold sm:text-[11px]"
-        aria-live="polite"
-      >
-        الخطوة {step + 1} من {STEPS.length}
-      </span>
+      <div className="flex shrink-0 flex-col items-end gap-1">
+        {preEntry && (
+          <span className="rounded-full border border-white/25 bg-surface/10 px-2 py-0.5 text-[9px] font-bold sm:text-[10px]">
+            إعداد لمرة واحدة
+          </span>
+        )}
+        <span
+          className="rounded-full border border-white/25 bg-surface/10 px-2.5 py-1 text-[10px] font-bold sm:text-[11px]"
+          aria-live="polite"
+        >
+          الخطوة {step + 1} من {STEPS.length}
+        </span>
+      </div>
     </div>
 
     <div className="mt-4">
@@ -50,7 +60,7 @@ export const SetupWizardHeader: React.FC<SetupWizardHeaderProps> = ({ step, welc
           return (
             <div
               key={item.label}
-              className={`flex min-w-0 items-center gap-1 text-[10px] font-semibold ${reached ? 'text-white' : 'text-primary/70'}`}
+              className={`flex min-w-0 items-center gap-1 text-xs font-semibold ${reached ? 'text-white' : 'text-white/70'}`}
             >
               {index < step ? (
                 <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -62,7 +72,7 @@ export const SetupWizardHeader: React.FC<SetupWizardHeaderProps> = ({ step, welc
           );
         })}
       </div>
-      <p className="mt-2 text-[11px] font-semibold text-primary sm:hidden" aria-live="polite">
+      <p className="mt-2 text-sm font-bold text-white/95 sm:hidden" aria-live="polite">
         {STEPS[step].label}
       </p>
     </div>

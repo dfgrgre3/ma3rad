@@ -1,12 +1,16 @@
 import './integration.setup.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { DatabaseManager } from '../src/database/repositories/databaseManager.ts';
 import { AuthService } from '../src/services/domains/auth/AuthService.ts';
 import { BranchAccessService } from '../src/services/domains/auth/BranchAccessService.ts';
 import { PermissionService } from '../src/services/domains/auth/PermissionService.ts';
 import { ProductService } from '../src/services/domains/products/ProductService.ts';
 import { ManufacturingService } from '../src/services/domains/manufacturing/ManufacturingService.ts';
+import type { RoutedManufacturingService } from '../src/services/domains/manufacturing/manufacturingLanOps.ts';
+import type { ProductionScheduleRow } from '../src/services/domains/manufacturing/ManufacturingService/types.ts';
+import type { ManufacturingData } from '../src/pages/manufacturing/manufacturing/manufacturingShared.ts';
 import { ModuleRegistryService } from '../src/services/domains/config/ModuleRegistryService.ts';
 import { localDateString } from '../src/utils/shared/date.ts';
 import type { User } from '../src/types/auth/identity.ts';
@@ -943,4 +947,78 @@ test('production lines group work centers within the same branch', async () => {
   );
   // Clearing the assignment works.
   assert.equal(service.updateWorkCenter(wc.id, { productionLineId: null }).productionLineId, null);
+});
+
+test('schedule simulations are cleared when switching factory sites', async () => {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'http://localhost',
+    pretendToBeVisual: true,
+  });
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: dom.window });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: dom.window.document });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator });
+  Object.defineProperty(globalThis, 'HTMLElement', { configurable: true, value: dom.window.HTMLElement });
+  Object.defineProperty(globalThis, 'MutationObserver', { configurable: true, value: dom.window.MutationObserver });
+  Object.defineProperty(globalThis, 'getComputedStyle', {
+    configurable: true,
+    value: dom.window.getComputedStyle.bind(dom.window),
+  });
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', {
+    configurable: true,
+    writable: true,
+    value: true,
+  });
+
+  const { cleanup, fireEvent, render, screen, waitFor } = await import('@testing-library/react');
+  const React = await import('react');
+  const { ScheduleTab } = await import('../src/pages/manufacturing/manufacturing/tabs/ScheduleTab.tsx');
+  const staleSchedule: ProductionScheduleRow = {
+    operationId: 'site-a-operation',
+    orderId: 'site-a-order',
+    orderNumber: 'SITE-A-ORDER',
+    quantity: 1,
+    orderStatus: 'PLANNED',
+    priority: 'MEDIUM',
+    dueDate: null,
+    workCenterId: 'site-a-center',
+    sequence: 0,
+    plannedMinutes: 30,
+    actualMinutes: 0,
+    operationStatus: 'PENDING',
+    queuePosition: 1,
+    cumulativeMinutesBefore: 0,
+    startOffsetMinutes: 0,
+    finishOffsetMinutes: 30,
+    estimatedStartDate: '2026-12-11',
+    estimatedFinishDate: '2026-12-11',
+  };
+  const service = {
+    getProductionSchedule: (options?: { aps?: boolean; siteId?: string }) =>
+      options?.aps && options.siteId === 'factory-a' ? [staleSchedule] : [],
+    getApsCapacityReport: () => [],
+  } as unknown as RoutedManufacturingService;
+  const data = {
+    productionSchedule: [],
+    capacityPlan: [],
+    orders: [],
+  } as ManufacturingData;
+  const props = {
+    service,
+    data,
+    reload: () => {},
+    canManage: false,
+    toast: { success: () => {}, error: () => {} },
+  };
+
+  try {
+    const view = render(React.createElement(ScheduleTab, { ...props, siteId: 'factory-a' }));
+    fireEvent.click(screen.getByRole('button', { name: 'تشغيل الجدولة APS' }));
+    await screen.findAllByText('SITE-A-ORDER');
+
+    view.rerender(React.createElement(ScheduleTab, { ...props, siteId: 'factory-b' }));
+    await waitFor(() => assert.equal(screen.queryAllByText('SITE-A-ORDER').length, 0));
+  } finally {
+    cleanup();
+    dom.window.close();
+  }
 });

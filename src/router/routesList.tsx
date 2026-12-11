@@ -92,6 +92,8 @@ export const appRoutes: RouteDef[] = [
   { path: 'branches', element: <P.BranchesPage /> },
   { path: 'factories', element: <P.FactoriesPage /> },
   { path: 'factories/dashboard', element: <P.FactoryDashboardPage /> },
+  { path: 'factories/command-center', element: <P.FactoryCommandCenterPage /> },
+  { path: 'factories/:siteId', element: <P.PlantProfilePage /> },
   { path: 'warehouses', element: <P.WarehousesPage /> },
 
   // CRM
@@ -187,6 +189,9 @@ export const appRoutes: RouteDef[] = [
   { path: 'manufacturing/forecast', element: <P.ManufacturingDemandForecastPage /> },
   { path: 'manufacturing/mrp', element: <P.ManufacturingMrpPage /> },
   { path: 'manufacturing/schedule', element: <P.ManufacturingSchedulePage /> },
+  { path: 'manufacturing/scheduling-board', element: <P.SchedulingBoardPage /> },
+  { path: 'manufacturing/subcontracting', element: <P.SubcontractingPage /> },
+  { path: 'manufacturing/engineering-changes', element: <P.EngineeringChangePage /> },
   { path: 'manufacturing/consumption', element: <P.ManufacturingConsumptionPage /> },
   { path: 'manufacturing/receipts', element: <P.ManufacturingReceiptsPage /> },
   { path: 'manufacturing/close-review', element: <P.ManufacturingCloseReviewPage /> },
@@ -262,6 +267,7 @@ export const appRoutes: RouteDef[] = [
   { path: 'restaurant/reservations', element: <P.RestaurantReservationsPage /> },
   { path: 'restaurant/delivery', element: <P.RestaurantDeliveryPage /> },
   { path: 'restaurant/delivery/dispatch', element: <P.RestaurantDispatchPage /> },
+  { path: 'restaurant/external-delivery', element: <P.RestaurantExternalDeliveryPage /> },
   { path: 'restaurant/customers', element: <P.RestaurantCustomersPage /> },
   { path: 'restaurant/loyalty', element: <P.RestaurantLoyaltyPage /> },
   { path: 'restaurant/coupons', element: <P.RestaurantCouponsPage /> },
@@ -270,6 +276,7 @@ export const appRoutes: RouteDef[] = [
   { path: 'restaurant/reports', element: <P.RestaurantReportsPage /> },
   { path: 'restaurant/settings', element: <P.RestaurantSettingsPage /> },
   { path: 'restaurant/settings/stock-policy', element: <P.StockPolicySettings /> },
+  { path: 'restaurant/integrations', element: <P.RestaurantIntegrationsPage /> },
 
   // Reports
   { path: 'reports', element: <P.ReportsHubPage /> },

@@ -42,7 +42,7 @@ const getBoxesCount = (product: Product | undefined, quantity: number): number =
   return Number((quantity / (product?.metersPerBox || 1.44)).toFixed(2));
 };
 
-export const PurchasesView: React.FC = () => {
+export const PurchasesView: React.FC = React.memo(() => {
   const purchaseDoc = useDocElements('/doc/purchase_invoice');
   const hideColLanded = useActivityElementHidden('col-landed', '/purchases');
   const hideColPaid = useActivityElementHidden('col-paid', '/purchases');
@@ -408,4 +408,4 @@ export const PurchasesView: React.FC = () => {
       )}
     </div>
   );
-};
+});

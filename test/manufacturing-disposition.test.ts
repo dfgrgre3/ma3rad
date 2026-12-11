@@ -64,3 +64,35 @@ test('quality disposition rejects invalid disposition', async () => {
   const check = service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL', quantityRejected: 1 });
   assert.throws(() => service.recordQualityDisposition(check.id, 'NOPE' as any, 1), /قرار المعالجة غير صالح/);
 });
+
+test('quality disposition cannot process more than rejected quantity cumulatively', async () => {
+  await boot();
+  const service = new ManufacturingService();
+  const { orderId, productId } = createOrderWithStock(service);
+  const check = service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL', quantityRejected: 2 });
+  const db = DatabaseManager.getInstance();
+
+  assert.throws(
+    () => service.recordQualityDisposition(check.id, 'SCRAP', 3),
+    /تتجاوز الكمية المرفوضة/
+  );
+  assert.equal(Number(db.query<{ q: number }>(
+    `SELECT quantity_m2 AS q FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = ?`,
+    [productId]
+  )[0]?.q), 5);
+
+  const partial = service.recordQualityDisposition(check.id, 'SCRAP', 1);
+  assert.equal(partial.dispositionQty, 1);
+  assert.throws(
+    () => service.recordQualityDisposition(check.id, 'REWORK', 1),
+    /لا يمكن تغيير قرار المعالجة/
+  );
+  assert.throws(
+    () => service.recordQualityDisposition(check.id, 'SCRAP', 2),
+    /تتجاوز الكمية المرفوضة/
+  );
+  assert.equal(Number(db.query<{ q: number }>(
+    `SELECT quantity_m2 AS q FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = ?`,
+    [productId]
+  )[0]?.q), 4);
+});

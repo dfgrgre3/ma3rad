@@ -56,6 +56,8 @@ export interface BillOfMaterials {
   id: string;
   productId: string;
   productName?: string;
+  /** Branch this BOM applies to; NULL means the recipe is shared by every branch. */
+  branchId?: string | null;
   name: string;
   version: string;
   status: BomStatus;
@@ -244,6 +246,8 @@ export interface ProductionOrderCost {
   overheadCost?: number;
   /** Metered utility energy cost allocated by operation run minutes. */
   energyCost?: number;
+  /** تكلفة عقود التشغيل الخارجي (خدمات مقاولي الباطن) المستلمة أو المغلقة — تكلفة فعلية. */
+  subcontractCost: number;
   totalCost: number;
   costPerUnit: number;
   /** Planned standard cost: planned material qty × cost price + planned minutes × rates. */

@@ -93,7 +93,7 @@ export interface PosCheckoutPanelProps {
   setDeliveryScheduledAt?: (value: string) => void;
 }
 
-export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
+export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = React.memo(({
   cartLength,
   cartQuantitySummary,
   lineSubtotal,
@@ -637,4 +637,4 @@ export const PosCheckoutPanel: React.FC<PosCheckoutPanelProps> = ({
     </div>
   </div>
   );
-};
+});

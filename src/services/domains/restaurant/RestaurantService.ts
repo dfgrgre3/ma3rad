@@ -938,14 +938,17 @@ export class RestaurantService {
     const actor = this.requirePermission('restaurant.orders.create');
     PermissionService.require(actor, 'restaurant.view');
     const branchId = this.resolveOrderBranch(input, actor);
-    const customer = this.db.query<{ id: string }>(
+    // The walk-in customer is the caller's job to supply, but a missing id must
+    // surface as the friendly error below rather than as a driver bind failure.
+    const customerId = input.customerId?.trim() || null;
+    const customer = customerId ? this.db.query<{ id: string }>(
       `SELECT c.id FROM customers c
        WHERE c.id = ?
          AND (c.company_id IS NULL OR c.company_id = (
            SELECT b.company_id FROM branches b WHERE b.id = ?
          ))`,
-      [input.customerId, branchId]
-    )[0];
+      [customerId, branchId]
+    )[0] : undefined;
     if (!customer) throw new Error('العميل غير موجود.');
 
     if (input.tableId) {
@@ -1001,7 +1004,7 @@ export class RestaurantService {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, orderNumber, branchId, input.tableId || null, input.serviceMode, channel,
           input.guestName?.trim() || null, input.guestPhone?.trim() || null,
-          input.customerId,
+          customerId,
           input.warehouseId, input.waiterId || actor.id, input.guestCount ?? 1,
           input.notes?.trim() || null, input.deliveryZone?.trim() || null,
           input.deliveryAddress?.trim() || null, input.deliveryPhone?.trim() || null,
@@ -1740,16 +1743,20 @@ export class RestaurantService {
     item: RestaurantOrderItem & { warehouseId: string; branchId: string; productType: string; baseUnit: string },
     _actor: ReturnType<typeof AuthService.requireAuth>
   ): void {
+    // A recipe customised per branch has its own mirror BOM; prefer it over the
+    // company-wide one so the kitchen consumes what this branch actually serves.
     const bom = this.db.query<{ id: string }>(
       `SELECT id FROM bills_of_materials
-       WHERE product_id = ? AND status = 'ACTIVE'
-       ORDER BY created_at DESC LIMIT 1`,
-      [item.productId]
+       WHERE product_id = ? AND status = 'ACTIVE' AND (branch_id = ? OR branch_id IS NULL)
+       ORDER BY CASE WHEN branch_id = ? THEN 0 ELSE 1 END, created_at DESC
+       LIMIT 1`,
+      [item.productId, item.branchId, item.branchId]
     )[0];
     if (!bom) return;
-    if (isServiceProduct({ productType: item.productType, baseUnit: item.baseUnit } as any)) {
-      throw new Error('أصناف الوصفات يجب أن تتبع مخزون المنتجات، ولا يمكن تصنيع صنف خدمة.');
-    }
+    // A service item has no stock movement, so it can never be produced: its
+    // ingredients are deducted from the recipe at billing instead. (A BOM left on a
+    // service item from an older version is ignored rather than stalling the kitchen.)
+    if (isServiceProduct({ productType: item.productType, baseUnit: item.baseUnit } as any)) return;
     ModuleRegistryService.assertModuleEnabled('manufacturing');
     let productionOrderId = item.productionOrderId;
     if (!productionOrderId) {

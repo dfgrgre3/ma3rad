@@ -100,6 +100,8 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/branches', all: ['branches.view'] },
   { path: '/factories', any: ['branches.view', 'ui.branches.factories.view'] },
   { path: '/factories/dashboard', any: ['branches.view', 'ui.branches.factories.view', 'manufacturing.view', 'operations.view'] },
+  { path: '/factories/command-center', any: ['branches.view', 'ui.branches.factories.view', 'manufacturing.view', 'operations.view'] },
+  { path: '/factories/:siteId', any: ['branches.view', 'ui.branches.factories.view', 'manufacturing.view', 'operations.view'] },
   { path: '/warehouses', all: ['warehouses.view'] },
 
   // علاقات العملاء
@@ -173,6 +175,9 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/manufacturing', all: ['manufacturing.view'] },
   { path: '/manufacturing/shop-floor', any: ['manufacturing.view', 'manufacturing.orders.execute'] },
   { path: '/manufacturing/routing', all: ['manufacturing.view'] },
+  { path: '/manufacturing/scheduling-board', any: ['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view'] },
+  { path: '/manufacturing/subcontracting', any: ['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view'] },
+  { path: '/manufacturing/engineering-changes', any: ['manufacturing.view', 'manufacturing.quality.view', 'manufacturing.bom.view'] },
   {
     path: '/operations/shifts',
     any: ['operations.view', 'cashier.view', 'employees.attendance.view', 'manufacturing.view'],
@@ -271,6 +276,8 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/restaurant/tables', any: ['restaurant.manage', 'restaurant.view'] },
   { path: '/restaurant/reservations', any: ['restaurant.reservations.manage', 'restaurant.view'] },
   { path: '/restaurant/delivery/dispatch', any: ['restaurant.delivery.manage', 'restaurant.view'] },
+  { path: '/restaurant/external-delivery', any: ['restaurant.delivery.manage', 'restaurant.view'] },
+  { path: '/restaurant/integrations', any: ['restaurant.settings.manage', 'restaurant.manage', 'restaurant.view'] },
   { path: '/restaurant/delivery', any: ['restaurant.delivery.manage', 'restaurant.view'] },
   { path: '/restaurant/customers', any: ['restaurant.view', 'restaurant.manage'] },
   { path: '/restaurant/loyalty', any: ['restaurant.loyalty.manage', 'restaurant.view'] },

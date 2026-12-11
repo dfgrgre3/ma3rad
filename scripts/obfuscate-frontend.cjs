@@ -6,31 +6,33 @@ const JavaScriptObfuscator = require('javascript-obfuscator');
 
 const OBFUSCATOR_OPTIONS = {
   compact: true,
-  controlFlowFlattening: true,
-  controlFlowFlatteningThreshold: 0.05,
+  // Control-flow flattening, string splitting, object-key transforms and
+  // numeric expression rewriting inflate the bundle ~4x and slow every page.
+  // Keeping identifier renaming + the string array preserves IP protection at
+  // a fraction of the size (measured ~1.84x instead of ~4x on vendor-react).
+  controlFlowFlattening: false,
   deadCodeInjection: false, // keep performance snappy
   debugProtection: false, // handled by Electron
   disableConsoleOutput: false,
   identifierNamesGenerator: 'hexadecimal',
   log: false,
-  numbersToExpressions: true,
+  numbersToExpressions: false,
   renameGlobals: false,
   selfDefending: false,
   simplify: true,
-  splitStrings: true,
-  splitStringsChunkLength: 10,
+  splitStrings: false,
   stringArray: true,
-  stringArrayCallsTransform: true,
-  stringArrayEncoding: ['base64'],
-  stringArrayIndexShift: true,
+  stringArrayCallsTransform: false,
+  stringArrayEncoding: ['none'],
+  stringArrayIndexShift: false,
   stringArrayRotate: true,
-  stringArrayShuffle: true,
+  stringArrayShuffle: false,
   stringArrayWrappersCount: 1,
-  stringArrayWrappersChainedCalls: true,
+  stringArrayWrappersChainedCalls: false,
   stringArrayWrappersParametersMaxCount: 4,
   stringArrayWrappersType: 'function',
-  stringArrayThreshold: 0.5,
-  transformObjectKeys: true,
+  stringArrayThreshold: 0.3,
+  transformObjectKeys: false,
   unicodeEscapeSequence: false,
 };
 

@@ -11,6 +11,7 @@ interface UseSetupDraftSaverArgs {
   businessConfig: BusinessConfiguration;
   options: SetupOptions;
   setDraftSaveError: (error: string | null) => void;
+  setDraftSaveStatus: (status: 'saving' | 'saved' | 'error') => void;
 }
 
 export function useSetupDraftSaver({
@@ -20,12 +21,14 @@ export function useSetupDraftSaver({
   businessConfig,
   options,
   setDraftSaveError,
+  setDraftSaveStatus,
 }: UseSetupDraftSaverArgs) {
   const draftSaveVersion = useRef(0);
 
   useEffect(() => {
     if (saving) return;
     const version = ++draftSaveVersion.current;
+    setDraftSaveStatus('saving');
     const timer = setTimeout(() => {
       try {
         const db = DatabaseManager.getInstance();
@@ -34,20 +37,25 @@ export function useSetupDraftSaver({
           [SETUP_DRAFT_KEY, JSON.stringify({ version: 1, step, form, businessConfig, options })],
         );
         void db.flush().then(() => {
-          if (draftSaveVersion.current === version) setDraftSaveError(null);
+          if (draftSaveVersion.current === version) {
+            setDraftSaveError(null);
+            setDraftSaveStatus('saved');
+          }
         }).catch((error) => {
           console.error('Could not persist the setup draft:', error);
           if (draftSaveVersion.current === version) {
+            setDraftSaveStatus('error');
             setDraftSaveError(error instanceof Error ? error.message : String(error));
           }
         });
       } catch (error) {
         console.error('Could not save the setup draft:', error);
         if (draftSaveVersion.current === version) {
+          setDraftSaveStatus('error');
           setDraftSaveError(error instanceof Error ? error.message : String(error));
         }
       }
     }, 500);
     return () => clearTimeout(timer);
-  }, [step, form, businessConfig, options, saving, setDraftSaveError]);
+  }, [step, form, businessConfig, options, saving, setDraftSaveError, setDraftSaveStatus]);
 }

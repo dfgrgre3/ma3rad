@@ -24,7 +24,7 @@ import { ActivityGate } from '../ui/ActivityGate';
 import { useActivityElementHidden } from '../../hooks/domains/config/useActivityUi';
 import { LocationStockPage } from '../../pages/inventory/location-stock/LocationStockPage';
 
-export const InventoryView: React.FC = () => {
+export const InventoryView: React.FC = React.memo(() => {
   const inventoryLabel = useBusinessTerm('modules.inventory');
   const newTransferLabel = useBusinessTerm('actions.newTransfer');
   const { label: businessProfileLabel } = useBusinessProfileMeta();
@@ -471,4 +471,4 @@ export const InventoryView: React.FC = () => {
       </Modal>
     </div>
   );
-};
+});

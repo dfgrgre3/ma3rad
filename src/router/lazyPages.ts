@@ -46,7 +46,7 @@ export { WarehouseLocationsPage } from './lazyPages_part02';
 export { DamageQuarantinePage } from './lazyPages_part02';
 export { InventoryReconciliationPage } from './lazyPages_part02';
 export { BranchesPage } from './lazyPages_part02';
-export { FactoriesPage } from './lazyPages_part02';
+export { FactoriesPage, FactoryCommandCenterPage, PlantProfilePage } from './lazyPages_part02';
 export { WarehousesPage } from './lazyPages_part02';
 export { FleetDashboardPage } from './lazyPages_part02';
 export { FacilityManagementPage } from './lazyPages_part02';
@@ -65,6 +65,7 @@ export { EmployeeDocumentsPage } from './lazyPages_part02';
 export { RecruitmentPage } from './lazyPages_part02';
 export { ManufacturingPage, ProductionOrderDetailPage, ShopFloorPage } from './lazyPages_part02';
 export { RoutingPage } from './lazyPages_part02';
+export { SchedulingBoardPage, SubcontractingPage, EngineeringChangePage } from './lazyPages_part02';
 export { ManufacturingOrdersPage, ManufacturingFloorPage, ManufacturingShopFloorPage, ManufacturingLinesMonitorPage, FactoryMonitorPage, ManufacturingSalesCandidatesPage, ManufacturingDemandForecastPage, ManufacturingMrpPage, ManufacturingSchedulePage, ManufacturingConsumptionPage, ManufacturingReceiptsPage, ManufacturingCloseReviewPage, ManufacturingWorkInstructionsPage, ManufacturingDowntimePage, ManufacturingWorkCentersPage, ManufacturingMachinesPage, ManufacturingBomsPage, ManufacturingTraceabilityPage, ManufacturingQualityPage, ManufacturingScrapReworkPage, ManufacturingMaintenancePage, ManufacturingHsePage, ManufacturingCostingPage } from './lazyPages_part02';
 export { HrDashboardPage } from './lazyPages_part02';
 export const HrNotificationsPage = lazy(() => import('../pages/hr/notifications/HrNotificationsPage'));
@@ -184,6 +185,7 @@ export {
   RestaurantKitchenPage, RestaurantTasksPage, RestaurantTablesPage, RestaurantMenuPage, RestaurantModifiersPage,
   RestaurantRecipesPage, RestaurantWastePage, RestaurantShiftsPage, RestaurantStaffPage, RestaurantReservationsPage, RestaurantDeliveryPage,
   RestaurantDispatchPage, RestaurantLoyaltyPage, RestaurantCustomersPage,
+  RestaurantExternalDeliveryPage, RestaurantIntegrationsPage,
   RestaurantCouponsPage, RestaurantGiftCardsPage, RestaurantFeedbackPage, RestaurantReportsPage, RestaurantSettingsPage, RestaurantAuditIntegrityPage, RestaurantProfitLeaksPage, RestaurantBranchComparisonPage, RestaurantAlertsCenterPage, RestaurantOrderAnalysisPage, RestaurantIntelligencePage, RestaurantMaintenancePage, RestaurantSupplierContractsPage, RestaurantMenuEngineeringPage, RestaurantItem360Page, RestaurantHaccpPage, RestaurantStockControlPage, RestaurantPurchasingPage, RestaurantNutritionPage, RestaurantPrepBatchesPage, RestaurantInventoryPage, RestaurantPrepPlanPage, RestaurantScheduledReportsPage,
 } from './lazyPages_part01';
 export const StockPolicySettings = moduleLazy('restaurant', () => import('../pages/restaurant/settings/StockPolicySettings').then(m => ({ default: m.StockPolicySettings })));

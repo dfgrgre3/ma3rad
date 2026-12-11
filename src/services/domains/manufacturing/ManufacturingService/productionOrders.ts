@@ -842,11 +842,12 @@ export class ProductionOrdersModule {
   }
 
   /**
-   * Capitalize accumulated direct labor and industrial overhead into finished
-   * goods when an order completes: Dr 1104 (inventory) / Cr 5202 (wages) +
-   * Cr 5206 (overhead). Idempotent per order via reference_type/reference_id;
-   * skipped when no rated minutes exist. Runs inside the caller's financial
-   * transaction so completion and posting stay atomic.
+   * Capitalize accumulated direct labor, industrial overhead and outsourced
+   * (subcontract) service cost into finished goods when an order completes:
+   * Dr 1104 (inventory) / Cr 5202 (wages) + Cr 5206 (overhead) +
+   * Cr 5217 (خدمات التشغيل الخارجي / مقاولو الباطن). Idempotent per order via
+   * reference_type/reference_id; skipped when the total is zero. Runs inside
+   * the caller's financial transaction so completion and posting stay atomic.
    */
   private postCompletionCostToLedger(db: any, actorId: string, order: ProductionOrder): void {
     const laborRows: Array<{ actualMinutes: number; costPerHour: number; overheadPerHour: number }> = db.query(
@@ -870,13 +871,31 @@ export class ProductionOrdersModule {
         * (Number(row.overheadPerHour) || 0) / 100 / 60,
       0
     ));
+    // تكلفة الخدمات الخارجية: مجموع total_cost (بالصغرى ÷ 100) لعقود التشغيل
+    // الخارجي المستلمة/المغلقة لهذا الأمر — تُرسمل مع العمالة والتكاليف غير
+    // المباشرة على حساب المخزون 1104 بدائن 5217 (5210 محجوز لحساب المياه).
+    let subcontract = 0;
+    try {
+      const subcontractRow = (db.query(
+        `SELECT COALESCE(SUM(total_cost), 0) / 100.0 AS cost
+         FROM manufacturing_subcontracts
+         WHERE production_order_id = ? AND status IN ('RECEIVED', 'CLOSED')`,
+        [order.id]
+      ) as Array<{ cost: number }>)[0];
+      subcontract = round2(Math.max(0, Number(subcontractRow?.cost || 0)));
+    } catch { /* جدول عقود التشغيل الخارجي غير متاح — تبقى التكلفة صفراً */ }
     if (labor > 0.004) credits.push({ accountCode: '5202', amount: labor });
     if (overhead > 0.004) credits.push({ accountCode: '5206', amount: overhead });
-    if (!credits.length) return;
+    if (subcontract > 0.004) credits.push({ accountCode: '5217', amount: subcontract });
+    // يُرحَّل القيد طالما وُجد أي مكوّن تكلفة (عمالة/فوقية/خدمات خارجية)، حتى
+    // لو لم توجد دقائق مسعّرة إطلاقاً.
     const total = round2(credits.reduce((sum, line) => sum + line.amount, 0));
+    if (total <= 0.004) return;
     postLedgerEntry(db.getDatabase(), {
       date: localDateString(),
-      description: `تكلفة عمالة وفوقية لأمر إنتاج ${order.orderNumber}`,
+      description: subcontract > 0.004
+        ? `تكلفة عمالة وفوقية وخدمات تشغيل خارجي لأمر إنتاج ${order.orderNumber}`
+        : `تكلفة عمالة وفوقية لأمر إنتاج ${order.orderNumber}`,
       referenceType: 'PRODUCTION_COMPLETION_COST',
       referenceId: order.id,
       createdBy: actorId,

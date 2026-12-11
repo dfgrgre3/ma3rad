@@ -1,6 +1,7 @@
 import type { Database } from 'sql.js';
 import type { MigrationReport } from '../../migrations';
 import { DEFAULT_BRANCH_ID } from '../../migrations/settings';
+import { DEFAULT_ADMIN_SEED_HASH, FIRST_RUN_SETUP_ELIGIBILITY_KEY } from '../../../config/setupLifecycle';
 import type { DatabaseManager } from '../databaseManager';
 import { DB_STORAGE_KEY } from './constants';
 import type { DatabaseFileApi } from './constants';
@@ -393,7 +394,7 @@ function seedInitialData(host: DatabaseManager): void {
 
   // Hash admin default password (admin123)
   // Pre-computed hash for 'admin123' to eliminate synchronous bcrypt overhead during initial startup:
-  const adminHash = '$2a$10$uURy9H8RJQFCDiqtDkMxWewz1KO8N8Psb6xos3wzxgECbo0Yel0ra';
+  const adminHash = DEFAULT_ADMIN_SEED_HASH;
 
   // 1. Initial Admin User
   db.run(`
@@ -470,4 +471,9 @@ function seedInitialData(host: DatabaseManager): void {
       VALUES (?, ?, ?)
     `, [id, name, desc]);
   }
+
+  db.run(
+    'INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)',
+    [FIRST_RUN_SETUP_ELIGIBILITY_KEY, '1'],
+  );
 }

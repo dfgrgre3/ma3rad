@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { DataTable } from '../../components/ui/DataTable';
 import { Link } from 'react-router-dom';
 import {
@@ -24,12 +24,35 @@ import {
   Rocket,
   Sparkles,
   RefreshCw,
+  LayoutDashboard,
+  Settings,
+  Save,
+  RotateCcw,
+  Eye,
+  EyeOff,
+  Grid,
+  Layers,
+  BarChart3,
+  PieChart,
+  Zap,
+  Crown,
+  Repeat,
+  AlertOctagon,
+  Hourglass,
+  HeartPulse,
+  UserMinus,
+  LineChart,
+  Gauge,
+  BadgeCheck,
+  CircleDollarSign,
+  TrendingDown,
 } from 'lucide-react';
-import type { PlatformPayment } from '../../services/domains/platform/platformTypes';
+import type { PlatformPayment, PlatformTimeSeriesPoint } from '../../services/domains/platform/platformTypes';
 import { usePlatformDashboardData } from './dashboard/usePlatformDashboardData';
 import { PeriodSelector } from './components/Charts';
 import { PlatformQuickCommandBar } from './components/PlatformQuickCommandBar';
 import {
+  BILLING_CYCLE_LABELS,
   CHANNEL_LABELS,
   ENTITY_LABELS,
   PLATFORM_STATUS_LABELS,
@@ -42,6 +65,10 @@ import {
   formatMoney,
   formatNumber,
 } from './components/PlatformUI';
+import { PlatformDashboardBuilder, type DashboardLayout, type WidgetConfig, WIDGET_TEMPLATES } from './components/DashboardBuilder';
+import { PlatformUserPlatformPanel } from './components/PlatformUserPlatformPanel';
+import { PlatformControlCenterGrid } from './components/PlatformControlCenterGrid';
+import { AdvancedLineChart, AdvancedBarChart, AdvancedPieChart, AdvancedComposedChart, ChartContainer, KpiTrendCard, MetricComparisonCard } from './components/RechartsComponents';
 
 const TONES = {
   default: { icon: 'bg-surface-sunken text-ink-secondary', bar: 'bg-line-strong' },
@@ -108,10 +135,62 @@ const ALERT_TONES = {
   success: { wrap: 'border-success-border bg-success-soft', icon: 'bg-success-soft text-success', title: 'text-success', text: 'text-success' },
 } as const;
 
+const MONTH_DISPLAY = new Intl.DateTimeFormat('ar-EG', { month: 'short' });
+
+/** Human-friendly label for `YYYY-MM` period keys; other keys pass through unchanged. */
+function monthLabel(period: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(period);
+  if (!match) return period;
+  return `${MONTH_DISPLAY.format(new Date(Number(match[1]), Number(match[2]) - 1, 1))} ${match[1].slice(-2)}`;
+}
+
+/** Attach display labels so chart axes read naturally (falls back to the raw period). */
+const withDisplayLabels = (series: PlatformTimeSeriesPoint[]): PlatformTimeSeriesPoint[] =>
+  series.map((point) => (point.label && point.label !== point.period ? point : { ...point, label: monthLabel(point.period) }));
+
+/** Roll possibly-daily series into monthly buckets so mixed-granularity series share one axis. */
+const monthlyRollup = (series: PlatformTimeSeriesPoint[]): PlatformTimeSeriesPoint[] => {
+  const buckets = new Map<string, number>();
+  for (const point of series) {
+    const match = /^(\d{4}-\d{2})/.exec(point.period);
+    if (!match) return withDisplayLabels(series);
+    buckets.set(match[1], (buckets.get(match[1]) ?? 0) + point.value);
+  }
+  return Array.from(buckets.entries())
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([period, value]) => ({ period, value, label: monthLabel(period) }));
+};
+
+/** Long series become unreadable on one axis — collapse anything beyond a month of points. */
+const adaptSeries = (series: PlatformTimeSeriesPoint[]): PlatformTimeSeriesPoint[] =>
+  series.length > 31 ? monthlyRollup(series) : withDisplayLabels(series);
+
+/** Union of the periods covered by the given series — the shared base for composed charts. */
+const mergeSeriesPeriods = (...series: PlatformTimeSeriesPoint[][]): PlatformTimeSeriesPoint[] => {
+  const seen = new Map<string, PlatformTimeSeriesPoint>();
+  for (const current of series) {
+    for (const point of current) {
+      if (!seen.has(point.period)) seen.set(point.period, point);
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => (a.period < b.period ? -1 : a.period > b.period ? 1 : 0));
+};
+
 export const PlatformDashboardPage: React.FC = () => {
   const [period, setPeriod] = React.useState<string>('30d');
+  const [builderMode, setBuilderMode] = useState(false);
+  const [customLayout, setCustomLayout] = useState<DashboardLayout>({
+    widgets: [],
+    gridColumns: 4,
+    rowHeight: 120,
+    gap: 16,
+  });
   const { data, isCentral, loading, error, lastUpdated, reload } = usePlatformDashboardData(period, '');
   const overview = data?.overview ?? null;
+  const extras = data?.extras ?? null;
+  const bp = data?.bp;
+  const cm = data?.cm;
+  const lm = data?.lm;
 
   // Auto-refresh every 60 seconds (skip while the tab is hidden)
   React.useEffect(() => {
@@ -138,6 +217,138 @@ export const PlatformDashboardPage: React.FC = () => {
   const maxModuleAdoption = Math.max(1, ...overview.moduleUsage.map((item) => item.licenseCount));
   const severityOrder: Record<string, number> = { danger: 0, warning: 1, info: 2, success: 3 };
   const alerts = [...overview.alerts].sort((a, b) => (severityOrder[a.severity] ?? 9) - (severityOrder[b.severity] ?? 9));
+
+  // ── Analytics series (charts) ──────────────────────────────────────────────
+  const revenueSeries = adaptSeries(extras?.revenueSeries ?? []);
+  const mrrSeries = adaptSeries(bp?.timeSeries?.mrr ?? []);
+  const arrSeries = adaptSeries(bp?.timeSeries?.arr ?? []);
+  const newCustomersSeries = adaptSeries(extras?.newCustomersSeries ?? []);
+  const churnedSeries = adaptSeries(cm?.timeSeries?.churnedCustomers ?? []);
+  const activationSeries = adaptSeries(lm?.timeSeries?.activations ?? []);
+  const failedActivationSeries = adaptSeries(lm?.timeSeries?.failedActivations ?? []);
+
+  const revenueChartSeries: Array<{ key: string; label: string; data: PlatformTimeSeriesPoint[]; color?: string; type?: 'line' | 'area' | 'bar' }> = [
+    { key: 'revenue', label: 'الإيرادات', data: revenueSeries, color: '#10b981', type: 'area' },
+  ];
+  if (mrrSeries.length > 0) {
+    revenueChartSeries.push({ key: 'mrr', label: 'الإيراد الشهري المتكرر (MRR)', data: mrrSeries, color: '#3b82f6', type: 'line' });
+  }
+
+  const customerChartSeries: Array<{ key: string; label: string; data: PlatformTimeSeriesPoint[]; color?: string; type?: 'line' | 'area' | 'bar' }> = [
+    { key: 'new', label: 'عملاء جدد', data: newCustomersSeries, color: '#3b82f6' },
+  ];
+  if (churnedSeries.length > 0) {
+    customerChartSeries.push({ key: 'churned', label: 'عملاء متسربون', data: churnedSeries, color: '#ef4444' });
+  }
+
+  const activationChartSeries: Array<{ key: string; label: string; data: PlatformTimeSeriesPoint[]; color?: string; type?: 'line' | 'area' | 'bar' }> = [
+    { key: 'activations', label: 'تفعيلات ناجحة', data: activationSeries, color: '#10b981' },
+  ];
+  if (failedActivationSeries.length > 0) {
+    activationChartSeries.push({ key: 'failed', label: 'تفعيلات فاشلة', data: failedActivationSeries, color: '#ef4444' });
+  }
+
+  const composedCustomersSeries = monthlyRollup(extras?.newCustomersSeries ?? []);
+  const composedBase = mergeSeriesPeriods(monthlyRollup(extras?.revenueSeries ?? []), composedCustomersSeries);
+  const showComposed = revenueSeries.length > 0 && composedCustomersSeries.length > 0 && composedBase.length > 1;
+
+  // ── Revenue by plan (donut slices, top 5 + aggregated tail) ────────────────
+  const planSlices = overview.revenueByPlan.length > 6
+    ? [
+        ...overview.revenueByPlan.slice(0, 5).map((p) => ({ name: p.planName, value: p.revenue })),
+        { name: 'خطط أخرى', value: overview.revenueByPlan.slice(5).reduce((sum, p) => sum + p.revenue, 0) },
+      ]
+    : overview.revenueByPlan.map((p) => ({ name: p.planName, value: p.revenue }));
+
+  // ── KPI comparison cards (current vs previous period) ─────────────────────
+  const kpiCards: React.ReactNode[] = [];
+  if (bp?.revenue.total) {
+    kpiCards.push(
+      <MetricComparisonCard
+        key="bp-revenue"
+        title="إجمالي الإيرادات"
+        comparison={bp.revenue.total}
+        metricType="money"
+        icon={<Wallet className="h-4 w-4" />}
+        iconClass="bg-success-soft text-success"
+        sparklineData={revenueSeries}
+      />,
+    );
+  }
+  if (bp?.revenue.mrr) {
+    kpiCards.push(
+      <MetricComparisonCard
+        key="bp-mrr"
+        title="الإيراد الشهري المتكرر (MRR)"
+        comparison={bp.revenue.mrr}
+        metricType="money"
+        icon={<Activity className="h-4 w-4" />}
+        iconClass="bg-accent-soft text-primary"
+        sparklineData={mrrSeries}
+      />,
+    );
+  }
+  if (bp?.revenue.arr) {
+    kpiCards.push(
+      <MetricComparisonCard
+        key="bp-arr"
+        title="الإيراد السنوي المتكرر (ARR)"
+        comparison={bp.revenue.arr}
+        metricType="money"
+        icon={<CircleDollarSign className="h-4 w-4" />}
+        iconClass="bg-accent-soft text-primary"
+        sparklineData={arrSeries}
+      />,
+    );
+  }
+  if (cm?.newCustomers) {
+    kpiCards.push(
+      <MetricComparisonCard
+        key="cm-new-customers"
+        title="عملاء جدد"
+        comparison={cm.newCustomers}
+        metricType="number"
+        icon={<Users className="h-4 w-4" />}
+        iconClass="bg-accent-soft text-primary"
+        sparklineData={newCustomersSeries}
+      />,
+    );
+  }
+  if (cm?.churnRate) {
+    kpiCards.push(
+      <MetricComparisonCard
+        key="cm-churn"
+        title="معدل تسرب العملاء"
+        comparison={cm.churnRate}
+        metricType="percent"
+        icon={<TrendingDown className="h-4 w-4" />}
+        iconClass="bg-danger-soft text-danger"
+      />,
+    );
+  }
+  if (cm?.averageRevenuePerCustomer) {
+    kpiCards.push(
+      <MetricComparisonCard
+        key="cm-arpa"
+        title="متوسط الإيراد لكل عميل (ARPU)"
+        comparison={cm.averageRevenuePerCustomer}
+        metricType="money"
+        icon={<Sparkles className="h-4 w-4" />}
+        iconClass="bg-warning-soft text-warning"
+      />,
+    );
+  }
+
+  // ── Intelligence lists ─────────────────────────────────────────────────────
+  const upcomingRenewals = extras?.upcomingRenewals ?? [];
+  const renewalsValue = upcomingRenewals.reduce((sum, r) => sum + r.price, 0);
+  const strugglingSubscriptions = extras?.strugglingSubscriptions ?? [];
+  const pendingLicenses = extras?.pendingLicenses ?? [];
+  const failedActivations = extras?.failedActivations ?? [];
+  const recentSyncErrors = extras?.recentSyncErrors ?? [];
+  const apiEndpointsHealth = extras?.apiEndpointsHealth ?? [];
+  const topCustomers = extras?.topCustomers ?? [];
+  const recentlyCancelled = extras?.recentlyCancelled ?? [];
 
   return (
     <div className="space-y-5">
@@ -181,6 +392,36 @@ export const PlatformDashboardPage: React.FC = () => {
       {/* Quick Command Bar */}
       <PlatformQuickCommandBar />
 
+      {/* Unified Users Hub shortcut */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent-soft/40 p-4">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent text-white">
+            <Users className="h-5 w-5" />
+          </span>
+          <div>
+            <h3 className="text-sm font-black text-ink">مركز التحكم الموحّد في المستخدمين</h3>
+            <p className="mt-0.5 text-[11px] text-muted">
+              فريق المنصة ومستخدمو الشركات في مكان واحد — تفعيل، إيقاف، إعادة تعيين كلمات المرور، طرد الجلسات، وإنشاء حسابات جديدة، متزامن مع {isCentral ? 'الخادم المركزي' : 'البيانات المحلية'}.
+            </p>
+          </div>
+        </div>
+        <Link
+          to="/platform/users-control"
+          className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-xs font-bold text-white transition hover:opacity-90"
+        >
+          فتح المركز
+          <ArrowLeft className="h-3.5 w-3.5" />
+        </Link>
+      </section>
+
+      {/* Live user-platform control (accounts, provisioning, sessions) */}
+      <PlatformUserPlatformPanel
+        summary={data?.userPlatform ?? null}
+        isCentral={isCentral}
+        onReload={reload}
+        loading={loading}
+      />
+
       {/* Period + refresh controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
@@ -191,6 +432,22 @@ export const PlatformDashboardPage: React.FC = () => {
           </span>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => setBuilderMode(!builderMode)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11.5px] font-semibold transition ${builderMode ? 'border-primary bg-primary/10 text-primary' : 'border-line bg-surface text-ink hover:border-primary hover:bg-primary/5'}`}
+          >
+            {builderMode ? (
+              <>
+                <Save className="h-3.5 w-3.5" />
+                حفظ التخطيط
+              </>
+            ) : (
+              <>
+                <LayoutDashboard className="h-3.5 w-3.5" />
+                تخصيص
+              </>
+            )}
+          </button>
           {lastUpdated && (
             <span className="inline-flex items-center gap-1 text-[10px] text-muted">
               {loading && <RefreshCw className="h-3 w-3 animate-spin" aria-hidden="true" />}
@@ -208,6 +465,32 @@ export const PlatformDashboardPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Dashboard Builder Mode */}
+      {builderMode && (
+        <PlatformDashboardBuilder
+          layout={customLayout}
+          onLayoutChange={setCustomLayout}
+          availableDataKeys={[
+            'revenueData',
+            'mrrData',
+            'arrData',
+            'customerData',
+            'newCustomersData',
+            'activeCustomersData',
+            'churnedCustomersData',
+            'subscriptionData',
+            'licenseData',
+            'paymentData',
+            'alertData',
+            'activityData',
+          ]}
+          isEditMode={true}
+          onSaveLayout={() => setBuilderMode(false)}
+        />
+      )}
+
+      {!builderMode && (
+        <>
       {/* Customers & revenue */}
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
@@ -311,6 +594,124 @@ export const PlatformDashboardPage: React.FC = () => {
           tone="success"
         />
       </section>
+
+      {/* Performance vs previous period */}
+      {kpiCards.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="flex items-center gap-1.5 px-1 text-[12px] font-bold text-ink">
+            <Gauge className="h-3.5 w-3.5 text-primary" />
+            الأداء مقابل الفترة السابقة
+          </h3>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{kpiCards}</div>
+        </section>
+      )}
+
+      {/* Revenue trend & plan distribution */}
+      {(revenueSeries.length > 0 || planSlices.length > 0) && (
+        <section className="grid gap-4 xl:grid-cols-3">
+          {revenueSeries.length > 0 && (
+            <Panel
+              title="تطور الإيرادات"
+              subtitle="حركة التحصيل خلال الفترة المحددة"
+              icon={<LineChart className="h-4 w-4" />}
+              iconClass="bg-success-soft text-success"
+              className="xl:col-span-2"
+            >
+              <div className="p-4">
+                <AdvancedLineChart
+                  aria-label="تطور الإيرادات"
+                  data={revenueSeries}
+                  height={260}
+                  showLegend={mrrSeries.length > 0}
+                  series={revenueChartSeries}
+                  yAxisFormatter={formatMoney}
+                />
+              </div>
+            </Panel>
+          )}
+          {planSlices.length > 0 && (
+            <Panel
+              title="توزيع الإيرادات حسب الخطة"
+              subtitle="الإيراد المتكرر لكل خطة"
+              icon={<PieChart className="h-4 w-4" />}
+              iconClass="bg-accent-soft text-primary"
+            >
+              <div className="p-4">
+                <AdvancedPieChart
+                  aria-label="توزيع الإيرادات حسب الخطة"
+                  data={planSlices}
+                  height={260}
+                  innerRadius={55}
+                  outerRadius={95}
+                  labelFormatter={formatMoney}
+                />
+              </div>
+            </Panel>
+          )}
+        </section>
+      )}
+
+      {/* Customer growth, composed view & license activations */}
+      {(showComposed || newCustomersSeries.length > 0 || activationSeries.length > 0) && (
+        <section className="grid gap-4 xl:grid-cols-3">
+          {showComposed && (
+            <Panel
+              title="الإيراد مقابل العملاء الجدد"
+              subtitle="عرض مركب لمحركي نمو المنصة"
+              icon={<BarChart3 className="h-4 w-4" />}
+              iconClass="bg-accent-soft text-primary"
+            >
+              <div className="p-4">
+                <AdvancedComposedChart
+                  aria-label="الإيراد مقابل العملاء الجدد"
+                  data={composedBase}
+                  height={260}
+                  bars={[{ key: 'revenue', label: 'الإيرادات', data: revenueSeries, color: '#10b981', yAxisId: 'left' }]}
+                  lines={[{ key: 'newCustomers', label: 'عملاء جدد', data: composedCustomersSeries, color: '#3b82f6', yAxisId: 'right' }]}
+                  yAxisFormatter={formatMoney}
+                  yAxis2Formatter={formatNumber}
+                />
+              </div>
+            </Panel>
+          )}
+          {newCustomersSeries.length > 0 && (
+            <Panel
+              title="نمو العملاء"
+              subtitle="العملاء الجدد مقابل المتسربين"
+              icon={<Users className="h-4 w-4" />}
+              iconClass="bg-accent-soft text-primary"
+            >
+              <div className="p-4">
+                <AdvancedBarChart
+                  aria-label="نمو العملاء"
+                  data={newCustomersSeries}
+                  height={260}
+                  series={customerChartSeries}
+                  showLegend={churnedSeries.length > 0}
+                />
+              </div>
+            </Panel>
+          )}
+          {activationSeries.length > 0 && (
+            <Panel
+              title="تفعيلات التراخيص"
+              subtitle="التفعيلات الناجحة مقابل الفاشلة"
+              icon={<BadgeCheck className="h-4 w-4" />}
+              iconClass="bg-warning-soft text-warning"
+            >
+              <div className="p-4">
+                <AdvancedBarChart
+                  aria-label="تفعيلات التراخيص"
+                  data={activationSeries}
+                  height={260}
+                  series={activationChartSeries}
+                  showLegend={failedActivationSeries.length > 0}
+                />
+              </div>
+            </Panel>
+          )}
+        </section>
+      )}
 
       {/* Alerts */}
       <Panel
@@ -480,6 +881,277 @@ export const PlatformDashboardPage: React.FC = () => {
         </Panel>
       </div>
 
+      {/* Business intelligence */}
+      <section className="grid gap-4 xl:grid-cols-3">
+        <Panel
+          title="أفضل العملاء"
+          subtitle="حسب الإيرادات المحصلة"
+          icon={<Crown className="h-4 w-4" />}
+          iconClass="bg-warning-soft text-warning"
+          action={
+            <Link to="/platform/tenants" className="inline-flex items-center gap-1 text-[11px] font-bold text-success hover:underline">
+              العملاء <ArrowLeft className="h-3 w-3" />
+            </Link>
+          }
+        >
+          {topCustomers.length === 0 ? (
+            <EmptyState
+              icon={<Crown className="h-5 w-5" />}
+              title="لا توجد بيانات إيرادات للعملاء"
+              description="تظهر هنا أكثر العملاء تحصيلاً عند تسجيل فواتير مدفوعة."
+            />
+          ) : (
+            <ol className="divide-y divide-line-strong">
+              {topCustomers.slice(0, 6).map((customer, index) => (
+                <li key={customer.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-[10px] font-black text-ink-secondary">
+                      {index + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-[12.5px] font-bold text-ink">{customer.name}</p>
+                      <p className="text-[10.5px] text-muted">{customer.code} · {formatNumber(customer.invoicesCount)} فاتورة</p>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-left">
+                    <p className="text-[12px] font-bold text-success">{formatMoney(customer.revenue)}</p>
+                    <StatusBadge value={customer.status} label={PLATFORM_STATUS_LABELS[customer.status] ?? customer.status} />
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Panel>
+
+        <Panel
+          title="تجديدات قادمة"
+          subtitle={`${formatNumber(upcomingRenewals.length)} تجديد · قيمة ${formatMoney(renewalsValue)}`}
+          icon={<Repeat className="h-4 w-4" />}
+          iconClass="bg-accent-soft text-primary"
+          action={
+            <Link to="/platform/subscriptions" className="inline-flex items-center gap-1 text-[11px] font-bold text-success hover:underline">
+              الاشتراكات <ArrowLeft className="h-3 w-3" />
+            </Link>
+          }
+        >
+          {upcomingRenewals.length === 0 ? (
+            <EmptyState icon={<Repeat className="h-5 w-5" />} title="لا توجد تجديدات قادمة" description="ستظهر هنا الاشتراكات النشطة التي تقترب من التجديد." />
+          ) : (
+            <ul className="divide-y divide-line-strong">
+              {upcomingRenewals.slice(0, 6).map((renewal) => (
+                <li key={renewal.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-[12.5px] font-bold text-ink">{renewal.tenantName}</p>
+                    <p className="truncate text-[10.5px] text-muted">
+                      {renewal.planName || '—'} · {formatMoney(renewal.price)} · {BILLING_CYCLE_LABELS[renewal.billingCycle] ?? renewal.billingCycle}
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-left">
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                        renewal.autoRenew
+                          ? 'border-success-border bg-success-soft text-success'
+                          : 'border-line bg-surface-sunken text-ink-secondary'
+                      }`}
+                    >
+                      {renewal.autoRenew ? 'تجديد تلقائي' : 'تجديد يدوي'}
+                    </span>
+                    <p className="mt-1 text-[10px] text-muted">{formatDate(renewal.endDate)}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel
+          title="اشتراكات متعثرة"
+          subtitle={strugglingSubscriptions.length === 0 ? 'جميع الاشتراكات سليمة' : 'متأخرة السداد — تحتاج متابعة فورية'}
+          icon={<AlertOctagon className="h-4 w-4" />}
+          iconClass="bg-danger-soft text-danger"
+          action={
+            <Link to="/platform/subscriptions" className="inline-flex items-center gap-1 text-[11px] font-bold text-success hover:underline">
+              المتابعة <ArrowLeft className="h-3 w-3" />
+            </Link>
+          }
+        >
+          {strugglingSubscriptions.length === 0 ? (
+            <EmptyState
+              icon={<CheckCircle2 className="h-5 w-5" />}
+              title="لا توجد اشتراكات متعثرة"
+              description="الاشتراكات المتأخرة السداد تظهر هنا فور وقوعها."
+            />
+          ) : (
+            <ul className="divide-y divide-line-strong">
+              {strugglingSubscriptions.slice(0, 6).map((subscription) => (
+                <li key={subscription.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-[12.5px] font-bold text-ink">{subscription.tenantName || '—'}</p>
+                    <p className="truncate text-[10.5px] text-muted">
+                      {subscription.planName || '—'} · {formatMoney(subscription.price)} · {formatNumber(subscription.seats)} مستخدم
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-left">
+                    <span className="inline-flex items-center rounded-full border border-danger-border bg-danger-soft px-2 py-0.5 text-[10px] font-bold text-danger">
+                      متأخر الدفع
+                    </span>
+                    <p className="mt-1 text-[10px] text-muted">{formatDate(subscription.endDate)}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel
+          title="تراخيص معلقة وتفعيلات فاشلة"
+          subtitle="تراخيص صدرت دون تفعيل ومحاولات تفعيل رُفضت"
+          icon={<Hourglass className="h-4 w-4" />}
+          iconClass="bg-warning-soft text-warning"
+          action={
+            <Link to="/platform/licenses" className="inline-flex items-center gap-1 text-[11px] font-bold text-success hover:underline">
+              الإدارة <ArrowLeft className="h-3 w-3" />
+            </Link>
+          }
+        >
+          {pendingLicenses.length === 0 && failedActivations.length === 0 ? (
+            <EmptyState
+              icon={<Hourglass className="h-5 w-5" />}
+              title="لا توجد تراخيص معلقة أو تفعيلات فاشلة"
+              description="جميع التراخيص الصادرة مُفعّلة بنجاح."
+            />
+          ) : (
+            <div className="grid gap-3 p-3 sm:grid-cols-2">
+              {pendingLicenses.length > 0 && (
+                <div>
+                  <p className="px-1 pb-1.5 text-[10.5px] font-bold text-muted">تراخيص معلقة ({formatNumber(pendingLicenses.length)})</p>
+                  <ul className="space-y-1.5">
+                    {pendingLicenses.slice(0, 4).map((license) => (
+                      <li key={license.id} className="rounded-lg bg-surface-muted px-2.5 py-1.5">
+                        <p className="truncate text-[11.5px] font-bold text-ink">{license.tenantName || '—'}</p>
+                        <p dir="ltr" className="truncate text-right font-mono text-[10px] text-muted">{license.licenseKey}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {failedActivations.length > 0 && (
+                <div>
+                  <p className="px-1 pb-1.5 text-[10.5px] font-bold text-danger">تفعيلات فاشلة ({formatNumber(failedActivations.length)})</p>
+                  <ul className="space-y-1.5">
+                    {failedActivations.slice(0, 4).map((activation) => (
+                      <li key={activation.id} className="rounded-lg border border-danger-border bg-danger-soft px-2.5 py-1.5">
+                        <p className="truncate text-[11.5px] font-bold text-danger">{activation.tenantName || '—'}</p>
+                        <p className="truncate text-[10px] text-danger">{activation.notes || activation.action} · {formatDateTime(activation.createdAt)}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </Panel>
+
+        <Panel
+          title="صحة التشغيل والمزامنة"
+          subtitle="أخطاء المزامنة الأخيرة وحالة نقاط النهاية"
+          icon={<HeartPulse className="h-4 w-4" />}
+          iconClass="bg-success-soft text-success"
+          action={
+            <Link to="/platform/sync" className="inline-flex items-center gap-1 text-[11px] font-bold text-success hover:underline">
+              المراقبة <ArrowLeft className="h-3 w-3" />
+            </Link>
+          }
+        >
+          {recentSyncErrors.length === 0 && apiEndpointsHealth.length === 0 ? (
+            <EmptyState
+              icon={<CheckCircle2 className="h-5 w-5" />}
+              title="تعمل المزامنة بشكل سليم"
+              description="لا توجد أخطاء مزامنة وكل نقاط النهاية تستجيب."
+            />
+          ) : (
+            <div className="space-y-3 p-3">
+              {recentSyncErrors.length > 0 && (
+                <div>
+                  <p className="px-1 text-[10.5px] font-bold text-danger">أخطاء المزامنة الأخيرة ({formatNumber(recentSyncErrors.length)})</p>
+                  <ul className="mt-1.5 space-y-1.5">
+                    {recentSyncErrors.slice(0, 4).map((syncError) => (
+                      <li
+                        key={syncError.id}
+                        className={`rounded-lg border px-2.5 py-1.5 ${
+                          syncError.resolved
+                            ? 'border-line bg-surface-muted'
+                            : 'border-danger-border bg-danger-soft'
+                        }`}
+                      >
+                        <p className={`truncate text-[11.5px] font-bold ${syncError.resolved ? 'text-ink' : 'text-danger'}`}>
+                          {syncError.deviceName} · {syncError.tenantName}
+                        </p>
+                        <p className={`truncate text-[10px] ${syncError.resolved ? 'text-muted' : 'text-danger'}`}>
+                          {syncError.error || 'خطأ غير محدد'} · {formatDateTime(syncError.occurredAt)}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {apiEndpointsHealth.length > 0 && (
+                <div>
+                  <p className="px-1 text-[10.5px] font-bold text-muted">صحة نقاط النهاية (API)</p>
+                  <ul className="mt-1 divide-y divide-line-strong">
+                    {apiEndpointsHealth.slice(0, 5).map((endpoint) => (
+                      <li key={endpoint.endpoint} className="flex items-center justify-between gap-2 py-1.5">
+                        <span dir="ltr" className="truncate font-mono text-[10.5px] text-ink">{endpoint.endpoint}</span>
+                        <span
+                          className={`shrink-0 text-[10.5px] font-bold ${
+                            endpoint.successRate >= 95 ? 'text-success' : endpoint.successRate >= 85 ? 'text-warning' : 'text-danger'
+                          }`}
+                        >
+                          {formatNumber(endpoint.successRate)}%
+                        </span>
+                        <span className="shrink-0 text-[10px] text-muted">{formatNumber(endpoint.avgResponseMs)} مللي ثانية</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </Panel>
+
+        <Panel
+          title="عملاء ألغوا مؤخراً"
+          subtitle="آخر حالات إلغاء الاشتراك على المنصة"
+          icon={<UserMinus className="h-4 w-4" />}
+          iconClass="bg-surface-sunken text-ink-secondary"
+          action={
+            <Link to="/platform/tenants" className="inline-flex items-center gap-1 text-[11px] font-bold text-success hover:underline">
+              العملاء <ArrowLeft className="h-3 w-3" />
+            </Link>
+          }
+        >
+          {recentlyCancelled.length === 0 ? (
+            <EmptyState
+              icon={<UserMinus className="h-5 w-5" />}
+              title="لا توجد إلغاءات حديثة"
+              description="يظهر هنا آخر العملاء الذين ألغوا اشتراكاتهم."
+            />
+          ) : (
+            <ul className="divide-y divide-line-strong">
+              {recentlyCancelled.slice(0, 6).map((tenant) => (
+                <li key={tenant.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-[12.5px] font-bold text-ink">{tenant.name}</p>
+                    <p className="text-[10.5px] text-muted">{tenant.code} · أُلغي {formatDate(tenant.updatedAt)}</p>
+                  </div>
+                  <StatusBadge value={tenant.status} label={PLATFORM_STATUS_LABELS[tenant.status] ?? 'ملغي'} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      </section>
+
       {/* Recent tenants & payments */}
       <div className="grid gap-4 xl:grid-cols-2">
         <Panel
@@ -502,14 +1174,22 @@ export const PlatformDashboardPage: React.FC = () => {
           ) : (
             <ul className="divide-y divide-line-strong">
               {overview.recentTenants.map((tenant) => (
-                <li key={tenant.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-[12.5px] font-bold text-ink">{tenant.name}</p>
-                    <p className="text-[10.5px] text-muted">
-                      {tenant.code} · {tenant.planName || 'بدون خطة'} · {formatDate(tenant.createdAt)}
-                    </p>
-                  </div>
-                  <StatusBadge value={tenant.status} label={PLATFORM_STATUS_LABELS[tenant.status]} />
+                <li key={tenant.id}>
+                  <Link
+                    to={`/platform/tenants/${tenant.id}`}
+                    className="flex items-center justify-between gap-3 px-4 py-3 transition hover:bg-surface-muted"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-[12.5px] font-bold text-ink">{tenant.name}</p>
+                      <p className="text-[10.5px] text-muted">
+                        {tenant.code} · {tenant.planName || 'بدون خطة'} · {formatDate(tenant.createdAt)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <StatusBadge value={tenant.status} label={PLATFORM_STATUS_LABELS[tenant.status]} />
+                      <ArrowLeft className="h-3.5 w-3.5 text-muted" />
+                    </div>
+                  </Link>
                 </li>
               ))}
             </ul>
@@ -578,6 +1258,9 @@ export const PlatformDashboardPage: React.FC = () => {
         )}
       </Panel>
 
+      {/* Full control map — every control surface in one place */}
+      <PlatformControlCenterGrid />
+
       {/* Current installation + quick actions */}
       <div className="grid gap-4 xl:grid-cols-3">
         <Panel
@@ -641,9 +1324,20 @@ export const PlatformDashboardPage: React.FC = () => {
             <Link to="/platform/product" className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-[11.5px] font-semibold text-ink hover:border-success hover:bg-success-soft">
               إدارة المنتج والمزايا <ArrowLeft className="h-3.5 w-3.5" />
             </Link>
+            <Link to="/platform/users-control" className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-[11.5px] font-semibold text-ink hover:border-success hover:bg-success-soft">
+              التحكم في المستخدمين <ArrowLeft className="h-3.5 w-3.5" />
+            </Link>
+            <Link to="/platform/user-platform-permissions" className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-[11.5px] font-semibold text-ink hover:border-success hover:bg-success-soft">
+              صفحات وصلاحيات المستخدمين <ArrowLeft className="h-3.5 w-3.5" />
+            </Link>
+            <Link to="/platform/full-control" className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-[11.5px] font-semibold text-ink hover:border-success hover:bg-success-soft">
+              التحكم في الصفحات والتحديثات <ArrowLeft className="h-3.5 w-3.5" />
+            </Link>
           </div>
         </Panel>
       </div>
+    </>
+      )}
     </div>
   );
 };

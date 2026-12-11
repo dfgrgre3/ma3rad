@@ -15,8 +15,8 @@
 
 ## ملاحظات على الفروق
 
-- **المصنع يرى بنود النقل والأسطول** (`/vehicles`، `/drivers`، `/fleet/dashboard`، `/deliveries`) لأن قائمة إخفاء عائلة التصنيع (`FAMILY_HIDDEN_PATHS.manufacturing`) لا تتضمنها. هذا يحتاج مراجعة: هل هو مقصود؟
-- **المصنع يرى `/partners` و`/promotions`** لنفس السبب.
+- ~~**المصنع يرى بنود النقل والأسطول** (`/vehicles`، `/drivers`، `/fleet/dashboard`، `/deliveries`) لأن قائمة إخفاء عائلة التصنيع (`FAMILY_HIDDEN_PATHS.manufacturing`) لا تتضمنها. هذا يحتاج مراجعة: هل هو مقصود؟~~ **تمت المراجعة**: عائلة `manufacturing` تخفي هذه المسارات، كما أُضيف `/vehicles` و`/drivers` و`/fleet/dashboard` إلى `ACTIVITY_HIDDEN_PATHS.ceramics`. **استُثني `/deliveries` عمداً**: تسجيل تسليم طلب البيع مطلوب في نشاط السيراميك (انظر `test/activity-document-spec.test.ts`).
+- ~~**المصنع يرى `/partners` و`/promotions`** لنفس السبب.~~ **تم الإصلاح**: أُضيفا إلى `ACTIVITY_HIDDEN_PATHS.ceramics`.
 - **التسميات متسقة مع العناوين في معظم الحالات:** مثال `/orders`: القائمة تعرض "طلبات البلاط" للسيراميك و"أوامر الإنتاج" للتصنيع و"طلبات الصالة" للمطاعم و"الطلبات" للتجارة العامة. عنوان الصفحة يتبع النمط نفسه.
 - **`/inventory` و`/purchasing` و`/operations` و`/crm/hub` ليست بنوداً مباشرة في القائمة** (هي مجموعات أو مسارات فرعية)، لذلك لم تظهر في جدول التسميات.
 

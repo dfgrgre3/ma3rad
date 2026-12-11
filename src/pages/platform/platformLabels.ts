@@ -31,6 +31,14 @@ export const TENANT_STATUS_TONES: Record<string, string> = {
   CANCELLED: 'bg-surface-sunken text-muted border-line',
 };
 
+/** Billing cycle → Arabic label map used by subscription/renewal displays. */
+export const BILLING_CYCLE_LABELS: Record<string, string> = {
+  MONTHLY: 'شهري',
+  QUARTERLY: 'ربع سنوي',
+  YEARLY: 'سنوي',
+  LIFETIME: 'مدى الحياة',
+};
+
 /** Broad status → Arabic label map used by tables/badges across platform pages. */
 export const PLATFORM_STATUS_LABELS: Record<string, string> = {
   TRIAL: 'تجريبي',

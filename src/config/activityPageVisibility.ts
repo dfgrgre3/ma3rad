@@ -216,7 +216,20 @@ const FAMILY_HIDDEN_PATHS: Record<string, string[]> = {
 const ACTIVITY_HIDDEN_PATHS: Record<string, string[]> = {
   // Ceramics showroom: tiles/porcelain never expire, and imported-customer
   // product tracking belongs to the import/export workflow, not a showroom.
-  ceramics: ['/inventory/expiry', '/customers/imported-products', '/customers/*/imported-products', '/retail'],
+  // Ceramics is a factory/showroom activity. It has NO transport fleet
+  // (vehicles/drivers/fleet dashboard) and no promotions or partner registry,
+  // but it DOES keep `/deliveries` because sales-order delivery registration
+  // is part of its workflow (see test/activity-document-spec.test.ts).
+  ceramics: [
+    '/inventory/expiry',
+    '/customers/imported-products', '/customers/*/imported-products',
+    '/retail',
+    '/fleet/dashboard',
+    '/vehicles',
+    '/drivers',
+    '/promotions',
+    '/partners',
+  ],
   // Supermarkets & online stores sell from the warehouse — no display floor.
   food: ['/inventory/showroom-stock'],
   ecommerce: ['/inventory/showroom-stock'],

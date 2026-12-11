@@ -8,20 +8,12 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Layers3,
   LayoutGrid,
   MonitorSmartphone,
   Package,
-  Pencil,
-  Plus,
   RotateCcw,
-  Search,
-  Settings2,
   Sparkles,
-  Star,
-  Trash2,
-  X,
 } from 'lucide-react';
 import { platformAdminService } from '../../services/domains/platform/PlatformAdminService';
 import { centralPlatformClient } from '../../services/domains/platform/CentralPlatformClient';
@@ -34,7 +26,7 @@ import { listTenantPageGroups, listTenantPages, type TenantPage, type TenantPage
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
-import { EmptyState, Field, StatusBadge, Toggle, formatMoney, inputClass } from './components/PlatformUI';
+import { inputClass } from './components/PlatformUI';
 import { useToast } from '../../components/ui/Toast';
 import {
   emptyFeatureForm,
@@ -63,6 +55,10 @@ import { PlanDetailsModal } from './PlatformPlanWizardPage/PlanDetailsModal';
 import { PagePermissionsModal, type PagePermissionDraft } from './components/access/PagePermissionsModal';
 import { PlanPreviewPanel } from './PlatformPlanWizardPage/PlanPreviewPanel';
 import { CopyFromPlanModal } from './PlatformPlanWizardPage/CopyFromPlanModal';
+import { PlanWizardStep1Modules } from './components/planWizard/PlanWizardStep1Modules';
+import { PlanWizardStep3Pages } from './components/planWizard/PlanWizardStep3Pages';
+import { FeatureFlagModal } from './components/planWizard/FeatureFlagModal';
+import { PagePickerModal } from './components/planWizard/PagePickerModal';
 
 // ─── Step indicator ────────────────────────────────────────────────────────────
 
@@ -111,121 +107,6 @@ const StepIndicator: React.FC<{ step: number }> = ({ step }) => (
     </div>
   </div>
 );
-
-// ─── Page picker modal ────────────────────────────────────────────────────────
-
-interface PagePickerModalProps {
-  open: boolean;
-  onClose: () => void;
-  title: string;
-  selected: Set<string>;
-  onChange: (next: Set<string>) => void;
-}
-
-const PagePickerModal: React.FC<PagePickerModalProps> = ({ open, onClose, title, selected, onChange }) => {
-  const [search, setSearch] = React.useState('');
-  const groups = React.useMemo(() => listTenantPageGroups(), []);
-  const term = search.trim().toLowerCase();
-
-  const filteredGroups = React.useMemo(
-    () =>
-      groups
-        .map((group) => ({
-          ...group,
-          pages: group.pages.filter(
-            (page) => !term || page.label.toLowerCase().includes(term) || page.path.toLowerCase().includes(term)
-          ),
-        }))
-        .filter((group) => group.pages.length > 0),
-    [groups, term]
-  );
-
-  const toggle = (path: string) => {
-    const next = new Set(selected);
-    if (next.has(path)) next.delete(path);
-    else next.add(path);
-    onChange(next);
-  };
-
-  const toggleGroup = (group: TenantPageGroup) => {
-    const next = new Set(selected);
-    const allSelected = group.pages.every((page) => next.has(page.path));
-    for (const page of group.pages) {
-      if (allSelected) next.delete(page.path);
-      else next.add(page.path);
-    }
-    onChange(next);
-  };
-
-  return (
-    <Modal open={open} onClose={onClose} title={title} description="اختر صفحات موقع المستخدمين التي تملكها هذه الميزة — تُخفى عن الباقات التي لا تشملها." size="xl">
-      <div className="mb-3 flex items-center gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
-          <input
-            className={`${inputClass} pr-9`}
-            placeholder="ابحث عن صفحة بالاسم أو المسار..."
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </div>
-        <span className="shrink-0 rounded-full bg-success-soft px-2.5 py-1 text-[10.5px] font-bold text-success">
-          {selected.size} صفحة مختارة
-        </span>
-      </div>
-      <div className="max-h-[55vh] space-y-3 overflow-y-auto pl-1">
-        {filteredGroups.length === 0 && (
-          <EmptyState icon={<MonitorSmartphone className="h-5 w-5" />} title="لا توجد صفحات مطابقة" />
-        )}
-        {filteredGroups.map((group) => {
-          const selectedInGroup = group.pages.filter((page) => selected.has(page.path)).length;
-          return (
-            <div key={group.id} className="rounded-xl border border-line">
-              <button
-                type="button"
-                onClick={() => toggleGroup(group)}
-                className="flex w-full items-center justify-between gap-2 border-b border-line bg-surface-muted px-3 py-2 text-right"
-              >
-                <span className="text-[12px] font-black text-ink">
-                  {group.label}
-                  <span className="mr-2 text-[10px] font-semibold text-muted">
-                    {selectedInGroup}/{group.pages.length}
-                  </span>
-                </span>
-                <span className="text-[10px] font-bold text-success">{selectedInGroup === group.pages.length ? 'إلغاء الكل' : 'تحديد الكل'}</span>
-              </button>
-              <div className="grid gap-1 p-2 sm:grid-cols-2">
-                {group.pages.map((page) => (
-                  <label
-                    key={page.path}
-                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 transition ${
-                      selected.has(page.path) ? 'border-success-border bg-success-soft/50' : 'border-line hover:bg-surface-muted'
-                    }`}
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate text-[11.5px] font-semibold text-ink">{page.label}</span>
-                      <span className="block truncate font-mono text-[9.5px] text-muted" dir="ltr">{page.path}</span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={selected.has(page.path)}
-                      onChange={() => toggle(page.path)}
-                      className="h-3.5 w-3.5 shrink-0 accent-success"
-                    />
-                  </label>
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <div className="mt-3 flex items-center justify-between rounded-xl border border-line px-3 py-2">
-        <p className="text-[10.5px] text-muted">يمكنك إسناد نفس الصفحة لأكثر من ميزة — الإخفاء يجري إذا لم تكن أي ميزة مالكة مفعّلة.</p>
-        <Button variant="primary" size="sm" onClick={onClose}>تم</Button>
-      </div>
-    </Modal>
-  );
-};
 
 // ─── Main wizard page ─────────────────────────────────────────────────────────
 
@@ -815,78 +696,21 @@ export const PlatformPlanWizardPage: React.FC = () => {
 
           {/* ─── Step 1: Modules & their pages ─── */}
           {step === 1 && selectedPlan && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-4 py-3 shadow-sm">
-                <p className="text-[12px] font-semibold text-ink-secondary">
-                  الباقة الحالية: <span className="font-black text-ink">{selectedPlan.name}</span> — فعّل الوحدات التي تشملها الباقة، وكل وحدة تعرض صفحاتها داخل تطبيق العميل.
-                </p>
-                <span className="shrink-0 rounded-full bg-success-soft px-2.5 py-1 text-[10.5px] font-bold text-success">
-                  {moduleDraft.size}/{modules.length} وحدة مفعّلة
-                </span>
-              </div>
-              {modules.length === 0 ? (
-                <EmptyState icon={<LayoutGrid className="h-5 w-5" />} title="لا توجد وحدات معرفة" />
-              ) : (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {modules.map((module) => {
-                    const checked = moduleDraft.has(module.code);
-                    const ownedPages = pagesByModuleCode.get(module.code) ?? [];
-                    return (
-                      <details
-                        key={module.id || module.code}
-                        className={`group rounded-xl border transition ${checked ? 'border-success-border bg-success-soft/30' : 'border-line bg-surface opacity-80'}`}
-                      >
-                        <summary className="flex cursor-pointer list-none items-start justify-between gap-2 p-3 [&::-webkit-details-marker]:hidden">
-                          <div className="min-w-0">
-                            <p className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-bold text-ink">
-                              {module.name}
-                              <span className="font-mono text-[9.5px] font-normal text-muted" dir="ltr">{module.code}</span>
-                              {!module.isEnabled && <span className="rounded-full bg-danger-soft px-1.5 py-0.5 text-[9px] font-bold text-danger">الوحدة معطلة globally</span>}
-                            </p>
-                            <p className="mt-0.5 text-[10.5px] text-muted">{module.description || 'بدون وصف'}</p>
-                            <p className="mt-1 text-[10px] font-semibold text-muted">
-                              {ownedPages.length > 0 ? `${ownedPages.length} صفحة في التطبيق` : 'لا صفحات مرتبطة'}
-                            </p>
-                          </div>
-                          <span onClick={(event) => event.stopPropagation()}>
-                            <Toggle
-                              checked={checked}
-                              onChange={(next) =>
-                                setModuleDraft((current) => {
-                                  const draft = new Set(current);
-                                  if (next) draft.add(module.code);
-                                  else draft.delete(module.code);
-                                  return draft;
-                                })
-                              }
-                              label={module.name}
-                            />
-                          </span>
-                        </summary>
-                        {ownedPages.length > 0 && (
-                          <div className="border-t border-line px-3 py-2">
-                            <p className="mb-1.5 text-[10px] font-bold text-muted">صفحات هذه الوحدة في موقع المستخدمين:</p>
-                            <div className="flex flex-wrap gap-1">
-                              {ownedPages.map((page) => (
-                                <span
-                                  key={page.path}
-                                  title={page.path}
-                                  className={`rounded-full px-2 py-0.5 text-[9.5px] font-semibold ${
-                                    featureConfig.hiddenMenus.has(page.path) ? 'bg-danger-soft text-danger line-through' : 'bg-surface-sunken text-ink-secondary'
-                                  }`}
-                                >
-                                  {page.label}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </details>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <PlanWizardStep1Modules
+              selectedPlanName={selectedPlan.name}
+              modules={modules}
+              moduleDraft={moduleDraft}
+              pagesByModuleCode={pagesByModuleCode}
+              hiddenPages={featureConfig.hiddenMenus}
+              onModuleChange={(code, enabled) =>
+                setModuleDraft((current) => {
+                  const draft = new Set(current);
+                  if (enabled) draft.add(code);
+                  else draft.delete(code);
+                  return draft;
+                })
+              }
+            />
           )}
 
           {/* ─── Step 2: Features ─── */}
@@ -908,100 +732,17 @@ export const PlatformPlanWizardPage: React.FC = () => {
 
           {/* ─── Step 3: Page visibility + granular permissions per plan ─── */}
           {step === 3 && selectedPlan && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-4 py-3 shadow-sm">
-                <p className="text-[12px] font-semibold text-ink-secondary">
-                  كل صفحات موقع المستخدمين ({allPages.length}) — بدّل أي صفحة لإخفائها عن مشتركي باقة{' '}
-                  <span className="font-black text-ink">{selectedPlan.name}</span>، أي صفحة لضبط صلاحياتها الدقيقة.
-                </p>
-                <div className="flex items-center gap-2 text-[10.5px] font-bold">
-                  <span className="rounded-full bg-success-soft px-2.5 py-1 text-success">{visiblePageCount} ظاهرة</span>
-                  <span className="rounded-full bg-danger-soft px-2.5 py-1 text-danger">{hiddenCount} مخفية</span>
-                  {hiddenCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setFeatureConfig((current) => ({ ...current, hiddenMenus: new Set() }))}
-                      className="rounded-full bg-surface-sunken px-2.5 py-1 text-ink-secondary hover:bg-surface-sunken"
-                    >
-                      إظهار الكل
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {!draftLoaded ? (
-                <div className="rounded-xl border border-line bg-surface py-10 text-center text-sm font-semibold text-muted">جارٍ تحميل إعدادات الصفحات...</div>
-              ) : (
-                pageGroups.map((group) => (
-                  <div key={group.id} className="rounded-xl border border-line bg-surface shadow-sm">
-                    <div className="flex items-center justify-between border-b border-line bg-surface-muted px-4 py-2">
-                      <p className="text-[12px] font-black text-ink">{group.label}</p>
-                      <span className="text-[10px] font-semibold text-muted">
-                        {group.pages.filter((page) => featureConfig.hiddenMenus.has(page.path)).length}/{group.pages.length} مخفية
-                      </span>
-                    </div>
-                    <div className="grid gap-1 p-2 sm:grid-cols-2 xl:grid-cols-3">
-                      {group.pages.map((page: TenantPage) => {
-                        const hidden = featureConfig.hiddenMenus.has(page.path);
-                        const hasPerms =
-                          featureConfig.featurePerms.has(page.path) ||
-                          permissionsForPagePath(page.path).some((perm) =>
-                            expandPermissionCodes(perm.code).some((code) => featureConfig.disabledPermissions.has(code))
-                          );
-                        return (
-                          <div
-                            key={page.path}
-                            className={`flex items-center justify-between gap-1 rounded-lg border px-2 py-1.5 transition ${
-                              hidden ? 'border-danger-border bg-danger-soft/40' : 'border-line hover:bg-surface-muted'
-                            }`}
-                          >
-                            <label className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2">
-                              <span className="min-w-0">
-                                <span className={`block truncate text-[11.5px] font-semibold ${hidden ? 'text-danger line-through' : 'text-ink'}`}>
-                                  {page.label}
-                                </span>
-                                <span className="block truncate font-mono text-[9.5px] text-muted" dir="ltr">{page.path}</span>
-                              </span>
-                              <input
-                                type="checkbox"
-                                checked={!hidden}
-                                disabled={!canManage}
-                                onChange={(event) =>
-                                  setFeatureConfig((current) => {
-                                    const hiddenMenus = new Set(current.hiddenMenus);
-                                    if (event.target.checked) hiddenMenus.delete(page.path);
-                                    else hiddenMenus.add(page.path);
-                                    return { ...current, hiddenMenus };
-                                  })
-                                }
-                                className="h-3.5 w-3.5 shrink-0 accent-success disabled:opacity-40"
-                                aria-label={`إظهار ${page.label}`}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => setPagePermTarget(page)}
-                              disabled={!canManage}
-                              className={`shrink-0 rounded p-1 transition disabled:opacity-40 ${
-                                hasPerms ? 'bg-accent-soft text-primary' : 'text-muted hover:bg-accent-soft hover:text-primary'
-                              }`}
-                              title="صلاحيات الصفحة الدقيقة"
-                              aria-label={`صلاحيات ${page.label}`}
-                            >
-                              <Settings2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))
-              )}
-              <p className="text-[11px] font-semibold text-muted">
-                ملاحظة: إخفاء الصفحات يُطبَّق عبر إعدادات الخطة في التكوين الموقّع الذي تستهلكه تطبيقات العملاء — الصفحات المخفية لا تظهر في القوائم ولا يمكن فتحها مباشرة. زر الترس يفتح صلاحيات الصفحة الدقيقة (عرض فقط / تعديل / حذف / تصدير / صلاحيات معطلة).{' '}
-                {!centralActive && 'في الوضع المحلي تُحفظ الإعدادات محلياً ولا تُفرض على تطبيقات العملاء — الإلزام الفعلي يتم عبر السيرفر المركزي.'}
-              </p>
-            </div>
+            <PlanWizardStep3Pages
+              planName={selectedPlan.name}
+              allPages={allPages}
+              pageGroups={pageGroups}
+              featureConfig={featureConfig}
+              draftLoaded={draftLoaded}
+              canManage={canManage}
+              centralActive={centralActive}
+              onFeatureConfigChange={setFeatureConfig}
+              onOpenPagePermissions={setPagePermTarget}
+            />
           )}
 
           {/* ─── Step 4: Review, preview & apply ─── */}
@@ -1085,97 +826,16 @@ export const PlatformPlanWizardPage: React.FC = () => {
         onSubmit={(input) => void savePlanDetails(input)}
       />
 
-      {/* ─── Feature form modal ─── */}
-      <Modal
+      <FeatureFlagModal
         open={featureFormOpen}
+        featureForm={featureForm}
+        setFeatureForm={setFeatureForm}
+        saving={featureSaving}
+        canManage={canManage}
         onClose={() => setFeatureFormOpen(false)}
-        title={featureForm.id ? 'تعديل الميزة' : 'ميزة جديدة'}
-        description="عرّف الميزة ثم اختر الصفحات التي تملكها — الصفحات المختارة تُخفى عن الباقات التي لا تشمل الميزة."
-        size="lg"
-        busy={featureSaving}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setFeatureFormOpen(false)} disabled={featureSaving}>إلغاء</Button>
-            <Button variant="primary" onClick={() => void saveFeature()} loading={featureSaving} disabled={!canManage}>حفظ الميزة</Button>
-          </div>
-        }
-      >
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="اسم الميزة" required>
-            <input className={inputClass} value={featureForm.name} onChange={(event) => setFeatureForm({ ...featureForm, name: event.target.value })} />
-          </Field>
-          <Field label="الرمز البرمجي" required hint={featureForm.id ? 'لا يمكن تعديل الرمز' : 'مثال: sales.quick_invoice'}>
-            <input
-              dir="ltr"
-              className={inputClass}
-              value={featureForm.code}
-              disabled={Boolean(featureForm.id)}
-              onChange={(event) => setFeatureForm({ ...featureForm, code: event.target.value.toLowerCase() })}
-            />
-          </Field>
-          <Field label="الفئة">
-            <input className={inputClass} value={featureForm.category} onChange={(event) => setFeatureForm({ ...featureForm, category: event.target.value })} placeholder="مثال: مبيعات، تقارير" />
-          </Field>
-          <Field label="نسبة الإتاحة (%)">
-            <input
-              type="number"
-              min={0}
-              max={100}
-              className={inputClass}
-              value={featureForm.rolloutPercent}
-              onChange={(event) => {
-                const next = Number(event.target.value);
-                setFeatureForm({ ...featureForm, rolloutPercent: Number.isFinite(next) ? Math.min(100, Math.max(0, next)) : 0 });
-              }}
-            />
-          </Field>
-          <Field label="الحد الأدنى لدرجة الخطة">
-            <input className={inputClass} value={featureForm.minPlanTier} onChange={(event) => setFeatureForm({ ...featureForm, minPlanTier: event.target.value })} placeholder="PRO" />
-          </Field>
-          <Field label="الوصف" className="sm:col-span-2">
-            <textarea rows={2} className={inputClass} value={featureForm.description} onChange={(event) => setFeatureForm({ ...featureForm, description: event.target.value })} />
-          </Field>
-        </div>
-
-        <div className="mt-3 rounded-xl border border-line p-3">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-[12px] font-bold text-ink">الصفحات التي تملكها الميزة</p>
-            <Button variant="secondary" size="sm" onClick={() => setPagePickerOpen(true)} leadingIcon={<MonitorSmartphone className="h-3.5 w-3.5" />}>
-              اختيار الصفحات ({featureForm.pagePaths.length})
-            </Button>
-          </div>
-          {featureForm.pagePaths.length === 0 ? (
-            <p className="text-[11px] text-muted">لم تُسنَد صفحات بعد — الميزة سارية على مستوى القدرات فقط.</p>
-          ) : (
-            <div className="flex flex-wrap gap-1">
-              {featureForm.pagePaths.map((path) => (
-                <span key={path} className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[10px] text-primary" dir="ltr">
-                  {path}
-                  <button
-                    type="button"
-                    onClick={() => setFeatureForm({ ...featureForm, pagePaths: featureForm.pagePaths.filter((item) => item !== path) })}
-                    className="text-primary hover:text-danger"
-                    aria-label={`إزالة ${path}`}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="mt-3 flex items-center justify-between rounded-xl border border-line px-3 py-2">
-          <div>
-            <p className="text-[12px] font-bold text-ink">حالات الميزة</p>
-            <p className="text-[10.5px] text-muted">بيئة الاختبار تحصرها على مجموعات التجربة قبل الإطلاق.</p>
-          </div>
-          <div className="flex items-center gap-4">
-            <Toggle checked={featureForm.isStagingOnly} onChange={(val) => setFeatureForm({ ...featureForm, isStagingOnly: val })} label="Staging" />
-            <Toggle checked={featureForm.isEnabled} onChange={(val) => setFeatureForm({ ...featureForm, isEnabled: val })} label="مفعّلة" />
-          </div>
-        </div>
-      </Modal>
+        onSave={() => void saveFeature()}
+        onOpenPagePicker={() => setPagePickerOpen(true)}
+      />
 
       {/* ─── Page picker (shared) ─── */}
       <PagePickerModal

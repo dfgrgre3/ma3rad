@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarClock, FlaskConical, AlertTriangle, Gauge, GanttChartSquare } from 'lucide-react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { Modal } from '../../../../components/ui/Modal';
@@ -27,6 +27,13 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
   const [ganttHorizon, setGanttHorizon] = useState(30);
   const [edit, setEdit] = useState<ScheduleEditState | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setSimOrderId('');
+    setSimRows(null);
+    setApsRows(null);
+    setApsReport(null);
+  }, [siteId]);
 
   const rows = useMemo(() => data.productionSchedule || [], [data.productionSchedule]);
   const ganttRows = apsRows || rows;

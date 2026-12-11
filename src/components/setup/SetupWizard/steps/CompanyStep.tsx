@@ -1,6 +1,7 @@
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
 import { CURRENCIES, inputClass, labelClass } from '../setupConstants';
+import { RequiredSectionNotice } from '../RequiredSectionNotice';
 import type {
   SetupForm,
   SetupOptionControlRenderer,
@@ -10,6 +11,7 @@ import type {
 } from '../setupTypes';
 
 interface CompanyStepProps {
+  preAuthFirstRun: boolean;
   options: SetupOptions;
   form: SetupForm;
   set: (key: keyof SetupForm, value: string) => void;
@@ -22,6 +24,7 @@ interface CompanyStepProps {
 }
 
 export const CompanyStep: React.FC<CompanyStepProps> = ({
+  preAuthFirstRun,
   options,
   form,
   set,
@@ -37,12 +40,12 @@ export const CompanyStep: React.FC<CompanyStepProps> = ({
       <div className="mb-2 flex items-center justify-between gap-2">
         <h2 id="setup-system-checks" className="text-xs font-bold text-ink ">فحص النظام الفعلي</h2>
         <div className="flex items-center gap-2">
-          <span className="text-[10px] text-muted ">سيراميسيس {systemChecks.version}</span>
+          <span className="text-[11px] text-muted ">سيراميسيس {systemChecks.version}</span>
           <button
             type="button"
             onClick={onRecheckSystemChecks}
             disabled={systemChecksRunning}
-            className="inline-flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-[10px] font-bold text-ink-secondary hover:bg-surface-sunken disabled:cursor-wait disabled:opacity-50 dark:hover:bg-primary"
+            className="inline-flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-xs font-bold text-ink-secondary hover:bg-surface-sunken disabled:cursor-wait disabled:opacity-50 dark:hover:bg-primary"
           >
             <RefreshCw className={`h-3 w-3 ${systemChecksRunning ? 'animate-spin' : ''}`} aria-hidden="true" />
             إعادة الفحص
@@ -60,23 +63,25 @@ export const CompanyStep: React.FC<CompanyStepProps> = ({
                 : 'bg-line-strong animate-pulse';
           return (
             <div key={label} className="rounded-lg border border-line bg-surface px-3 py-2 ">
-              <div className="flex items-center gap-2 text-[11px] font-bold text-ink ">
+              <div className="flex items-center gap-2 text-xs font-bold text-ink ">
                 <span className={`h-2 w-2 shrink-0 rounded-full ${color}`} aria-hidden="true" />
                 {label}
               </div>
-              <p className="mt-1 break-words text-[10px] text-muted ">{result.detail}</p>
+              <p className="mt-1 break-words text-xs text-muted ">{result.detail}</p>
             </div>
           );
         })}
       </div>
       {systemChecks.database.state === 'error' && (
-        <p role="alert" className="mt-2 text-[10px] font-semibold text-danger ">
+        <p role="alert" className="mt-2 text-xs font-semibold text-danger ">
           لا تتابع إعداد النظام حتى تُحل مشكلة سلامة قاعدة البيانات.
         </p>
       )}
     </section>
-    {optionControl('company', 'تهيئة بيانات المنشأة الآن', 'يمكنك تخطيها والاحتفاظ بالبيانات الحالية أو استكمالها لاحقًا من الإعدادات.')}
-    <fieldset disabled={!options.company} className="m-0 min-w-0 space-y-4 border-0 p-0 disabled:opacity-60">
+    {preAuthFirstRun
+      ? <RequiredSectionNotice title="بيانات المنشأة" />
+      : optionControl('company', 'تهيئة بيانات المنشأة الآن', 'يمكنك تخطيها والاحتفاظ بالبيانات الحالية أو استكمالها لاحقًا من الإعدادات.')}
+    <fieldset disabled={!options.company} className="m-0 min-w-0 space-y-4 rounded-xl border border-line bg-surface-muted p-4 disabled:opacity-60">
     <div>
       <label htmlFor="setup-showroom-name" className={labelClass}>اسم المعرض / الشركة *</label>
       <input

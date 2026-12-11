@@ -9,6 +9,10 @@ import {
   ScrollText,
   SlidersHorizontal,
   ShieldCheck,
+  Users,
+  Database,
+  LifeBuoy,
+  Layers3,
 } from 'lucide-react';
 
 interface QuickAction {
@@ -74,6 +78,48 @@ const ACTIONS: QuickAction[] = [
     sub: 'مراقبة الأحداث الحية',
     to: '/platform/audit',
     icon: ScrollText,
+    tone: 'bg-surface-sunken text-ink border-line hover:border-line-strong',
+  },
+  {
+    label: 'تحكم المستخدمين',
+    sub: 'حسابات منصة العملاء',
+    to: '/platform/users-control',
+    icon: Users,
+    tone: 'bg-accent-soft text-primary border-line hover:border-line-strong',
+  },
+  {
+    label: 'صفحات وصلاحيات المستخدمين',
+    sub: 'ما يراه المستخدم',
+    to: '/platform/user-platform-permissions',
+    icon: ShieldCheck,
+    tone: 'bg-accent-soft text-primary border-line hover:border-line-strong',
+  },
+  {
+    label: 'التحكم في الصفحات',
+    sub: 'نصوص وأزرار وتحديثات',
+    to: '/platform/full-control',
+    icon: SlidersHorizontal,
+    tone: 'bg-accent-soft text-primary border-line hover:border-line-strong',
+  },
+  {
+    label: 'الخطط والباقات',
+    sub: 'الأسعار والحدود',
+    to: '/platform/plans',
+    icon: Layers3,
+    tone: 'bg-surface-sunken text-ink border-line hover:border-line-strong',
+  },
+  {
+    label: 'النسخ الاحتياطي',
+    sub: 'استعادة البيانات',
+    to: '/platform/backups',
+    icon: Database,
+    tone: 'bg-surface-sunken text-ink border-line hover:border-line-strong',
+  },
+  {
+    label: 'الدعم الفني',
+    sub: 'تذاكر ووصول عن بعد',
+    to: '/platform/support',
+    icon: LifeBuoy,
     tone: 'bg-surface-sunken text-ink border-line hover:border-line-strong',
   },
 ];

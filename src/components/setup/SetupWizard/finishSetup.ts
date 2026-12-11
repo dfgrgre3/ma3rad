@@ -12,7 +12,10 @@ import { ConfigurationVersionService } from '../../../services/domains/config/Co
 import { auditLogger } from '../../../services/domains/security/auditLogger';
 import { InstallationAnalyticsService } from '../../../services/domains/platform/InstallationAnalyticsService';
 import { SETUP_DRAFT_KEY } from './setupConstants';
+import { FIRST_RUN_SETUP_ELIGIBILITY_KEY } from '../../../config/setupLifecycle';
 import { readDefaultAdminState } from './adminSecurity';
+import { getMissingPreAuthSections } from './requiredSetupSections';
+import { executeRecoverablePreAuthSetup } from './recoverablePreAuthSetup';
 import type { useToast } from '../../ui/Toast';
 import type {
   BusinessConfiguration,
@@ -37,6 +40,7 @@ interface FinishSetupArgs {
   passwordValid: boolean;
   currencySymbol: string;
   newPassword: string;
+  preAuthFirstRun: boolean;
   step: number;
   setStep: Dispatch<SetStateAction<number>>;
   setSaving: Dispatch<SetStateAction<boolean>>;
@@ -56,6 +60,7 @@ export async function finishSetup({
   passwordValid,
   currencySymbol,
   newPassword,
+  preAuthFirstRun,
   step,
   setStep,
   setSaving,
@@ -71,6 +76,15 @@ export async function finishSetup({
     toast.error('تعذر التحقق من التخزين المحلي', systemChecks.storage.detail);
     return;
   }
+  const missingRequiredSections = getMissingPreAuthSections(options, preAuthFirstRun);
+  if (missingRequiredSections.length > 0) {
+    setStep(missingRequiredSections[0].step);
+    toast.error(
+      'لا يمكن بدء الاستخدام قبل إكمال الإعدادات المطلوبة',
+      `أكمل: ${missingRequiredSections.map(({ label }) => label).join('، ')}.`,
+    );
+    return;
+  }
   if (options.company && form.showroomName.trim().length < 2) {
     setStep(0);
     toast.error('اسم المعرض مطلوب (حرفان على الأقل)');
@@ -84,6 +98,11 @@ export async function finishSetup({
   if (options.modules && form.businessType === 'custom' && form.businessTypeLabel.trim().length < 2) {
     setStep(2);
     toast.error('اكتب اسم النشاط التجاري (حرفان على الأقل)');
+    return;
+  }
+  if (preAuthFirstRun && !BUSINESS_TYPES.some(({ id }) => id === form.businessType)) {
+    setStep(2);
+    toast.error('اختر نشاط المنشأة قبل بدء الاستخدام');
     return;
   }
   const savedBusinessType = getEffectiveBusinessType();
@@ -109,13 +128,14 @@ export async function finishSetup({
     || !Number.isFinite(discountThreshold) || discountThreshold < 0 || discountThreshold > 100
   );
   const invalidInventory = options.inventory
-    && (!Number.isFinite(lowStockThreshold) || lowStockThreshold < 0);
+    && (!Number.isFinite(lowStockThreshold) || lowStockThreshold < 0
+      || (preAuthFirstRun && !['AVERAGE_COST', 'FIFO'].includes(form.costingMethod)));
   if (invalidAccounting || invalidInventory) {
     setStep(3);
     toast.error('راجع شهر بداية السنة المالية ونسبة الضريبة وحدود المخزون والخصم');
     return;
   }
-  const activeSecurity = readDefaultAdminState();
+  const activeSecurity = readDefaultAdminState(preAuthFirstRun);
   if (activeSecurity.required !== security.required) setSecurity(activeSecurity);
   if (activeSecurity.error) {
     setSecurity(activeSecurity);
@@ -148,13 +168,18 @@ export async function finishSetup({
     toast.error('راجع الوحدات المفعّلة', moduleValidation.errors.join(' '));
     return;
   }
+  if (preAuthFirstRun && moduleValidation && moduleValidation.enabled.length === 0) {
+    setStep(2);
+    toast.error('فعّل وحدة أعمال واحدة على الأقل قبل بدء الاستخدام');
+    return;
+  }
   const expectedShowroomName = options.company
     ? form.showroomName.trim()
     : SettingsService.getValue('showroomName') || '';
   setSaving(true);
   let db: DatabaseManager | null = null;
   let completionMarkerAttempted = false;
-  let updatedAdmin: ReturnType<typeof AuthService.getCurrentUser> = null;
+  const updatedAdminRef: { current: ReturnType<typeof AuthService.getCurrentUser> } = { current: null };
   try {
     const setupDatabase = DatabaseManager.getInstance();
     db = setupDatabase;
@@ -177,14 +202,17 @@ export async function finishSetup({
     )[0];
     if (!warehouse) throw new Error('تعذر العثور على المخزن الافتراضي للفرع. أعد تهيئة قاعدة البيانات قبل المتابعة.');
 
-    setupDatabase.executeTransaction(() => {
+    const applySetupMutations = () => {
       if (requiresPassword) {
-        updatedAdmin = new AuthService().completeFirstRunAdminSetup(activeSecurity.userId, {
-          username: options.users ? form.adminUsername : activeSecurity.username,
+        const account = {
+          username: preAuthFirstRun || options.users ? form.adminUsername : activeSecurity.username,
           fullName: options.users ? form.adminFullName : activeSecurity.fullName,
           phone: options.users ? form.adminPhone : activeSecurity.phone,
           password: newPassword,
-        });
+        };
+        updatedAdminRef.current = preAuthFirstRun
+          ? new AuthService().completeFirstRunAdminSetupUnauthenticated(activeSecurity.userId, account)
+          : new AuthService().completeFirstRunAdminSetup(activeSecurity.userId, account);
       }
 
       SettingsService.update({
@@ -243,72 +271,146 @@ export async function finishSetup({
           [form.warehouseName.trim(), form.warehouseLocation.trim() || null, warehouse.id]
         );
       }
+      const setupActor = updatedAdminRef.current ?? AuthService.getCurrentUser();
       if (options.modules && moduleValidation) {
-        ModuleRegistryService.setEnabledModules(moduleValidation.enabled, AuthService.getCurrentUser(), 'إعداد أولي');
+        ModuleRegistryService.setEnabledModules(moduleValidation.enabled, setupActor, 'إعداد أولي');
         BusinessProfileService.applyFromSettings();
         BusinessProfileService.applyPermissionsFromSettings();
       }
-    });
+      if (preAuthFirstRun) {
+        setupDatabase.run(
+          `INSERT OR REPLACE INTO system_settings (key, value) VALUES ('setup_completed', '1')`
+        );
+        setupDatabase.run('DELETE FROM system_settings WHERE key = ?', [SETUP_DRAFT_KEY]);
+        setupDatabase.run('DELETE FROM system_settings WHERE key = ?', [FIRST_RUN_SETUP_ELIGIBILITY_KEY]);
+        if (SettingsService.getValue('businessType') !== businessTypeToSave
+          || SettingsService.getValue('showroomName') !== expectedShowroomName
+          || SettingsService.getValue('setup_completed') !== '1') {
+          throw new Error('تعذر التحقق من إعدادات التهيئة الأولى.');
+        }
+        ConfigurationVersionService.recordCurrent('الإعداد الأولي', setupActor);
+        auditLogger.log(
+          setupActor?.id || 'system',
+          'first-run-setup',
+          'client-setup-completed',
+          'company',
+          branch.companyId,
+          'اكتملت تهيئة المنشأة الجديدة',
+          {
+            configuredSections: Object.entries(options)
+              .filter(([, enabled]) => enabled)
+              .map(([section]) => section),
+            skippedSections: Object.entries(options)
+              .filter(([, enabled]) => !enabled)
+              .map(([section]) => section),
+            dataImport: 'deferred',
+          },
+          true,
+          undefined,
+          'medium',
+        );
+      }
+    };
+    if (preAuthFirstRun) {
+      setupDatabase.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
+        SETUP_DRAFT_KEY,
+        JSON.stringify({ version: 1, step, form, businessConfig, options }),
+      ]);
+      await setupDatabase.flush();
+      const draftSaveStatus = setupDatabase.getPersistenceStatus();
+      if (draftSaveStatus.status !== 'saved' && draftSaveStatus.status !== 'unencrypted') {
+        throw new Error(draftSaveStatus.error || 'تعذر حفظ مسودة التهيئة الأولى قبل الإنهاء.');
+      }
+      await executeRecoverablePreAuthSetup(setupDatabase, applySetupMutations);
+    } else {
+      setupDatabase.executeTransaction(applySetupMutations);
+    }
 
-    if (updatedAdmin) AuthService.setCurrentUser(updatedAdmin);
-    await setupDatabase.flush();
-    const firstSaveStatus = setupDatabase.getPersistenceStatus();
-    if (firstSaveStatus.status !== 'saved' && firstSaveStatus.status !== 'unencrypted') {
-      throw new Error(firstSaveStatus.error || 'لم يتم تأكيد حفظ إعدادات المنشأة على وسيط التخزين.');
-    }
-    if (SettingsService.getValue('businessType') !== businessTypeToSave
-      || SettingsService.getValue('showroomName') !== expectedShowroomName) {
-      throw new Error('تعذر التحقق من إعدادات النشاط بعد حفظها. لم يتم إنهاء الإعداد.');
+    if (updatedAdminRef.current && !preAuthFirstRun) AuthService.setCurrentUser(updatedAdminRef.current);
+    if (!preAuthFirstRun) {
+      await setupDatabase.flush();
+      const firstSaveStatus = setupDatabase.getPersistenceStatus();
+      if (firstSaveStatus.status !== 'saved' && firstSaveStatus.status !== 'unencrypted') {
+        throw new Error(firstSaveStatus.error || 'لم يتم تأكيد حفظ إعدادات المنشأة على وسيط التخزين.');
+      }
+      if (SettingsService.getValue('businessType') !== businessTypeToSave
+        || SettingsService.getValue('showroomName') !== expectedShowroomName) {
+        throw new Error('تعذر التحقق من إعدادات النشاط بعد حفظها. لم يتم إنهاء الإعداد.');
+      }
     }
 
-    completionMarkerAttempted = true;
-    setupDatabase.run(
-      `INSERT OR REPLACE INTO system_settings (key, value) VALUES ('setup_completed', '1')`
-    );
-    setupDatabase.run('DELETE FROM system_settings WHERE key = ?', [SETUP_DRAFT_KEY]);
-    await setupDatabase.flush();
-    const finalSaveStatus = setupDatabase.getPersistenceStatus();
-    if (finalSaveStatus.status !== 'saved' && finalSaveStatus.status !== 'unencrypted') {
-      throw new Error(finalSaveStatus.error || 'تعذر حفظ حالة اكتمال الإعداد.');
+    if (!preAuthFirstRun) {
+      completionMarkerAttempted = true;
+      setupDatabase.run(
+        `INSERT OR REPLACE INTO system_settings (key, value) VALUES ('setup_completed', '1')`
+      );
+      setupDatabase.run('DELETE FROM system_settings WHERE key = ?', [SETUP_DRAFT_KEY]);
+      setupDatabase.run('DELETE FROM system_settings WHERE key = ?', [FIRST_RUN_SETUP_ELIGIBILITY_KEY]);
+      await setupDatabase.flush();
+      const finalSaveStatus = setupDatabase.getPersistenceStatus();
+      if (finalSaveStatus.status !== 'saved' && finalSaveStatus.status !== 'unencrypted') {
+        throw new Error(finalSaveStatus.error || 'تعذر حفظ حالة اكتمال الإعداد.');
+      }
+      if (SettingsService.getValue('setup_completed') !== '1') {
+        throw new Error('تعذر التحقق من تسجيل اكتمال الإعداد.');
+      }
     }
-    if (SettingsService.getValue('setup_completed') !== '1') {
-      throw new Error('تعذر التحقق من تسجيل اكتمال الإعداد.');
+    const setupActor = updatedAdminRef.current ?? AuthService.getCurrentUser();
+    if (!preAuthFirstRun) {
+      ConfigurationVersionService.recordCurrent('الإعداد الأولي', setupActor);
+      auditLogger.log(
+        setupActor?.id || 'system',
+        'first-run-setup',
+        'client-setup-completed',
+        'company',
+        branch.companyId,
+        'اكتملت تهيئة المنشأة الجديدة',
+        {
+          configuredSections: Object.entries(options)
+            .filter(([, enabled]) => enabled)
+            .map(([section]) => section),
+          skippedSections: Object.entries(options)
+            .filter(([, enabled]) => !enabled)
+            .map(([section]) => section),
+          dataImport: 'deferred',
+        },
+        true,
+        undefined,
+        'medium',
+      );
     }
-    ConfigurationVersionService.recordCurrent('الإعداد الأولي', AuthService.getCurrentUser());
-    auditLogger.log(
-      AuthService.getCurrentUser()?.id || 'system',
-      'first-run-setup',
-      'client-setup-completed',
-      'company',
-      branch.companyId,
-      'اكتملت تهيئة المنشأة الجديدة',
-      {
-        configuredSections: Object.entries(options)
-          .filter(([, enabled]) => enabled)
-          .map(([section]) => section),
-        skippedSections: Object.entries(options)
-          .filter(([, enabled]) => !enabled)
-          .map(([section]) => section),
-        dataImport: 'deferred',
-      },
-      true,
-      undefined,
-      'medium',
-    );
     // Track installation analytics
-    InstallationAnalyticsService.trackEvent({
-      eventType: 'SETUP_COMPLETED',
-      tenantId: SettingsService.getValue('tenantId') || undefined,
-      deviceId: SettingsService.getValue('deviceId') || undefined,
-      metadata: {
-        businessType: form.businessType,
-        configuredSections: Object.entries(options)
-          .filter(([, enabled]) => enabled)
-          .map(([section]) => section),
-      },
-    });
+    try {
+      InstallationAnalyticsService.trackEvent({
+        eventType: 'SETUP_COMPLETED',
+        tenantId: SettingsService.getValue('tenantId') || undefined,
+        deviceId: SettingsService.getValue('deviceId') || undefined,
+        metadata: {
+          businessType: form.businessType,
+          configuredSections: Object.entries(options)
+            .filter(([, enabled]) => enabled)
+            .map(([section]) => section),
+        },
+      });
+    } catch (analyticsError) {
+      if (!preAuthFirstRun) throw analyticsError;
+      console.warn('Could not record first-run setup analytics:', analyticsError);
+    }
+    if (!preAuthFirstRun) {
+      await setupDatabase.flush();
+      const auditSaveStatus = setupDatabase.getPersistenceStatus();
+      if (auditSaveStatus.status !== 'saved' && auditSaveStatus.status !== 'unencrypted') {
+        throw new Error(auditSaveStatus.error || 'تعذر تأكيد حفظ سجل الإعداد الأولي.');
+      }
+    }
+    const authenticatedAdmin = preAuthFirstRun
+      ? await AuthService.loginAsync(
+        preAuthFirstRun || options.users ? form.adminUsername.trim() : activeSecurity.username,
+        newPassword,
+      )
+      : updatedAdminRef.current ?? undefined;
     toast.success('تم إعداد النظام بنجاح، مرحبًا بك في CeramiSys');
-    onComplete(updatedAdmin ?? undefined);
+    await onComplete(authenticatedAdmin);
   } catch (e: any) {
     let message = e?.message || 'تعذر حفظ إعدادات النظام';
     // Track setup failure
@@ -328,6 +430,12 @@ export async function finishSetup({
           SETUP_DRAFT_KEY,
           JSON.stringify({ version: 1, step, form, businessConfig, options }),
         ]);
+        if (preAuthFirstRun) {
+          db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
+            FIRST_RUN_SETUP_ELIGIBILITY_KEY,
+            '1',
+          ]);
+        }
         await db.flush();
       } catch (rollbackError) {
         console.error('Could not restore the resumable setup state:', rollbackError);

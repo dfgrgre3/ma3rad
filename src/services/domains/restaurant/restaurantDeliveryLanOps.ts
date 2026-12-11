@@ -23,6 +23,8 @@ export const RESTAURANT_DELIVERY_LAN_OPS = [
   'deleteExternalMenuMapping',
   'logExternalSync',
   'queueExternalStatusUpdate',
+  'markSyncEntrySent',
+  'markSyncEntryFailed',
   'confirmExternalSync',
   'markExternalSyncFailed',
 ] as const satisfies readonly (keyof RestaurantDeliveryService)[];

@@ -4,6 +4,9 @@ export interface FirstRunSetupEvidence {
   hasLegacyConfiguration: boolean;
 }
 
+export const DEFAULT_ADMIN_SEED_HASH = '$2a$10$uURy9H8RJQFCDiqtDkMxWewz1KO8N8Psb6xos3wzxgECbo0Yel0ra';
+export const FIRST_RUN_SETUP_ELIGIBILITY_KEY = 'device.first_run_setup_eligible';
+
 export function shouldShowFirstRunSetup(evidence: FirstRunSetupEvidence): boolean {
   return !evidence.completed
     && !evidence.hasBusinessData

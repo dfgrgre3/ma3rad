@@ -1,6 +1,8 @@
 import type { User } from '../../../../types';
 import bcrypt from 'bcryptjs';
 import { AuthServiceUserAdmin } from './userAdmin';
+import { DEFAULT_ADMIN_SEED_HASH } from '../../../../config/setupLifecycle';
+import { isEligibleForPreAuthSetup } from '../../../../components/setup/SetupWizard/firstRunSetupEligibility';
 
 /**
  * Self-service account-security group for AuthService: changing one's own
@@ -193,5 +195,103 @@ export class AuthServiceAccountSecurity extends AuthServiceUserAdmin {
       securityKeySetupRequired: true,
       updatedAt,
     };
+  }
+
+  public completeFirstRunAdminSetupUnauthenticated(
+    userId: string,
+    account: { username: string; fullName: string; phone: string; password: string },
+  ): User {
+    if (AuthServiceAccountSecurity.getCurrentUser()) {
+      throw new Error('يجب إكمال إعداد الحساب من مسار تسجيل الدخول المعتاد.');
+    }
+    const localInstallation = typeof window !== 'undefined'
+      && Boolean(window.ceramisys?.db?.load && window.ceramisys?.db?.save);
+    if (!isEligibleForPreAuthSetup(this.db, {
+      localInstallation,
+      authenticated: false,
+      restoredSession: false,
+    })) {
+      throw new Error('لم يعد هذا التثبيت مؤهلاً لإعداد المدير قبل تسجيل الدخول.');
+    }
+
+    const username = account.username.trim();
+    const fullName = account.fullName.trim();
+    const phone = account.phone.trim();
+    if (userId !== 'usr_admin' || username.toLowerCase() === 'admin'
+      || username.length < 3 || username.length > 50 || /\s/.test(username)) {
+      throw new Error('اسم المستخدم يجب أن يتكون من 3 إلى 50 حرفًا دون مسافات.');
+    }
+    if (fullName.length < 2 || fullName.length > 100) {
+      throw new Error('الاسم المعروض يجب أن يتكون من حرفين إلى 100 حرف.');
+    }
+    if (phone.length > 30) {
+      throw new Error('رقم الهاتف لا يمكن أن يتجاوز 30 حرفًا.');
+    }
+    if (this.db.query(
+      'SELECT id FROM users WHERE lower(username) = lower(?) AND id <> ? LIMIT 1',
+      [username, userId],
+    ).length > 0) {
+      throw new Error('اسم المستخدم مسجل مسبقًا.');
+    }
+    AuthServiceAccountSecurity.validatePasswordPolicy(account.password, username);
+
+    const admin = this.db.query<{
+      id: string;
+      username: string;
+      fullName: string;
+      phone: string | null;
+      role: string;
+      isActive: number;
+      createdAt: string;
+      updatedAt: string;
+    }>(
+      `SELECT id, username, full_name AS fullName, phone, role,
+              is_active AS isActive, created_at AS createdAt, updated_at AS updatedAt
+       FROM users WHERE id = ? AND username = 'admin'`,
+      [userId],
+    )[0];
+    if (!admin || admin.role !== 'ADMIN' || !admin.isActive) {
+      throw new Error('تعذر التحقق من حساب المدير الأول.');
+    }
+
+    const updatedAt = new Date().toISOString();
+    const passwordHash = bcrypt.hashSync(account.password, bcrypt.genSaltSync(10));
+    const auditActor: User = {
+      ...admin,
+      phone: admin.phone || undefined,
+      role: admin.role as User['role'],
+      isActive: Boolean(admin.isActive),
+      mustChangePassword: true,
+      securityKeySetupRequired: false,
+    };
+    let updatedAdmin: User | null = null;
+    this.db.executeTransaction(() => {
+      this.db.run(
+        `UPDATE users
+         SET username = ?, full_name = ?, phone = ?, password_hash = ?, updated_at = ?
+         WHERE id = ? AND username = 'admin' AND password_hash = ? AND is_active = 1`,
+        [username, fullName, phone || null, passwordHash, updatedAt, userId, DEFAULT_ADMIN_SEED_HASH],
+      );
+      if (this.db.query('SELECT changes() AS count')[0]?.count !== 1) {
+        throw new Error('تغيرت حالة حساب المدير أثناء الإعداد. أعد المحاولة.');
+      }
+
+      updatedAdmin = {
+        ...auditActor,
+        username,
+        fullName,
+        phone: phone || undefined,
+        mustChangePassword: false,
+        securityKeySetupRequired: true,
+        updatedAt,
+      };
+      this.audit(auditActor, 'إكمال تهيئة حساب المدير الأول', 'USERS', userId, {
+        username: admin.username,
+        fullName: admin.fullName,
+        phone: admin.phone,
+      }, { username, fullName, phone: phone || null });
+    });
+    if (!updatedAdmin) throw new Error('تعذر تأكيد حفظ حساب المدير الأول.');
+    return updatedAdmin;
   }
 }

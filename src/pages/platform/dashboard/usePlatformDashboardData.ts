@@ -23,6 +23,8 @@ import type {
   PlatformModuleUsage,
   PlatformDevice,
   PlatformAuditEntry,
+  PlatformUsersOverview,
+  PlatformUserAuditEvent,
   AuditSeverity,
   AuditStatus,
 } from '../../../services/domains/platform/platformTypes';
@@ -109,6 +111,25 @@ export interface DashboardExtras {
   moduleUsage: PlatformModuleUsage[];
 }
 
+export interface DashboardUserPlatformSummary {
+  staffTotal: number;
+  staffActive: number;
+  staffLocked: number;
+  staffMustChangePassword: number;
+  tenantUsersTotal: number;
+  tenantUsersActive: number;
+  tenantUsersSuspended: number;
+  tenantUsersInvited: number;
+  newTenantUsersLast7Days: number;
+  provisioningPending: number;
+  provisioningFailed: number;
+  activeSessions: number;
+  failedLogins24h: number;
+  activeApiKeys: number;
+  securityScore: number;
+  recentEvents: PlatformUserAuditEvent[];
+}
+
 export interface PlatformDashboardData {
   isCentral: boolean;
   overview: PlatformOverview | null;
@@ -123,6 +144,8 @@ export interface PlatformDashboardData {
   ca: CentralAnalytics | null;
   alerts: PlatformAlertDetail[];
   extras: DashboardExtras;
+  /** Live counters for the end-user (tenant) platform and platform staff. */
+  userPlatform: DashboardUserPlatformSummary | null;
 }
 
 export interface UsePlatformDashboardResult {
@@ -282,8 +305,50 @@ function buildLocalExtras(
   };
 }
 
-function localAlerts(overview: PlatformOverview): PlatformAlertDetail[] {
-  const raw = (Array.isArray(overview.alertDetails) && overview.alertDetails.length > 0
+/** Case-insensitive lookup in a status → count map produced by either data source. */
+function statusCount(map: Record<string, number> | undefined, ...keys: string[]): number {
+  if (!map) return 0;
+  let total = 0;
+  for (const [rawKey, rawValue] of Object.entries(map)) {
+    const key = rawKey.toUpperCase();
+    if (keys.includes(key)) total += num(rawValue);
+  }
+  return total;
+}
+
+function buildUserPlatformSummary(input: {
+  users: PlatformUsersOverview | null;
+  security: {
+    activeSessions?: number;
+    failedLogins24h?: number;
+    activeApiKeys?: number;
+    securityScore?: number;
+  } | null;
+}): DashboardUserPlatformSummary | null {
+  const users = input.users;
+  if (!users) return null;
+  const security = input.security ?? {};
+  return {
+    staffTotal: num(users.staff?.total),
+    staffActive: num(users.staff?.active),
+    staffLocked: num(users.staff?.locked),
+    staffMustChangePassword: num(users.staff?.mustChangePassword),
+    tenantUsersTotal: num(users.tenantUsers?.total),
+    tenantUsersActive: statusCount(users.tenantUsers?.byStatus, 'ACTIVE'),
+    tenantUsersSuspended: statusCount(users.tenantUsers?.byStatus, 'SUSPENDED'),
+    tenantUsersInvited: statusCount(users.tenantUsers?.byStatus, 'INVITED'),
+    newTenantUsersLast7Days: num(users.tenantUsers?.newLast7Days),
+    provisioningPending: num(users.provisioning?.pending),
+    provisioningFailed: num(users.provisioning?.failed),
+    activeSessions: num(security.activeSessions),
+    failedLogins24h: num(security.failedLogins24h),
+    activeApiKeys: num(security.activeApiKeys),
+    securityScore: num(security.securityScore),
+    recentEvents: Array.isArray(users.recentEvents) ? users.recentEvents : [],
+  };
+}
+
+function localAlerts(overview: PlatformOverview): PlatformAlertDetail[] {  const raw = (Array.isArray(overview.alertDetails) && overview.alertDetails.length > 0
     ? overview.alertDetails
     : (Array.isArray(overview.alerts) ? overview.alerts : [])) as PlatformAlertDetail[];
   return raw.map((a: PlatformAlertDetail, index: number) => ({
@@ -752,6 +817,8 @@ export function usePlatformDashboardData(period: string, planFilter: string): Us
           centralPlatformClient.listAuditEvents({ limit: 8 }),
           centralPlatformClient.listSyncEvents({ status: 'FAILED', limit: 10 }),
           centralPlatformClient.listModules(),
+          centralPlatformClient.getUsersOverview(),
+          centralPlatformClient.getSecurityOverview(),
         ]);
         const val = <T,>(i: number, fallback: T): T =>
           results[i].status === 'fulfilled' ? (results[i] as PromiseFulfilledResult<T>).value : fallback;
@@ -795,6 +862,14 @@ export function usePlatformDashboardData(period: string, planFilter: string): Us
           ca,
           alerts,
           extras,
+          userPlatform: buildUserPlatformSummary({
+            users: val(17, null as PlatformUsersOverview | null),
+            security: val(18, null as {
+              activeSessions?: number;
+              failedLogins24h?: number;
+              activeApiKeys?: number;
+            } | null),
+          }),
         });
       } else {
         const ov = platformAdminService.getOverviewWithPeriod(period as PlatformPeriod, planFilter || undefined);
@@ -803,6 +878,23 @@ export function usePlatformDashboardData(period: string, planFilter: string): Us
         const sm = ov.subscriptionMetrics?.upcomingRenewals ? ov.subscriptionMetrics : undefined;
         const lm = ov.licenseMetrics?.activatedDevices ? ov.licenseMetrics : undefined;
         const om = ov.operationsMetrics?.connectedDevices ? ov.operationsMetrics : undefined;
+        let localUsers: PlatformUsersOverview | null = null;
+        let localSecurity: { activeSessions?: number; failedLogins24h?: number; securityScore?: number } | null = null;
+        try {
+          localUsers = platformAdminService.getUsersOverview();
+        } catch {
+          localUsers = null;
+        }
+        try {
+          const sec = platformAdminService.getPlatformSecurityOverview();
+          localSecurity = {
+            activeSessions: num(sec?.activeStaffSessionsCount),
+            failedLogins24h: num(sec?.failedLogins24hCount),
+            securityScore: num(sec?.securityScore),
+          };
+        } catch {
+          localSecurity = null;
+        }
         setData({
           isCentral: false,
           overview: ov,
@@ -815,6 +907,7 @@ export function usePlatformDashboardData(period: string, planFilter: string): Us
           ca: null,
           alerts: localAlerts(ov),
           extras: buildLocalExtras(ov, bp, cm, sm, lm, om),
+          userPlatform: buildUserPlatformSummary({ users: localUsers, security: localSecurity }),
         });
       }
       if (!mountedRef.current) return;

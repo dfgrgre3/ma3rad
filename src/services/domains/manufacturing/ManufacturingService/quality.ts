@@ -332,6 +332,14 @@ export class QualityModule {
     if (!['ACCEPT', 'SCRAP', 'REWORK', 'RETURN'].includes(disposition)) throw new Error('قرار المعالجة غير صالح.');
     const qty = Number(quantity);
     if (!Number.isFinite(qty) || qty < 0) throw new Error('الكمية غير صالحة.');
+    const alreadyDispositioned = Number(existing.dispositionQty || 0);
+    const rejectedQty = Number(existing.quantityRejected || 0);
+    if (alreadyDispositioned > 0 && existing.disposition !== disposition) {
+      throw new Error('لا يمكن تغيير قرار المعالجة بعد تسجيل كمية له.');
+    }
+    if (alreadyDispositioned + qty - rejectedQty > 1e-6) {
+      throw new Error('كمية المعالجة تتجاوز الكمية المرفوضة في الفحص.');
+    }
 
     const order = this.orders.getOrderInternal(existing.productionOrderId);
     const warehouseId = order?.warehouseId || null;
@@ -540,7 +548,7 @@ export class QualityModule {
 
       db.run(
         `UPDATE manufacturing_quality_checks SET disposition = ?, disposition_qty = ?, disposition_at = ?, updated_at = ? WHERE id = ?`,
-        [disposition, qty, now, now, id]
+        [disposition, alreadyDispositioned + qty, now, now, id]
       );
     });
     this.ctx.audit('قرار معالجة جودة', id, { disposition, quantity: qty });

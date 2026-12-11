@@ -18,6 +18,7 @@ import { finishSetup } from './SetupWizard/finishSetup';
 import { readSetupDraft } from './SetupWizard/setupPersistence';
 import { readDefaultAdminState } from './SetupWizard/adminSecurity';
 import { buildInitialForm } from './SetupWizard/initialForm';
+import { normalizeSetupOptions } from './SetupWizard/requiredSetupSections';
 import { useSystemChecks } from './SetupWizard/useSystemChecks';
 import { useSetupDraftSaver } from './SetupWizard/useSetupDraftSaver';
 import { SetupWizardHeader } from './SetupWizard/SetupWizardHeader';
@@ -37,25 +38,35 @@ import type {
   SystemCheckResult,
 } from './SetupWizard/setupTypes';
 
-export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
+const STEP_CONTEXT = [
+  'عرّف منشأتك وراجع جاهزية النظام قبل بدء التهيئة.',
+  'أضف الفرع والمخزن الافتراضيين لتنظيم العمل اليومي.',
+  'اختر نشاط المنشأة والوحدات التي تحتاجها.',
+  'اضبط الأساسيات المالية وأنشئ بيانات دخول المدير.',
+  'راجع اختياراتك واحفظ التهيئة قبل دخول النظام.',
+];
+
+export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete, preAuthFirstRun = false }) => {
   const toast = useToast();
   const bodyRef = useRef<HTMLDivElement>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
   const previousStep = useRef(0);
   const [draft] = useState(readSetupDraft);
   const [draftSaveError, setDraftSaveError] = useState<string | null>(null);
+  const [draftSaveStatus, setDraftSaveStatus] = useState<'saving' | 'saved' | 'error'>('saving');
   const [step, setStep] = useState(() => draft?.step ?? 0);
-  const [options, setOptions] = useState<SetupOptions>(() => draft?.options ?? DEFAULT_SETUP_OPTIONS);
+  const [options, setOptions] = useState<SetupOptions>(() =>
+    normalizeSetupOptions(draft?.options ?? DEFAULT_SETUP_OPTIONS, preAuthFirstRun));
   const [saving, setSaving] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
-  const [security, setSecurity] = useState<DefaultAdminState>(readDefaultAdminState);
+  const [security, setSecurity] = useState<DefaultAdminState>(() => readDefaultAdminState(preAuthFirstRun));
   const [activitySearch, setActivitySearch] = useState('');
   const [activityFamily, setActivityFamily] = useState('all');
   const [systemCheckAttempt, setSystemCheckAttempt] = useState(0);
   const systemChecks = useSystemChecks(systemCheckAttempt);
-  const [form, setForm] = useState<SetupForm>(() => buildInitialForm(draft, security));
+  const [form, setForm] = useState<SetupForm>(() => buildInitialForm(draft, security, preAuthFirstRun));
   const [businessConfig, setBusinessConfig] = useState<BusinessConfiguration>(() => {
     const businessType = form.businessType || getEffectiveBusinessType();
     const savedConfig = draft?.businessConfig
@@ -92,7 +103,15 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
     void fetchSetupConfig();
   }, []);
 
-  useSetupDraftSaver({ saving, step, form, businessConfig, options, setDraftSaveError });
+  useSetupDraftSaver({
+    saving,
+    step,
+    form,
+    businessConfig,
+    options,
+    setDraftSaveError,
+    setDraftSaveStatus,
+  });
 
   const currencySymbol = useMemo(
     () => CURRENCIES.find((c) => c.code === form.currency)?.symbol || form.currencySymbol,
@@ -111,8 +130,10 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
 
   const set = (key: keyof SetupForm, value: string) =>
     setForm((prev) => ({ ...prev, [key]: value }));
-  const toggleSetupOption = (key: keyof SetupOptions) =>
+  const toggleSetupOption = (key: keyof SetupOptions) => {
+    if (preAuthFirstRun) return;
     setOptions((current) => ({ ...current, [key]: !current[key] }));
+  };
 
   const selectBusinessType = (businessType: string) => {
     if (businessType === form.businessType) return;
@@ -176,9 +197,11 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
   }));
 
   const adminProfileError = security.required
-    ? !options.users
+    ? !preAuthFirstRun && !options.users
       ? null
-      : form.adminUsername.trim().length < 3 || form.adminUsername.trim().length > 50 || /\s/.test(form.adminUsername.trim())
+      : preAuthFirstRun && form.adminUsername.trim().toLowerCase() === security.username.trim().toLowerCase()
+        ? 'يجب اختيار اسم مستخدم جديد للمدير بدلًا من الاسم الافتراضي.'
+        : form.adminUsername.trim().length < 3 || form.adminUsername.trim().length > 50 || /\s/.test(form.adminUsername.trim())
       ? 'اسم المستخدم يجب أن يتكون من 3 إلى 50 حرفًا دون مسافات.'
       : form.adminFullName.trim().length < 2 || form.adminFullName.trim().length > 100
         ? 'الاسم المعروض يجب أن يتكون من حرفين إلى 100 حرف.'
@@ -189,7 +212,10 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
   const passwordPolicyError = (() => {
     if (!security.required || !newPassword) return null;
     try {
-      AuthService.validatePasswordPolicy(newPassword, options.users ? form.adminUsername.trim() : security.username);
+      AuthService.validatePasswordPolicy(
+        newPassword,
+        preAuthFirstRun || options.users ? form.adminUsername.trim() : security.username,
+      );
     } catch (error) {
       return error instanceof Error ? error.message : 'كلمة المرور غير مطابقة لسياسة الأمان.';
     }
@@ -211,9 +237,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
   // whether the admin password fields are still required.
   useEffect(() => {
     if (!security.required || step < 3) return;
-    const current = readDefaultAdminState();
+    const current = readDefaultAdminState(preAuthFirstRun);
     if (!current.required) setSecurity(current);
-  }, [step, security.required]);
+  }, [step, security.required, preAuthFirstRun]);
 
   // Keep the wizard usable on short screens: whenever the step changes, scroll the
   // content area back to the top and move focus to the new step heading.
@@ -237,6 +263,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
     passwordValid,
     currencySymbol,
     newPassword,
+    preAuthFirstRun,
     step,
     setStep,
     setSaving,
@@ -259,7 +286,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
         type="checkbox"
         checked={options[key]}
         onChange={() => toggleSetupOption(key)}
-        disabled={saving}
+        disabled={saving || (preAuthFirstRun && key === 'users')}
         className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
       />
       <span>
@@ -271,26 +298,31 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
 
   return (
     <div
-      className="flex min-h-dvh w-full items-center justify-center bg-gradient-to-br from-line via-white to-primary p-2 sm:p-4 dark:from-ink dark:via-ink dark:to-ink"
+      className="setup-wizard flex min-h-dvh w-full items-center justify-center bg-gradient-to-br from-line via-white to-primary p-2 sm:p-4 dark:from-ink dark:via-ink dark:to-ink"
     >
       <div className="flex max-h-[calc(100dvh-1rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl shadow-ink/10 sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl ">
         {/* Header stays visible while only the step content scrolls. */}
-        <SetupWizardHeader step={step} welcomeMessage={platformWelcomeMessage} />
+        <SetupWizardHeader step={step} welcomeMessage={platformWelcomeMessage} preEntry={preAuthFirstRun} />
 
         <div
           ref={bodyRef}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5"
+          className="setup-wizard-content min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5"
         >
           {draftSaveError && (
             <p role="alert" className="mb-4 rounded-lg border border-warning bg-warning-soft px-3 py-2 text-xs text-warning dark:bg-warning/40 ">
               لم نتمكن من حفظ تقدم الإعداد تلقائيًا. سيظل بإمكانك إعادة المحاولة عند الإنهاء. {draftSaveError}
             </p>
           )}
-          <h2 ref={stepHeadingRef} tabIndex={-1} className="sr-only">
+          <div className="mb-5 rounded-xl border border-primary/15 bg-gradient-to-l from-accent-soft to-surface-muted p-4">
+          <p className="mb-1 text-xs font-bold uppercase tracking-wide text-success">الخطوة {step + 1} من {STEPS.length}</p>
+          <h2 ref={stepHeadingRef} tabIndex={-1} className="text-xl font-black text-ink">
             {STEPS[step].label}
           </h2>
+          <p className="mt-1 text-sm leading-relaxed text-ink-secondary">{STEP_CONTEXT[step]}</p>
+          </div>
           {step === 0 && (
             <CompanyStep
+              preAuthFirstRun={preAuthFirstRun}
               options={options}
               form={form}
               set={set}
@@ -305,6 +337,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
 
           {step === 1 && (
             <BranchStep
+              preAuthFirstRun={preAuthFirstRun}
               options={options}
               form={form}
               set={set}
@@ -314,6 +347,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
 
           {step === 2 && (
             <ActivityStep
+              preAuthFirstRun={preAuthFirstRun}
               options={options}
               form={form}
               set={set}
@@ -334,6 +368,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
           {step === 3 && (
             <AccountingStep
               options={options}
+              preAuthFirstRun={preAuthFirstRun}
               form={form}
               set={set}
               setForm={setForm}
@@ -354,6 +389,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
 
           {step === 4 && (
             <ReviewStep
+              preAuthFirstRun={preAuthFirstRun}
               options={options}
               form={form}
               businessConfig={businessConfig}
@@ -368,6 +404,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
           canContinue={canContinue}
           passwordValid={passwordValid}
           saving={saving}
+          draftSaveStatus={draftSaveStatus}
           onPrevious={() => setStep((s) => Math.max(0, s - 1))}
           onNext={() => canContinue && setStep((s) => s + 1)}
           onFinish={finish}

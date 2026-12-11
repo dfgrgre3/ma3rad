@@ -4,6 +4,7 @@ import { BUSINESS_TYPES } from '../../../../config/businessProfiles';
 import type { BusinessConfiguration, DefaultAdminState, SetupForm, SetupOptions } from '../setupTypes';
 
 interface ReviewStepProps {
+  preAuthFirstRun: boolean;
   options: SetupOptions;
   form: SetupForm;
   businessConfig: BusinessConfiguration;
@@ -13,7 +14,14 @@ interface ReviewStepProps {
 
 const MONTH_NAMES = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 
-export const ReviewStep: React.FC<ReviewStepProps> = ({ options, form, businessConfig, security, currencySymbol }) => (
+export const ReviewStep: React.FC<ReviewStepProps> = ({
+  preAuthFirstRun,
+  options,
+  form,
+  businessConfig,
+  security,
+  currencySymbol,
+}) => (
   <div className="space-y-3">
     <div className="flex items-center justify-center w-16 h-16 rounded-2xl bg-success-soft text-success mx-auto">
       <CheckCircle2 className="w-8 h-8" />
@@ -34,10 +42,10 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({ options, form, businessC
         ['الأنشطة الفرعية', options.modules ? businessConfig.additionalActivityIds
           .map((id) => BUSINESS_TYPES.find((type) => type.id === id)?.label || id)
           .join('، ') || 'لا توجد' : 'تم تخطيها'],
-        ['الوحدات المفعلة', options.modules ? `${form.enabledModules.length} وحدات` : 'تم تخطيها'],
+        ['وحدات النظام المفعلة', options.modules ? `${form.enabledModules.length} وحدات` : 'تم تخطيها'],
         ['نموذج العمل', options.modules ? (businessConfig.businessModel === 'services' ? 'خدمات' : businessConfig.businessModel === 'mixed' ? 'منتجات وخدمات' : 'منتجات') : 'تم تخطيه'],
         ['إدارة المخزون', options.inventory ? (businessConfig.trackInventory ? 'مفعلة' : 'معطلة') : 'تم تخطي الإعداد'],
-        ['وحدات القياس', options.modules ? `${businessConfig.units.length + businessConfig.customUnits.length} وحدات` : 'تم تخطيها'],
+        ['وحدات القياس للمنتجات والخدمات', options.modules ? `${businessConfig.units.length + businessConfig.customUnits.length} وحدات` : 'تم تخطيها'],
         ['الهاتف', options.company ? form.phone || '—' : 'تم تخطيها'],
         ['العملة', options.company ? `${form.currency} (${currencySymbol})` : 'تم تخطيها'],
         ['بداية السنة المالية', options.accounting ? (MONTH_NAMES[Number(form.fiscalYearStartMonth) - 1] || 'يناير') : 'تم تخطيها'],
@@ -46,7 +54,7 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({ options, form, businessC
         ['حد اعتماد الخصم', options.accounting ? `${form.discountThreshold || 0}%` : 'تم تخطيه'],
       ].map(([label, value]) => (
         <div key={label} className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-line bg-surface-muted px-3 py-2.5 dark:bg-primary/50">
-          <span className="min-w-0 truncate text-[11px] text-muted ">{label}</span>
+          <span className="min-w-0 truncate text-xs text-muted ">{label}</span>
           <span className="min-w-0 max-w-[60%] truncate text-xs font-bold text-ink " title={value}>{value}</span>
         </div>
       ))}
@@ -55,5 +63,13 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({ options, form, businessC
       <p className="font-bold">البيانات والحسابات</p>
       <p className="mt-1">سيُجهّز دليل الحسابات الافتراضي. استيراد الأصناف والعملاء والموردين اختياري ويمكن تنفيذه بعد الدخول من صفحة استيراد البيانات، ثم إدخال الأرصدة الافتتاحية من شاشاتها المخصصة.</p>
     </div>
+    {preAuthFirstRun && (
+      <div className="rounded-xl border border-success/30 bg-success-soft p-3 text-xs leading-relaxed text-ink">
+        <p className="font-bold text-success">الدخول بعد اكتمال الإعداد</p>
+        <p className="mt-1">
+          سيُنشأ حساب المدير الأول بعد إكمال الأقسام المطلوبة أعلاه. يمكنك تعديل إعدادات المنشأة لاحقًا بعد تسجيل الدخول.
+        </p>
+      </div>
+    )}
   </div>
 );

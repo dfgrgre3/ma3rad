@@ -51,7 +51,7 @@ const ProductImage: React.FC<{ src?: string; alt: string; compact?: boolean }> =
   return <img src={src} alt={alt} loading="lazy" className={`${sizeClass} shrink-0 object-cover bg-surface-sunken`} onError={() => setFailed(true)} />;
 };
 
-export const PosProductGrid: React.FC<PosProductGridProps> = ({
+export const PosProductGrid: React.FC<PosProductGridProps> = React.memo(({
   products,
   productsTotal = products.length,
   onLoadMore,
@@ -504,4 +504,4 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({
       </div>
     </div>
   );
-};
+});

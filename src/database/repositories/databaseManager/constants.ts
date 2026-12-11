@@ -97,6 +97,12 @@ const REPLICA_PROTECTED_TABLES = [
   'production_orders', 'production_order_materials', 'production_order_operations', 'bom_items', 'bom_operations',
   'work_centers', 'production_lines', 'manufacturing_quality_checks', 'manufacturing_maintenance', 'manufacturing_mps_entries',
   'demand_forecasts', 'demand_forecast_lines', 'work_instructions', 'work_instruction_versions', 'work_instruction_acks',
+  // Persisted APS schedule plans and outsourced (subcontract) work orders.
+  'manufacturing_schedule_plans', 'manufacturing_schedule_entries',
+  'manufacturing_subcontracts', 'manufacturing_subcontract_materials',
+  // Engineering change notices and first-article inspections (routed to the Host).
+  'manufacturing_engineering_changes', 'manufacturing_ecn_lines',
+  'manufacturing_first_articles', 'manufacturing_first_article_measurements',
   // CMMS maintenance: every writer is routed to the Host (see cmmsLanOps.ts).
   'cmms_assets', 'cmms_breakdowns', 'cmms_failure_actions', 'cmms_part_machines', 'cmms_part_movements', 'cmms_pm_plans',
   'cmms_pm_tasks', 'cmms_spare_parts', 'cmms_utility_meters', 'cmms_utility_readings', 'cmms_wo_parts', 'cmms_wo_tasks', 'cmms_work_orders',

@@ -2,9 +2,10 @@ import bcrypt from 'bcryptjs';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import type { DefaultAdminState } from './setupTypes';
+import { isEligibleForPreAuthSetup } from './firstRunSetupEligibility';
 
 /** Detect whether the built-in admin account still uses the default password. */
-export function readDefaultAdminState(): DefaultAdminState {
+export function readDefaultAdminState(allowUnauthenticatedFirstRun = false): DefaultAdminState {
   const defaults = {
     required: false,
     userId: '',
@@ -13,7 +14,18 @@ export function readDefaultAdminState(): DefaultAdminState {
     phone: '',
   };
   try {
-    if (AuthService.getCurrentUser()?.role !== 'ADMIN') {
+    const currentUser = AuthService.getCurrentUser();
+    if (allowUnauthenticatedFirstRun && !currentUser) {
+      const localInstallation = typeof window !== 'undefined'
+        && Boolean(window.ceramisys?.db?.load && window.ceramisys?.db?.save);
+      if (!isEligibleForPreAuthSetup(DatabaseManager.getInstance(), {
+        localInstallation,
+        authenticated: false,
+        restoredSession: false,
+      })) {
+        throw new Error('تعذر تأكيد أن هذه قاعدة بيانات محلية جديدة.');
+      }
+    } else if (currentUser?.role !== 'ADMIN') {
       return { ...defaults, error: 'سجّل الدخول بحساب مدير النظام لإكمال إعداد المنشأة.' };
     }
     const admin = DatabaseManager.getInstance().query<{

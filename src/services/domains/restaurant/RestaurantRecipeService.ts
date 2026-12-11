@@ -358,9 +358,14 @@ export class RestaurantRecipeService {
   }
 
   /**
-   * Only made-to-order (non-stock-tracked) products without an active BOM may deduct ingredients at billing.
-   * A stock-tracked finished product is already deducted by the sale, and a BOM consumes ingredients through production —
-   * deducting the recipe as well would count the same cost twice.
+   * Who owns ingredient consumption for this product.
+   *
+   * - stock-tracked product: the sale deducts the finished product itself, so the recipe
+   *   must not deduct its ingredients on top of that (double cost).
+   * - service product: it has no stock of its own, so the recipe is the only possible
+   *   consumption path. A BOM left over on a service product can never be produced, so
+   *   it must not block the recipe either — otherwise the ingredients would silently
+   *   never leave stock.
    */
   private deductBlocker(productId: string): string | null {
     const p = this.db.query<{ productType: string; baseUnit: string; name: string }>(
@@ -370,10 +375,6 @@ export class RestaurantRecipeService {
     if (StockTrackedProductPolicy.isStockTracked(p)) {
       return `«${p.name}» منتج بمخزون فعلي — يُخصم هو نفسه عند البيع. اجعله من نوع «خدمة» ليُخصم من مكونات الوصفة بدلًا منه.`;
     }
-    const bom = this.db.query<{ id: string }>(
-      `SELECT id FROM bills_of_materials WHERE product_id = ? AND status = 'ACTIVE' LIMIT 1`, [productId]
-    )[0];
-    if (bom) return `«${p.name}» له قائمة مواد (BOM) فعّالة تستهلك المكونات عبر أمر التحضير.`;
     return null;
   }
 
@@ -699,12 +700,7 @@ export class RestaurantRecipeService {
         );
       }
       this.auditIn(db, actor.id, actor.fullName, 'حفظ وصفة مطعم', recipeId, { menuItemId: input.menuItemId, deductStock: input.deductStock ?? null });
-      this.syncRecipeBom(db, {
-        recipeId, productId: menuItem.productId, actorId: actor.id,
-        active: input.isActive !== false,
-        yieldQuantity: input.yieldQuantity ?? 1,
-        items: normalizedItems,
-      });
+      this.syncRecipeBomForRecipe(db, recipeId, actor.id);
     });
     const saved = this.getRecipesWithCost({ menuItemId: input.menuItemId })[0];
     this.recordVersion(saved, actor.id, input.notes);
@@ -791,48 +787,151 @@ export class RestaurantRecipeService {
   private static readonly BOM_MARKER = 'RESTAURANT_RECIPE:';
 
   /**
-   * Mirrors a restaurant recipe into an ACTIVE bill of materials so the kitchen
-   * flow (PREPARING → production order → READY) actually consumes the
-   * ingredients from stock. Only BOMs owned by this recipe are replaced; a
-   * hand-made active BOM for the same product is never touched. Skipped when the
-   * manufacturing module is off (the kitchen flow would otherwise fail).
+   * Notes marker of the mirror BOM of one recipe. `branchId = null` is the
+   * company-wide mirror of the standard recipe; a branch id marks the mirror that
+   * carries that branch's deviations.
+   */
+  private static bomMarker(recipeId: string, branchId: string | null = null): string {
+    return branchId
+      ? `${RestaurantRecipeService.BOM_MARKER}${recipeId}:${branchId}`
+      : `${RestaurantRecipeService.BOM_MARKER}${recipeId}`;
+  }
+
+  /** Rebuilds the mirror BOM(s) of one recipe from what is stored right now. */
+  private syncRecipeBomForRecipe(db: DatabaseManager, recipeId: string, actorId: string): void {
+    const recipe = db.query<{
+      productId: string; yieldQuantity: number; deductStock: number; isActive: number;
+    }>(
+      `SELECT mi.product_id AS productId, r.yield_quantity AS yieldQuantity,
+              r.deduct_stock AS deductStock, r.is_active AS isActive
+       FROM restaurant_recipes r
+       JOIN restaurant_menu_items mi ON mi.id = r.menu_item_id
+       WHERE r.id = ?`,
+      [recipeId]
+    )[0];
+    if (!recipe) return;
+    const items = db.query<{ productId: string; quantity: number; wastePercent: number }>(
+      `SELECT product_id AS productId, quantity, waste_percent AS wastePercent
+       FROM restaurant_recipe_items WHERE recipe_id = ?`,
+      [recipeId]
+    );
+    this.syncRecipeBom(db, {
+      recipeId, productId: recipe.productId, actorId,
+      active: recipe.isActive === 1,
+      deductStock: recipe.deductStock === 1,
+      yieldQuantity: recipe.yieldQuantity,
+      items,
+    });
+  }
+
+  /**
+   * Mirrors a restaurant recipe into ACTIVE bills of materials so the kitchen flow
+   * (PREPARING → production order → READY) actually consumes the ingredients from stock.
+   *
+   * One owner per product type — this is the rule that keeps stock honest:
+   * - **service** item: sold without a stock movement, its ingredients are deducted
+   *   from the recipe at billing (`deductStock`). Never mirrored into a BOM, because a
+   *   production order can never be created for a service product and the kitchen
+   *   would then refuse to start the dish.
+   * - **stock-tracked** item: the sale deducts the finished product itself, so the
+   *   ingredients are consumed by the production order built from this BOM.
+   * A recipe that deducts stock at billing already owns consumption, so it is never
+   * mirrored either (that would deduct the same ingredients twice).
+   *
+   * The standard recipe becomes the company-wide mirror (`branch_id IS NULL`) and
+   * every branch with deviations gets its own branch-scoped mirror, which is the one
+   * production picks for that branch. Only BOMs stamped with this recipe's markers are
+   * replaced; a hand-made ACTIVE BOM for the same product is never touched.
    */
   private syncRecipeBom(
     db: DatabaseManager,
-    p: { recipeId: string; productId: string; actorId: string; active: boolean; yieldQuantity: number;
-         items: Array<{ productId: string; quantity: number; wastePercent?: number }> }
+    p: { recipeId: string; productId: string; actorId: string; active: boolean; deductStock: boolean;
+         yieldQuantity: number; items: Array<{ productId: string; quantity: number; wastePercent?: number }> }
   ): void {
-    if (!ModuleRegistryService.isModuleEnabled('manufacturing')) return;
-    const marker = `${RestaurantRecipeService.BOM_MARKER}${p.recipeId}`;
     const now = new Date().toISOString();
-    db.run(
+    const branchIds = db.query<{ branchId: string }>(
+      `SELECT DISTINCT branch_id AS branchId FROM restaurant_recipe_branch_items WHERE recipe_id = ?`,
+      [p.recipeId]
+    ).map((row) => row.branchId);
+    const archiveMirror = (branchId: string | null) => db.run(
       `UPDATE bills_of_materials SET status = 'ARCHIVED', updated_at = ?
        WHERE product_id = ? AND status = 'ACTIVE' AND notes = ?`,
-      [now, p.productId, marker]
+      [now, p.productId, RestaurantRecipeService.bomMarker(p.recipeId, branchId)]
     );
-    if (!p.active) return;
+    // Whatever the current policy decides, the previous mirrors are stale.
+    archiveMirror(null);
+    for (const branchId of branchIds) archiveMirror(branchId);
+
+    if (!p.active || p.deductStock) return;
+    if (!ModuleRegistryService.isModuleEnabled('manufacturing')) return;
+    if (!p.items.length) return;
+    const product = db.query<{ productType: string; baseUnit: string }>(
+      `SELECT product_type AS productType, base_unit AS baseUnit FROM products WHERE id = ?`, [p.productId]
+    )[0];
+    if (!product || !StockTrackedProductPolicy.isStockTracked(product)) return;
     const foreign = db.query<{ id: string }>(
-      `SELECT id FROM bills_of_materials WHERE product_id = ? AND status = 'ACTIVE' LIMIT 1`,
-      [p.productId]
+      `SELECT id FROM bills_of_materials
+       WHERE product_id = ? AND status = 'ACTIVE'
+         AND substr(COALESCE(notes, ''), 1, ?) <> ?
+       LIMIT 1`,
+      [p.productId, RestaurantRecipeService.BOM_MARKER.length, RestaurantRecipeService.BOM_MARKER]
     )[0];
     if (foreign) return;
+
     const yieldQty = p.yieldQuantity > 0 ? p.yieldQuantity : 1;
-    const bomId = `bom_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-    db.run(
-      `INSERT INTO bills_of_materials (id, product_id, name, version, status, approval_status, notes, approved_by, approved_at, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'ACTIVE', 'APPROVED', ?, ?, ?, ?, ?, ?)`,
-      [bomId, p.productId, 'وصفة مطعم', now.slice(0, 19), marker, p.actorId, now, p.actorId, now, now]
-    );
-    for (const item of p.items) {
-      const unit = db.query<{ baseUnit: string | null }>(
-        `SELECT base_unit AS baseUnit FROM products WHERE id = ?`, [item.productId]
-      )[0]?.baseUnit || 'PIECE';
+    const insertMirror = (branchId: string | null, items: Array<{ productId: string; quantity: number; wastePercent?: number }>) => {
+      if (!items.length) return;
+      const bomId = `bom_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       db.run(
-        `INSERT INTO bom_items (id, bom_id, component_product_id, quantity, unit, waste_percent, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [`bomi_${uuidv4().replace(/-/g, '').slice(0, 12)}`, bomId, item.productId,
-          item.quantity / yieldQty, unit, item.wastePercent ?? 0, now]
+        `INSERT INTO bills_of_materials
+           (id, product_id, branch_id, name, version, status, approval_status, notes, approved_by, approved_at, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, 'وصفة مطعم', ?, 'ACTIVE', 'APPROVED', ?, ?, ?, ?, ?, ?)`,
+        [bomId, p.productId, branchId, now.slice(0, 19), RestaurantRecipeService.bomMarker(p.recipeId, branchId),
+          p.actorId, now, p.actorId, now, now]
       );
+      for (const item of items) {
+        const unit = db.query<{ baseUnit: string | null }>(
+          `SELECT base_unit AS baseUnit FROM products WHERE id = ?`, [item.productId]
+        )[0]?.baseUnit || 'PIECE';
+        db.run(
+          `INSERT INTO bom_items (id, bom_id, component_product_id, quantity, unit, waste_percent, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [`bomi_${uuidv4().replace(/-/g, '').slice(0, 12)}`, bomId, item.productId,
+            item.quantity / yieldQty, unit, item.wastePercent ?? 0, now]
+        );
+      }
+    };
+
+    insertMirror(null, p.items);
+    const standardProductIds = new Set(p.items.map((item) => item.productId));
+    for (const branchId of branchIds) {
+      const overrides = db.query<{ productId: string; quantity: number; wastePercent: number; removed: number }>(
+        `SELECT product_id AS productId, quantity, waste_percent AS wastePercent, is_removed AS removed
+         FROM restaurant_recipe_branch_items WHERE recipe_id = ? AND branch_id = ?`,
+        [p.recipeId, branchId]
+      );
+      if (!overrides.length) continue;
+      const byProduct = new Map(overrides.map((row) => [row.productId, row]));
+      const branchItems: Array<{ productId: string; quantity: number; wastePercent: number }> = [];
+      for (const item of p.items) {
+        const override = byProduct.get(item.productId);
+        if (!override) { branchItems.push({ ...item, wastePercent: item.wastePercent ?? 0 }); continue; }
+        if (override.removed === 1) continue;
+        branchItems.push({
+          productId: item.productId,
+          quantity: Number(override.quantity),
+          wastePercent: Number(override.wastePercent ?? 0),
+        });
+      }
+      for (const override of overrides) {
+        if (override.removed === 1 || standardProductIds.has(override.productId)) continue;
+        branchItems.push({
+          productId: override.productId,
+          quantity: Number(override.quantity),
+          wastePercent: Number(override.wastePercent ?? 0),
+        });
+      }
+      insertMirror(branchId, branchItems);
     }
   }
 
@@ -919,6 +1018,9 @@ export class RestaurantRecipeService {
         );
       }
       this.auditIn(db, actor.id, actor.fullName, 'تخصيص وصفة لفرع', recipe.id, { menuItemId, branchId, branchName, overrides: rows.length });
+      // The branch mirror has to follow its deviations, otherwise production keeps
+      // consuming the standard ingredients for this branch.
+      this.syncRecipeBomForRecipe(db, recipe.id, actor.id);
     });
     return { overrides: rows.length };
   }
@@ -932,6 +1034,8 @@ export class RestaurantRecipeService {
       if (scope.recipe) db.run(`DELETE FROM restaurant_recipe_branch_items WHERE recipe_id = ? AND branch_id = ?`, [recipe.id, branchId]);
       if (scope.prices) db.run(`DELETE FROM restaurant_menu_branch_prices WHERE menu_item_id = ? AND branch_id = ?`, [menuItemId, branchId]);
       this.auditIn(db, actor.id, actor.fullName, 'إعادة فرع إلى المعيار الموحد', recipe.id, { menuItemId, branchId, branchName, ...scope });
+      // Dropping the branch deviations must drop the branch mirror with them.
+      if (scope.recipe) this.syncRecipeBomForRecipe(db, recipe.id, actor.id);
     });
   }
 
@@ -989,8 +1093,8 @@ export class RestaurantRecipeService {
     this.db.executeTransaction((db) => {
       db.run(
         `UPDATE bills_of_materials SET status = 'ARCHIVED', updated_at = CURRENT_TIMESTAMP
-         WHERE status = 'ACTIVE' AND notes = ?`,
-        [`${RestaurantRecipeService.BOM_MARKER}${id}`]
+         WHERE status = 'ACTIVE' AND (notes = ? OR notes LIKE ?)`,
+        [`${RestaurantRecipeService.BOM_MARKER}${id}`, `${RestaurantRecipeService.BOM_MARKER}${id}:%`]
       );
       db.run(`DELETE FROM restaurant_recipe_items WHERE recipe_id = ?`, [id]);
       db.run(`DELETE FROM restaurant_recipe_size_factors WHERE recipe_id = ?`, [id]);

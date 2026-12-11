@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { ShoppingCart, X } from 'lucide-react';
 import { CeramicMath } from '../../../utils/products/ceramicMath';
+import type { Product } from '../../../types';
 import { PosToast } from './components/PosModals';
 import { usePosView } from '../../../hooks/pages/sales/pos/usePosView';
 import { PosToolbar } from './components/PosToolbar';
@@ -18,8 +19,7 @@ import { posTpl } from '../../../config/posActivityCopy';
 
 export const PosView: React.FC = () => {
   const vm = usePosView();
-  const posCopy = usePosActivityCopy();
-  const {
+  const posCopy = usePosActivityCopy();  const {
     navigate, currentUser, actingUser, setActingUser,
     productsTotal, gradeOptions,
     customers, customersTotal, warehouses, registers, activeShift, setActiveShift, settings,
@@ -76,6 +76,76 @@ export const PosView: React.FC = () => {
     heldOrders, holdCurrentOrder,
     toast,
   } = vm;
+
+  // Bulk "add to cart" handler is memoized so React.memo(PosProductGrid)
+  // does not re-render the whole catalog on every unrelated state change.
+  const handleAddMultipleToCart = useCallback((prods: Product[]) => {
+    const serialTracked = prods.filter((p) => p.trackSerials);
+    prods.filter((p) => !p.trackSerials).forEach((prod) => requestAddProduct(prod));
+    if (serialTracked.length) {
+      notify(posTpl(posCopy.serialTrackedNotifyTemplate, { count: serialTracked.length, noun: posCopy.itemNoun }), 'warning');
+    }
+    if (prods.length - serialTracked.length > 0) {
+      notify(posTpl(posCopy.bulkAddedNotifyTemplate, { count: prods.length - serialTracked.length, noun: posCopy.itemsNoun }), 'success');
+    }
+  }, [requestAddProduct, notify, posCopy]);
+
+  // Cart panel handlers: memoized so React.memo(PosCartPanel) skips re-rendering
+  // the whole cart while the user types in the customer search box.
+  const handleCustomerSearchChange = useCallback((value: string) => {
+    setCustomerSearch(value);
+    setSelectedCustomer(null);
+    setRedeemPoints(0);
+    setLoyaltyDiscount(0);
+  }, [setCustomerSearch, setSelectedCustomer, setRedeemPoints, setLoyaltyDiscount]);
+
+  const handleSelectCustomer = useCallback((customer: typeof selectedCustomer) => {
+    setSelectedCustomer(customer);
+    applyCustomerPricing(customer);
+    setCustomerSearch('');
+    setRedeemPoints(0);
+    setLoyaltyDiscount(0);
+  }, [setSelectedCustomer, applyCustomerPricing, setCustomerSearch, setRedeemPoints, setLoyaltyDiscount]);
+
+  const handleCreateNewCustomer = useCallback(() => {
+    setCustomerError('');
+    setIsCustomerModalOpen(true);
+  }, [setCustomerError, setIsCustomerModalOpen]);
+
+  const handleOpenCustomerProfile = useCallback(() => {
+    setIsCustomerProfileOpen(true);
+  }, [setIsCustomerProfileOpen]);
+
+  // Loyalty redemption: memoized with its changing inputs so the checkout panel
+  // does not receive a fresh function on every unrelated render.
+  const handleRedeemPoints = useCallback(() => {
+    if (!selectedCustomer) {
+      notify(posCopy.loyaltySelectCustomerFirst, 'warning');
+      return;
+    }
+    if (!Number.isInteger(redeemPoints) || redeemPoints < 0) {
+      notify(posCopy.loyaltyInvalidPoints, 'error');
+      return;
+    }
+    if (!can('loyalty.redeem')) {
+      notify(posCopy.loyaltyNoPermission, 'error');
+      return;
+    }
+    try {
+      if (redeemPoints === 0) {
+        setLoyaltyDiscount(0);
+        notify(posCopy.loyaltyCancelled, 'info');
+        return;
+      }
+      const availablePoints = loyaltyService.getRedeemablePointBalance(selectedCustomer.id);
+      if (redeemPoints > availablePoints) {
+        notify(posTpl(posCopy.loyaltyInsufficientTemplate, { available: availablePoints }), 'error');
+        return;
+      }
+      setLoyaltyDiscount(redeemPoints);
+      notify(posTpl(posCopy.loyaltyAppliedTemplate, { amount: redeemPoints, currency: CeramicMath.getCurrencySymbol() }), 'success');
+    } catch (e: any) { notify(e?.message || posCopy.loyaltyVerifyError, 'error'); }
+  }, [selectedCustomer, redeemPoints, can, loyaltyService, notify, posCopy, setLoyaltyDiscount]);
 
   return (
     <div className={`relative flex h-full min-h-0 overflow-hidden bg-surface-muted text-ink max-[900px]:flex-col ${touchMode ? 'pos-touch-mode' : ''}`}>
@@ -191,16 +261,7 @@ export const PosView: React.FC = () => {
           gradeLabel={gradeLabel}
           allowNegativeStock={settings?.enableNegativeStock ?? false}
           onAddToCart={requestAddProduct}
-          onAddMultipleToCart={(prods) => {
-            const serialTracked = prods.filter((p) => p.trackSerials);
-            prods.filter((p) => !p.trackSerials).forEach((prod) => requestAddProduct(prod));
-            if (serialTracked.length) {
-              notify(posTpl(posCopy.serialTrackedNotifyTemplate, { count: serialTracked.length, noun: posCopy.itemNoun }), 'warning');
-            }
-            if (prods.length - serialTracked.length > 0) {
-              notify(posTpl(posCopy.bulkAddedNotifyTemplate, { count: prods.length - serialTracked.length, noun: posCopy.itemsNoun }), 'success');
-            }
-          }}
+          onAddMultipleToCart={handleAddMultipleToCart}
           multiSelectEnabled={!!settings?.posMultiSelectSearch}
           viewMode={productViewMode}
           onViewModeChange={setProductViewMode}
@@ -248,20 +309,9 @@ export const PosView: React.FC = () => {
           canCreateCustomer={can('customers.create')}
           canSearchTaxNumber={can('customers.update')}
           canViewCustomerFinancials={can('customers.payment')}
-          onCustomerSearchChange={(value) => {
-            setCustomerSearch(value);
-            setSelectedCustomer(null);
-            setRedeemPoints(0);
-            setLoyaltyDiscount(0);
-          } }
-          onSelectCustomer={(customer) => {
-            setSelectedCustomer(customer);
-            applyCustomerPricing(customer);
-            setCustomerSearch('');
-            setRedeemPoints(0);
-            setLoyaltyDiscount(0);
-          } }
-          onCreateNewCustomer={() => { setCustomerError(''); setIsCustomerModalOpen(true); } }
+          onCustomerSearchChange={handleCustomerSearchChange}
+          onSelectCustomer={handleSelectCustomer}
+          onCreateNewCustomer={handleCreateNewCustomer}
           cart={cart}
           cartQuantitySummary={cartQuantitySummary}
           enableNegativeStock={settings?.enableNegativeStock ?? false}
@@ -285,7 +335,7 @@ export const PosView: React.FC = () => {
           customerService={customerService}
           activeCartIndex={activeCartIndex}
           onSelectCartLine={setActiveCartIndex}
-          onOpenCustomerProfile={selectedCustomer && selectedCustomer.id !== 'cust_cash' ? () => setIsCustomerProfileOpen(true) : undefined}
+          onOpenCustomerProfile={selectedCustomer && selectedCustomer.id !== 'cust_cash' ? handleOpenCustomerProfile : undefined}
           onEditSerials={openCartSerialEditor}
         />
 
@@ -334,34 +384,7 @@ export const PosView: React.FC = () => {
           canRedeemPoints={can('loyalty.redeem')}
           redeemPoints={redeemPoints}
           setRedeemPoints={setRedeemPoints}
-          onRedeemPoints={() => {
-            if (!selectedCustomer) {
-              notify(posCopy.loyaltySelectCustomerFirst, 'warning');
-              return;
-            }
-            if (!Number.isInteger(redeemPoints) || redeemPoints < 0) {
-              notify(posCopy.loyaltyInvalidPoints, 'error');
-              return;
-            }
-            if (!can('loyalty.redeem')) {
-              notify(posCopy.loyaltyNoPermission, 'error');
-              return;
-            }
-            try {
-              if (redeemPoints === 0) {
-                setLoyaltyDiscount(0);
-                notify(posCopy.loyaltyCancelled, 'info');
-                return;
-              }
-              const availablePoints = loyaltyService.getRedeemablePointBalance(selectedCustomer.id);
-              if (redeemPoints > availablePoints) {
-                notify(posTpl(posCopy.loyaltyInsufficientTemplate, { available: availablePoints }), 'error');
-                return;
-              }
-              setLoyaltyDiscount(redeemPoints);
-              notify(posTpl(posCopy.loyaltyAppliedTemplate, { amount: redeemPoints, currency: CeramicMath.getCurrencySymbol() }), 'success');
-            } catch (e: any) { notify(e?.message || posCopy.loyaltyVerifyError, 'error'); }
-          }}
+          onRedeemPoints={handleRedeemPoints}
           paidAmount={paidAmount}
           setPaidAmount={setPaidAmount}
           paidInputRef={paidInputRef}

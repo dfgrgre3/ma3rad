@@ -115,7 +115,7 @@ test('restaurant product builder rolls back the product, menu, and modifiers whe
   assert.equal(db.query(`SELECT product_id FROM restaurant_price_list_items WHERE list_id = ?`, [priceList.id]).length, 0);
 });
 
-test('restaurant product builder saves product, sized recipe, modifier recipe, and BOM as one unit', async () => {
+test('restaurant product builder saves product, sized recipe and modifier recipe as one unit', async () => {
   const db = await setup();
   ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'product builder test');
   const ingredientId = `prod_builder_ingredient_${Date.now()}`;
@@ -221,11 +221,17 @@ test('restaurant product builder saves product, sized recipe, modifier recipe, a
     `SELECT waste_percent AS wastePercent FROM restaurant_modifier_recipe_items WHERE product_id = ?`,
     [ingredientId]
   )[0].wastePercent, 10);
-  assert.equal(db.query(`SELECT id FROM bills_of_materials WHERE product_id = ? AND status = 'ACTIVE'`, [result.productId]).length, 1);
+  // The builder creates a SERVICE dish: it carries no stock of its own, so its
+  // ingredients are consumed from the recipe at billing — mirroring it into a
+  // manufacturing BOM would both block the kitchen (no production for services) and
+  // double-deduct the ingredients.
+  assert.equal(
+    db.query(`SELECT id FROM bills_of_materials WHERE product_id = ? AND status = 'ACTIVE'`, [result.productId]).length,
+    0
+  );
   assert.equal(db.query<{ wastePercent: number }>(
-    `SELECT waste_percent AS wastePercent FROM bom_items
-     WHERE bom_id = (SELECT id FROM bills_of_materials WHERE product_id = ? AND status = 'ACTIVE')`,
-    [result.productId]
+    `SELECT waste_percent AS wastePercent FROM restaurant_recipe_items WHERE product_id = ?`,
+    [ingredientId]
   )[0].wastePercent, 10);
 
   const modifierId = db.query<{ id: string }>(
@@ -260,7 +266,10 @@ test('restaurant product builder saves product, sized recipe, modifier recipe, a
     `SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = ?`,
     [ingredientId]
   )[0].quantity;
-  assert.equal(Number((stockBeforeBilling - stockAfter).toFixed(3)), 0.055);
+  // Recipe (0.25 KG + 10% waste = 0.275) and the chosen modifier (0.05 KG + 10% = 0.055)
+  // are both deducted at billing. Previously the mirrored BOM blocked the recipe half,
+  // so a paid dish only ever consumed its modifier ingredients.
+  assert.equal(Number((stockBeforeBilling - stockAfter).toFixed(3)), 0.33);
 });
 
 test('restaurant product builder links catalog products and keeps drafts out of the POS menu', async () => {

@@ -39,7 +39,7 @@ export interface CartLineProps {
   onEditSerials?: (index: number) => void;
 }
 
-export const CartLine: React.FC<CartLineProps> = ({
+export const CartLine: React.FC<CartLineProps> = React.memo(({
   item,
   index,
   enableNegativeStock,
@@ -348,4 +348,4 @@ export const CartLine: React.FC<CartLineProps> = ({
       </div>
     </div>
   );
-};
+});

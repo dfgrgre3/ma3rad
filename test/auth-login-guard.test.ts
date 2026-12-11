@@ -7,6 +7,292 @@ import { MIGRATION_PART_52 } from '../src/database/migrations/part52.ts';
 import { MIGRATION_PART_65 } from '../src/database/migrations/part65.ts';
 import { AuthService, SECURITY_KEY_LOGIN_GUARD_KEY } from '../src/services/domains/auth/AuthService.ts';
 import { SecurityService } from '../src/services/domains/security/SecurityService.ts';
+import { DEFAULT_ADMIN_SEED_HASH, FIRST_RUN_SETUP_ELIGIBILITY_KEY } from '../src/config/setupLifecycle.ts';
+import { isEligibleForPreAuthSetup } from '../src/components/setup/SetupWizard/firstRunSetupEligibility.ts';
+import { executeRecoverablePreAuthSetup } from '../src/components/setup/SetupWizard/recoverablePreAuthSetup.ts';
+import {
+  getMissingPreAuthSections,
+  normalizeSetupOptions,
+} from '../src/components/setup/SetupWizard/requiredSetupSections.ts';
+import { SETUP_DRAFT_KEY } from '../src/components/setup/SetupWizard/setupConstants.ts';
+import type { SetupOptions } from '../src/components/setup/SetupWizard/setupTypes.ts';
+
+const firstRunTables = [
+  'system_settings', 'users', 'user_sessions', 'companies', 'branches', 'warehouses',
+  'products', 'customers', 'suppliers', 'sales_invoices', 'purchase_invoices',
+  'purchase_orders', 'purchase_requests', 'sales_returns', 'purchase_returns',
+  'sales_orders', 'quotations', 'goods_receipts', 'inventory_transactions',
+  'stock_movements', 'inventory_adjustments', 'inventory_transfers', 'stock_counts',
+  'customer_payments', 'supplier_payments', 'cash_transactions', 'expenses',
+  'projects', 'employees', 'employee_contracts', 'employee_leave_requests',
+  'deliveries', 'documents', 'contracts', 'leads', 'manufacturing_orders', 'journal_entries',
+];
+
+test('pre-auth setup requires every section even when a resumed draft had skipped them', () => {
+  const skippedDraftOptions: SetupOptions = {
+    company: false,
+    branch: false,
+    users: false,
+    modules: false,
+    accounting: false,
+    inventory: false,
+  };
+  const options = normalizeSetupOptions(skippedDraftOptions, true);
+
+  assert.deepEqual(options, {
+    company: true,
+    branch: true,
+    users: true,
+    modules: true,
+    accounting: true,
+    inventory: true,
+  });
+  assert.deepEqual(getMissingPreAuthSections(options, true), []);
+  assert.deepEqual(getMissingPreAuthSections({ ...options, inventory: false }, true), [
+    { key: 'inventory', label: 'إعدادات المخزون', step: 3 },
+  ]);
+});
+
+test('authenticated setup retains skippable sections', () => {
+  const skippedOptions: SetupOptions = {
+    company: false,
+    branch: false,
+    users: false,
+    modules: false,
+    accounting: false,
+    inventory: false,
+  };
+  assert.equal(normalizeSetupOptions(skippedOptions, false), skippedOptions);
+  assert.deepEqual(getMissingPreAuthSections(skippedOptions, false), []);
+});
+
+function freshSetupDatabase(overrides: {
+  settings?: Array<{ key: string; value: string }>;
+  users?: Array<{ id: string; username: string; passwordHash: string; role: string; isActive: number }>;
+  businessData?: boolean;
+} = {}) {
+  return {
+    query<T>(sql: string): T[] {
+      if (sql.includes('sqlite_master')) return firstRunTables.map((name) => ({ name })) as T[];
+      if (sql.includes('FROM system_settings')) {
+        return (overrides.settings ?? [
+          { key: FIRST_RUN_SETUP_ELIGIBILITY_KEY, value: '1' },
+          { key: 'businessType', value: 'ceramics' },
+        ]) as T[];
+      }
+      if (sql.includes('FROM users')) {
+        return (overrides.users ?? [{
+          id: 'usr_admin', username: 'admin', passwordHash: DEFAULT_ADMIN_SEED_HASH, role: 'ADMIN', isActive: 1,
+        }]) as T[];
+      }
+      if (sql.includes('FROM user_sessions')) return [];
+      if (sql.includes('OFFSET')) return [];
+      return overrides.businessData && sql.includes('LIMIT 1') ? [{ 1: 1 }] as T[] : [];
+    },
+  };
+}
+
+test('pre-auth setup eligibility fails closed unless the local database is positively fresh', () => {
+  const context = {
+    localInstallation: true,
+    authenticated: false,
+    restoredSession: false,
+    hasPersistedSession: false,
+  };
+  assert.equal(isEligibleForPreAuthSetup(freshSetupDatabase(), context), true);
+  assert.equal(isEligibleForPreAuthSetup(freshSetupDatabase(), { ...context, localInstallation: false }), false);
+  assert.equal(isEligibleForPreAuthSetup(freshSetupDatabase(), { ...context, authenticated: true }), false);
+  assert.equal(isEligibleForPreAuthSetup(freshSetupDatabase(), { ...context, restoredSession: true }), false);
+  assert.equal(isEligibleForPreAuthSetup(freshSetupDatabase(), { ...context, hasPersistedSession: true }), false);
+  assert.equal(isEligibleForPreAuthSetup(freshSetupDatabase({
+    settings: [{ key: FIRST_RUN_SETUP_ELIGIBILITY_KEY, value: '0' }],
+  }), context), false);
+  assert.equal(isEligibleForPreAuthSetup(freshSetupDatabase({
+    users: [
+      { id: 'usr_admin', username: 'admin', passwordHash: DEFAULT_ADMIN_SEED_HASH, role: 'ADMIN', isActive: 1 },
+      { id: 'usr_existing', username: 'operator', passwordHash: 'hash', role: 'USER', isActive: 1 },
+    ],
+  }), context), false);
+  assert.equal(isEligibleForPreAuthSetup(freshSetupDatabase({ businessData: true }), context), false);
+  assert.throws(() => isEligibleForPreAuthSetup({
+    query() { throw new Error('inspection failed'); },
+  }, context), /inspection failed/);
+});
+
+test('pre-auth admin setup updates the seeded account without authenticating it', async () => {
+  const db = DatabaseManager.getInstance();
+  await db.initialize();
+  AuthService.logout();
+  const previousBridge = (window as any).ceramisys;
+  (window as any).ceramisys = {
+    db: {
+      load: async () => null,
+      save: async () => ({ ok: true }),
+    },
+  };
+  const password = 'Launch-setup-2048!';
+  try {
+    assert.equal(isEligibleForPreAuthSetup(db, {
+      localInstallation: true,
+      authenticated: false,
+      restoredSession: false,
+      hasPersistedSession: false,
+    }), true);
+    assert.throws(() => new AuthService().completeFirstRunAdminSetupUnauthenticated('usr_admin', {
+      username: 'admin',
+      fullName: 'Owner Admin',
+      phone: '',
+      password,
+    }));
+    const updated = new AuthService().completeFirstRunAdminSetupUnauthenticated('usr_admin', {
+      username: 'owner-admin',
+      fullName: 'Owner Admin',
+      phone: '',
+      password,
+    });
+    assert.equal(updated.username, 'owner-admin');
+    assert.equal(bcrypt.compareSync(password, db.query<{ passwordHash: string }>(
+      'SELECT password_hash AS passwordHash FROM users WHERE id = ?',
+      ['usr_admin'],
+    )[0].passwordHash), true);
+    assert.equal(AuthService.getCurrentUser(), null);
+    assert.equal(db.query('SELECT id FROM user_sessions WHERE is_active = 1').length, 0);
+  } finally {
+    AuthService.logout();
+    db.executeTransaction(() => {
+      db.run(
+        `UPDATE users
+         SET username = 'admin', password_hash = ?, full_name = 'مدير النظام', phone = NULL
+         WHERE id = 'usr_admin'`,
+        [DEFAULT_ADMIN_SEED_HASH],
+      );
+      db.run('DELETE FROM system_settings WHERE key = ?', ['setup_completed']);
+    });
+    await db.flush();
+    (window as any).ceramisys = previousBridge;
+  }
+});
+
+test('pre-auth setup persistence failure restores a restartable fresh state and permits retry', async () => {
+  const db = DatabaseManager.getInstance();
+  await db.initialize();
+  AuthService.logout();
+  const previousBridge = (window as any).ceramisys;
+  let persistedSnapshot: Uint8Array | null = null;
+  let failNextSave = false;
+  (window as any).ceramisys = {
+    db: {
+      load: async () => persistedSnapshot,
+      save: async (bytes: Uint8Array) => {
+        if (failNextSave) {
+          failNextSave = false;
+          return { ok: false, code: 'ENOSPC', error: 'disk full' };
+        }
+        persistedSnapshot = bytes.slice();
+        return { ok: true };
+      },
+    },
+  };
+  const originalSnapshot = db.exportDatabaseBytes();
+  const setupContext = {
+    localInstallation: true,
+    authenticated: false,
+    restoredSession: false,
+    hasPersistedSession: false,
+  };
+  const applySetup = () => {
+    new AuthService().completeFirstRunAdminSetupUnauthenticated('usr_admin', {
+      username: 'owner-admin',
+      fullName: 'Owner Admin',
+      phone: '',
+      password: 'Launch-setup-2048!',
+    });
+    db.run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('setup_completed', '1')`);
+    db.run('DELETE FROM system_settings WHERE key = ?', [SETUP_DRAFT_KEY]);
+    db.run('DELETE FROM system_settings WHERE key = ?', [FIRST_RUN_SETUP_ELIGIBILITY_KEY]);
+  };
+
+  try {
+    db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
+      SETUP_DRAFT_KEY,
+      JSON.stringify({ version: 1, step: 3, form: { adminUsername: 'owner-admin' } }),
+    ]);
+    await db.flush();
+    persistedSnapshot = db.exportDatabaseBytes();
+    assert.equal(isEligibleForPreAuthSetup(db, setupContext), true);
+
+    failNextSave = true;
+    await assert.rejects(executeRecoverablePreAuthSetup(db, applySetup), /disk full/);
+
+    const restoredAdmin = db.query<{ username: string; passwordHash: string }>(
+      `SELECT username, password_hash AS passwordHash FROM users WHERE id = 'usr_admin'`,
+    )[0];
+    assert.equal(restoredAdmin.username, 'admin');
+    assert.equal(restoredAdmin.passwordHash, DEFAULT_ADMIN_SEED_HASH);
+    assert.equal(isEligibleForPreAuthSetup(db, setupContext), true);
+    assert.ok(db.query<{ value: string }>(
+      'SELECT value FROM system_settings WHERE key = ?',
+      [SETUP_DRAFT_KEY],
+    )[0]?.value.includes('owner-admin'));
+    assert.equal(
+      db.query<{ value: string }>(`SELECT value FROM system_settings WHERE key = 'setup_completed'`)[0]?.value,
+      undefined,
+    );
+
+    assert.ok(persistedSnapshot);
+    const SQL = await (globalThis as any).initSqlJs();
+    const restartedDatabase = new SQL.Database(persistedSnapshot);
+    try {
+      assert.equal(restartedDatabase.exec(
+        `SELECT username FROM users WHERE id = 'usr_admin'`,
+      )[0]?.values[0]?.[0], 'admin');
+      assert.equal(restartedDatabase.exec(
+        `SELECT value FROM system_settings WHERE key = '${FIRST_RUN_SETUP_ELIGIBILITY_KEY}'`,
+      )[0]?.values[0]?.[0], '1');
+      assert.ok(restartedDatabase.exec(
+        `SELECT value FROM system_settings WHERE key = '${SETUP_DRAFT_KEY}'`,
+      )[0]?.values[0]?.[0]?.includes('owner-admin'));
+    } finally {
+      restartedDatabase.close();
+    }
+
+    await executeRecoverablePreAuthSetup(db, applySetup);
+    assert.equal(isEligibleForPreAuthSetup(db, setupContext), false);
+    assert.equal(
+      db.query<{ username: string }>(`SELECT username FROM users WHERE id = 'usr_admin'`)[0]?.username,
+      'owner-admin',
+    );
+    assert.equal(
+      db.query<{ value: string }>(`SELECT value FROM system_settings WHERE key = 'setup_completed'`)[0]?.value,
+      '1',
+    );
+    assert.equal(db.query(
+      'SELECT value FROM system_settings WHERE key = ?',
+      [SETUP_DRAFT_KEY],
+    ).length, 0);
+    assert.ok(persistedSnapshot);
+    const retriedDatabase = new SQL.Database(persistedSnapshot);
+    try {
+      assert.equal(retriedDatabase.exec(
+        `SELECT username FROM users WHERE id = 'usr_admin'`,
+      )[0]?.values[0]?.[0], 'owner-admin');
+      assert.equal(retriedDatabase.exec(
+        `SELECT value FROM system_settings WHERE key = 'setup_completed'`,
+      )[0]?.values[0]?.[0], '1');
+      assert.equal(retriedDatabase.exec(
+        `SELECT value FROM system_settings WHERE key = '${FIRST_RUN_SETUP_ELIGIBILITY_KEY}'`,
+      ).length, 0);
+    } finally {
+      retriedDatabase.close();
+    }
+  } finally {
+    failNextSave = false;
+    db.importDatabaseBytes(originalSnapshot);
+    await db.flush();
+    AuthService.logout();
+    (window as any).ceramisys = previousBridge;
+  }
+});
 
 test('security migration: existing login history receives request metadata columns', async () => {
   const initializeSqlJs = (globalThis as typeof globalThis & {
@@ -45,6 +331,12 @@ test('security-key login stores only a hash, supports key-only login, rejects ba
      FROM users WHERE username = 'admin'`
   )[0];
   assert.ok(admin, 'admin fixture exists');
+  assert.equal(isEligibleForPreAuthSetup(db, {
+    localInstallation: true,
+    authenticated: false,
+    restoredSession: false,
+    hasPersistedSession: false,
+  }), true, 'a seeded, untouched local database is eligible before authentication');
   const previousMaxAttempts = db.query<{ value: string }>(
     `SELECT value FROM system_settings WHERE key = 'maxFailedLoginAttempts'`
   )[0]?.value || '5';
@@ -260,5 +552,41 @@ test('auth guard: asynchronous login preserves password checks and records succe
   } finally {
     db.run(`DELETE FROM login_history WHERE username_attempted = 'admin'`);
     db.run(`UPDATE system_settings SET value = '5' WHERE key = 'maxFailedLoginAttempts'`);
+  }
+});
+
+test('first-run auth guard: unauthenticated admin setup requires a positively identified local app', async () => {
+  const db = DatabaseManager.getInstance();
+  await db.initialize();
+  AuthService.logout();
+  assert.equal(
+    db.query<{ value: string }>(
+      'SELECT value FROM system_settings WHERE key = ?',
+      [FIRST_RUN_SETUP_ELIGIBILITY_KEY],
+    )[0]?.value,
+    '1',
+  );
+  const previousBridge = (window as any).ceramisys;
+  (window as any).ceramisys = undefined;
+  const original = db.query<{ username: string; passwordHash: string }>(
+    `SELECT username, password_hash AS passwordHash FROM users WHERE id = 'usr_admin'`,
+  )[0];
+  try {
+    assert.throws(
+      () => new AuthService().completeFirstRunAdminSetupUnauthenticated('usr_admin', {
+        username: 'owner-admin',
+        fullName: 'Owner Admin',
+        phone: '',
+        password: 'Launch-setup-2048!',
+      }),
+      /لم يعد هذا التثبيت مؤهلاً/,
+    );
+    assert.equal(AuthService.getCurrentUser(), null);
+    assert.deepEqual(
+      db.query(`SELECT username, password_hash AS passwordHash FROM users WHERE id = 'usr_admin'`)[0],
+      original,
+    );
+  } finally {
+    (window as any).ceramisys = previousBridge;
   }
 });

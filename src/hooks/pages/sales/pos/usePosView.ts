@@ -1041,7 +1041,13 @@ export function usePosView() {
     },
   });
 
-  const gradeLabel = (grade: Product['grade']) => configuredGradeLabel(grade);
+  // Stable reference so memoized children (PosProductGrid, PosCartPanel) do not
+  // re-render on every keystroke. configuredGradeLabel is a module-level pure
+  // function reading a module-level Map, so no closure can go stale.
+  const gradeLabel = useCallback(
+    (grade: Product['grade']) => configuredGradeLabel(grade),
+    [],
+  );
 
   return {
     navigate,

@@ -521,6 +521,7 @@
           { "path": "/restaurant/reservations", "order": 13 },
           { "path": "/restaurant/delivery", "order": 14 },
           { "path": "/restaurant/delivery/dispatch", "order": 15 },
+          { "path": "/restaurant/external-delivery", "order": 16 },
           { "path": "/restaurant/integrations", "order": 17 },
           { "path": "/restaurant/customers", "order": 18 },
           { "path": "/restaurant/waste", "order": 19 },

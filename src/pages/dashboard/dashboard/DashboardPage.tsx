@@ -59,7 +59,7 @@ const DeferredMount: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           observer.disconnect();
         }
       },
-      { rootMargin: '600px 0px' },
+      { rootMargin: '250px 0px' },
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -92,7 +92,7 @@ const SECTION_ACCESS: Partial<Record<SectionId, { permission?: string; permissio
   hr: { anyOf: ['employees.view', 'hr.dashboard.view'], moduleId: 'hr', path: '/hr/dashboard' },
 };
 
-export const DashboardPage: React.FC = () => {
+export const DashboardPage: React.FC = React.memo(() => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [refreshToken, setRefreshToken] = useState(0);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
@@ -345,6 +345,6 @@ export const DashboardPage: React.FC = () => {
     </div>
     </DashboardRefreshContext.Provider>
   );
-};
+});
 
 export default DashboardPage;

@@ -1,16 +1,18 @@
 import React from 'react';
 import { Warehouse } from 'lucide-react';
 import { inputClass, labelClass } from '../setupConstants';
+import { RequiredSectionNotice } from '../RequiredSectionNotice';
 import type { SetupForm, SetupOptionControlRenderer, SetupOptions } from '../setupTypes';
 
 interface BranchStepProps {
+  preAuthFirstRun: boolean;
   options: SetupOptions;
   form: SetupForm;
   set: (key: keyof SetupForm, value: string) => void;
   optionControl: SetupOptionControlRenderer;
 }
 
-export const BranchStep: React.FC<BranchStepProps> = ({ options, form, set, optionControl }) => (
+export const BranchStep: React.FC<BranchStepProps> = ({ preAuthFirstRun, options, form, set, optionControl }) => (
   <div className="space-y-4">
     <div className="flex items-start gap-3 rounded-xl border border-accent-border bg-accent-soft p-3">
       <Warehouse className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
@@ -19,8 +21,10 @@ export const BranchStep: React.FC<BranchStepProps> = ({ options, form, set, opti
         <p className="mt-1 text-xs text-ink-secondary ">ستُربط المبيعات والمخزون بالفرع والمخزن الافتراضيين، ويمكن إضافة مواقع أخرى لاحقًا.</p>
       </div>
     </div>
-    {optionControl('branch', 'تخصيص الفرع والمخزن الآن', 'يمكن تخطي تعديل أسمائهما وبياناتهما؛ يظل الفرع والمخزن الافتراضيان الموجودان مطلوبين لتشغيل النظام.')}
-    <fieldset disabled={!options.branch} className="m-0 min-w-0 space-y-4 border-0 p-0 disabled:opacity-60">
+    {preAuthFirstRun
+      ? <RequiredSectionNotice title="الفرع والمخزن الافتراضيان" />
+      : optionControl('branch', 'تخصيص الفرع والمخزن الآن', 'يمكن تخطي تعديل أسمائهما وبياناتهما؛ يظل الفرع والمخزن الافتراضيان الموجودان مطلوبين لتشغيل النظام.')}
+    <fieldset disabled={!options.branch} className="m-0 min-w-0 space-y-4 rounded-xl border border-line bg-surface-muted p-4 disabled:opacity-60">
     <div>
       <label htmlFor="setup-branch-name" className={labelClass}>اسم الفرع الرئيسي *</label>
       <input id="setup-branch-name" value={form.branchName} onChange={(e) => set('branchName', e.target.value)} className={inputClass} placeholder="مثال: الفرع الرئيسي" disabled={!options.branch} />

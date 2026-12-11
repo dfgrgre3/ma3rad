@@ -9,7 +9,7 @@ import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActi
 import { posTpl } from '../../../../config/posActivityCopy';
 import { ActivityGate } from '../../../../components/ui/ActivityGate';
 
-export const PosCartPanel: React.FC<PosCartPanelProps> = ({
+export const PosCartPanel: React.FC<PosCartPanelProps> = React.memo(({
   selectedCustomer,
   customerService,
   customerSearch,
@@ -230,4 +230,4 @@ export const PosCartPanel: React.FC<PosCartPanelProps> = ({
     )}
   </>
   );
-};
+});

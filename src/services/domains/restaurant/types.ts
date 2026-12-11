@@ -453,6 +453,7 @@ export interface RestaurantExternalOrder {
   status: RestaurantExternalStatus;
   restaurantOrderId: string | null;
   subtotal: number;
+  total: number;
   commission: number;
   fees: number;
   currency: string;

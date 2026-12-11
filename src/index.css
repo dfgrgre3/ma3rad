@@ -5,6 +5,21 @@
 @tailwind components;
 @tailwind utilities;
 
+.setup-wizard-content label {
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.setup-wizard-content p {
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+
+.setup-wizard-content label > span span:last-child {
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+
 /* POS touch mode: larger tap targets */
 .pos-touch-mode button { min-height: 44px; font-size: 14px !important; }
 .pos-touch-mode input { min-height: 44px; font-size: 14px !important; }

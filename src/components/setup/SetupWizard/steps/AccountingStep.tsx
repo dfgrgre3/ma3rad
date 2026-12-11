@@ -1,6 +1,7 @@
 import React from 'react';
 import { Percent, ShieldCheck, Eye, EyeOff } from 'lucide-react';
 import { inputClass, labelClass } from '../setupConstants';
+import { RequiredSectionNotice } from '../RequiredSectionNotice';
 import type {
   BusinessConfiguration,
   DefaultAdminState,
@@ -10,6 +11,7 @@ import type {
 } from '../setupTypes';
 
 interface AccountingStepProps {
+  preAuthFirstRun: boolean;
   options: SetupOptions;
   form: SetupForm;
   set: (key: keyof SetupForm, value: string) => void;
@@ -29,6 +31,7 @@ interface AccountingStepProps {
 }
 
 export const AccountingStep: React.FC<AccountingStepProps> = ({
+  preAuthFirstRun,
   options,
   form,
   set,
@@ -47,8 +50,10 @@ export const AccountingStep: React.FC<AccountingStepProps> = ({
   optionControl,
 }) => (
   <div className="space-y-4">
-    {optionControl('accounting', 'تهيئة الإعدادات المالية الآن', 'يمكنك الاحتفاظ بالإعدادات المالية الحالية أو تعديلها لاحقًا.')}
-    <fieldset disabled={!options.accounting} className="m-0 min-w-0 space-y-4 border-0 p-0 disabled:opacity-60">
+    {preAuthFirstRun
+      ? <RequiredSectionNotice title="الإعدادات المالية" />
+      : optionControl('accounting', 'تهيئة الإعدادات المالية الآن', 'يمكنك الاحتفاظ بالإعدادات المالية الحالية أو تعديلها لاحقًا.')}
+    <fieldset disabled={!options.accounting} className="m-0 min-w-0 space-y-4 rounded-xl border border-line bg-surface-muted p-4 disabled:opacity-60">
     <div>
       <label htmlFor="setup-fiscal-year-start-month" className={labelClass}>شهر بداية السنة المالية</label>
       <select
@@ -98,8 +103,10 @@ export const AccountingStep: React.FC<AccountingStepProps> = ({
     </div>
     </fieldset>
 
-    {optionControl('inventory', 'تهيئة المخزون الآن', 'يمكنك تخطي إعداد تتبع المخزون وطريقة التكلفة والتنبيهات، وتغييرها لاحقًا.')}
-    <fieldset disabled={!options.inventory} className="m-0 min-w-0 space-y-4 border-0 p-0 disabled:opacity-60">
+    {preAuthFirstRun
+      ? <RequiredSectionNotice title="إعدادات المخزون" />
+      : optionControl('inventory', 'تهيئة المخزون الآن', 'يمكنك تخطي إعداد تتبع المخزون وطريقة التكلفة والتنبيهات، وتغييرها لاحقًا.')}
+    <fieldset disabled={!options.inventory} className="m-0 min-w-0 space-y-4 rounded-xl border border-line bg-surface-muted p-4 disabled:opacity-60">
       <div className="flex items-center justify-between gap-3 rounded-xl border border-line p-3 text-xs font-semibold text-ink ">
         <label htmlFor="setup-track-inventory" className="cursor-pointer">تفعيل إدارة المخزون</label>
         <input id="setup-track-inventory" type="checkbox" checked={businessConfig.trackInventory} onChange={(e) => setInventoryEnabled(e.target.checked)} className="h-4 w-4 accent-primary" />
@@ -128,7 +135,13 @@ export const AccountingStep: React.FC<AccountingStepProps> = ({
     </div>
     </fieldset>
 
-    {security.required && optionControl('users', 'تخصيص بيانات المدير الآن', 'يمكنك الاحتفاظ باسم الدخول والاسم الحاليين؛ تغيير كلمة المرور الافتراضية يظل إلزاميًا لحماية النظام.')}
+    {preAuthFirstRun && (
+      <RequiredSectionNotice
+        title="بيانات حساب المدير"
+        description="أكمل بيانات المدير وكلمة مروره؛ لن يُنشأ حساب الدخول الأول إلا بعد اكتمال الإعدادات المطلوبة. ويمكن تعديل الملف الشخصي بعد تسجيل الدخول."
+      />
+    )}
+    {security.required && !preAuthFirstRun && optionControl('users', 'تخصيص بيانات المدير الآن', 'يمكنك الاحتفاظ باسم الدخول والاسم الحاليين؛ تغيير كلمة المرور الافتراضية يظل إلزاميًا لحماية النظام.')}
     {security.error && (
       <p role="alert" className="rounded-lg border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger dark:bg-danger/30 ">
         لا يمكن إكمال تهيئة حساب المدير: {security.error}
@@ -143,6 +156,11 @@ export const AccountingStep: React.FC<AccountingStepProps> = ({
         <p className="text-[11px] text-warning mb-3 dark:text-warning/80">
           تغيير بيانات الملف الشخصي اختياري؛ تغيير كلمة المرور الافتراضية إلى كلمة قوية إلزامي قبل بدء الاستخدام.
         </p>
+        {preAuthFirstRun && (
+          <p className="mb-3 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm font-semibold text-ink">
+            اختر اسم مستخدم جديدًا؛ سيكون هذا اسم الدخول الأول للمدير.
+          </p>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
             <label htmlFor="setup-admin-username" className={labelClass}>اسم المستخدم *</label>
@@ -153,7 +171,7 @@ export const AccountingStep: React.FC<AccountingStepProps> = ({
               className={inputClass}
               autoComplete="username"
               maxLength={50}
-              disabled={!options.users}
+              disabled={!preAuthFirstRun && !options.users}
             />
           </div>
           <div>
@@ -165,7 +183,7 @@ export const AccountingStep: React.FC<AccountingStepProps> = ({
               className={inputClass}
               autoComplete="name"
               maxLength={100}
-              disabled={!options.users}
+              disabled={!preAuthFirstRun && !options.users}
             />
           </div>
           <div className="md:col-span-2">
@@ -178,7 +196,7 @@ export const AccountingStep: React.FC<AccountingStepProps> = ({
               className={inputClass}
               autoComplete="tel"
               maxLength={30}
-              disabled={!options.users}
+              disabled={!preAuthFirstRun && !options.users}
             />
           </div>
           <div>

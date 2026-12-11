@@ -52,7 +52,7 @@ const _paymentTypeLabel: Record<string, string> = {
   MIXED: 'مختلط',
 };
 
-export const SalesView: React.FC = () => {
+export const SalesView: React.FC = React.memo(() => {
   const navigate = useNavigate();
   const salesLabel = useBusinessTerm('modules.sales');
   const newInvoiceLabel = useBusinessTerm('actions.newInvoice');
@@ -678,4 +678,4 @@ export const SalesView: React.FC = () => {
       />
     </div>
   );
-};
+});

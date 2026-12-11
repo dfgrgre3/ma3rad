@@ -25,7 +25,7 @@ import { CustomerTable } from './CustomerTable';
 import { CustomerStatementPanel } from './CustomerStatementPanel';
 import { CustomerModals, createEmptyCustomerFormData, type CustomerFormData, type CustomerPaymentFormData } from './CustomerModals';
 
-export const CustomersView: React.FC = () => {
+export const CustomersView: React.FC = React.memo(() => {
   const paymentIdempotency = useIdempotencyKey();
   const customersLabel = useBusinessTerm('entities.customers.plural');
   const customerSingularLabel = useBusinessTerm('entities.customers.singular');
@@ -293,4 +293,4 @@ export const CustomersView: React.FC = () => {
       />
     </div>
   );
-};
+});

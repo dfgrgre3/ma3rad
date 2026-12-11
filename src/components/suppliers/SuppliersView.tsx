@@ -41,7 +41,7 @@ const downloadCsv = (name: string, rows: unknown[][]) => {
   URL.revokeObjectURL(url);
 };
 
-export const SuppliersView: React.FC = () => {
+export const SuppliersView: React.FC = React.memo(() => {
   const paymentIdempotency = useIdempotencyKey();
   const suppliersLabel = useBusinessTerm('entities.suppliers.plural');
   const supplierSingularLabel = useBusinessTerm('entities.suppliers.singular');
@@ -792,4 +792,4 @@ export const SuppliersView: React.FC = () => {
       </Modal>
     </div>
   );
-};
+});

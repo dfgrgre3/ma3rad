@@ -10,9 +10,11 @@ import {
 } from '../../../../config/businessProfiles';
 import { getModuleDefinition } from '../../../../config/moduleRegistry';
 import { inputClass, labelClass } from '../setupConstants';
+import { RequiredSectionNotice } from '../RequiredSectionNotice';
 import type { SetupForm, SetupOptionControlRenderer, SetupOptions } from '../setupTypes';
 
 interface ActivityStepProps {
+  preAuthFirstRun: boolean;
   options: SetupOptions;
   form: SetupForm;
   set: (key: keyof SetupForm, value: string) => void;
@@ -30,6 +32,7 @@ interface ActivityStepProps {
 }
 
 export const ActivityStep: React.FC<ActivityStepProps> = ({
+  preAuthFirstRun,
   options,
   form,
   set,
@@ -50,8 +53,10 @@ export const ActivityStep: React.FC<ActivityStepProps> = ({
       <Boxes className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
       <div><h2 className="text-sm font-bold text-ink ">خصص النظام حسب طبيعة عملك</h2><p className="mt-1 text-xs text-ink-secondary ">تُحفظ هذه الخيارات محليًا ويمكن تعديلها لاحقًا من إعدادات النشاط.</p></div>
     </div>
-    {optionControl('modules', 'تهيئة النشاط والوحدات الآن', 'يمكنك تخطيها والاحتفاظ بالنشاط والوحدات الحالية، ثم تغييرها لاحقًا من إعدادات النشاط.')}
-    <fieldset disabled={!options.modules} className="m-0 min-w-0 space-y-4 border-0 p-0 disabled:opacity-60">
+    {preAuthFirstRun
+      ? <RequiredSectionNotice title="النشاط وميزات النظام ووحدات القياس" />
+      : optionControl('modules', 'تهيئة النشاط والوحدات الآن', 'يمكنك تخطيها والاحتفاظ بالنشاط والوحدات الحالية، ثم تغييرها لاحقًا من إعدادات النشاط.')}
+    <fieldset disabled={!options.modules} className="m-0 min-w-0 space-y-4 rounded-xl border border-line bg-surface-muted p-4 disabled:opacity-60">
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_14rem]">
       <input
         type="search"
@@ -73,13 +78,13 @@ export const ActivityStep: React.FC<ActivityStepProps> = ({
         ))}
       </select>
     </div>
-    <p className="text-[11px] text-muted " aria-live="polite">
+    <p className="text-xs text-muted " aria-live="polite">
       {visibleBusinessTypes.length} نشاط متاح. اختر نشاطًا رئيسيًا، ويمكن إضافة أنشطة فرعية.
     </p>
     {visibleBusinessTypes.length === 0 ? (
       <p className="rounded-lg border border-line p-4 text-center text-xs text-muted">لا توجد أنشطة تطابق البحث.</p>
     ) : (
-      <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {visibleBusinessTypes.map((type) => {
           const isPrimary = form.businessType === type.id;
           const isAdditional = businessConfig.additionalActivityIds.includes(type.id);
@@ -94,11 +99,11 @@ export const ActivityStep: React.FC<ActivityStepProps> = ({
                 aria-pressed={isPrimary}
                 className="w-full text-right"
               >
-                <span className="mb-1 block text-[9px] font-semibold text-primary ">{type.familyLabel}</span>
+                <span className="mb-1 block text-xs font-semibold text-primary ">{type.familyLabel}</span>
                 <span className="block text-xs font-bold text-ink ">{type.label}</span>
-                <span className="mt-1 block text-[10px] text-muted ">{type.description}</span>
+                <span className="mt-1 block text-xs text-muted ">{type.description}</span>
               </button>
-              <label className="mt-2 flex items-center gap-2 border-t border-line pt-2 text-[10px] font-semibold text-ink-secondary ">
+              <label className="mt-2 flex items-center gap-2 border-t border-line pt-2 text-xs font-semibold text-ink-secondary ">
                 <input
                   type="checkbox"
                   checked={isAdditional}
@@ -114,7 +119,7 @@ export const ActivityStep: React.FC<ActivityStepProps> = ({
       </div>
     )}
     {businessConfig.additionalActivityIds.length > 0 && (
-      <p className="text-[11px] text-ink-secondary ">
+      <p className="text-xs text-ink-secondary ">
         الأنشطة الفرعية: {businessConfig.additionalActivityIds
           .map((id) => BUSINESS_TYPES.find((type) => type.id === id)?.label || id)
           .join('، ')}
@@ -144,7 +149,7 @@ export const ActivityStep: React.FC<ActivityStepProps> = ({
       </div>
     </div>
     <div>
-      <h3 className="mb-2 text-xs font-bold text-ink ">وحدات المنتجات والخدمات</h3>
+      <h3 className="mb-2 text-xs font-bold text-ink ">وحدات القياس للمنتجات والخدمات</h3>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {BUSINESS_UNITS.map((unit) => (
           <div key={unit.id} className="flex cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-2 text-xs font-semibold text-ink dark:bg-primary/30 ">
@@ -172,7 +177,7 @@ export const ActivityStep: React.FC<ActivityStepProps> = ({
         placeholder="مثال: المقاس، اللون، الموديل"
       />
     </div>
-    <div><h3 className="mb-2 text-xs font-bold text-ink ">الوحدات التي تحتاجها</h3><div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+    <div><h3 className="mb-2 text-xs font-bold text-ink ">وحدات النظام (الميزات) التي تحتاجها</h3><div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
       {BUSINESS_MODULES.map((module) => {
         const definition = getModuleDefinition(module.id);
         const unavailable = Boolean(definition?.activation.requiresInventoryTracking && !businessConfig.trackInventory);

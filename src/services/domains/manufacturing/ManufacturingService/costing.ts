@@ -1039,7 +1039,21 @@ export class CostingModule {
     // Metered utility energy allocated by run minutes over the order's own
     // activity window (0 when no meter is linked to its work centers).
     const energyCost = round2(this.energy?.getOrderEnergyCost(order.id).energyCost ?? 0);
-    const totalCost = round2(materialCost + laborCost + energyCost);
+    // تكلفة عقود التشغيل الخارجي: مجموع total_cost (بالوحدات الصغرى ÷ 100) للعقود
+    // المستلمة/المغلقة المرتبطة بالأمر. تكلفة فعلية فقط — لا تدخل في التكلفة
+    // المعيارية، وتُرحَّل عند الإغلاق كدائن 5210 مقابل مدين 1104.
+    // إن لم يوجد جدول العقود أو تعذّر الاستعلام تبقى التكلفة صفراً.
+    let subcontractCost = 0;
+    try {
+      const subcontractRow = this.ctx.db.query<{ cost: number }>(
+        `SELECT COALESCE(SUM(total_cost), 0) / 100.0 AS cost
+         FROM manufacturing_subcontracts
+         WHERE production_order_id = ? AND status IN ('RECEIVED', 'CLOSED')`,
+        [order.id]
+      )[0];
+      subcontractCost = round2(Math.max(0, Number(subcontractRow?.cost || 0)));
+    } catch { /* جدول عقود التشغيل الخارجي غير متاح — تبقى التكلفة صفراً */ }
+    const totalCost = round2(materialCost + laborCost + energyCost + subcontractCost);
 
     // Standard cost = what the order was planned to cost: planned material
     // quantities at current cost price + planned minutes at work-center
@@ -1075,6 +1089,7 @@ export class CostingModule {
       directLaborCost,
       overheadCost,
       energyCost,
+      subcontractCost,
       totalCost,
       costPerUnit: quantity > 0 ? round2(totalCost / quantity) : 0,
       standardCost,

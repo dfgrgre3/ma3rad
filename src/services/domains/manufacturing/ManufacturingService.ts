@@ -73,6 +73,11 @@ import { MrpModule, type MrpPlan, type TimePhasedMrp } from './ManufacturingServ
 import { TraceabilityModule } from './ManufacturingService/traceability';
 import { HseModule, type HseIncident, type HseInspection, type HsePermit, type HseTraining } from './ManufacturingService/hse';
 import { MachineMonitorModule } from './ManufacturingService/monitor';
+import { ManufacturingSchedulingModule } from './ManufacturingService/scheduling';
+import { SubcontractingModule } from './ManufacturingService/subcontracting';
+import { EngineeringChangesModule } from './ManufacturingService/engineeringChanges';
+import { FirstArticleModule } from './ManufacturingService/firstArticle';
+import { InterplantModule } from './ManufacturingService/interplant';
 import type {
   FactoryMonitorSnapshot,
   MachineGatewayConfig,
@@ -94,6 +99,38 @@ export type {
   OeeBreakdownRow,
 } from './ManufacturingService/monitor';
 export type { HseIncident, HseInspection, HsePermit, HseTraining } from './ManufacturingService/hse';
+export type {
+  SchedulePlanSummary,
+  SchedulePlan,
+  ScheduleEntry,
+  CreateSchedulePlanDTO,
+  SchedulePlanVarianceRow,
+} from './ManufacturingService/scheduling';
+export type {
+  SubcontractSummary,
+  Subcontract,
+  SubcontractMaterial,
+  CreateSubcontractDTO,
+  UpdateSubcontractDTO,
+  SubcontractAnalytics,
+} from './ManufacturingService/subcontracting';
+export type {
+  EcnStatus,
+  EcnChangeType,
+  EcnSummary,
+  Ecn,
+  EcnLine,
+  CreateEcnDTO,
+  UpdateEcnDTO,
+} from './ManufacturingService/engineeringChanges';
+export type {
+  FaiStatus,
+  FaiMeasurement,
+  FaiMeasurementInput,
+  FaiSummary,
+  Fai,
+  CreateFaiDTO,
+} from './ManufacturingService/firstArticle';
 
 /**
  * Manufacturing domain facade. Implementation is split across
@@ -124,6 +161,10 @@ export class ManufacturingService {
   private traceability = new TraceabilityModule(this.ctx, this.orders);
   private hse = new HseModule(this.ctx);
   private monitor = new MachineMonitorModule(this.ctx);
+  private scheduling = new ManufacturingSchedulingModule(this.ctx, this.costing);
+  private subcontracting = new SubcontractingModule(this.ctx);
+  private engineeringChanges = new EngineeringChangesModule(this.ctx);
+  private firstArticle = new FirstArticleModule(this.ctx);
 
   // ── Work centers ──────────────────────────────────────────────────────────
 
@@ -805,6 +846,184 @@ export class ManufacturingService {
     limit?: number;
   }): MachineTelemetryEventRow[] {
     return this.monitor.getTelemetryEvents(filter);
+  }
+
+  // ── Persisted APS schedule plans ─────────────────────────────────────────
+
+  public getSchedulePlans(filter?: Parameters<ManufacturingSchedulingModule['getSchedulePlans']>[0]) {
+    return this.scheduling.getSchedulePlans(filter);
+  }
+
+  public getSchedulePlan(id: string) {
+    return this.scheduling.getSchedulePlan(id);
+  }
+
+  public createSchedulePlan(input: Parameters<ManufacturingSchedulingModule['createSchedulePlan']>[0]) {
+    return this.scheduling.createSchedulePlan(input);
+  }
+
+  public approveSchedulePlan(id: string, expectedVersion?: number) {
+    return this.scheduling.approveSchedulePlan(id, expectedVersion);
+  }
+
+  public publishSchedulePlan(id: string) {
+    return this.scheduling.publishSchedulePlan(id);
+  }
+
+  public archiveSchedulePlan(id: string) {
+    return this.scheduling.archiveSchedulePlan(id);
+  }
+
+  public updateScheduleEntry(entryId: string, input: Parameters<ManufacturingSchedulingModule['updateScheduleEntry']>[1]) {
+    return this.scheduling.updateScheduleEntry(entryId, input);
+  }
+
+  public deleteScheduleEntry(entryId: string): void {
+    this.scheduling.deleteScheduleEntry(entryId);
+  }
+
+  public getScheduleBoard(siteId?: string) {
+    return this.scheduling.getScheduleBoard(siteId);
+  }
+
+  public getSchedulePlanVariance(planId: string) {
+    return this.scheduling.getSchedulePlanVariance(planId);
+  }
+
+  // ── Subcontracting (operations sent to a supplier) ───────────────────────
+
+  public getSubcontracts(filter?: Parameters<SubcontractingModule['getSubcontracts']>[0]) {
+    return this.subcontracting.getSubcontracts(filter);
+  }
+
+  public getSubcontract(id: string) {
+    return this.subcontracting.getSubcontract(id);
+  }
+
+  public createSubcontract(input: Parameters<SubcontractingModule['createSubcontract']>[0]) {
+    return this.subcontracting.createSubcontract(input);
+  }
+
+  public updateSubcontract(id: string, input: Parameters<SubcontractingModule['updateSubcontract']>[1]) {
+    return this.subcontracting.updateSubcontract(id, input);
+  }
+
+  public sendSubcontract(id: string, payload?: Parameters<SubcontractingModule['sendSubcontract']>[1]) {
+    return this.subcontracting.sendSubcontract(id, payload);
+  }
+
+  public recordSubcontractReceipt(id: string, payload: Parameters<SubcontractingModule['recordSubcontractReceipt']>[1]) {
+    return this.subcontracting.recordSubcontractReceipt(id, payload);
+  }
+
+  public closeSubcontract(id: string) {
+    return this.subcontracting.closeSubcontract(id);
+  }
+
+  public cancelSubcontract(id: string, reason?: string) {
+    return this.subcontracting.cancelSubcontract(id, reason);
+  }
+
+  public getSubcontractAnalytics(filter?: Parameters<SubcontractingModule['getSubcontractAnalytics']>[0]) {
+    return this.subcontracting.getSubcontractAnalytics(filter);
+  }
+
+  /** Issues the contract's materials from stock (a real material-issue voucher). */
+  public createMaterialIssueForSubcontract(
+    id: string,
+    input: Parameters<SubcontractingModule['createMaterialIssueForSubcontract']>[1],
+  ) {
+    return this.subcontracting.createMaterialIssueForSubcontract(id, input);
+  }
+
+  /** Approves the linked material issue (a second actor, per segregation of duties). */
+  public approveSubcontractMaterialIssue(id: string) {
+    return this.subcontracting.approveSubcontractMaterialIssue(id);
+  }
+
+  /** Posts the linked material issue: stock, costing and ledger effects. */
+  public postSubcontractMaterialIssue(id: string) {
+    return this.subcontracting.postSubcontractMaterialIssue(id);
+  }
+
+  // ── Engineering change notices (ECN) ─────────────────────────────────────
+
+  public getEcns(filter?: Parameters<EngineeringChangesModule['getEcns']>[0]) {
+    return this.engineeringChanges.getEcns(filter);
+  }
+
+  public getEcn(id: string) {
+    return this.engineeringChanges.getEcn(id);
+  }
+
+  public createEcn(input: Parameters<EngineeringChangesModule['createEcn']>[0]) {
+    return this.engineeringChanges.createEcn(input);
+  }
+
+  public updateEcn(
+    id: string,
+    input: Parameters<EngineeringChangesModule['updateEcn']>[1],
+    expectedVersion?: number,
+  ) {
+    return this.engineeringChanges.updateEcn(id, input, expectedVersion);
+  }
+
+  public submitEcn(id: string) {
+    return this.engineeringChanges.submitEcn(id);
+  }
+
+  public approveEcn(id: string) {
+    return this.engineeringChanges.approveEcn(id);
+  }
+
+  public rejectEcn(id: string, reason: string) {
+    return this.engineeringChanges.rejectEcn(id, reason);
+  }
+
+  public implementEcn(id: string, input: Parameters<EngineeringChangesModule['implementEcn']>[1]) {
+    return this.engineeringChanges.implementEcn(id, input);
+  }
+
+  public cancelEcn(id: string, reason?: string) {
+    return this.engineeringChanges.cancelEcn(id, reason);
+  }
+
+  // ── First article inspection (FAI) ──────────────────────────────────────
+
+  public getFirstArticles(filter?: Parameters<FirstArticleModule['getFirstArticles']>[0]) {
+    return this.firstArticle.getFirstArticles(filter);
+  }
+
+  public getFirstArticle(id: string) {
+    return this.firstArticle.getFirstArticle(id);
+  }
+
+  public createFirstArticle(input: Parameters<FirstArticleModule['createFirstArticle']>[0]) {
+    return this.firstArticle.createFirstArticle(input);
+  }
+
+  public recordFirstArticleMeasurements(
+    id: string,
+    measurements: Parameters<FirstArticleModule['recordFirstArticleMeasurements']>[1],
+  ) {
+    return this.firstArticle.recordFirstArticleMeasurements(id, measurements);
+  }
+
+  public decideFirstArticle(id: string, input: Parameters<FirstArticleModule['decideFirstArticle']>[1]) {
+    return this.firstArticle.decideFirstArticle(id, input);
+  }
+
+  public cancelFirstArticle(id: string, reason: string) {
+    return this.firstArticle.cancelFirstArticle(id, reason);
+  }
+
+  public getOrderFirstArticleStatus(productionOrderId: string) {
+    return this.firstArticle.getOrderFirstArticleStatus(productionOrderId);
+  }
+
+  /** Subcontract cost accumulated on a production order (currency units). */
+  public getOrderSubcontractCost(orderId: string): number {
+    return this.subcontracting.getOrderSubcontractCost(orderId);
   }
 
   /** OEE breakdown grouped by shift, production line, or product. */

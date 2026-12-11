@@ -12,10 +12,13 @@ import {
   BYPASS_FIRST_RUN_ACTIVATION,
   BYPASS_FIRST_RUN_SETUP,
 } from '../config/setupLifecycle';
+import { isEligibleForPreAuthSetup } from '../components/setup/SetupWizard/firstRunSetupEligibility';
 import { APP_VERSION } from '../config/appVersion';
 import { DatabasePersistenceStatus } from '../components/shared/DatabasePersistenceStatus';
 const AppRouter = React.lazy(() => import('../router').then(m => ({ default: m.AppRouter })));
-import { LoginPage } from '../pages/auth/login/LoginPage';
+// The login screen is only rendered pre-auth: loading it lazily keeps its
+// chunk (incl. the heavy auth UI dependencies) out of the entry bundle.
+const LoginPage = React.lazy(() => import('../pages/auth/login/LoginPage').then(m => ({ default: m.LoginPage })));
 // Rare pre-auth platform flows are lazy-loaded so the platform service graph
 // stays out of the entry chunk for regular users.
 const PlatformStaffInviteAcceptPage = React.lazy(() => import('../pages/platform/PlatformStaffInviteAcceptPage').then(m => ({ default: m.PlatformStaffInviteAcceptPage })));
@@ -54,6 +57,8 @@ export const App: React.FC = () => {
   const skipActivationGate = BYPASS_FIRST_RUN_ACTIVATION || !isDesktopApp;
 
   const [showSetup, setShowSetup] = useState(false);
+  const [preAuthSetupState, setPreAuthSetupState] = useState<'checking' | 'eligible' | 'unavailable' | 'error'>('checking');
+  const [preAuthSetupCheckAttempt, setPreAuthSetupCheckAttempt] = useState(0);
   const [activationComplete, setActivationComplete] = useState(
     skipActivationGate
   );
@@ -68,6 +73,16 @@ export const App: React.FC = () => {
   // خلال دورة الفحص الدورية. CentralLicenseService.validate() يتعامل مع انقطاع
   // الشبكة عبر فترة سمحة محدودة ويغلق الوصول فور رفض الخادم صلاحية الجهاز.
   const [licenseRetrying, setLicenseRetrying] = useState(false);
+
+  const staffInviteToken = React.useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    const match = window.location.hash.match(/#\/accept-staff-invite\/([A-Za-z0-9]+)/);
+    return match?.[1] ?? null;
+  }, []);
+  const ownerSetupRequested = React.useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return /#\/platform-owner-setup/.test(window.location.hash);
+  }, []);
 
   useEffect(() => {
     if (skipActivationGate) {
@@ -397,20 +412,50 @@ export const App: React.FC = () => {
     return () => { cancelled = true; };
   }, [currentUser?.id, currentUser]);
 
-  // Pre-auth platform staff invitation: /#/accept-staff-invite/<token>
-  // Declared before any conditional return so the hook order stays stable.
-  const staffInviteToken = React.useMemo(() => {
-    if (typeof window === 'undefined') return null;
-    const match = window.location.hash.match(/#\/accept-staff-invite\/([A-Za-z0-9]+)/);
-    return match?.[1] ?? null;
-  }, []);
+  useEffect(() => {
+    if (!dbReady) {
+      setPreAuthSetupState('checking');
+      return;
+    }
+    if (currentUser || ownerSetupRequested || staffInviteToken || BYPASS_FIRST_RUN_SETUP) {
+      setPreAuthSetupState('unavailable');
+      return;
+    }
+    if (!skipActivationGate && (!activationChecked || !activationComplete)) {
+      setPreAuthSetupState('checking');
+      return;
+    }
+    const localInstallation = typeof window !== 'undefined'
+      && Boolean(window.ceramisys?.db?.load && window.ceramisys?.db?.save);
+    if (!localInstallation) {
+      setPreAuthSetupState('unavailable');
+      return;
+    }
 
-  // Pre-auth platform owner initialization: /#/platform-owner-setup
-  // The single legitimate path for minting the SUPER_ADMIN role.
-  const ownerSetupRequested = React.useMemo(() => {
-    if (typeof window === 'undefined') return false;
-    return /#\/platform-owner-setup/.test(window.location.hash);
-  }, []);
+    try {
+      const eligible = isEligibleForPreAuthSetup(DatabaseManager.getInstance(), {
+        localInstallation,
+        authenticated: false,
+        restoredSession: false,
+      });
+      setPreAuthSetupState(eligible ? 'eligible' : 'unavailable');
+    } catch (error) {
+      logger.error(
+        'Could not safely inspect the first-run setup state:',
+        error instanceof Error ? error : new Error(String(error)),
+      );
+      setPreAuthSetupState('error');
+    }
+  }, [
+    dbReady,
+    currentUser,
+    ownerSetupRequested,
+    staffInviteToken,
+    skipActivationGate,
+    activationChecked,
+    activationComplete,
+    preAuthSetupCheckAttempt,
+  ]);
 
   if (licenseBlocked) {
     return (
@@ -555,9 +600,64 @@ export const App: React.FC = () => {
         </React.Suspense>
       );
     }
+    if (preAuthSetupState === 'checking') {
+      return (
+        <main className="flex min-h-screen items-center justify-center bg-surface-sunken px-4 text-ink">
+          <div role="status" aria-live="polite" className="flex items-center gap-3 text-sm font-bold text-muted">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-primary" />
+            جارٍ التحقق من حالة إعداد هذا الجهاز...
+          </div>
+          <UpdateNotification />
+        </main>
+      );
+    }
+    if (preAuthSetupState === 'error') {
+      return (
+        <main className="flex min-h-screen items-center justify-center bg-surface-sunken px-4 text-ink">
+          <section role="alert" className="w-full max-w-lg rounded-2xl border border-danger-border bg-surface p-6 shadow-xl">
+            <h1 className="text-lg font-black text-danger">تعذر التحقق من حالة الإعداد</h1>
+            <p className="mt-2 text-sm leading-6 text-ink-secondary">
+              لم نتمكن من تأكيد أن قاعدة البيانات جديدة وآمنة للتهيئة قبل الدخول. لم يتم فتح الإعداد الأولي.
+              أعد المحاولة أو تحقق من قاعدة البيانات.
+            </p>
+            <button
+              type="button"
+              onClick={() => setPreAuthSetupCheckAttempt((attempt) => attempt + 1)}
+              className="mt-5 rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-white hover:bg-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              إعادة التحقق
+            </button>
+          </section>
+          <UpdateNotification />
+        </main>
+      );
+    }
+    if (preAuthSetupState === 'eligible') {
+      return (
+        <ThemeProvider ready={dbReady}>
+          <PlatformControlProvider>
+            <ToastProvider>
+              <ErrorBoundary>
+                <UpdateNotification />
+                <React.Suspense fallback={null}>
+                  <SetupWizard
+                    preAuthFirstRun
+                    onComplete={(configuredAdmin) => {
+                      if (configuredAdmin) setCurrentUser(configuredAdmin);
+                    }}
+                  />
+                </React.Suspense>
+              </ErrorBoundary>
+            </ToastProvider>
+          </PlatformControlProvider>
+        </ThemeProvider>
+      );
+    }
     return (
       <>
-        <LoginPage onSuccess={setCurrentUser} />
+        <React.Suspense fallback={null}>
+          <LoginPage onSuccess={setCurrentUser} />
+        </React.Suspense>
         <UpdateNotification />
       </>
     );

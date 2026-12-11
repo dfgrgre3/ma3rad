@@ -5,7 +5,11 @@ import { parseEnabledModules } from '../../../config/businessProfiles';
 import { mergeSetupDraft } from './setupPersistence';
 import type { DefaultAdminState, SetupDraft, SetupForm } from './setupTypes';
 
-export function buildInitialForm(draft: SetupDraft | null, security: DefaultAdminState): SetupForm {
+export function buildInitialForm(
+  draft: SetupDraft | null,
+  security: DefaultAdminState,
+  preAuthFirstRun = false,
+): SetupForm {
   let current: ReturnType<typeof SettingsService.getSettings> | null = null;
   let company: { legalName: string | null; fiscalYearStartMonth: number | null } | undefined;
   let branch: { id: string; name: string; phone: string | null; address: string | null; companyId: string | null } | undefined;
@@ -55,7 +59,7 @@ export function buildInitialForm(draft: SetupDraft | null, security: DefaultAdmi
     fiscalYearStartMonth: String(company?.fiscalYearStartMonth ?? 1),
     lowStockThreshold: String(current?.lowStockAlertThresholdM2 ?? 20),
     discountThreshold: String(current?.discountApprovalThresholdPercent ?? 10),
-    adminUsername: security.username,
+    adminUsername: preAuthFirstRun ? '' : security.username,
     adminFullName: security.fullName,
     adminPhone: security.phone,
     isTaxInclusive: current?.isTaxInclusive ?? false,

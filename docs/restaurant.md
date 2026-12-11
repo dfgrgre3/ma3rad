@@ -84,7 +84,8 @@ test/restaurant.test.ts          ← اختبارات
 | `/restaurant/reservations` | `RestaurantReservationsPage` | الحجوزات وقائمة الانتظار |
 | `/restaurant/delivery` | `RestaurantDeliveryPage` | طلبات التوصيل الداخلي ومناطق التوصيل |
 | `/restaurant/delivery/dispatch` | `RestaurantDispatchPage` | السائقون النشطون وأحمالهم اليومية وتسويات المستحقات |
-| `/restaurant/external-delivery` | `RestaurantExternalDeliveryPage` | تكامل Talabat / HungerStation — استيراد ومزامنة الحالات |
+| `/restaurant/external-delivery` | `RestaurantExternalDeliveryPage` | وارد طلبات المنصات وQR: سحب الأحداث من المركز، ربط أصناف المنصة بالمنيو، القبول والتحويل لطلب داخلي، إرسال تحديثات الحالة، وسجل المزامنة |
+| `/restaurant/integrations` | `RestaurantIntegrationsPage` | تكاملات المطعم — مفاتيح التوصيل والدفع والرسائل، عنوان المركز للسحب، وعنوان إرسال الحالات |
 | `/restaurant/loyalty` | `RestaurantLoyaltyPage` | أرصدة العملاء وسجل المعاملات — تُمنح النقاط تلقائياً عند إغلاق الفاتورة |
 | `/restaurant/coupons` | `RestaurantCouponsPage` | كوبونات خصم (نسبة/مبلغ) مع حدود الاستخدام وفترات السريان واختبار الكوبون |
 | `/restaurant/feedback` | `RestaurantFeedbackPage` | تقييمات العملاء — متوسط التقييم والملاحظات والشكاوى والردود |
@@ -239,13 +240,24 @@ test/restaurant.test.ts          ← اختبارات
 ### 5.4 الوصفات والتصنيع
 
 - `RestaurantRecipeService` يدير وصفات (BOM) تربط صنف المنيو بمكونات مخزون بكميات.
-- عند تنفيذ طلب، `RestaurantService.startRecipeProduction` ينشئ **أمر إنتاج** عبر `ManufacturingService`، و`completeRecipeProduction` يُكمله — أي أن الأصناف المحضّرة تُستهلك من المخزون عبر دورة التصنيع.
+- **سياسة استهلاك المكونات (مصدر واحد للحقيقة):**
+  - صنف **خدمة** (`base_unit = SERVICE`) لا يحمل مخزوناً: مكوناته تُخصم من الوصفة عند الفوترة عبر `consumeForBilledItems` بشرط تفعيل «خصم المخزون» للوصفة، ولا يُنشأ له BOM تصنيع إطلاقاً.
+  - صنف **مخزني**: يُخصم هو نفسه عند البيع، وتُستهلك مكوناته عبر أمر إنتاج مبني على BOM الوصفة عند تفعيل وحدة التصنيع.
+  - `syncRecipeBom` يرفض إنشاء BOM لصنف خدمة أو لوصفة «تخصم عند الفوترة» حتى لا تُخصم المكونات مرتين، ويؤرشف النسخة السابقة عند تغيّر السياسة.
+- عند تنفيذ طلب، `RestaurantService.startRecipeProduction` ينشئ **أمر إنتاج** عبر `ManufacturingService`، و`completeRecipeProduction` يُكمله — أي أن الأصناف المخزنية المحضّرة تُستهلك من المخزون عبر دورة التصنيع.
+- **تخصيص الفروع:** انحرافات الفرع في `restaurant_recipe_branch_items` تُنسخ إلى BOM خاص بالفرع (`bills_of_materials.branch_id`)، و`startRecipeProduction` يختار BOM فرع الطلب أولاً ثم BOM الشركة (`branch_id IS NULL`). لذلك تستهلك كل فرع كميته الفعلية لا الكمية القياسية.
 - صفحة الوصفات تحسب **تكلفة الوصفة والهامش** تلقائياً وتقترح أصنافاً بلا وصفة (`getItemsWithoutRecipe`).
 
 ### 5.5 التوصيل
 
 - **داخلي:** `restaurant_delivery_zones` (مناطق برسوم) → الطلب بحالة `DELIVERY` ينشئ سجل `restaurant_delivery_orders` عبر `ensureDeliveryOrder` → تعيين سائق (`assignDriver`) → تتبع الحالات → إثبات تسليم (`proofNote`) → تسويات السائقين (`restaurant_driver_settlements`) بمبالغ مستحقة وفترات دفع.
-- **خارجي:** صفحة `external-delivery` لاستيراد طلبات Talabat / HungerStation يدوياً عبر `importExternalOrder` ومزامنة حالاتها؛ عند قبول طلب خارجي يُنشأ سجل التوصيل الداخلي ويرتبط بالطلب عبر `restaurantOrderId` ليصل إلى شاشة التوزيع.
+- **خارجي:** دورة كاملة داخل التطبيق:
+  1. المنصة ترسل الطلب إلى السيرفر المركزي (`POST /api/v1/admin/integrations/restaurant/delivery-webhook/:platform?tenant=…`)، الذي يخزنه في `delivery_webhook_events`.
+  2. صفحة `/restaurant/external-delivery` تسحب الأحداث عبر `pullExternalDeliveryEvents` (`GET /api/v1/tenant/v1/delivery-events` بمفتاح `pk_` الخاص بتكامل التوصيل)، تستوردها بـ`importExternalOrder` (تكرار آمن على `platform + external_ref`)، ثم تُقرّ الحدث بـ`/ack` — فلا يُفقد طلب إذا انقطع الاستيراد.
+  3. الأصناف تُطابق عبر `restaurant_external_menu_map` أولاً (`resolveExternalMenuItem`) ثم بالاسم.
+  4. القبول يحوّل الطلب إلى طلب مطعم داخلي عبر `acceptExternalOrder` وينشئ سجل توصيل داخلي، فيصل إلى المطبخ وشاشة التوزيع.
+  5. كل تغيير حالة يُسجَّل صادراً في `restaurant_external_sync_log`، و`pushExternalDeliveryStatuses` يرسله إلى `statusPushUrl` الخاص بالتكامل؛ لا يُعلَّم «SENT» إلا بعد رد 2xx، وإلا يبقى في الطابور مع عدّاد محاولات ورسالة خطأ لإعادة الإرسال.
+- إعدادات الربط (المفتاح، عنوان المركز، عنوان إرسال الحالات، القبول التلقائي) في صفحة `/restaurant/integrations`؛ المفتاح يُحفظ مشفّراً بمفتاح مرتبط بالجهاز.
 
 ### 5.6 الولاء والكوبونات والتقييمات
 

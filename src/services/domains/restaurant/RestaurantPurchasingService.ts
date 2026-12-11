@@ -55,11 +55,13 @@ export class RestaurantPurchasingService {
        WHERE p.is_active = 1 AND ${scope.clause} ${options.warehouseId ? 'AND ws.warehouse_id = ?' : ''}`,
       [`-${USAGE_DAYS} days`, ...scope.params, ...(options.warehouseId ? [options.warehouseId] : [])]
     );
+    // An open request only covers the warehouse it was raised for: the same
+    // ingredient may be short in two branches' stores, and each needs its own request.
     const open = new Map<string, string>();
-    for (const o of this.db.query<{ productId: string; requestNumber: string }>(
-      `SELECT i.product_id AS productId, r.request_number AS requestNumber
+    for (const o of this.db.query<{ productId: string; warehouseId: string | null; requestNumber: string }>(
+      `SELECT i.product_id AS productId, r.warehouse_id AS warehouseId, r.request_number AS requestNumber
        FROM purchase_request_items i JOIN purchase_requests r ON r.id = i.request_id WHERE r.status IN ('PENDING','APPROVED')`
-    )) open.set(o.productId, o.requestNumber);
+    )) open.set(`${o.warehouseId ?? ''}|${o.productId}`, o.requestNumber);
 
     const today = new Date().toISOString().slice(0, 10);
     const offers = new Map<string, NonNullable<ReorderSuggestion['bestSupplier']>>();
@@ -95,7 +97,7 @@ export class RestaurantPurchasingService {
       out.push({
         productId: r.productId, productName: r.productName, sku: r.sku ?? null, warehouseId: r.warehouseId, warehouseName: r.warehouseName,
         available: round2(available), minLevel, avgDailyUsage: round2(daily), coverDays, reason: belowMin ? 'BELOW_MIN' : 'STOCKOUT_FORECAST',
-        suggestedQty, unitCost, estimatedCost: round2(suggestedQty * unitCost), openRequestNumber: open.get(r.productId) ?? null, bestSupplier: best,
+        suggestedQty, unitCost, estimatedCost: round2(suggestedQty * unitCost), openRequestNumber: open.get(`${r.warehouseId}|${r.productId}`) ?? null, bestSupplier: best,
       });
     }
     return out.sort((a, b) => (a.coverDays ?? 9999) - (b.coverDays ?? 9999));

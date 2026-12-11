@@ -718,6 +718,55 @@ export class RestaurantDeliveryService {
   }
 
   /**
+   * Outbound status pushes that still have to reach the platform, oldest first.
+   * A pushed entry is retried until it succeeds or hits the attempt ceiling, so a
+   * platform outage never loses a status change.
+   */
+  public getPendingOutboundSync(limit = 100): Array<{
+    id: string; platform: string; externalRef: string | null; action: string;
+    attempts: number; targetStatus: string | null; error: string | null; createdAt: string;
+  }> {
+    this.requirePermission('restaurant.view');
+    const rows = this.db.query<any>(
+      `SELECT id, platform, external_ref AS externalRef, action, attempts, payload, error, created_at AS createdAt
+       FROM restaurant_external_sync_log
+       WHERE direction = 'OUT' AND status IN ('PENDING','FAILED') AND attempts < 10
+       ORDER BY created_at ASC LIMIT ?`,
+      [Math.min(500, Math.max(1, limit))]
+    );
+    return rows.map((r) => {
+      let targetStatus: string | null = null;
+      try { targetStatus = JSON.parse(r.payload)?.status ?? null; } catch { /* keep null */ }
+      return {
+        id: r.id, platform: r.platform, externalRef: r.externalRef ?? null, action: r.action,
+        attempts: Number(r.attempts ?? 0), targetStatus, error: r.error ?? null, createdAt: r.createdAt,
+      };
+    });
+  }
+
+  /** The platform accepted one queued status push. */
+  public markSyncEntrySent(id: string): void {
+    this.requirePermission('restaurant.delivery.manage');
+    this.db.run(
+      `UPDATE restaurant_external_sync_log
+       SET status = 'SENT', attempts = attempts + 1, error = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [id]
+    );
+  }
+
+  /** One push attempt failed; the entry stays queued for the next retry round. */
+  public markSyncEntryFailed(id: string, error: string): void {
+    this.requirePermission('restaurant.delivery.manage');
+    this.db.run(
+      `UPDATE restaurant_external_sync_log
+       SET status = 'FAILED', attempts = attempts + 1, error = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [error?.trim() || 'تعذر إرسال تحديث الحالة.', id]
+    );
+  }
+
+  /**
    * Marks every pending outbound entry of an external order as sent. Called after
    * the integration layer confirms delivery, or manually when the platform is
    * reconciled offline.

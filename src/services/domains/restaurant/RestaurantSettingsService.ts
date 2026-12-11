@@ -78,6 +78,8 @@ export interface RestaurantExternalIntegrationConfig {
   autoAccept: boolean;
   /** Central-server base URL used to poll delivery-platform webhook events. */
   webhookBaseUrl?: string;
+  /** Optional platform endpoint that receives this order's status changes (outbound push). */
+  statusPushUrl?: string;
   lastSyncAt?: string;
   syncedItemsCount?: number;
 }

@@ -48,7 +48,7 @@ import { useProductsActivityCopy } from '../../hooks/pages/products/useProductsA
 import { prodTpl } from '../../config/productsActivityCopy';
 import { ProductStockModal, ProductImportModal, type StockRow, type ProductImportResult } from './ProductsView/ProductsViewModals';
 
-export const ProductsView: React.FC = () => {
+export const ProductsView: React.FC = React.memo(() => {
   const productsLabel = useBusinessTerm('entities.products.plural');
   const productSingularLabel = useBusinessTerm('entities.products.singular');
   const pc = useProductsActivityCopy();
@@ -764,4 +764,4 @@ export const ProductsView: React.FC = () => {
       />
     </div>
   );
-};
+});

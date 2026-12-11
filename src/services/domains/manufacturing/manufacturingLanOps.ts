@@ -31,6 +31,16 @@ export const MANUFACTURING_LAN_OPS = [
   'setIdealCycleTime', 'deleteIdealCycleTime', 'saveOeeSettings', 'saveDowntimeReasonCode', 'freezeStandardCost',
   'runMultiLevelMrp', 'createProductionOrdersFromRun', 'setProductPolicy', 'setBomItemPhantom',
   'saveMachineGatewayConfig', 'pollMachineGateway', 'reportMachineStatus', 'ingestMachineTelemetry',
+  // Persisted APS schedule plans.
+  'createSchedulePlan', 'approveSchedulePlan', 'publishSchedulePlan', 'archiveSchedulePlan',
+  'updateScheduleEntry', 'deleteScheduleEntry',
+  // Subcontracting.
+  'createSubcontract', 'updateSubcontract', 'sendSubcontract', 'recordSubcontractReceipt',
+  'closeSubcontract', 'cancelSubcontract',
+  'createMaterialIssueForSubcontract', 'approveSubcontractMaterialIssue', 'postSubcontractMaterialIssue',
+  // Engineering change notices and first-article inspections.
+  'createEcn', 'updateEcn', 'submitEcn', 'approveEcn', 'rejectEcn', 'implementEcn', 'cancelEcn',
+  'createFirstArticle', 'recordFirstArticleMeasurements', 'decideFirstArticle', 'cancelFirstArticle',
 ] as const satisfies readonly (keyof ManufacturingService)[];
 
 /** Ops that await (machine-gateway network call): served through the serialised async path. */

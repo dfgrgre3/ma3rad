@@ -3,7 +3,8 @@ import type { User } from '../../../types';
 import type { BusinessConfiguration } from '../../../config/businessProfiles';
 
 export interface SetupWizardProps {
-  onComplete: (configuredAdmin?: User) => void;
+  onComplete: (configuredAdmin?: User) => void | Promise<void>;
+  preAuthFirstRun?: boolean;
 }
 
 export type SetupForm = {
