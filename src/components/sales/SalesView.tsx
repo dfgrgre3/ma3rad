@@ -20,6 +20,7 @@ import { SalesModals } from './SalesModals';
 import { PageHeader } from '../ui/PageHeader';
 import { Button } from '../ui/Button';
 import { ActivityGate } from '../ui/ActivityGate';
+import { useActivityElementHidden } from '../../hooks/domains/config/useActivityUi';
 import { StatCard } from '../ui/Card';
 import { FilterToolbar } from '../ui/FilterToolbar';
 import { DataTable } from '../ui/DataTable';
@@ -57,6 +58,8 @@ export const SalesView: React.FC = () => {
   const newInvoiceLabel = useBusinessTerm('actions.newInvoice');
   const { label: businessProfileLabel } = useBusinessProfileMeta();
   const copy = useSalesActivityCopy();
+  const hideColPaid = useActivityElementHidden('col-paid', '/sales');
+  const hideColRemaining = useActivityElementHidden('col-remaining', '/sales');
   const c = copy.common;
   const inv = copy.invoices;
   const salesService = useMemo(() => new SalesService(), []);
@@ -526,13 +529,15 @@ export const SalesView: React.FC = () => {
             className: 'font-black',
             render: (inv) => fmt(inv.totalAmount),
           },
-          ...(canViewDebts ? [
+          ...(canViewDebts && !hideColPaid ? [
             {
               key: 'paid',
               header: inv.colPaid,
               className: 'font-bold text-[var(--cerami-success)]',
               render: (inv: InvoiceRow) => fmt(inv.paidAmount),
             },
+          ] : []),
+          ...(canViewDebts && !hideColRemaining ? [
             {
               key: 'remaining',
               header: inv.colRemaining,

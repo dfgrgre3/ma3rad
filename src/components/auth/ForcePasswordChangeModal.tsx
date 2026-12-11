@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Lock, ShieldAlert, CheckCircle2, AlertCircle, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
+import { ShieldAlert } from 'lucide-react';
 import { AuthService } from '../../services/domains/auth/AuthService';
 import { useToast } from '../ui/Toast';
 import type { User } from '../../types';
+import { PasswordChangeStep } from './PasswordChangeStep';
+import { SecurityKeyStep } from './SecurityKeyStep';
 
 interface ForcePasswordChangeModalProps {
   user: User;
@@ -156,191 +158,40 @@ export const ForcePasswordChangeModal: React.FC<ForcePasswordChangeModalProps> =
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4" aria-busy={loading}>
           {step === 'password' ? (
-            <>
-          <div className="p-3 bg-warning-soft dark:bg-warning/30 border border-warning-border dark:border-warning/40 rounded-xl text-xs text-warning leading-relaxed">
-            تم رصد استخدام كلمة المرور الافتراضية (<strong>admin123</strong>) لحساب المدير. يرجى تعيين كلمة مرور قوية لمتابعة العمل على البرنامج.
-          </div>
-
-          <div>
-            <label htmlFor="display-name" className="block text-xs font-bold text-ink mb-1.5">
-              الاسم المعروض
-            </label>
-            <input
-              id="display-name"
-              type="text"
-              required
-              minLength={2}
-              maxLength={100}
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="أدخل الاسم المعروض"
-              className="w-full px-3.5 py-2.5 text-sm bg-surface-muted border border-line-strong rounded-xl focus:outline-none focus:ring-2 focus:ring-warning"
+            <PasswordChangeStep
+              fullName={fullName}
+              onFullNameChange={setFullName}
+              currentPassword={currentPassword}
+              onCurrentPasswordChange={setCurrentPassword}
+              currentPasswordRef={currentPasswordRef}
+              showCurrent={showCurrent}
+              onToggleCurrent={() => setShowCurrent((shown) => !shown)}
+              newPassword={newPassword}
+              onNewPasswordChange={setNewPassword}
+              showNew={showNew}
+              onToggleNew={() => setShowNew((shown) => !shown)}
+              confirmPassword={confirmPassword}
+              onConfirmPasswordChange={setConfirmPassword}
+              hasMinLength={hasMinLength}
+              hasLetters={hasLetters}
+              hasNumbers={hasNumbers}
+              isNotDefault={isNotDefault}
+              passwordsMatch={passwordsMatch}
+              isValid={isValid}
+              error={error}
+              loading={loading}
             />
-          </div>
-
-          {error && (
-            <div role="alert" aria-live="assertive" className="p-3 bg-danger-soft dark:bg-danger/30 border border-danger-border dark:border-danger/40 rounded-xl text-xs text-danger flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <div>
-            <label htmlFor="current-password" className="block text-xs font-bold text-ink mb-1.5">
-              كلمة المرور الحالية (الافتراضية: admin123)
-            </label>
-            <div className="relative">
-              <input
-                ref={currentPasswordRef}
-                id="current-password"
-                type={showCurrent ? 'text' : 'password'}
-                required
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                placeholder="أدخل كلمة المرور الحالية"
-                className="w-full px-3.5 py-2.5 text-sm bg-surface-muted border border-line-strong rounded-xl focus:outline-none focus:ring-2 focus:ring-warning pl-10"
-              />
-              <button
-                type="button"
-                onClick={() => setShowCurrent(!showCurrent)}
-                aria-label={showCurrent ? 'إخفاء كلمة المرور الحالية' : 'إظهار كلمة المرور الحالية'}
-                aria-pressed={showCurrent}
-                className="absolute left-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning dark:hover:text-white"
-              >
-                {showCurrent ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="new-password" className="block text-xs font-bold text-ink mb-1.5">
-              كلمة المرور الجديدة
-            </label>
-            <div className="relative">
-              <input
-                id="new-password"
-                type={showNew ? 'text' : 'password'}
-                required
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="أدخل كلمة مرور قوية"
-                className="w-full px-3.5 py-2.5 text-sm bg-surface-muted border border-line-strong rounded-xl focus:outline-none focus:ring-2 focus:ring-warning pl-10"
-              />
-              <button
-                type="button"
-                onClick={() => setShowNew(!showNew)}
-                aria-label={showNew ? 'إخفاء كلمة المرور الجديدة' : 'إظهار كلمة المرور الجديدة'}
-                aria-pressed={showNew}
-                className="absolute left-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning dark:hover:text-white"
-              >
-                {showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="confirm-password" className="block text-xs font-bold text-ink mb-1.5">
-              تأكيد كلمة المرور الجديدة
-            </label>
-            <input
-              id="confirm-password"
-              type="password"
-              required
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="أعد إدخال كلمة المرور"
-              className="w-full px-3.5 py-2.5 text-sm bg-surface-muted border border-line-strong rounded-xl focus:outline-none focus:ring-2 focus:ring-warning"
-            />
-          </div>
-
-          <div className="space-y-1.5 pt-1 text-xs">
-            <div className={`flex items-center gap-2 ${hasMinLength ? 'text-success dark:text-success' : 'text-muted'}`}>
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>8 أحرف أو أكثر</span>
-            </div>
-            <div className={`flex items-center gap-2 ${hasLetters && hasNumbers ? 'text-success dark:text-success' : 'text-muted'}`}>
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>تحتوي على حروف وأرقام معاً</span>
-            </div>
-            <div className={`flex items-center gap-2 ${isNotDefault ? 'text-success dark:text-success' : 'text-muted'}`}>
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>تختلف عن كلمة المرور الافتراضية القديمة</span>
-            </div>
-            <div className={`flex items-center gap-2 ${passwordsMatch ? 'text-success dark:text-success' : 'text-muted'}`}>
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>تطابق كلمتي المرور</span>
-            </div>
-          </div>
-
-          <div className="pt-3">
-            <button
-              type="submit"
-              disabled={!isValid || loading}
-              className="w-full py-3 bg-warning hover:bg-warning disabled:opacity-50 text-white rounded-xl font-bold text-sm shadow-md transition flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning focus-visible:ring-offset-2"
-            >
-              <Lock className="w-4 h-4" />
-              <span aria-live="polite">{loading ? 'جاري الحفظ...' : 'حفظ كلمة المرور وتأمين النظام'}</span>
-            </button>
-          </div>
-            </>
           ) : (
-            <>
-              <div className="flex items-start gap-3 rounded-xl border border-warning-border bg-warning-soft p-3 text-xs leading-relaxed text-warning dark:border-warning/50 dark:bg-warning/30 ">
-                <KeyRound className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <p>أنشئ مفتاحًا سريًا من 8 إلى 12 حرفًا. سيُحفظ كتجزئة مشفّرة، ويمكن استخدامه لاحقًا بدل اسم المستخدم وكلمة المرور.</p>
-              </div>
-
-              <div>
-                <label htmlFor="security-key" className="mb-1.5 block text-xs font-bold text-ink ">
-                  مفتاح الأمان
-                </label>
-                <input
-                  ref={securityKeyRef}
-                  id="security-key"
-                  type="password"
-                  autoComplete="new-password"
-                  maxLength={12}
-                  required
-                  value={securityKey}
-                  onChange={(event) => setSecurityKey(event.target.value)}
-                  placeholder="أدخل مفتاحًا من 8 إلى 12 حرفًا"
-                  aria-describedby="security-key-guidance"
-                  className="w-full rounded-xl border border-line-strong bg-surface-muted px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-warning "
-                />
-              </div>
-
-              <div>
-                <label htmlFor="confirm-security-key" className="mb-1.5 block text-xs font-bold text-ink ">
-                  تأكيد مفتاح الأمان
-                </label>
-                <input
-                  id="confirm-security-key"
-                  type="password"
-                  autoComplete="new-password"
-                  maxLength={12}
-                  required
-                  value={confirmSecurityKey}
-                  onChange={(event) => setConfirmSecurityKey(event.target.value)}
-                  placeholder="أعد إدخال مفتاح الأمان"
-                  className="w-full rounded-xl border border-line-strong bg-surface-muted px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-warning "
-                />
-              </div>
-              <p id="security-key-guidance" className={`text-xs ${securityKeyLengthValid ? 'text-success dark:text-success' : 'text-muted dark:text-muted'}`}>
-                <CheckCircle2 className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />
-                من 8 إلى 12 حرفًا
-              </p>
-
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={!isSecurityKeyValid || loading}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-warning py-3 text-sm font-bold text-white shadow-md transition hover:bg-warning disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning focus-visible:ring-offset-2"
-                >
-                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                  <span aria-live="polite">{loading ? 'جاري الحفظ...' : 'حفظ مفتاح الأمان ومتابعة العمل'}</span>
-                </button>
-              </div>
-            </>
+            <SecurityKeyStep
+              securityKey={securityKey}
+              onSecurityKeyChange={setSecurityKey}
+              securityKeyRef={securityKeyRef}
+              confirmSecurityKey={confirmSecurityKey}
+              onConfirmSecurityKeyChange={setConfirmSecurityKey}
+              securityKeyLengthValid={securityKeyLengthValid}
+              isSecurityKeyValid={isSecurityKeyValid}
+              loading={loading}
+            />
           )}
         </form>
       </div>

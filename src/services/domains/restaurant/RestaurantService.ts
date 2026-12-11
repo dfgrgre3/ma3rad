@@ -1587,7 +1587,7 @@ export class RestaurantService {
     const gate = new OperationApprovalGate(this.db);
     const { required } = gate.evaluate(input.operationCode, input.requestedValue);
     if (!required) return null;
-    let approvalId = input.approvalId
+    const approvalId = input.approvalId
       ?? gate.findApproved(input.operationCode, input.requestType, input.matchDetails);
     if (input.approvalId) {
       gate.assertApproved(input.approvalId, input.operationCode, input.matchDetails);

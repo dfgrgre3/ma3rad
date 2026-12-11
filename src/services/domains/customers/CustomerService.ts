@@ -92,6 +92,18 @@ export class CustomerService {
       .map((row) => unscaleMoneyRow(row, CUSTOMER_MONEY_FIELDS));
   }
 
+  public getCustomerOptions(): Array<{ id: string; name: string; phone: string | null }> {
+    PermissionService.require(AuthService.requireAuth(), 'ui.customers.list.view');
+    const scope = this.branchAccess.companyScope('company_id');
+    return this.db.query<{ id: string; name: string; phone: string | null }>(
+      `SELECT id, name, phone
+       FROM customers
+       WHERE ${scope.clause} AND id <> 'cust_cash'
+       ORDER BY name ASC`,
+      scope.params,
+    );
+  }
+
   public async getAllCustomersAsync(search?: string): Promise<Customer[]> {
     PermissionService.require(AuthService.requireAuth(), 'ui.customers.list.view');
     const { sql, params } = this.buildCustomerListQuery(search);

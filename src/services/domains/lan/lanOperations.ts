@@ -296,7 +296,7 @@ export function registerSalesLanOperations(): void {
       if (domain.asyncOps?.includes(method)) {
         asyncMutation<{ args: unknown[] }, unknown>(`${domain.prefix}.${method}`, domain.entity, async (a) => {
           const target = domain.make() as Record<string, (...x: unknown[]) => unknown>;
-          return target[method].apply(target, a.args ?? []);
+          return target[method](...(a.args ?? []));
         });
       } else {
         forward(`${domain.prefix}.${method}`, domain.entity, domain.make as () => Record<string, unknown>, method);
@@ -406,7 +406,7 @@ export function registerSalesLanOperations(): void {
     if ((MANUFACTURING_ASYNC_OPS as readonly string[]).includes(method)) {
       asyncMutation<{ args: unknown[] }, unknown>(`manufacturing.${method}`, 'manufacturing', async (a) => {
         const svc = new ManufacturingService() as unknown as Record<string, (...x: unknown[]) => unknown>;
-        return svc[method].apply(svc, a.args ?? []);
+        return svc[method](...(a.args ?? []));
       });
     } else {
       forward(`manufacturing.${method}`, 'manufacturing', () => new ManufacturingService(), method);

@@ -199,7 +199,7 @@ export class IntegrationHubService {
     AuthService.requireAuth();
     const next = { ...this.getScaleConfig(), ...config };
     if (next.transport === 'tcp') {
-      if (next.host && !/^[A-Za-z0-9.\-]+$/.test(next.host)) throw new Error('عنوان الميزان غير صالح.');
+      if (next.host && !/^[A-Za-z0-9.-]+$/.test(next.host)) throw new Error('عنوان الميزان غير صالح.');
       if (!Number.isInteger(next.port) || next.port < 1 || next.port > 65535) throw new Error('منفذ الميزان غير صالح.');
     }
     next.baudRate = Math.max(1200, Math.min(115200, Math.round(next.baudRate) || 9600));

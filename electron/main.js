@@ -248,6 +248,7 @@ function createWindow() {
     height: 768,
     minWidth: 480,
     minHeight: 560,
+    show: false,
     title: 'سيراميسيس - نظام إدارة معرض السيراميك ومواد التشطيب',
     autoHideMenuBar: true,
     webPreferences: {
@@ -260,6 +261,10 @@ function createWindow() {
       backgroundThrottling: true,
       spellcheck: false,
     }
+  });
+
+  win.once('ready-to-show', () => {
+    if (!win.isDestroyed()) win.show();
   });
 
   // Security: Block internal navigation away from the application
@@ -826,9 +831,13 @@ ipcMain.handle('central:get-status', async (event) => {
 // pending-activation.json next to the executable; the renderer reads it once
 // to prefill first-run activation and clears it after a successful activate.
 const PENDING_ACTIVATION_FILE = path.join(path.dirname(process.execPath), 'pending-activation.json');
+const E2E_ACTIVATION_CODE = !app.isPackaged && isE2EIsolated
+  ? String(process.env.CERAMISYS_E2E_ACTIVATION_CODE || '').trim()
+  : '';
 
 ipcMain.handle('activation:pending-read', async (event) => {
   validateIpcSender(event);
+  if (E2E_ACTIVATION_CODE) return { apiKey: E2E_ACTIVATION_CODE };
   try {
     const parsed = JSON.parse(await fs.readFile(PENDING_ACTIVATION_FILE, 'utf8'));
     const apiKey = typeof parsed?.apiKey === 'string' ? parsed.apiKey.trim() : '';
@@ -840,6 +849,7 @@ ipcMain.handle('activation:pending-read', async (event) => {
 
 ipcMain.handle('activation:pending-clear', async (event) => {
   validateIpcSender(event);
+  if (E2E_ACTIVATION_CODE) return { ok: true };
   try {
     await fs.unlink(PENDING_ACTIVATION_FILE);
   } catch (error) {

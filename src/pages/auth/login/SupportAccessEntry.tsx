@@ -38,12 +38,12 @@ export const SupportAccessEntry: React.FC<{ onSuccess: (user: User) => void }> =
             placeholder="الصق رمز الدعم هنا"
             className="w-full rounded border border-[var(--win-border,#ccc)] bg-transparent p-2 font-mono text-[11px]"
           />
-          {error && <p className="font-semibold text-red-600">{error}</p>}
+          {error && <p className="font-semibold text-danger">{error}</p>}
           <button
             type="button"
             disabled={busy || !token.trim()}
             onClick={() => void submit()}
-            className="rounded bg-amber-500 px-3 py-1 font-bold text-black disabled:opacity-50"
+            className="rounded bg-warning px-3 py-1 font-bold text-black disabled:opacity-50"
           >
             {busy ? 'جارٍ التحقق...' : 'دخول بالرمز'}
           </button>

@@ -7,7 +7,7 @@ const JavaScriptObfuscator = require('javascript-obfuscator');
 const OBFUSCATOR_OPTIONS = {
   compact: true,
   controlFlowFlattening: true,
-  controlFlowFlatteningThreshold: 0.15,
+  controlFlowFlatteningThreshold: 0.05,
   deadCodeInjection: false, // keep performance snappy
   debugProtection: false, // handled by Electron
   disableConsoleOutput: false,
@@ -25,11 +25,11 @@ const OBFUSCATOR_OPTIONS = {
   stringArrayIndexShift: true,
   stringArrayRotate: true,
   stringArrayShuffle: true,
-  stringArrayWrappersCount: 2,
+  stringArrayWrappersCount: 1,
   stringArrayWrappersChainedCalls: true,
   stringArrayWrappersParametersMaxCount: 4,
   stringArrayWrappersType: 'function',
-  stringArrayThreshold: 0.8,
+  stringArrayThreshold: 0.5,
   transformObjectKeys: true,
   unicodeEscapeSequence: false,
 };

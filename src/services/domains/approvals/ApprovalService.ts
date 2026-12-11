@@ -1,9 +1,9 @@
 import { ApprovalDecisionService } from './ApprovalDecisionService';
 import { ApprovalQueryService } from './ApprovalQueryService';
 import { ApprovalRequestService } from './ApprovalRequestService';
-import type { ApprovalRequest, CreateApprovalRequestInput } from './approvalTypes';
+import type { ApprovalRequest, CreateApprovalRequestInput, PendingApprovalTask } from './approvalTypes';
 
-export type { ApprovalRequest, ApprovalType, CreateApprovalRequestInput } from './approvalTypes';
+export type { ApprovalRequest, ApprovalType, CreateApprovalRequestInput, PendingApprovalTask } from './approvalTypes';
 
 export class ApprovalService {
   private readonly queries = new ApprovalQueryService();
@@ -12,6 +12,10 @@ export class ApprovalService {
 
   getRequests(status = 'ALL', search = '', type = 'ALL', companyId?: string): ApprovalRequest[] {
     return this.queries.getRequests(status, search, type, companyId);
+  }
+
+  getPendingTaskRequests(): Promise<PendingApprovalTask[]> {
+    return this.queries.getPendingTaskRequests();
   }
 
   getRequestsForRecord(referenceId: string): ApprovalRequest[] {

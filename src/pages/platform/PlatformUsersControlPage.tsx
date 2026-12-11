@@ -314,14 +314,14 @@ export const PlatformUsersControlPage: React.FC = () => {
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs font-bold text-rose-400">
+        <div className="flex items-center gap-2 rounded-xl border border-danger/40 bg-danger/10 px-4 py-3 text-xs font-bold text-danger">
           <XCircle className="h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {actionMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-400">
+        <div className="flex items-center gap-2 rounded-xl border border-success/40 bg-success/10 px-4 py-3 text-xs font-bold text-success">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{actionMsg}</span>
         </div>
@@ -339,23 +339,23 @@ export const PlatformUsersControlPage: React.FC = () => {
         <div className="rounded-xl border border-line-strong bg-primary/70 p-4">
           <div className="flex items-center justify-between text-xs text-muted">
             <span>سجلوا دخول للمنصة</span>
-            <Activity className="h-4 w-4 text-emerald-400" />
+            <Activity className="h-4 w-4 text-success" />
           </div>
-          <div className="mt-2 text-2xl font-black text-emerald-400">{stats.loggedIn}</div>
+          <div className="mt-2 text-2xl font-black text-success">{stats.loggedIn}</div>
         </div>
         <div className="rounded-xl border border-line-strong bg-primary/70 p-4">
           <div className="flex items-center justify-between text-xs text-muted">
             <span>حسابات نشطة</span>
-            <UserCheck className="h-4 w-4 text-sky-400" />
+            <UserCheck className="h-4 w-4 text-accent" />
           </div>
-          <div className="mt-2 text-2xl font-black text-sky-400">{stats.active}</div>
+          <div className="mt-2 text-2xl font-black text-accent">{stats.active}</div>
         </div>
         <div className="rounded-xl border border-line-strong bg-primary/70 p-4">
           <div className="flex items-center justify-between text-xs text-muted">
             <span>جلسات فريق المنصة النشطة</span>
-            <ShieldCheck className="h-4 w-4 text-amber-400" />
+            <ShieldCheck className="h-4 w-4 text-warning" />
           </div>
-          <div className="mt-2 text-2xl font-black text-amber-400">{stats.activeSessions}</div>
+          <div className="mt-2 text-2xl font-black text-warning">{stats.activeSessions}</div>
         </div>
       </div>
 
@@ -454,7 +454,7 @@ export const PlatformUsersControlPage: React.FC = () => {
                   <div className="flex flex-col text-[11px] text-muted">
                     <span>{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : 'لم يسجل بعد'}</span>
                     {u.kind === 'STAFF' && u.activeSessionsCount > 0 && (
-                      <span className="text-[10px] font-bold text-emerald-400">
+                      <span className="text-[10px] font-bold text-success">
                         {u.activeSessionsCount} جلسة نشطة
                       </span>
                     )}
@@ -473,8 +473,8 @@ export const PlatformUsersControlPage: React.FC = () => {
                       title={u.isActive ? 'إيقاف الحساب' : 'تفعيل الحساب'}
                       className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition ${
                         u.isActive
-                          ? 'bg-rose-500/15 text-rose-400 hover:bg-rose-500/25'
-                          : 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
+                          ? 'bg-danger/15 text-danger hover:bg-danger/25'
+                          : 'bg-success/15 text-success hover:bg-success/25'
                       }`}
                     >
                       {u.isActive ? <UserX className="h-3.5 w-3.5" /> : <UserCheck className="h-3.5 w-3.5" />}
@@ -486,7 +486,7 @@ export const PlatformUsersControlPage: React.FC = () => {
                       disabled={busyId === u.id}
                       onClick={() => openEditModal(u)}
                       title="تعديل البيانات والصلاحية"
-                      className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-1 text-[11px] font-bold text-sky-400 hover:bg-sky-500/25 transition"
+                      className="inline-flex items-center gap-1 rounded-lg bg-accent/15 px-2 py-1 text-[11px] font-bold text-accent hover:bg-accent/25 transition"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                       تعديل
@@ -498,7 +498,7 @@ export const PlatformUsersControlPage: React.FC = () => {
                         disabled={busyId === u.id}
                         onClick={() => handleRevokeSessions(u)}
                         title="إنهاء جميع الجلسات النشطة"
-                        className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-1 text-[11px] font-bold text-amber-400 hover:bg-amber-500/25 transition"
+                        className="inline-flex items-center gap-1 rounded-lg bg-warning/15 px-2 py-1 text-[11px] font-bold text-warning hover:bg-warning/25 transition"
                       >
                         <LogOut className="h-3.5 w-3.5" />
                         طرد
@@ -512,7 +512,7 @@ export const PlatformUsersControlPage: React.FC = () => {
                           disabled={busyId === u.id}
                           onClick={() => handleResendInvite(u)}
                           title="إعادة إرسال دعوة التفعيل"
-                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/15 px-2 py-1 text-[11px] font-bold text-indigo-400 hover:bg-indigo-500/25 transition"
+                          className="inline-flex items-center gap-1 rounded-lg bg-accent/15 px-2 py-1 text-[11px] font-bold text-accent hover:bg-accent/25 transition"
                         >
                           <Mail className="h-3.5 w-3.5" />
                           دعوة
@@ -522,7 +522,7 @@ export const PlatformUsersControlPage: React.FC = () => {
                           disabled={busyId === u.id}
                           onClick={() => handleDeleteTenantUser(u)}
                           title="حذف المستخدم"
-                          className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-1 text-[11px] font-bold text-rose-400 hover:bg-rose-500/25 transition"
+                          className="inline-flex items-center gap-1 rounded-lg bg-danger/15 px-2 py-1 text-[11px] font-bold text-danger hover:bg-danger/25 transition"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

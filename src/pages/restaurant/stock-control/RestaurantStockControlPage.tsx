@@ -61,7 +61,7 @@ export const RestaurantStockControlPage: React.FC = () => {
       setOverview(service.getExpiryOverview(alertDays));
       setCounts(service.getCounts());
       setWarehouses(inventory.getAllWarehouses());
-      setProducts(new ProductService().getAllProducts().filter((p) => p.isActive));
+      setProducts(new ProductService().getProductOptions());
     } catch (e: any) { toast.error('تعذر تحميل البيانات', e?.message); }
     finally { setLoading(false); }
   };

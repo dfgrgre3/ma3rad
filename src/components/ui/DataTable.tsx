@@ -94,10 +94,6 @@ export function DataTable<T>({
   const { getTableOverride } = usePlatformControl();
   const tableOverride = !isPlatformRoute ? getTableOverride(currentPath, ariaLabel) : null;
 
-  if (tableOverride && tableOverride.visible === false) {
-    return null;
-  }
-
   const effectiveColumns = React.useMemo(() => {
     if (!tableOverride?.columns?.length) return columns;
     return columns
@@ -112,6 +108,10 @@ export function DataTable<T>({
       })
       .filter((col): col is DataTableColumn<T> => col !== null);
   }, [columns, tableOverride]);
+
+  if (tableOverride && tableOverride.visible === false) {
+    return null;
+  }
 
   const effectiveOnRowClick = tableOverride?.readOnly ? undefined : onRowClick;
 

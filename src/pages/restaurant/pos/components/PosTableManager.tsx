@@ -7,13 +7,13 @@ import { Button } from '../../../../components/ui/Button';
 import { Armchair, Clock, Users } from 'lucide-react';
 
 export const TABLE_STATUS_META: Record<RestaurantTableBoardStatus, { label: string; cls: string }> = {
-  AVAILABLE: { label: 'متاحة', cls: 'border-emerald-400 bg-emerald-50 text-emerald-700' },
-  OCCUPIED: { label: 'مشغولة', cls: 'border-rose-400 bg-rose-50 text-rose-700' },
-  RESERVED: { label: 'محجوزة', cls: 'border-sky-400 bg-sky-50 text-sky-700' },
-  WAITING_CLEANING: { label: 'بانتظار التنظيف', cls: 'border-amber-400 bg-amber-50 text-amber-700' },
-  CLEANING: { label: 'جارٍ التنظيف', cls: 'border-orange-400 bg-orange-50 text-orange-700' },
-  BLOCKED: { label: 'محظورة', cls: 'border-slate-400 bg-slate-100 text-slate-600' },
-  OUT_OF_SERVICE: { label: 'خارج الخدمة', cls: 'border-slate-300 bg-slate-50 text-slate-400' },
+  AVAILABLE: { label: 'متاحة', cls: 'border-success/50 bg-success-soft text-success' },
+  OCCUPIED: { label: 'مشغولة', cls: 'border-danger/50 bg-danger-soft text-danger' },
+  RESERVED: { label: 'محجوزة', cls: 'border-primary/50 bg-primary-soft text-primary' },
+  WAITING_CLEANING: { label: 'بانتظار التنظيف', cls: 'border-warning/50 bg-warning-soft text-warning' },
+  CLEANING: { label: 'جارٍ التنظيف', cls: 'border-warning/40 bg-warning-soft text-warning' },
+  BLOCKED: { label: 'محظورة', cls: 'border-line bg-muted text-ink-soft' },
+  OUT_OF_SERVICE: { label: 'خارج الخدمة', cls: 'border-line bg-surface-subtle text-ink-muted' },
 };
 
 interface Props {
@@ -174,7 +174,7 @@ export const PosTableManager: React.FC<Props> = (p) => {
             </select>
           </div>
           {selected.nextReservation && (
-            <div className="mb-2 text-[11px] text-sky-700">حجز {selected.nextReservation.time}: {selected.nextReservation.customerName} ({selected.nextReservation.guestsCount} أشخاص)</div>
+            <div className="mb-2 text-[11px] text-primary">حجز {selected.nextReservation.time}: {selected.nextReservation.customerName} ({selected.nextReservation.guestsCount} أشخاص)</div>
           )}
           {reserving ? (
             <div className="flex flex-wrap items-center gap-2">

@@ -57,7 +57,7 @@ export const RestaurantPrepBatchesPage: React.FC = () => {
   }, [service, date, status, allItems, toast]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    try { setProducts(productService.getAllProducts().map((p: any) => ({ id: p.id, name: p.name }))); } catch { setProducts([]); }
+    try { setProducts(productService.getProductOptions()); } catch { setProducts([]); }
   }, [productService]);
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {

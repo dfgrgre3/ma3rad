@@ -15,10 +15,11 @@ import { InstrumentsTab } from './tabs/InstrumentsTab';
 import { TraceTab } from './tabs/TraceTab';
 import { LabTab } from './tabs/LabTab';
 import { AuditsTab } from './tabs/AuditsTab';
+import { SpcTab } from './tabs/SpcTab';
 
 export type QmsTabId =
   | 'dashboard' | 'plans' | 'incoming' | 'inprocess' | 'final'
-  | 'nc' | 'capa' | 'instruments' | 'trace' | 'lab' | 'audits';
+  | 'nc' | 'capa' | 'instruments' | 'trace' | 'lab' | 'audits' | 'spc';
 
 const TABS: Array<{ id: QmsTabId; label: string }> = [
   { id: 'dashboard', label: 'لوحة الجودة' },
@@ -32,6 +33,7 @@ const TABS: Array<{ id: QmsTabId; label: string }> = [
   { id: 'trace', label: 'تتبع المنتج' },
   { id: 'lab', label: 'المعمل والاختبارات' },
   { id: 'audits', label: 'التدقيق الداخلي' },
+  { id: 'spc', label: 'الرقابة الإحصائية SPC' },
 ];
 
 export interface QmsServices {
@@ -89,6 +91,7 @@ export const QualityHubPage: React.FC = () => {
       {tab === 'trace' && <TraceTab services={services} refreshKey={refreshKey} onChanged={reload} />}
       {tab === 'lab' && <LabTab services={services} refreshKey={refreshKey} onChanged={reload} />}
       {tab === 'audits' && <AuditsTab services={services} refreshKey={refreshKey} onChanged={reload} />}
+      {tab === 'spc' && <SpcTab services={services} refreshKey={refreshKey} onChanged={reload} />}
     </div>
   );
 };

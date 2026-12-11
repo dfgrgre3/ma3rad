@@ -2,7 +2,7 @@ import { DatabaseManager } from '../../../database/repositories/databaseManager'
 import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { PermissionService } from '../auth/PermissionService';
-import type { ApprovalRequest } from './approvalTypes';
+import type { ApprovalRequest, PendingApprovalTask } from './approvalTypes';
 import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export class ApprovalQueryService {
@@ -35,6 +35,26 @@ export class ApprovalQueryService {
     }
     sql += ` ORDER BY CASE a.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END, a.created_at DESC`;
     return this.db.query<ApprovalRequest>(sql, params);
+  }
+
+  async getPendingTaskRequests(): Promise<PendingApprovalTask[]> {
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'ui.approvals.inbox.view');
+    const canApprove = PermissionService.can(actor, 'ui.approvals.inbox.approve');
+    this.expireRequests();
+    const scope = this.branchAccess.sqlScope('a.branch_id', undefined, actor);
+    return this.db.queryAsync<PendingApprovalTask>(
+      `SELECT a.id, a.request_number AS requestNumber, a.request_type AS requestType,
+              a.title, a.priority, a.requested_by AS requestedBy, a.created_at AS createdAt
+       FROM approval_requests a
+       WHERE ${scope.clause} AND a.status = 'PENDING'
+         AND (? = 1 OR a.requested_by = ?)
+       ORDER BY CASE WHEN a.requested_by = ? THEN 1 ELSE 0 END,
+                CASE a.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1
+                     WHEN 'NORMAL' THEN 2 ELSE 3 END,
+                a.created_at DESC`,
+      [...scope.params, canApprove ? 1 : 0, actor.id, actor.id],
+    );
   }
 
   /** Approval requests linked to a specific business record (document detail page). */

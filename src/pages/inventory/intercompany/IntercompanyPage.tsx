@@ -3,7 +3,6 @@ import { intercompanySupplyDomain } from '../../../services/domains/lan/routedDo
 import {
   ArrowLeftRight, Building2, Check, CheckCircle2, Loader2, Plus, RefreshCw, Send, XCircle,
 } from 'lucide-react';
-import { IntercompanySupplyService } from '../../../services/domains/inventory/IntercompanySupplyService';
 import { ProductService } from '../../../services/domains/products/ProductService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
@@ -59,7 +58,7 @@ export const IntercompanySupplyPanel: React.FC = () => {
   const [requests, setRequests] = useState<IntercompanyRequest[]>([]);
   const [balances, setBalances] = useState<IntercompanyBalance[]>([]);
   const [companies, setCompanies] = useState<Array<{ id: string; code: string; name: string; currency: string | null }>>([]);
-  const [products, setProducts] = useState<any[]>([]);
+  const [products, setProducts] = useState<ReturnType<ProductService['getProductOptions']>>([]);
   const [warehousesByCompany, setWarehousesByCompany] = useState<Record<string, Array<{ id: string; name: string }>>>({});
   const [statusFilter, setStatusFilter] = useState<IntercompanyStatus | 'ALL'>('ALL');
   const [loading, setLoading] = useState(true);
@@ -77,7 +76,7 @@ export const IntercompanySupplyPanel: React.FC = () => {
       setRequests(service.getRequests(statusFilter === 'ALL' ? {} : { status: statusFilter }));
       setBalances(service.getIntercompanyBalances());
       setCompanies(service.getEligibleCompanies());
-      setProducts(new ProductService().getAllProducts());
+      setProducts(new ProductService().getProductOptions());
     } catch (error) {
       toast.error('تعذر تحميل طلبات التوريد الداخلي', error instanceof Error ? error.message : String(error));
     } finally {
@@ -235,7 +234,7 @@ export const IntercompanySupplyPanel: React.FC = () => {
               <div key={index} className="grid gap-2 sm:grid-cols-[1fr_120px_120px_32px]">
                 <select required value={item.productId} onChange={(e) => setItems(items.map((it, i) => i === index ? { ...it, productId: e.target.value } : it))} className={inputClass}>
                   <option value="">اختر الصنف</option>
-                  {products.filter((p) => p.isActive !== false).map((p) => <option key={p.id} value={p.id}>{p.name} {p.sku ? `(${p.sku})` : ''}</option>)}
+                  {products.map((p) => <option key={p.id} value={p.id}>{p.name} {p.sku ? `(${p.sku})` : ''}</option>)}
                 </select>
                 <input required type="number" min="0.001" step="0.001" value={item.quantityM2} onChange={(e) => setItems(items.map((it, i) => i === index ? { ...it, quantityM2: e.target.value } : it))} placeholder="الكمية" className={inputClass} />
                 {form.pricingType === 'MANUAL' ? (

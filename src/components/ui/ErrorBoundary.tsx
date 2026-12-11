@@ -1,7 +1,6 @@
 import React from 'react';
 import { AlertOctagon, RefreshCw } from 'lucide-react';
 import { toAppError } from '../../errors/appError';
-import { CentralTelemetryService } from '../../services';
 
 interface State {
   error: Error | null;
@@ -25,13 +24,15 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     if (localReport) {
       void localReport.catch((reportError) => console.error('Could not persist UI error:', reportError));
     }
-    void CentralTelemetryService.reportError({
-      title: error?.name || 'UI render error',
-      description: error?.message || '',
-      stackTrace,
-      issueType: 'error',
-      severity: 'high',
-    }).catch((reportError) => console.error('Could not report UI error telemetry:', reportError));
+    void import('../../services/domains/licensing/CentralTelemetryService')
+      .then(({ CentralTelemetryService }) => CentralTelemetryService.reportError({
+        title: error?.name || 'UI render error',
+        description: error?.message || '',
+        stackTrace,
+        issueType: 'error',
+        severity: 'high',
+      }))
+      .catch((reportError) => console.error('Could not report UI error telemetry:', reportError));
   }
 
   private reset = () => {

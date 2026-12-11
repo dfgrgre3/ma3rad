@@ -16,7 +16,7 @@ import { BranchAccessService } from '../../../services/domains/auth/BranchAccess
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { useToast } from '../../../components/ui/Toast';
 import { format, isValid } from 'date-fns';
-import { Customer, Product } from '../../../types';
+import { Customer } from '../../../types';
 import { useBusinessProfileMeta, useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
 import { useActivityPathHidden } from '../../../hooks/domains/config/useActivityUi';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
@@ -123,7 +123,7 @@ export const CustomerDetailPage: React.FC = () => {
   const [supplyRequestsError, setSupplyRequestsError] = useState<string | null>(null);
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<Array<{ id: string; productId: string; productName: string; priceM2: number; validFrom?: string | null; validTo?: string | null }>>([]);
-  const [products, setProducts] = useState<Product[]>([]);
+  const [products, setProducts] = useState<ReturnType<ProductService['getProductOptions']>>([]);
   const [overrideForm, setOverrideForm] = useState({ productId: '', priceM2: '', validFrom: '', validTo: '' });
   const [savingOverride, setSavingOverride] = useState(false);
   const [operationalFields, setOperationalFields] = useState<OperationalFieldDefinition[]>([]);
@@ -171,7 +171,7 @@ export const CustomerDetailPage: React.FC = () => {
     reloadOverrides(id);
     if (can('pricing.update') && can('products.view')) {
       try {
-        setProducts(new ProductService().getAllProducts());
+        setProducts(new ProductService().getProductOptions());
       } catch (error) {
         console.error(error);
         setProducts([]);

@@ -6,7 +6,7 @@ import {
   Play, Receipt, ShieldCheck, StickyNote, Truck, User, X, XCircle,
 } from 'lucide-react';
 import {
-  OperationsService, type Delivery, type DeliveryItem, type ShipmentQcCheck,
+  type Delivery, type DeliveryItem, type ShipmentQcCheck,
 } from '../../../services/domains/operations/OperationsService';
 import { ProductService } from '../../../services/domains/products/ProductService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
@@ -91,7 +91,7 @@ export const DeliveryDetailPage: React.FC = () => {
   }, [id, service]);
 
   useEffect(() => {
-    try { setProducts(productService.getAllProducts().map((p: any) => ({ id: p.id, name: p.name }))); }
+    try { setProducts(productService.getProductOptions()); }
     catch { setProducts([]); }
   }, [productService]);
 

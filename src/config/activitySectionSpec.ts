@@ -831,6 +831,7 @@ export function getActivitySectionSpec(
 ): ActivitySectionSpec | undefined {
   const type = businessType ?? (() => {
     // Lazy import to avoid circular dependency
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { getEffectiveBusinessType } = require('../services/domains/config/BusinessTypeService');
     return getEffectiveBusinessType();
   })();
@@ -843,6 +844,7 @@ export function getActivitySectionSpec(
  */
 export function getAllActivitySectionSpecs(businessType?: string): ActivitySectionSpec[] {
   const type = businessType ?? (() => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { getEffectiveBusinessType } = require('../services/domains/config/BusinessTypeService');
     return getEffectiveBusinessType();
   })();

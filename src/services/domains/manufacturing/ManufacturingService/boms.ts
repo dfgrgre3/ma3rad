@@ -6,6 +6,7 @@ import type {
   BomCostEstimate,
   BomItem,
   BomLeafRequirement,
+  BomLevelLine,
   BomOperation,
   BomStockAlert,
   CreateBomDTO,
@@ -572,5 +573,101 @@ export class BomsModule {
     );
     this.ctx.audit('أرشفة BOM', id, { productId: bom.productId });
     return this.getBom(id);
+  }
+
+  // ------------------------------------------------------------------
+  // Multi-level MRP support (additive): explicit phantom flag per line.
+  // ------------------------------------------------------------------
+
+  private mrpSchemaReady = false;
+
+  private hasColumn(table: string, column: string): boolean {
+    try {
+      return this.ctx.db.query<{ name: string }>(`PRAGMA table_info(${table})`).some((c) => c.name === column);
+    } catch {
+      return false;
+    }
+  }
+
+  private addColumnIfMissing(table: string, column: string, ddl: string): void {
+    if (this.hasColumn(table, column)) return;
+    try { this.ctx.db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`, []); } catch { /* already exists / table missing */ }
+  }
+
+  /**
+   * Idempotent ensure-schema for the multi-level MRP columns/tables.
+   * Safe to call repeatedly; the work is done once per process.
+   */
+  public ensureMrpSchema(): void {
+    if (this.mrpSchemaReady) return;
+    this.addColumnIfMissing('bom_items', 'is_phantom', 'INTEGER DEFAULT 1');
+    this.addColumnIfMissing('production_orders', 'parent_order_id', 'TEXT');
+    this.addColumnIfMissing('production_orders', 'peg_ref', 'TEXT');
+    try {
+      this.ctx.db.run(
+        `CREATE TABLE IF NOT EXISTS mrp_product_policies (
+           product_id TEXT PRIMARY KEY,
+           lot_rule TEXT NOT NULL DEFAULT 'LOT_FOR_LOT',
+           fixed_qty REAL,
+           min_qty REAL,
+           max_qty REAL,
+           multiple_qty REAL,
+           safety_stock REAL NOT NULL DEFAULT 0,
+           updated_at TEXT
+         )`, []
+      );
+      this.ctx.db.run(
+        `CREATE TABLE IF NOT EXISTS mrp_runs (
+           id TEXT PRIMARY KEY,
+           run_date TEXT NOT NULL,
+           site_id TEXT,
+           params TEXT,
+           result TEXT,
+           planned_orders_count INTEGER DEFAULT 0,
+           material_needs_count INTEGER DEFAULT 0,
+           created_by TEXT,
+           created_at TEXT
+         )`, []
+      );
+    } catch { /* read-only DB — callers degrade gracefully */ }
+    this.mrpSchemaReady = true;
+  }
+
+  /**
+   * One-level view of a BOM for MRP: per-unit required quantity (incl. waste),
+   * whether the line is a phantom, and the component's own ACTIVE BOM (if any).
+   * A line without the explicit flag defaults to phantom (legacy behavior).
+   */
+  public getBomLevelLines(bomId: string): BomLevelLine[] {
+    this.ctx.requireAny(['manufacturing.view', 'manufacturing.bom.view', 'manufacturing.orders.view', 'manufacturing.orders.create']);
+    this.ensureMrpSchema();
+    const bom = this.loadBomWithItems(bomId);
+    if (!bom) throw new Error('قائمة المواد غير موجودة.');
+    return bom.items.map((item) => {
+      const sub = this.findActiveBomForProduct(item.componentProductId);
+      const flag = (item as any).isPhantom;
+      return {
+        bomItemId: item.id,
+        componentProductId: item.componentProductId,
+        componentName: item.componentName || item.componentProductId,
+        unitQty: this.itemQtyRequired(item),
+        isPhantom: flag === undefined || flag === null ? true : Number(flag) !== 0,
+        subBomId: sub ? sub.id : null,
+        unit: item.unit,
+      };
+    });
+  }
+
+  /** Mark a BOM line as phantom (explode through) or make-to-stock/produced sub-assembly. */
+  public setBomItemPhantom(bomItemId: string, isPhantom: boolean): void {
+    this.ctx.guardWrites();
+    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
+    this.ensureMrpSchema();
+    const row = this.ctx.db.query<{ id: string; bomId: string }>(
+      `SELECT id, bom_id AS bomId FROM bom_items WHERE id = ?`, [bomItemId]
+    )[0];
+    if (!row) throw new Error('بند BOM غير موجود.');
+    this.ctx.db.run(`UPDATE bom_items SET is_phantom = ? WHERE id = ?`, [isPhantom ? 1 : 0, bomItemId]);
+    this.ctx.audit('تعديل وضع Phantom لبند BOM', row.bomId, { bomItemId, isPhantom });
   }
 }

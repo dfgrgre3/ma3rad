@@ -14,7 +14,7 @@ import {
 } from '../config/setupLifecycle';
 import { APP_VERSION } from '../config/appVersion';
 import { DatabasePersistenceStatus } from '../components/shared/DatabasePersistenceStatus';
-import { AppRouter } from '../router';
+const AppRouter = React.lazy(() => import('../router').then(m => ({ default: m.AppRouter })));
 import { LoginPage } from '../pages/auth/login/LoginPage';
 // Rare pre-auth platform flows are lazy-loaded so the platform service graph
 // stays out of the entry chunk for regular users.
@@ -22,16 +22,16 @@ const PlatformStaffInviteAcceptPage = React.lazy(() => import('../pages/platform
 const PlatformOwnerSetupPage = React.lazy(() => import('../pages/platform/PlatformOwnerSetupPage').then(m => ({ default: m.PlatformOwnerSetupPage })));
 const SetupWizard = React.lazy(() => import('../components/setup/SetupWizard').then(m => ({ default: m.SetupWizard })));
 const CentralActivationGate = React.lazy(() => import('../components/setup/CentralActivationGate').then(m => ({ default: m.CentralActivationGate })));
-import { ForcePasswordChangeModal } from '../components/auth/ForcePasswordChangeModal';
+const ForcePasswordChangeModal = React.lazy(() => import('../components/auth/ForcePasswordChangeModal').then(m => ({ default: m.ForcePasswordChangeModal })));
 import { ThemeProvider } from '../contexts/ThemeProvider';
 import { ToastProvider } from '../components/ui/Toast';
 import { ErrorBoundary } from '../components/ui/ErrorBoundary';
 import { UpdateNotification } from '../components/shared/UpdateNotification';
 import { CentralRestoreNotification } from '../components/shared/CentralRestoreNotification';
-import { NotificationCenter } from '../components/notifications/NotificationCenter';
-import { BarcodeScanBridge } from '../components/shared/BarcodeScanBridge';
-import { DevicePunchBridge } from '../components/shared/DevicePunchBridge';
-import { ScheduledReportsBridge } from '../components/shared/ScheduledReportsBridge';
+const NotificationCenter = React.lazy(() => import('../components/notifications/NotificationCenter').then(m => ({ default: m.NotificationCenter })));
+const BarcodeScanBridge = React.lazy(() => import('../components/shared/BarcodeScanBridge').then(m => ({ default: m.BarcodeScanBridge })));
+const DevicePunchBridge = React.lazy(() => import('../components/shared/DevicePunchBridge').then(m => ({ default: m.DevicePunchBridge })));
+const ScheduledReportsBridge = React.lazy(() => import('../components/shared/ScheduledReportsBridge').then(m => ({ default: m.ScheduledReportsBridge })));
 import { useAppStartup } from '../hooks/domains/auth/useAppStartup';
 import { useAppSession } from '../hooks/domains/auth/useAppSession';
 
@@ -575,12 +575,16 @@ export const App: React.FC = () => {
         <ToastProvider>
         <ErrorBoundary>
           {!BYPASS_FIRST_RUN_SETUP && !showSetup && !isPlatformStaffRole && (currentUser?.mustChangePassword || currentUser?.securityKeySetupRequired) && (
-            <ForcePasswordChangeModal user={currentUser} onSuccess={(u) => setCurrentUser(u)} />
+            <React.Suspense fallback={null}>
+              <ForcePasswordChangeModal user={currentUser} onSuccess={(u) => setCurrentUser(u)} />
+            </React.Suspense>
           )}
           {currentUser && <SupportAccessBanner onEnd={handleLogout} />}
           <UpdateNotification />
           <CentralRestoreNotification />
-          <NotificationCenter currentUser={currentUser} />
+          <React.Suspense fallback={null}>
+            <NotificationCenter currentUser={currentUser} />
+          </React.Suspense>
           {showSetup ? (
             <React.Suspense fallback={null}>
             <SetupWizard
@@ -592,16 +596,20 @@ export const App: React.FC = () => {
             </React.Suspense>
           ) : (
             <HashRouter>
-              <BarcodeScanBridge />
-              <DevicePunchBridge />
-              <ScheduledReportsBridge />
+              <React.Suspense fallback={null}>
+                <BarcodeScanBridge />
+                <DevicePunchBridge />
+                <ScheduledReportsBridge />
+              </React.Suspense>
               <GuardedRouter>
-                <AppRouter
-                  key={centralConfigTick}
-                  currentUser={currentUser}
-                  onLogout={handleLogout}
-                  onSwitchUser={handleSwitchUser}
-                />
+                <React.Suspense fallback={null}>
+                  <AppRouter
+                    key={centralConfigTick}
+                    currentUser={currentUser}
+                    onLogout={handleLogout}
+                    onSwitchUser={handleSwitchUser}
+                  />
+                </React.Suspense>
               </GuardedRouter>
             </HashRouter>
           )}

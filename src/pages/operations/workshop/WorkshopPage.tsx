@@ -11,7 +11,7 @@ import { useToast } from '../../../components/ui/Toast';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { ProductService } from '../../../services/domains/products/ProductService';
-import type { Customer, Product } from '../../../types';
+import type { Product } from '../../../types';
 import {
   WorkshopService,
   type InspectionItem,
@@ -52,7 +52,7 @@ export const WorkshopPage: React.FC = () => {
   const canManage = can('operations.view') && (can('orders.update') || can('orders.create'));
 
   const [orders, setOrders] = useState<WorkshopWorkOrder[]>([]);
-  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customers, setCustomers] = useState<ReturnType<CustomerService['getCustomerOptions']>>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<WorkshopWorkOrder | null>(null);
@@ -79,7 +79,7 @@ export const WorkshopPage: React.FC = () => {
     try {
       setOrders(service.getWorkOrders(statusFilter ? { status: statusFilter as WorkOrderStatus } : undefined));
       setStats(service.getDashboardStats());
-      setCustomers(can('customers.view') ? new CustomerService().getAllCustomers() : []);
+      setCustomers(can('customers.view') ? new CustomerService().getCustomerOptions() : []);
       setProducts(can('products.view') ? new ProductService().getAllProducts() : []);
     } catch (e: any) {
       toast.error('تعذر تحميل أوامر العمل', e?.message);

@@ -46,6 +46,8 @@ export interface BomItem {
   /** Alternative material used when this component is unavailable. */
   substituteProductId?: string | null;
   substituteName?: string | null;
+  /** Explicit phantom flag (1 = explode through, 0 = produced sub-assembly). Absent = phantom. */
+  isPhantom?: number | boolean | null;
   notes: string | null;
   createdAt: string;
 }
@@ -624,6 +626,8 @@ export interface DowntimeRecord {
   minutes: number;
   reason: string | null;
   downtimeType: DowntimeType;
+  /** Hierarchical reason code (downtime_reason_codes.id), when selected. */
+  reasonCodeId?: string | null;
   cmmsBreakdownId: string | null;
   startedAt: string | null;
   endedAt: string | null;
@@ -639,6 +643,8 @@ export interface CreateDowntimeDTO {
   minutes: number;
   reason?: string;
   downtimeType?: DowntimeType;
+  /** Optional hierarchical reason code (leaf or parent); fills reason/type when omitted. */
+  reasonCodeId?: string;
   /** Optional link to a CMMS breakdown report (cmms_breakdowns.id). */
   cmmsBreakdownId?: string;
   startedAt?: string;
@@ -866,6 +872,10 @@ export interface OeeWorkCenterRow {
   countSource?: 'TELEMETRY' | 'SHIFT_PRODUCTION' | 'ORDERS' | 'NONE';
   /** Ideal cycle time in minutes per unit (planned minutes ÷ order qty). */
   idealCycleMinutes?: number | null;
+  /** MASTER = from ideal_cycle_times master; ORDERS = derived from planned minutes. */
+  idealCycleSource?: 'MASTER' | 'ORDERS' | null;
+  /** Lost minutes per six-big-losses bucket (downtime, speed loss, reject time). */
+  lossesByCategory?: Array<{ loss: SixBigLoss; minutes: number }>;
   actualMinutes: number;
   downtimeMinutes: number;
   /** Availability = run time / planned production time. */
@@ -1084,4 +1094,198 @@ export interface ProductionOrderRelatedDocument {
   number: string;
   label: string;
   status: string | null;
+}
+
+// ── OEE depth: six big losses, ideal cycle master, MTBF/MTTR, trend, target ──
+
+export type SixBigLoss =
+  | 'BREAKDOWN' | 'SETUP_ADJUSTMENT' | 'MINOR_STOPS'
+  | 'REDUCED_SPEED' | 'STARTUP_REJECTS' | 'PRODUCTION_REJECTS';
+
+export const SIX_BIG_LOSSES: SixBigLoss[] = [
+  'BREAKDOWN', 'SETUP_ADJUSTMENT', 'MINOR_STOPS', 'REDUCED_SPEED', 'STARTUP_REJECTS', 'PRODUCTION_REJECTS',
+];
+
+export interface IdealCycleTimeRow {
+  id: string;
+  productId: string;
+  productName?: string | null;
+  workCenterId: string;
+  workCenterName?: string | null;
+  idealCycleMinutes: number;
+  updatedAt?: string | null;
+}
+
+export interface SetIdealCycleTimeDTO {
+  productId: string;
+  workCenterId: string;
+  idealCycleMinutes: number;
+}
+
+export interface DowntimeReasonCode {
+  id: string;
+  parentId: string | null;
+  code: string;
+  name: string;
+  lossCategory: SixBigLoss | null;
+  downtimeType: DowntimeType | null;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface SaveDowntimeReasonCodeDTO {
+  id?: string;
+  parentId?: string | null;
+  code: string;
+  name: string;
+  lossCategory?: SixBigLoss | null;
+  downtimeType?: DowntimeType | null;
+  isActive?: boolean;
+  sortOrder?: number;
+}
+
+export interface OeeLossParetoRow {
+  loss: SixBigLoss;
+  minutes: number;
+  percent: number;
+  cumulativePercent: number;
+}
+
+export interface OeeLossesResult {
+  period: { from: string; to: string };
+  totalMinutes: number;
+  rows: OeeLossParetoRow[];
+}
+
+export interface OeeReliabilityRow {
+  workCenterId: string;
+  code: string;
+  name: string;
+  failures: number;
+  breakdownMinutes: number;
+  /** Mean time between failures (operating minutes / failures); null when no failures. */
+  mtbfMinutes: number | null;
+  /** Mean time to repair (breakdown minutes / failures); null when no failures. */
+  mttrMinutes: number | null;
+}
+
+export interface OeeTrendPoint {
+  from: string;
+  to: string;
+  label: string;
+  oeePercent: number | null;
+  availabilityPercent: number | null;
+  performancePercent: number | null;
+  qualityPercent: number | null;
+}
+
+export interface OeeSettings {
+  /** World-class/goal OEE; at or above is "good". */
+  targetPercent: number;
+  /** Below this is "critical"; between warn and target is "warning". */
+  warnPercent: number;
+}
+
+export interface OeeAnalyticsRangeOptions extends OeeAnalyticsOptions {
+  granularity?: 'DAY' | 'WEEK';
+}
+
+// ---------------------------------------------------------------------------
+// Multi-level MRP (additive)
+// ---------------------------------------------------------------------------
+
+export interface BomLevelLine {
+  bomItemId: string;
+  componentProductId: string;
+  componentName: string;
+  /** Per-unit required quantity including waste. */
+  unitQty: number;
+  isPhantom: boolean;
+  /** Component's own ACTIVE BOM id, null for purchased/raw items. */
+  subBomId: string | null;
+  unit?: string;
+}
+
+export type MrpLotRule = 'LOT_FOR_LOT' | 'FIXED_QTY' | 'MIN_MAX_MULTIPLE';
+
+export interface MrpProductPolicy {
+  productId: string;
+  lotRule: MrpLotRule;
+  fixedQty: number | null;
+  minQty: number | null;
+  maxQty: number | null;
+  multipleQty: number | null;
+  safetyStock: number;
+}
+
+export interface MrpPeg {
+  kind: 'SALES' | 'MPS' | 'PARENT';
+  /** Sales order number / MPS entry id / parent planned order id. */
+  ref: string;
+  label: string;
+}
+
+/** A planned production order produced by multi-level explosion. */
+export interface MrpPlannedOrder {
+  planId: string;
+  parentPlanId: string | null;
+  level: number;
+  productId: string;
+  productName: string;
+  bomId: string;
+  quantity: number;
+  grossQty: number;
+  onHandCovered: number;
+  openOrdersCovered: number;
+  warehouseId: string | null;
+  neededBy: string | null;
+  startBy: string | null;
+  pegging: MrpPeg[];
+  /** Sales order item this top-level order covers (level 0, SALES demand). */
+  orderItemId?: string | null;
+  /** Set once converted into a real production order. */
+  productionOrderId?: string | null;
+}
+
+export interface MrpNetMaterial {
+  componentProductId: string;
+  componentName: string;
+  warehouseId: string;
+  grossQty: number;
+  onHandQty: number;
+  safetyStock: number;
+  openPoQty: number;
+  netQty: number;
+  /** After lot-sizing rounding. */
+  plannedQty: number;
+  lotRule: MrpLotRule;
+  neededBy: string | null;
+  leadTimeDays: number;
+  orderByDate: string | null;
+  pegging: MrpPeg[];
+}
+
+export interface MrpRunParams {
+  siteId?: string;
+  includeMps?: boolean;
+  includeOpenPurchaseOrders?: boolean;
+  includeOpenProductionOrders?: boolean;
+  notes?: string;
+}
+
+export interface MrpRunResult {
+  plannedOrders: MrpPlannedOrder[];
+  materials: MrpNetMaterial[];
+}
+
+export interface MrpRunRecord {
+  id: string;
+  runDate: string;
+  siteId: string | null;
+  params: MrpRunParams;
+  plannedOrdersCount: number;
+  materialNeedsCount: number;
+  createdBy: string | null;
+  createdAt: string;
+  result?: MrpRunResult;
 }

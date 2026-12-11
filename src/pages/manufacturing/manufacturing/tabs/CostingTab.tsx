@@ -4,6 +4,7 @@ import { exportToExcel } from '../../../../utils/export/export';
 import { Coins, Download, FlaskConical, Wrench, Zap } from 'lucide-react';
 import { ManufacturingService, type EnergyConsumptionReport, type ProductEnergyReport } from '../../../../services/domains/manufacturing/ManufacturingService';
 import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../../services/domains/manufacturing/manufacturingLanOps';
+import { CostingVarianceModule, type OrderVarianceDecomposition, type StandardCostSnapshot } from '../../../../services/domains/manufacturing/ManufacturingService/costingVariance';
 import type { TabProps } from './OverviewTab';
 import { statusBadge } from './OverviewTab';
 
@@ -21,6 +22,40 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
   const [energyTo, setEnergyTo] = React.useState('');
   const [energyReport, setEnergyReport] = React.useState<EnergyConsumptionReport | null>(null);
   const [energyProducts, setEnergyProducts] = React.useState<ProductEnergyReport | null>(null);
+
+  const varianceSvc = React.useMemo(() => new CostingVarianceModule(), []);
+  const [varRows, setVarRows] = React.useState<OrderVarianceDecomposition[] | null>(null);
+  const [stdHistory, setStdHistory] = React.useState<StandardCostSnapshot[]>([]);
+  const [freezeProductId, setFreezeProductId] = React.useState('');
+  const [freezeMsg, setFreezeMsg] = React.useState<string | null>(null);
+
+  const loadVariance = () => {
+    try {
+      setVarRows(varianceSvc.getVarianceDecomposition(siteId || undefined));
+      setStdHistory(varianceSvc.listStandardCosts());
+    } catch (e) { setFreezeMsg((e as Error).message); }
+  };
+  const productOptions = React.useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const o of report.orders) seen.set(o.productId, o.productName);
+    return [...seen.entries()];
+  }, [report.orders]);
+  const runFreeze = (freeze: boolean) => {
+    if (!freezeProductId) { setFreezeMsg('اختر المنتج أولاً.'); return; }
+    try {
+      if (freeze) {
+        const snap = varianceSvc.freezeStandardCost(freezeProductId);
+        setFreezeMsg(`تم تجميد التكلفة المعيارية — الإصدار ${snap.version}: ${snap.totalCost.toLocaleString()} للوحدة.`);
+        loadVariance();
+      } else {
+        const r = varianceSvc.rollupStandardCost(freezeProductId);
+        setFreezeMsg(`تجميع التكلفة (معاينة): مواد ${r.materialCost.toLocaleString()} + عمالة ${r.laborCost.toLocaleString()} + تكاليف صناعية ${r.overheadCost.toLocaleString()} = ${r.totalCost.toLocaleString()} (منها هالك مسموح ${r.scrapAllowanceCost.toLocaleString()}).`);
+      }
+    } catch (e) { setFreezeMsg((e as Error).message); }
+  };
+  const fmtVar = (v: number) => (
+    <span className={v > 0 ? 'text-danger' : v < 0 ? 'text-success' : 'text-muted'}>{v > 0 ? '+' : ''}{v.toLocaleString()}</span>
+  );
 
   const runEnergy = () => {
     const opts = {
@@ -137,6 +172,69 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
           ]}
           emptyTitle="لا توجد أوامر إنتاج."
         />
+      </div>
+
+      <div className="rounded-xl border border-line bg-surface p-3">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <Coins className="h-4 w-4 text-primary" />
+          <h3 className="text-sm font-black text-ink">تحليل انحرافات التكلفة والتكلفة المعيارية المجمدة</h3>
+          <button type="button" onClick={loadVariance} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white">تحليل الانحرافات</button>
+        </div>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <select value={freezeProductId} onChange={(e) => setFreezeProductId(e.target.value)} className="rounded-lg border border-line px-2 py-1.5 text-xs">
+            <option value="">— اختر المنتج —</option>
+            {productOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+          <button type="button" onClick={() => runFreeze(false)} className="rounded-lg bg-surface-sunken px-3 py-1.5 text-xs font-bold">تجميع التكلفة (معاينة)</button>
+          <button type="button" onClick={() => runFreeze(true)} className="rounded-lg bg-warning-soft px-3 py-1.5 text-xs font-bold text-warning">تجميد المعيار</button>
+        </div>
+        {freezeMsg && <p className="mb-2 text-[11px] font-bold text-ink-secondary">{freezeMsg}</p>}
+        {varRows && (
+          <DataTable
+            ariaLabel="تحليل انحرافات التكلفة"
+            rows={varRows}
+            rowKey={(row) => row.orderId}
+            dense
+            columns={[
+              { key: 'n', header: 'الأمر', render: (row) => <span className="font-mono text-xs">{row.orderNumber}</span> },
+              { key: 'mp', header: 'سعر المواد', render: (row) => fmtVar(row.materialPriceVariance) },
+              { key: 'mu', header: 'استهلاك المواد', render: (row) => fmtVar(row.materialUsageVariance) },
+              { key: 'lr', header: 'معدل العمالة', render: (row) => fmtVar(row.laborRateVariance) },
+              { key: 'le', header: 'كفاءة العمالة', render: (row) => fmtVar(row.laborEfficiencyVariance) },
+              { key: 'os', header: 'إنفاق التكاليف الصناعية', render: (row) => fmtVar(row.overheadSpendingVariance) },
+              { key: 'oe', header: 'كفاءة ساعات الماكينة', render: (row) => fmtVar(row.overheadEfficiencyVariance) },
+              { key: 'en', header: 'الطاقة', render: (row) => fmtVar(row.energyVariance) },
+              { key: 'ba', header: 'فرق أساس المعيار', render: (row) => fmtVar(row.standardBasisAdjustment) },
+              { key: 'tv', header: 'إجمالي الانحراف', render: (row) => <b>{fmtVar(row.totalVariance)}</b> },
+              { key: 'sc', header: 'تكلفة الهالك (منفصلة)', render: (row) => row.scrapQty > 0 ? `${row.scrapCost.toLocaleString()} (${row.scrapQty})` : '—' },
+              { key: 'fz', header: 'فعلي/وحدة مقابل المجمد', render: (row) => row.frozenUnitCost == null ? '—' : <span>{row.actualUnitCost.toLocaleString()} / {row.frozenUnitCost.toLocaleString()} (v{row.frozenVersion}) {fmtVar(row.frozenUnitVariance ?? 0)}</span> },
+            ]}
+            emptyTitle="لا توجد أوامر."
+          />
+        )}
+        {stdHistory.length > 0 && (
+          <div className="mt-3">
+            <p className="mb-1 text-[11px] font-bold text-ink-secondary">إصدارات التكلفة المعيارية المجمدة:</p>
+            <DataTable
+              ariaLabel="إصدارات التكلفة المعيارية"
+              rows={stdHistory}
+              rowKey={(row) => row.id}
+              dense
+              columns={[
+                { key: 'p', header: 'المنتج', render: (row) => row.productName },
+                { key: 'v', header: 'الإصدار', render: (row) => `v${row.version}` },
+                { key: 's', header: 'الحالة', render: (row) => row.status === 'FROZEN' ? 'مجمّد' : 'مستبدل' },
+                { key: 'm', header: 'مواد', render: (row) => row.materialCost.toLocaleString() },
+                { key: 'l', header: 'عمالة', render: (row) => row.laborCost.toLocaleString() },
+                { key: 'o', header: 'صناعية', render: (row) => row.overheadCost.toLocaleString() },
+                { key: 'sa', header: 'هالك مسموح', render: (row) => row.scrapAllowanceCost.toLocaleString() },
+                { key: 't', header: 'الإجمالي/وحدة', render: (row) => <b>{row.totalCost.toLocaleString()}</b> },
+                { key: 'd', header: 'تاريخ التجميد', render: (row) => String(row.frozenAt || '').slice(0, 16) },
+              ]}
+              emptyTitle="لا توجد إصدارات."
+            />
+          </div>
+        )}
       </div>
 
       <div className="rounded-xl border border-line bg-surface p-3">

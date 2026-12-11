@@ -234,6 +234,18 @@ export class ProductService {
     return rows.map((r) => hydrateItemsMasterFields(unscaleMoneyRow(r, PRODUCT_MONEY_FIELDS)));
   }
 
+  public getProductOptions(): Array<{ id: string; name: string; sku: string | null }> {
+    PermissionService.require(AuthService.requireAuth(), 'ui.products.catalog.view');
+    const scope = this.branchAccess.companyScope('p.company_id');
+    return this.db.query<{ id: string; name: string; sku: string | null }>(
+      `SELECT p.id, p.name, p.sku
+       FROM products p
+       WHERE p.is_active = 1 AND ${scope.clause}
+       ORDER BY p.name ASC`,
+      scope.params,
+    );
+  }
+
   private buildProductsPageQuery(
     search: string,
     categoryId: string | undefined,

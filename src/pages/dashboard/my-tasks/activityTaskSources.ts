@@ -31,12 +31,12 @@ export interface ActivityTaskSection {
   label: string;
   /** Route the summary chip opens. */
   link: string;
-  load: (ctx: ActivityTaskContext) => ActivityTask[];
+  load: (ctx: ActivityTaskContext) => Promise<ActivityTask[]>;
 }
 
-const safe = <T,>(fn: () => T[]): T[] => {
+const safeAsync = async <T,>(fn: () => Promise<T[]>): Promise<T[]> => {
   try {
-    return fn();
+    return await fn();
   } catch {
     return [];
   }
@@ -49,9 +49,9 @@ const productionOrders: ActivityTaskSection = {
   label: 'أوامر الإنتاج',
   link: '/manufacturing/orders',
   load: ({ db, today }) =>
-    safe(() =>
-      db
-        .query<{ id: string; orderNumber: string; productName: string | null; quantity: number; status: string; priority: string; dueDate: string | null }>(
+    safeAsync(async () =>
+      (await db
+        .queryAsync<{ id: string; orderNumber: string; productName: string | null; quantity: number; status: string; priority: string; dueDate: string | null }>(
           `SELECT o.id, o.order_number AS orderNumber, p.name AS productName, o.quantity,
                   o.status, o.priority, o.due_date AS dueDate
            FROM production_orders o LEFT JOIN products p ON p.id = o.product_id
@@ -59,7 +59,7 @@ const productionOrders: ActivityTaskSection = {
            ORDER BY CASE WHEN o.due_date IS NOT NULL AND o.due_date < ? THEN 0 ELSE 1 END,
                     o.due_date ASC LIMIT 15`,
           [today],
-        )
+        ))
         .map((o) => {
           const late = !!o.dueDate && o.dueDate < today;
           const stage = o.status === 'IN_PROGRESS' ? 'قيد التنفيذ' : o.status === 'RELEASED' ? 'جاهز للتشغيل' : 'مخطط';
@@ -80,18 +80,18 @@ const maintenanceOrders: ActivityTaskSection = {
   label: 'أوامر الصيانة',
   link: '/operations/maintenance',
   load: ({ db, today, userNames }) =>
-    safe(() => {
+    safeAsync(async () => {
       const assigned = userNames.length
         ? `AND (technician_name IS NULL OR technician_name IN (${userNames.map(() => '?').join(',')}))`
         : '';
-      return db
-        .query<{ id: string; woNumber: string; title: string; priority: string; status: string; scheduledDate: string | null }>(
+      return (await db
+        .queryAsync<{ id: string; woNumber: string; title: string; priority: string; status: string; scheduledDate: string | null }>(
           `SELECT id, wo_number AS woNumber, title, priority, status, scheduled_date AS scheduledDate
            FROM cmms_work_orders
            WHERE status IN ('OPEN','IN_PROGRESS','ON_HOLD','PENDING_TEST') ${assigned}
            ORDER BY CASE priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 ELSE 2 END, scheduled_date ASC LIMIT 10`,
           userNames,
-        )
+        ))
         .map((w) => ({
           key: `wo-${w.id}`,
           badge: 'صيانة آلات',
@@ -108,16 +108,16 @@ const reservations: ActivityTaskSection = {
   label: 'حجوزات اليوم',
   link: '/restaurant/reservations',
   load: ({ db, today }) =>
-    safe(() =>
-      db
-        .query<{ id: string; reservationNumber: string; guestCount: number; reservedAt: string; customerName: string | null }>(
+    safeAsync(async () =>
+      (await db
+        .queryAsync<{ id: string; reservationNumber: string; guestCount: number; reservedAt: string; customerName: string | null }>(
           `SELECT r.id, r.reservation_number AS reservationNumber, r.guest_count AS guestCount,
                   r.reserved_at AS reservedAt, c.name AS customerName
            FROM restaurant_reservations r LEFT JOIN customers c ON c.id = r.customer_id
            WHERE r.status = 'PENDING' AND substr(r.reserved_at, 1, 10) >= ?
            ORDER BY r.reserved_at ASC LIMIT 15`,
           [today],
-        )
+        ))
         .map((r) => ({
           key: `rs-${r.id}`,
           badge: 'حجز طاولة',
@@ -134,15 +134,15 @@ const billRequests: ActivityTaskSection = {
   label: 'فواتير بانتظار التحصيل',
   link: '/restaurant/orders',
   load: ({ db }) =>
-    safe(() =>
-      db
-        .query<{ id: string; orderNumber: string; serviceMode: string; tableName: string | null; billRequested: number }>(
+    safeAsync(async () =>
+      (await db
+        .queryAsync<{ id: string; orderNumber: string; serviceMode: string; tableName: string | null; billRequested: number }>(
           `SELECT o.id, o.order_number AS orderNumber, o.service_mode AS serviceMode,
                   COALESCE(t.label, CAST(t.table_number AS TEXT)) AS tableName, o.bill_requested AS billRequested
            FROM restaurant_orders o LEFT JOIN restaurant_tables t ON t.id = o.table_id
            WHERE o.status = 'OPEN'
            ORDER BY o.bill_requested DESC, o.created_at ASC LIMIT 15`,
-        )
+        ))
         .map((o) => ({
           key: `bo-${o.id}`,
           badge: o.billRequested ? 'طلب الحساب' : 'طلب مفتوح',
@@ -160,15 +160,15 @@ const expiringQuotations: ActivityTaskSection = {
   label: 'عروض أسعار للمتابعة',
   link: '/quotations',
   load: ({ db, today }) =>
-    safe(() =>
-      db
-        .query<{ id: string; quotationNumber: string; customerName: string | null; validUntil: string }>(
+    safeAsync(async () =>
+      (await db
+        .queryAsync<{ id: string; quotationNumber: string; customerName: string | null; validUntil: string }>(
           `SELECT id, quotation_number AS quotationNumber, customer_name AS customerName, valid_until AS validUntil
            FROM quotations
            WHERE status = 'PENDING' AND valid_until <= date(?, '+7 day')
            ORDER BY valid_until ASC LIMIT 15`,
           [today],
-        )
+        ))
         .map((q) => {
           const expired = q.validUntil < today;
           return {

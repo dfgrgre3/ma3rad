@@ -21,6 +21,23 @@ protected db = DatabaseManager.getInstance();
     } : { lowStockAlerts: true, paymentDueAlerts: true, systemAlerts: true };
   }
 
+  private async preferencesForAsync(userId?: string): Promise<{ lowStockAlerts: boolean; paymentDueAlerts: boolean; systemAlerts: boolean } | null> {
+    if (!userId) return null;
+    const row = (await this.db.queryAsync<{
+      lowStockAlerts: number;
+      paymentDueAlerts: number;
+      systemAlerts: number;
+    }>(
+      'SELECT low_stock_alerts, payment_due_alerts, system_alerts FROM notification_preferences WHERE user_id = ?',
+      [userId],
+    ))[0];
+    return row ? {
+      lowStockAlerts: Boolean(row.lowStockAlerts),
+      paymentDueAlerts: Boolean(row.paymentDueAlerts),
+      systemAlerts: Boolean(row.systemAlerts),
+    } : { lowStockAlerts: true, paymentDueAlerts: true, systemAlerts: true };
+  }
+
   private isNotificationEnabled(type: NotificationType, preferences: { lowStockAlerts: boolean; paymentDueAlerts: boolean; systemAlerts: boolean } | null): boolean {
     if (!preferences) return true;
     if (type === 'LOW_STOCK' || type === 'STOCK_ALERT') return preferences.lowStockAlerts;
@@ -47,6 +64,28 @@ public getNotifications(userId?: string, unreadOnly = false): Notification[] {
     return this.db.query<Notification>(sql, params).map(r => ({
       ...r,
       isRead: Boolean(r.isRead)
+    })).filter((notification) => this.isNotificationEnabled(notification.type, preferences));
+  }
+
+public async getNotificationsAsync(userId?: string, unreadOnly = false): Promise<Notification[]> {
+    let sql = `SELECT * FROM notifications WHERE 1=1
+      AND (snoozed_until IS NULL OR snoozed_until <= datetime('now'))`;
+    const params: unknown[] = [];
+
+    if (userId) {
+      sql += ' AND (user_id = ? OR user_id IS NULL)';
+      params.push(userId);
+    }
+    if (unreadOnly) {
+      sql += ' AND is_read = 0';
+    }
+
+    sql += ' ORDER BY created_at DESC LIMIT 100';
+
+    const preferences = await this.preferencesForAsync(userId);
+    return (await this.db.queryAsync<Notification>(sql, params)).map((row) => ({
+      ...row,
+      isRead: Boolean(row.isRead),
     })).filter((notification) => this.isNotificationEnabled(notification.type, preferences));
   }
 

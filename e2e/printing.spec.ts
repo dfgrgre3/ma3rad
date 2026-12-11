@@ -68,8 +68,8 @@ test('production CSP supports customer display, A4, thermal, and shift-close pri
       .toMatch(/size:\s*(58|80)mm\s+auto/i);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.printRequests)).toBe('2');
 
-    await page.evaluate(() => { window.location.hash = '#/pos'; });
-    await page.getByRole('button', { name: /إغلاق الوردية/ }).click();
+    await page.getByRole('link', { name: 'نقطة البيع', exact: true }).click();
+    await page.getByRole('button', { name: /إغلاق (?:ال)?وردية/ }).click();
 
     const shiftReport = await openPrintWindow(page, async () => {
       await page.getByRole('button', { name: 'طباعة تقرير Z (ملخص الوردية)' }).click();
@@ -82,8 +82,11 @@ test('production CSP supports customer display, A4, thermal, and shift-close pri
     const csp = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
     const scriptPolicy = csp?.split(';').map((directive) => directive.trim())
       .find((directive) => directive.startsWith('script-src'));
+    const connectPolicy = csp?.split(';').map((directive) => directive.trim())
+      .find((directive) => directive.startsWith('connect-src'));
     expect(scriptPolicy).toContain("'self'");
     expect(scriptPolicy).not.toContain("'unsafe-inline'");
+    expect(connectPolicy).toContain('https://ma3rad-tau.vercel.app');
     expect(pageErrors).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.dataset.cspViolation || '')).toBe('');
   } finally {

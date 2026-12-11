@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { approvalsDomain } from '../../services/domains/lan/routedDomains';
 import { routeWrite, newOperationKey } from '../../services/domains/lan/LanClientService';
 import type { CreateSaleDTO } from '../../types/sales/serviceTypes';
-import { Plus, Trash2, Loader2, Save, Percent, Truck, Barcode } from 'lucide-react';
+import { Loader2, Save, Percent, Truck, Barcode } from 'lucide-react';
 import { SalesService } from '../../services/domains/sales/SalesService';
 import { AppConfigService } from '../../services/domains/config/AppConfigService';
 import { SettingsService } from '../../services/domains/config/SettingsService';
@@ -11,7 +11,6 @@ import { AuthService } from '../../services/domains/auth/AuthService';
 import { PermissionService } from '../../services/domains/auth/PermissionService';
 import { InventoryService } from '../../services/domains/inventory/InventoryService';
 import { useToast } from '../ui/Toast';
-import { getProductUnitLabel } from '../../utils/products/productUnits';
 import type { PaymentType } from '../../types';
 import { round2 } from '../../services/domains/finance/financials';
 import { evaluateManualDiscountPolicy } from '../../services/domains/sales/discountPolicy';
@@ -19,18 +18,8 @@ import { LoadErrorNotice, ModalShell } from './DailyModalShared';
 import { useActivityElements } from '../../hooks/domains/config/useActivityUi';
 import { useLists } from '../../hooks/domains/daily/useLists';
 import { fmt, input, label } from './DailyModalUtils';
-import { ProductPicker } from '../products/ProductPicker';
-
-interface SaleLine {
-  productId: string;
-  quantityM2: string;
-  unitPrice: string;
-}
-
-interface WarehouseProductStock {
-  quantityM2: number;
-  reservedM2: number;
-}
+import { QuickSaleLineItems, type SaleLine, type WarehouseProductStock } from './QuickSaleLineItems';
+import { QuickSaleSummary } from './QuickSaleSummary';
 
 const emptyLine = (): SaleLine => ({ productId: '', quantityM2: '', unitPrice: '' });
 
@@ -317,68 +306,19 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
           <div><label htmlFor="sale-shipping" className={label}><Truck className="inline h-3 w-3" /> مشال / نقل</label><input id="sale-shipping" type="number" min="0" step="0.01" value={shippingCost} onChange={(e) => setShippingCost(e.target.value)} className={input} placeholder="0.00" /></div>
         </div>
 
-        <div className="rounded-xl border border-line overflow-hidden">
-          <div className="px-3 py-2 bg-surface-muted flex items-center justify-between">
-            <span className="text-xs font-bold text-ink">{L('qs-items', 'الأصناف')}</span>
-            <button type="button" onClick={() => setLines((prev) => [...prev, emptyLine()])} className="flex items-center gap-1 text-[11px] font-bold text-primary">
-              <Plus className="w-3.5 h-3.5" /> إضافة صنف
-            </button>
-          </div>
-          <div className="divide-y divide-line-strong">
-            {lines.map((line, index) => {
-              const product = productOf(line.productId);
-              const unit = product ? getProductUnitLabel(product) : 'م²';
-              const stock = product ? stockAfterSale(product.id) : null;
-              const productId = `sale-product-${index}`;
-              const quantityId = `sale-qty-${index}`;
-              const priceId = `sale-price-${index}`;
-              return (
-              <div key={index} className="p-3 grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                <div className="sm:col-span-4">
-                  <label htmlFor={productId} className={label}>{L('qs-item', 'الصنف')}</label>
-                  {products.length > 0 ? (
-                    <ProductPicker
-                      id={productId}
-                      value={line.productId}
-                      selectedLabel={product?.name}
-                      ariaLabel={`استعراض أصناف السطر ${index + 1}`}
-                      onChange={(id) => chooseProduct(index, id)}
-                      disabled={Boolean(listsError)}
-                    />
-                  ) : (
-                    <div className="rounded-lg border border-dashed border-warning bg-warning-soft px-3 py-2 text-xs text-warning" role="status">
-                      لا توجد أصناف نشطة متاحة. أضف صنفًا أو أعد تفعيله قبل تسجيل البيع.
-                    </div>
-                  )}
-                  {product && warehouseId && (
-                    <p className="mt-1 text-[11px] text-muted" aria-live="polite">
-                      {stockError ? 'الرصيد غير متاح حاليًا' : (
-                        <>المتاح: {fmt(stock?.available || 0)} {unit} · المتبقي بعد البيع: <span className={stock && stock.remaining < 0 ? 'font-bold text-danger' : ''}>{fmt(stock?.remaining || 0)} {unit}</span></>
-                      )}
-                    </p>
-                  )}
-                </div>
-                <div className="sm:col-span-3">
-                  <label htmlFor={quantityId} className={label}>الكمية {unit}</label>
-                  <input id={quantityId} type="number" min="0" step="0.01" value={line.quantityM2} onChange={(e) => setLine(index, { quantityM2: e.target.value })} className={input} disabled={products.length === 0 || Boolean(listsError)} />
-                </div>
-                <div className="sm:col-span-3">
-                  <label htmlFor={priceId} className={label}>سعر {unit}</label>
-                  <input id={priceId} type="number" min="0" step="0.01" value={line.unitPrice} onChange={(e) => setLine(index, { unitPrice: e.target.value })} className={input} disabled={products.length === 0 || Boolean(listsError)} />
-                </div>
-                <div className="sm:col-span-1 pb-2 text-xs font-bold text-ink-secondary" aria-label={`إجمالي السطر ${index + 1}`}>
-                  <span className="block text-[10px] font-medium text-muted">المجموع</span>
-                  {fmt(round2((Number(line.quantityM2) || 0) * (Number(line.unitPrice) || 0)))}
-                </div>
-                <div className="sm:col-span-1 pb-1">
-                  <button type="button" aria-label="حذف الصنف" onClick={() => setLines((prev) => prev.length > 1 ? prev.filter((_, i) => i !== index) : prev)} className="p-2 text-danger hover:bg-danger-soft rounded-lg">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            );})}
-          </div>
-        </div>
+        <QuickSaleLineItems
+          lines={lines}
+          products={products}
+          warehouseId={warehouseId}
+          stockError={stockError}
+          listsError={listsError}
+          labelText={L}
+          stockAfterSale={stockAfterSale}
+          onAddLine={() => setLines((previous) => [...previous, emptyLine()])}
+          onRemoveLine={(index) => setLines((previous) => previous.length > 1 ? previous.filter((_, lineIndex) => lineIndex !== index) : previous)}
+          onUpdateLine={setLine}
+          onChooseProduct={chooseProduct}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
@@ -392,22 +332,16 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 rounded-xl bg-surface-muted border border-line px-4 py-3 text-center">
-          <div>
-            <span className="block text-[11px] text-muted">{L('qs-subtotal', 'قيمة الأصناف')}</span>
-            <span className="text-sm font-black text-ink">{fmt(subtotal)}</span>
-          </div>
-          <div><span className="block text-[11px] text-muted">الخصم والضريبة والنقل</span><span className="text-sm font-black text-ink">-{fmt(discount)} · +{fmt(tax + shipping)}</span></div>
-          <div><span className="block text-[11px] text-muted">الإجمالي</span><span className="text-sm font-black text-ink">{fmt(total)}</span></div>
-          <div>
-            <span className="block text-[11px] text-muted">المدفوع</span>
-            <span className="text-sm font-black text-success">{fmt(effectivePaid)}</span>
-          </div>
-          <div>
-            <span className="block text-[11px] text-muted">المتبقي</span>
-            <span className="text-sm font-black text-warning">{fmt(remainingAmount)}</span>
-          </div>
-        </div>
+        <QuickSaleSummary
+          subtotal={subtotal}
+          discount={discount}
+          tax={tax}
+          shipping={shipping}
+          total={total}
+          paid={effectivePaid}
+          remaining={remainingAmount}
+          labelText={L}
+        />
 
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} disabled={saving} className="px-4 py-2 text-sm font-semibold text-ink-secondary rounded-lg hover:bg-surface-sunken disabled:opacity-50">إلغاء</button>

@@ -7,7 +7,6 @@ import { createRoutedProjectService } from '../../../services/domains/projects/p
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
-import type { Customer } from '../../../types';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 import { OperationalFieldsForm } from '../../../components/products/OperationalFieldsForm';
 import { OperationalFieldsFilter, matchesOperationalFieldFilters, type OperationalFieldFilters } from '../../../components/products/OperationalFieldsFilter';
@@ -43,7 +42,7 @@ export const ProjectsPage: React.FC = () => {
   const canCreate = PermissionService.can(user, 'ui.projects.list.create');
 
   const [projects, setProjects] = useState<Project[]>([]);
-  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customers, setCustomers] = useState<ReturnType<CustomerService['getCustomerOptions']>>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
@@ -67,7 +66,7 @@ export const ProjectsPage: React.FC = () => {
       setFields(fieldService.getDefinitions('projects'));
       const valueMap = fieldService.getRecordValuesForRecords('projects', currentProjects.map((project) => project.id));
       setValuesByProject(valueMap);
-      setCustomers(new CustomerService().getAllCustomers());
+      setCustomers(new CustomerService().getCustomerOptions());
       setError(null);
     } catch (e: any) {
       setError(e?.message || 'تعذر تحميل المشاريع.');

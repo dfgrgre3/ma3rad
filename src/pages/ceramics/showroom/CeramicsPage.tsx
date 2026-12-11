@@ -11,7 +11,6 @@ import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
-import type { Customer } from '../../../types';
 import {
   CeramicsService,
   type CeramicAreaQuote,
@@ -104,7 +103,7 @@ export const CeramicsPage: React.FC = () => {
   const [commissions, setCommissions] = useState<CeramicCommission[]>([]);
   const [samples, setSamples] = useState<CeramicSampleRow[]>([]);
   const [topDesigns, setTopDesigns] = useState<CeramicTopDesign[]>([]);
-  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customers, setCustomers] = useState<ReturnType<CustomerService['getCustomerOptions']>>([]);
   const [stats, setStats] = useState<ReturnType<CeramicsService['getDashboardStats']> | null>(null);
   const [batchesProduct, setBatchesProduct] = useState<CeramicStockRow | null>(null);
   const [batches, setBatches] = useState<ProductBatch[]>([]);
@@ -156,7 +155,7 @@ export const CeramicsPage: React.FC = () => {
       setSamples(service.getDisplaySamples());
       setTopDesigns(service.getTopSellingDesigns(30, 5));
       setStats(service.getDashboardStats());
-      setCustomers(can('customers.view') ? new CustomerService().getAllCustomers() : []);
+      setCustomers(can('customers.view') ? new CustomerService().getCustomerOptions() : []);
     } catch (e: any) {
       toast.error('تعذر تحميل بيانات السيراميك', e?.message);
     } finally {

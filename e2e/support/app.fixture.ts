@@ -17,6 +17,7 @@ import { BYPASS_FIRST_RUN_ACTIVATION } from '../../src/config/setupLifecycle';
 
 export const ROOT = process.cwd();
 export const APP_HTML = pathToFileURL(path.join(ROOT, 'dist', 'index.html')).href;
+const E2E_ACTIVATION_CODE = 'VALID-CODE';
 
 export function tempDataDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'ceramisys-e2e-'));
@@ -49,7 +50,7 @@ export async function startMockLicenseServer(): Promise<{ origin: string; close:
           send(400, { message: 'Invalid request.' });
           return;
         }
-        if (payload.activationCode !== 'VALID-CODE') {
+        if (payload.activationCode !== E2E_ACTIVATION_CODE) {
           send(401, { message: 'رمز التفعيل غير صحيح.' });
           return;
         }
@@ -104,6 +105,21 @@ async function setLicenseServer(page: Page, origin: string): Promise<void> {
   }, origin);
 }
 
+async function completeActivationIfRequired(page: Page): Promise<void> {
+  const activationHeading = page.getByRole('heading', { name: 'تفعيل النظام' });
+  const loginInput = page.locator('#username');
+  await expect(activationHeading.or(loginInput)).toBeVisible({ timeout: 90_000 });
+  if (!(await activationHeading.isVisible().catch(() => false))) return;
+
+  await expect(page.getByText(E2E_ACTIVATION_CODE, { exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.locator('#gate-account').fill('admin');
+  await page.locator('#gate-password').fill(DEFAULT_E2E_ADMIN_PASSWORD);
+  await page.locator('#gate-phone').fill('01000000000');
+  await page.getByRole('button', { name: 'تفعيل الجهاز ومتابعة الإعداد' }).click();
+  await expect(activationHeading).toHaveCount(0, { timeout: 90_000 });
+  await expect(loginInput).toBeVisible({ timeout: 90_000 });
+}
+
 export async function launchApp(dataDir: string): Promise<{
   app: ElectronApplication;
   page: Page;
@@ -122,6 +138,7 @@ export async function launchApp(dataDir: string): Promise<{
       env: {
         ...launchEnv,
         CERAMISYS_E2E: '1',
+        CERAMISYS_E2E_ACTIVATION_CODE: E2E_ACTIVATION_CODE,
         CERAMISYS_USER_DATA_DIR: dataDir,
         CENTRAL_API_URL: mockServer.origin,
         VITE_DEV_SERVER_URL: APP_HTML,
@@ -140,6 +157,7 @@ export async function launchApp(dataDir: string): Promise<{
     if (!BYPASS_FIRST_RUN_ACTIVATION) {
       await setLicenseServer(page, mockServer.origin);
     }
+    await completeActivationIfRequired(page);
     return { app, page, closeMockServer: mockServer.close };
   } catch (error) {
     await app.close();
@@ -177,7 +195,10 @@ async function completePasswordChangeIfNeeded(page: Page): Promise<void> {
     }
     await page.waitForTimeout(250);
   }
-  if (!seen) return;
+  if (!seen) {
+    await completeSecurityKeySetupIfNeeded(page);
+    return;
+  }
 
   // The dialog re-renders while validating, which can detach the inputs
   // mid-fill. Retry the whole sequence until it sticks.
@@ -193,6 +214,18 @@ async function completePasswordChangeIfNeeded(page: Page): Promise<void> {
       await page.waitForTimeout(400);
     }
   }
+  await expect(dialog).toHaveCount(0, { timeout: 30_000 });
+  await completeSecurityKeySetupIfNeeded(page);
+}
+
+async function completeSecurityKeySetupIfNeeded(page: Page): Promise<void> {
+  const dialog = page.getByRole('dialog', { name: 'إنشاء مفتاح الأمان' });
+  if (!(await dialog.isVisible().catch(() => false))) return;
+
+  const securityKey = 'E2EKey2026';
+  await dialog.locator('#security-key').fill(securityKey);
+  await dialog.locator('#confirm-security-key').fill(securityKey);
+  await dialog.getByRole('button', { name: 'حفظ مفتاح الأمان ومتابعة العمل' }).click();
   await expect(dialog).toHaveCount(0, { timeout: 30_000 });
 }
 
@@ -221,13 +254,7 @@ export async function launchAuthenticatedApp(): Promise<{
     localStorage.setItem('ceramisys_session_user_id', 'usr_admin');
   });
   await seeded.page.reload();
-  await expect(seeded.page.locator('nav[aria-label="أقسام لوحة المعلومات"]')).toBeVisible({ timeout: 90_000 });
-  const passwordDialog = seeded.page.getByRole('dialog', { name: 'تغيير كلمة المرور الافتراضية' });
-  await expect(passwordDialog).toBeVisible();
-  await passwordDialog.locator('#current-password').fill('admin123');
-  await passwordDialog.locator('#new-password').fill('E2eTest2026!');
-  await passwordDialog.locator('#confirm-password').fill('E2eTest2026!');
-  await passwordDialog.getByRole('button', { name: 'حفظ كلمة المرور وتأمين النظام' }).click();
-  await expect(passwordDialog).toHaveCount(0);
+  await expect(seeded.page.locator('nav[aria-label="أقسام النظام"]')).toBeVisible({ timeout: 90_000 });
+  await completePasswordChangeIfNeeded(seeded.page);
   return seeded;
 }

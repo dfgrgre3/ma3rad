@@ -1,4 +1,6 @@
 import React from 'react';
+import { PlanWizardStep2Features } from './components/planWizard/PlanWizardStep2Features';
+import { PlanWizardStep4Review } from './components/planWizard/PlanWizardStep4Review';
 import { useSearchParams } from 'react-router-dom';
 import {
   BadgeCheck,
@@ -963,118 +965,19 @@ export const PlatformPlanWizardPage: React.FC = () => {
 
           {/* ─── Step 2: Features ─── */}
           {step === 2 && selectedPlan && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-4 py-3 shadow-sm">
-                <p className="text-[12px] font-semibold text-ink-secondary">
-                  أضف مميزات جديدة أو عدّل صفحاتها، وفعّل ما تشمله باقة <span className="font-black text-ink">{selectedPlan.name}</span>.
-                </p>
-                <div className="flex items-center gap-2">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
-                    <input
-                      className={`${inputClass} w-44 py-1.5 pr-8 text-[11.5px]`}
-                      placeholder="بحث في المميزات..."
-                      value={featureSearch}
-                      onChange={(event) => setFeatureSearch(event.target.value)}
-                    />
-                  </div>
-                  {canManage && (
-                    <Button variant="primary" size="sm" leadingIcon={<Plus className="h-3.5 w-3.5" />} onClick={() => openFeatureForm()}>
-                      ميزة جديدة
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              {filteredFeatures.length === 0 ? (
-                <div className="rounded-xl border border-line bg-surface shadow-sm">
-                  <EmptyState icon={<Sparkles className="h-5 w-5" />} title="لا توجد مميزات" description="أنشئ ميزة جديدة لربطها بصفحات محددة من موقع المستخدمين." />
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {filteredFeatures.map((feature) => {
-                    const inPlan = featureDraft.has(feature.code);
-                    return (
-                      <article
-                        key={feature.id}
-                        className={`flex flex-wrap items-center gap-3 rounded-xl border p-3 shadow-sm transition ${
-                          inPlan ? 'border-success-border bg-success-soft/30' : 'border-line bg-surface'
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-bold text-ink">
-                            {feature.name}
-                            <span className="font-mono text-[9.5px] font-normal text-muted" dir="ltr">{feature.code}</span>
-                            {feature.category && (
-                              <span className="rounded-full bg-surface-sunken px-2 py-0.5 text-[9.5px] font-semibold text-muted">{feature.category}</span>
-                            )}
-                          </p>
-                          <p className="mt-0.5 text-[10.5px] text-muted">
-                            {feature.description || 'بدون وصف'} — تملك {feature.pagePaths.length} صفحة
-                            {feature.minPlanTier ? ` — حد أدنى: ${feature.minPlanTier}` : ''}
-                          </p>
-                          {feature.pagePaths.length > 0 && (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {feature.pagePaths.slice(0, 5).map((path) => (
-                                <span key={path} className="rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[9px] text-primary" dir="ltr">{path}</span>
-                              ))}
-                              {feature.pagePaths.length > 5 && (
-                                <span className="rounded-full bg-surface-sunken px-2 py-0.5 text-[9px] font-semibold text-muted">+{feature.pagePaths.length - 5}</span>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <label className="flex items-center gap-1.5 text-[10.5px] font-bold text-ink-secondary">
-                            <input
-                              type="checkbox"
-                              checked={inPlan}
-                              disabled={!canManage}
-                              onChange={(event) =>
-                                setFeatureDraft((current) => {
-                                  const next = new Set(current);
-                                  if (event.target.checked) next.add(feature.code);
-                                  else next.delete(feature.code);
-                                  return next;
-                                })
-                              }
-                              className="h-4 w-4 accent-success disabled:opacity-40"
-                            />
-                            ضمن الخطة
-                          </label>
-                          <Toggle
-                            checked={feature.isEnabled}
-                            disabled={!canManage}
-                            onChange={() => void toggleFeatureEnabled(feature)}
-                            label="مفعّلة"
-                          />
-                          {canManage && (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => openFeatureForm(feature)}
-                                className="rounded p-1.5 text-muted hover:bg-accent-soft hover:text-primary"
-                                title="تعديل الميزة وصفحاتها"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeleteTarget(feature)}
-                                className="rounded p-1.5 text-muted hover:bg-danger-soft hover:text-danger"
-                                title="حذف الميزة"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <PlanWizardStep2Features
+              selectedPlan={selectedPlan}
+              featureSearch={featureSearch}
+              setFeatureSearch={setFeatureSearch}
+              canManage={canManage}
+              openFeatureForm={openFeatureForm}
+              filteredFeatures={filteredFeatures}
+              featureDraft={featureDraft}
+              setFeatureDraft={setFeatureDraft}
+              toggleFeatureEnabled={toggleFeatureEnabled}
+              setDeleteTarget={setDeleteTarget}
+              inputClass={inputClass}
+            />
           )}
 
           {/* ─── Step 3: Page visibility + granular permissions per plan ─── */}
@@ -1177,72 +1080,30 @@ export const PlatformPlanWizardPage: React.FC = () => {
 
           {/* ─── Step 4: Review, preview & apply ─── */}
           {step === 4 && selectedPlan && (
-            <div className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <div className="rounded-xl border border-line bg-surface p-4 shadow-sm">
-                  <p className="text-[10.5px] font-bold text-muted">الباقة</p>
-                  <p className="mt-1 text-[14px] font-black text-ink">{selectedPlan.name}</p>
-                  <p className="font-mono text-[10px] text-muted" dir="ltr">{selectedPlan.code}</p>
-                  {canManagePlans && (
-                    <button
-                      type="button"
-                      onClick={() => openEditPlan(selectedPlan)}
-                      className="mt-1.5 inline-flex items-center gap-1 text-[10.5px] font-bold text-primary hover:underline"
-                    >
-                      <Pencil className="h-3 w-3" /> تعديل بيانات الخطة
-                    </button>
-                  )}
-                </div>
-                <div className="rounded-xl border border-line bg-surface p-4 shadow-sm">
-                  <p className="text-[10.5px] font-bold text-muted">الوحدات المشمولة</p>
-                  <p className="mt-1 text-[20px] font-black text-success">{moduleDraft.size}</p>
-                  <p className="text-[10px] text-muted">من أصل {modules.length} وحدة</p>
-                </div>
-                <div className="rounded-xl border border-line bg-surface p-4 shadow-sm">
-                  <p className="text-[10.5px] font-bold text-muted">المميزات المشمولة</p>
-                  <p className="mt-1 text-[20px] font-black text-primary">{featureDraft.size}</p>
-                  <p className="text-[10px] text-muted">من أصل {features.length} ميزة</p>
-                </div>
-                <div className="rounded-xl border border-line bg-surface p-4 shadow-sm">
-                  <p className="text-[10.5px] font-bold text-muted">صفحات موقع المستخدمين</p>
-                  <p className="mt-1 text-[20px] font-black text-ink">{visiblePageCount}<span className="text-[12px] font-bold text-muted"> / {allPages.length}</span></p>
-                  <p className="text-[10px] text-danger">{hiddenCount} مخفية عن الباقة</p>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-line bg-surface p-4 shadow-sm">
-                <p className="mb-2 text-[12px] font-black text-ink">الصفحات المخفية عن هذه الباقة ({hiddenCount})</p>
-                {hiddenCount === 0 ? (
-                  <p className="text-[11.5px] text-muted">لا توجد صفحات مخفية يدويًا — لكن المعاينة أدناه تشمل صفحات المميزات والوحدات غير المشمولة.</p>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {[...featureConfig.hiddenMenus].slice(0, 12).map((path) => (
-                      <span key={path} className="rounded-full bg-danger-soft px-2.5 py-1 font-mono text-[10px] text-danger" dir="ltr">
-                        {path}
-                      </span>
-                    ))}
-                    {hiddenCount > 12 && (
-                      <span className="rounded-full bg-surface-sunken px-2.5 py-1 text-[10px] font-bold text-muted">+{hiddenCount - 12}</span>
-                    )}
-                  </div>
-                )}
-                {(featureConfig.disabledPermissions.size > 0 || featureConfig.featurePerms.size > 0) && (
-                  <p className="mt-2 text-[11px] font-semibold text-muted">
-                    قيود صلاحيات دقيقة: {featureConfig.disabledPermissions.size} صلاحية معطلة، {featureConfig.featurePerms.size} صفحة بقيود قدرات.
-                  </p>
-                )}
-              </div>
-
-              <PlanPreviewPanel
-                pageGroups={pageGroups}
-                hiddenDraft={featureConfig.hiddenMenus}
-                featureHiddenPaths={featureHiddenPaths}
-                registryToPlatformCodes={registryToPlatformCodes}
-                moduleDraft={moduleDraft}
-                featurePermsDraft={featureConfig.featurePerms}
-                disabledPermsDraft={featureConfig.disabledPermissions}
-              />
-            </div>
+            <PlanWizardStep4Review
+              selectedPlan={selectedPlan}
+              canManagePlans={canManagePlans}
+              openEditPlan={openEditPlan}
+              moduleDraft={moduleDraft}
+              modules={modules}
+              featureDraft={featureDraft}
+              features={features}
+              visiblePageCount={visiblePageCount}
+              allPagesCount={allPages.length}
+              hiddenCount={hiddenCount}
+              featureConfig={featureConfig}
+              renderPreview={() => (
+                <PlanPreviewPanel
+                  pageGroups={pageGroups}
+                  hiddenDraft={featureConfig.hiddenMenus}
+                  featureHiddenPaths={featureHiddenPaths}
+                  registryToPlatformCodes={registryToPlatformCodes}
+                  moduleDraft={moduleDraft}
+                  featurePermsDraft={featureConfig.featurePerms}
+                  disabledPermsDraft={featureConfig.disabledPermissions}
+                />
+              )}
+            />
           )}
         </>
       )}

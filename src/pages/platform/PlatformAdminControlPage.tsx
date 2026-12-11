@@ -1,4 +1,7 @@
-﻿import { AdminActionsLogPanel } from './components/CentralExtraPanels';
+import { AdminActionsLogPanel } from './components/CentralExtraPanels';
+import { AdminOverviewTab } from './components/adminControl/AdminOverviewTab';
+import { AdminStaffTab } from './components/adminControl/AdminStaffTab';
+import { AdminTenantsTab } from './components/adminControl/AdminTenantsTab';
 import React, { useState, useEffect, useCallback } from 'react';
 import { DataTable } from '../../components/ui/DataTable';
 import {
@@ -646,506 +649,60 @@ export const PlatformAdminControlPage: React.FC = () => {
 
       {/* TAB 0: UNIFIED USERS OVERVIEW */}
       {activeTab === 'OVERVIEW' && (
-        <div className="space-y-5">
-          {/* Actions bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line-strong bg-primary/80 p-3.5 shadow-sm">
-            <p className="text-[11.5px] font-semibold text-muted">
-              نظرة موحدة على كل هويات المستخدمين: موظفو المنصة + مستخدمو العملاء + حالة التوفير والمزامنة.
-            </p>
-            <div className="flex items-center gap-2">
-              <Button variant="secondary" size="sm" onClick={() => void loadOverview()} leadingIcon={<RefreshCw className="h-4 w-4" />}>
-                تحديث
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => setActiveTab('STAFF')} leadingIcon={<Shield className="h-4 w-4" />}>
-                موظفو المنصة
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => setActiveTab('ALL_USERS')} leadingIcon={<Layers className="h-4 w-4" />}>
-                دليل كل المستخدمين
-              </Button>
-            </div>
-          </div>
-
-          {overviewLoading && !overview ? (
-            <div className="py-16 text-center text-sm font-semibold text-muted">
-              <RefreshCw className="inline-block h-5 w-5 animate-spin mb-2" />
-              <p>جارٍ تحميل نظرة المستخدمين...</p>
-            </div>
-          ) : overview ? (
-            <>
-              {/* KPI cards */}
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {[
-                  { label: 'موظفو المنصة', value: overview.staff.total, sub: `${overview.staff.active} نشط`, icon: <Shield className="h-4 w-4" />, tone: 'text-primary' },
-                  { label: 'مستخدمو العملاء', value: overview.tenantUsers.total, sub: `${overview.tenantUsers.newLast7Days} جديد آخر 7 أيام`, icon: <Users className="h-4 w-4" />, tone: 'text-success' },
-                  { label: 'دعوات بانتظار التفعيل', value: overview.tenantUsers.byStatus.INVITED ?? 0, sub: 'INVITED', icon: <Clock className="h-4 w-4" />, tone: 'text-warning' },
-                  { label: 'حسابات مقفلة / بانتظار تغيير كلمة المرور', value: overview.staff.locked + overview.staff.mustChangePassword, sub: `${overview.staff.locked} مقفل · ${overview.staff.mustChangePassword} كلمة مرور`, icon: <KeyRound className="h-4 w-4" />, tone: 'text-warning' },
-                  { label: 'قيد التوفير / المزامنة', value: overview.provisioning.pending, sub: 'PENDING + CLAIMED', icon: <RefreshCw className="h-4 w-4" />, tone: 'text-info' },
-                  { label: 'فشل التوفير', value: overview.provisioning.failed, sub: 'FAILED jobs', icon: <AlertTriangle className="h-4 w-4" />, tone: overview.provisioning.failed > 0 ? 'text-danger' : 'text-muted' },
-                  { label: 'مستخدمون موقوفون', value: overview.tenantUsers.byStatus.SUSPENDED ?? 0, sub: 'SUSPENDED', icon: <Lock className="h-4 w-4" />, tone: 'text-danger' },
-                  { label: 'حسابات معطلة (موظفون)', value: overview.staff.inactive, sub: 'inactive staff', icon: <XCircle className="h-4 w-4" />, tone: 'text-muted' },
-                ].map((card) => (
-                  <div key={card.label} className="rounded-xl border border-line-strong bg-primary/70 p-4 shadow-sm">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-muted">{card.label}</span>
-                      <span className={card.tone}>{card.icon}</span>
-                    </div>
-                    <p className="mt-2 text-2xl font-black text-ink">{card.value}</p>
-                    <p className="mt-0.5 text-[10.5px] text-muted">{card.sub}</p>
-                  </div>
-                ))}
-              </div>
-
-              {/* Breakdowns */}
-              <div className="grid gap-3 lg:grid-cols-2">
-                <section className="rounded-xl border border-line-strong bg-primary/70 p-4 shadow-sm">
-                  <h3 className="mb-3 flex items-center gap-2 text-xs font-bold text-muted">
-                    <Shield className="h-4 w-4 text-success" /> موظفو المنصة حسب الدور
-                  </h3>
-                  <div className="flex flex-wrap gap-2">
-                    {Object.entries(overview.staff.byRole).length === 0 && <span className="text-[11px] text-muted">لا يوجد موظفون.</span>}
-                    {Object.entries(overview.staff.byRole).map(([role, count]) => (
-                      <button
-                        key={role}
-                        type="button"
-                        onClick={() => { setStaffRoleFilter(role); setActiveTab('STAFF'); }}
-                        className="rounded-lg border border-line-strong bg-primary px-3 py-1.5 text-[11px] font-bold text-muted hover:border-success hover:text-success"
-                        title="عرض في تبويب الموظفين"
-                      >
-                        {ROLE_BADGE_STYLE[role as PlatformStaffRole]?.label ?? role}: <span className="text-ink">{count}</span>
-                      </button>
-                    ))}
-                  </div>
-                </section>
-
-                <section className="rounded-xl border border-line-strong bg-primary/70 p-4 shadow-sm">
-                  <h3 className="mb-3 flex items-center gap-2 text-xs font-bold text-muted">
-                    <Users className="h-4 w-4 text-success" /> مستخدمو العملاء — الحالة والتوفير
-                  </h3>
-                  <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    {(['ACTIVE', 'INVITED', 'SUSPENDED'] as const).map((s) => (
-                      <div key={s} className="flex items-center justify-between rounded-lg bg-primary px-3 py-2">
-                        <span className="font-semibold text-muted">{s === 'ACTIVE' ? 'نشط' : s === 'INVITED' ? 'مدعو' : 'موقوف'}</span>
-                        <span className="font-black text-ink">{overview.tenantUsers.byStatus[s] ?? 0}</span>
-                      </div>
-                    ))}
-                    {(['PROVISIONED', 'PENDING', 'INVITED', 'FAILED', 'DIRECTORY_ONLY', 'NOT_REQUESTED'] as const).map((p) => (
-                      <div key={p} className="flex items-center justify-between rounded-lg bg-primary px-3 py-2">
-                        <span className="font-semibold text-muted">{PROVISIONING_STATUS_META[p]?.label ?? p}</span>
-                        <span className="font-black text-ink">{overview.tenantUsers.byProvisioning[p] ?? 0}</span>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              </div>
-
-              {/* Unified search */}
-              <section className="rounded-xl border border-line-strong bg-primary/70 p-4 shadow-sm">
-                <h3 className="mb-3 flex items-center gap-2 text-xs font-bold text-muted">
-                  <Search className="h-4 w-4 text-success" /> بحث موحد عبر موظفي المنصة ومستخدمي العملاء
-                </h3>
-                <div className="relative max-w-xl">
-                  <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                  <input
-                    type="text"
-                    value={hubSearch}
-                    onChange={(e) => setHubSearch(e.target.value)}
-                    placeholder="ابحث بالاسم أو اسم الدخول أو البريد (موظف أو مستخدم عميل)..."
-                    className={`${inputClass} pr-9 text-xs`}
-                  />
-                </div>
-
-                {hubSearching && <p className="mt-3 text-[11px] font-semibold text-muted">جارٍ البحث...</p>}
-
-                {hubResults && !hubSearching && (
-                  <div className="mt-3 grid gap-3 lg:grid-cols-2">
-                    <div>
-                      <p className="mb-1.5 text-[11px] font-bold text-muted">موظفو المنصة ({hubResults.staff.length})</p>
-                      {hubResults.staff.length === 0 ? (
-                        <p className="rounded-lg bg-primary p-3 text-[11px] text-muted">لا نتائج.</p>
-                      ) : (
-                        <ul className="space-y-1.5">
-                          {hubResults.staff.map((s) => (
-                            <li key={s.id} className="flex items-center justify-between gap-2 rounded-lg border border-line-strong bg-primary px-3 py-2">
-                              <span className="min-w-0">
-                                <span className="block truncate text-[11.5px] font-bold text-ink">{s.fullName}</span>
-                                <span className="block truncate text-[10.5px] text-muted" dir="ltr">{s.email || s.username} · {s.role}</span>
-                              </span>
-                              <Button variant="secondary" size="sm" onClick={() => void openUserDetail('staff', s.id)} leadingIcon={<Eye className="h-3.5 w-3.5" />}>
-                                تفاصيل
-                              </Button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                    <div>
-                      <p className="mb-1.5 text-[11px] font-bold text-muted">مستخدمو العملاء ({hubResults.tenantUsers.length})</p>
-                      {hubResults.tenantUsers.length === 0 ? (
-                        <p className="rounded-lg bg-primary p-3 text-[11px] text-muted">لا نتائج.</p>
-                      ) : (
-                        <ul className="space-y-1.5">
-                          {hubResults.tenantUsers.map((u) => (
-                            <li key={`${u.tenantId}:${u.id}`} className="flex items-center justify-between gap-2 rounded-lg border border-line-strong bg-primary px-3 py-2">
-                              <span className="min-w-0">
-                                <span className="block truncate text-[11.5px] font-bold text-ink">{u.fullName}</span>
-                                <span className="block truncate text-[10.5px] text-muted">{u.tenantName} · {u.username || u.email || '—'}</span>
-                              </span>
-                              <Button variant="secondary" size="sm" onClick={() => void openUserDetail('tenant', u.id)} leadingIcon={<Eye className="h-3.5 w-3.5" />}>
-                                تفاصيل
-                              </Button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </section>
-
-              {/* Recent user activity */}
-              <section className="rounded-xl border border-line-strong bg-primary/70 p-4 shadow-sm">
-                <h3 className="mb-3 flex items-center gap-2 text-xs font-bold text-muted">
-                  <Clock className="h-4 w-4 text-success" /> آخر نشاطات المستخدمين
-                </h3>
-                {overview.recentEvents.length === 0 ? (
-                  <EmptyState icon={<Clock className="h-5 w-5" />} title="لا توجد أحداث حديثة" />
-                ) : (
-                  <ul className="divide-y divide-line">
-                    {overview.recentEvents.map((ev) => (
-                      <li key={ev.id} className="flex items-center justify-between gap-3 py-2 text-[11.5px]">
-                        <span className="min-w-0">
-                          <span className="font-bold text-ink">{ev.action}</span>
-                          <span className="mr-2 text-muted">{ev.actorName ? `بواسطة ${ev.actorName}` : ''}</span>
-                          {ev.resourceId && <span className="mr-1 font-mono text-[10px] text-muted" dir="ltr">#{String(ev.resourceId).slice(0, 14)}</span>}
-                        </span>
-                        <span className="shrink-0 text-[10.5px] text-muted">{ev.createdAt ? formatDateTime(ev.createdAt) : '—'}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            </>
-          ) : null}
-        </div>
+        <AdminOverviewTab
+          overview={overview}
+          overviewLoading={overviewLoading}
+          loadOverview={loadOverview}
+          setActiveTab={setActiveTab}
+          setStaffRoleFilter={setStaffRoleFilter}
+          hubSearch={hubSearch}
+          setHubSearch={setHubSearch}
+          hubSearching={hubSearching}
+          hubResults={hubResults}
+          openUserDetail={openUserDetail}
+          roleBadgeStyle={ROLE_BADGE_STYLE}
+          provisioningStatusMeta={PROVISIONING_STATUS_META}
+          inputClass={inputClass}
+          formatDateTime={formatDateTime}
+        />
       )}
 
       {/* TAB 1: PLATFORM STAFF MANAGEMENT */}
       {activeTab === 'STAFF' && (
-        <div className="space-y-5">
-          {/* Top Bar: Search, Role Filter, Add Staff Button */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line-strong bg-primary/80 p-3.5 shadow-sm">
-            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[280px]">
-              <div className="relative min-w-[220px]">
-                <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                <input
-                  type="text"
-                  value={staffSearch}
-                  onChange={(e) => setStaffSearch(e.target.value)}
-                  placeholder="ابحث بالاسم أو البريد أو الهاتف..."
-                  className={`${inputClass} pr-9 text-xs`}
-                />
-              </div>
-
-              <select
-                value={staffRoleFilter}
-                onChange={(e) => setStaffRoleFilter(e.target.value)}
-                className={`${inputClass} text-xs max-w-[190px]`}
-              >
-                <option value="">جميع الأدوار الوظيفية</option>
-                <option value="SUPER_ADMIN">مالك المنصة (Super Admin)</option>
-                <option value="PLATFORM_ADMIN">مدير منصة (Platform Admin)</option>
-                <option value="SUPPORT_AGENT">دعم فني (Support Specialist)</option>
-                <option value="OPERATIONS_ENGINEER">مهندس عمليات (Operations)</option>
-                <option value="BILLING_SPECIALIST">أخصائي فواتير (Billing)</option>
-                <option value="LICENSE_MANAGER">إدارة التراخيص (Licensing)</option>
-              </select>
-            </div>
-
-            {canManageStaff && (
-              <Button
-                size="sm"
-                onClick={() => openStaffModal()}
-                leadingIcon={<UserPlus className="h-4 w-4" />}
-              >
-                إضافة موظف منصة جديد
-              </Button>
-            )}
-          </div>
-
-          {/* Platform Staff Table */}
-          <section className="overflow-hidden rounded-xl border border-line-strong bg-primary/70 shadow-sm">
-            {staffLoading ? (
-              <div className="py-16 text-center text-sm font-semibold text-muted">
-                <RefreshCw className="inline-block h-5 w-5 animate-spin mb-2" />
-                <p>جارٍ تحميل موظفي المنصة...</p>
-              </div>
-            ) : staffList.length === 0 ? (
-              <EmptyState
-                icon={<Users className="h-6 w-6 text-muted" />}
-                title="لا يوجد موظفون مسجلون"
-                description="قم بإضافة موظفين للمنصة وتعيين أدوارهم وصلاحياتهم."
-              />
-            ) : (
-              <div className="overflow-x-auto">
-                <DataTable
-                  ariaLabel="موظفو المنصة"
-                  rows={staffList}
-                  rowKey={(staff) => staff.id}
-                  minWidth={850}
-                  columns={[
-                    {
-                      key: 'staff', header: 'الموظف والبريد الإلكتروني',
-                      render: (staff) => {
-                        const isOwner = staff.role === 'SUPER_ADMIN';
-                        return (
-                          <span className="flex items-center gap-2.5">
-                            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-muted font-bold text-xs">
-                              {staff.fullName.charAt(0)}
-                            </span>
-                            <span>
-                              <span className="block text-xs font-bold text-muted flex items-center gap-1.5">
-                                {staff.fullName}
-                                {isOwner && (
-                                  <span title="مالك المنصة" className="inline-flex items-center"><BadgeCheck className="h-3.5 w-3.5 text-primary" /></span>
-                                )}
-                              </span>
-                              <span className="block text-[11px] text-muted">{staff.email}</span>
-                            </span>
-                          </span>
-                        );
-                      },
-                    },
-                    {
-                      key: 'role', header: 'الدور الوظيفي بالمنصة',
-                      render: (staff) => {
-                        const badge = ROLE_BADGE_STYLE[staff.role] || { bg: 'bg-primary', text: 'text-muted', label: staff.role };
-                        return (
-                          <span className={`inline-flex items-center rounded-md border px-2.5 py-1 text-[11px] font-bold ${badge.bg} ${badge.text}`}>
-                            {badge.label}
-                          </span>
-                        );
-                      },
-                    },
-                    {
-                      key: 'perms', header: 'الصلاحيات المتاحة والمقيدة',
-                      render: (staff) => {
-                        if (staff.role === 'SUPER_ADMIN') return <span className="text-xs text-muted">وصول كامل لكافة الأنظمة (*)</span>;
-                        if (staff.role === 'SUPPORT_AGENT') return <span className="text-xs text-muted">تذاكر الدعم · جلسات Remote · التشخيص (مقيد الفواتير والأسعار)</span>;
-                        if (staff.role === 'OPERATIONS_ENGINEER') return <span className="text-xs text-muted">العمليات · النسخ الاحتياطي · المزامنة (مقيد الفواتير والتراخيص)</span>;
-                        if (staff.role === 'BILLING_SPECIALIST') return <span className="text-xs text-muted">الفوترة والمدفوعات · الاشتراكات (مقيد البنية والتراخيص)</span>;
-                        if (staff.role === 'LICENSE_MANAGER') return <span className="text-xs text-muted">إصدار التراخيص · الأجهزة والربط (مقيد الفواتير والعمليات)</span>;
-                        return <span className="text-xs text-muted">إدارة منصة عامة</span>;
-                      },
-                    },
-                    {
-                      key: 'status', header: 'الحالة',
-                      render: (staff) => (
-                        <span className={`inline-flex items-center gap-1 text-[11px] font-bold ${staff.isActive ? 'text-success' : 'text-danger'}`}>
-                          {staff.isActive ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
-                          {staff.isActive ? 'نشط' : 'معطل'}
-                        </span>
-                      ),
-                    },
-                    { key: 'created', header: 'تاريخ الإضافة', render: (staff) => <span className="text-xs text-muted">{formatDateTime(staff.createdAt)}</span> },
-                    {
-                      key: 'actions', header: 'الإجراءات', align: 'center',
-                      render: (staff) => {
-                        const isOwner = staff.role === 'SUPER_ADMIN';
-                        return (
-                          <div className="flex items-center justify-center gap-1.5">
-                            {canManageStaff && (
-                              <button
-                                onClick={() => openStaffModal(staff)}
-                                title="تعديل الموظف"
-                                className="rounded p-1 text-muted hover:bg-primary hover:text-muted transition-colors"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                            {!isOwner && canManageStaff && (
-                              <>
-                                <button
-                                  onClick={() => handleToggleStaffActive(staff)}
-                                  title={staff.isActive ? 'تعطيل الحساب' : 'تنشيط الحساب'}
-                                  className={`rounded p-1 transition-colors ${
-                                    staff.isActive
-                                      ? 'text-warning hover:bg-warning/40'
-                                      : 'text-success hover:bg-success/40'
-                                  }`}
-                                >
-                                  {staff.isActive ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-                                </button>
-                                {canDeleteStaff && (
-                                  <button
-                                    onClick={() => handleDeleteStaff(staff)}
-                                    title="حذف الموظف"
-                                    className="rounded p-1 text-danger hover:bg-danger/40 transition-colors"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        );
-                      },
-                    },
-                  ]}
-                />
-              </div>
-            )}
-          </section>
-
-          {/* Staff Roles & Permissions Matrix Overview */}
-          <section className="rounded-xl border border-line-strong bg-primary/60 p-4 shadow-sm">
-            <h3 className="text-xs font-bold text-muted mb-3 flex items-center gap-2">
-              <Shield className="h-4 w-4 text-success" />
-              مصفوفة الأدوار الوظيفية وعزل الصلاحيات في المنصة (Platform RBAC Rules)
-            </h3>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {staffRoles.map((roleDef) => (
-                <div key={roleDef.role} className="rounded-lg border border-line-strong bg-primary/50 p-3">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-bold text-muted">{roleDef.title}</span>
-                    <span className="text-[10px] text-muted font-mono">{roleDef.role}</span>
-                  </div>
-                  <p className="text-[11px] text-muted leading-relaxed">{roleDef.description}</p>
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
+        <AdminStaffTab
+          staffSearch={staffSearch}
+          setStaffSearch={setStaffSearch}
+          staffRoleFilter={staffRoleFilter}
+          setStaffRoleFilter={setStaffRoleFilter}
+          canManageStaff={canManageStaff}
+          canDeleteStaff={canDeleteStaff}
+          openStaffModal={openStaffModal}
+          staffLoading={staffLoading}
+          staffList={staffList}
+          staffRoles={staffRoles}
+          roleBadgeStyle={ROLE_BADGE_STYLE}
+          inputClass={inputClass}
+          formatDateTime={formatDateTime}
+          handleToggleStaffActive={handleToggleStaffActive}
+          handleDeleteStaff={handleDeleteStaff}
+        />
       )}
 
       {/* TAB 2: TENANT ADMIN MANAGEMENT */}
       {activeTab === 'TENANTS' && (
-        <div className="space-y-5">
-          {/* Tenant Selector & Actions Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line-strong bg-primary/80 p-3.5 shadow-sm">
-            <div className="flex items-center gap-3 flex-1 min-w-[280px]">
-              <Building2 className="h-5 w-5 text-success shrink-0" />
-              <div className="flex-1 max-w-md">
-                <label className="block text-[11px] font-bold text-muted mb-1">اختر الشركة العميلة:</label>
-                <select
-                  value={selectedTenantId}
-                  onChange={(e) => setSelectedTenantId(e.target.value)}
-                  className={`${inputClass} text-xs font-bold`}
-                >
-                  {tenants.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.id}) — {t.status}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {canManageTenantUsers && (
-              <Button
-                size="sm"
-                disabled={!selectedTenantId}
-                onClick={() => openTenantUserModal()}
-                leadingIcon={<UserPlus className="h-4 w-4" />}
-              >
-                إضافة مستخدم للعميل
-              </Button>
-            )}
-          </div>
-
-          {/* Tenant Users Table */}
-          <section className="overflow-hidden rounded-xl border border-line-strong bg-primary/70 shadow-sm">
-            <header className="border-b border-line-strong px-4 py-3 bg-primary/40 flex items-center justify-between">
-              <div>
-                <h3 className="text-xs font-bold text-muted">
-                  مستخدمو نظام ERP للشركة المحددة ({tenantUsers.length} مستخدمين)
-                </h3>
-                <p className="text-[10.5px] text-muted">
-                  إدارة أدوار وحسابات موظفي المتجر أو المصنع التابع للعميل.
-                </p>
-              </div>
-            </header>
-
-            {tenantUsersLoading ? (
-              <div className="py-16 text-center text-sm font-semibold text-muted">
-                <RefreshCw className="inline-block h-5 w-5 animate-spin mb-2" />
-                <p>جارٍ تحميل مستخدمي العميل...</p>
-              </div>
-            ) : tenantUsers.length === 0 ? (
-              <EmptyState
-                icon={<Users className="h-6 w-6 text-muted" />}
-                title="لا يوجد مستخدمون مسجلون لهذا العميل"
-                description="يمكنك إنشاء مستخدم جديد وتعيين دوره (مدير، محاسب، مبيعات، كاشير، إلخ)."
-              />
-            ) : (
-              <div className="overflow-x-auto">
-                <DataTable
-                  ariaLabel="مستخدمو العميل"
-                  rows={tenantUsers}
-                  rowKey={(user) => user.id}
-                  minWidth={800}
-                  columns={[
-                    { key: 'name', header: 'اسم المستخدم', render: (user) => <span className="text-xs font-bold text-muted">{user.fullName}</span> },
-                    { key: 'login', header: 'اسم الدخول / البريد', render: (user) => <span className="text-xs text-muted">{user.email || user.username || '—'}</span> },
-                    { key: 'phone', header: 'رقم الهاتف', render: (user) => <span className="text-xs text-muted">{user.phone || '—'}</span> },
-                    { key: 'role', header: 'الدور في ERP', render: (user) => <span className="inline-flex rounded-md bg-primary border border-line-strong px-2.5 py-0.5 text-xs font-bold text-muted">{user.role}</span> },
-                    {
-                      key: 'prov', header: 'حالة التوفير',
-                      render: (user) => (
-                        <span title={user.lastError || user.identityUserId || ''}>
-                          {provisioningBadge(user.provisioningStatus)}
-                        </span>
-                      ),
-                    },
-                    {
-                      key: 'status', header: 'الحالة',
-                      render: (user) => (
-                        <span className={`inline-flex items-center gap-1 text-[11px] font-bold ${
-                          user.status === 'ACTIVE' ? 'text-success' : user.status === 'INVITED' ? 'text-warning' : 'text-danger'
-                        }`}>
-                          {user.status === 'ACTIVE' ? 'نشط' : user.status === 'INVITED' ? 'في انتظار التفعيل' : 'معطل'}
-                        </span>
-                      ),
-                    },
-                    {
-                      key: 'actions', header: 'الإجراءات', align: 'center',
-                      render: (user) => (
-                        <div className="flex items-center justify-center gap-1.5">
-                          {canManageTenantUsers && (
-                            <>
-                              <button
-                                onClick={() => openTenantUserModal(user)}
-                                title="تعديل المستخدم"
-                                className="rounded p-1 text-muted hover:bg-primary hover:text-muted"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                onClick={() => handleToggleTenantUserActive(user)}
-                                title={user.status === 'ACTIVE' ? 'تعطيل الحساب' : 'تنشيط الحساب'}
-                                className={`rounded p-1 ${
-                                  user.status === 'ACTIVE' ? 'text-warning hover:bg-warning/40' : 'text-success hover:bg-success/40'
-                                }`}
-                              >
-                                {user.status === 'ACTIVE' ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-                              </button>
-                              <button
-                                onClick={() => handleDeleteTenantUser(user)}
-                                title="حذف المستخدم"
-                                className="rounded p-1 text-danger hover:bg-danger/40"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      ),
-                    },
-                  ]}
-                />
-              </div>
-            )}
-          </section>
-        </div>
+        <AdminTenantsTab
+          tenants={tenants}
+          selectedTenantId={selectedTenantId}
+          setSelectedTenantId={setSelectedTenantId}
+          canManageTenantUsers={canManageTenantUsers}
+          openTenantUserModal={openTenantUserModal}
+          tenantUsersLoading={tenantUsersLoading}
+          tenantUsers={tenantUsers}
+          inputClass={inputClass}
+          provisioningBadge={provisioningBadge}
+          handleToggleTenantUserActive={handleToggleTenantUserActive}
+          handleDeleteTenantUser={handleDeleteTenantUser}
+        />
       )}
 
       {/* TAB 3: ALL TENANT USERS MONITORING */}

@@ -15,6 +15,7 @@ interface DashboardHeaderProps {
   isRefreshing: boolean;
   onRefresh: () => void;
   description?: React.ReactNode;
+  actions?: React.ReactNode;
 }
 
 export const DashboardHeader: React.FC<DashboardHeaderProps> = ({
@@ -24,6 +25,7 @@ export const DashboardHeader: React.FC<DashboardHeaderProps> = ({
   isRefreshing,
   onRefresh,
   description,
+  actions,
 }) => {
   const el = useActivityElements('/dashboard');
   const branchAccess = useMemo(() => new BranchAccessService(), []);
@@ -92,6 +94,7 @@ export const DashboardHeader: React.FC<DashboardHeaderProps> = ({
         eyebrow={labelFor('header-eyebrow', (name) => `سيراميسيس / متابعة ${name}`, 'سيراميسيس / مركز المتابعة')}
         title={labelFor('header-title', (name) => `لوحة ${name}`, 'لوحة المعلومات')}
         description={description ?? <>{labelFor('header-description', (name) => `ملخص حركة ${name} والمؤشرات الرئيسية`, 'ملخص حركة المعرض والمؤشرات الرئيسية')} <span className="mx-1">·</span>{today}</>}
+        actions={actions}
       />
 
       <section

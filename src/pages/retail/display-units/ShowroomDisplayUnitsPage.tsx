@@ -10,7 +10,6 @@ import { useToast } from '../../../components/ui/Toast';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { ProductService } from '../../../services/domains/products/ProductService';
 import {
-  ShowroomDisplayService,
   UNIT_STATUS_LABEL,
   UNIT_TYPE_LABEL,
   type DisplayUnit,
@@ -69,7 +68,7 @@ export const ShowroomDisplayUnitsPage: React.FC = () => {
     if (!canView) return;
     load();
     try {
-      setProducts(new ProductService().getAllProducts().map((p: any) => ({ id: p.id, name: p.name })));
+      setProducts(new ProductService().getProductOptions());
     } catch { /* product picker is optional */ }
   }, [canView, load]);
 

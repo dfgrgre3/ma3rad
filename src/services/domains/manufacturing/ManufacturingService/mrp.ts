@@ -2,7 +2,11 @@ import { v4 as uuidv4 } from 'uuid';
 import type { ManufacturingContext } from './context';
 import type { BomsModule } from './boms';
 import type { ProductionOrdersModule } from './productionOrders';
-import type { CreateMpsEntryDTO, MpsEntry, PurchaseSuggestion } from './types';
+import type {
+  CreateMpsEntryDTO, MpsEntry, PurchaseSuggestion,
+  MrpLotRule, MrpNetMaterial, MrpPeg, MrpPlannedOrder, MrpProductPolicy,
+  MrpRunParams, MrpRunRecord, MrpRunResult,
+} from './types';
 import { PurchaseRequestService, type RequestPriority } from '../../purchases/PurchaseRequestService';
 import { PurchaseOrderService } from '../../purchases/PurchaseOrderService';
 import { assertDate } from './shared';
@@ -798,6 +802,371 @@ export class MrpModule {
     }
 
     return { weeks: horizon, buckets, mpsEntries };
+  }
+
+  // ------------------------------------------------------------------
+  // Multi-level MRP: make-vs-buy, lot sizing, safety stock, open supply,
+  // pegging and persisted run records.
+  // ------------------------------------------------------------------
+
+  private readonly LOT_RULES: MrpLotRule[] = ['LOT_FOR_LOT', 'FIXED_QTY', 'MIN_MAX_MULTIPLE'];
+
+  public getProductPolicies(): MrpProductPolicy[] {
+    this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.bom.view']);
+    this.boms.ensureMrpSchema();
+    return this.ctx.db.query<any>(
+      `SELECT product_id AS productId, lot_rule AS lotRule, fixed_qty AS fixedQty, min_qty AS minQty,
+              max_qty AS maxQty, multiple_qty AS multipleQty, COALESCE(safety_stock, 0) AS safetyStock
+       FROM mrp_product_policies`
+    ).map((r: any) => ({
+      productId: r.productId,
+      lotRule: (this.LOT_RULES.includes(r.lotRule) ? r.lotRule : 'LOT_FOR_LOT') as MrpLotRule,
+      fixedQty: r.fixedQty ?? null, minQty: r.minQty ?? null, maxQty: r.maxQty ?? null,
+      multipleQty: r.multipleQty ?? null, safetyStock: Number(r.safetyStock) || 0,
+    }));
+  }
+
+  /** Upsert lot-sizing rule + safety stock for a product. */
+  public setProductPolicy(input: Partial<MrpProductPolicy> & { productId: string }): MrpProductPolicy {
+    this.ctx.guardWrites();
+    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
+    this.boms.ensureMrpSchema();
+    if (!input.productId) throw new Error('يجب اختيار المنتج.');
+    const rule = input.lotRule || 'LOT_FOR_LOT';
+    if (!this.LOT_RULES.includes(rule)) throw new Error('قاعدة تحديد حجم الدفعة غير صالحة.');
+    const num = (v: unknown): number | null => {
+      if (v === null || v === undefined || v === '') return null;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0) throw new Error('قيم سياسة التخطيط يجب أن تكون أرقاماً غير سالبة.');
+      return n;
+    };
+    const fixedQty = num(input.fixedQty), minQty = num(input.minQty), maxQty = num(input.maxQty), multipleQty = num(input.multipleQty);
+    const safety = num(input.safetyStock) ?? 0;
+    if (rule === 'FIXED_QTY' && !(fixedQty && fixedQty > 0)) throw new Error('الكمية الثابتة مطلوبة لهذه القاعدة.');
+    if (minQty != null && maxQty != null && maxQty > 0 && minQty > maxQty) throw new Error('الحد الأدنى يجب ألا يتجاوز الحد الأقصى.');
+    if (!this.ctx.db.query<{ id: string }>(`SELECT id FROM products WHERE id = ?`, [input.productId])[0]) {
+      throw new Error('المنتج المحدد غير موجود.');
+    }
+    this.ctx.db.run(
+      `INSERT INTO mrp_product_policies (product_id, lot_rule, fixed_qty, min_qty, max_qty, multiple_qty, safety_stock, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(product_id) DO UPDATE SET lot_rule = excluded.lot_rule, fixed_qty = excluded.fixed_qty,
+         min_qty = excluded.min_qty, max_qty = excluded.max_qty, multiple_qty = excluded.multiple_qty,
+         safety_stock = excluded.safety_stock, updated_at = excluded.updated_at`,
+      [input.productId, rule, fixedQty, minQty, maxQty, multipleQty, safety, new Date().toISOString()]
+    );
+    this.ctx.audit('تحديث سياسة تخطيط MRP', input.productId, { rule, fixedQty, minQty, maxQty, multipleQty, safety });
+    return { productId: input.productId, lotRule: rule, fixedQty, minQty, maxQty, multipleQty, safetyStock: safety };
+  }
+
+  /** Split a net requirement into lots according to the policy. */
+  private lotSize(net: number, policy: MrpProductPolicy | undefined): number[] {
+    if (net <= 0) return [];
+    const rule = policy?.lotRule || 'LOT_FOR_LOT';
+    if (rule === 'FIXED_QTY' && policy?.fixedQty && policy.fixedQty > 0) {
+      const count = Math.ceil(net / policy.fixedQty - 1e-9);
+      return Array.from({ length: count }, () => round3(policy.fixedQty!));
+    }
+    if (rule === 'MIN_MAX_MULTIPLE' && policy) {
+      let q = net;
+      if (policy.minQty && q < policy.minQty) q = policy.minQty;
+      if (policy.multipleQty && policy.multipleQty > 0) q = Math.ceil(q / policy.multipleQty - 1e-9) * policy.multipleQty;
+      if (policy.maxQty && policy.maxQty > 0 && q > policy.maxQty) {
+        const lots: number[] = [];
+        let rest = q;
+        while (rest > 1e-9) { const l = Math.min(rest, policy.maxQty); lots.push(round3(l)); rest -= l; }
+        return lots;
+      }
+      return [round3(q)];
+    }
+    return [round3(net)];
+  }
+
+  /**
+   * Multi-level MRP run. Demand (uncovered sales items + OPEN MPS) is exploded
+   * level by level: phantom lines are exploded through; non-phantom
+   * manufactured sub-assemblies are netted against stock (minus safety stock)
+   * and open production orders, lot-sized, and emitted as child planned
+   * orders; purchased components are netted against stock, safety stock and
+   * open purchase orders. Every row carries pegging back to its demand.
+   * `persist` stores the run record (id, date, site, params, snapshot).
+   */
+  public runMultiLevelMrp(params: MrpRunParams = {}, persist = true): MrpRunRecord {
+    const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.bom.view']);
+    if (persist) { this.ctx.guardWrites(); }
+    this.boms.ensureMrpSchema();
+    const includeMps = params.includeMps !== false;
+    const useOpenPo = params.includeOpenPurchaseOrders !== false;
+    const useOpenProd = params.includeOpenProductionOrders !== false;
+    const siteId = params.siteId;
+
+    const policies = new Map(this.getProductPolicies().map((p) => [p.productId, p]));
+    const productNames = new Map<string, { name: string; leadTimeDays: number }>();
+    const productInfo = (id: string) => {
+      if (!productNames.has(id)) {
+        const row = this.ctx.db.query<{ name: string; lead: number | null }>(
+          `SELECT name, lead_time_days AS lead FROM products WHERE id = ?`, [id])[0];
+        productNames.set(id, { name: row?.name || id, leadTimeDays: Number(row?.lead ?? 7) });
+      }
+      return productNames.get(id)!;
+    };
+    const minusDays = (date: string | null, days: number): string | null => {
+      if (!date || days <= 0) return date;
+      const d = new Date(`${date}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() - Math.ceil(days));
+      return d.toISOString().slice(0, 10);
+    };
+    const routingDays = (bomId: string, quantity: number): number => {
+      const perCenter = new Map<string, number>();
+      for (const op of this.boms.loadBomOperations(bomId)) {
+        const wc = this.ctx.db.query<{ capacityPerDay: number }>(
+          `SELECT capacity_per_day AS capacityPerDay FROM work_centers WHERE id = ?`, [op.workCenterId])[0];
+        const dailyMinutes = Math.max(1, (Number(wc?.capacityPerDay) || 0) * 60) || 480;
+        perCenter.set(op.workCenterId, (perCenter.get(op.workCenterId) || 0) + ((Number(op.minutesPerUnit) || 0) * quantity) / dailyMinutes);
+      }
+      return Math.max(0, ...perCenter.values());
+    };
+
+    // Supply pools consumed as the explosion proceeds (first-come demand order).
+    const stockUsed = new Map<string, number>();
+    const stockOf = (productId: string, warehouseId: string | null): number => {
+      const row = warehouseId
+        ? this.ctx.db.query<{ q: number }>(
+            `SELECT COALESCE(quantity_m2,0) - COALESCE(reserved_m2,0) AS q FROM warehouse_stock WHERE warehouse_id = ? AND product_id = ?`,
+            [warehouseId, productId])[0]
+        : undefined;
+      return Math.max(0, Number(row?.q || 0));
+    };
+    const openProd = new Map<string, number>();
+    if (useOpenProd) {
+      for (const r of this.ctx.db.query<{ productId: string; qty: number }>(
+        `SELECT product_id AS productId, COALESCE(SUM(quantity - COALESCE(produced_qty, 0)), 0) AS qty
+         FROM production_orders WHERE status IN ('PLANNED','RELEASED','IN_PROGRESS') GROUP BY product_id`
+      )) openProd.set(r.productId, Math.max(0, Number(r.qty) || 0));
+    }
+    const openPo = new Map<string, number>();
+    if (useOpenPo) {
+      try {
+        for (const r of this.ctx.db.query<{ productId: string; warehouseId: string; qty: number }>(
+          `SELECT i.product_id AS productId, po.warehouse_id AS warehouseId,
+                  COALESCE(SUM(i.quantity_m2 - COALESCE(i.received_m2, 0)), 0) AS qty
+           FROM purchase_order_items i JOIN purchase_orders po ON po.id = i.purchase_order_id
+           WHERE po.status IN ('SENT','CONFIRMED','PARTIAL')
+           GROUP BY i.product_id, po.warehouse_id`
+        )) openPo.set(`${r.productId}|${r.warehouseId}`, Math.max(0, Number(r.qty) || 0));
+      } catch { /* purchasing tables unavailable */ }
+    }
+
+    const plannedOrders: MrpPlannedOrder[] = [];
+    const gross = new Map<string, {
+      productId: string; warehouseId: string; qty: number; neededBys: string[]; pegs: Map<string, MrpPeg>;
+    }>();
+    let seq = 0;
+
+    const explode = (
+      bomId: string, qty: number, warehouseId: string | null, neededBy: string | null,
+      parentPlanId: string | null, level: number, pegs: MrpPeg[], trail: Set<string>
+    ) => {
+      if (trail.has(bomId)) throw new Error('تعذر تفجير قائمة المواد: توجد دورة بين قوائم المواد (BOM).');
+      trail.add(bomId);
+      for (const line of this.boms.getBomLevelLines(bomId)) {
+        const need = line.unitQty * qty;
+        if (need <= 0) continue;
+        if (line.subBomId && line.isPhantom) {
+          explode(line.subBomId, need, warehouseId, neededBy, parentPlanId, level, pegs, trail);
+        } else if (line.subBomId) {
+          // Make: net against stock above safety + open production orders.
+          const pid = line.componentProductId;
+          const policy = policies.get(pid);
+          const skey = `${pid}|${warehouseId}`;
+          const stockAvail = Math.max(0, stockOf(pid, warehouseId) - (policy?.safetyStock || 0) - (stockUsed.get(skey) || 0));
+          const fromStock = Math.min(need, stockAvail);
+          stockUsed.set(skey, (stockUsed.get(skey) || 0) + fromStock);
+          const prodAvail = openProd.get(pid) || 0;
+          const fromOpen = Math.min(need - fromStock, prodAvail);
+          openProd.set(pid, prodAvail - fromOpen);
+          // Safety stock replenishment is realised by netting stock above the floor only.
+          const net = need - fromStock - fromOpen;
+          for (const lot of this.lotSize(net, policy)) {
+            const planId = `plan_${++seq}`;
+            const startBy = minusDays(neededBy, routingDays(line.subBomId, lot));
+            plannedOrders.push({
+              planId, parentPlanId, level, productId: pid, productName: productInfo(pid).name,
+              bomId: line.subBomId, quantity: lot, grossQty: round3(need),
+              onHandCovered: round3(fromStock), openOrdersCovered: round3(fromOpen),
+              warehouseId, neededBy, startBy,
+              pegging: [...pegs, ...(parentPlanId ? [{ kind: 'PARENT' as const, ref: parentPlanId, label: `أمر أب ${parentPlanId}` }] : [])],
+            });
+            explode(line.subBomId, lot, warehouseId, startBy || neededBy, planId, level + 1, pegs, trail);
+          }
+        } else if (warehouseId) {
+          const key = `${line.componentProductId}|${warehouseId}`;
+          const g = gross.get(key) || { productId: line.componentProductId, warehouseId, qty: 0, neededBys: [] as string[], pegs: new Map<string, MrpPeg>() };
+          g.qty += need;
+          if (neededBy) g.neededBys.push(neededBy);
+          for (const p of pegs) g.pegs.set(`${p.kind}:${p.ref}`, p);
+          gross.set(key, g);
+        }
+      }
+      trail.delete(bomId);
+    };
+
+    // Demand: uncovered sales items.
+    const candidates = this.orders.getSalesOrderProductionCandidates(siteId);
+    const orderIds = [...new Set(candidates.map((c) => c.salesOrderId))];
+    const orderMeta = new Map<string, { warehouseId: string | null; neededBy: string | null }>();
+    if (orderIds.length > 0) {
+      const scope = this.ctx.branchAccess.sqlScope('so.branch_id', undefined, actor);
+      for (const row of this.ctx.db.query<any>(
+        `SELECT so.id, so.warehouse_id AS warehouseId, so.date AS neededBy FROM orders so
+         WHERE so.id IN (${orderIds.map(() => '?').join(',')}) AND ${scope.clause}`,
+        [...orderIds, ...scope.params]
+      )) orderMeta.set(row.id, { warehouseId: row.warehouseId || null, neededBy: row.neededBy || null });
+    }
+    const topLevel = (productId: string, bomId: string, qty: number, wh: string | null, neededBy: string | null, peg: MrpPeg, orderItemId?: string) => {
+      if (qty <= 0) return;
+      const planId = `plan_${++seq}`;
+      const startBy = minusDays(neededBy, routingDays(bomId, qty));
+      plannedOrders.push({
+        planId, parentPlanId: null, level: 0, productId, productName: productInfo(productId).name,
+        bomId, quantity: round3(qty), grossQty: round3(qty), onHandCovered: 0, openOrdersCovered: 0,
+        warehouseId: wh, neededBy, startBy, pegging: [peg], orderItemId: orderItemId ?? null,
+      });
+      explode(bomId, qty, wh, startBy || neededBy, planId, 1, [peg], new Set());
+    };
+    for (const c of candidates) {
+      const meta = orderMeta.get(c.salesOrderId);
+      topLevel(c.productId, c.bomId, Number(c.quantity) || 0, meta?.warehouseId ?? null, meta?.neededBy ?? null,
+        { kind: 'SALES', ref: c.salesOrderNumber, label: `أمر بيع ${c.salesOrderNumber}${c.customerName ? ` — ${c.customerName}` : ''}` }, c.orderItemId);
+    }
+    if (includeMps) {
+      for (const e of this.getMpsEntries('OPEN', siteId)) {
+        if (!e.bomId) continue;
+        topLevel(e.productId, e.bomId, Number(e.quantity) || 0, e.warehouseId, e.needDate,
+          { kind: 'MPS', ref: e.id, label: `MPS ${e.productName || e.productId}` });
+      }
+    }
+
+    // Net purchased components.
+    const materials: MrpNetMaterial[] = [];
+    for (const g of gross.values()) {
+      const policy = policies.get(g.productId);
+      const safety = policy?.safetyStock || 0;
+      const skey = `${g.productId}|${g.warehouseId}`;
+      const onHand = stockOf(g.productId, g.warehouseId);
+      const usable = Math.max(0, onHand - safety - (stockUsed.get(skey) || 0));
+      const fromStock = Math.min(g.qty, usable);
+      stockUsed.set(skey, (stockUsed.get(skey) || 0) + fromStock);
+      const poAvail = openPo.get(skey) || 0;
+      const fromPo = Math.min(g.qty - fromStock, poAvail);
+      openPo.set(skey, poAvail - fromPo);
+      const net = g.qty - fromStock - fromPo;
+      if (net <= 1e-9) continue;
+      const planned = this.lotSize(net, policy).reduce((a, b) => a + b, 0);
+      const info = productInfo(g.productId);
+      const neededBy = g.neededBys.length ? [...g.neededBys].sort()[0] : null;
+      materials.push({
+        componentProductId: g.productId, componentName: info.name, warehouseId: g.warehouseId,
+        grossQty: round3(g.qty), onHandQty: round3(onHand), safetyStock: safety,
+        openPoQty: round3(fromPo), netQty: round3(net), plannedQty: round3(planned),
+        lotRule: policy?.lotRule || 'LOT_FOR_LOT', neededBy, leadTimeDays: info.leadTimeDays,
+        orderByDate: minusDays(neededBy, info.leadTimeDays), pegging: [...g.pegs.values()],
+      });
+    }
+    materials.sort((a, b) => (a.orderByDate || '9999').localeCompare(b.orderByDate || '9999'));
+
+    const result: MrpRunResult = { plannedOrders, materials };
+    const now = new Date().toISOString();
+    const record: MrpRunRecord = {
+      id: `mrprun_${uuidv4().replace(/-/g, '').slice(0, 12)}`,
+      runDate: localDateString(), siteId: siteId?.trim() || null, params,
+      plannedOrdersCount: plannedOrders.length, materialNeedsCount: materials.length,
+      createdBy: actor.id, createdAt: now, result,
+    };
+    if (persist) {
+      this.ctx.db.run(
+        `INSERT INTO mrp_runs (id, run_date, site_id, params, result, planned_orders_count, material_needs_count, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [record.id, record.runDate, record.siteId, JSON.stringify(params), JSON.stringify(result),
+         record.plannedOrdersCount, record.materialNeedsCount, actor.id, now]
+      );
+      this.ctx.audit('تشغيل MRP متعدد المستويات', record.id, { planned: record.plannedOrdersCount, materials: record.materialNeedsCount });
+    }
+    return record;
+  }
+
+  /** Saved MRP runs (newest first), without the heavy snapshot. */
+  public listMrpRuns(limit = 30): MrpRunRecord[] {
+    this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.bom.view']);
+    this.boms.ensureMrpSchema();
+    return this.ctx.db.query<any>(
+      `SELECT id, run_date AS runDate, site_id AS siteId, params, planned_orders_count AS plannedOrdersCount,
+              material_needs_count AS materialNeedsCount, created_by AS createdBy, created_at AS createdAt
+       FROM mrp_runs ORDER BY created_at DESC LIMIT ?`, [Math.min(200, Math.max(1, Math.floor(limit)))]
+    ).map((r: any) => ({ ...r, params: this.safeJson(r.params, {}) }));
+  }
+
+  public getMrpRun(id: string): MrpRunRecord {
+    this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.bom.view']);
+    this.boms.ensureMrpSchema();
+    const r = this.ctx.db.query<any>(
+      `SELECT id, run_date AS runDate, site_id AS siteId, params, result, planned_orders_count AS plannedOrdersCount,
+              material_needs_count AS materialNeedsCount, created_by AS createdBy, created_at AS createdAt
+       FROM mrp_runs WHERE id = ?`, [id])[0];
+    if (!r) throw new Error('سجل تشغيل MRP غير موجود.');
+    return { ...r, params: this.safeJson(r.params, {}), result: this.safeJson(r.result, undefined) };
+  }
+
+  private safeJson<T>(raw: unknown, fallback: T): T {
+    try { return raw ? JSON.parse(String(raw)) : fallback; } catch { return fallback; }
+  }
+
+  /**
+   * Convert the planned orders of a saved run into real PLANNED production
+   * orders, parents before children. Children carry parent_order_id and
+   * peg_ref (demand label) so the order tree can be traced.
+   */
+  public createProductionOrdersFromRun(runId: string, input?: { priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'; siteId?: string }): {
+    created: Array<{ planId: string; orderId: string; orderNumber: string; parentOrderId: string | null }>;
+    skipped: Array<{ planId: string; reason: string }>;
+  } {
+    this.ctx.guardWrites();
+    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
+    this.boms.ensureMrpSchema();
+    const run = this.getMrpRun(runId);
+    const plans = run.result?.plannedOrders || [];
+    const created: Array<{ planId: string; orderId: string; orderNumber: string; parentOrderId: string | null }> = [];
+    const skipped: Array<{ planId: string; reason: string }> = [];
+    const orderByPlan = new Map<string, string>();
+    for (const plan of [...plans].sort((a, b) => a.level - b.level)) {
+      if (plan.parentPlanId && !orderByPlan.has(plan.parentPlanId)) {
+        skipped.push({ planId: plan.planId, reason: 'تعذر إنشاء الأمر الأب.' });
+        continue;
+      }
+      try {
+        const peg = plan.pegging.filter((p) => p.kind !== 'PARENT').map((p) => p.label).join(' | ');
+        const dueDate = plan.neededBy || undefined;
+        const common = {
+          priority: input?.priority || 'MEDIUM' as const, warehouseId: plan.warehouseId || undefined,
+          siteId: input?.siteId || run.siteId || undefined,
+          startDate: plan.startBy && (!dueDate || plan.startBy <= dueDate) ? plan.startBy : undefined,
+          dueDate,
+          notes: `MRP ${run.id}${peg ? ` — ${peg}` : ''}`,
+        };
+        const order = plan.orderItemId
+          ? this.orders.createProductionOrderFromSalesItem(plan.orderItemId, { ...common, bomId: plan.bomId, quantity: plan.quantity })
+          : this.orders.createProductionOrder({ productId: plan.productId, bomId: plan.bomId, quantity: plan.quantity, ...common });
+        const parentOrderId = plan.parentPlanId ? orderByPlan.get(plan.parentPlanId)! : null;
+        this.ctx.db.run(`UPDATE production_orders SET parent_order_id = ?, peg_ref = ? WHERE id = ?`,
+          [parentOrderId, peg || null, order.id]);
+        orderByPlan.set(plan.planId, order.id);
+        created.push({ planId: plan.planId, orderId: order.id, orderNumber: order.orderNumber, parentOrderId });
+      } catch (error: any) {
+        skipped.push({ planId: plan.planId, reason: error?.message || String(error) });
+      }
+    }
+    this.ctx.audit('تحويل تشغيل MRP إلى أوامر إنتاج متعددة المستويات', runId, { created: created.length, skipped: skipped.length });
+    return { created, skipped };
   }
 }
 

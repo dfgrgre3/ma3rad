@@ -1,8 +1,28 @@
 import type { ManufacturingContext } from './context';
-import type { DowntimeType, OeeAnalyticsOptions, OeeAnalyticsResult, OeeWorkCenterRow } from './types';
+import { v4 as uuidv4 } from 'uuid';
+import { ensureOeeDepthSchema } from './downtime';
+import {
+  SIX_BIG_LOSSES,
+  type DowntimeType, type IdealCycleTimeRow, type OeeAnalyticsOptions, type OeeAnalyticsRangeOptions,
+  type OeeAnalyticsResult, type OeeLossesResult, type OeeReliabilityRow, type OeeSettings,
+  type OeeTrendPoint, type OeeWorkCenterRow, type SetIdealCycleTimeDTO, type SixBigLoss,
+} from './types';
 import { addLocalDays, localDateString } from '../../../../utils/shared/date';
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
+export const DEFAULT_OEE_SETTINGS: OeeSettings = { targetPercent: 65, warnPercent: 40 };
+
+/** Default downtime-type -> six-big-losses mapping (reason codes may override). */
+const TYPE_TO_LOSS: Record<string, SixBigLoss> = {
+  BREAKDOWN: 'BREAKDOWN',
+  PLANNED_MAINTENANCE: 'SETUP_ADJUSTMENT',
+  CHANGEOVER: 'SETUP_ADJUSTMENT',
+  QUALITY: 'MINOR_STOPS',
+  OPERATOR: 'MINOR_STOPS',
+  OTHER: 'MINOR_STOPS',
+  UNSPECIFIED: 'MINOR_STOPS',
+};
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Parse ISO-ish timestamps ('YYYY-MM-DDTHH:MM:SS.sssZ' or 'YYYY-MM-DD HH:MM'). */
@@ -45,6 +65,7 @@ export class OeeModule {
 
   public getOeeAnalytics(options: OeeAnalyticsOptions = {}): OeeAnalyticsResult {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
+    ensureOeeDepthSchema(this.ctx.db);
     const to = options.to || localDateString();
     const from = options.from || localDateString(addLocalDays(new Date(`${to}T00:00:00`), -29));
     if (!DATE_RE.test(from) || !DATE_RE.test(to) || to < from) {
@@ -85,6 +106,157 @@ export class OeeModule {
         `والأداء من معدل الدورة المثالية مقابل الإنتاج الفعلي، والجودة من تسجيلات ` +
         `ورديات الإنتاج أو فحوصات الجودة. ${measurable} من ${rows.length} مركز لديه بيانات كافية.`,
     };
+  }
+
+  // ── Ideal cycle time master ──────────────────────────────────────────
+  public getIdealCycleTimes(workCenterId?: string): IdealCycleTimeRow[] {
+    this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
+    ensureOeeDepthSchema(this.ctx.db);
+    return this.ctx.db.query<IdealCycleTimeRow>(
+      `SELECT i.id, i.product_id AS productId, p.name AS productName, i.work_center_id AS workCenterId,
+              w.name AS workCenterName, i.ideal_cycle_minutes AS idealCycleMinutes, i.updated_at AS updatedAt
+       FROM ideal_cycle_times i
+       LEFT JOIN products p ON p.id = i.product_id
+       LEFT JOIN work_centers w ON w.id = i.work_center_id
+       ${workCenterId ? 'WHERE i.work_center_id = ?' : ''}
+       ORDER BY w.name, p.name`,
+      workCenterId ? [workCenterId] : []
+    );
+  }
+
+  public setIdealCycleTime(input: SetIdealCycleTimeDTO): IdealCycleTimeRow {
+    this.ctx.guardWrites();
+    this.ctx.requireAny(['manufacturing.manage']);
+    ensureOeeDepthSchema(this.ctx.db);
+    const minutes = Number(input.idealCycleMinutes);
+    if (!input.productId || !input.workCenterId) throw new Error('المنتج ومركز العمل مطلوبان.');
+    if (!Number.isFinite(minutes) || minutes <= 0) throw new Error('زمن الدورة المثالية يجب أن يكون أكبر من صفر.');
+    if (!this.ctx.db.query(`SELECT id FROM work_centers WHERE id = ?`, [input.workCenterId])[0]) throw new Error('مركز العمل غير موجود.');
+    if (!this.ctx.db.query(`SELECT id FROM products WHERE id = ?`, [input.productId])[0]) throw new Error('المنتج غير موجود.');
+    const now = new Date().toISOString();
+    const existing = this.ctx.db.query<{ id: string }>(
+      `SELECT id FROM ideal_cycle_times WHERE product_id = ? AND work_center_id = ?`, [input.productId, input.workCenterId])[0];
+    const id = existing?.id || `ict_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    if (existing) {
+      this.ctx.db.run(`UPDATE ideal_cycle_times SET ideal_cycle_minutes = ?, updated_at = ? WHERE id = ?`, [minutes, now, id]);
+    } else {
+      this.ctx.db.run(
+        `INSERT INTO ideal_cycle_times (id, product_id, work_center_id, ideal_cycle_minutes, updated_at) VALUES (?, ?, ?, ?, ?)`,
+        [id, input.productId, input.workCenterId, minutes, now]);
+    }
+    this.ctx.audit('تحديث زمن الدورة المثالية', id, { ...input });
+    return this.getIdealCycleTimes().find((r) => r.id === id)!;
+  }
+
+  public deleteIdealCycleTime(id: string): void {
+    this.ctx.guardWrites();
+    this.ctx.requireAny(['manufacturing.manage']);
+    ensureOeeDepthSchema(this.ctx.db);
+    this.ctx.db.run(`DELETE FROM ideal_cycle_times WHERE id = ?`, [id]);
+    this.ctx.audit('حذف زمن الدورة المثالية', id, {});
+  }
+
+  // ── Target / thresholds ──────────────────────────────────────────────
+  public getOeeSettings(): OeeSettings {
+    this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
+    ensureOeeDepthSchema(this.ctx.db);
+    try {
+      const rows = this.ctx.db.query<{ key: string; value: string }>(
+        `SELECT key, value FROM manufacturing_oee_settings WHERE key IN ('target','warn')`);
+      const read = (k: string, fallback: number) => {
+        const n = Number(rows.find((r) => r.key === k)?.value);
+        return Number.isFinite(n) && n > 0 && n <= 100 ? n : fallback;
+      };
+      const target = read('target', DEFAULT_OEE_SETTINGS.targetPercent);
+      const warn = Math.min(read('warn', DEFAULT_OEE_SETTINGS.warnPercent), target);
+      return { targetPercent: target, warnPercent: warn };
+    } catch {
+      return { ...DEFAULT_OEE_SETTINGS };
+    }
+  }
+
+  public saveOeeSettings(input: OeeSettings): OeeSettings {
+    this.ctx.guardWrites();
+    this.ctx.requireAny(['manufacturing.manage']);
+    ensureOeeDepthSchema(this.ctx.db);
+    const target = Number(input.targetPercent);
+    const warn = Number(input.warnPercent);
+    if (![target, warn].every((n) => Number.isFinite(n) && n > 0 && n <= 100) || warn > target) {
+      throw new Error('نسب OEE غير صالحة: يجب أن يكون حد التحذير ≤ المستهدف وكلاهما بين 1 و100.');
+    }
+    for (const [key, value] of [['target', target], ['warn', warn]] as const) {
+      this.ctx.db.run(`INSERT OR REPLACE INTO manufacturing_oee_settings (key, value) VALUES (?, ?)`, [key, String(value)]);
+    }
+    this.ctx.audit('تحديث مستهدف OEE', 'oee_settings', { target, warn });
+    return { targetPercent: target, warnPercent: warn };
+  }
+
+  // ── Six big losses (Pareto) ──────────────────────────────────────────
+  public getOeeLosses(options: OeeAnalyticsOptions = {}): OeeLossesResult {
+    const result = this.getOeeAnalytics(options);
+    const totals = new Map<SixBigLoss, number>(SIX_BIG_LOSSES.map((l) => [l, 0]));
+    for (const row of result.centers) {
+      for (const l of row.lossesByCategory || []) totals.set(l.loss, (totals.get(l.loss) || 0) + l.minutes);
+    }
+    const total = [...totals.values()].reduce((a, b) => a + b, 0);
+    let cumulative = 0;
+    const rows = [...totals.entries()]
+      .map(([loss, minutes]) => ({ loss, minutes: round2(minutes) }))
+      .sort((a, b) => b.minutes - a.minutes)
+      .map((r) => {
+        const percent = total > 0 ? round2((r.minutes / total) * 100) : 0;
+        cumulative = Math.min(100, round2(cumulative + percent));
+        return { ...r, percent, cumulativePercent: cumulative };
+      });
+    return { period: result.period, totalMinutes: round2(total), rows };
+  }
+
+  // ── MTBF / MTTR per machine ──────────────────────────────────────────
+  public getOeeReliability(options: OeeAnalyticsOptions = {}): OeeReliabilityRow[] {
+    const result = this.getOeeAnalytics(options);
+    return result.centers.map((row) => {
+      const b = row.downtimeByType?.find((t) => t.type === 'BREAKDOWN');
+      const failures = b?.events || 0;
+      const breakdownMinutes = b?.minutes || 0;
+      const operating = Math.max(0, (row.plannedMinutes || 0) - breakdownMinutes);
+      return {
+        workCenterId: row.workCenterId, code: row.code, name: row.name,
+        failures, breakdownMinutes,
+        mtbfMinutes: failures > 0 ? round2(operating / failures) : null,
+        mttrMinutes: failures > 0 ? round2(breakdownMinutes / failures) : null,
+      };
+    });
+  }
+
+  // ── OEE trend (daily / weekly buckets) ───────────────────────────────
+  public getOeeTrend(options: OeeAnalyticsRangeOptions = {}): OeeTrendPoint[] {
+    this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
+    const to = options.to || localDateString();
+    const from = options.from || localDateString(addLocalDays(new Date(`${to}T00:00:00`), -29));
+    if (!DATE_RE.test(from) || !DATE_RE.test(to) || to < from) throw new Error('فترة تحليل OEE غير صالحة.');
+    const step = options.granularity === 'WEEK' ? 7 : 1;
+    const avg = (vals: Array<number | null>) => {
+      const v = vals.filter((x): x is number => x !== null && x !== undefined);
+      return v.length ? round2(v.reduce((a, b) => a + b, 0) / v.length) : null;
+    };
+    const points: OeeTrendPoint[] = [];
+    let cursor = new Date(`${from}T00:00:00`);
+    for (let i = 0; i < 120; i++) {
+      const start = localDateString(cursor);
+      if (start > to) break;
+      const endCandidate = localDateString(addLocalDays(cursor, step - 1));
+      const end = endCandidate > to ? to : endCandidate;
+      const { centers } = this.getOeeAnalytics({ from: start, to: end, workCenterId: options.workCenterId, siteId: options.siteId });
+      points.push({
+        from: start, to: end, label: start === end ? start : `${start} ← ${end}`,
+        oeePercent: avg(centers.map((c) => c.oeePercent)),
+        availabilityPercent: avg(centers.map((c) => c.availabilityPercent)),
+        performancePercent: avg(centers.map((c) => c.performancePercent)),
+        qualityPercent: avg(centers.map((c) => c.qualityPercent)),
+      });
+      cursor = addLocalDays(cursor, step);
+    }
+    return points;
   }
 
   private computeCenterRow(
@@ -133,19 +305,53 @@ export class OeeModule {
       [center.id, fromTs, toTs]
     )[0];
     const cycleQty = Number(cycle?.qty || 0);
-    const idealCycleMinutes = cycleQty > 0 ? Number(cycle?.plannedMin || 0) / cycleQty : null;
+    let idealCycleMinutes = cycleQty > 0 ? Number(cycle?.plannedMin || 0) / cycleQty : null;
+    let idealCycleSource: OeeWorkCenterRow['idealCycleSource'] = idealCycleMinutes !== null ? 'ORDERS' : null;
+    try {
+      // Ideal cycle master (product × work center) wins over the planned-minutes derivation.
+      const master = this.ctx.db.query<{ qty: number; weighted: number }>(
+        `SELECT COALESCE(SUM(t.qty),0) AS qty, COALESCE(SUM(t.qty * t.cyc),0) AS weighted FROM (
+           SELECT o.product_id, SUM(o.quantity) AS qty, MAX(i.ideal_cycle_minutes) AS cyc
+           FROM production_orders o
+           JOIN ideal_cycle_times i ON i.product_id = o.product_id AND i.work_center_id = ?
+           WHERE o.status != 'CANCELLED'
+             AND EXISTS (SELECT 1 FROM production_order_operations op
+                         WHERE op.order_id = o.id AND op.work_center_id = ?
+                           AND COALESCE(op.completed_at, op.started_at, op.created_at, o.created_at) BETWEEN ? AND ?)
+           GROUP BY o.product_id
+         ) t`,
+        [center.id, center.id, fromTs, toTs]
+      )[0];
+      if (master && Number(master.qty) > 0) {
+        idealCycleMinutes = Number(master.weighted) / Number(master.qty);
+        idealCycleSource = 'MASTER';
+      } else {
+        // No orders in the window: use the plain average of master entries for the center.
+        const anyMaster = this.ctx.db.query<{ avg: number | null }>(
+          `SELECT AVG(ideal_cycle_minutes) AS avg FROM ideal_cycle_times WHERE work_center_id = ?`, [center.id])[0];
+        if (anyMaster?.avg && idealCycleMinutes === null) {
+          idealCycleMinutes = Number(anyMaster.avg);
+          idealCycleSource = 'MASTER';
+        }
+      }
+    } catch { /* master table unavailable: keep derived value */ }
 
     const plannedMinutes = scheduledMinutes > 0 ? scheduledMinutes : plannedLoad;
     const plannedSource: OeeWorkCenterRow['plannedSource'] =
       scheduledMinutes > 0 ? 'SHIFT_SCHEDULE' : plannedLoad > 0 ? 'PLANNED_LOAD' : 'NONE';
 
     // ── Downtime overlapped with the window ──────────────────────────────
+    const lossAgg = new Map<SixBigLoss, number>();
+    const addLoss = (loss: SixBigLoss, minutes: number) => lossAgg.set(loss, (lossAgg.get(loss) || 0) + minutes);
     const downtimeRows = this.ctx.db.query<{
-      minutes: number; reason: string | null; downtimeType: string | null;
+      minutes: number; reason: string | null; downtimeType: string | null; codeLoss: string | null;
       started_at: string | null; ended_at: string | null; created_at: string | null;
     }>(
-      `SELECT minutes, reason, downtime_type AS downtimeType, started_at, ended_at, created_at
-       FROM manufacturing_downtime WHERE work_center_id = ?`,
+      `SELECT d.minutes, d.reason, d.downtime_type AS downtimeType, c.loss_category AS codeLoss,
+              d.started_at, d.ended_at, d.created_at
+       FROM manufacturing_downtime d
+       LEFT JOIN downtime_reason_codes c ON c.id = d.reason_code_id
+       WHERE d.work_center_id = ?`,
       [center.id]
     );
     let downtimeMinutes = 0;
@@ -158,6 +364,10 @@ export class OeeModule {
       const minutes = overlapMinutes(start, end, winStart, winEnd);
       if (minutes <= 0) continue;
       downtimeMinutes += minutes;
+      addLoss(
+        (row.codeLoss && SIX_BIG_LOSSES.includes(row.codeLoss as SixBigLoss) ? row.codeLoss : TYPE_TO_LOSS[row.downtimeType || 'OTHER'] || 'MINOR_STOPS') as SixBigLoss,
+        minutes
+      );
       const reason = row.reason?.trim() || 'غير مصنّف';
       const agg = reasonAgg.get(reason) || { minutes: 0, events: 0 };
       agg.minutes += minutes;
@@ -184,6 +394,7 @@ export class OeeModule {
     const shiftDownMinutes = Number(shiftDown?.minutes || 0);
     downtimeMinutes += shiftDownMinutes;
     if (shiftDownMinutes > 0) {
+      addLoss('MINOR_STOPS', shiftDownMinutes);
       const tagg = typeAgg.get('UNSPECIFIED') || { minutes: 0, events: 0 };
       tagg.minutes += shiftDownMinutes;
       tagg.events += 1;
@@ -203,6 +414,7 @@ export class OeeModule {
     for (const row of telemDown) {
       const minutes = Number(row.minutes) || 0;
       downtimeMinutes += minutes;
+      addLoss(row.status === 'BREAKDOWN' ? 'BREAKDOWN' : row.status === 'MAINTENANCE' ? 'SETUP_ADJUSTMENT' : 'MINOR_STOPS', minutes);
       const reason = row.reason?.trim() || 'توقف مُبلَّغ من الماكينة';
       const ragg = reasonAgg.get(reason) || { minutes: 0, events: 0 };
       ragg.minutes += minutes;
@@ -370,6 +582,16 @@ export class OeeModule {
       ? round2((availability / 100) * (Math.min(performancePercent, 100) / 100) * (qualityPercent / 100) * 100)
       : null;
 
+    // Speed loss and reject time are expressed in minutes against the ideal cycle.
+    if (idealCycleMinutes !== null && totalCount > 0) {
+      const speedLoss = runMinutes - idealCycleMinutes * totalCount;
+      if (speedLoss > 0) addLoss('REDUCED_SPEED', speedLoss);
+      if (scrapCount > 0) addLoss('PRODUCTION_REJECTS', idealCycleMinutes * scrapCount);
+    }
+    const lossesByCategory = [...lossAgg.entries()]
+      .map(([loss, minutes]) => ({ loss, minutes: round2(minutes) }))
+      .filter((l) => l.minutes > 0);
+
     const downtimeReasons = [...reasonAgg.entries()]
       .map(([reason, agg]) => ({ reason, minutes: round2(agg.minutes), events: agg.events }))
       .sort((a, b) => b.minutes - a.minutes)
@@ -408,6 +630,8 @@ export class OeeModule {
       scrapCount: round2(scrapCount),
       countSource,
       idealCycleMinutes: idealCycleMinutes === null ? null : round2(idealCycleMinutes),
+      idealCycleSource,
+      lossesByCategory,
       actualMinutes: round2(actualLoad),
       downtimeMinutes: round2(downtimeMinutes),
       availabilityPercent: availability,

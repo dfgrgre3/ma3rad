@@ -298,22 +298,22 @@ export const DashboardPage: React.FC = () => {
           lastSyncedAt={lastUpdated}
           isRefreshing={refreshingOverview}
           onRefresh={refresh}
+          actions={(
+            <button
+              type="button"
+              onClick={() => setCustomizeOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#d9d9d9] bg-surface px-2.5 py-1.5 text-[11px] font-bold text-[#4d4d4d] shadow-sm transition hover:border-[#0078d4] hover:text-[#0078d4] dark:border-[#3d3d3d] dark:bg-[#2b2b2b] dark:text-[#c8c8c8]"
+            >
+              <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+              {isCustomActivity
+                ? `تخصيص لوحة ${activityName}`
+                : dashboardElements['customize-button']?.label ?? 'تخصيص'}
+            </button>
+          )}
         />
 
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <DashboardSectionNav activeTab={effectiveTab} onSelectSection={selectSection} sections={visibleSections} />
-          </div>
-          <button
-            type="button"
-            onClick={() => setCustomizeOpen(true)}
-            className="mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#d9d9d9] bg-surface px-2.5 py-1.5 text-[11px] font-bold text-[#4d4d4d] shadow-sm transition hover:border-[#0078d4] hover:text-[#0078d4] dark:border-[#3d3d3d] dark:bg-[#2b2b2b] dark:text-[#c8c8c8]"
-          >
-            <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
-            {isCustomActivity
-              ? `تخصيص لوحة ${activityName}`
-              : dashboardElements['customize-button']?.label ?? 'تخصيص'}
-          </button>
+        <div className="min-w-0">
+          <DashboardSectionNav activeTab={effectiveTab} onSelectSection={selectSection} sections={visibleSections} />
         </div>
 
         {visibleSections.filter((section) => section.id !== 'all').map((section) => {

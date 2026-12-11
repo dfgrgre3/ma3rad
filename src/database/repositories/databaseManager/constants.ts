@@ -226,7 +226,7 @@ const REPLICA_WRITE_RE = new RegExp(
   'i',
 );
 
-const SETTINGS_WRITE_RE = /^\s*(INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+["\[]?system_settings["\]]?(?=[\s(]|$)/i;
+const SETTINGS_WRITE_RE = /^\s*(INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+["[]?system_settings["\]]?(?=[\s(]|$)/i;
 
 /**
  * `system_settings` keys a client replica may write: device-local keys survive a snapshot import

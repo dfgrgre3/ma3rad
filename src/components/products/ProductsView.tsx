@@ -138,7 +138,7 @@ export const ProductsView: React.FC = () => {
       setBrands(brandService.getAllBrands());
       setWarehouses(inventoryService.getAllWarehouses());
       try {
-        setSupplierOptions(new SupplierService().getAllSuppliers(undefined, true).map((s) => ({ id: s.id, name: s.name })));
+        setSupplierOptions(new SupplierService().getSupplierOptions(true));
       } catch {
         setSupplierOptions([]);
       }

@@ -31,6 +31,19 @@ export class SupplierService {
     return this.fetchSuppliersAsync(search, includeInactive);
   }
 
+  public getSupplierOptions(includeInactive = false): Array<{ id: string; name: string }> {
+    this.requireSuppliersDirectory();
+    const scope = this.branchAccess.companyScope('company_id');
+    const activeFilter = includeInactive ? '' : ' AND is_active = 1';
+    return this.db.query<{ id: string; name: string }>(
+      `SELECT id, name
+       FROM suppliers
+       WHERE ${scope.clause}${activeFilter}
+       ORDER BY name ASC`,
+      scope.params,
+    );
+  }
+
   public getSupplierById(id: string): Supplier | null {
     this.requireSuppliersView();
     return this.readSupplier(id);

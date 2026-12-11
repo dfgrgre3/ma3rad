@@ -12,7 +12,6 @@ import { ProjectControlsPanel } from '../../../components/projects/ProjectContro
 import { ProductService } from '../../../services/domains/products/ProductService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
-import type { Product } from '../../../types';
 import { useBusinessProfileMeta, useBusinessTerm } from '../../../hooks/domains/config/useBusinessTerm';
 import { OperationalFieldService, type OperationalFieldDefinition } from '../../../services/domains/products/OperationalFieldService';
 import { OperationalFieldsSummary } from '../../../components/products/OperationalFieldsSummary';
@@ -50,7 +49,7 @@ export const ProjectDetailPage: React.FC = () => {
   const [project, setProject] = useState<Project | null>(null);
   const [units, setUnits] = useState<ProjectUnit[]>([]);
   const [products, setProducts] = useState<ProjectProduct[]>([]);
-  const [catalog, setCatalog] = useState<Product[]>([]);
+  const [catalog, setCatalog] = useState<ReturnType<ProductService['getProductOptions']>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<'units' | 'products' | 'controls' | 'info'>('units');
@@ -71,7 +70,7 @@ export const ProjectDetailPage: React.FC = () => {
       setOperationalFieldValues(fieldService.getRecordValues('projects', id));
       setUnits(service.getUnits(id));
       setProducts(service.getProjectProducts(id));
-      setCatalog(new ProductService().getAllProducts());
+      setCatalog(new ProductService().getProductOptions());
       setError(null);
     } catch (e: any) {
       setError(e?.message || 'تعذر تحميل بيانات المشروع.');

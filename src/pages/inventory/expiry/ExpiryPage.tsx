@@ -12,7 +12,7 @@ import { useToast } from '../../../components/ui/Toast';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { ProductService } from '../../../services/domains/products/ProductService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
-import type { Product, Warehouse } from '../../../types';
+import type { Warehouse } from '../../../types';
 import { ExpiryService, type ExpiryLot } from '../../../services/domains/inventory/ExpiryService';
 import { useActivityControlHidden } from '../../../hooks/domains/config/useActivityUi';
 import { LoadingState } from '../../../components/ui/StateViews';
@@ -30,7 +30,7 @@ export const ExpiryPage: React.FC = () => {
 
   const [lots, setLots] = useState<ExpiryLot[]>([]);
   const [stats, setStats] = useState<ReturnType<ExpiryService['getDashboardStats']> | null>(null);
-  const [products, setProducts] = useState<Product[]>([]);
+  const [products, setProducts] = useState<ReturnType<ProductService['getProductOptions']>>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [trackedProducts, setTrackedProducts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,7 +50,7 @@ export const ExpiryPage: React.FC = () => {
       setLots(service.getLots(filter === 'all' ? undefined : { status: filter }));
       setStats(service.getDashboardStats());
       setTrackedProducts(service.getExpiryTrackedProducts());
-      setProducts(can('products.view') ? new ProductService().getAllProducts() : []);
+      setProducts(can('products.view') ? new ProductService().getProductOptions() : []);
       setWarehouses(can('inventory.view') ? new InventoryService().getAllWarehouses() : []);
     } catch (e: any) {
       toast.error('تعذر تحميل بيانات الصلاحية', e?.message);

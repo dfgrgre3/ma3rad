@@ -29,7 +29,7 @@ export const SupportAccessBanner: React.FC<{ onEnd: () => void }> = ({ onEnd }) 
   return (
     <div
       role="alert"
-      className="fixed inset-x-0 top-0 z-[10000] flex flex-wrap items-center justify-center gap-3 bg-amber-500 px-4 py-1.5 text-xs font-bold text-black shadow"
+      className="fixed inset-x-0 top-0 z-[10000] flex flex-wrap items-center justify-center gap-3 bg-warning px-4 py-1.5 text-xs font-bold text-black shadow"
     >
       <span>
         جلسة دعم فني: {ctx.staffName || ctx.staffId} يعمل الآن بحساب «{ctx.username || ctx.tenantUserId}» — تنتهي خلال {mm}:{ss}

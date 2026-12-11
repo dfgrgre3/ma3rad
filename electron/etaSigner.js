@@ -54,7 +54,7 @@ async function buildCadesSignature({ canonical, certDer, signBytes, signingTime 
   const pkijs = require('pkijs');
   const asn1js = require('asn1js');
   const content = Buffer.from(canonical, 'utf8');
-  const cert = pkijs.Certificate.fromBER(certDer.buffer.slice(certDer.byteOffset, certDer.byteOffset + certDer.byteLength));
+  const cert = pkijs.Certificate.fromBER(new Uint8Array(certDer).buffer);
 
   const attrs = [
     new pkijs.Attribute({ type: OID.contentType, values: [new asn1js.ObjectIdentifier({ value: OID.data })] }),
@@ -105,7 +105,8 @@ async function buildCadesSignature({ canonical, certDer, signBytes, signingTime 
 /** Returns the document with `signatures` attached (any previous signature is replaced). */
 async function signEtaDocument(document, signer) {
   if (!document || typeof document !== 'object') throw new Error('مستند ETA غير صالح للتوقيع.');
-  const { signatures: _ignored, ...unsigned } = document;
+  const unsigned = { ...document };
+  delete unsigned.signatures;
   const value = await buildCadesSignature({
     canonical: canonicalize(unsigned),
     certDer: await signer.getCertificate(),
@@ -117,7 +118,10 @@ async function signEtaDocument(document, signer) {
 // ── PKCS#11 token access (requires vendor driver + optional `pkcs11js`) ───────
 
 function loadPkcs11() {
-  try { return require('pkcs11js'); } catch {
+  try {
+    // @ts-expect-error optional native peer dependency
+    return require('pkcs11js');
+  } catch {
     throw new Error('وحدة pkcs11js غير مثبتة. ثبّتها (npm i pkcs11js) مع تعريف التوكن من الجهة المصدرة للشهادة.');
   }
 }

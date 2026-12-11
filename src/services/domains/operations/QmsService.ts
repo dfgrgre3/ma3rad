@@ -1041,6 +1041,20 @@ export class QmsService {
     }));
   }
 
+  /** Read-only: measured values of one plan characteristic (by id, or legacy rows matched by name), oldest first. */
+  public getCharacteristicReadings(planCharacteristicId: string, from?: string, to?: string): Array<{ id: string; value: number; createdAt: string; refType: string; refId: string }> {
+    this.actor();
+    const ch = this.db.query<any>(`SELECT name FROM qms_plan_characteristics WHERE id = ?`, [planCharacteristicId])[0];
+    if (!ch) return [];
+    const params: any[] = [planCharacteristicId, ch.name];
+    let where = `r.measured_value IS NOT NULL AND (r.plan_characteristic_id = ? OR (r.plan_characteristic_id IS NULL AND r.characteristic = ?))`;
+    if (from) { where += ` AND r.created_at >= ?`; params.push(from); }
+    if (to) { where += ` AND r.created_at <= ?`; params.push(to.length <= 10 ? `${to}T23:59:59.999Z` : to); }
+    const rows = this.db.query<any>(
+      `SELECT r.id, r.measured_value, r.created_at, r.ref_type, r.ref_id FROM qms_readings r WHERE ${where} ORDER BY r.created_at, r.id`, params);
+    return rows.map((r) => ({ id: r.id, value: Number(r.measuredValue), createdAt: r.createdAt, refType: r.refType, refId: r.refId }));
+  }
+
   // ═══ Page 43 — Final inspection helpers ════════════════════════════════════
 
   public getFinalQueue(): { holds: any[]; pendingChecks: any[] } {

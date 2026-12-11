@@ -18,6 +18,39 @@ export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
     catch (error: any) { toast.error(error?.message || 'تعذر تنفيذ الإجراء.'); }
   };
 
+  // Multi-level MRP (runs, pegging, lot-sizing policy). Facade methods are optional-called.
+  const svc = service as any;
+  const [runs, setRuns] = React.useState<any[]>([]);
+  const [activeRun, setActiveRun] = React.useState<any | null>(null);
+  const [policy, setPolicy] = React.useState({ productId: '', lotRule: 'LOT_FOR_LOT', fixedQty: '', minQty: '', maxQty: '', multipleQty: '', safetyStock: '' });
+  const loadRuns = React.useCallback(() => {
+    try { setRuns(typeof svc.listMrpRuns === 'function' ? (svc.listMrpRuns(30) || []) : []); } catch { setRuns([]); }
+  }, [svc]);
+  React.useEffect(() => { loadRuns(); }, [loadRuns]);
+  const runMultiLevel = async () => {
+    try {
+      const rec = await svc.runMultiLevelMrp({ siteId: siteId || undefined }, true);
+      setActiveRun(rec);
+      loadRuns();
+      toast.success('تم تشغيل MRP متعدد المستويات وحفظ السجل.');
+    } catch (error: any) { toast.error(error?.message || 'تعذر تشغيل MRP.'); }
+  };
+  const openRun = async (id: string) => {
+    try { setActiveRun(await svc.getMrpRun(id)); } catch (error: any) { toast.error(error?.message || 'تعذر فتح السجل.'); }
+  };
+  const savePolicy = (event: React.FormEvent) => {
+    event.preventDefault();
+    run(() => svc.setProductPolicy({
+      productId: policy.productId, lotRule: policy.lotRule,
+      fixedQty: policy.fixedQty, minQty: policy.minQty, maxQty: policy.maxQty,
+      multipleQty: policy.multipleQty, safetyStock: policy.safetyStock || 0,
+    }), 'تم حفظ سياسة التخطيط للمنتج.');
+  };
+  const LOT_LABEL: Record<string, string> = { LOT_FOR_LOT: 'دفعة بدفعة', FIXED_QTY: 'كمية ثابتة', MIN_MAX_MULTIPLE: 'حد أدنى/أقصى/مضاعف' };
+  const pegText = (pegs: any[] = []) => pegs.filter((p) => p.kind !== 'PARENT').map((p) => p.label).join('، ') || '—';
+  const runPlanned: any[] = activeRun?.result?.plannedOrders || [];
+  const runMaterials: any[] = activeRun?.result?.materials || [];
+
   const planned = data.mrp?.plannedProduction || [];
   const needs = data.mrp?.materialNeeds || [];
   const mpsEntries = data.mpsEntries || [];
@@ -66,6 +99,11 @@ export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
             </button>
           </>
         )}
+        {canManage && typeof svc.runMultiLevelMrp === 'function' && (
+          <button className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white" onClick={runMultiLevel}>
+            تشغيل MRP متعدد المستويات
+          </button>
+        )}
         {canManage && needs.length > 0 && (
           <button
             className="rounded-lg bg-success px-3 py-1.5 text-xs font-bold text-white"
@@ -91,6 +129,95 @@ export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
           >
             أوامر شراء مجمعة حسب المورد
           </button>
+        )}
+      </div>
+
+
+      <div className="rounded-xl border border-line bg-surface p-3">
+        <h3 className="mb-1 text-sm font-black text-ink">سجل تشغيلات MRP متعدد المستويات</h3>
+        <p className="mb-2 text-[11px] text-muted">البنود الفرعية غير الوهمية (Phantom) تُنتج بأوامر إنتاج فرعية مرتبطة بالأمر الأب؛ التسوية تراعي المخزون الآمن وأوامر الشراء والإنتاج المفتوحة وقواعد حجم الدفعة.</p>
+        <DataTable
+          ariaLabel="سجل تشغيلات MRP"
+          rows={runs}
+          rowKey={(row: any) => row.id}
+          columns={[
+            { key: 'date', header: 'التاريخ', render: (row: any) => <span className="font-mono text-xs">{row.runDate}</span> },
+            { key: 'site', header: 'المصنع', render: (row: any) => row.siteId ? ((sites || []).find((s) => s.id === row.siteId)?.name || row.siteId) : 'كل المواقع' },
+            { key: 'planned', header: 'أوامر مخططة', render: (row: any) => row.plannedOrdersCount },
+            { key: 'mat', header: 'احتياجات مواد', render: (row: any) => row.materialNeedsCount },
+            {
+              key: 'action', header: '',
+              render: (row: any) => (
+                <span className="flex gap-1">
+                  <button className="rounded bg-surface-sunken px-2 py-0.5 text-xs" onClick={() => openRun(row.id)}>عرض</button>
+                  {canManage && (
+                    <button className="rounded bg-primary px-2 py-0.5 text-xs text-white"
+                      onClick={() => run(async () => {
+                        const r = await svc.createProductionOrdersFromRun(row.id, { siteId: siteId || undefined });
+                        if (r.skipped?.length) toast.error(`تعذر إنشاء ${r.skipped.length} أمر: ${r.skipped[0].reason}`);
+                      }, 'تم إنشاء أوامر الإنتاج المتعددة المستويات.')}>
+                      إنشاء أوامر إنتاج
+                    </button>
+                  )}
+                </span>
+              ),
+            },
+          ]}
+          emptyTitle="لا توجد تشغيلات محفوظة."
+        />
+        {activeRun && (
+          <div className="mt-3 space-y-3 border-t border-line pt-3">
+            <h4 className="text-xs font-black text-ink">تفاصيل التشغيل {activeRun.runDate} — التتبع (Pegging)</h4>
+            <DataTable
+              ariaLabel="الأوامر المخططة متعددة المستويات"
+              rows={runPlanned}
+              rowKey={(row: any) => row.planId}
+              columns={[
+                { key: 'product', header: 'المنتج', render: (row: any) => <span style={{ paddingInlineStart: `${row.level * 16}px` }}>{row.level > 0 ? '↳ ' : ''}{row.productName}</span> },
+                { key: 'level', header: 'المستوى', render: (row: any) => row.level },
+                { key: 'qty', header: 'الكمية', render: (row: any) => row.quantity },
+                { key: 'cov', header: 'مغطى (مخزون / أوامر مفتوحة)', render: (row: any) => `${row.onHandCovered} / ${row.openOrdersCovered}` },
+                { key: 'start', header: 'أحدث بدء', render: (row: any) => row.startBy || '—' },
+                { key: 'need', header: 'مطلوب بحلول', render: (row: any) => row.neededBy || '—' },
+                { key: 'peg', header: 'المصدر (طلب ← أمر)', render: (row: any) => <span className="text-xs text-muted">{pegText(row.pegging)}{row.parentPlanId ? ` ← ${runPlanned.find((p: any) => p.planId === row.parentPlanId)?.productName || ''}` : ''}</span> },
+              ]}
+              emptyTitle="لا توجد أوامر مخططة في هذا التشغيل."
+            />
+            <DataTable
+              ariaLabel="احتياجات المواد المصافاة"
+              rows={runMaterials}
+              rowKey={(row: any) => `${row.componentProductId}|${row.warehouseId}`}
+              columns={[
+                { key: 'c', header: 'المادة', render: (row: any) => row.componentName },
+                { key: 'g', header: 'الإجمالي', render: (row: any) => row.grossQty },
+                { key: 'oh', header: 'المخزون', render: (row: any) => row.onHandQty },
+                { key: 'ss', header: 'مخزون الأمان', render: (row: any) => row.safetyStock },
+                { key: 'po', header: 'أوامر شراء مفتوحة', render: (row: any) => row.openPoQty },
+                { key: 'n', header: 'الصافي', render: (row: any) => <b className="text-danger">{row.netQty}</b> },
+                { key: 'p', header: 'المخطط (بعد الدفعة)', render: (row: any) => `${row.plannedQty} — ${LOT_LABEL[row.lotRule] || row.lotRule}` },
+                { key: 'ob', header: 'يُطلب قبل', render: (row: any) => row.orderByDate || '—' },
+                { key: 'peg', header: 'المصدر', render: (row: any) => <span className="text-xs text-muted">{pegText(row.pegging)}</span> },
+              ]}
+              emptyTitle="لا احتياجات مواد."
+            />
+          </div>
+        )}
+        {canManage && typeof svc.setProductPolicy === 'function' && (
+          <form onSubmit={savePolicy} className="mt-3 grid grid-cols-2 gap-2 border-t border-line pt-3 text-xs md:grid-cols-8">
+            <select required value={policy.productId} onChange={(e) => setPolicy({ ...policy, productId: e.target.value })} className="rounded-lg border border-line px-2 py-1.5 md:col-span-2">
+              <option value="">سياسة التخطيط: المنتج</option>
+              {(data.products || []).map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <select value={policy.lotRule} onChange={(e) => setPolicy({ ...policy, lotRule: e.target.value })} className="rounded-lg border border-line px-2 py-1.5">
+              {Object.entries(LOT_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            <input type="number" min="0" step="any" placeholder="كمية ثابتة" value={policy.fixedQty} onChange={(e) => setPolicy({ ...policy, fixedQty: e.target.value })} className="rounded-lg border border-line px-2 py-1.5" />
+            <input type="number" min="0" step="any" placeholder="حد أدنى" value={policy.minQty} onChange={(e) => setPolicy({ ...policy, minQty: e.target.value })} className="rounded-lg border border-line px-2 py-1.5" />
+            <input type="number" min="0" step="any" placeholder="حد أقصى" value={policy.maxQty} onChange={(e) => setPolicy({ ...policy, maxQty: e.target.value })} className="rounded-lg border border-line px-2 py-1.5" />
+            <input type="number" min="0" step="any" placeholder="مضاعف" value={policy.multipleQty} onChange={(e) => setPolicy({ ...policy, multipleQty: e.target.value })} className="rounded-lg border border-line px-2 py-1.5" />
+            <input type="number" min="0" step="any" placeholder="مخزون الأمان" value={policy.safetyStock} onChange={(e) => setPolicy({ ...policy, safetyStock: e.target.value })} className="rounded-lg border border-line px-2 py-1.5" />
+            <button type="submit" className="rounded-lg bg-primary px-3 py-1.5 font-bold text-white md:col-span-8">حفظ السياسة</button>
+          </form>
         )}
       </div>
 

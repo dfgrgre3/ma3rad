@@ -27,6 +27,11 @@ export interface ApprovalRequest {
   decisionHistory?: string;
 }
 
+export type PendingApprovalTask = Pick<
+  ApprovalRequest,
+  'id' | 'requestNumber' | 'requestType' | 'title' | 'priority' | 'requestedBy' | 'createdAt'
+>;
+
 export interface CreateApprovalRequestInput {
   requestType: ApprovalType;
   title: string;

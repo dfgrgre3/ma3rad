@@ -39,7 +39,7 @@ export const PlansTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =
   }, [qms]);
   useEffect(() => { reload(); }, [reload, refreshKey]);
   useEffect(() => {
-    try { setProducts(new ProductService().getAllProducts().map((p: any) => ({ id: p.id, name: p.name }))); } catch { setProducts([]); }
+    try { setProducts(new ProductService().getProductOptions()); } catch { setProducts([]); }
   }, []);
 
   const filtered = useMemo(() => plans.filter((p) => !stageFilter || p.stage === stageFilter), [plans, stageFilter]);

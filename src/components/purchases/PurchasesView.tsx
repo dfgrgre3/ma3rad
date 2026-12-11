@@ -32,7 +32,7 @@ import { OperationalFieldsFilter, matchesOperationalFieldFilters, type Operation
 import { PrintService } from '../../services/shared/PrintService';
 import { useSearchParams } from 'react-router-dom';
 import { ActivityGate } from '../ui/ActivityGate';
-import { useDocElements } from '../../hooks/domains/config/useActivityUi';
+import { useActivityElementHidden, useDocElements } from '../../hooks/domains/config/useActivityUi';
 import { usePurchasingActivityCopy, purchasingTpl } from '../../config/purchasingActivityCopy';
 
 const fmt = (n: number) => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n) || 0) + ' ج.م';
@@ -44,6 +44,9 @@ const getBoxesCount = (product: Product | undefined, quantity: number): number =
 
 export const PurchasesView: React.FC = () => {
   const purchaseDoc = useDocElements('/doc/purchase_invoice');
+  const hideColLanded = useActivityElementHidden('col-landed', '/purchases');
+  const hideColPaid = useActivityElementHidden('col-paid', '/purchases');
+  const hideColMatching = useActivityElementHidden('col-matching', '/purchases');
   const purchasingLabel = useBusinessTerm('modules.purchasing');
   const newPurchaseLabel = useBusinessTerm('actions.newPurchaseInvoice');
   const p = usePurchasingActivityCopy();
@@ -330,33 +333,33 @@ export const PurchasesView: React.FC = () => {
             { key: 'warehouse', header: p.colWarehouse, render: (inv: any) => inv.warehouseName },
             { key: 'date', header: p.colDate, render: (inv: any) => <span className="text-[var(--cerami-muted)]">{inv.date}</span> },
             { key: 'subtotal', header: p.invColGoodsTotal, render: (inv: any) => <span className="font-mono">{fmt(inv.subtotal)}</span> },
-            {
+            ...(!hideColLanded ? [{
               key: 'landed', header: p.invColLanded,
               render: (inv: any) => {
                 const landedTotal = Number(inv.landed_freight || 0) + Number(inv.landed_loading || 0) + Number(inv.landed_customs_taxes || 0) + Number(inv.landed_insurance || 0) + Number(inv.landed_other || 0) || Number(inv.shipping_cost || 0);
                 return <span className="font-mono font-bold text-[var(--cerami-text-secondary)]">{landedTotal > 0 ? fmt(landedTotal) : '0 ج'}</span>;
               },
-            },
+            }] : []),
             { key: 'total', header: p.invColFinalTotal, render: (inv: any) => <span className="font-black">{fmt(inv.total_amount)}</span> },
             ...(operationalFields.length > 0 ? [{
               key: 'activityFields', header: 'بيانات النشاط',
               render: (inv: any) => <OperationalFieldsChips fields={operationalFields} values={valuesByPurchase[inv.id]} />,
             }] : []),
-            {
+            ...(!hideColPaid ? [{
               key: 'paid', header: p.invColPaidRemaining,
               render: (inv: any) => {
                 const isPaid = inv.remaining_amount <= 0.01;
                 return <span className={`erp-badge ${isPaid ? 'erp-badge--success' : 'erp-badge--danger'}`}>{isPaid ? p.invPaidBadge : purchasingTpl(p.invRemainingBadgeTemplate, { amount: fmt(inv.remaining_amount) })}</span>;
               },
-            },
-            {
+            }] : []),
+            ...(!hideColMatching ? [{
               key: 'matching', header: p.invColMatching,
               render: (inv: any) => (
                 <span className={`erp-badge ${inv.matching_status === 'PRICE_VARIANCE' || inv.matching_status === 'QTY_VARIANCE' || inv.matching_status === 'BOTH_VARIANCE' ? 'erp-badge--warning' : 'erp-badge--success'}`}>
                   {inv.matching_status === 'BOTH_VARIANCE' ? p.invMatchBoth : inv.matching_status === 'PRICE_VARIANCE' ? p.invMatchPrice : inv.matching_status === 'QTY_VARIANCE' ? p.invMatchQty : p.invMatchOk}
                 </span>
               ),
-            },
+            }] : []),
             {
               key: 'details', header: p.invColDetails,
               render: (inv: any) => {

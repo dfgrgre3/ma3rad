@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { OperationsMaintenanceTab } from './components/operations/OperationsMaintenanceTab';
+import { OperationsNewJobModal } from './components/operations/OperationsNewJobModal';
 import {
   Activity,
   Play,
@@ -841,118 +843,31 @@ export const PlatformOperationsSettingsPage: React.FC = () => {
 
       {/* ─── TAB 5: Maintenance Windows ───────────────────────────────────────────── */}
       {activeTab === 'maintenance' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {maintenanceWindows.length === 0 ? (
-              <div className="col-span-full py-12 text-center bg-primary/30 rounded-lg border border-line-strong">
-                <EmptyState title="لا توجد نوافذ صيانة مجدولة حالياً" />
-              </div>
-            ) : (
-              maintenanceWindows.map((mw) => (
-                <div key={mw.id} className="bg-primary/60 p-4 rounded-lg border border-line-strong space-y-3">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <h4 className="font-semibold text-muted">{mw.title}</h4>
-                      <div className="text-xs text-muted mt-0.5">أنشئت بواسطة: {mw.createdBy}</div>
-                    </div>
-                    {getMaintStatusBadge(mw.status)}
-                  </div>
-                  {mw.description && <p className="text-xs text-muted leading-relaxed">{mw.description}</p>}
-                  <div className="bg-primary p-2.5 rounded border border-line-strong/80 text-xs space-y-1 text-muted">
-                    <div>من: <span className="font-semibold text-muted">{formatDateTime(mw.startsAt)}</span></div>
-                    <div>إلى: <span className="font-semibold text-muted">{formatDateTime(mw.endsAt)}</span></div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-muted mb-1">الخدمات المتأثرة:</div>
-                    <div className="flex flex-wrap gap-1">
-                      {mw.affectedServices.map((srv, idx) => (
-                        <span key={idx} className="px-2 py-0.5 rounded text-[11px] bg-primary text-muted font-mono">
-                          {srv}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  {mw.status === 'SCHEDULED' && canManageOperations && (
-                    <div className="pt-2 border-t border-line-strong/60 flex justify-end">
-                      <Button variant="danger" size="sm" onClick={() => handleCancelMaintenance(mw.id)}>
-                        <X className="w-3.5 h-3.5 ml-1" />
-                        إلغاء نافذة الصيانة
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+        <OperationsMaintenanceTab
+          maintenanceWindows={maintenanceWindows}
+          getMaintStatusBadge={getMaintStatusBadge}
+          formatDateTime={formatDateTime}
+          canManageOperations={canManageOperations}
+          handleCancelMaintenance={handleCancelMaintenance}
+        />
       )}
 
       {/* ─── Modals ───────────────────────────────────────────────────────────────── */}
       {/* Create Job Modal */}
       {newJobModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-primary border border-line-strong rounded-xl max-w-lg w-full p-6 space-y-4">
-            <h3 className="text-lg font-semibold text-muted">إنشاء مهمة تشغيل جديدة</h3>
-            <form onSubmit={handleCreateJob} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-muted mb-1">نوع العملية</label>
-                <select
-                  value={newJobType}
-                  onChange={(e) => setNewJobType(e.target.value)}
-                  className={`w-full ${inputClass}`}
-                >
-                  <option value="SCHEMA_MIGRATE">ترحيل مخطط قاعدة البيانات (SCHEMA_MIGRATE)</option>
-                  <option value="BACKUP">نسخ احتياطي شامل (BACKUP)</option>
-                  <option value="RESTORE">استرجاع نسخة احتياطية (RESTORE)</option>
-                  <option value="DEVICE_SYNC">إعادة مزامنة الأجهزة (DEVICE_SYNC)</option>
-                  <option value="DATA_EXPORT">تصدير بيانات (DATA_EXPORT)</option>
-                  <option value="BILLING_CHARGE">دورة فوترة واشتراكات (BILLING_CHARGE)</option>
-                  <option value="NOTIFICATION_BLAST">إرسال إشعارات جماعية (NOTIFICATION_BLAST)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-muted mb-1">العميل المستهدف (اختياري)</label>
-                <select
-                  value={newJobTenantId}
-                  onChange={(e) => setNewJobTenantId(e.target.value)}
-                  className={`w-full ${inputClass}`}
-                >
-                  <option value="">جميع العملاء / مستوى المنصة العام</option>
-                  {tenants.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-muted mb-1">الأولوية (1 الأعلى - 10 الأقل)</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="10"
-                  value={newJobPriority}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    setNewJobPriority(Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 5);
-                  }}
-                  className={`w-full ${inputClass}`}
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-line-strong">
-                <Button variant="secondary" type="button" onClick={() => setNewJobModalOpen(false)}>
-                  إلغاء
-                </Button>
-                <Button variant="primary" type="submit" disabled={!canManageOperations}>
-                  إدراج في الطابور
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <OperationsNewJobModal
+          newJobType={newJobType}
+          setNewJobType={setNewJobType}
+          newJobTenantId={newJobTenantId}
+          setNewJobTenantId={setNewJobTenantId}
+          newJobPriority={newJobPriority}
+          setNewJobPriority={setNewJobPriority}
+          tenants={tenants}
+          canManageOperations={canManageOperations}
+          handleCreateJob={handleCreateJob}
+          onClose={() => setNewJobModalOpen(false)}
+          inputClass={inputClass}
+        />
       )}
 
       {/* Create Maintenance Window Modal */}

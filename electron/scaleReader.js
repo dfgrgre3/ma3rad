@@ -16,6 +16,7 @@
 const net = require('node:net');
 
 const TO_KG = { kg: 1, g: 0.001, lb: 0.45359237, oz: 0.028349523125 };
+// eslint-disable-next-line no-control-regex
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/g;
 
 /** @returns {{ weightKg: number, stable: boolean|null, unit: string } | null} stable=null when the device gives no flag */
@@ -51,6 +52,7 @@ function collectStableWeight(stream, { timeoutMs = 5000, requiredRepeats = 3, de
 
     const onData = (chunk) => {
       buffer += chunk.toString('latin1');
+      // eslint-disable-next-line no-control-regex
       const parts = buffer.split(/[\r\n\x03]+/);
       buffer = parts.pop() ?? '';
       if (buffer.length > 512) buffer = '';
@@ -78,7 +80,11 @@ function loadSerial() {
   }
 }
 
-/** Opens the configured transport, reads one stable weight, always closes. */
+/**
+ * Opens the configured transport, reads one stable weight, always closes.
+ * @param {Record<string, any>} [config]
+ * @param {{ openStream?: (cfg: Record<string, any>) => Promise<any> }} [deps]
+ */
 async function readStableWeight(config = {}, { openStream } = {}) {
   const opts = {
     timeoutMs: Math.min(30000, Math.max(500, Number(config.timeoutMs) || 5000)),
@@ -101,7 +107,7 @@ async function readStableWeight(config = {}, { openStream } = {}) {
     if (!config.path) throw new Error('منفذ الميزان التسلسلي غير محدد.');
     stream = new SerialPort({
       path: String(config.path), baudRate: Number(config.baudRate) || 9600,
-      dataBits: Number(config.dataBits) || 8, parity: config.parity || 'none', stopBits: Number(config.stopBits) || 1,
+      dataBits: /** @type {5 | 6 | 7 | 8} */ (Number(config.dataBits) || 8), parity: config.parity || 'none', stopBits: /** @type {1 | 1.5 | 2} */ (Number(config.stopBits) || 1),
     });
     close = () => { try { if (stream.isOpen) stream.close(); } catch { /* already closed */ } };
   } else {

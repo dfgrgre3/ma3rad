@@ -5,7 +5,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ClipboardList, Eye, Ban, Banknote, Printer, Bike, UserRound, StickyNote, RotateCcw } from 'lucide-react';
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
-import { RestaurantRecipeService, type RestorableConsumption } from '../../../services/domains/restaurant/RestaurantRecipeService';
+import type { RestorableConsumption } from '../../../services/domains/restaurant/RestaurantRecipeService';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -102,7 +102,7 @@ export const RestaurantOrdersPage: React.FC = () => {
   const [delayOpen, setDelayOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
   const [customerId, setCustomerId] = useState('');
-  const customers = useMemo(() => { try { return new CustomerService().getAllCustomers(); } catch { return []; } }, []);
+  const customers = useMemo(() => { try { return new CustomerService().getCustomerOptions(); } catch { return []; } }, []);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [waiterFilter, setWaiterFilter] = useState('');
