@@ -121,15 +121,18 @@ export function useAdminUsersBase() {
     }
   };
 
-  const run = async (fn: () => Promise<unknown> | unknown, successMessage: string) => {
+  const run = async (
+    fn: () => unknown | Promise<unknown>,
+    success: string | ((result: unknown) => string)
+  ) => {
     setBusy(true);
     try {
-      await fn();
-      toast.success(successMessage);
-      setModal(null);
+      const result = await fn();
+      toast.success(typeof success === 'function' ? success(result) : success);
       load();
+      setModal(null);
     } catch (error: any) {
-      toast.error('تعذر تنفيذ العملية', error?.message || String(error));
+      toast.error('لم يتم تنفيذ العملية', error?.message || String(error));
     } finally {
       setBusy(false);
     }
@@ -176,23 +179,6 @@ export function useAdminUsersBase() {
       setModal('warehouse-scope');
     } catch (error: any) {
       toast.error('تعذر تحميل نطاق المخازن', error?.message || String(error));
-    }
-  };
-
-  const run = async (
-    fn: () => unknown | Promise<unknown>,
-    success: string | ((result: unknown) => string)
-  ) => {
-    setBusy(true);
-    try {
-      const result = await fn();
-      toast.success(typeof success === 'function' ? success(result) : success);
-      load();
-      setModal(null);
-    } catch (error: any) {
-      toast.error('لم يتم تنفيذ العملية', error?.message || String(error));
-    } finally {
-      setBusy(false);
     }
   };
 

@@ -12,6 +12,7 @@ import type {
   CreateMpsEntryDTO,
   CreateProductionLineDTO,
   CreateProductionOrderDTO,
+  CreateManufacturingRouteDTO,
   CreateProductionOrderFromSalesItemDTO,
   CreateQualityCheckDTO,
   CreateWorkCenterDTO,
@@ -29,6 +30,8 @@ import type {
   ProductionReceiptDetails,
   ProductionReceiptRow,
   ProductionOrderRelatedDocument,
+  ManufacturingRoute,
+  ManufacturingRouteOperation,
   QualityCheck,
   QualityDefectCode,
   OeeAnalyticsOptions,
@@ -53,6 +56,7 @@ import { ManufacturingContext } from './ManufacturingService/context';
 import { WorkCentersModule } from './ManufacturingService/workCenters';
 import { BomsModule } from './ManufacturingService/boms';
 import { ProductionOrdersModule } from './ManufacturingService/productionOrders';
+import { ManufacturingRoutesModule } from './ManufacturingService/routes';
 import { QualityModule } from './ManufacturingService/quality';
 import { MaintenanceModule } from './ManufacturingService/maintenance';
 import { CostingModule } from './ManufacturingService/costing';
@@ -106,7 +110,8 @@ export class ManufacturingService {
   private ctx = new ManufacturingContext();
   private workCenters = new WorkCentersModule(this.ctx);
   private boms = new BomsModule(this.ctx);
-  private orders = new ProductionOrdersModule(this.ctx, this.boms);
+  private routes = new ManufacturingRoutesModule(this.ctx);
+  private orders = new ProductionOrdersModule(this.ctx, this.boms, this.routes);
   private quality = new QualityModule(this.ctx, this.orders);
   private maintenance = new MaintenanceModule(this.ctx);
   private energy = new EnergyModule(this.ctx);
@@ -216,6 +221,38 @@ export class ManufacturingService {
   /** Explode a BOM into leaf-level material requirements for `quantity` units. */
   public getBomLeafRequirements(bomId: string, quantity = 1) {
     return this.boms.getBomLeafRequirements(bomId, quantity);
+  }
+
+  public getManufacturingRoutes(): ManufacturingRoute[] {
+    return this.routes.getManufacturingRoutes();
+  }
+
+  public getManufacturingRoute(id: string): ManufacturingRoute & { operations: ManufacturingRouteOperation[] } {
+    return this.routes.getManufacturingRoute(id);
+  }
+
+  public createManufacturingRoute(input: CreateManufacturingRouteDTO): ManufacturingRoute {
+    return this.routes.createManufacturingRoute(input);
+  }
+
+  public createManufacturingRouteRevision(id: string): ManufacturingRoute {
+    return this.routes.createManufacturingRouteRevision(id);
+  }
+
+  public setManufacturingRouteOperations(id: string, operations: BomOperationInput[]): ManufacturingRouteOperation[] {
+    return this.routes.setManufacturingRouteOperations(id, operations);
+  }
+
+  public approveManufacturingRoute(id: string): ManufacturingRoute {
+    return this.routes.approveManufacturingRoute(id);
+  }
+
+  public archiveManufacturingRoute(id: string): ManufacturingRoute {
+    return this.routes.archiveManufacturingRoute(id);
+  }
+
+  public assignManufacturingRouteToBom(bomId: string, routeId: string | null): void {
+    this.routes.assignManufacturingRouteToBom(bomId, routeId);
   }
 
   // ── Production orders ─────────────────────────────────────────────────────

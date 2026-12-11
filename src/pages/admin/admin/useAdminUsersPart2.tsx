@@ -95,7 +95,7 @@ export function useAdminUsersPart2(s: ReturnType<typeof useAdminUsersBase>) {
   const revokeSessions = (user: User) => {
     void run(
       () => routeCall('users.revokeUserSessions', auth, 'revokeUserSessions', [user.id, AuthService.getCurrentUser()]),
-      (result) => `تم إنهاء ${Number(result) || 0} جلسة نشطة للمستخدم.`
+      (result: unknown) => `تم إنهاء ${Number(result) || 0} جلسة نشطة للمستخدم.`
     );
   };
 

@@ -431,6 +431,23 @@ export class CostingModule {
     return date;
   }
 
+  /** Convert an order's earliest start date to the equivalent capacity offset. */
+  private offsetBeforeScheduleDate(
+    targetDate: string,
+    branchId: string | null,
+    fallbackDaily: number,
+    workCenterId: string | null,
+    blocks: Map<string, number> | null
+  ): number {
+    let remaining = 0;
+    let date = localDateString();
+    for (let guard = 0; guard < 3700 && date < targetDate; guard += 1) {
+      remaining += this.capacityMinutesForDate(date, branchId, fallbackDaily, workCenterId, blocks);
+      date = CostingModule.nextScheduleDate(date);
+    }
+    return remaining;
+  }
+
   /**
    * Production schedule: a sequence-aware finite-ish schedule. Operations are
    * ordered globally by due date → priority → order creation → operation
@@ -457,7 +474,7 @@ export class CostingModule {
       `SELECT op.id AS operationId, o.id AS orderId, o.order_number AS orderNumber,
               o.branch_id AS branchId,
               p.name AS productName, o.quantity, o.status AS orderStatus, o.priority,
-              o.due_date AS dueDate, so.order_number AS salesOrderNumber,
+              o.start_date AS startDate, o.due_date AS dueDate, so.order_number AS salesOrderNumber,
               op.work_center_id AS workCenterId, wc.code AS workCenterCode, wc.name AS workCenterName,
               wc.capacity_per_day AS capacityPerDay,
               op.operator_id AS operatorId, emp.full_name AS operatorName,
@@ -504,6 +521,7 @@ export class CostingModule {
     // at once, so an assigned operator's availability gates the start time
     // exactly like the work center's accumulated load does.
     const operatorLoad = new Map<string, number>();
+    const earliestStartOffsetCache = new Map<string, number>();
     const rows: ProductionScheduleRow[] = [];
 
     for (const op of sorted) {
@@ -511,14 +529,22 @@ export class CostingModule {
       const centerAvail = centerLoad.get(op.workCenterId) || 0;
       const prevEnd = orderPrevEnd.get(op.orderId) || 0;
       const operatorAvail = op.operatorId ? (operatorLoad.get(op.operatorId) || 0) : 0;
-      const start = Math.max(centerAvail, prevEnd, operatorAvail);
+      const dailyMinutes = Math.max(1, Number(op.capacityPerDay || 0) * 60) || 480;
+      const startKey = `${op.startDate || ''}|${op.branchId || ''}|${op.workCenterId}|${aps ? 'aps' : 'base'}`;
+      let orderStart = earliestStartOffsetCache.get(startKey);
+      if (orderStart === undefined) {
+        orderStart = op.startDate && op.startDate > localDateString()
+          ? this.offsetBeforeScheduleDate(op.startDate, op.branchId ?? null, dailyMinutes, op.workCenterId, maintenanceBlocks)
+          : 0;
+        earliestStartOffsetCache.set(startKey, orderStart);
+      }
+      const start = Math.max(centerAvail, prevEnd, operatorAvail, orderStart);
       const finish = start + planned;
       centerLoad.set(op.workCenterId, finish);
       orderPrevEnd.set(op.orderId, finish);
       if (op.operatorId) operatorLoad.set(op.operatorId, finish);
       const queueIndex = (centerQueueCount.get(op.workCenterId) || 0) + 1;
       centerQueueCount.set(op.workCenterId, queueIndex);
-      const dailyMinutes = Math.max(1, Number(op.capacityPerDay || 0) * 60) || 480;
       rows.push({
         operationId: op.operationId,
         orderId: op.orderId,
@@ -527,6 +553,7 @@ export class CostingModule {
         quantity: Number(op.quantity || 0),
         orderStatus: op.orderStatus,
         priority: op.priority,
+        startDate: op.startDate ?? null,
         dueDate: op.dueDate,
         salesOrderNumber: op.salesOrderNumber,
         workCenterId: op.workCenterId,

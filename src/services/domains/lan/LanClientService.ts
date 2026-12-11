@@ -20,12 +20,20 @@ import type { LanClientConfig } from '../../../types/electron';
 export type LanSyncState = 'idle' | 'syncing' | 'error';
 
 interface Listener { (): void }
+interface LanClientSnapshot {
+  config: LanClientConfig;
+  state: LanSyncState;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  connected: boolean;
+}
 
 let config: LanClientConfig = { role: 'standalone', hostUrl: '', deviceId: '', deviceCode: '', hostName: '', hostFingerprint: '', paired: false };
 let state: LanSyncState = 'idle';
 let lastSyncAt: string | null = null;
 let lastError: string | null = null;
 let connected = false;
+let snapshot: LanClientSnapshot = { config, state, lastSyncAt, lastError, connected };
 let syncing: Promise<void> | null = null;
 let resyncQueued = false;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -46,12 +54,14 @@ function applyGuard(): void {
     }
     : null);
 }
-function emit(): void { applyGuard(); listeners.forEach((l) => l()); }
+function emit(): void {
+  snapshot = { config, state, lastSyncAt, lastError, connected };
+  applyGuard();
+  listeners.forEach((l) => l());
+}
 export function subscribeLanClient(l: Listener): () => void { listeners.add(l); return () => listeners.delete(l); }
 
-export function getLanClientSnapshot() {
-  return { config, state, lastSyncAt, lastError, connected };
-}
+export function getLanClientSnapshot(): LanClientSnapshot { return snapshot; }
 
 export function newOperationKey(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
