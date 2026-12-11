@@ -31,5 +31,6 @@ test('notification preferences are self-service and filter in-app notifications'
   notifications.createNotification('SYSTEM', 'system', 'system update', userId);
 
   assert.deepEqual(notifications.getNotifications(userId).map((row) => row.type), ['PAYMENT_DUE']);
+  assert.deepEqual((await notifications.getNotificationsAsync(userId)).map((row) => row.type), ['PAYMENT_DUE']);
   assert.equal(notifications.getUnreadCount(userId), 1);
 });

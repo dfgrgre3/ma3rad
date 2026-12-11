@@ -1,4 +1,5 @@
 import React from 'react';
+import { PlanWizardStep0SelectPlan } from './components/planWizard/PlanWizardStep0SelectPlan';
 import { PlanWizardStep2Features } from './components/planWizard/PlanWizardStep2Features';
 import { PlanWizardStep4Review } from './components/planWizard/PlanWizardStep4Review';
 import { useSearchParams } from 'react-router-dom';
@@ -799,92 +800,17 @@ export const PlatformPlanWizardPage: React.FC = () => {
         <>
           {/* ─── Step 0: Plan selection ─── */}
           {step === 0 && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-4 py-3 shadow-sm">
-                <p className="text-[12px] font-semibold text-ink-secondary">
-                  اختر الباقة التي تريد بناء صفحاتها ومميزاتها — الخطوات التالية تعدّل محتواها فقط، لا أسعارها.
-                </p>
-                <div className="flex items-center gap-2">
-                  {canManage && selectedPlan && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      leadingIcon={<Copy className="h-3.5 w-3.5" />}
-                      onClick={() => setCopyOpen(true)}
-                    >
-                      نسخ من باقة أخرى
-                    </Button>
-                  )}
-                  {canManagePlans && (
-                    <Button variant="primary" size="sm" leadingIcon={<Plus className="h-3.5 w-3.5" />} onClick={openCreatePlan}>
-                      خطة جديدة
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              {plans.length === 0 ? (
-                <div className="rounded-xl border border-line bg-surface shadow-sm">
-                  <EmptyState icon={<Layers3 className="h-5 w-5" />} title="لا توجد خطط" description="أنشئ خطة اشتراك أولاً من زر «خطة جديدة»." />
-                </div>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                  {plans.map((plan) => {
-                    const active = plan.id === selectedPlanId;
-                    return (
-                      <div
-                        key={plan.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => void selectPlan(plan)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            void selectPlan(plan);
-                          }
-                        }}
-                        className={`cursor-pointer rounded-xl border p-4 text-right shadow-sm transition ${
-                          active ? 'border-success bg-success-soft/50 ring-1 ring-success' : 'border-line bg-surface hover:border-line-strong'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="flex items-center gap-1.5 truncate text-[13px] font-black text-ink">
-                              {plan.name}
-                              {plan.isDefault && <Star className="h-3.5 w-3.5 shrink-0 fill-warning text-warning" />}
-                            </p>
-                            <p className="mt-0.5 font-mono text-[10px] text-muted" dir="ltr">{plan.code}</p>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <StatusBadge value={plan.isActive ? 'ACTIVE' : 'CANCELLED'} label={plan.isActive ? 'نشطة' : 'معطلة'} />
-                            {canManagePlans && (
-                              <button
-                                type="button"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  openEditPlan(plan);
-                                }}
-                                className="rounded p-1 text-muted hover:bg-accent-soft hover:text-primary"
-                                title="تعديل بيانات الخطة"
-                                aria-label={`تعديل ${plan.name}`}
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <p className="mt-2 text-[16px] font-black text-ink">{formatMoney(plan.price, plan.currency)}</p>
-                        <p className="mt-2 flex flex-wrap gap-1 text-[10px] font-semibold text-muted">
-                          <span className="rounded-full bg-surface-sunken px-2 py-0.5">{plan.includedModules.length} وحدة</span>
-                          <span className="rounded-full bg-surface-sunken px-2 py-0.5">{plan.features.length} ميزة</span>
-                          <span className="rounded-full bg-surface-sunken px-2 py-0.5">{plan.subscriberCount} مشترك</span>
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <PlanWizardStep0SelectPlan
+              plans={plans}
+              selectedPlan={selectedPlan}
+              selectedPlanId={selectedPlanId}
+              canManage={canManage}
+              canManagePlans={canManagePlans}
+              onSelectPlan={selectPlan}
+              onOpenCopy={() => setCopyOpen(true)}
+              onOpenCreatePlan={openCreatePlan}
+              onOpenEditPlan={openEditPlan}
+            />
           )}
 
           {/* ─── Step 1: Modules & their pages ─── */}

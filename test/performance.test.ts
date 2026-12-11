@@ -5,6 +5,8 @@ import { DatabaseManager } from '../src/database/repositories/databaseManager.ts
 import { AuthService } from '../src/services/domains/auth/AuthService.ts';
 import { PermissionService } from '../src/services/domains/auth/PermissionService.ts';
 import { ProductService } from '../src/services/domains/products/ProductService.ts';
+import { CustomerService } from '../src/services/domains/customers/CustomerService.ts';
+import { SupplierService } from '../src/services/domains/suppliers/SupplierService.ts';
 import { SalesService } from '../src/services/domains/sales/SalesService.ts';
 import { FinancialStatementsService } from '../src/services/domains/reports/FinancialStatementsService.ts';
 import type { User } from '../src/types/auth/identity.ts';
@@ -65,6 +67,7 @@ test('realistic catalogue and invoice volume stays responsive', async () => {
 
   const PRODUCTS = 10000;
   const CUSTOMERS = 1200;
+  const SUPPLIERS = 1200;
   const INVOICES = 5000;
 
   const seedStart = Date.now();
@@ -87,6 +90,13 @@ test('realistic catalogue and invoice volume stays responsive', async () => {
         `INSERT INTO customers (id, code, name, phone, current_balance)
          VALUES (?, ?, ?, ?, 0)`,
         [`perf_c_${i}`, `PERF-C-${i}`, `Bulk Customer ${i}`, `0100${String(i).padStart(7, '0')}`]
+      );
+    }
+    for (let i = 0; i < SUPPLIERS; i++) {
+      tx.run(
+        `INSERT INTO suppliers (id, code, name, phone, current_balance, total_purchases, is_active)
+         VALUES (?, ?, ?, ?, 0, 0, ?)`,
+        [`perf_s_${i}`, `PERF-S-${i}`, `Bulk Supplier ${i}`, `0101${String(i).padStart(7, '0')}`, i % 2]
       );
     }
     for (let i = 0; i < INVOICES; i++) {
@@ -112,6 +122,27 @@ test('realistic catalogue and invoice volume stays responsive', async () => {
   const listElapsed = Date.now() - listStart;
   assert.ok(products.length >= PRODUCTS);
   assert.ok(listElapsed < 5000, `product list of ${products.length} rows took ${listElapsed}ms`);
+
+  const optionsStart = Date.now();
+  const productOptions = productService.getProductOptions();
+  const optionsElapsed = Date.now() - optionsStart;
+  assert.ok(productOptions.length >= PRODUCTS);
+  assert.deepEqual(Object.keys(productOptions[0]).sort(), ['id', 'name', 'sku']);
+  assert.ok(optionsElapsed < 5000, `10,000-product option lookup took ${optionsElapsed}ms`);
+
+  const customerOptionsStart = Date.now();
+  const customerOptions = new CustomerService().getCustomerOptions();
+  const customerOptionsElapsed = Date.now() - customerOptionsStart;
+  assert.ok(customerOptions.length >= CUSTOMERS);
+  assert.deepEqual(Object.keys(customerOptions[0]).sort(), ['id', 'name', 'phone']);
+  assert.ok(customerOptionsElapsed < 3000, `1,200-customer option lookup took ${customerOptionsElapsed}ms`);
+
+  const supplierOptionsStart = Date.now();
+  const supplierOptions = new SupplierService().getSupplierOptions(true);
+  const supplierOptionsElapsed = Date.now() - supplierOptionsStart;
+  assert.ok(supplierOptions.length >= SUPPLIERS);
+  assert.deepEqual(Object.keys(supplierOptions[0]).sort(), ['id', 'name']);
+  assert.ok(supplierOptionsElapsed < 3000, `1,200-supplier option lookup took ${supplierOptionsElapsed}ms`);
 
   const searchStart = Date.now();
   const productPage = productService.getProductsPage('Bulk Product 99', undefined, undefined, 1, 25);
@@ -145,6 +176,8 @@ test('realistic catalogue and invoice volume stays responsive', async () => {
   assert.ok(invoiceListElapsed < 10000, `invoice list of ${invoices.length} rows took ${invoiceListElapsed}ms`);
   console.info(
     `[benchmark] ${PRODUCTS} products/${INVOICES} invoices: seed ${seedElapsed}ms; list ${listElapsed}ms; ` +
+    `product options ${optionsElapsed}ms; customer options ${customerOptionsElapsed}ms; ` +
+    `supplier options ${supplierOptionsElapsed}ms; ` +
     `search ${searchElapsed}ms (${productPage.totalItems} matches); annual report ${reportElapsed}ms; ` +
     `aging ${agingElapsed}ms; invoice list ${invoiceListElapsed}ms`
   );

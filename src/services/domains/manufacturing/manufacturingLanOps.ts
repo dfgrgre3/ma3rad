@@ -26,6 +26,8 @@ export const MANUFACTURING_LAN_OPS = [
   'createQualityCheck', 'updateQualityCheck', 'recordQualityDisposition', 'createDefectCode',
   'createMaintenance', 'updateMaintenance', 'setWorkCenterControllerRef',
   'deactivateDefectCode', 'activateBom', 'archiveBom',
+  'setIdealCycleTime', 'deleteIdealCycleTime', 'saveOeeSettings', 'saveDowntimeReasonCode', 'freezeStandardCost',
+  'runMultiLevelMrp', 'createProductionOrdersFromRun', 'setProductPolicy', 'setBomItemPhantom',
   'saveMachineGatewayConfig', 'pollMachineGateway', 'reportMachineStatus', 'ingestMachineTelemetry',
 ] as const satisfies readonly (keyof ManufacturingService)[];
 

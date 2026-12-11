@@ -5,6 +5,7 @@ import React from 'react';
 import { Navigate } from 'react-router-dom';
 import { NAV_GROUPS, NAV_STORAGE_KEYS } from '../src/config/navigation.tsx';
 import { DatabaseManager } from '../src/database/repositories/databaseManager.ts';
+import { APP_ROUTE_PATHS } from '../src/router/routePaths.ts';
 import { appRoutes } from '../src/router/routesList.tsx';
 import { NavigationService } from '../src/services/domains/config/NavigationService.ts';
 import { resolveNavigationBreadcrumbs } from '../src/utils/navigation/resolvePageTitle.ts';
@@ -218,6 +219,10 @@ test('primary destinations use canonical routes while existing aliases remain re
   assert.ok(routePaths.has('/products/catalog'));
   assert.ok(routePaths.has('/inventory'));
   assert.ok(routePaths.has('/crm/hub'));
+});
+
+test('canonical route paths stay in sync with registered routes', () => {
+  assert.deepEqual(APP_ROUTE_PATHS, appRoutes.map((route) => route.path));
 });
 
 test('breadcrumbs use accessible canonical labels and never expose detail identifiers', () => {

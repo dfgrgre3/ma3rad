@@ -58,6 +58,11 @@ import { MaintenanceModule } from './ManufacturingService/maintenance';
 import { CostingModule } from './ManufacturingService/costing';
 import { DowntimeModule } from './ManufacturingService/downtime';
 import { OeeModule } from './ManufacturingService/oee';
+import { CostingVarianceModule } from './ManufacturingService/costingVariance';
+import type {
+  IdealCycleTimeRow, SetIdealCycleTimeDTO, OeeSettings, OeeLossesResult, OeeReliabilityRow,
+  OeeTrendPoint, OeeAnalyticsRangeOptions, DowntimeReasonCode, SaveDowntimeReasonCodeDTO,
+} from './ManufacturingService/types';
 import { EnergyModule } from './ManufacturingService/energy';
 import { MachinesModule } from './ManufacturingService/machines';
 import { MrpModule, type MrpPlan, type TimePhasedMrp } from './ManufacturingService/mrp';
@@ -108,6 +113,7 @@ export class ManufacturingService {
   private costing = new CostingModule(this.ctx, this.orders, this.energy);
   private downtime = new DowntimeModule(this.ctx);
   private oee = new OeeModule(this.ctx);
+  private costingVariance = new CostingVarianceModule(this.ctx);
   private machines = new MachinesModule(this.ctx);
   private mrp = new MrpModule(this.ctx, this.boms, this.orders);
   private traceability = new TraceabilityModule(this.ctx, this.orders);
@@ -451,6 +457,33 @@ export class ManufacturingService {
   public getOperatorLaborDaily(siteId?: string): OperatorLaborDailyRow[] {
     return this.costing.getOperatorLaborDaily(siteId);
   }
+
+  // ── Multi-level MRP ───────────────────────────────────────────────────────
+  public runMultiLevelMrp(...a: Parameters<MrpModule['runMultiLevelMrp']>) { return this.mrp.runMultiLevelMrp(...a); }
+  public listMrpRuns(...a: Parameters<MrpModule['listMrpRuns']>) { return this.mrp.listMrpRuns(...a); }
+  public getMrpRun(...a: Parameters<MrpModule['getMrpRun']>) { return this.mrp.getMrpRun(...a); }
+  public createProductionOrdersFromRun(...a: Parameters<MrpModule['createProductionOrdersFromRun']>) { return this.mrp.createProductionOrdersFromRun(...a); }
+  public getProductPolicies() { return this.mrp.getProductPolicies(); }
+  public setProductPolicy(...a: Parameters<MrpModule['setProductPolicy']>) { return this.mrp.setProductPolicy(...a); }
+  public setBomItemPhantom(bomItemId: string, isPhantom: boolean): void { return this.boms.setBomItemPhantom(bomItemId, isPhantom); }
+
+  // ── OEE depth ─────────────────────────────────────────────────────────────
+  public getIdealCycleTimes(workCenterId?: string): IdealCycleTimeRow[] { return this.oee.getIdealCycleTimes(workCenterId); }
+  public setIdealCycleTime(input: SetIdealCycleTimeDTO): IdealCycleTimeRow { return this.oee.setIdealCycleTime(input); }
+  public deleteIdealCycleTime(id: string): void { return this.oee.deleteIdealCycleTime(id); }
+  public getOeeSettings(): OeeSettings { return this.oee.getOeeSettings(); }
+  public saveOeeSettings(input: OeeSettings): OeeSettings { return this.oee.saveOeeSettings(input); }
+  public getOeeLosses(options?: OeeAnalyticsOptions): OeeLossesResult { return this.oee.getOeeLosses(options); }
+  public getOeeReliability(options?: OeeAnalyticsOptions): OeeReliabilityRow[] { return this.oee.getOeeReliability(options); }
+  public getOeeTrend(options?: OeeAnalyticsRangeOptions): OeeTrendPoint[] { return this.oee.getOeeTrend(options); }
+  public getDowntimeReasonCodes(includeInactive = false): DowntimeReasonCode[] { return this.downtime.getReasonCodes(includeInactive); }
+  public saveDowntimeReasonCode(input: SaveDowntimeReasonCodeDTO): DowntimeReasonCode { return this.downtime.saveReasonCode(input); }
+
+  // ── Standard cost / variance decomposition ────────────────────────────────
+  public freezeStandardCost(productId: string) { return this.costingVariance.freezeStandardCost(productId); }
+  public rollupStandardCost(productId: string) { return this.costingVariance.rollupStandardCost(productId); }
+  public listStandardCosts() { return this.costingVariance.listStandardCosts(); }
+  public getVarianceDecomposition(siteId?: string) { return this.costingVariance.getVarianceDecomposition(siteId); }
 
   // ── Downtime ──────────────────────────────────────────────────────────────
 
