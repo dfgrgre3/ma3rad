@@ -28,9 +28,10 @@ export class BomsModule {
   /** Raw BOM + items loader without a permission check (callers authorize). */
   private loadBomWithItems(bomId: string): BillOfMaterials | null {
     const bom = this.ctx.db.query<BillOfMaterials>(
-      `SELECT b.*, p.name AS product_name
+      `SELECT b.*, p.name AS product_name, a.route_id AS manufacturingRouteId
        FROM bills_of_materials b
        JOIN products p ON p.id = b.product_id
+       LEFT JOIN manufacturing_bom_routes a ON a.bom_id = b.id
        WHERE b.id = ?`,
       [bomId]
     )[0];
@@ -187,9 +188,10 @@ export class BomsModule {
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const boms = this.ctx.db.query<BillOfMaterials>(
-      `SELECT b.*, p.name AS product_name
+      `SELECT b.*, p.name AS product_name, a.route_id AS manufacturingRouteId
        FROM bills_of_materials b
        JOIN products p ON p.id = b.product_id
+       LEFT JOIN manufacturing_bom_routes a ON a.bom_id = b.id
        ${where}
        ORDER BY b.created_at DESC`,
       params
@@ -378,15 +380,20 @@ export class BomsModule {
          input.validFrom || null, input.validTo || null, input.requiresFinalQc ? 1 : 0, actor.id, now, now]
       );
       for (const item of input.items) {
+        const bomItemId = `bomi_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
         db.run(
           `INSERT INTO bom_items (id, bom_id, component_product_id, quantity, unit, waste_percent, substitute_product_id, notes, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
-            `bomi_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, item.componentProductId,
+            bomItemId, id, item.componentProductId,
             item.quantity, item.unit || 'PIECE', Math.max(0, Number(item.wastePercent) || 0),
             item.substituteProductId || null, item.notes?.trim() || null, now,
           ]
         );
+        if ((item as any).isPhantom === false) {
+          this.ensureMrpSchema();
+          db.run(`UPDATE bom_items SET is_phantom = 0 WHERE id = ?`, [bomItemId]);
+        }
       }
       (input.operations || []).forEach((op, index) => {
         this.insertBomOperation(db, id, op, index, now);
@@ -467,15 +474,20 @@ export class BomsModule {
       if (items !== undefined) {
         db.run(`DELETE FROM bom_items WHERE bom_id = ?`, [id]);
         for (const item of items) {
+          const bomItemId = `bomi_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
           db.run(
             `INSERT INTO bom_items (id, bom_id, component_product_id, quantity, unit, waste_percent, substitute_product_id, notes, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
-              `bomi_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, item.componentProductId,
+              bomItemId, id, item.componentProductId,
               item.quantity, item.unit || 'PIECE', Math.max(0, Number(item.wastePercent) || 0),
               item.substituteProductId || null, item.notes?.trim() || null, now,
             ]
           );
+          if ((item as any).isPhantom === false) {
+            this.ensureMrpSchema();
+            db.run(`UPDATE bom_items SET is_phantom = 0 WHERE id = ?`, [bomItemId]);
+          }
         }
       }
     });

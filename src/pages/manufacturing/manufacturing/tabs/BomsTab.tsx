@@ -6,7 +6,7 @@ import { Modal } from '../../../../components/ui/Modal';
 import { ArrowDown, ArrowUp, Calculator, CheckCircle2, Copy, Link2, Pencil, Plus, Printer, Send, Trash2, XCircle } from 'lucide-react';
 import type { TabProps } from './OverviewTab';
 
-interface BomItemDraft { componentProductId: string; quantity: string; unit: string; wastePercent: string; substituteProductId: string }
+interface BomItemDraft { componentProductId: string; quantity: string; unit: string; wastePercent: string; substituteProductId: string; isPhantom: boolean }
 interface BomOpDraft {
   workCenterId: string;
   minutesPerUnit: string;
@@ -63,6 +63,7 @@ const itemDraft = (item?: any): BomItemDraft => ({
   unit: item?.unit || '',
   wastePercent: item?.wastePercent != null ? String(item.wastePercent) : '',
   substituteProductId: item?.substituteProductId || '',
+  isPhantom: item?.isPhantom == null ? true : Number(item.isPhantom) !== 0,
 });
 
 export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
@@ -109,6 +110,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         unit: item.unit || undefined,
         wastePercent: item.wastePercent !== '' ? Number(item.wastePercent) : undefined,
         substituteProductId: item.substituteProductId || undefined,
+        isPhantom: item.isPhantom,
       }));
 
   const create = async (event: React.FormEvent) => {
@@ -315,7 +317,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
 
   const itemRow = (item: BomItemDraft, index: number, setter: (list: BomItemDraft[]) => void, list: BomItemDraft[], onSet: (i: number, p: Partial<BomItemDraft>) => void) => (
     <div key={index} className="space-y-1 rounded-lg border border-line p-1.5">
-      <div className="grid gap-2 sm:grid-cols-[1fr_80px_80px_70px_32px]">
+      <div className="grid gap-2 sm:grid-cols-[1fr_80px_80px_70px_64px_32px]">
         <ProductPicker
           required
           value={item.componentProductId}
@@ -330,6 +332,10 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         <input required type="number" min="0.001" step="0.001" placeholder="الكمية" value={item.quantity} onChange={(e) => onSet(index, { quantity: e.target.value })} className={inputCls} />
         <input placeholder="الوحدة" value={item.unit} readOnly title="الوحدة الأساسية للمكوّن" className={`${inputCls} bg-surface-muted text-muted`} />
         <input type="number" min="0" max="100" step="0.1" placeholder="هالك %" title="نسبة الهالك %" value={item.wastePercent} onChange={(e) => onSet(index, { wastePercent: e.target.value })} className={inputCls} />
+        <label className="flex items-center gap-1 text-[10px] text-muted" title="تجميعة وهمية: تُفكَّك داخل أمر الأب. أزل التحديد ليُولَّد لها أمر إنتاج فرعي في MRP">
+          <input type="checkbox" checked={item.isPhantom} onChange={(e) => onSet(index, { isPhantom: e.target.checked })} />
+          وهمي
+        </label>
         <button type="button" className="rounded-lg border border-line text-danger" onClick={() => setter(list.filter((_, i) => i !== index))}>×</button>
       </div>
       <div className="flex items-center gap-2">

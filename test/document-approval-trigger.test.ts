@@ -56,6 +56,7 @@ test('requesting contract activation approval creates an approval and activates 
 
   const pending = approvals.getRequests('PENDING');
   assert.ok(pending.some((r) => r.id === approvalId));
+  assert.ok((await approvals.getPendingTaskRequests()).some((r) => r.id === approvalId));
 
   approvals.decide(approvalId, true);
   const activated = docs.getContract(contract.id);

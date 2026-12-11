@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, FlaskConical, AlertTriangle, Gauge } from 'lucide-react';
+import { CalendarClock, FlaskConical, AlertTriangle, Gauge, GanttChartSquare } from 'lucide-react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { Modal } from '../../../../components/ui/Modal';
+import { localDateString } from '../../../../utils/shared/date';
 import { statusBadge } from './OverviewTab';
 import type { TabProps } from './OverviewTab';
 
@@ -23,10 +24,46 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
   const [apsRows, setApsRows] = useState<any[] | null>(null);
   const [apsReport, setApsReport] = useState<any[] | null>(null);
   const [apsHorizon, setApsHorizon] = useState('30');
+  const [ganttHorizon, setGanttHorizon] = useState(30);
   const [edit, setEdit] = useState<ScheduleEditState | null>(null);
   const [busy, setBusy] = useState(false);
 
   const rows = useMemo(() => data.productionSchedule || [], [data.productionSchedule]);
+  const ganttRows = apsRows || rows;
+  const ganttStart = localDateString();
+  const ganttEnd = useMemo(() => {
+    const date = new Date(`${ganttStart}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + ganttHorizon - 1);
+    return date.toISOString().slice(0, 10);
+  }, [ganttStart, ganttHorizon]);
+  const ganttGroups = useMemo(() => {
+    const groups = new Map<string, { name: string; rows: any[] }>();
+    for (const row of ganttRows) {
+      const start = String(row.estimatedStartDate || '');
+      const finish = String(row.estimatedFinishDate || start);
+      if (!start || !finish || finish < ganttStart || start > ganttEnd) continue;
+      const key = row.workCenterId;
+      if (!groups.has(key)) groups.set(key, { name: row.workCenterName || row.workCenterCode || '—', rows: [] });
+      groups.get(key)!.rows.push(row);
+    }
+    return [...groups.entries()].map(([id, group]) => ({
+      id,
+      ...group,
+      rows: group.rows.sort((a, b) =>
+        String(a.estimatedStartDate).localeCompare(String(b.estimatedStartDate))
+        || a.queuePosition - b.queuePosition
+      ),
+    }));
+  }, [ganttRows, ganttStart, ganttEnd]);
+  const ganttTicks = useMemo(() => {
+    const ticks: Array<{ label: string; position: number }> = [];
+    for (let day = 0; day < ganttHorizon; day += 7) {
+      const date = new Date(`${ganttStart}T00:00:00Z`);
+      date.setUTCDate(date.getUTCDate() + day);
+      ticks.push({ label: date.toISOString().slice(5, 10), position: (day / ganttHorizon) * 100 });
+    }
+    return ticks;
+  }, [ganttHorizon, ganttStart]);
 
   // Group scheduled operations by work center for the timeline board.
   const byCenter = useMemo(() => {
@@ -124,6 +161,101 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
           {conflicts.overloaded.length > 0 && <span className="ml-2">{conflicts.overloaded.length} مركز عمل فوق طاقته اليومية</span>}
         </div>
       )}
+
+      <div className="rounded-xl border border-line bg-surface p-3">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <GanttChartSquare className="h-4 w-4 text-primary" />
+            <h3 className="text-sm font-black text-ink">مخطط Gantt حسب مركز العمل</h3>
+            <span className="text-[11px] text-muted">
+              {apsRows ? 'يعرض سيناريو APS الحالي مع حجز الصيانة' : 'يعرض التتابع المحسوب وفق السعة اليومية'}
+            </span>
+          </div>
+          <label className="flex items-center gap-1 text-xs text-ink-secondary">
+            الأفق
+            <select
+              value={ganttHorizon}
+              onChange={(event) => setGanttHorizon(Number(event.target.value))}
+              className="rounded-lg border border-line px-2 py-1.5"
+              aria-label="أفق مخطط Gantt"
+            >
+              {[14, 30, 60].map((days) => <option key={days} value={days}>{days} يومًا</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="mb-2 flex justify-between text-[10px] text-muted">
+          <span>البداية: {ganttStart}</span>
+          <span>النهاية: {ganttEnd}</span>
+        </div>
+        {ganttGroups.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-line p-6 text-center text-xs text-muted">
+            لا توجد عمليات مجدولة ضمن هذا الأفق الزمني.
+          </p>
+        ) : (
+          <div className="space-y-3 overflow-x-auto">
+            <div className="min-w-[800px]">
+              <div className="flex items-end gap-3 border-b border-line pb-1">
+                <div className="w-48 shrink-0 text-[10px] font-bold text-muted">مركز العمل / أمر الإنتاج</div>
+                <div className="relative h-5 flex-1">
+                  {ganttTicks.map((tick) => (
+                    <span
+                      key={tick.label}
+                      className="absolute top-0 text-[10px] text-muted"
+                      style={{ right: `${tick.position}%` }}
+                    >
+                      {tick.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              {ganttGroups.map((group) => (
+                <section key={group.id} className="mt-2">
+                  <h4 className="mb-1 rounded bg-surface-muted px-2 py-1 text-[11px] font-black text-ink">{group.name}</h4>
+                  <div className="space-y-1">
+                    {group.rows.map((row) => {
+                      const startOffset = Math.max(0, (Date.parse(`${row.estimatedStartDate}T00:00:00Z`) - Date.parse(`${ganttStart}T00:00:00Z`)) / 86400000);
+                      const endOffset = Math.min(ganttHorizon, (Date.parse(`${row.estimatedFinishDate}T00:00:00Z`) - Date.parse(`${ganttStart}T00:00:00Z`)) / 86400000 + 1);
+                      const left = Math.min(ganttHorizon, startOffset);
+                      const width = Math.max(1, endOffset - left);
+                      const leftPercent = (left / ganttHorizon) * 100;
+                      const widthPercent = Math.min(100 - leftPercent, (width / ganttHorizon) * 100);
+                      const active = row.operationStatus === 'IN_PROGRESS';
+                      return (
+                        <div key={row.operationId} className="flex items-center gap-3">
+                          <div className="w-48 shrink-0 truncate text-[10px]" title={`${row.orderNumber} · ${row.productName}`}>
+                            <span className="font-mono font-bold text-primary">{row.orderNumber}</span>
+                            <span className="mr-1 text-muted">{row.productName}</span>
+                          </div>
+                          <div
+                            className="relative h-7 flex-1 rounded bg-surface-sunken"
+                          >
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 grid"
+                              style={{ gridTemplateColumns: `repeat(${ganttHorizon}, minmax(0, 1fr))` }}
+                            >
+                              {Array.from({ length: ganttHorizon }, (_, day) => (
+                                <span key={day} className={day % 7 === 0 ? 'border-r border-line' : ''} />
+                              ))}
+                            </div>
+                            <div
+                              className={`absolute inset-y-1 flex min-w-[4px] items-center overflow-hidden rounded px-1 text-[9px] font-bold text-white ${active ? 'bg-primary' : 'bg-primary/70'}`}
+                              style={{ right: `${leftPercent}%`, width: `${widthPercent}%` }}
+                              title={`${row.orderNumber} · ${row.estimatedStartDate} إلى ${row.estimatedFinishDate} · ${row.plannedMinutes} دقيقة`}
+                            >
+                              {widthPercent > 8 ? `${row.sequence + 1} · ${row.plannedMinutes} د` : ''}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
 
       <div className="rounded-xl border border-line bg-surface p-3">
         <div className="mb-2 flex items-center gap-2">

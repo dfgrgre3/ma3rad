@@ -50,7 +50,12 @@ test('LAN offline mode: sell with device numbers while the Host is down, replay 
     },
   };
   DatabaseManager.setDeviceCode('D2');
+  const initialSnapshot = lan.getLanClientSnapshot();
+  assert.strictEqual(lan.getLanClientSnapshot(), initialSnapshot);
   await lan.refreshLanConfig();
+  const refreshedSnapshot = lan.getLanClientSnapshot();
+  assert.notStrictEqual(refreshedSnapshot, initialSnapshot);
+  assert.strictEqual(lan.getLanClientSnapshot(), refreshedSnapshot);
   assert.equal(lan.isLanClient(), true);
 
   // Log in while the Host is up (needs the Host), then it goes down.

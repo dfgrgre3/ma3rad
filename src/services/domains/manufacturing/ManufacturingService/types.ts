@@ -63,6 +63,7 @@ export interface BillOfMaterials {
   /** Effective validity window of this recipe version (ISO date strings). */
   validFrom?: string | null;
   validTo?: string | null;
+  manufacturingRouteId?: string | null;
   approvalStatus?: BomApprovalStatus;
   submittedBy?: string | null;
   submittedAt?: string | null;
@@ -120,6 +121,32 @@ export interface BomOperation {
   createdAt: string;
 }
 
+export type ManufacturingRouteStatus = 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
+
+export interface ManufacturingRoute {
+  id: string;
+  familyId: string;
+  code: string;
+  name: string;
+  version: string;
+  status: ManufacturingRouteStatus;
+  notes: string | null;
+  operationsCount: number;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ManufacturingRouteOperation extends Omit<BomOperation, 'bomId'> {
+  routeId: string;
+}
+
+export interface CreateManufacturingRouteDTO {
+  code: string;
+  name: string;
+  notes?: string;
+}
+
 export interface ProductionOrderMaterial {
   id: string;
   orderId: string;
@@ -141,10 +168,11 @@ export interface ProductionOrderOperation {
   workCenterId: string;
   workCenterName?: string;
   sequence: number;
-  /** Routing template name copied from bom_operations when generated. */
+  /** Operation name copied from a BOM template or standalone route. */
   operationName?: string | null;
-  /** Mandatory QC points declared on the BOM routing stage. */
+  /** Mandatory QC points declared on a routing operation. */
   qcPoints?: string | null;
+  manufacturingRouteOperationId?: string | null;
   /** bom_operations row this operation was generated from. */
   bomOperationId?: string | null;
   plannedMinutes: number;
@@ -245,6 +273,7 @@ export interface ProductionScheduleRow {
   quantity: number;
   orderStatus: ProductionOrderStatus;
   priority: ProductionPriority;
+  startDate?: string | null;
   dueDate: string | null;
   salesOrderNumber?: string | null;
   workCenterId: string;
@@ -793,7 +822,7 @@ export interface CreateBomDTO {
   notes?: string;
   validFrom?: string;
   validTo?: string;
-  items: Array<{ componentProductId: string; quantity: number; unit?: string; wastePercent?: number; substituteProductId?: string; notes?: string }>;
+  items: Array<{ componentProductId: string; quantity: number; unit?: string; wastePercent?: number; substituteProductId?: string; notes?: string; isPhantom?: boolean }>;
   operations?: BomOperationInput[];
   requiresFinalQc?: boolean;
 }

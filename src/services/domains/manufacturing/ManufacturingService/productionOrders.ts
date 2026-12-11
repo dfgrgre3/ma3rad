@@ -9,6 +9,7 @@ import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncSe
 import { UnitConsistencyService } from '../../products/UnitConsistencyService';
 import type { ManufacturingContext } from './context';
 import type { BomsModule } from './boms';
+import { ManufacturingRoutesModule } from './routes';
 import { assertDate, PRIORITIES } from './shared';
 import type {
   CreateProductionOrderDTO,
@@ -31,7 +32,12 @@ import type {
 export class ProductionOrdersModule {
   private readonly ctx: ManufacturingContext;
   private readonly boms: BomsModule;
-  constructor(ctx: ManufacturingContext, boms: BomsModule) { this.ctx = ctx; this.boms = boms; }
+  private readonly routes: ManufacturingRoutesModule;
+  constructor(ctx: ManufacturingContext, boms: BomsModule, routes?: ManufacturingRoutesModule) {
+    this.ctx = ctx;
+    this.boms = boms;
+    this.routes = routes || new ManufacturingRoutesModule(ctx);
+  }
 
   private decorateOrder(order: ProductionOrder): ProductionOrder {
     return order;
@@ -50,7 +56,8 @@ export class ProductionOrdersModule {
 
   public loadOrderOperations(orderId: string): ProductionOrderOperation[] {
     return this.ctx.db.query<ProductionOrderOperation>(
-      `SELECT o.*, w.name AS work_center_name, emp.full_name AS operator_name
+      `SELECT o.*, o.manufacturing_route_operation_id AS manufacturingRouteOperationId,
+              w.name AS work_center_name, emp.full_name AS operator_name
        FROM production_order_operations o
        LEFT JOIN work_centers w ON w.id = o.work_center_id
        LEFT JOIN employees emp ON emp.id = o.operator_id
@@ -494,16 +501,25 @@ export class ProductionOrdersModule {
       }
       const inputOps = input.operations || [];
       // Routing fallback: when the caller did not pass explicit operations,
-      // auto-generate them from the BOM routing template (minutes per unit).
+      // prefer the assigned standalone route, then the legacy BOM template.
+      const assignedRouteOperations = this.routes.loadActiveAssignedOperations(input.bomId);
       const opRows = inputOps.length > 0
         ? inputOps.map((operation) => ({ workCenterId: operation.workCenterId, plannedMinutes: operation.plannedMinutes || 0 }))
-        : this.boms.loadBomOperations(input.bomId).map((operation) => ({
-            workCenterId: operation.workCenterId,
-            plannedMinutes: Math.round((Number(operation.minutesPerUnit) || 0) * input.quantity * 100) / 100,
-            operationName: operation.operationName || null,
-            qcPoints: operation.qcPoints || null,
-            bomOperationId: operation.id || null,
-          }));
+        : assignedRouteOperations
+          ? assignedRouteOperations.map((operation) => ({
+              workCenterId: operation.workCenterId,
+              plannedMinutes: Math.round(((Number(operation.setupMinutes) || 0) + (Number(operation.minutesPerUnit) || 0) * input.quantity) * 100) / 100,
+              operationName: operation.operationName || null,
+              qcPoints: operation.qcPoints || null,
+              manufacturingRouteOperationId: operation.id,
+            }))
+          : this.boms.loadBomOperations(input.bomId).map((operation) => ({
+              workCenterId: operation.workCenterId,
+              plannedMinutes: Math.round((Number(operation.minutesPerUnit) || 0) * input.quantity * 100) / 100,
+              operationName: operation.operationName || null,
+              qcPoints: operation.qcPoints || null,
+              bomOperationId: operation.id || null,
+            }));
       opRows.forEach((operation, index) => {
         const workCenter = this.ctx.db.query<{ id: string; branchId: string | null }>(
           `SELECT id, branch_id AS branchId FROM work_centers WHERE id = ?`, [operation.workCenterId]
@@ -513,12 +529,16 @@ export class ProductionOrdersModule {
           throw new Error('مركز العمل لا يتبع فرع أمر الإنتاج.');
         }
         db.run(
-          `INSERT INTO production_order_operations (id, order_id, work_center_id, sequence, planned_minutes, actual_minutes, status, operation_name, qc_points, bom_operation_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 0, 'PENDING', ?, ?, ?, ?, ?)`,
+          `INSERT INTO production_order_operations
+            (id, order_id, work_center_id, sequence, planned_minutes, actual_minutes, status,
+             operation_name, qc_points, bom_operation_id, manufacturing_route_operation_id,
+             created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 0, 'PENDING', ?, ?, ?, ?, ?, ?)`,
           [
             `pop_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, operation.workCenterId,
             index, operation.plannedMinutes || 0,
-            (operation as any).operationName || null, (operation as any).qcPoints || null, (operation as any).bomOperationId || null,
+            (operation as any).operationName || null, (operation as any).qcPoints || null,
+            (operation as any).bomOperationId || null, (operation as any).manufacturingRouteOperationId || null,
             now, now,
           ]
         );

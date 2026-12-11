@@ -25,8 +25,8 @@ const CSP_COMMON = [
 const CSP_BY_COMMAND = {
   // HMR needs a websocket connection and the inline refresh preamble.
   serve: [...CSP_COMMON, "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'", "connect-src 'self' blob: ws: http://localhost:* http://127.0.0.1:*"].join('; '),
-  // sql.js needs 'wasm-unsafe-eval'; central network calls use validated Electron IPC.
-  build: [...CSP_COMMON, "script-src 'self' 'wasm-unsafe-eval'", "connect-src 'self' blob:"].join('; '),
+  // sql.js needs 'wasm-unsafe-eval'; web builds also fetch live controls from central.
+  build: [...CSP_COMMON, "script-src 'self' 'wasm-unsafe-eval'", "connect-src 'self' blob: https://ma3rad-tau.vercel.app"].join('; '),
 } as const;
 
 function appCspPlugin(): Plugin {

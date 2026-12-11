@@ -11,11 +11,12 @@ interface DowntimeForm {
   minutes: string;
   reason: string;
   downtimeType: string;
+  reasonCodeId: string;
   startedAt: string;
   endedAt: string;
 }
 
-const EMPTY_FORM: DowntimeForm = { workCenterId: '', productionOrderId: '', minutes: '', reason: '', downtimeType: 'OTHER', startedAt: '', endedAt: '' };
+const EMPTY_FORM: DowntimeForm = { workCenterId: '', productionOrderId: '', minutes: '', reason: '', downtimeType: 'OTHER', reasonCodeId: '', startedAt: '', endedAt: '' };
 
 const DOWNTIME_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'BREAKDOWN', label: 'عطل' },
@@ -45,6 +46,22 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
   const [search, setSearch] = useState('');
   const [form, setForm] = useState<DowntimeForm | null>(null);
   const [busy, setBusy] = useState(false);
+  const reasonCodes = useMemo(() => {
+    try { return service.getDowntimeReasonCodes() as any[]; } catch { return [] as any[]; }
+  }, [service, data.downtime]);
+  const reasonOptions = useMemo(() => {
+    const byParent = new Map<string, any[]>();
+    for (const c of reasonCodes) {
+      const k = c.parentId || '';
+      byParent.set(k, [...(byParent.get(k) || []), c]);
+    }
+    const out: Array<{ code: any; depth: number }> = [];
+    const walk = (parent: string, depth: number) => {
+      for (const c of byParent.get(parent) || []) { out.push({ code: c, depth }); walk(c.id, depth + 1); }
+    };
+    walk('', 0);
+    return out;
+  }, [reasonCodes]);
 
   const rows = useMemo(() => {
     const list = (data.downtime || []).filter((row: any) => {
@@ -91,6 +108,7 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
         minutes,
         reason: form.reason || undefined,
         downtimeType: (form.downtimeType || 'OTHER') as any,
+        reasonCodeId: form.reasonCodeId || undefined,
         startedAt: form.startedAt ? new Date(form.startedAt).toISOString() : undefined,
         endedAt: form.endedAt ? new Date(form.endedAt).toISOString() : undefined,
       });
@@ -249,6 +267,29 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
                 <input type="datetime-local" value={form.endedAt} onChange={(e) => setForm({ ...form, endedAt: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5 text-sm" />
               </label>
             </div>
+            {reasonOptions.length > 0 && (
+              <label className="block">
+                <span className="mb-1 block text-xs font-bold text-ink-secondary">كود سبب التوقف (هرمي، اختياري)</span>
+                <select
+                  value={form.reasonCodeId}
+                  onChange={(e) => {
+                    const picked = reasonCodes.find((c: any) => c.id === e.target.value);
+                    setForm({
+                      ...form,
+                      reasonCodeId: e.target.value,
+                      downtimeType: picked?.downtimeType || form.downtimeType,
+                      reason: form.reason || picked?.name || '',
+                    });
+                  }}
+                  className="w-full rounded-lg border border-line px-2 py-1.5 text-sm"
+                >
+                  <option value="">— بدون —</option>
+                  {reasonOptions.map(({ code, depth }) => (
+                    <option key={code.id} value={code.id}>{`${'— '.repeat(depth)}${code.code} · ${code.name}`}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <label className="block">
                 <span className="mb-1 block text-xs font-bold text-ink-secondary">نوع التوقف</span>

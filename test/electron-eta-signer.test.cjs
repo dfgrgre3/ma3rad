@@ -46,7 +46,8 @@ test('signEtaDocument attaches a CAdES-BES signature that verifies and binds the
 
   assert.equal(signed.signatures.length, 1);
   assert.equal(signed.signatures[0].signatureType, 'I');
-  const { signatures: _s, ...unsigned } = signed;
+  const unsigned = { ...signed };
+  delete unsigned.signatures;
   assert.deepEqual(unsigned, { documentType: 'I', internalID: 'INV-1', totalAmount: 114 });
 
   const der = Buffer.from(signed.signatures[0].value, 'base64');

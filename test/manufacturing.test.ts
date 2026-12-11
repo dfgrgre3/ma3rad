@@ -9,6 +9,7 @@ import { BranchAccessService } from '../src/services/domains/auth/BranchAccessSe
 import { ProductService } from '../src/services/domains/products/ProductService.ts';
 import { ManufacturingService } from '../src/services/domains/manufacturing/ManufacturingService.ts';
 import { ModuleRegistryService } from '../src/services/domains/config/ModuleRegistryService.ts';
+import { localDateString } from '../src/utils/shared/date.ts';
 import type { User } from '../src/types/auth/identity.ts';
 
 const admin: User = {
@@ -416,6 +417,42 @@ test('BOM routing auto-generates production order operations', async () => {
   });
   assert.equal(manual.operations.length, 1);
   assert.equal(manual.operations[0].plannedMinutes, 99);
+});
+
+test('standalone manufacturing route revisions can be assigned to draft BOMs', async () => {
+  await boot();
+  const service = new ManufacturingService();
+  const product = createProduct('Standalone route good');
+  const component = createProduct('Standalone route component');
+  const workCenter = service.createWorkCenter({ code: 'WC-STANDALONE', name: 'Standalone route center' });
+  const bom = service.createBom({
+    productId: product,
+    name: 'Standalone route BOM',
+    items: [{ componentProductId: component, quantity: 1 }],
+  });
+  const route = service.createManufacturingRoute({ code: 'ROUTE-STANDALONE', name: 'Standalone route' });
+  service.setManufacturingRouteOperations(route.id, [{
+    workCenterId: workCenter.id,
+    operationName: 'Form',
+    setupMinutes: 7,
+    minutesPerUnit: 3,
+  }]);
+  assert.throws(() => service.assignManufacturingRouteToBom(bom.id, route.id), /معتمد/);
+  service.approveManufacturingRoute(route.id);
+  service.assignManufacturingRouteToBom(bom.id, route.id);
+  service.activateBom(bom.id);
+
+  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 4 });
+  assert.equal(order.operations.length, 1);
+  assert.equal(order.operations[0].workCenterId, workCenter.id);
+  assert.equal(order.operations[0].plannedMinutes, 19);
+  assert.ok(order.operations[0].manufacturingRouteOperationId);
+
+  const revision = service.createManufacturingRouteRevision(route.id);
+  assert.equal(revision.version, '1.1');
+  assert.equal(revision.status, 'DRAFT');
+  assert.equal(revision.operationsCount, 1);
+  assert.throws(() => service.setManufacturingRouteOperations(route.id, []), /لا يمكن تعديل/);
 });
 
 test('operations run in sequence and auto-advance', async () => {
@@ -919,6 +956,35 @@ test('production schedule respects operations shift calendar', async () => {
   // 200 planned minutes at 60 min/day must span multiple days.
   assert.ok(row.estimatedFinishDate > row.estimatedStartDate,
     `expected multi-day schedule with 60min/day shift, got ${row.estimatedStartDate} → ${row.estimatedFinishDate}`);
+});
+
+test('production schedule does not start before a planned order start date', async () => {
+  await boot();
+  const service = new ManufacturingService();
+  const product = createProduct('Scheduled start good');
+  const component = createProduct('Scheduled start component');
+  const workCenter = service.createWorkCenter({ code: 'WC-START-DATE', name: 'Start date center' });
+  const bom = service.createBom({
+    productId: product,
+    name: 'Scheduled start BOM',
+    items: [{ componentProductId: component, quantity: 1 }],
+    operations: [{ workCenterId: workCenter.id, minutesPerUnit: 30 }],
+  });
+  service.activateBom(bom.id);
+  const start = new Date(`${localDateString()}T00:00:00Z`);
+  start.setUTCDate(start.getUTCDate() + 5);
+  const startDate = start.toISOString().slice(0, 10);
+  const order = service.createProductionOrder({
+    productId: product,
+    bomId: bom.id,
+    quantity: 1,
+    startDate,
+  });
+
+  const scheduled = service.getProductionSchedule().find((row) => row.orderId === order.id);
+  assert.ok(scheduled);
+  assert.ok(scheduled.estimatedStartDate >= startDate,
+    `expected start on or after ${startDate}, got ${scheduled.estimatedStartDate}`);
 });
 
 test('preventive maintenance completion auto-schedules the next occurrence', async () => {

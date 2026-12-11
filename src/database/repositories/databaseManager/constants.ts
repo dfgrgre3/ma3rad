@@ -56,6 +56,7 @@ const REPLICA_PROTECTED_TABLES = [
   'hse_incidents', 'hse_inspections', 'hse_permits', 'hse_trainings', 'manufacturing_defect_codes',
   'manufacturing_downtime', 'manufacturing_quality_check_defects', 'material_issue_lots', 'production_operation_labor',
   'production_order_closures', 'production_qc_holds', 'machine_live_states', 'machine_telemetry_events', 'bills_of_materials',
+  'manufacturing_routes', 'manufacturing_route_operations', 'manufacturing_bom_routes',
   // Inventory extras (routed domains in routedDomains.ts).
   'intercompany_request_items', 'intercompany_requests', 'inventory_cycle_count_plans', 'warehouse_putaway_rules',
   'label_prints', 'label_templates', 'load_units', 'material_issue_items', 'material_issues',

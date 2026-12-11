@@ -14,6 +14,8 @@ import { WorkInstructionService } from './ManufacturingService/workInstructions'
 export const MANUFACTURING_LAN_OPS = [
   'createWorkCenter', 'updateWorkCenter', 'createProductionLine', 'updateProductionLine',
   'createBom', 'submitBomForApproval', 'approveBom', 'rejectBom', 'updateBom', 'setBomOperations', 'approveBomRouting',
+  'createManufacturingRoute', 'createManufacturingRouteRevision', 'setManufacturingRouteOperations',
+  'approveManufacturingRoute', 'archiveManufacturingRoute', 'assignManufacturingRouteToBom',
   'createProductionOrder', 'updateProductionOrder', 'releaseOrder', 'requestOrderApproval',
   'approveProductionOrder', 'rejectProductionOrder', 'assignOrderToShift', 'startOrder',
   'completeOperation', 'startOperation', 'skipOperation', 'setOperationOperator',
@@ -26,6 +28,8 @@ export const MANUFACTURING_LAN_OPS = [
   'createQualityCheck', 'updateQualityCheck', 'recordQualityDisposition', 'createDefectCode',
   'createMaintenance', 'updateMaintenance', 'setWorkCenterControllerRef',
   'deactivateDefectCode', 'activateBom', 'archiveBom',
+  'setIdealCycleTime', 'deleteIdealCycleTime', 'saveOeeSettings', 'saveDowntimeReasonCode', 'freezeStandardCost',
+  'runMultiLevelMrp', 'createProductionOrdersFromRun', 'setProductPolicy', 'setBomItemPhantom',
   'saveMachineGatewayConfig', 'pollMachineGateway', 'reportMachineStatus', 'ingestMachineTelemetry',
 ] as const satisfies readonly (keyof ManufacturingService)[];
 
