@@ -215,6 +215,11 @@ export const BUSINESS_PERMISSIONS: PermissionDef[] = [
   // Delivery & drivers
   { code: 'restaurant.delivery.view', name: 'عرض طلبات التوصيل', module: 'RESTAURANT' },
   { code: 'restaurant.delivery.manage', name: 'إدارة توصيل المطعم والسائقين', module: 'RESTAURANT' },
+  { code: 'restaurant.delivery.zones.manage', name: 'إدارة مناطق التوصيل ورسومها', module: 'RESTAURANT' },
+  { code: 'restaurant.delivery.status.update', name: 'تحديث حالة توصيل الطلبات المسندة', module: 'RESTAURANT' },
+  { code: 'restaurant.driver.own_orders.view', name: 'عرض طلبات السائق المسندة إليه فقط', module: 'RESTAURANT' },
+  { code: 'restaurant.driver.own_orders.update', name: 'تحديث حالة طلبات السائق المسندة إليه', module: 'RESTAURANT' },
+  { code: 'restaurant.driver.own_orders.proof', name: 'إثبات تسليم طلبات السائق', module: 'RESTAURANT' },
   { code: 'restaurant.delivery.assign', name: 'إسناد الطلبات للسائقين', module: 'RESTAURANT' },
   { code: 'restaurant.delivery.settle', name: 'تسوية مستحقات السائقين', module: 'RESTAURANT' },
   { code: 'restaurant.drivers.manage', name: 'إدارة سائقي التوصيل', module: 'RESTAURANT' },

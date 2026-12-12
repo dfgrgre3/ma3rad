@@ -1,4 +1,5 @@
-import { routeCall } from './LanClientService';
+import { isHostUnreachable, routeCall } from './LanClientService';
+import { queueSafeOffline, SAFE_OFFLINE_OPS } from './safeOfflineQueue';
 
 /** Service type whose listed write methods become async (routed to the Host on a LAN client). */
 export type Routed<S, Ops extends keyof S> = {
@@ -12,7 +13,11 @@ export function createRoutedByOps<S extends object>(base: S, prefix: string, ops
     get(target, prop, receiver) {
       const value = Reflect.get(target, prop, receiver);
       if (typeof prop === 'string' && set.has(prop) && typeof value === 'function') {
-        return (...args: unknown[]) => routeCall(`${prefix}.${prop}`, target, prop as never, args as never);
+        const op = `${prefix}.${prop}`;
+        return (...args: unknown[]) => routeCall(op, target, prop as never, args as never).catch((error) => {
+          if (isHostUnreachable(error) && SAFE_OFFLINE_OPS.has(op as never)) queueSafeOffline(op, args);
+          throw error;
+        });
       }
       return typeof value === 'function' ? value.bind(target) : value;
     },

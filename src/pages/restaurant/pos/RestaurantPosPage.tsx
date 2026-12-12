@@ -28,6 +28,7 @@ import { ConfirmModal } from '../shared/ConfirmModal';
 import { PromptModal } from '../shared/PromptModal';
 import { ApprovalRetryModal } from '../shared/ApprovalRetryModal';
 import { VoidItemModal } from '../shared/VoidItemModal';
+import { SafeOfflinePanel } from './SafeOfflinePanel';
 
 export const RestaurantPosPage: React.FC = () => {
   const vm = useRestaurantPos();
@@ -233,6 +234,7 @@ export const RestaurantPosPage: React.FC = () => {
         onLock={() => setLocked(true)}
         onSwitchUser={() => setSwitchOpen(true)}
       />
+      <SafeOfflinePanel />
       <PosShiftModal open={shiftOpen} shift={activeShift} onClose={() => setShiftOpen(false)} />
       <PosNotificationsModal open={noticesOpen} notices={notices} onClose={() => setNoticesOpen(false)} />
       {switchOpen && <PinLoginModal onConfirm={async (pin) => { const ok = await verifyPin(pin); if (ok) setSwitchOpen(false); return ok; }} onClose={() => setSwitchOpen(false)} />}

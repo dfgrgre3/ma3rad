@@ -16,6 +16,7 @@ import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { createRoutedRestaurantDeliveryService } from '../../../services/domains/restaurant/restaurantDeliveryLanOps';
+import { usePermission } from '../../../hooks/domains/auth/usePermission';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const VEHICLE_LABEL: Record<RestaurantDriverVehicle, string> = { MOTORCYCLE: 'دراجة نارية', CAR: 'سيارة', BICYCLE: 'دراجة هوائية', OTHER: 'أخرى' };
@@ -29,6 +30,11 @@ interface SettleForm { driverName: string; periodFrom: string; periodTo: string;
 export const RestaurantDispatchPage: React.FC = () => {
   const toast = useToast();
   const service = useMemo(() => createRoutedRestaurantDeliveryService(), []);
+  const can = usePermission();
+  const canManage = can('restaurant.delivery.manage');
+  const canDrivers = canManage || can('restaurant.drivers.manage');
+  const canAssign = canManage || can('restaurant.delivery.assign');
+  const canSettle = canManage || can('restaurant.delivery.settle');
   const [loading, setLoading] = useState(true);
   const [deliveries, setDeliveries] = useState<RestaurantDeliveryOrder[]>([]);
   const [settlements, setSettlements] = useState<RestaurantDriverSettlement[]>([]);
@@ -48,8 +54,8 @@ export const RestaurantDispatchPage: React.FC = () => {
     if (silent !== true) setLoading(true);
     try {
       setDeliveries(service.getDeliveryOrders('ALL'));
-      setSettlements(service.getDriverSettlements());
-      setDrivers(service.getDrivers());
+      if (canSettle) setSettlements(service.getDriverSettlements());
+      if (canDrivers || canAssign || canSettle) setDrivers(service.getDrivers());
       setError(null);
     } catch (e) { setError(e instanceof Error ? e.message : 'تعذر تحميل بيانات السائقين.'); }
     finally { setLoading(false); }
@@ -78,7 +84,7 @@ export const RestaurantDispatchPage: React.FC = () => {
     { key: 'method', header: 'الطريقة', render: (s) => (s.method === 'CASH' ? 'نقدي' : 'تحويل') },
     { key: 'status', header: 'الحالة', render: (s) => (s.status === 'SETTLED' ? 'مسددة' : 'معلقة') },
     {
-      key: 'actions', header: '', render: (s) => s.status === 'PENDING' && (
+      key: 'actions', header: '', render: (s) => canSettle && s.status === 'PENDING' && (
         <Button size="sm" variant="secondary" onClick={async () => {
           try { await service.settleDriverSettlement(s.id); toast.success('تمت التسوية.'); load(); }
           catch (e) { toast.error(e instanceof Error ? e.message : 'فشل.'); }
@@ -116,8 +122,8 @@ export const RestaurantDispatchPage: React.FC = () => {
               rows={shownSettlements.map((s) => ({ driver: s.driverName, period: `${s.periodFrom} → ${s.periodTo}`, orders: s.orderCount, amount: s.amount,
                 method: s.method === 'CASH' ? 'نقدي' : 'تحويل', status: s.status === 'SETTLED' ? 'مسددة' : 'معلقة' }))}
             />
-            <Button size="sm" variant="primary" onClick={() => setDriverForm({ name: '', phone: '', vehicle: 'MOTORCYCLE', isActive: true })}><Plus className="ml-1 h-4 w-4" />إضافة مندوب</Button>
-            <Button size="sm" onClick={() => setForm({ driverName: drivers[0]?.name ?? '', periodFrom: today(), periodTo: today(), method: 'CASH', notes: '' })}><Plus className="ml-1 h-4 w-4" />تسوية جديدة</Button>
+            {canDrivers && <Button size="sm" variant="primary" onClick={() => setDriverForm({ name: '', phone: '', vehicle: 'MOTORCYCLE', isActive: true })}><Plus className="ml-1 h-4 w-4" />إضافة مندوب</Button>}
+            {canSettle && <Button size="sm" onClick={() => setForm({ driverName: drivers[0]?.name ?? '', periodFrom: today(), periodTo: today(), method: 'CASH', notes: '' })}><Plus className="ml-1 h-4 w-4" />تسوية جديدة</Button>}
             <Button size="sm" variant="ghost" onClick={load}><RefreshCw className="h-4 w-4" /></Button>
           </div>
         }
@@ -145,15 +151,15 @@ export const RestaurantDispatchPage: React.FC = () => {
               <div><div className="font-extrabold text-danger">{currency.format(d.balance)}</div><div className="text-muted">في ذمته</div></div>
             </div>
             <div className="mt-3 flex flex-wrap gap-1">
-              <Button size="sm" variant="secondary" onClick={() => setDriverForm({ id: d.id, name: d.name, phone: d.phone ?? '', vehicle: d.vehicle, isActive: d.isActive })}>تعديل</Button>
-              {d.isActive && d.status !== 'OFF_SHIFT' && <Button size="sm" variant="secondary" onClick={() => setAssignFor({ driverId: d.id, deliveryIds: [] })}>تعيين طلبات</Button>}
-              {d.isActive && (d.status === 'OFF_SHIFT'
+              {canDrivers && <Button size="sm" variant="secondary" onClick={() => setDriverForm({ id: d.id, name: d.name, phone: d.phone ?? '', vehicle: d.vehicle, isActive: d.isActive })}>تعديل</Button>}
+              {canAssign && d.isActive && d.status !== 'OFF_SHIFT' && <Button size="sm" variant="secondary" onClick={() => setAssignFor({ driverId: d.id, deliveryIds: [] })}>تعيين طلبات</Button>}
+              {canDrivers && d.isActive && (d.status === 'OFF_SHIFT'
                 ? <Button size="sm" variant="primary" onClick={() => run(async () => await service.setDriverShift(d.id, true), 'بدأت الوردية.')}>بدء وردية</Button>
                 : <Button size="sm" variant="secondary" onClick={() => run(async () => await service.setDriverShift(d.id, false), 'انتهت الوردية.')}>إنهاء وردية</Button>)}
-              <Button size="sm" variant="secondary" onClick={() => setLedgerForm({ driverId: d.id, type: 'CUSTODY', amount: 0, notes: '' })}>تسجيل عهدة</Button>
-              <Button size="sm" variant="secondary" onClick={() => setLedgerForm({ driverId: d.id, type: 'COLLECTION_SETTLEMENT', amount: d.balance > 0 ? d.balance : 0, notes: '' })}>تسوية التحصيل</Button>
+              {canDrivers && <Button size="sm" variant="secondary" onClick={() => setLedgerForm({ driverId: d.id, type: 'CUSTODY', amount: 0, notes: '' })}>تسجيل عهدة</Button>}
+              {canSettle && <Button size="sm" variant="secondary" onClick={() => setLedgerForm({ driverId: d.id, type: 'COLLECTION_SETTLEMENT', amount: d.balance > 0 ? d.balance : 0, notes: '' })}>تسوية التحصيل</Button>}
               <Button size="sm" variant="secondary" onClick={() => setReportFor(d)}>تقرير السائق</Button>
-              <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.saveDriver({ id: d.id, name: d.name, phone: d.phone ?? '', vehicle: d.vehicle, isActive: !d.isActive }); }, d.isActive ? 'تم إيقاف المندوب.' : 'تم تفعيل المندوب.')}>{d.isActive ? 'إيقاف' : 'تفعيل'}</Button>
+              {canDrivers && <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.saveDriver({ id: d.id, name: d.name, phone: d.phone ?? '', vehicle: d.vehicle, isActive: !d.isActive }); }, d.isActive ? 'تم إيقاف المندوب.' : 'تم تفعيل المندوب.')}>{d.isActive ? 'إيقاف' : 'تفعيل'}</Button>}
             </div>
           </Card>
         ))}

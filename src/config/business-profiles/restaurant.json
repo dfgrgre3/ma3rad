@@ -256,7 +256,7 @@
           "restaurant.menu.view", "restaurant.menu.create", "restaurant.menu.update", "restaurant.menu.delete", "restaurant.menu.manage", "restaurant.recipes.view", "restaurant.recipes.manage", "restaurant.kitchen.view", "restaurant.kitchen.manage",
           "restaurant.tables.view", "restaurant.tables.manage", "restaurant.reservations.view", "restaurant.reservations.manage",
           "restaurant.waste.view", "restaurant.waste.create", "restaurant.waste.manage", "restaurant.waste.delete", "restaurant.waste.approve", "restaurant.waste.post",
-          "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.assign", "restaurant.delivery.settle", "restaurant.drivers.manage",
+          "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.zones.manage", "restaurant.delivery.assign", "restaurant.delivery.settle", "restaurant.drivers.manage",
           "restaurant.loyalty.view", "restaurant.loyalty.manage", "restaurant.coupons.view", "restaurant.coupons.manage", "restaurant.coupons.approve", "restaurant.feedback.view", "restaurant.feedback.manage",
           "restaurant.staff.view", "restaurant.staff.manage", "restaurant.staff.permissions",
           "employees.attendance.view", "employees.attendance.manage",
@@ -277,7 +277,7 @@
           "restaurant.menu.view", "restaurant.menu.create", "restaurant.menu.update", "restaurant.menu.delete", "restaurant.menu.manage", "restaurant.recipes.view", "restaurant.recipes.manage", "restaurant.kitchen.view", "restaurant.kitchen.manage",
           "restaurant.tables.view", "restaurant.tables.manage", "restaurant.reservations.view", "restaurant.reservations.manage",
           "restaurant.waste.view", "restaurant.waste.create", "restaurant.waste.manage", "restaurant.waste.delete", "restaurant.waste.approve", "restaurant.waste.post",
-          "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.assign", "restaurant.delivery.settle", "restaurant.drivers.manage",
+          "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.zones.manage", "restaurant.delivery.assign", "restaurant.delivery.settle", "restaurant.drivers.manage",
           "restaurant.loyalty.view", "restaurant.loyalty.manage", "restaurant.coupons.view", "restaurant.coupons.manage", "restaurant.coupons.approve", "restaurant.feedback.view", "restaurant.feedback.manage",
           "restaurant.staff.view", "restaurant.staff.manage", "restaurant.staff.permissions",
           "employees.attendance.view", "employees.attendance.manage",
@@ -298,7 +298,7 @@
           "restaurant.menu.view", "restaurant.menu.create", "restaurant.menu.update", "restaurant.menu.delete", "restaurant.menu.manage", "restaurant.recipes.view", "restaurant.recipes.manage", "restaurant.kitchen.view", "restaurant.kitchen.manage",
           "restaurant.tables.view", "restaurant.tables.manage", "restaurant.reservations.view", "restaurant.reservations.manage",
           "restaurant.waste.view", "restaurant.waste.create", "restaurant.waste.manage", "restaurant.waste.approve", "restaurant.waste.post",
-          "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.assign", "restaurant.delivery.settle", "restaurant.drivers.manage",
+          "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.zones.manage", "restaurant.delivery.assign", "restaurant.delivery.settle", "restaurant.drivers.manage",
           "restaurant.loyalty.view", "restaurant.loyalty.manage", "restaurant.coupons.view", "restaurant.coupons.manage", "restaurant.coupons.approve", "restaurant.feedback.view", "restaurant.feedback.manage",
           "restaurant.staff.view", "restaurant.staff.manage", "restaurant.staff.permissions",
           "employees.attendance.view", "employees.attendance.manage",
@@ -319,7 +319,7 @@
           "restaurant.menu.view", "restaurant.menu.update", "restaurant.recipes.view", "restaurant.kitchen.view", "restaurant.kitchen.manage",
           "restaurant.tables.view", "restaurant.tables.manage", "restaurant.reservations.view", "restaurant.reservations.manage",
           "restaurant.waste.view", "restaurant.waste.create", "restaurant.waste.manage", "restaurant.waste.approve",
-          "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.assign",
+          "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.zones.manage", "restaurant.delivery.assign",
           "restaurant.loyalty.view", "restaurant.coupons.view", "restaurant.feedback.view", "restaurant.feedback.manage",
           "restaurant.staff.view", "restaurant.staff.manage",
           "employees.attendance.view", "employees.attendance.manage",
@@ -336,7 +336,7 @@
           "restaurant.view",
           "restaurant.orders.view", "restaurant.orders.create", "restaurant.orders.update", "restaurant.orders.approve", "restaurant.orders.cancel",
           "restaurant.kitchen.view", "restaurant.kitchen.manage", "restaurant.tables.view", "restaurant.tables.manage",
-          "restaurant.reservations.view", "restaurant.reservations.manage", "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.assign",
+          "restaurant.reservations.view", "restaurant.reservations.manage", "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.zones.manage", "restaurant.delivery.assign",
           "restaurant.waste.view", "restaurant.waste.create", "restaurant.waste.manage",
           "restaurant.menu.view", "restaurant.recipes.view", "restaurant.staff.view", "restaurant.inventory.view",
           "restaurant.reports.view", "restaurant.settings.view", "restaurant.audit.view", "reports.view", "approvals.create"
@@ -414,7 +414,7 @@
         "role": "RESTAURANT_DELIVERY_OFFICER",
         "name": "مسؤول التوصيل",
         "permissions": [
-          "restaurant.view", "restaurant.orders.view", "restaurant.delivery.view", "restaurant.delivery.manage",
+          "restaurant.view", "restaurant.orders.view", "restaurant.delivery.view", "restaurant.delivery.manage", "restaurant.delivery.zones.manage",
           "restaurant.delivery.assign", "restaurant.delivery.settle", "restaurant.drivers.manage",
           "restaurant.reports.view", "customers.view"
         ]
@@ -423,7 +423,8 @@
         "role": "RESTAURANT_DRIVER",
         "name": "السائق",
         "permissions": [
-          "restaurant.view", "restaurant.orders.view", "restaurant.delivery.view", "restaurant.delivery.manage"
+          "restaurant.view", "restaurant.orders.view", "restaurant.delivery.view",
+          "restaurant.driver.own_orders.view", "restaurant.driver.own_orders.update", "restaurant.driver.own_orders.proof"
         ]
       },
       {
@@ -464,7 +465,7 @@
           "restaurant.orders.view", "restaurant.orders.create", "restaurant.orders.update", "restaurant.orders.approve", "restaurant.orders.cancel",
           "restaurant.invoices.view", "restaurant.invoices.update", "restaurant.invoices.approve", "restaurant.discounts.apply", "restaurant.discounts.approve",
           "restaurant.waste.view", "restaurant.waste.manage", "restaurant.waste.approve", "restaurant.menu.manage", "restaurant.recipes.manage",
-          "restaurant.kitchen.manage", "restaurant.reservations.manage", "restaurant.delivery.manage", "restaurant.loyalty.manage",
+          "restaurant.kitchen.manage", "restaurant.reservations.manage", "restaurant.delivery.manage", "restaurant.delivery.zones.manage", "restaurant.loyalty.manage",
           "employees.attendance.view", "employees.attendance.manage",
           "restaurant.coupons.manage", "restaurant.feedback.manage", "restaurant.reports.view", "restaurant.settings.manage",
           "sales.create", "sales.view", "inventory.view", "reports.view", "finance.view", "approvals.create", "approvals.approve"

@@ -66,7 +66,7 @@ export const RESTAURANT_ROLE_DEFAULTS: Record<string, string[]> = {
   ]),
   DELIVERY_COORDINATOR: only([
     ...ROLE_DEFAULTS.DISPATCHER,
-    ...restaurant('view', 'orders.view', 'delivery.view', 'delivery.manage', 'delivery.assign', 'delivery.settle'),
+    ...restaurant('view', 'orders.view', 'delivery.view', 'delivery.manage', 'delivery.zones.manage', 'delivery.assign', 'delivery.settle'),
   ]),
   CUSTOMER_SERVICE: only([
     ...SELF,

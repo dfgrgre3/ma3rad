@@ -79,8 +79,10 @@ export const RestaurantDeliveryPage: React.FC = () => {
   const toast = useToast();
   const can = usePermission();
   const canManage = can('restaurant.delivery.manage');
-  const canAssign = can('restaurant.delivery.assign');
-  const canZoneManage = can('restaurant.delivery.manage');
+  const canAssign = canManage || can('restaurant.delivery.assign');
+  const canZoneManage = canManage || can('restaurant.delivery.zones.manage');
+  const canDriverUpdate = can('restaurant.driver.own_orders.update');
+  const canProof = canManage || can('restaurant.driver.own_orders.proof');
   const service = useMemo(() => createRoutedRestaurantDeliveryService(), []);
   const [tab, setTab] = useState<'orders' | 'zones'>('orders');
   const [statusFilter, setStatusFilter] = useState<RestaurantDeliveryStatus | 'ALL'>('ALL');
@@ -100,8 +102,8 @@ export const RestaurantDeliveryPage: React.FC = () => {
     if (silent !== true) setLoading(true);
     try {
       setOrders(service.getDeliveryOrders(statusFilter));
-      setZones(service.getZones());
-      setDrivers(service.getDrivers());
+      if (canZoneManage || canManage) setZones(service.getZones());
+      if (canAssign || canManage) setDrivers(service.getDrivers());
       try { setBranches(new BranchService().getAllBranches().map((b: any) => ({ id: b.id, name: b.name }))); } catch { setBranches([]); }
     } catch (e: any) {
       toast.error('تعذر تحميل التوصيل', e?.message);
@@ -191,7 +193,7 @@ export const RestaurantDeliveryPage: React.FC = () => {
               {o.driverName ? 'تغيير المندوب' : 'تعيين مندوب'}
             </Button>
           )}
-          {canManage && NEXT[o.status] && (
+          {(canManage || canDriverUpdate) && NEXT[o.status] && (
             <Button size="sm" variant="primary" onClick={async () => {
               try {
                 const to = NEXT[o.status]!.to;
@@ -207,7 +209,7 @@ export const RestaurantDeliveryPage: React.FC = () => {
             <Button size="sm" variant="ghost" className="text-danger" leadingIcon={<XCircle size={13} />}
               onClick={() => setPrompt({ kind: 'cancel', id: o.id })}>رفض الطلب</Button>
           )}
-          {canManage && o.status === 'OUT_FOR_DELIVERY' && (
+          {canProof && o.status === 'OUT_FOR_DELIVERY' && (
             <>
               <Button size="sm" variant="secondary" leadingIcon={<PackageCheck size={13} />} onClick={() => setPrompt({ kind: 'proof', id: o.id })}>تأكيد التسليم</Button>
               <Button size="sm" variant="ghost" className="text-danger" leadingIcon={<AlertTriangle size={13} />} onClick={() => setPrompt({ kind: 'fail', id: o.id })}>فشل التسليم</Button>

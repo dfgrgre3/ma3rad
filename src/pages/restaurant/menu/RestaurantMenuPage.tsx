@@ -319,7 +319,7 @@ export const RestaurantMenuPage: React.FC = () => {
             onClick={() => openBuilder(i)} />
           <Button size="sm" variant="ghost" iconOnly title="نسخ الصنف" leadingIcon={<Copy size={14} />}
             onClick={async () => { try { await service.duplicateMenuItem(i.id); toast.success('تم النسخ (الصنف الجديد مخفي)'); load(); } catch (e: any) { toast.error(e?.message); } }} />
-          <Button size="sm" variant="ghost" iconOnly title={i.isAvailable ? 'تعطيل (86)' : 'تفعيل'}
+          <Button size="sm" variant="ghost" iconOnly title={i.isAvailable ? 'تعطيل' : 'تفعيل'}
             leadingIcon={i.isAvailable ? <EyeOff size={14} className="text-danger" /> : <Eye size={14} className="text-success" />}
             onClick={async () => { try { await service.setMenuItemAvailability(i.id, !i.isAvailable); load(); } catch (e: any) { toast.error(e?.message); } }} />
           <Button size="sm" variant="ghost" iconOnly title={i.isHidden ? 'إظهار' : 'إخفاء'}
@@ -364,7 +364,7 @@ export const RestaurantMenuPage: React.FC = () => {
             <AutoRefreshToggle value={autoRefresh} onChange={setAutoRefresh} />
             <RestaurantExportBar
               title="المنيو" fileName="restaurant-menu"
-              kpis={[{ label: 'عدد الأصناف', value: filtered.length }, { label: 'غير متاح (86)', value: items.filter((i) => !i.isAvailable).length }]}
+              kpis={[{ label: 'عدد الأصناف', value: filtered.length }, { label: 'غير متاح', value: items.filter((i) => !i.isAvailable).length }]}
               columns={[{ key: 'name', label: 'الصنف' }, { key: 'sku', label: 'SKU' }, { key: 'cat', label: 'الفئة' }, { key: 'station', label: 'المحطة' },
                 { key: 'price', label: 'السعر', type: 'number' }, { key: 'status', label: 'الحالة' }]}
               rows={filtered.map((i) => ({ name: i.productName, sku: i.productSku ?? '', cat: i.categoryName ?? '', station: i.stationName ?? '', price: i.unitPrice,
@@ -499,7 +499,7 @@ export const RestaurantMenuPage: React.FC = () => {
             <select className="rounded-lg border px-2 py-1.5 text-sm" value={availFilter} onChange={(e) => setAvailFilter(e.target.value as typeof availFilter)}>
               <option value="ALL">كل الحالات</option>
               <option value="AVAILABLE">متاح</option>
-              <option value="UNAVAILABLE">غير متاح (86)</option>
+              <option value="UNAVAILABLE">غير متاح</option>
               <option value="HIDDEN">مخفي</option>
             </select>
             <input className="rounded-lg border px-3 py-1.5 text-sm" placeholder="بحث…" value={search} onChange={(e) => setSearch(e.target.value)} />

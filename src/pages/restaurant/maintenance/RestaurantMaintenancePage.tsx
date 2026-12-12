@@ -8,6 +8,7 @@ import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
 import { FacilityManagementService } from '../../../services/domains/operations/FacilityManagementService';
 import { createRoutedFacilityManagementService } from '../../../services/domains/operations/facilityLanOps';
+import { RestaurantEquipmentPanel } from './RestaurantEquipmentPanel';
 
 /** Standard recurring checks for a restaurant kitchen / hall. */
 const PRESETS: { title: string; description: string; days: number }[] = [
@@ -90,6 +91,7 @@ export const RestaurantMaintenancePage: React.FC = () => {
           })}
         </div>
       </Card>
+      <RestaurantEquipmentPanel />
     </div>
   );
 };

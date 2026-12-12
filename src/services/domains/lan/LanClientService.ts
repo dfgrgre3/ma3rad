@@ -130,6 +130,10 @@ export function startLanClientSync(): void {
     if (event.type === 'connected') connected = true;
     if (event.type === 'disconnected') connected = false;
     emit();
+    if (event.type === 'connected') {
+      // Drain safe restaurant state changes queued while the Host was away.
+      void import('./safeOfflineQueue').then((m) => m.flushSafeOfflineQueue()).catch(() => undefined);
+    }
     if (event.type === 'changed' || event.type === 'connected') {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => { void syncFromHost(); }, 400);

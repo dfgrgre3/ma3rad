@@ -1,6 +1,6 @@
 import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { kickCashDrawer } from '../../../services/domains/restaurant/cashDrawer';
-import { applyTimePricing } from '../../../services/domains/restaurant/timePricing';
+import { resolveRestaurantPrice } from '../../../services/domains/restaurant/RestaurantPricingEngine';
 import type { VoidItemSubmit } from '../shared/VoidItemModal';
 import { electronicInvoiceDomain } from '../../../services/domains/lan/routedDomains';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
@@ -451,13 +451,20 @@ export function useRestaurantPos() {
         return !q || matchesQuery(item, q);
       })
       .map((item) => {
-        const base = effectivePriceMap[item.productId] ?? item.unitPrice;
-        let adjusted = base;
+        let adjusted = item.unitPrice;
         try {
-          adjusted = applyTimePricing(adjusted, item.menuCategoryId ?? null, timeRules).price;
           const menus = restaurantSettingsService.getMultiMenus();
           const activeMenu = menus.find((m) => m.active && m.priceAdjPct !== 0);
-          if (activeMenu) adjusted = round2(adjusted * (1 + activeMenu.priceAdjPct / 100));
+          adjusted = resolveRestaurantPrice({
+            branchId: order?.branchId || tables[0]?.branchId || '',
+            channel: menuChannelForMode(draft.mode),
+            productId: item.productId,
+            categoryId: item.menuCategoryId ?? null,
+            basePrice: item.unitPrice,
+            priceMap: effectivePriceMap,
+            timeRules,
+            menuAdjustPct: activeMenu?.priceAdjPct ?? 0,
+          }).price;
         } catch { /* pricing rules optional */ }
         if (adjusted < item.unitPrice - 0.001) offerIds.add(item.id);
         return adjusted !== item.unitPrice ? { ...item, unitPrice: adjusted } : item;

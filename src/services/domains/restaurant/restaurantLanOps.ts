@@ -1,4 +1,5 @@
-import { routeCall } from '../lan/LanClientService';
+import { isHostUnreachable, routeCall } from '../lan/LanClientService';
+import { queueSafeOffline, SAFE_OFFLINE_OPS } from '../lan/safeOfflineQueue';
 import type { RestaurantService } from './RestaurantService';
 
 /**
@@ -26,5 +27,13 @@ export function routeRestaurant<M extends RestaurantLanOp>(
   method: M,
   ...args: Parameters<RestaurantService[M]>
 ): Promise<ReturnType<RestaurantService[M]>> {
-  return routeCall(`restaurant.${method}`, service, method, args as never) as Promise<ReturnType<RestaurantService[M]>>;
+  const op = `restaurant.${method}`;
+  return routeCall(op, service, method, args as never).catch((error) => {
+    // Only state/labelling operations may survive a Host outage locally.
+    // Billing, payments, refunds and stock-affecting writes stay Host-authoritative.
+    if (isHostUnreachable(error) && SAFE_OFFLINE_OPS.has(op as never)) {
+      queueSafeOffline(op, args);
+    }
+    throw error;
+  }) as Promise<ReturnType<RestaurantService[M]>>;
 }

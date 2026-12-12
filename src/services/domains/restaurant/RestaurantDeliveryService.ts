@@ -46,6 +46,16 @@ export class RestaurantDeliveryService {
     return actor;
   }
 
+  /** Accepts any one of the listed permissions; otherwise raises the first one. */
+  private requireAny(permissions: string[]) {
+    ModuleRegistryService.assertModuleEnabled('restaurant');
+    const actor = AuthService.requireAuth();
+    if (!permissions.some((p) => PermissionService.can(actor, p))) {
+      PermissionService.require(actor, permissions[0]);
+    }
+    return actor;
+  }
+
   // ── Zones ───────────────────────────────────────────────────────────────
 
   public getZones(): RestaurantDeliveryZone[] {
@@ -81,7 +91,7 @@ export class RestaurantDeliveryService {
     id?: string; name: string; fee?: number; isActive?: boolean;
     boundaries?: string; minOrder?: number; etaMinutes?: number; branchIds?: string[];
   }): RestaurantDeliveryZone {
-    const actor = this.requirePermission('restaurant.delivery.manage');
+    const actor = this.requireAny(['restaurant.delivery.zones.manage', 'restaurant.delivery.manage']);
     const name = input.name.trim();
     if (!name) throw new Error('اسم المنطقة مطلوب.');
     if ((input.fee ?? 0) < 0 || (input.minOrder ?? 0) < 0) throw new Error('القيم المالية لا يمكن أن تكون سالبة.');
@@ -114,7 +124,7 @@ export class RestaurantDeliveryService {
   }
 
   public deleteZone(id: string): void {
-    const actor = this.requirePermission('restaurant.delivery.manage');
+    const actor = this.requireAny(['restaurant.delivery.zones.manage', 'restaurant.delivery.manage']);
     const row = this.db.query<{ id: string; branchId: string }>(
       `SELECT id, branch_id AS branchId FROM restaurant_delivery_zones WHERE id = ?`, [id]
     )[0];
@@ -156,11 +166,28 @@ export class RestaurantDeliveryService {
     LEFT JOIN restaurant_delivery_zones dz ON dz.id = d.zone_id
   `;
 
+  /** Driver record linked to the acting user, if any (by user id or full name in the branch). */
+  private driverForActor(actor: ReturnType<typeof AuthService.requireAuth>): { id: string; name: string } | null {
+    const branchId = this.branchAccess.getDefaultAccessibleBranchId(actor);
+    return this.db.query<{ id: string; name: string }>(
+      `SELECT id, name FROM restaurant_drivers WHERE branch_id = ? AND (id = ? OR name = ?) LIMIT 1`,
+      [branchId, actor.id, actor.fullName]
+    )[0] ?? null;
+  }
+
   public getDeliveryOrders(status?: RestaurantDeliveryStatus | 'ALL'): RestaurantDeliveryOrder[] {
     const actor = this.requirePermission('restaurant.view');
     const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
     const clauses = [scope.clause];
     const params: unknown[] = [...scope.params];
+    // A driver whose only grant is own_orders.view sees strictly their own orders.
+    // Managers (delivery.manage) keep the full branch scope.
+    if (!PermissionService.can(actor, 'restaurant.delivery.manage') && PermissionService.can(actor, 'restaurant.driver.own_orders.view')) {
+      const driver = this.driverForActor(actor);
+      if (!driver) return [];
+      clauses.push('(d.driver_id = ? OR d.driver_name = ?)');
+      params.push(driver.id, driver.name);
+    }
     if (status && status !== 'ALL') {
       clauses.push('d.status = ?');
       params.push(status);
@@ -192,7 +219,7 @@ export class RestaurantDeliveryService {
   }
 
   public assignDriver(deliveryId: string, driverName: string, driverPhone?: string): void {
-    const actor = this.requirePermission('restaurant.delivery.manage');
+    const actor = this.requireAny(['restaurant.delivery.assign', 'restaurant.delivery.manage']);
     const row = this.db.query<{ id: string; status: string; branchId: string }>(
       `SELECT d.id, d.status, o.branch_id AS branchId
        FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id
@@ -211,14 +238,32 @@ export class RestaurantDeliveryService {
   }
 
   public updateDeliveryStatus(deliveryId: string, status: RestaurantDeliveryStatus, proofNote?: string): void {
-    const actor = this.requirePermission('restaurant.delivery.manage');
-    const row = this.db.query<{ id: string; status: string; branchId: string }>(
-      `SELECT d.id, d.status, o.branch_id AS branchId
+    ModuleRegistryService.assertModuleEnabled('restaurant');
+    const actor = AuthService.requireAuth();
+    const isManager = PermissionService.can(actor, 'restaurant.delivery.manage');
+    const isDriver = !isManager && PermissionService.can(actor, 'restaurant.driver.own_orders.update');
+    if (!isManager && !isDriver) {
+      PermissionService.require(actor, 'restaurant.delivery.manage');
+    }
+    const row = this.db.query<{ id: string; status: string; branchId: string; driverId: string | null; driverName: string | null }>(
+      `SELECT d.id, d.status, o.branch_id AS branchId, d.driver_id AS driverId, d.driver_name AS driverName
        FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id
        WHERE d.id = ?`, [deliveryId]
     )[0];
     if (!row) throw new Error('طلب التوصيل غير موجود.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
+    if (isDriver) {
+      const driver = this.db.query<{ id: string; name: string }>(
+        `SELECT id, name FROM restaurant_drivers WHERE branch_id = ? AND (name = ? OR id = ?)`,
+        [row.branchId, actor.fullName, actor.id]
+      )[0];
+      if (!driver || (row.driverId !== driver.id && row.driverName !== driver.name)) {
+        throw new Error('يمكن للسائق تحديث حالة طلباته المسندة إليه فقط.');
+      }
+      if ((status === 'DELIVERED' || status === 'FAILED') && !PermissionService.can(actor, 'restaurant.driver.own_orders.proof')) {
+        throw new Error('صلاحية إثبات التسليم مطلوبة لتسجيل التسليم أو الفشل.');
+      }
+    }
     const allowed = DELIVERY_TRANSITIONS[row.status as RestaurantDeliveryStatus] ?? [];
     if (!allowed.includes(status)) {
       throw new Error(`لا يمكن نقل حالة التوصيل من ${row.status} إلى ${status}.`);
@@ -284,7 +329,10 @@ export class RestaurantDeliveryService {
   // ── Drivers ─────────────────────────────────────────────────────────────
 
   public getDrivers(): RestaurantDriver[] {
-    const actor = this.requirePermission('restaurant.view');
+    const actor = this.requireAny([
+      'restaurant.drivers.manage', 'restaurant.delivery.assign',
+      'restaurant.delivery.settle', 'restaurant.delivery.manage',
+    ]);
     const scope = this.branchAccess.sqlScope('dr.branch_id', undefined, actor);
     return this.db.query<any>(
       `SELECT dr.id, dr.branch_id AS branchId, dr.name, dr.phone, dr.vehicle, dr.status,
@@ -328,7 +376,7 @@ export class RestaurantDeliveryService {
   public saveDriver(input: {
     id?: string; name: string; phone?: string; vehicle?: RestaurantDriverVehicle; isActive?: boolean;
   }): RestaurantDriver {
-    const actor = this.requirePermission('restaurant.delivery.manage');
+    const actor = this.requireAny(['restaurant.drivers.manage', 'restaurant.delivery.manage']);
     const name = input.name.trim();
     if (!name) throw new Error('اسم المندوب مطلوب.');
     const vehicle = input.vehicle ?? 'MOTORCYCLE';
@@ -359,7 +407,7 @@ export class RestaurantDeliveryService {
 
   /** يبدأ الوردية (متاح) أو ينهيها؛ لا تُنهى الوردية مع وجود طلبات جارية. */
   public setDriverShift(id: string, onShift: boolean): void {
-    const actor = this.requirePermission('restaurant.delivery.manage');
+    const actor = this.requireAny(['restaurant.drivers.manage', 'restaurant.delivery.manage']);
     const row = this.requireDriver(id, actor);
     if (!onShift) {
       const active = this.db.query<{ c: number }>(
@@ -375,7 +423,7 @@ export class RestaurantDeliveryService {
 
   /** عهدة نقدية للمندوب، أو تسوية (توريد) للتحصيل النقدي. */
   public addDriverLedgerEntry(id: string, type: 'CUSTODY' | 'COLLECTION_SETTLEMENT', amount: number, notes?: string): void {
-    const actor = this.requirePermission('restaurant.delivery.manage');
+    const actor = this.requireAny(['restaurant.drivers.manage', 'restaurant.delivery.settle', 'restaurant.delivery.manage']);
     const row = this.requireDriver(id, actor);
     if (!(amount > 0)) throw new Error('المبلغ يجب أن يكون أكبر من صفر.');
     if (type === 'COLLECTION_SETTLEMENT') {
@@ -391,7 +439,7 @@ export class RestaurantDeliveryService {
 
   /** تعيين أو تغيير مندوب (قبل التسليم) من قائمة المناديب المسجلين. */
   public assignDriverById(deliveryId: string, driverId: string): void {
-    const actor = this.requirePermission('restaurant.delivery.manage');
+    const actor = this.requireAny(['restaurant.delivery.assign', 'restaurant.delivery.manage']);
     const driver = this.requireDriver(driverId, actor);
     const dr = this.db.query<{ isActive: number }>(`SELECT is_active AS isActive FROM restaurant_drivers WHERE id = ?`, [driverId])[0];
     if (!dr?.isActive) throw new Error('المندوب غير نشط.');
@@ -426,7 +474,7 @@ export class RestaurantDeliveryService {
   // ── Driver settlements ──────────────────────────────────────────────────
 
   public getDriverSettlements(): RestaurantDriverSettlement[] {
-    const actor = this.requirePermission('restaurant.view');
+    const actor = this.requireAny(['restaurant.delivery.settle', 'restaurant.delivery.manage']);
     const scope = this.branchAccess.sqlScope('s.branch_id', undefined, actor);
     return this.db.query<any>(
       `SELECT s.id, s.branch_id AS branchId, s.driver_name AS driverName,
@@ -449,7 +497,7 @@ export class RestaurantDeliveryService {
     driverName: string; periodFrom: string; periodTo: string;
     method?: 'CASH' | 'TRANSFER'; notes?: string;
   }): RestaurantDriverSettlement {
-    const actor = this.requirePermission('restaurant.delivery.manage');
+    const actor = this.requireAny(['restaurant.delivery.settle', 'restaurant.delivery.manage']);
     const branchId = this.branchAccess.getDefaultAccessibleBranchId(actor);
     const scope = this.branchAccess.sqlScope('o.branch_id', branchId, actor);
     const delivered = this.db.query<{ c: number; total: number }>(
@@ -474,7 +522,7 @@ export class RestaurantDeliveryService {
   }
 
   public settleDriverSettlement(id: string): void {
-    const actor = this.requirePermission('restaurant.delivery.manage');
+    const actor = this.requireAny(['restaurant.delivery.settle', 'restaurant.delivery.manage']);
     const row = this.db.query<{ id: string; branchId: string; status: string }>(
       `SELECT id, branch_id AS branchId, status FROM restaurant_driver_settlements WHERE id = ?`, [id]
     )[0];

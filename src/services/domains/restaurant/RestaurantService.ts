@@ -14,7 +14,6 @@ import { RestaurantEngagementService } from './RestaurantEngagementService';
 import { RestaurantRecipeService } from './RestaurantRecipeService';
 import { restaurantSettingsService } from './RestaurantSettingsService';
 import { loadReservationRules, loadReservationMeta, patchReservationMetaLocal, loadTableRules, toMinutes, withinWindow } from './restaurantFloorRules';
-import { applyTimePricing } from './timePricing';
 import { loadTimePriceRules } from './timePricingStore';
 import { RestaurantGiftCardService, GIFT_CARD_REFERENCE_PREFIX, type IssueGiftCardInput, type GiftCardStatus } from './RestaurantGiftCardService';
 import { RestaurantWaiterPayService, type TipsDistributionInput } from './RestaurantWaiterPayService';
@@ -53,7 +52,9 @@ import { RESTAURANT_COURSES } from './types';
 export { SERVICE_MODE_LABELS };
 
 import { parseRules, ruleViolations, SIZE_PREFIX, TEMPERATURE_PREFIX, TEMPERATURE_CODES, TEMPERATURE_LABELS } from './modifierRules';
-import { KITCHEN_TRANSITIONS, SERVICE_MODE_LABELS, ALL_SERVICE_MODES, ORDER_TYPE_PROFILES } from './restaurantConstants';
+import { KITCHEN_TRANSITIONS, SERVICE_MODE_LABELS, ALL_SERVICE_MODES, ORDER_TYPE_PROFILES, menuChannelForMode } from './restaurantConstants';
+import { resolveRestaurantPrice } from './RestaurantPricingEngine';
+import { resolvePriceListMap } from './priceListResolver';
 import { major, minor } from './restaurantMoney';
 import { ORDER_SELECT, mapOrderRow, type OrderRow } from './orderMapping';
 
@@ -842,6 +843,7 @@ export class RestaurantService {
     input: RestaurantOrderItemInput,
     branchId: string,
     actor: ReturnType<typeof AuthService.requireAuth>,
+    serviceMode: RestaurantServiceMode,
   ): {
     productId: string; productName: string; baseUnit: string; menuItemId: string | null;
     stationId: string | null; quantity: number; unitPriceMinor: number; discountMinor: number;
@@ -882,17 +884,30 @@ export class RestaurantService {
       [productId, ...company.params]
     )[0];
     if (!product) throw new Error('أحد الأصناف غير موجود أو غير نشط.');
-    // السعر المرسل من الواجهة (الـ POS يطبّق التسعير الزمني بنفسه) يُحترم؛ وإلا (QR/قنوات أخرى) يُطبّق الخادم القواعد.
-    const timeAdjusted = (minorPrice: number): number => {
-      if (input.unitPrice != null || !menuItem) return minorPrice;
-      const { price } = applyTimePricing(major(minorPrice), menuItem.menuCategoryId ?? null, loadTimePriceRules(this.db));
-      return minor(price);
-    };
-    const unitPriceMinor = input.unitPrice != null
-      ? minor(input.unitPrice)
-      : (product.unitPriceMinor != null ? timeAdjusted(product.unitPriceMinor) : minor(Number(this.db.query<{ price: number }>(
+    // The POS sends an explicit unitPrice because it already resolved the central pricing
+    // engine in the UI. Every other channel (QR, online, external) is priced here by the
+    // same engine, so the menu display and the saved order line can never diverge.
+    const baseUnitPriceMinor = product.unitPriceMinor != null
+      ? product.unitPriceMinor
+      : minor(Number(this.db.query<{ price: number }>(
           `SELECT selling_price_m2 / 100.0 AS price FROM products WHERE id = ?`, [productId]
-        )[0]?.price ?? 0)));
+        )[0]?.price ?? 0));
+    let unitPriceMinor: number;
+    if (input.unitPrice != null) {
+      unitPriceMinor = minor(input.unitPrice);
+    } else {
+      const channel = menuChannelForMode(serviceMode);
+      const { price } = resolveRestaurantPrice({
+        branchId,
+        channel,
+        productId,
+        categoryId: menuItem?.menuCategoryId ?? null,
+        basePrice: major(baseUnitPriceMinor),
+        priceMap: resolvePriceListMap(this.db, branchId, channel),
+        timeRules: loadTimePriceRules(this.db),
+      });
+      unitPriceMinor = minor(price);
+    }
     if (!Number.isFinite(unitPriceMinor) || unitPriceMinor < 0) {
       throw new Error(`سعر الصنف «${product.productName}» غير صالح.`);
     }
@@ -971,7 +986,7 @@ export class RestaurantService {
     }
 
     if (!input.items.length) throw new Error('أضف صنفاً واحداً على الأقل.');
-    const items = input.items.map((item) => this.buildOrderItem(item, branchId, actor));
+    const items = input.items.map((item) => this.buildOrderItem(item, branchId, actor, input.serviceMode));
 
     if (input.serviceMode === 'DELIVERY') {
       const subtotalMinor = items.reduce((sum, it) =>
@@ -1204,7 +1219,7 @@ export class RestaurantService {
     const order = this.getOrder(orderId);
     if (!order) throw new Error('طلب المطعم غير موجود.');
     if (order.status !== 'OPEN') throw new Error('لا يمكن إضافة أصناف لطلب مغلق.');
-    const built = items.map((item) => this.buildOrderItem(item, order.branchId, actor));
+    const built = items.map((item) => this.buildOrderItem(item, order.branchId, actor, order.serviceMode));
     const now = new Date().toISOString();
     this.db.executeTransaction((db) => {
       for (const item of built) {
@@ -1944,6 +1959,16 @@ export class RestaurantService {
     PermissionService.require(actor, 'restaurant.invoices.create');
     PermissionService.require(actor, 'restaurant.orders.update');
     PermissionService.require(actor, 'sales.view');
+    // Never charge the same electronic tender twice: a retry after a lost reply
+    // must not create a second invoice for the same card/wallet transaction.
+    for (const leg of options.payments ?? []) {
+      const ref = leg.reference?.trim();
+      if (!ref || (ref.startsWith('GC:') && leg.method === 'WALLET')) continue;
+      const duplicate = this.db.query<{ id: string }>(
+        `SELECT p.invoice_id AS id FROM sales_invoice_payments p
+         WHERE p.reference = ? LIMIT 1`, [ref])[0];
+      if (duplicate) throw new Error(`مرجع الدفع ${ref} استُخدم بالفعل في فاتورة أخرى — تم منع التحصيل المكرر.`);
+    }
     if (!['CASH', 'CARD', 'BANK_TRANSFER', 'CHEQUE', 'WALLET', 'ONLINE', 'MIXED', 'CREDIT'].includes(paymentType)) {
       throw new Error('وسيلة التحصيل غير صالحة.');
     }

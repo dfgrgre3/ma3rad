@@ -139,8 +139,8 @@ export const NAV_GROUPS_02: NavGroupDef[] = [
     anyPerms: ['restaurant.view', 'restaurant.manage', 'restaurant.orders.create', 'restaurant.kitchen.manage', 'restaurant.menu.manage'],
     items: [
       { label: 'التوصيل', to: '/restaurant/delivery', icon: Bike, anyPerms: ['restaurant.delivery.manage', 'restaurant.view'] },
-      { label: 'سائقي التوصيل', to: '/restaurant/delivery/dispatch', icon: Truck, anyPerms: ['restaurant.delivery.manage', 'restaurant.view'] },
-      { label: 'وارد الطلبات الخارجية', to: '/restaurant/external-delivery', icon: Bike, anyPerms: ['restaurant.delivery.manage', 'restaurant.view'] },
+      { label: 'سائقي التوصيل', to: '/restaurant/delivery/dispatch', icon: Truck, anyPerms: ['restaurant.delivery.manage', 'restaurant.drivers.manage', 'restaurant.delivery.assign', 'restaurant.delivery.settle'] },
+      { label: 'وارد الطلبات الخارجية', to: '/restaurant/external-delivery', icon: Bike, anyPerms: ['restaurant.delivery.manage'] },
       { label: 'عملاء المطعم (CRM)', to: '/restaurant/customers', icon: UserRound, anyPerms: ['restaurant.view', 'restaurant.manage'] },
       { label: 'نقاط الولاء', to: '/restaurant/loyalty', icon: Star, anyPerms: ['restaurant.loyalty.manage', 'restaurant.view'] },
       { label: 'الكوبونات', to: '/restaurant/coupons', icon: Percent, anyPerms: ['restaurant.coupons.manage', 'restaurant.view'] },

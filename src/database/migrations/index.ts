@@ -277,6 +277,7 @@ import { MIGRATION_416_MANUFACTURING_ECN } from './part416';
 import { MIGRATION_417_MANUFACTURING_FIRST_ARTICLE } from './part417';
 import { MIGRATION_418_INTERPLANT_TRANSFER_PRICING } from './part418';
 import { MIGRATION_419_MANUFACTURING_BATCH_ASSEMBLY } from './part419';
+import { MIGRATION_420_RESTAURANT_FOOD_SAFETY_AND_EQUIPMENT } from './part420';
 import { MIGRATION_415_RESTAURANT_RECIPE_BOM_POLICY } from './part415';
 import { MIGRATION_392_RESTAURANT_FINANCE } from './part392';
 import { MIGRATION_393_RESERVATION_DEPOSITS } from './part393';
@@ -708,6 +709,7 @@ export const MIGRATIONS: Migration[] = [
   MIGRATION_417_MANUFACTURING_FIRST_ARTICLE,
   MIGRATION_418_INTERPLANT_TRANSFER_PRICING,
   MIGRATION_419_MANUFACTURING_BATCH_ASSEMBLY,
+  MIGRATION_420_RESTAURANT_FOOD_SAFETY_AND_EQUIPMENT,
 ].flat().sort((left, right) => {
   const leftNumber = Number(/^([0-9]+)/.exec(left.id || '')?.[1] ?? Number.MAX_SAFE_INTEGER);
   const rightNumber = Number(/^([0-9]+)/.exec(right.id || '')?.[1] ?? Number.MAX_SAFE_INTEGER);

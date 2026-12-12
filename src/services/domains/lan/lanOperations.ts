@@ -34,6 +34,10 @@ import { RestaurantInventoryService } from '../restaurant/RestaurantInventorySer
 import { RestaurantNutritionService } from '../restaurant/RestaurantNutritionService';
 import { RestaurantAlertsService } from '../restaurant/RestaurantAlertsService';
 import { RESTAURANT_HACCP_LAN_OPS } from '../restaurant/restaurantHaccpLanOps';
+import { RESTAURANT_FOOD_SAFETY_LAN_OPS } from '../restaurant/restaurantFoodSafetyLanOps';
+import { RESTAURANT_EQUIPMENT_LAN_OPS } from '../restaurant/restaurantEquipmentLanOps';
+import { RestaurantFoodSafetyService } from '../restaurant/RestaurantFoodSafetyService';
+import { RestaurantEquipmentService } from '../restaurant/RestaurantEquipmentService';
 import { RestaurantHaccpService } from '../restaurant/RestaurantHaccpService';
 import { RESTAURANT_STOCK_CONTROL_LAN_OPS } from '../restaurant/restaurantStockControlLanOps';
 import { RestaurantStockControlService } from '../restaurant/RestaurantStockControlService';
@@ -439,6 +443,8 @@ export function registerSalesLanOperations(): void {
   for (const method of RESTAURANT_PREP_LAN_OPS) forward(`restaurantPrep.${method}`, 'restaurant_recipe', () => new RestaurantPrepService(), method);
   for (const method of RESTAURANT_INVENTORY_LAN_OPS) forward(`restaurantInventory.${method}`, 'restaurant_recipe', () => new RestaurantInventoryService(), method);
   for (const method of RESTAURANT_HACCP_LAN_OPS) forward(`restaurantHaccp.${method}`, 'restaurant_haccp', () => new RestaurantHaccpService(), method);
+  for (const method of RESTAURANT_FOOD_SAFETY_LAN_OPS) forward(`restaurantFoodSafety.${method}`, 'restaurant_haccp', () => new RestaurantFoodSafetyService(), method);
+  for (const method of RESTAURANT_EQUIPMENT_LAN_OPS) forward(`restaurantEquipment.${method}`, 'restaurant_haccp', () => new RestaurantEquipmentService(), method);
   for (const method of RESTAURANT_STOCK_CONTROL_LAN_OPS) forward(`restaurantStockControl.${method}`, 'restaurant_stock_control', () => new RestaurantStockControlService(), method);
   for (const method of RESTAURANT_PURCHASING_LAN_OPS) forward(`restaurantPurchasing.${method}`, 'restaurant_purchasing', () => new RestaurantPurchasingService(), method);
   for (const method of RESTAURANT_WASTE_LAN_OPS) forward(`restaurantWaste.${method}`, 'restaurant_waste', () => new RestaurantWasteService(), method);

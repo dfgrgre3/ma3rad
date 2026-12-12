@@ -10,6 +10,7 @@ import { LoadingState } from '../../../components/ui/StateViews';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import type { HaccpCheckpoint, HaccpCheckType, HaccpLog } from '../../../services/domains/restaurant/RestaurantHaccpService';
 import { createRoutedRestaurantHaccpService } from '../../../services/domains/restaurant/restaurantHaccpLanOps';
+import { RestaurantFoodSafetyRecords } from './RestaurantFoodSafetyRecords';
 
 const nf = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const inputCls = 'w-full rounded-lg border bg-surface px-3 py-2 text-sm';
@@ -121,6 +122,8 @@ export const RestaurantHaccpPage: React.FC = () => {
           </Card>
         </>
       )}
+
+      <RestaurantFoodSafetyRecords />
 
       <Modal open={!!check} onClose={() => setCheck(null)} title={`تسجيل فحص — ${check?.cp.name ?? ''}`} size="md"
         footer={<><Button variant="secondary" onClick={() => setCheck(null)}>إلغاء</Button><Button variant="primary" onClick={submitCheck}>حفظ</Button></>}>

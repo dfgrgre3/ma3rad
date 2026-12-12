@@ -1,6 +1,8 @@
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
-import { applyTimePricing } from './timePricing';
 import { loadTimePriceRules } from './timePricingStore';
+import { resolveRestaurantPrice } from './RestaurantPricingEngine';
+import { resolvePriceListMap } from './priceListResolver';
+import { menuChannelForMode } from './restaurantConstants';
 import { AuthService } from '../auth/AuthService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { RestaurantService } from './RestaurantService';
@@ -194,8 +196,8 @@ export class QrMenuService {
     };
   }
 
-  /** Available categories/items (with modifiers and time-based prices) for one branch. */
-  private buildMenuCategories(branchId: string): QrMenuCategory[] {
+  /** Available categories/items (with modifiers and price-list/time prices) for one branch. */
+  private buildMenuCategories(branchId: string, channel: 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'COUNTER' = 'DINE_IN'): QrMenuCategory[] {
     const categories = this.db.query<any>(
       `SELECT id, name, available_from, available_until FROM restaurant_menu_categories
        WHERE is_active = 1 AND (branch_id IS NULL OR branch_id = ?)
@@ -204,15 +206,17 @@ export class QrMenuService {
     ).filter((c) => withinWindow(c.available_from, c.available_until));
 
     const items = this.db.query<any>(
-      `SELECT m.id, m.menu_category_id AS categoryId, m.description, m.spice_level AS spiceLevel,
-              m.unit_price_minor AS unitPriceMinor, m.sort_order AS sortOrder,
+      `SELECT m.id, m.product_id AS productId, m.menu_category_id AS categoryId, m.description,
+              m.spice_level AS spiceLevel, m.sort_order AS sortOrder,
+              COALESCE((SELECT bp.price_minor FROM restaurant_menu_branch_prices bp
+                        WHERE bp.menu_item_id = m.id AND bp.size_id = '' AND bp.branch_id = ?), m.unit_price_minor) AS unitPriceMinor,
               p.name AS productName, m.available_from AS availableFrom, m.available_until AS availableUntil
        FROM restaurant_menu_items m
        JOIN products p ON p.id = m.product_id
        WHERE m.branch_id = ? AND m.is_available = 1 AND m.is_hidden = 0
          AND p.is_active = 1
        ORDER BY m.sort_order, p.name`,
-      [branchId]
+      [branchId, branchId]
     ).filter((i) => withinWindow(i.availableFrom, i.availableUntil));
 
     // Modifier groups mapped to each menu item.
@@ -256,12 +260,21 @@ export class QrMenuService {
     const uncategorized: QrMenuCategory = { id: '__none__', name: 'أصناف أخرى', items: [] };
 
     const timeRules = loadTimePriceRules(this.db);
+    const priceMap = resolvePriceListMap(this.db, branchId, channel);
     for (const item of items) {
       const entry: QrMenuItem = {
         id: item.id,
         name: item.productName,
         description: item.description ?? null,
-        price: applyTimePricing(major(item.unitPriceMinor ?? 0), item.categoryId ?? null, timeRules).price,
+        price: resolveRestaurantPrice({
+          branchId,
+          channel,
+          productId: item.productId,
+          categoryId: item.categoryId ?? null,
+          basePrice: major(item.unitPriceMinor ?? 0),
+          priceMap,
+          timeRules,
+        }).price,
         spiceLevel: item.spiceLevel ?? null,
         modifierGroups: groupsByItem.get(item.id) ?? [],
       };
@@ -463,7 +476,7 @@ export class QrMenuService {
     const hours = this.onlineHours();
     return {
       restaurantName: this.restaurantName(branchId),
-      categories: this.buildMenuCategories(branchId),
+      categories: this.buildMenuCategories(branchId, 'TAKEAWAY'),
       open: hours.open,
       hours: hours.label,
       serviceChargePct: Number(this.readSetting('restaurant.service_charge_pct')) || 0,
@@ -508,6 +521,8 @@ export class QrMenuService {
     if (rawItems.length > 50) throw new Error('عدد الأصناف كبير جداً.');
 
     const timeRules = loadTimePriceRules(this.db);
+    const pricingChannel = menuChannelForMode(mode);
+    const priceMap = resolvePriceListMap(this.db, branchId, pricingChannel);
     let subtotalMinor = 0;
     const lines = rawItems.map((entry) => {
       const menuItemId = String(entry?.menuItemId ?? '');
@@ -516,20 +531,28 @@ export class QrMenuService {
         throw new Error('بيانات أحد الأصناف غير صالحة.');
       }
       const menuItem = this.db.query<any>(
-        `SELECT m.id, m.menu_category_id AS categoryId, m.unit_price_minor AS unitPriceMinor,
+        `SELECT m.id, m.product_id AS productId, m.menu_category_id AS categoryId,
+                COALESCE((SELECT bp.price_minor FROM restaurant_menu_branch_prices bp
+                          WHERE bp.menu_item_id = m.id AND bp.size_id = '' AND bp.branch_id = ?), m.unit_price_minor) AS unitPriceMinor,
                 m.available_from AS availableFrom, m.available_until AS availableUntil, p.name AS productName
          FROM restaurant_menu_items m JOIN products p ON p.id = m.product_id
          WHERE m.id = ? AND m.branch_id = ? AND m.is_available = 1 AND m.is_hidden = 0 AND p.is_active = 1`,
-        [menuItemId, branchId]
+        [branchId, menuItemId, branchId]
       )[0];
       if (!menuItem || !withinWindow(menuItem.availableFrom, menuItem.availableUntil)) {
         throw new Error('أحد الأصناف غير متاح حالياً.');
       }
       const modifierIds = Array.isArray(entry.modifierIds) ? entry.modifierIds.slice(0, 20) : [];
       const modifiers = modifierIds.map((mid) => this.resolveModifier(menuItemId, String(mid), branchId));
-      const baseMinor = Math.round(
-        applyTimePricing(major(menuItem.unitPriceMinor ?? 0), menuItem.categoryId ?? null, timeRules).price * 100
-      );
+      const baseMinor = Math.round(resolveRestaurantPrice({
+        branchId,
+        channel: pricingChannel,
+        productId: menuItem.productId,
+        categoryId: menuItem.categoryId ?? null,
+        basePrice: major(menuItem.unitPriceMinor ?? 0),
+        priceMap,
+        timeRules,
+      }).price * 100);
       const unitMinor = baseMinor + modifiers.reduce((sum, m) => sum + Number(m.priceMinor || 0), 0);
       subtotalMinor += unitMinor * quantity;
       const note = (entry.notes ?? '').trim().slice(0, 300);
