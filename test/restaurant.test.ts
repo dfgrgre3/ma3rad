@@ -1070,6 +1070,12 @@ test('stock control: expired lot is disposed only through approved waste; count 
 
   control.holdLot('lot_ctl_new', 'فحص جودة');
   assert.throws(() => control.holdLot('lot_ctl_new', 'تكرار'), /محجورة/);
+  const held = q<{ id: string }>(`SELECT id FROM restaurant_lot_quarantine WHERE lot_id = 'lot_ctl_new' AND status = 'HELD'`)[0];
+  assert.throws(() => control.releaseLot(held.id), /سبب الإفراج/);
+  control.releaseLot(held.id, 'اكتمال الفحص وإعادة الاعتماد');
+  assert.equal(q<{ status: string; release_reason: string }>(
+    `SELECT status, release_reason FROM restaurant_lot_quarantine WHERE id = ?`, [held.id]
+  )[0].release_reason, 'اكتمال الفحص وإعادة الاعتماد');
 
   const disposal = control.disposeLot('lot_ctl_old');
   assert.equal(q(`SELECT quantity_remaining AS r FROM product_expiry_lots WHERE id = 'lot_ctl_old'`)[0].r, 5, 'no write-off before approval');
@@ -1145,6 +1151,8 @@ test('external delivery order converts to an internal restaurant order', async (
   const deliveryInsight = new RestaurantInsightsService().getInsights()
     .find((insight) => insight.id === 'delivery-assignment-backlog');
   assert.equal(deliveryInsight?.metric, '1 طلب');
+  q(`INSERT OR IGNORE INTO restaurant_drivers (id, branch_id, name, phone, vehicle, is_active)
+     VALUES ('rdr_external_test', 'br_main', 'مندوب الاختبار', '01000000123', 'MOTORCYCLE', 1)`);
   delivery.assignDriver(internalDelivery.id, 'مندوب الاختبار', '01000000123');
   delivery.updateDeliveryStatus(internalDelivery.id, 'OUT_FOR_DELIVERY');
   q(`UPDATE restaurant_delivery_orders SET eta_at = '2000-01-01T00:00:00.000Z' WHERE id = ?`, [internalDelivery.id]);

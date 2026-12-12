@@ -47,6 +47,7 @@ export const RestaurantStockControlPage: React.FC = () => {
   const [counts, setCounts] = useState<StockCount[]>([]);
   const [warehouses, setWarehouses] = useState<Array<{ id: string; name: string }>>([]);
   const [holding, setHolding] = useState<ExpiryLotRow | null>(null);
+  const [releasing, setReleasing] = useState<ExpiryLotRow | null>(null);
   const [disposing, setDisposing] = useState<ExpiryLotRow | null>(null);
   const [newCount, setNewCount] = useState<{ countType: CountType; warehouseId: string; notes: string; sampleSize: string; productIds: string[]; search: string } | null>(null);
   const [products, setProducts] = useState<Array<{ id: string; name: string; sku?: string | null }>>([]);
@@ -134,7 +135,7 @@ export const RestaurantStockControlPage: React.FC = () => {
           )}
           {canApprove && l.quarantineStatus === 'HELD' && !l.isExpired && (
             <Button size="sm" variant="ghost" iconOnly title="الإفراج" leadingIcon={<Unlock size={14} />}
-              onClick={() => run(() => service.releaseLot(l.quarantineId!), 'تم الإفراج عن التشغيلة')} />
+              onClick={() => setReleasing(l)} />
           )}
           {canManage && l.quarantineStatus !== 'DISPOSAL_PENDING' && (l.isExpired || l.quarantineStatus === 'HELD') && (
             <Button size="sm" variant="ghost" iconOnly title="التخلص (إعدام)" leadingIcon={<Trash2 size={14} className="text-danger" />} onClick={() => setDisposing(l)} />
@@ -328,6 +329,8 @@ export const RestaurantStockControlPage: React.FC = () => {
 
       <PromptModal open={!!holding} title="حجر التشغيلة" label="سبب الحجر" required confirmLabel="حجر" onClose={() => setHolding(null)}
         onSubmit={async (value: string) => { const l = holding; setHolding(null); if (l) run(() => service.holdLot(l.lotId, value), 'تم حجر التشغيلة'); }} />
+      <PromptModal open={!!releasing} title="الإفراج عن التشغيلة" label="سبب الإفراج واعتماد النتيجة" required confirmLabel="اعتماد الإفراج" onClose={() => setReleasing(null)}
+        onSubmit={async (value: string) => { const l = releasing; setReleasing(null); if (l) run(() => service.releaseLot(l.quarantineId!, value), 'تم الإفراج واعتماده'); }} />
       <PromptModal open={!!disposing} title="التخلص من التشغيلة" label="ملاحظات (اختياري)" danger confirmLabel="إرسال للاعتماد" onClose={() => setDisposing(null)}
         onSubmit={async (value: string) => {
           const l = disposing; setDisposing(null);

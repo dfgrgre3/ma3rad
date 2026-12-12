@@ -46,6 +46,13 @@ export interface SparePart {
   id: string; name: string; sku: string | null; quantity: number; minQuantity: number; unit: string;
   location: string | null; notes: string | null;
 }
+export interface WaterQualityLimits {
+  phMin: number;
+  phMax: number;
+  chlorineMin: number;
+  chlorineMax: number;
+  turbidityMax: number;
+}
 
 /** Extended food-safety and specialised restaurant equipment maintenance records. */
 export class RestaurantFoodSafetyService {
@@ -95,6 +102,43 @@ export class RestaurantFoodSafetyService {
   }
 
   // ── Water & ice quality ────────────────────────────────────────────────────
+  public getWaterQualityLimits(): WaterQualityLimits {
+    const actor = this.requirePermission('restaurant.view');
+    const branchId = this.branchAccess.getCurrentBranchId(actor);
+    const defaults: WaterQualityLimits = { phMin: 6.5, phMax: 8.5, chlorineMin: 0.2, chlorineMax: 5, turbidityMax: 5 };
+    const row = this.db.query<{ value: string }>(
+      `SELECT value FROM system_settings WHERE key = ?`,
+      [`restaurant.water_quality_limits.${branchId}`]
+    )[0];
+    if (!row) return defaults;
+    try {
+      const parsed = JSON.parse(row.value) as Partial<WaterQualityLimits>;
+      return {
+        phMin: Number.isFinite(Number(parsed.phMin)) ? Number(parsed.phMin) : defaults.phMin,
+        phMax: Number.isFinite(Number(parsed.phMax)) ? Number(parsed.phMax) : defaults.phMax,
+        chlorineMin: Number.isFinite(Number(parsed.chlorineMin)) ? Number(parsed.chlorineMin) : defaults.chlorineMin,
+        chlorineMax: Number.isFinite(Number(parsed.chlorineMax)) ? Number(parsed.chlorineMax) : defaults.chlorineMax,
+        turbidityMax: Number.isFinite(Number(parsed.turbidityMax)) ? Number(parsed.turbidityMax) : defaults.turbidityMax,
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  public saveWaterQualityLimits(limits: WaterQualityLimits): WaterQualityLimits {
+    const actor = this.requirePermission('restaurant.settings.manage');
+    if (limits.phMin < 0 || limits.phMax > 14 || limits.phMin > limits.phMax) throw new Error('حدود الأس الهيدروجيني غير صالحة.');
+    if (limits.chlorineMin < 0 || limits.chlorineMax < limits.chlorineMin) throw new Error('حدود الكلور غير صالحة.');
+    if (limits.turbidityMax < 0) throw new Error('حد العكارة غير صالح.');
+    const branchId = this.branchAccess.getCurrentBranchId(actor);
+    this.db.run(
+      `INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)`,
+      [`restaurant.water_quality_limits.${branchId}`, JSON.stringify(limits)]
+    );
+    this.audit(actor, 'تحديث حدود جودة المياه والثلج', branchId, limits);
+    return this.getWaterQualityLimits();
+  }
+
   public getWaterQualityLogs(limit = 100): WaterQualityLog[] {
     const s = this.scope();
     return this.db.query<any>(
@@ -109,9 +153,10 @@ export class RestaurantFoodSafetyService {
     if (!input.source?.trim()) throw new Error('مصدر العينة مطلوب.');
     const ph = input.ph ?? null;
     const turbidity = input.turbidity ?? null;
-    const passed = !(ph != null && (ph < 6.5 || ph > 8.5))
-      && !(input.chlorine != null && (input.chlorine < 0.2 || input.chlorine > 5))
-      && !(turbidity != null && (turbidity < 0 || turbidity > 5));
+    const limits = this.getWaterQualityLimits();
+    const passed = !(ph != null && (ph < limits.phMin || ph > limits.phMax))
+      && !(input.chlorine != null && (input.chlorine < limits.chlorineMin || input.chlorine > limits.chlorineMax))
+      && !(turbidity != null && (turbidity < 0 || turbidity > limits.turbidityMax));
     if (!passed && !input.correctiveAction?.trim()) throw new Error('الإجراء التصحيحي مطلوب عند عدم مطابقة العينة.');
     const logId = id('wql');
     this.db.run(
@@ -233,9 +278,13 @@ export class RestaurantFoodSafetyService {
     receiving: ReceivingLog[];
     incidents: FoodSafetyIncident[];
     inventoryBatches: Array<{ id: string; productId: string; productName: string; warehouseId: string; batchNumber: string; quantityRemaining: number }>;
+    expiryLots: Array<{ id: string; productId: string; productName: string; warehouseId: string | null; lotNumber: string | null; expiryDate: string; quantityRemaining: number }>;
+    quarantineRecords: Array<{ id: string; lotId: string; status: string; reason: string; quantity: number; releaseReason: string | null; resolvedBy: string | null; createdAt: string }>;
+    consumptionRecords: Array<{ id: string; orderId: string; orderNumber: string | null; invoiceId: string | null; warehouseId: string; branchId: string; customerId: string | null; customerName: string | null; lines: unknown[]; createdAt: string }>;
   } {
     this.requirePermission('restaurant.view');
     const s = this.scope();
+    const inventoryScope = this.branchAccess.warehouseBranchScope('w', 'bw', AuthService.requireAuth());
     const receiving = this.db.query<any>(
       `SELECT id, supplier_name AS supplierName, item_name AS itemName, lot_number AS lotNumber, quantity,
               temperature, condition, rejection_reason AS rejectionReason, notes, recorded_at AS recordedAt
@@ -252,7 +301,10 @@ export class RestaurantFoodSafetyService {
               COALESCE(pb.quantity_remaining_m2, 0) AS quantityRemaining
        FROM product_batches pb
        LEFT JOIN products p ON p.id = pb.product_id
-       WHERE pb.batch_number = ?`, [lotNumber]
+       JOIN warehouses w ON w.id = pb.warehouse_id
+       LEFT JOIN branch_warehouses bw ON bw.warehouse_id = w.id
+       WHERE ${inventoryScope.clause} AND pb.batch_number = ?`,
+      [...inventoryScope.params, lotNumber]
     ).map((row: any) => ({
       id: row.id,
       productId: row.productId,
@@ -261,6 +313,63 @@ export class RestaurantFoodSafetyService {
       batchNumber: row.batchNumber,
       quantityRemaining: Number(row.quantityRemaining) || 0,
     }));
-    return { receiving, incidents, inventoryBatches };
+    const expiryLots = this.db.query<any>(
+      `SELECT l.id, l.product_id AS productId, p.name AS productName, l.warehouse_id AS warehouseId,
+              l.lot_number AS lotNumber, l.expiry_date AS expiryDate,
+              l.quantity_remaining AS quantityRemaining
+       FROM product_expiry_lots l
+       JOIN products p ON p.id = l.product_id
+       LEFT JOIN warehouses w ON w.id = l.warehouse_id
+       LEFT JOIN branch_warehouses bw ON bw.warehouse_id = w.id
+       WHERE l.lot_number = ? AND (l.warehouse_id IS NULL OR ${inventoryScope.clause})`,
+      [lotNumber, ...inventoryScope.params]
+    ).map((row: any) => ({
+      id: row.id, productId: row.productId, productName: row.productName ?? '',
+      warehouseId: row.warehouseId ?? null, lotNumber: row.lotNumber ?? null,
+      expiryDate: row.expiryDate, quantityRemaining: Number(row.quantityRemaining) || 0,
+    }));
+    const expiryIds = expiryLots.map((lot) => lot.id);
+    const quarantineRecords = expiryIds.length === 0 ? [] : this.db.query<any>(
+      `SELECT q.id, q.lot_id AS lotId, q.status, q.reason, q.quantity,
+              q.release_reason AS releaseReason, q.resolved_by AS resolvedBy, q.created_at AS createdAt
+       FROM restaurant_lot_quarantine q
+       WHERE q.lot_id IN (${expiryIds.map(() => '?').join(',')})
+       ORDER BY q.created_at DESC`,
+      expiryIds
+    ).map((row: any) => ({
+      id: row.id, lotId: row.lotId, status: row.status, reason: row.reason,
+      quantity: Number(row.quantity) || 0, releaseReason: row.releaseReason ?? null,
+      resolvedBy: row.resolvedBy ?? null, createdAt: row.createdAt,
+    }));
+    const productIds = Array.from(new Set(expiryLots.map((lot) => lot.productId)));
+    const consumptionRecords: any[] = [];
+    if (productIds.length > 0) {
+      const rows = this.db.query<any>(
+        `SELECT c.id, c.order_id AS orderId, c.order_number AS orderNumber, c.invoice_id AS invoiceId,
+                c.warehouse_id AS warehouseId, c.lines_json AS linesJson, c.created_at AS createdAt,
+                o.branch_id AS branchId, o.customer_id AS customerId, cst.name AS customerName
+         FROM restaurant_recipe_consumptions c
+         JOIN restaurant_orders o ON o.id = c.order_id
+         JOIN warehouses w ON w.id = c.warehouse_id
+         LEFT JOIN branch_warehouses bw ON bw.warehouse_id = w.id
+         LEFT JOIN customers cst ON cst.id = o.customer_id
+         WHERE ${inventoryScope.clause}
+         ORDER BY c.created_at DESC`,
+        inventoryScope.params
+      );
+      for (const row of rows) {
+        let lines: unknown[] = [];
+        try { lines = JSON.parse(row.linesJson || '[]'); } catch { lines = []; }
+        if (!Array.isArray(lines)) continue;
+        if (!lines.some((line: any) => productIds.includes(String(line?.productId ?? '')))) continue;
+        consumptionRecords.push({
+          id: row.id, orderId: row.orderId, orderNumber: row.orderNumber ?? null,
+          invoiceId: row.invoiceId ?? null, warehouseId: row.warehouseId,
+          branchId: row.branchId, customerId: row.customerId ?? null, customerName: row.customerName ?? null,
+          lines, createdAt: row.createdAt,
+        });
+      }
+    }
+    return { receiving, incidents, inventoryBatches, expiryLots, quarantineRecords, consumptionRecords };
   }
 }

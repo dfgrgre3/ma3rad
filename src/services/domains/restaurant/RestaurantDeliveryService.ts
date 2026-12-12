@@ -228,17 +228,29 @@ export class RestaurantDeliveryService {
     if (!row) throw new Error('طلب التوصيل غير موجود.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
     if (!['NEW', 'ACCEPTED', 'PREPARING', 'READY'].includes(row.status)) throw new Error('لا يمكن تعيين سائق لطلب في هذه الحالة.');
-    const driver = this.db.query<{ id: string }>(
-      `SELECT id FROM restaurant_drivers WHERE branch_id = ? AND name = ? AND is_active = 1 LIMIT 1`,
-      [row.branchId, driverName.trim()]
+    const driver = this.db.query<{ id: string; name: string }>(
+      driverName.trim().startsWith('rdr_')
+        ? `SELECT id, name FROM restaurant_drivers WHERE id = ? AND branch_id = ? AND is_active = 1 LIMIT 1`
+        : `SELECT id, name FROM restaurant_drivers WHERE branch_id = ? AND name = ? AND is_active = 1
+           AND (SELECT COUNT(*) FROM restaurant_drivers duplicate
+                WHERE duplicate.branch_id = restaurant_drivers.branch_id
+                  AND duplicate.name = restaurant_drivers.name
+                  AND duplicate.is_active = 1) = 1
+           LIMIT 1`,
+      driverName.trim().startsWith('rdr_')
+        ? [driverName.trim(), row.branchId]
+        : [row.branchId, driverName.trim()]
     )[0];
     if (!driver) throw new Error('المندوب غير موجود أو غير نشط.');
+    if (!driverName.trim().startsWith('rdr_') && driverName.trim() !== driver.name) {
+      throw new Error('تعذر تحديد مندوب واحد بالاسم؛ استخدم معرف المندوب.');
+    }
     this.db.run(
       `UPDATE restaurant_delivery_orders SET driver_id = ?, driver_name = ?, driver_phone = ?,
          status = CASE WHEN status = 'NEW' THEN 'ACCEPTED' ELSE status END,
          assigned_at = COALESCE(assigned_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
-      [driver.id, driverName.trim(), driverPhone?.trim() || null, deliveryId]
+      [driver.id, driver.name, driverPhone?.trim() || null, deliveryId]
     );
   }
 
@@ -386,7 +398,14 @@ export class RestaurantDeliveryService {
     const actor = this.requireAny(['restaurant.drivers.manage', 'restaurant.delivery.manage']);
     const name = input.name.trim();
     if (!name) throw new Error('اسم المندوب مطلوب.');
-    const userId = input.userId?.trim() || null;
+    let existingUserId: string | null = null;
+    if (input.id) {
+      const existing = this.requireDriver(input.id, actor);
+      existingUserId = (existing as { userId?: string | null }).userId ?? null;
+    }
+    const userId = input.id && (input.userId === undefined || input.userId === null)
+      ? existingUserId
+      : (input.userId?.trim() || null);
     if (userId) {
       const user = this.db.query<{ id: string }>(
         `SELECT id FROM users WHERE id = ? AND is_active = 1`, [userId]
@@ -407,6 +426,7 @@ export class RestaurantDeliveryService {
         [name, input.phone?.trim() || null, userId, vehicle, input.isActive === false ? 0 : 1, row.id]
       );
     } else {
+      if (!userId) throw new Error('ربط السائق بحساب مستخدم نشط مطلوب عند إنشاء السائق.');
       id = `rdr_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       this.db.run(
         `INSERT INTO restaurant_drivers (id, branch_id, name, phone, user_id, vehicle) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -417,8 +437,8 @@ export class RestaurantDeliveryService {
   }
 
   private requireDriver(id: string, actor: ReturnType<typeof AuthService.requireAuth>) {
-    const row = this.db.query<{ id: string; branchId: string; name: string; phone: string | null; status: string }>(
-      `SELECT id, branch_id AS branchId, name, phone, status FROM restaurant_drivers WHERE id = ?`, [id])[0];
+    const row = this.db.query<{ id: string; branchId: string; name: string; phone: string | null; status: string; userId: string | null }>(
+      `SELECT id, branch_id AS branchId, name, phone, status, user_id AS userId FROM restaurant_drivers WHERE id = ?`, [id])[0];
     if (!row) throw new Error('المندوب غير موجود.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
     return row;
@@ -617,6 +637,7 @@ export class RestaurantDeliveryService {
     address?: string; itemsJson?: string; branchId?: string;
     items?: Array<{ name: string; quantity: number; unitPrice?: number; modifiers?: string[]; notes?: string }>;
     subtotal?: number; total?: number; commission?: number; fees?: number; currency?: string;
+    status?: RestaurantExternalStatus;
     raw?: unknown;
   }): RestaurantExternalOrder {
     const actor = this.requirePermission('restaurant.delivery.manage');
@@ -626,23 +647,31 @@ export class RestaurantDeliveryService {
     const id = `rex_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const itemsJson = input.items ? JSON.stringify(input.items) : (input.itemsJson || null);
     const raw = input.raw === undefined ? input : input.raw;
+    const rawStatus = typeof (raw as any)?.status === 'string'
+      ? String((raw as any).status).trim().toUpperCase()
+      : '';
+    const status: RestaurantExternalStatus =
+      input.status
+      ?? (['NEW','ACCEPTED','REJECTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED','CANCELLED'].includes(rawStatus)
+        ? rawStatus as RestaurantExternalStatus
+        : 'NEW');
     this.db.run(
       `INSERT INTO restaurant_external_delivery_orders
         (id, platform, external_ref, branch_id, customer_name, phone, address, items_json, raw_json,
-         subtotal_minor, total_minor, commission_minor, fees_minor, currency)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         subtotal_minor, total_minor, commission_minor, fees_minor, currency, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(platform, external_ref) DO UPDATE SET
          customer_name = excluded.customer_name, phone = excluded.phone,
          address = excluded.address, items_json = excluded.items_json,
          subtotal_minor = excluded.subtotal_minor, total_minor = excluded.total_minor,
          commission_minor = excluded.commission_minor, fees_minor = excluded.fees_minor,
-         currency = excluded.currency, updated_at = CURRENT_TIMESTAMP`,
+         currency = excluded.currency, status = excluded.status, updated_at = CURRENT_TIMESTAMP`,
       [id, input.platform.trim(), input.externalRef.trim(), branchId,
         input.customerName?.trim() || null, input.phone?.trim() || null,
         input.address?.trim() || null, itemsJson,
         JSON.stringify(raw),
         minor(input.subtotal ?? 0), minor(input.total ?? 0),
-        minor(input.commission ?? 0), minor(input.fees ?? 0), input.currency ?? 'EGP']
+        minor(input.commission ?? 0), minor(input.fees ?? 0), input.currency ?? 'EGP', status]
     );
     const row = this.db.query<{ id: string }>(
       `SELECT id FROM restaurant_external_delivery_orders WHERE platform = ? AND external_ref = ?`,

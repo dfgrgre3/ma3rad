@@ -138,8 +138,8 @@ export const NAV_GROUPS_02: NavGroupDef[] = [
     color: 'text-muted',
     anyPerms: ['restaurant.view', 'restaurant.manage', 'restaurant.orders.create', 'restaurant.kitchen.manage', 'restaurant.menu.manage'],
     items: [
-      { label: 'التوصيل', to: '/restaurant/delivery', icon: Bike, anyPerms: ['restaurant.delivery.manage', 'restaurant.view'] },
-      { label: 'سائقي التوصيل', to: '/restaurant/delivery/dispatch', icon: Truck, anyPerms: ['restaurant.delivery.manage', 'restaurant.drivers.manage', 'restaurant.delivery.assign', 'restaurant.delivery.settle'] },
+      { label: 'التوصيل', to: '/restaurant/delivery', icon: Bike, anyPerms: ['restaurant.delivery.manage', 'restaurant.view', 'restaurant.driver.own_orders.view', 'restaurant.driver.own_orders.update', 'restaurant.driver.own_orders.proof'] },
+      { label: 'سائقي التوصيل', to: '/restaurant/delivery/dispatch', icon: Truck, anyPerms: ['restaurant.delivery.manage', 'restaurant.drivers.manage', 'restaurant.delivery.assign', 'restaurant.delivery.settle', 'restaurant.driver.own_orders.view'] },
       { label: 'وارد الطلبات الخارجية', to: '/restaurant/external-delivery', icon: Bike, anyPerms: ['restaurant.delivery.manage'] },
       { label: 'عملاء المطعم (CRM)', to: '/restaurant/customers', icon: UserRound, anyPerms: ['restaurant.view', 'restaurant.manage'] },
       { label: 'نقاط الولاء', to: '/restaurant/loyalty', icon: Star, anyPerms: ['restaurant.loyalty.manage', 'restaurant.view'] },

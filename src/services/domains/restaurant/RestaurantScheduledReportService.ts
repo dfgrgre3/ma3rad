@@ -146,6 +146,15 @@ export class RestaurantScheduledReportService {
     const def = SCHEDULABLE_REPORTS[reportKey];
     if (!def) throw new Error('نوع التقرير غير معروف.');
     const { from, to } = reportPeriod(freq, new Date());
+    if (scheduleId) {
+      const existing = this.db.query<{ id: string }>(
+        `SELECT id FROM restaurant_report_runs
+         WHERE schedule_id = ? AND report_key = ? AND period_from = ? AND period_to = ?
+         ORDER BY generated_at DESC, rowid DESC LIMIT 1`,
+        [scheduleId, reportKey, from, to]
+      )[0];
+      if (existing) return existing.id;
+    }
     const table = def.build(from, to);
     const id = `rrr_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     this.db.run(
@@ -168,26 +177,57 @@ export class RestaurantScheduledReportService {
     const actor = this.requirePermission('restaurant.reports.view');
     const branch = this.branchOf(actor);
     const today = new Date();
+    const todayIso = localDateString(today);
     const due = this.db.query<any>(
       `SELECT id, report_key AS reportKey, title, frequency FROM restaurant_report_schedules
-       WHERE branch_id = ? AND is_active = 1 AND next_run_date <= ?`, [branch, localDateString(today)]);
+       WHERE branch_id = ? AND is_active = 1 AND next_run_date <= ?`, [branch, todayIso]);
     let produced = 0;
     for (const s of due) {
       try {
-        const claimed = this.db.query<{ n: number }>(
-          `SELECT COUNT(*) AS n FROM restaurant_report_schedules
-           WHERE id = ? AND is_active = 1 AND next_run_date <= ?`,
-          [s.id, localDateString(today)]
-        )[0]?.n;
-        if (!claimed) continue;
-        this.generate(s.id, s.reportKey, s.title, s.frequency, actor, branch);
-        this.db.run(
-          `UPDATE restaurant_report_schedules
-           SET next_run_date = ?, last_run_at = CURRENT_TIMESTAMP
-           WHERE id = ? AND is_active = 1`,
-          [nextRunDate(s.frequency, today), s.id]
-        );
-        produced++;
+        const claimToken = `rrc_${uuidv4().replace(/-/g, '').slice(0, 16)}`;
+        const claimed = this.db.executeTransaction(() => {
+          this.db.run(
+            `UPDATE restaurant_report_schedules
+             SET run_claim_token = ?, run_claimed_at = ?
+             WHERE id = ? AND branch_id = ? AND is_active = 1
+               AND next_run_date <= ?
+               AND (run_claimed_at IS NULL OR run_claimed_at < ?)`,
+            [claimToken, new Date().toISOString(), s.id, branch, todayIso,
+              new Date(Date.now() - 60 * 60 * 1000).toISOString()]
+          );
+          const owned = this.db.query<{ token: string }>(
+            `SELECT run_claim_token AS token FROM restaurant_report_schedules WHERE id = ?`,
+            [s.id]
+          )[0];
+          if (owned?.token !== claimToken) return false;
+          const period = reportPeriod(s.frequency, today);
+          const existing = this.db.query<{ id: string }>(
+            `SELECT id FROM restaurant_report_runs
+             WHERE schedule_id = ? AND report_key = ? AND period_from = ? AND period_to = ?
+             LIMIT 1`,
+            [s.id, s.reportKey, period.from, period.to]
+          )[0];
+          if (existing) {
+            this.db.run(
+              `UPDATE restaurant_report_schedules
+               SET next_run_date = ?, last_run_at = CURRENT_TIMESTAMP,
+                   run_claim_token = NULL, run_claimed_at = NULL
+               WHERE id = ? AND is_active = 1`,
+              [nextRunDate(s.frequency, today), s.id]
+            );
+            return false;
+          }
+          this.generate(s.id, s.reportKey, s.title, s.frequency, actor, branch);
+          this.db.run(
+            `UPDATE restaurant_report_schedules
+             SET next_run_date = ?, last_run_at = CURRENT_TIMESTAMP,
+                 run_claim_token = NULL, run_claimed_at = NULL
+             WHERE id = ? AND is_active = 1`,
+            [nextRunDate(s.frequency, today), s.id]
+          );
+          return true;
+        });
+        if (claimed) produced++;
       } catch (error) {
         writeAuditLog({
           userId: actor.id,

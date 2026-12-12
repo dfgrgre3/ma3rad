@@ -8,6 +8,7 @@ import { financialFieldVisibility } from '../auth/sensitiveFields';
 import { MaterialIssueService } from '../inventory/MaterialIssueService';
 import { StockTrackedProductPolicy } from '../inventory/StockTrackedProductPolicy';
 import { UnitConsistencyService } from '../products/UnitConsistencyService';
+import { localDateString } from '../../../utils/shared/date';
 
 export interface RestaurantRecipeItem {
   id: string;
@@ -345,11 +346,42 @@ export class RestaurantRecipeService {
     for (const l of lines) {
       const perServing = l.qty / yieldQty;
       if (!(perServing > 0)) continue;
-      const available = warehouses.length === 0 ? 0 : Math.max(0, Number(this.db.query<{ q: number }>(
-        `SELECT COALESCE(SUM(quantity_m2 - reserved_m2), 0) AS q FROM warehouse_stock
-         WHERE product_id = ? AND warehouse_id IN (${warehouses.map(() => '?').join(',')})`,
-        [l.productId, ...warehouses]
-      )[0]?.q) || 0);
+      let available = 0;
+      if (warehouses.length > 0) {
+        const tracked = this.db.query<{ trackExpiry: number }>(
+          `SELECT COALESCE(track_expiry, 0) AS trackExpiry FROM products WHERE id = ?`,
+          [l.productId]
+        )[0]?.trackExpiry === 1;
+        if (tracked) {
+          try {
+            const lot = this.db.query<{ q: number }>(
+              `SELECT COALESCE(SUM(l.quantity_remaining), 0) AS q
+               FROM product_expiry_lots l
+               WHERE l.product_id = ?
+                 AND l.expiry_date >= ?
+                 AND (l.warehouse_id IS NULL OR l.warehouse_id IN (${warehouses.map(() => '?').join(',')}))
+                 AND NOT EXISTS (
+                   SELECT 1 FROM restaurant_lot_quarantine q
+                   WHERE q.lot_id = l.id AND q.status IN ('HELD','DISPOSAL_PENDING')
+                 )`,
+              [l.productId, localDateString(), ...warehouses]
+            )[0]?.q;
+            available = Math.max(0, Number(lot) || 0);
+          } catch {
+            available = Math.max(0, Number(this.db.query<{ q: number }>(
+              `SELECT COALESCE(SUM(quantity_m2 - reserved_m2), 0) AS q FROM warehouse_stock
+               WHERE product_id = ? AND warehouse_id IN (${warehouses.map(() => '?').join(',')})`,
+              [l.productId, ...warehouses]
+            )[0]?.q) || 0);
+          }
+        } else {
+          available = Math.max(0, Number(this.db.query<{ q: number }>(
+            `SELECT COALESCE(SUM(quantity_m2 - reserved_m2), 0) AS q FROM warehouse_stock
+             WHERE product_id = ? AND warehouse_id IN (${warehouses.map(() => '?').join(',')})`,
+            [l.productId, ...warehouses]
+          )[0]?.q) || 0);
+        }
+      }
       servings = Math.min(servings, Math.floor(available / perServing));
       const required = perServing * quantity;
       if (available + 1e-9 < required) shortages.push({ productId: l.productId, productName: l.productName, required, available });

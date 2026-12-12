@@ -41,6 +41,8 @@ test('schedule, run due once, and read the stored snapshot', async () => {
   assert.equal(data.columns.length > 0, true);
   const manual = svc.runNow(id);
   assert.ok(svc.getRun(manual));
+  assert.equal(svc.getRuns().filter((r) => r.scheduleId === id).length, 1,
+    'manual execution must not duplicate a snapshot already produced for the same period');
   db.run(
     `INSERT INTO restaurant_report_schedules
      (id, branch_id, report_key, title, frequency, next_run_date, is_active)

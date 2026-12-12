@@ -4,7 +4,7 @@ import { RestaurantFoodSafetyService } from './RestaurantFoodSafetyService';
 /** Food-safety writes routed to the Host as `restaurantFoodSafety.*`. */
 export const RESTAURANT_FOOD_SAFETY_LAN_OPS = [
   'addSanitationLog', 'addWaterQualityLog', 'addReceivingLog', 'addIncident',
-  'updateIncidentStatus', 'saveReview',
+  'updateIncidentStatus', 'saveReview', 'saveWaterQualityLimits',
 ] as const satisfies readonly (keyof RestaurantFoodSafetyService)[];
 
 export type RoutedRestaurantFoodSafetyService = {

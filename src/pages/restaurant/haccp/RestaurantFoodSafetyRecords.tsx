@@ -4,7 +4,7 @@ import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { FormField } from '../../../components/ui/FormField';
 import { createRoutedRestaurantFoodSafetyService, type RoutedRestaurantFoodSafetyService } from '../../../services/domains/restaurant/restaurantFoodSafetyLanOps';
-import type { SanitationLog, WaterQualityLog, ReceivingLog, FoodSafetyIncident, FoodSafetyReview } from '../../../services/domains/restaurant/RestaurantFoodSafetyService';
+import type { SanitationLog, WaterQualityLog, ReceivingLog, FoodSafetyIncident, FoodSafetyReview, WaterQualityLimits } from '../../../services/domains/restaurant/RestaurantFoodSafetyService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 
 const inputCls = 'w-full rounded-lg border bg-surface px-3 py-2 text-sm';
@@ -26,8 +26,9 @@ export const RestaurantFoodSafetyRecords: React.FC = () => {
   const [incidents, setIncidents] = useState<FoodSafetyIncident[]>([]);
   const [reviews, setReviews] = useState<FoodSafetyReview[]>([]);
   const [traceLot, setTraceLot] = useState('');
-  const [trace, setTrace] = useState<{ receiving: ReceivingLog[]; incidents: FoodSafetyIncident[] } | null>(null);
+  const [trace, setTrace] = useState<any | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
+  const [waterLimits, setWaterLimits] = useState<WaterQualityLimits | null>(null);
 
   const load = useCallback(() => {
     try {
@@ -36,6 +37,7 @@ export const RestaurantFoodSafetyRecords: React.FC = () => {
       setReceiving(service.getReceivingLogs());
       setIncidents(service.getIncidents());
       setReviews(service.getReviews());
+      setWaterLimits(service.getWaterQualityLimits());
     } catch (e) { toast.error('تعذر تحميل سجلات السلامة', e instanceof Error ? e.message : undefined); }
   }, [service, toast]);
   React.useEffect(() => { load(); }, [load]);
@@ -76,6 +78,14 @@ export const RestaurantFoodSafetyRecords: React.FC = () => {
       </>}
 
       {tab === 'water' && <>
+        {canConfig && waterLimits && <div className="grid gap-2 rounded-lg border p-3 md:grid-cols-6">
+          <FormField label="pH الأدنى"><input type="number" step="0.1" className={inputCls} value={waterLimits.phMin} onChange={(e) => setWaterLimits({ ...waterLimits, phMin: Number(e.target.value) })} /></FormField>
+          <FormField label="pH الأعلى"><input type="number" step="0.1" className={inputCls} value={waterLimits.phMax} onChange={(e) => setWaterLimits({ ...waterLimits, phMax: Number(e.target.value) })} /></FormField>
+          <FormField label="الكلور الأدنى"><input type="number" step="0.01" className={inputCls} value={waterLimits.chlorineMin} onChange={(e) => setWaterLimits({ ...waterLimits, chlorineMin: Number(e.target.value) })} /></FormField>
+          <FormField label="الكلور الأعلى"><input type="number" step="0.01" className={inputCls} value={waterLimits.chlorineMax} onChange={(e) => setWaterLimits({ ...waterLimits, chlorineMax: Number(e.target.value) })} /></FormField>
+          <FormField label="حد العكارة"><input type="number" step="0.01" className={inputCls} value={waterLimits.turbidityMax} onChange={(e) => setWaterLimits({ ...waterLimits, turbidityMax: Number(e.target.value) })} /></FormField>
+          <div className="flex items-end"><Button size="sm" variant="secondary" onClick={() => save(() => service.saveWaterQualityLimits(waterLimits))}>حفظ حدود الجودة</Button></div>
+        </div>}
         {canLog && <div className="grid gap-2 rounded-lg border p-3 md:grid-cols-6">
           <FormField label="المصدر"><input className={inputCls} value={f('source')} onChange={(e) => set('source', e.target.value)} /></FormField>
           <FormField label="النوع"><select className={inputCls} value={f('sampleType', 'WATER')} onChange={(e) => set('sampleType', e.target.value)}><option value="WATER">مياه</option><option value="ICE">ثلج</option></select></FormField>
@@ -141,9 +151,9 @@ export const RestaurantFoodSafetyRecords: React.FC = () => {
           <Button size="sm" variant="secondary" onClick={() => { try { setTrace(service.traceLot(traceLot)); } catch (e) { toast.error('تعذر التتبع', e instanceof Error ? e.message : undefined); } }}>تتبع</Button></div>
         {trace && <>
           <p className="text-sm font-semibold">سجلات الاستلام ({trace.receiving.length})</p>
-          <SimpleTable headers={['الوقت', 'المادة', 'المورد', 'الكمية', 'الحالة']} rows={trace.receiving.map((x) => [fmt(x.recordedAt), x.itemName, x.supplierName ?? '—', String(x.quantity), x.condition])} />
+          <SimpleTable headers={['الوقت', 'المادة', 'المورد', 'الكمية', 'الحالة']} rows={trace.receiving.map((x: ReceivingLog) => [fmt(x.recordedAt), x.itemName, x.supplierName ?? '—', String(x.quantity), x.condition])} />
           <p className="text-sm font-semibold">حوادث مرتبطة ({trace.incidents.length})</p>
-          <SimpleTable headers={['الوقت', 'النوع', 'الخطورة', 'الوصف', 'الحالة']} rows={trace.incidents.map((x) => [fmt(x.recordedAt), x.incidentType, x.severity, x.description, x.status])} />
+          <SimpleTable headers={['الوقت', 'النوع', 'الخطورة', 'الوصف', 'الحالة']} rows={trace.incidents.map((x: FoodSafetyIncident) => [fmt(x.recordedAt), x.incidentType, x.severity, x.description, x.status])} />
         </>}
       </>}
     </Card>

@@ -14,7 +14,10 @@ export const MIGRATION_421_RESTAURANT_DRIVER_USER_LINK: Migration = {
         SELECT u.id FROM users u
         WHERE u.full_name = restaurant_drivers.name
           AND u.is_active = 1
-        ORDER BY u.id LIMIT 1
+          AND (SELECT COUNT(*) FROM users duplicate
+               WHERE duplicate.full_name = restaurant_drivers.name
+                 AND duplicate.is_active = 1) = 1
+        LIMIT 1
       )
       WHERE user_id IS NULL
         AND NOT EXISTS (

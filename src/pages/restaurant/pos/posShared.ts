@@ -174,6 +174,7 @@ export function cartToItemInputs(lines: PosCartLine[]) {
     course: line.course ?? null,
     groupLabel: line.groupLabel ?? null,
     seatNo: line.seatNo ?? undefined,
+    stockOverride: line.stockOverride,
     modifiers: line.modifiers.map((m) => ({
       modifierId: m.modifierId,
       name: m.name,

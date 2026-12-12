@@ -32,6 +32,9 @@ test('food safety records cover sanitation, water, receiving, incidents and lot 
 
   const water = s.addWaterQualityLog({ source: 'خزان رئيسي', ph: 7.2, chlorine: 0.5 });
   assert.equal(water.passed, true);
+  s.saveWaterQualityLimits({ phMin: 6.8, phMax: 8.2, chlorineMin: 0.3, chlorineMax: 4, turbidityMax: 2 });
+  assert.equal(s.getWaterQualityLimits().turbidityMax, 2);
+  assert.equal(s.addWaterQualityLog({ source: 'خزان مخصص', ph: 7.0, chlorine: 0.2, correctiveAction: 'زيادة جرعة الكلور' }).passed, false);
   const cloudy = s.addWaterQualityLog({ source: 'خزان ثانوي', turbidity: 6, correctiveAction: 'إيقاف الخزان وتنظيفه' });
   assert.equal(cloudy.passed, false);
   assert.throws(() => s.addWaterQualityLog({ source: 'خزان', ph: 9 }), /الإجراء التصحيحي/);

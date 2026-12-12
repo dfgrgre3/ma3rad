@@ -931,20 +931,6 @@ export function useRestaurantPos() {
           try { await routeCall('restaurant.ensureDeliveryOrder', deliveryService, 'ensureDeliveryOrder', [updated.id]); } catch { /* optional */ }
         }
       }
-      for (const line of lines) {
-        if (line.stockOverride) {
-          stockPolicy.recordOverride({
-            orderId: updated.id,
-            menuItemId: line.menuItem.id,
-            menuItemName: line.menuItem.productName,
-            sizeId: line.sizeId ?? null,
-            quantity: line.quantity,
-            requiredStock: line.stockOverride.requiredStock,
-            availableStock: line.stockOverride.availableStock,
-            reason: line.stockOverride.reason,
-          });
-        }
-      }
       setOrder(updated);
       setDraft((d) => ({ ...d, lines: d.lines.filter((l) => !submittedKeys.has(l.key)) }));
       setOpenOrders(restaurant.getOpenOrders());
@@ -1195,19 +1181,30 @@ export function useRestaurantPos() {
       return;
     }
     const baseOverride = modalPrice !== '' ? Number(modalPrice) : undefined;
-    const priceOverride = baseOverride !== undefined && Number.isFinite(baseOverride) && baseOverride >= 0
+    const rawPriceOverride = baseOverride !== undefined && Number.isFinite(baseOverride) && baseOverride >= 0
       ? baseOverride
       : undefined;
-    if (priceOverride !== undefined && !can('restaurant.item.price_change')) {
+    const selectedSize = itemModal.item.sizes.find((size) => size.id === modalSizeId);
+    const isCatalogSizePrice = !!selectedSize && rawPriceOverride !== undefined
+      && Math.abs(rawPriceOverride - selectedSize.price) < 0.001;
+    const isCatalogBasePrice = !selectedSize && rawPriceOverride !== undefined
+      && Math.abs(rawPriceOverride - itemModal.item.unitPrice) < 0.001;
+    const existingCartLine = itemModal.editCartKey
+      ? draft.lines.find((line) => line.key === itemModal.editCartKey)
+      : null;
+    const existingEditPrice = itemModal.editItem?.unitPrice
+      ?? existingCartLine?.unitPrice
+      ?? undefined;
+    const isExistingEditPrice = existingEditPrice !== undefined && rawPriceOverride !== undefined
+      && Math.abs(rawPriceOverride - existingEditPrice) < 0.001;
+    const needsPriceReason = rawPriceOverride !== undefined
+      && !isCatalogSizePrice
+      && !isCatalogBasePrice
+      && !isExistingEditPrice;
+    if (needsPriceReason && !can('restaurant.item.price_change')) {
       toast.error('ليست لديك صلاحية تغيير سعر الصنف');
       return;
     }
-    const selectedSize = itemModal.item.sizes.find((size) => size.id === modalSizeId);
-    const isCatalogSizePrice = !!selectedSize && priceOverride !== undefined
-      && Math.abs(priceOverride - selectedSize.price) < 0.001;
-    const isCatalogBasePrice = !selectedSize && priceOverride !== undefined
-      && Math.abs(priceOverride - itemModal.item.unitPrice) < 0.001;
-    const needsPriceReason = priceOverride !== undefined && !isCatalogSizePrice && !isCatalogBasePrice;
     if (needsPriceReason && !approvedPriceReason?.trim()) {
       setPromptDialog({
         title: 'تغيير سعر الصنف',
@@ -1222,6 +1219,7 @@ export function useRestaurantPos() {
       });
       return;
     }
+    const priceOverride = needsPriceReason ? rawPriceOverride : undefined;
     if (itemModal.item.sizes.some((z) => z.isAvailable) && !itemModal.item.sizes.some((z) => z.id === modalSizeId && z.isAvailable)) {
       toast.error('اختر حجم الصنف');
       return;
@@ -1304,7 +1302,25 @@ export function useRestaurantPos() {
             toast.error('تعذر التحقق من مخزون المكونات ويتطلب تجاوزاً للمدير');
             return;
           }
-          toast.warning('تعذر التحقق من مخزون المكونات', 'تم السماح بتجاوز مفوض مسجل للصلاحية فقط');
+          if (!approvedStockOverride) {
+            setPromptDialog({
+              title: 'تعذر التحقق من المخزون',
+              label: 'سبب الموافقة الصريحة على التجاوز',
+              placeholder: 'مثال: تم التحقق يدويًا من مخزون صالح وموثق',
+              required: true,
+              confirmLabel: 'اعتماد التجاوز موثقًا',
+              onSubmit: async (reason) => {
+                setPromptDialog(null);
+                await confirmItemModal(sendToKitchen, keepOpen, approvedPriceReason, {
+                  reason,
+                  requiredStock: {},
+                  availableStock: {},
+                });
+              },
+            });
+            return;
+          }
+          toast.warning('تعذر التحقق من المخزون', 'تم اعتماد تجاوز موثق ومفيد للمراجعة');
         }
       }
     }

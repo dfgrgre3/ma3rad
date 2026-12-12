@@ -112,7 +112,59 @@ test('cashier profile has separate permissions for line discounts and manual pri
   const cashier = roles.find((r: any) => r.role === 'RESTAURANT_CASHIER');
   assert.ok(cashier, 'RESTAURANT_CASHIER role must exist');
   assert.ok(cashier.permissions.includes('restaurant.discounts.apply'));
-  assert.ok(cashier.permissions.includes('restaurant.item.price_change'));
+  assert.ok(!cashier.permissions.includes('restaurant.item.price_change'));
+  for (const roleCode of ['SAAS_OWNER', 'RESTAURANT_OWNER', 'RESTAURANT_GENERAL_MANAGER', 'RESTAURANT_BRANCH_MANAGER', 'RESTAURANT_OPERATIONS_MANAGER']) {
+    const role = roles.find((r: any) => r.role === roleCode);
+    assert.ok(role?.permissions.includes('restaurant.item.price_change'), `${roleCode} must be allowed to operate manual prices`);
+  }
+});
+
+test('saving driver status or shift settings preserves an existing account link', async () => {
+  const db = await setup();
+  const branch = db.query<{ id: string }>(`SELECT id FROM branches ORDER BY id LIMIT 1`)[0];
+  const admin = db.query<{ id: string }>(`SELECT id FROM users WHERE username = 'admin' LIMIT 1`)[0];
+  assert.ok(branch && admin);
+
+  const driverId = `rdr_link_preserve_${Date.now()}`;
+  db.run(
+    `INSERT INTO restaurant_drivers (id, branch_id, name, phone, vehicle, user_id, is_active)
+     VALUES (?, ?, 'سائق مرتبط', NULL, 'MOTORCYCLE', ?, 1)`,
+    [driverId, branch.id, admin.id]
+  );
+
+  const service = new RestaurantDeliveryService();
+  service.saveDriver({
+    id: driverId,
+    name: 'سائق مرتبط',
+    vehicle: 'MOTORCYCLE',
+    isActive: false,
+  });
+
+  const linked = db.query<{ userId: string | null }>(
+    `SELECT user_id AS userId FROM restaurant_drivers WHERE id = ?`,
+    [driverId]
+  )[0];
+  assert.equal(linked.userId, admin.id);
+  service.saveDriver({
+    id: driverId,
+    name: 'سائق مرتبط',
+    vehicle: 'MOTORCYCLE',
+    isActive: true,
+  });
+  assert.equal(db.query<{ userId: string }>(
+    `SELECT user_id AS userId FROM restaurant_drivers WHERE id = ?`,
+    [driverId]
+  )[0].userId, admin.id);
+  db.run(`DELETE FROM restaurant_drivers WHERE id = ?`, [driverId]);
+});
+
+test('new driver requires a stable active user account link', async () => {
+  await setup();
+  const service = new RestaurantDeliveryService();
+  assert.throws(
+    () => service.saveDriver({ name: 'سائق بلا حساب', vehicle: 'MOTORCYCLE', isActive: true }),
+    /حساب مستخدم|ربط السائق/
+  );
 });
 
 test('driver sees only assigned deliveries and cannot update another driver delivery', async () => {

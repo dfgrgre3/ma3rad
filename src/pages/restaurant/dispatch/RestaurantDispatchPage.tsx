@@ -159,7 +159,7 @@ export const RestaurantDispatchPage: React.FC = () => {
               {canDrivers && <Button size="sm" variant="secondary" onClick={() => setLedgerForm({ driverId: d.id, type: 'CUSTODY', amount: 0, notes: '' })}>تسجيل عهدة</Button>}
               {canSettle && <Button size="sm" variant="secondary" onClick={() => setLedgerForm({ driverId: d.id, type: 'COLLECTION_SETTLEMENT', amount: d.balance > 0 ? d.balance : 0, notes: '' })}>تسوية التحصيل</Button>}
               <Button size="sm" variant="secondary" onClick={() => setReportFor(d)}>تقرير السائق</Button>
-              {canDrivers && <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.saveDriver({ id: d.id, name: d.name, phone: d.phone ?? '', vehicle: d.vehicle, isActive: !d.isActive }); }, d.isActive ? 'تم إيقاف المندوب.' : 'تم تفعيل المندوب.')}>{d.isActive ? 'إيقاف' : 'تفعيل'}</Button>}
+              {canDrivers && <Button size="sm" variant="ghost" onClick={() => run(async () => { await service.saveDriver({ id: d.id, name: d.name, phone: d.phone ?? '', userId: d.userId ?? null, vehicle: d.vehicle, isActive: !d.isActive }); }, d.isActive ? 'تم إيقاف المندوب.' : 'تم تفعيل المندوب.')}>{d.isActive ? 'إيقاف' : 'تفعيل'}</Button>}
             </div>
           </Card>
         ))}
@@ -244,7 +244,7 @@ export const RestaurantDispatchPage: React.FC = () => {
           <div className="space-y-3">
             <FormField label="اسم المندوب" required><input className="w-full rounded-lg border px-2 py-1.5" value={driverForm.name} onChange={(e) => setDriverForm({ ...driverForm, name: e.target.value })} /></FormField>
             <FormField label="رقم الهاتف"><input className="w-full rounded-lg border px-2 py-1.5" value={driverForm.phone} onChange={(e) => setDriverForm({ ...driverForm, phone: e.target.value })} /></FormField>
-            <FormField label="معرف حساب المستخدم" hint="ربط ثابت يمنع اعتماد الاسم كهوية للسائق"><input className="w-full rounded-lg border px-2 py-1.5" value={driverForm.userId} onChange={(e) => setDriverForm({ ...driverForm, userId: e.target.value })} /></FormField>
+            <FormField label="معرف حساب المستخدم" required hint="ربط ثابت يمنع اعتماد الاسم كهوية للسائق"><input className="w-full rounded-lg border px-2 py-1.5" value={driverForm.userId} onChange={(e) => setDriverForm({ ...driverForm, userId: e.target.value })} /></FormField>
             <FormField label="وسيلة النقل">
               <select className="w-full rounded-lg border px-2 py-1.5" value={driverForm.vehicle} onChange={(e) => setDriverForm({ ...driverForm, vehicle: e.target.value as RestaurantDriverVehicle })}>
                 {(Object.keys(VEHICLE_LABEL) as RestaurantDriverVehicle[]).map((v) => <option key={v} value={v}>{VEHICLE_LABEL[v]}</option>)}

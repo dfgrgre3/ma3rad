@@ -315,6 +315,12 @@ export interface RestaurantOrderItemInput {
   exclusions?: Array<{ name: string }>;
   /** Approved request id for an item that requires approval. */
   approvalId?: string;
+  /** Explicit, audited shortage override for the responsible channel. */
+  stockOverride?: {
+    reason: string;
+    requiredStock: Record<string, number>;
+    availableStock: Record<string, number>;
+  };
   priority?: number;
   course?: RestaurantCourse | null;
   groupLabel?: string | null;

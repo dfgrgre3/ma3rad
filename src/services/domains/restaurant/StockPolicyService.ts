@@ -1,6 +1,7 @@
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../auth/AuthService';
 import { PermissionService } from '../auth/PermissionService';
+import { BranchAccessService } from '../auth/BranchAccessService';
 
 /**
  * Stock shortage policy for restaurant POS.
@@ -56,11 +57,29 @@ export class StockPolicyService {
    * Get current stock policy settings.
    */
   public getSettings(): StockPolicySettings {
+    let branchKey = '';
+    try {
+      const user = AuthService.getCurrentUser();
+      if (user) {
+        const branchId = new BranchAccessService().getCurrentBranchId(user);
+        if (branchId) branchKey = `.${branchId}`;
+      }
+    } catch { /* use legacy global setting */ }
     try {
       const row = this.db.query<{ value: string }>(
         `SELECT value FROM system_settings WHERE key = ?`,
-        [SETTINGS_KEY]
+        [`${SETTINGS_KEY}${branchKey}`]
       )[0];
+      if (!row && branchKey) {
+        const legacy = this.db.query<{ value: string }>(
+          `SELECT value FROM system_settings WHERE key = ?`,
+          [SETTINGS_KEY]
+        )[0];
+        if (legacy) {
+          const parsed = JSON.parse(legacy.value) as Partial<StockPolicySettings>;
+          return { ...DEFAULT_SETTINGS, ...parsed };
+        }
+      }
 
       if (row) {
         const parsed = JSON.parse(row.value) as Partial<StockPolicySettings>;
@@ -79,6 +98,7 @@ export class StockPolicyService {
   public saveSettings(settings: StockPolicySettings): void {
     const user = this.actor();
     PermissionService.require(user, 'restaurant.settings.manage');
+    const branchId = new BranchAccessService().getCurrentBranchId(user);
 
     if (settings.warningThreshold < 0 || settings.warningThreshold > 100) {
       throw new Error('نسبة التحذير يجب أن تكون بين 0 و 100');
@@ -91,7 +111,7 @@ export class StockPolicyService {
 
     this.db.run(
       `INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)`,
-      [SETTINGS_KEY, JSON.stringify(toSave)]
+      [`${SETTINGS_KEY}${branchId ? `.${branchId}` : ''}`, JSON.stringify(toSave)]
     );
   }
 
@@ -100,6 +120,10 @@ export class StockPolicyService {
    */
   public canOverrideStock(): boolean {
     const user = this.actor();
+    return this.canOverrideStockFor(user);
+  }
+
+  public canOverrideStockFor(user: ReturnType<typeof AuthService.requireAuth>): boolean {
     return PermissionService.can(user, 'restaurant.manage') ||
            PermissionService.can(user, 'restaurant.settings.manage');
   }
@@ -118,8 +142,24 @@ export class StockPolicyService {
     reason: string;
   }): void {
     const user = this.actor();
+    this.recordOverrideInDb(this.db, user, input);
+  }
 
-    if (!this.canOverrideStock()) {
+  public recordOverrideInDb(
+    db: DatabaseManager,
+    user: ReturnType<typeof AuthService.requireAuth>,
+    input: {
+      orderId: string;
+      menuItemId: string;
+      menuItemName: string;
+      sizeId: string | null;
+      quantity: number;
+      requiredStock: Record<string, number>;
+      availableStock: Record<string, number>;
+      reason: string;
+    }
+  ): void {
+    if (!this.canOverrideStockFor(user)) {
       throw new Error('ليس لديك صلاحية تجاوز نقص المخزون');
     }
     if (!input.reason?.trim()) {
@@ -128,7 +168,7 @@ export class StockPolicyService {
 
     const id = `override_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
 
-    this.db.run(
+    db.run(
       `INSERT INTO stock_override_records
         (id, order_id, menu_item_id, menu_item_name, size_id, quantity,
          required_stock, available_stock, overridden_by, overridden_by_name, reason, timestamp)
@@ -153,14 +193,17 @@ export class StockPolicyService {
    * Get override records for an order.
    */
   public getOverrideRecords(orderId: string): StockOverrideRecord[] {
+    const user = this.actor();
+    const scope = new BranchAccessService().sqlScope('o.branch_id', undefined, user);
     const rows = this.db.query<StockOverrideRecord>(
-      `SELECT id, order_id AS orderId, menu_item_id AS menuItemId, menu_item_name AS menuItemName,
-              size_id AS sizeId, quantity, required_stock AS requiredStock, available_stock AS availableStock,
-              overridden_by AS overriddenBy, overridden_by_name AS overriddenByName, reason, timestamp
-       FROM stock_override_records
-       WHERE order_id = ?
-       ORDER BY timestamp DESC`,
-      [orderId]
+      `SELECT s.id, s.order_id AS orderId, s.menu_item_id AS menuItemId, s.menu_item_name AS menuItemName,
+              s.size_id AS sizeId, s.quantity, s.required_stock AS requiredStock, s.available_stock AS availableStock,
+              s.overridden_by AS overriddenBy, s.overridden_by_name AS overriddenByName, s.reason, s.timestamp
+       FROM stock_override_records s
+       JOIN restaurant_orders o ON o.id = s.order_id
+       WHERE s.order_id = ? AND ${scope.clause}
+       ORDER BY s.timestamp DESC`,
+      [orderId, ...scope.params]
     );
 
     return rows.map((row) => ({
@@ -178,33 +221,37 @@ export class StockPolicyService {
     toDate?: string;
     userId?: string;
   }): StockOverrideRecord[] {
+    const user = this.actor();
+    const scope = new BranchAccessService().sqlScope('o.branch_id', undefined, user);
     const conditions: string[] = [];
-    const params: unknown[] = [];
+    const params: unknown[] = [...scope.params];
+    conditions.push(scope.clause);
 
     if (filters?.fromDate) {
-      conditions.push('date(timestamp) >= ?');
+      conditions.push('date(s.timestamp) >= ?');
       params.push(filters.fromDate);
     }
 
     if (filters?.toDate) {
-      conditions.push('date(timestamp) <= ?');
+      conditions.push('date(s.timestamp) <= ?');
       params.push(filters.toDate);
     }
 
     if (filters?.userId) {
-      conditions.push('overridden_by = ?');
+      conditions.push('s.overridden_by = ?');
       params.push(filters.userId);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
     const rows = this.db.query<StockOverrideRecord>(
-      `SELECT id, order_id AS orderId, menu_item_id AS menuItemId, menu_item_name AS menuItemName,
-              size_id AS sizeId, quantity, required_stock AS requiredStock, available_stock AS availableStock,
-              overridden_by AS overriddenBy, overridden_by_name AS overriddenByName, reason, timestamp
-       FROM stock_override_records
+      `SELECT s.id, s.order_id AS orderId, s.menu_item_id AS menuItemId, s.menu_item_name AS menuItemName,
+              s.size_id AS sizeId, s.quantity, s.required_stock AS requiredStock, s.available_stock AS availableStock,
+              s.overridden_by AS overriddenBy, s.overridden_by_name AS overriddenByName, s.reason, s.timestamp
+       FROM stock_override_records s
+       JOIN restaurant_orders o ON o.id = s.order_id
        ${whereClause}
-       ORDER BY timestamp DESC
+       ORDER BY s.timestamp DESC
        LIMIT 100`,
       params
     );

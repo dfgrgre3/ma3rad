@@ -26,6 +26,7 @@ import { CashierService } from '../finance/CashierService';
 import { paymentAccountCode, postLedgerEntry } from '../../../database/repositories/ledger';
 import { writeAuditLog } from '../security/auditWriter';
 import { isServiceProduct } from '../../../utils/products/productUnits';
+import { stockPolicyService } from './StockPolicyService';
 import type { PaymentType, SalesInvoice } from '../../../types';
 import type {
   CreateRestaurantOrderInput,
@@ -809,6 +810,12 @@ export class RestaurantService {
     this.db.executeTransaction((db) => {
       db.run(`UPDATE restaurant_order_items SET unit_price_minor = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [newMinor, itemId]);
       if (approvalId) new OperationApprovalGate(db).consume(approvalId, 'RESTAURANT_ORDER', item.orderId, db);
+      this.recordManualPriceChange(db, item.orderId, itemId, item.productId, item.menuItemId, {
+        oldPriceMinor: row.unitPriceMinor,
+        newPriceMinor: newMinor,
+        reason: reason.trim(),
+        approvalId,
+      }, actor, 'POS');
       this.auditIn(db, actor.id, actor.fullName, 'تغيير سعر صنف', itemId, {
         orderId: item.orderId, productName: item.productName, oldPriceMinor: row.unitPriceMinor, newPriceMinor: newMinor, reason: reason.trim(), approvalId: approvalId ?? null,
       });
@@ -845,6 +852,7 @@ export class RestaurantService {
     branchId: string,
     actor: ReturnType<typeof AuthService.requireAuth>,
     serviceMode: RestaurantServiceMode,
+    warehouseId?: string,
   ): {
     productId: string; productName: string; baseUnit: string; menuItemId: string | null;
     stationId: string | null; quantity: number; unitPriceMinor: number; discountMinor: number;
@@ -852,6 +860,8 @@ export class RestaurantService {
     modifiers: Array<{ modifierId: string | null; name: string; priceMinor: number }>;
     exclusions: Array<{ name: string; productId: string | null }>;
     approvalId: string | null;
+    manualPriceChange: { oldPriceMinor: number; newPriceMinor: number; reason: string; approvalId: string | null } | null;
+    stockOverride: { reason: string; requiredStock: Record<string, number>; availableStock: Record<string, number> } | null;
     priority: number;
     course: RestaurantCourse | null;
     groupLabel: string | null;
@@ -885,18 +895,22 @@ export class RestaurantService {
       [productId, ...company.params]
     )[0];
     if (!product) throw new Error('أحد الأصناف غير موجود أو غير نشط.');
-    if (product.productName) {
-      const quarantined = this.db.query<{ lotNumber: string | null }>(
-        `SELECT lot_number AS lotNumber
-         FROM restaurant_goods_receiving_logs
-         WHERE branch_id = ? AND condition = 'QUARANTINE'
-           AND lower(trim(item_name)) = lower(trim(?))
-         ORDER BY recorded_at DESC LIMIT 1`,
-        [branchId, product.productName]
+    try {
+      const quarantinedLot = this.db.query<{ lotNumber: string | null }>(
+        `SELECT l.lot_number AS lotNumber
+         FROM product_expiry_lots l
+         JOIN restaurant_lot_quarantine q ON q.lot_id = l.id
+         WHERE l.product_id = ?
+           AND q.status IN ('HELD','DISPOSAL_PENDING')
+           AND (? IS NULL OR l.warehouse_id IS NULL OR l.warehouse_id = ?)
+         ORDER BY l.expiry_date ASC LIMIT 1`,
+        [productId, warehouseId ?? null, warehouseId ?? null]
       )[0];
-      if (quarantined) {
-        throw new Error(`لا يمكن بيع «${product.productName}» لوجوده في الحجر الصحي${quarantined.lotNumber ? ` (الدفعة ${quarantined.lotNumber})` : ''}.`);
+      if (quarantinedLot) {
+        throw new Error(`لا يمكن بيع «${product.productName}»؛ التشغيلة ${quarantinedLot.lotNumber ?? 'المتعلقة'} محجورة.`);
       }
+    } catch (error) {
+      if (error instanceof Error && /محجورة/.test(error.message)) throw error;
     }
     // The POS sends an explicit unitPrice because it already resolved the central pricing
     // engine in the UI. Every other channel (QR, online, external) is priced here by the
@@ -932,11 +946,31 @@ export class RestaurantService {
       trustedUnitPriceMinor = sizeOverride?.priceMinor ?? sizeRow.priceMinor;
     }
     let unitPriceMinor = trustedUnitPriceMinor;
+    let manualPriceChange: { oldPriceMinor: number; newPriceMinor: number; reason: string; approvalId: string | null } | null = null;
     if (input.unitPrice != null) {
       const requestedMinor = minor(input.unitPrice);
-      if (requestedMinor !== trustedUnitPriceMinor) {
+      if (input.menuItemId && requestedMinor !== trustedUnitPriceMinor) {
         PermissionService.require(actor, 'restaurant.item.price_change');
         if (!input.priceChangeReason?.trim()) throw new Error('سبب تغيير سعر الصنف مطلوب.');
+        const diff = round2(Math.abs(major(requestedMinor - trustedUnitPriceMinor)) * quantity);
+        const manualApprovalId = this.resolveOperationApproval({
+          operationCode: 'restaurant.item.price_change',
+          permission: 'restaurant.item.price_change',
+          requestType: 'OTHER',
+          approvalId: input.approvalId,
+          requestedValue: diff,
+          title: `تغيير سعر ${product.productName}`,
+          description: `السبب: ${input.priceChangeReason.trim()}`,
+          branchId,
+          matchDetails: { menuItemId: menuItem?.id ?? null, productId, oldPriceMinor: trustedUnitPriceMinor, newPriceMinor: requestedMinor },
+          dedupeKey: `restaurant-pos-price:${menuItem?.id ?? productId}:${requestedMinor}`,
+        });
+        manualPriceChange = {
+          oldPriceMinor: trustedUnitPriceMinor,
+          newPriceMinor: requestedMinor,
+          reason: input.priceChangeReason.trim(),
+          approvalId: manualApprovalId,
+        };
       }
       unitPriceMinor = requestedMinor;
     }
@@ -958,6 +992,39 @@ export class RestaurantService {
       minor(Math.max(0, Number(input.discount) || 0)),
       Math.max(0, unitPriceMinor * quantity + modifiers.reduce((s, m) => s + m.priceMinor, 0) * quantity)
     );
+    let stockOverride: { reason: string; requiredStock: Record<string, number>; availableStock: Record<string, number> } | null = null;
+    const stockPolicySettings = stockPolicyService.getSettings();
+    if (stockPolicySettings.enabled && menuItem) {
+      let stockCheck: { ok: boolean; shortages: Array<{ productId: string; productName: string; required: number; available: number }> };
+      try {
+        stockCheck = new RestaurantRecipeService().checkIngredientStock(menuItem.id, input.sizeId ?? null, quantity, warehouseId);
+      } catch (error) {
+        stockCheck = { ok: false, shortages: [] };
+      }
+      if (!stockCheck.ok) {
+        if (stockPolicySettings.policy === 'BLOCK') {
+          throw new Error('لا يمكن إنشاء الطلب: مخزون المكونات غير كافٍ أو تعذر التحقق منه وفق سياسة حظر النقص.');
+        }
+        if (stockPolicySettings.policy === 'MANAGER_OVERRIDE') {
+          const override = input.stockOverride;
+          if (!override?.reason?.trim()) {
+            throw new Error('تجاوز نقص المخزون يتطلب سببًا موثقًا وموافقة صريحة.');
+          }
+          if (!stockPolicyService.canOverrideStockFor(actor)) {
+            throw new Error('ليس لديك صلاحية توثيق تجاوز نقص المخزون.');
+          }
+          stockOverride = {
+            reason: override.reason.trim(),
+            requiredStock: stockCheck.shortages.length
+              ? Object.fromEntries(stockCheck.shortages.map((x) => [x.productId, x.required]))
+              : override.requiredStock,
+            availableStock: stockCheck.shortages.length
+              ? Object.fromEntries(stockCheck.shortages.map((x) => [x.productId, x.available]))
+              : override.availableStock,
+          };
+        }
+      }
+    }
     return {
       productId,
       productName: product.productName,
@@ -972,6 +1039,8 @@ export class RestaurantService {
       modifiers,
       exclusions,
       approvalId,
+      manualPriceChange,
+      stockOverride,
       priority: input.priority ? 1 : 0,
       course: this.normalizeCourse(input.course),
       groupLabel: this.normalizeGroup(input.groupLabel),
@@ -1021,7 +1090,7 @@ export class RestaurantService {
     }
 
     if (!input.items.length) throw new Error('أضف صنفاً واحداً على الأقل.');
-    const items = input.items.map((item) => this.buildOrderItem(item, branchId, actor, input.serviceMode));
+    const items = input.items.map((item) => this.buildOrderItem(item, branchId, actor, input.serviceMode, input.warehouseId));
 
     if (input.serviceMode === 'DELIVERY') {
       const subtotalMinor = items.reduce((sum, it) =>
@@ -1082,6 +1151,22 @@ export class RestaurantService {
           );
         }
         if (item.approvalId) new OperationApprovalGate(db).consume(item.approvalId, 'RESTAURANT_ORDER', id, db);
+        if (item.manualPriceChange) {
+          if (item.manualPriceChange.approvalId) new OperationApprovalGate(db).consume(item.manualPriceChange.approvalId, 'RESTAURANT_ORDER', id, db);
+          this.recordManualPriceChange(db, id, itemId, item.productId, item.menuItemId, item.manualPriceChange, actor, 'POS');
+        }
+        if (item.stockOverride) {
+          stockPolicyService.recordOverrideInDb(db, actor, {
+            orderId: id,
+            menuItemId: item.menuItemId ?? item.productId,
+            menuItemName: item.productName,
+            sizeId: input.items.find((x) => x.menuItemId === item.menuItemId)?.sizeId ?? null,
+            quantity: item.quantity,
+            requiredStock: item.stockOverride.requiredStock,
+            availableStock: item.stockOverride.availableStock,
+            reason: item.stockOverride.reason,
+          });
+        }
         for (const ex of item.exclusions) {
           db.run(
             `INSERT INTO restaurant_order_item_exclusions (id, order_item_id, name, product_id) VALUES (?, ?, ?, ?)`,
@@ -1254,7 +1339,7 @@ export class RestaurantService {
     const order = this.getOrder(orderId);
     if (!order) throw new Error('طلب المطعم غير موجود.');
     if (order.status !== 'OPEN') throw new Error('لا يمكن إضافة أصناف لطلب مغلق.');
-    const built = items.map((item) => this.buildOrderItem(item, order.branchId, actor, order.serviceMode));
+    const built = items.map((item) => this.buildOrderItem(item, order.branchId, actor, order.serviceMode, order.warehouseId));
     const now = new Date().toISOString();
     this.db.executeTransaction((db) => {
       for (const item of built) {
@@ -1274,6 +1359,22 @@ export class RestaurantService {
           );
         }
         if (item.approvalId) new OperationApprovalGate(db).consume(item.approvalId, 'RESTAURANT_ORDER', orderId, db);
+        if (item.manualPriceChange) {
+          if (item.manualPriceChange.approvalId) new OperationApprovalGate(db).consume(item.manualPriceChange.approvalId, 'RESTAURANT_ORDER', orderId, db);
+          this.recordManualPriceChange(db, orderId, itemId, item.productId, item.menuItemId, item.manualPriceChange, actor, 'POS');
+        }
+        if (item.stockOverride) {
+          stockPolicyService.recordOverrideInDb(db, actor, {
+            orderId,
+            menuItemId: item.menuItemId ?? item.productId,
+            menuItemName: item.productName,
+            sizeId: null,
+            quantity: item.quantity,
+            requiredStock: item.stockOverride.requiredStock,
+            availableStock: item.stockOverride.availableStock,
+            reason: item.stockOverride.reason,
+          });
+        }
         for (const ex of item.exclusions) {
           db.run(
             `INSERT INTO restaurant_order_item_exclusions (id, order_item_id, name, product_id) VALUES (?, ?, ?, ?)`,
@@ -1337,23 +1438,115 @@ export class RestaurantService {
    */
   public replaceOrderItem(itemId: string, input: RestaurantOrderItemInput[]): RestaurantOrder {
     const actor = this.requirePermission('restaurant.orders.update');
-    if (input.some((line) => line.unitPrice != null)) {
-      PermissionService.require(actor, 'restaurant.item.price_change');
-      if (input.some((line) => line.unitPrice != null && !line.priceChangeReason?.trim())) {
-        throw new Error('سبب تغيير سعر الصنف مطلوب.');
-      }
-    }
     if (input.some((line) => Number(line.discount) > 0)) {
       PermissionService.require(actor, 'restaurant.discounts.apply');
     }
-    const orderId = this.db.query<{ orderId: string }>(
-      `SELECT order_id AS orderId FROM restaurant_order_items WHERE id = ?`, [itemId]
-    )[0]?.orderId;
-    if (!orderId) throw new Error('صنف الطلب غير موجود.');
-    return this.db.executeTransaction(() => {
-      this.addItemsToOrder(orderId, input);
-      this.removeOrderItem(itemId);
-      return this.getOrder(orderId)!;
+    const existingRow = this.db.query<{
+      orderId: string; branchId: string; serviceMode: RestaurantServiceMode;
+      productId: string; menuItemId: string | null; unitPriceMinor: number;
+      kitchenStatus: RestaurantKitchenStatus;
+    }>(
+      `SELECT i.order_id AS orderId, o.branch_id AS branchId, o.service_mode AS serviceMode,
+              i.product_id AS productId, i.menu_item_id AS menuItemId,
+              i.unit_price_minor AS unitPriceMinor, i.kitchen_status AS kitchenStatus
+       FROM restaurant_order_items i JOIN restaurant_orders o ON o.id = i.order_id
+       WHERE i.id = ?`, [itemId]
+    )[0];
+    if (!existingRow) throw new Error('صنف الطلب غير موجود.');
+    if (existingRow.kitchenStatus !== 'NEW') throw new Error('لا يمكن تعديل صنف بدأ تحضيره.');
+
+    const normalized = input.map((line) => {
+      if (line.unitPrice == null) return { ...line };
+      const requestedMinor = minor(line.unitPrice);
+      if (requestedMinor === existingRow.unitPriceMinor) {
+        return { ...line, unitPrice: undefined, priceChangeReason: undefined };
+      }
+      return line;
+    });
+    const built = normalized.map((line) => this.buildOrderItem(line, existingRow.branchId, actor, existingRow.serviceMode));
+    for (let index = 0; index < built.length; index += 1) {
+      const line = normalized[index];
+      if (line.unitPrice == null) {
+        built[index].unitPriceMinor = existingRow.unitPriceMinor;
+      } else {
+        const requestedMinor = minor(line.unitPrice);
+        if (requestedMinor !== existingRow.unitPriceMinor) {
+          if (!existingRow.menuItemId) {
+            built[index].unitPriceMinor = requestedMinor;
+            continue;
+          }
+          PermissionService.require(actor, 'restaurant.item.price_change');
+          if (!line.priceChangeReason?.trim()) throw new Error('سبب تغيير سعر الصنف مطلوب.');
+          const approvalId = this.resolveOperationApproval({
+            operationCode: 'restaurant.item.price_change',
+            permission: 'restaurant.item.price_change',
+            requestType: 'OTHER',
+            approvalId: line.approvalId,
+            requestedValue: round2(Math.abs(major(requestedMinor - existingRow.unitPriceMinor)) * built[index].quantity),
+            title: `تغيير سعر ${built[index].productName}`,
+            description: `السبب: ${line.priceChangeReason.trim()}`,
+            branchId: existingRow.branchId,
+            matchDetails: { itemId, oldPriceMinor: existingRow.unitPriceMinor, newPriceMinor: requestedMinor },
+            dedupeKey: `restaurant-pos-price:${itemId}:${requestedMinor}`,
+          });
+          built[index].manualPriceChange = {
+            oldPriceMinor: existingRow.unitPriceMinor,
+            newPriceMinor: requestedMinor,
+            reason: line.priceChangeReason.trim(),
+            approvalId,
+          };
+        }
+      }
+    }
+    const now = new Date().toISOString();
+    return this.db.executeTransaction((db) => {
+      for (const item of built) {
+        const itemIdNew = `roi_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+        db.run(
+          `INSERT INTO restaurant_order_items
+            (id, order_id, product_id, menu_item_id, quantity, unit_price_minor, discount_minor, notes, seat_no, station_id, created_at, updated_at, priority, course, group_label)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [itemIdNew, existingRow.orderId, item.productId, item.menuItemId, item.quantity, item.unitPriceMinor,
+            item.discountMinor, item.notes, item.seatNo, item.stationId, now, now, item.priority, item.course, item.groupLabel]
+        );
+        for (const mod of item.modifiers) {
+          db.run(
+            `INSERT INTO restaurant_order_item_modifiers (id, order_item_id, modifier_id, name, price_minor)
+             VALUES (?, ?, ?, ?, ?)`,
+            [`rom_${uuidv4().replace(/-/g, '').slice(0, 12)}`, itemIdNew, mod.modifierId, mod.name, mod.priceMinor]
+          );
+        }
+        if (item.approvalId) new OperationApprovalGate(db).consume(item.approvalId, 'RESTAURANT_ORDER', existingRow.orderId, db);
+        if (item.manualPriceChange) {
+          if (item.manualPriceChange.approvalId) new OperationApprovalGate(db).consume(item.manualPriceChange.approvalId, 'RESTAURANT_ORDER', existingRow.orderId, db);
+          this.recordManualPriceChange(db, existingRow.orderId, itemIdNew, item.productId, item.menuItemId, item.manualPriceChange, actor, 'POS');
+        }
+        if (item.stockOverride) {
+          stockPolicyService.recordOverrideInDb(db, actor, {
+            orderId: existingRow.orderId,
+            menuItemId: item.menuItemId ?? item.productId,
+            menuItemName: item.productName,
+            sizeId: null,
+            quantity: item.quantity,
+            requiredStock: item.stockOverride.requiredStock,
+            availableStock: item.stockOverride.availableStock,
+            reason: item.stockOverride.reason,
+          });
+        }
+        for (const ex of item.exclusions) {
+          db.run(
+            `INSERT INTO restaurant_order_item_exclusions (id, order_item_id, name, product_id) VALUES (?, ?, ?, ?)`,
+            [`rox_${uuidv4().replace(/-/g, '').slice(0, 12)}`, itemIdNew, ex.name, ex.productId]
+          );
+        }
+      }
+      db.run(`DELETE FROM restaurant_order_items WHERE id = ?`, [itemId]);
+      db.run(`UPDATE restaurant_orders SET updated_at = ? WHERE id = ?`, [now, existingRow.orderId]);
+      this.syncOrderReadiness(db, existingRow.orderId);
+      this.auditIn(db, actor.id, actor.fullName, 'استبدال صنف في طلب مطعم', existingRow.orderId, {
+        oldItemId: itemId, replacementCount: built.length,
+      });
+      return this.getOrder(existingRow.orderId)!;
     });
   }
 
@@ -1363,10 +1556,6 @@ export class RestaurantService {
     patch: { unitPrice?: number; discount?: number; priceChangeReason?: string; notes?: string; seatNo?: number | null }
   ): RestaurantOrder {
     const actor = this.requirePermission('restaurant.orders.update');
-    if (patch.unitPrice !== undefined) {
-      PermissionService.require(actor, 'restaurant.item.price_change');
-      if (!patch.priceChangeReason?.trim()) throw new Error('سبب تغيير سعر الصنف مطلوب.');
-    }
     if (patch.discount !== undefined && Math.max(0, Number(patch.discount) || 0) > 0) {
       PermissionService.require(actor, 'restaurant.discounts.apply');
     }
@@ -1374,9 +1563,11 @@ export class RestaurantService {
     const row = this.db.query<{
       quantity: number; unitPriceMinor: number; discountMinor: number;
       modifierTotalMinor: number; kitchenStatus: RestaurantKitchenStatus;
+      menuItemId: string | null; productId: string;
     }>(
       `SELECT i.quantity, i.unit_price_minor AS unitPriceMinor, i.discount_minor AS discountMinor,
               i.kitchen_status AS kitchenStatus,
+              i.menu_item_id AS menuItemId, i.product_id AS productId,
               (SELECT COALESCE(SUM(m.price_minor), 0) FROM restaurant_order_item_modifiers m
                WHERE m.order_item_id = i.id) AS modifierTotalMinor
        FROM restaurant_order_items i WHERE i.id = ?`,
@@ -1393,12 +1584,15 @@ export class RestaurantService {
       }
     }
     if (patch.unitPrice !== undefined) {
-      PermissionService.require(actor, 'restaurant.item.price_change');
-      if (!patch.priceChangeReason?.trim()) throw new Error('سبب تغيير سعر الصنف مطلوب.');
       const price = Number(patch.unitPrice);
       if (!Number.isFinite(price) || price < 0) throw new Error('سعر الصنف غير صالح.');
-      sets.push('unit_price_minor = ?');
-      params.push(minor(price));
+      const newMinor = minor(price);
+      if (newMinor !== row.unitPriceMinor) {
+        PermissionService.require(actor, 'restaurant.item.price_change');
+        if (!patch.priceChangeReason?.trim()) throw new Error('سبب تغيير سعر الصنف مطلوب.');
+        sets.push('unit_price_minor = ?');
+        params.push(newMinor);
+      }
     }
     if (patch.discount !== undefined) {
       if (Math.max(0, Number(patch.discount) || 0) > 0) {
@@ -1422,11 +1616,41 @@ export class RestaurantService {
       params.push(patch.seatNo);
     }
     if (sets.length === 0) return this.getOrder(item.orderId)!;
+    let manualPriceChange: { oldPriceMinor: number; newPriceMinor: number; reason: string; approvalId: string | null } | null = null;
+    if (patch.unitPrice !== undefined) {
+      const newMinor = minor(Number(patch.unitPrice));
+      if (newMinor !== row.unitPriceMinor) {
+        const order = this.getOrder(item.orderId)!;
+        const approvalId = this.resolveOperationApproval({
+          operationCode: 'restaurant.item.price_change',
+          permission: 'restaurant.item.price_change',
+          requestType: 'OTHER',
+          requestedValue: round2(Math.abs(major(newMinor - row.unitPriceMinor)) * row.quantity),
+          title: `تغيير سعر ${item.productName} في الطلب ${order.orderNumber}`,
+          description: `السبب: ${patch.priceChangeReason!.trim()}`,
+          branchId: order.branchId,
+          matchDetails: { itemId, oldPriceMinor: row.unitPriceMinor, newPriceMinor: newMinor },
+          dedupeKey: `restaurant-price:${itemId}:${newMinor}`,
+        });
+        manualPriceChange = {
+          oldPriceMinor: row.unitPriceMinor,
+          newPriceMinor: newMinor,
+          reason: patch.priceChangeReason!.trim(),
+          approvalId,
+        };
+      }
+    }
     sets.push('updated_at = CURRENT_TIMESTAMP');
     params.push(itemId);
-    this.db.run(`UPDATE restaurant_order_items SET ${sets.join(', ')} WHERE id = ?`, params);
-    this.audit(actor.id, actor.fullName, 'تعديل صنف طلب مطعم', itemId, {
-      orderId: item.orderId, patch: { unitPrice: patch.unitPrice, discount: patch.discount, notes: patch.notes, seatNo: patch.seatNo },
+    this.db.executeTransaction((db) => {
+      db.run(`UPDATE restaurant_order_items SET ${sets.join(', ')} WHERE id = ?`, params);
+      if (manualPriceChange) {
+        if (manualPriceChange.approvalId) new OperationApprovalGate(db).consume(manualPriceChange.approvalId, 'RESTAURANT_ORDER', item.orderId, db);
+        this.recordManualPriceChange(db, item.orderId, itemId, row.productId, row.menuItemId, manualPriceChange, actor, 'POS');
+      }
+      this.auditIn(db, actor.id, actor.fullName, 'تعديل صنف طلب مطعم', itemId, {
+        orderId: item.orderId, patch: { unitPrice: patch.unitPrice, discount: patch.discount, notes: patch.notes, seatNo: patch.seatNo },
+      });
     });
     return this.getOrder(item.orderId)!;
   }
@@ -2987,6 +3211,38 @@ export class RestaurantService {
       recordId,
       newValues: JSON.stringify(values),
       source: 'RESTAURANT',
+    });
+  }
+
+  private recordManualPriceChange(
+    db: DatabaseManager,
+    orderId: string,
+    orderItemId: string,
+    productId: string,
+    menuItemId: string | null,
+    change: { oldPriceMinor: number; newPriceMinor: number; reason: string; approvalId: string | null },
+    actor: ReturnType<typeof AuthService.requireAuth>,
+    source: string,
+  ): void {
+    const id = `rmp_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    db.run(
+      `INSERT INTO restaurant_manual_price_changes
+        (id, order_id, order_item_id, product_id, menu_item_id,
+         old_price_minor, new_price_minor, reason, changed_by, changed_by_name, approval_id, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, orderId, orderItemId, productId, menuItemId,
+        change.oldPriceMinor, change.newPriceMinor, change.reason,
+        actor.id, actor.fullName, change.approvalId, source]
+    );
+    this.auditIn(db, actor.id, actor.fullName, 'تغيير سعر صنف مطعم يدوي', orderItemId, {
+      orderId,
+      productId,
+      menuItemId,
+      oldPriceMinor: change.oldPriceMinor,
+      newPriceMinor: change.newPriceMinor,
+      reason: change.reason,
+      approvalId: change.approvalId,
+      source,
     });
   }
 

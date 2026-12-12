@@ -147,15 +147,22 @@ export class RestaurantStockControlService {
     return id;
   }
 
-  public releaseLot(quarantineId: string): void {
+  public releaseLot(quarantineId: string, reason?: string): void {
     const actor = this.requirePermission('restaurant.waste.approve');
+    if (!reason?.trim()) throw new Error('سبب الإفراج عن التشغيلة مطلوب.');
     const row = this.db.query<any>(`SELECT id, lot_id AS lotId, status FROM restaurant_lot_quarantine WHERE id = ?`, [quarantineId])[0];
     if (!row) throw new Error('سجل الحجر غير موجود.');
     if (row.status !== 'HELD') throw new Error('لا يمكن الإفراج إلا عن تشغيلة محجورة.');
     const lot = this.getLot(row.lotId);
+    this.branchAccess.requireWarehouseAuthorization(lot.warehouseId, actor);
     if (lot.expiryDate < localDateString()) throw new Error('لا يمكن الإفراج عن تشغيلة منتهية الصلاحية — يجب التخلص منها.');
-    this.db.run(`UPDATE restaurant_lot_quarantine SET status = 'RELEASED', resolved_at = CURRENT_TIMESTAMP WHERE id = ?`, [quarantineId]);
-    this.audit(actor, 'الإفراج عن تشغيلة محجورة', quarantineId, { status: row.status }, { status: 'RELEASED' });
+    this.db.run(
+      `UPDATE restaurant_lot_quarantine
+       SET status = 'RELEASED', release_reason = ?, resolved_by = ?, resolved_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [reason.trim(), actor.id, quarantineId]
+    );
+    this.audit(actor, 'الإفراج عن تشغيلة محجورة', quarantineId, { status: row.status }, { status: 'RELEASED', reason: reason.trim() });
   }
 
   /**
