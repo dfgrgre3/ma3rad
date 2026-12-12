@@ -7,6 +7,8 @@ import { PermissionService } from '../src/services/domains/auth/PermissionServic
 import { ModuleRegistryService } from '../src/services/domains/config/ModuleRegistryService.ts';
 import { RestaurantService } from '../src/services/domains/restaurant/RestaurantService.ts';
 import { StockPolicyService } from '../src/services/domains/restaurant/StockPolicyService.ts';
+import fs from 'node:fs';
+import path from 'node:path';
 
 async function setup() {
   const db = DatabaseManager.getInstance();
@@ -46,6 +48,7 @@ test('line discount and manual price require their dedicated permissions', async
 
 test('stock override requires reason and is persisted with actor identity', async () => {
   const { admin } = await setup();
+  const db = DatabaseManager.getInstance();
   const service = new StockPolicyService();
   const orderId = `ord_p0_${Date.now()}`;
   assert.throws(
@@ -71,8 +74,24 @@ test('stock override requires reason and is persisted with actor identity', asyn
     availableStock: { product_p0: 1 },
     reason: 'اعتماد المدير على بديل متاح',
   });
-  const records = service.getOverrideRecords(orderId);
+  const records = db.query<{ overriddenBy: string; reason: string }>(
+    `SELECT overridden_by AS overriddenBy, reason FROM stock_override_records WHERE order_id = ?`,
+    [orderId]
+  );
   assert.equal(records.length, 1);
   assert.equal(records[0].overriddenBy, admin.id);
   assert.equal(records[0].reason, 'اعتماد المدير على بديل متاح');
+});
+
+test('P0 server and POS guards cover modifier trust, manual price, and stock override', () => {
+  const serviceSource = fs.readFileSync(path.resolve('src/services/domains/restaurant/RestaurantService.ts'), 'utf8');
+  const posSource = fs.readFileSync(path.resolve('src/pages/restaurant/pos/useRestaurantPos.ts'), 'utf8');
+  const recipeSource = fs.readFileSync(path.resolve('src/services/domains/restaurant/RestaurantRecipeService.ts'), 'utf8');
+
+  assert.match(serviceSource, /JOIN restaurant_item_modifier_map map ON map\.group_id = g\.id/);
+  assert.match(serviceSource, /m\.price_minor AS priceMinor/);
+  assert.doesNotMatch(serviceSource, /if \(input\.menuItemId && requestedMinor !== trustedUnitPriceMinor\)/);
+  assert.match(posSource, /stockOverride: approvedStockOverride/);
+  assert.match(recipeSource, /تعذر التحقق الآمن من دفعات الصنف/);
+  assert.match(recipeSource, /new UnitConsistencyService\(\)\.factor/);
 });

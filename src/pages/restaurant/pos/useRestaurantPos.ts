@@ -1343,6 +1343,7 @@ export function useRestaurantPos() {
           seatNo: modalSeat === '' ? undefined : Number(modalSeat),
           modifiers,
           exclusions: modalExclusions.map((name) => ({ name })),
+          stockOverride: approvedStockOverride,
         }];
         const updated = await routeRestaurant(restaurant, 'replaceOrderItem', itemModal.editItem.id, input);
         if (approvedStockOverride) {
