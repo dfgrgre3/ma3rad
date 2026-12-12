@@ -1219,7 +1219,12 @@ export function useRestaurantPos() {
       });
       return;
     }
-    const priceOverride = needsPriceReason ? rawPriceOverride : undefined;
+    const priceOverride = needsPriceReason
+      ? rawPriceOverride
+      : (isExistingEditPrice ? existingEditPrice : undefined);
+    const submittedPriceReason = needsPriceReason
+      ? approvedPriceReason
+      : existingCartLine?.priceChangeReason;
     if (itemModal.item.sizes.some((z) => z.isAvailable) && !itemModal.item.sizes.some((z) => z.id === modalSizeId && z.isAvailable)) {
       toast.error('اختر حجم الصنف');
       return;
@@ -1247,7 +1252,10 @@ export function useRestaurantPos() {
     const policySettings = stockPolicy.getSettings();
     if (policySettings.enabled) {
       try {
-        const check = recipeService.checkIngredientStock(itemModal.item.id, modalSizeId || null, modalQty > 0 ? modalQty : 1);
+        const selectedModifierIds = Object.values(modalMods).flat();
+        const check = recipeService.checkIngredientStock(
+          itemModal.item.id, modalSizeId || null, modalQty > 0 ? modalQty : 1, undefined, selectedModifierIds,
+        );
 
         if (!check.ok) {
           const shortageMessage = check.shortages.slice(0, 3).map((x) =>
@@ -1346,18 +1354,6 @@ export function useRestaurantPos() {
           stockOverride: approvedStockOverride,
         }];
         const updated = await routeRestaurant(restaurant, 'replaceOrderItem', itemModal.editItem.id, input);
-        if (approvedStockOverride) {
-          stockPolicy.recordOverride({
-            orderId: updated.id,
-            menuItemId: itemModal.item.id,
-            menuItemName: itemModal.item.productName,
-            sizeId: modalSizeId || null,
-            quantity: modalQty,
-            requiredStock: approvedStockOverride.requiredStock,
-            availableStock: approvedStockOverride.availableStock,
-            reason: approvedStockOverride.reason,
-          });
-        }
         setOrder(updated);
         setItemModal(null);
         toast.success('تم تعديل الصنف');
@@ -1379,7 +1375,7 @@ export function useRestaurantPos() {
       seatNo: modalSeat === '' ? null : Number(modalSeat),
       discount: modalDiscount || 0,
       unitPrice: priceOverride,
-      priceChangeReason: approvedPriceReason,
+      priceChangeReason: submittedPriceReason,
       sizeId: modalSizeId || undefined,
       stockOverride: approvedStockOverride,
     };
@@ -1392,7 +1388,7 @@ export function useRestaurantPos() {
         seatNo: modalSeat === '' ? null : Number(modalSeat),
         discount: modalDiscount || 0,
         unitPrice: priceOverride,
-        priceChangeReason: approvedPriceReason,
+        priceChangeReason: submittedPriceReason,
         sizeId: modalSizeId || undefined,
         stockOverride: approvedStockOverride,
       });

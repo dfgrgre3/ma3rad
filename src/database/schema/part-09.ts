@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS stock_reservations (
   quantity_m2 REAL NOT NULL,
   reference_type TEXT NOT NULL CHECK(reference_type IN ('ORDER', 'QUOTATION', 'PROJECT', 'MANUAL')),
   reference_id TEXT,
+  order_item_id TEXT,
   status TEXT DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE', 'RELEASED', 'CONSUMED', 'EXPIRED')),
   expires_at TEXT,
   notes TEXT,
@@ -102,6 +103,7 @@ CREATE TABLE IF NOT EXISTS stock_reservations (
 
 CREATE INDEX IF NOT EXISTS idx_reservations_prod ON stock_reservations(product_id, warehouse_id);
 CREATE INDEX IF NOT EXISTS idx_reservations_status ON stock_reservations(status);
+CREATE INDEX IF NOT EXISTS idx_reservations_order_item ON stock_reservations(order_item_id);
 
 -- 24. PRODUCT EXTENSIONS: DYNAMIC ATTRIBUTES, VARIANTS, MEDIA
 -- Ceramic-specific fields (size, grade, m2/box) live on products directly;

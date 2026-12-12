@@ -1029,7 +1029,10 @@ export class RestaurantService {
     if (stockPolicySettings.enabled && menuItem) {
       let stockCheck: { ok: boolean; shortages: Array<{ productId: string; productName: string; required: number; available: number }> };
       try {
-        stockCheck = new RestaurantRecipeService().checkIngredientStock(menuItem.id, input.sizeId ?? null, quantity, warehouseId);
+        stockCheck = new RestaurantRecipeService().checkIngredientStock(
+          menuItem.id, input.sizeId ?? null, quantity, warehouseId,
+          modifiers.map((mod) => mod.modifierId).filter((id): id is string => !!id),
+        );
       } catch (error) {
         stockCheck = { ok: false, shortages: [] };
       }
@@ -1084,6 +1087,40 @@ export class RestaurantService {
     if (lat == null || lng == null || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
       throw new Error('إحداثيات موقع العميل غير صالحة.');
     }
+  }
+
+  private ingredientReserveStrict(): boolean {
+    const settings = stockPolicyService.getSettings();
+    return settings.enabled && settings.policy === 'BLOCK';
+  }
+
+  private reserveBuiltLine(db: DatabaseManager, args: {
+    orderId: string; orderItemId: string; menuItemId: string | null; sizeId: string | null;
+    quantity: number; warehouseId: string;
+    exclusions: Array<{ productId: string | null }>;
+    modifiers: Array<{ modifierId: string | null }>;
+  }): void {
+    if (!args.menuItemId) return;
+    new RestaurantRecipeService().reserveIngredientsForOrder(db, {
+      orderId: args.orderId,
+      orderItemId: args.orderItemId,
+      menuItemId: args.menuItemId,
+      sizeId: args.sizeId,
+      quantity: args.quantity,
+      warehouseId: args.warehouseId,
+      excludedProductIds: args.exclusions.map((exclusion) => exclusion.productId).filter((id): id is string => !!id),
+      modifierIds: args.modifiers.map((mod) => mod.modifierId).filter((id): id is string => !!id),
+      strict: this.ingredientReserveStrict(),
+    });
+  }
+
+  private resyncLineReservation(db: DatabaseManager, orderId: string, orderItemId: string): void {
+    const recipes = new RestaurantRecipeService();
+    if (recipes.detachLineReservation(db, orderId, orderItemId)) {
+      recipes.reserveAllOpenLines(db, orderId, this.ingredientReserveStrict());
+      return;
+    }
+    recipes.reserveLineFromRow(db, orderItemId, this.ingredientReserveStrict());
   }
 
   public createOrder(input: CreateRestaurantOrderInput): RestaurantOrder {
@@ -1169,16 +1206,6 @@ export class RestaurantService {
       for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
         const item = items[itemIndex];
         const sourceLine = input.items[itemIndex];
-        if (item.menuItemId) {
-          new RestaurantRecipeService().reserveIngredientsForOrder(db, {
-            orderId: id,
-            menuItemId: item.menuItemId,
-            sizeId: sourceLine.sizeId ?? null,
-            quantity: item.quantity,
-            warehouseId: input.warehouseId,
-            excludedProductIds: item.exclusions.map((exclusion) => exclusion.productId).filter((id): id is string => !!id),
-          });
-        }
         const itemId = `roi_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
         db.run(
           `INSERT INTO restaurant_order_items
@@ -1217,6 +1244,10 @@ export class RestaurantService {
             [`rox_${uuidv4().replace(/-/g, '').slice(0, 12)}`, itemId, ex.name, ex.productId]
           );
         }
+        this.reserveBuiltLine(db, {
+          orderId: id, orderItemId: itemId, menuItemId: item.menuItemId, sizeId: sourceLine.sizeId ?? null,
+          quantity: item.quantity, warehouseId: input.warehouseId, exclusions: item.exclusions, modifiers: item.modifiers,
+        });
       }
       this.auditIn(db, actor.id, actor.fullName, 'إنشاء طلب مطعم', id, {
         orderNumber, serviceMode: input.serviceMode, channel, tableId: input.tableId || null, items: items.length,
@@ -1386,7 +1417,14 @@ export class RestaurantService {
     const built = items.map((item) => this.buildOrderItem(item, order.branchId, actor, order.serviceMode, order.warehouseId));
     const now = new Date().toISOString();
     this.db.executeTransaction((db) => {
-      for (const item of built) {
+      const legacy = db.query<{ id: string }>(
+        `SELECT id FROM stock_reservations
+         WHERE reference_type = 'ORDER' AND reference_id = ? AND status = 'ACTIVE' AND order_item_id IS NULL`,
+        [orderId]
+      );
+      for (let itemIndex = 0; itemIndex < built.length; itemIndex += 1) {
+        const item = built[itemIndex];
+        const sourceLine = items[itemIndex];
         const itemId = `roi_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
         db.run(
           `INSERT INTO restaurant_order_items
@@ -1425,6 +1463,17 @@ export class RestaurantService {
             [`rox_${uuidv4().replace(/-/g, '').slice(0, 12)}`, itemId, ex.name, ex.productId]
           );
         }
+        if (legacy.length === 0) {
+          this.reserveBuiltLine(db, {
+            orderId, orderItemId: itemId, menuItemId: item.menuItemId, sizeId: sourceLine.sizeId ?? null,
+            quantity: item.quantity, warehouseId: order.warehouseId, exclusions: item.exclusions, modifiers: item.modifiers,
+          });
+        }
+      }
+      if (legacy.length > 0) {
+        const recipes = new RestaurantRecipeService();
+        recipes.releaseIngredientsForOrder(db, orderId);
+        recipes.reserveAllOpenLines(db, orderId, this.ingredientReserveStrict());
       }
       db.run(`UPDATE restaurant_orders SET updated_at = ? WHERE id = ?`, [now, orderId]);
       this.syncOrderReadiness(db, orderId);
@@ -1441,10 +1490,13 @@ export class RestaurantService {
     if (item.kitchenStatus !== 'NEW' && quantity < item.quantity) {
       throw new Error('لا يمكن تقليل كمية صنف بدأ تحضيره؛ استخدم «إلغاء صنف» لتسجيل السبب والموافقة.');
     }
-    this.db.run(
-      `UPDATE restaurant_order_items SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      [quantity, itemId]
-    );
+    this.db.executeTransaction((db) => {
+      db.run(
+        `UPDATE restaurant_order_items SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [quantity, itemId]
+      );
+      this.resyncLineReservation(db, item.orderId, itemId);
+    });
     return this.getOrder(item.orderId)!;
   }
 
@@ -1465,40 +1517,10 @@ export class RestaurantService {
       throw new Error('لا يمكن حذف صنف بدأ تحضيره؛ ألغِه من المطبخ أولاً.');
     }
     this.db.executeTransaction((db) => {
+      const recipes = new RestaurantRecipeService();
+      const rebuild = recipes.detachLineReservation(db, item.orderId, itemId);
       db.run(`DELETE FROM restaurant_order_items WHERE id = ?`, [itemId]);
-      new RestaurantRecipeService().releaseIngredientsForOrder(db, item.orderId);
-      const remainingRows = db.query<{ id: string; menuItemId: string | null; quantity: number; warehouseId: string }>(
-        `SELECT i.id, i.menu_item_id AS menuItemId, i.quantity,
-                o.warehouse_id AS warehouseId
-         FROM restaurant_order_items i JOIN restaurant_orders o ON o.id = i.order_id
-         WHERE i.order_id = ? AND i.billed_invoice_id IS NULL`,
-        [item.orderId]
-      );
-      for (const remaining of remainingRows) {
-        if (!remaining.menuItemId) continue;
-        const sizeName = db.query<{ name: string }>(
-          `SELECT name FROM restaurant_order_item_modifiers WHERE order_item_id = ? AND name LIKE 'الحجم: %' LIMIT 1`,
-          [remaining.id]
-        )[0]?.name?.slice('الحجم: '.length);
-        const sizeId = sizeName
-          ? db.query<{ id: string }>(
-              `SELECT id FROM restaurant_menu_item_sizes WHERE menu_item_id = ? AND name = ? LIMIT 1`,
-              [remaining.menuItemId, sizeName]
-            )[0]?.id ?? null
-          : null;
-        const excludedIds = db.query<{ productId: string | null }>(
-          `SELECT product_id AS productId FROM restaurant_order_item_exclusions WHERE order_item_id = ?`,
-          [remaining.id]
-        ).map((row) => row.productId).filter((id): id is string => !!id);
-        new RestaurantRecipeService().reserveIngredientsForOrder(db, {
-          orderId: item.orderId,
-          menuItemId: remaining.menuItemId,
-          sizeId,
-          quantity: remaining.quantity,
-          warehouseId: remaining.warehouseId,
-          excludedProductIds: excludedIds,
-        });
-      }
+      if (rebuild) recipes.reserveAllOpenLines(db, item.orderId, this.ingredientReserveStrict());
     });
     const remaining = this.db.query<{ c: number }>(
       `SELECT COUNT(*) AS c FROM restaurant_order_items
@@ -1535,31 +1557,29 @@ export class RestaurantService {
     if (!existingRow) throw new Error('صنف الطلب غير موجود.');
     if (existingRow.kitchenStatus !== 'NEW') throw new Error('لا يمكن تعديل صنف بدأ تحضيره.');
 
-    const normalized = input.map((line) => {
-      if (line.unitPrice == null) return { ...line };
-      const requestedMinor = minor(line.unitPrice);
-      if (requestedMinor === existingRow.unitPriceMinor) {
-        return { ...line, unitPrice: undefined, priceChangeReason: undefined };
+    const prepared = input.map((line) => {
+      const sameItem = (line.menuItemId ?? null) === (existingRow.menuItemId ?? null);
+      if (line.unitPrice != null && sameItem && minor(line.unitPrice) === existingRow.unitPriceMinor) {
+        return { line: { ...line, unitPrice: undefined, priceChangeReason: undefined }, preserve: true };
       }
-      return line;
+      return { line, preserve: false };
     });
-    const built = normalized.map((line) => this.buildOrderItem(line, existingRow.branchId, actor, existingRow.serviceMode));
+    const built = prepared.map(({ line, preserve }) => {
+      const item = this.buildOrderItem(line, existingRow.branchId, actor, existingRow.serviceMode, existingRow.warehouseId);
+      if (preserve) {
+        item.unitPriceMinor = existingRow.unitPriceMinor;
+        item.manualPriceChange = null;
+        const gross = item.unitPriceMinor * item.quantity
+          + item.modifiers.reduce((sum, mod) => sum + mod.priceMinor, 0) * item.quantity;
+        item.discountMinor = Math.min(minor(Math.max(0, Number(line.discount) || 0)), Math.max(0, gross));
+      }
+      return { item, source: line };
+    });
     const now = new Date().toISOString();
     return this.db.executeTransaction((db) => {
-      new RestaurantRecipeService().releaseIngredientsForOrder(db, existingRow.orderId);
-      for (let itemIndex = 0; itemIndex < built.length; itemIndex += 1) {
-        const item = built[itemIndex];
-        const sourceLine = normalized[itemIndex];
-        if (item.menuItemId) {
-          new RestaurantRecipeService().reserveIngredientsForOrder(db, {
-            orderId: existingRow.orderId,
-            menuItemId: item.menuItemId,
-            sizeId: sourceLine.sizeId ?? null,
-            quantity: item.quantity,
-            warehouseId: existingRow.warehouseId,
-            excludedProductIds: item.exclusions.map((exclusion) => exclusion.productId).filter((id): id is string => !!id),
-          });
-        }
+      const recipes = new RestaurantRecipeService();
+      const rebuild = recipes.detachLineReservation(db, existingRow.orderId, itemId);
+      for (const { item, source } of built) {
         const itemIdNew = `roi_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
         db.run(
           `INSERT INTO restaurant_order_items
@@ -1585,7 +1605,7 @@ export class RestaurantService {
             orderId: existingRow.orderId,
             menuItemId: item.menuItemId ?? item.productId,
             menuItemName: item.productName,
-            sizeId: normalized.find((line) => line.menuItemId === item.menuItemId)?.sizeId ?? null,
+            sizeId: source.sizeId ?? null,
             quantity: item.quantity,
             requiredStock: item.stockOverride.requiredStock,
             availableStock: item.stockOverride.availableStock,
@@ -1598,8 +1618,16 @@ export class RestaurantService {
             [`rox_${uuidv4().replace(/-/g, '').slice(0, 12)}`, itemIdNew, ex.name, ex.productId]
           );
         }
+        if (!rebuild) {
+          this.reserveBuiltLine(db, {
+            orderId: existingRow.orderId, orderItemId: itemIdNew, menuItemId: item.menuItemId,
+            sizeId: source.sizeId ?? null, quantity: item.quantity, warehouseId: existingRow.warehouseId,
+            exclusions: item.exclusions, modifiers: item.modifiers,
+          });
+        }
       }
       db.run(`DELETE FROM restaurant_order_items WHERE id = ?`, [itemId]);
+      if (rebuild) recipes.reserveAllOpenLines(db, existingRow.orderId, this.ingredientReserveStrict());
       db.run(`UPDATE restaurant_orders SET updated_at = ? WHERE id = ?`, [now, existingRow.orderId]);
       this.syncOrderReadiness(db, existingRow.orderId);
       this.auditIn(db, actor.id, actor.fullName, 'استبدال صنف في طلب مطعم', existingRow.orderId, {
@@ -2105,6 +2133,7 @@ export class RestaurantService {
         [`ملغى: ${fullReason}`, itemId]
       );
       this.recordKitchenTransition(db, item, item.kitchenStatus, 'VOID', actor.id, fullReason);
+      this.resyncLineReservation(db, item.orderId, itemId);
       if (approvalId) new OperationApprovalGate(db).consume(approvalId, 'RESTAURANT_ORDER', item.orderId, db);
       this.auditIn(db, actor.id, actor.fullName, 'إلغاء صنف طلب مطعم', itemId, {
         from: item.kitchenStatus, reasonCode: options.reasonCode ?? null, reason: fullReason, approvalId: approvalId ?? null,

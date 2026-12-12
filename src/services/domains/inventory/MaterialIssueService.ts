@@ -400,20 +400,27 @@ export class MaterialIssueService {
   private applyIssuePosting(
     txDb: DatabaseManager,
     issue: { id: string; issueNumber: string; date: string; warehouseId: string; items: MaterialIssueItem[] },
-    actor: { id: string }
+    actor: { id: string },
+    reservationCredit?: Map<string, number>
   ): void {
     const issueId = issue.id;
-    // Re-validate stock availability
+    const holdFor = (productId: string, reserved: number) => {
+      const credit = reservationCredit?.get(productId) ?? 0;
+      return Math.min(Math.max(0, credit), Math.max(0, reserved));
+    };
+    // Re-validate stock availability. A system issue may cover its own active reservation.
     for (const item of issue.items) {
-      const stock = txDb.query<any>(
-        `SELECT quantity_m2 - COALESCE(reserved_m2, 0) AS available
+      const stock = txDb.query<{ quantity: number; reserved: number }>(
+        `SELECT quantity_m2 AS quantity, COALESCE(reserved_m2, 0) AS reserved
          FROM warehouse_stock
          WHERE product_id = ? AND warehouse_id = ?`,
         [item.productId, issue.warehouseId]
       )[0];
-
-      const available = Number(stock?.available || 0);
-      if (available < item.quantityM2) {
+      const onHand = Number(stock?.quantity || 0);
+      const reserved = Number(stock?.reserved || 0);
+      const hold = holdFor(item.productId, reserved);
+      const available = onHand - reserved + hold;
+      if (available + (hold > 0 ? 1e-6 : 0) < item.quantityM2) {
         throw new Error(`الرصيد المتاح غير كافٍ للصنف ${item.productName}.`);
       }
     }
@@ -425,16 +432,26 @@ export class MaterialIssueService {
     const branchId = whRow?.branch_id ?? undefined;
 
     // Create inventory transactions and update stock
+    const credited = new Set<string>();
     for (const item of issue.items) {
       const transactionId = `tx_${uuidv4().substring(0, 8)}`;
       const transactionNumber = txDb.nextNumber('TX-ISSUE');
+      let hold = 0;
+      if ((reservationCredit?.get(item.productId) ?? 0) > 0 && !credited.has(item.productId)) {
+        const reserved = Number(txDb.query<{ reserved: number }>(
+          `SELECT COALESCE(reserved_m2, 0) AS reserved FROM warehouse_stock WHERE product_id = ? AND warehouse_id = ?`,
+          [item.productId, issue.warehouseId]
+        )[0]?.reserved || 0);
+        hold = holdFor(item.productId, reserved);
+        credited.add(item.productId);
+      }
 
-      // Update warehouse stock
+      // Update warehouse stock. The reserved share belongs to this issue and is consumed with it.
       txDb.run(`
         UPDATE warehouse_stock
-        SET quantity_m2 = quantity_m2 - ?, last_updated = CURRENT_TIMESTAMP
+        SET quantity_m2 = quantity_m2 - ?, reserved_m2 = MAX(0, reserved_m2 - ?), last_updated = CURRENT_TIMESTAMP
         WHERE product_id = ? AND warehouse_id = ?
-      `, [item.quantityM2, item.productId, issue.warehouseId]);
+      `, [item.quantityM2, hold, item.productId, issue.warehouseId]);
 
       // Create inventory transaction
       txDb.run(`
@@ -493,6 +510,8 @@ export class MaterialIssueService {
     warehouseId: string;
     items: Array<{ productId: string; quantity: number; notes?: string }>;
     notes?: string;
+    /** Active stock_reservations rows this issue is allowed to consume (same order and warehouse). */
+    coveredReservationIds?: string[];
   }): MaterialIssue {
     ModuleRegistryService.assertModuleEnabled('inventory');
     const actor = AuthService.requireAuth();
@@ -549,7 +568,43 @@ export class MaterialIssueService {
         `, [r.id, issueId, r.productId, r.productName, r.productSku, r.quantityM2, r.unitCost * 100, r.totalValue * 100, r.notes]);
       }
 
-      this.applyIssuePosting(txDb, { id: issueId, issueNumber, date, warehouseId: input.warehouseId, items: rows }, actor);
+      const credit = new Map<string, number>();
+      const consumedIds: string[] = [];
+      if (input.coveredReservationIds?.length) {
+        const placeholders = input.coveredReservationIds.map(() => '?').join(',');
+        const held = txDb.query<{ id: string; productId: string; quantity: number }>(
+          `SELECT id, product_id AS productId, quantity_m2 AS quantity
+           FROM stock_reservations
+           WHERE id IN (${placeholders}) AND status = 'ACTIVE'
+             AND reference_type = 'ORDER' AND reference_id = ? AND warehouse_id = ?`,
+          [...input.coveredReservationIds, input.requestorId, input.warehouseId]
+        );
+        for (const row of held) {
+          credit.set(row.productId, (credit.get(row.productId) ?? 0) + Number(row.quantity));
+          consumedIds.push(row.id);
+        }
+      }
+      for (const [productId, quantity] of [...credit]) {
+        if (merged.has(productId)) continue;
+        txDb.run(
+          `UPDATE warehouse_stock SET reserved_m2 = MAX(0, reserved_m2 - ?), last_updated = CURRENT_TIMESTAMP
+           WHERE product_id = ? AND warehouse_id = ?`,
+          [quantity, productId, input.warehouseId]
+        );
+        credit.delete(productId);
+      }
+
+      this.applyIssuePosting(txDb, { id: issueId, issueNumber, date, warehouseId: input.warehouseId, items: rows }, actor, credit);
+
+      if (consumedIds.length) {
+        const now = new Date().toISOString();
+        for (const id of consumedIds) {
+          txDb.run(
+            `UPDATE stock_reservations SET status = 'CONSUMED', released_at = ? WHERE id = ? AND status = 'ACTIVE'`,
+            [now, id]
+          );
+        }
+      }
 
       txDb.run(`
         UPDATE material_issues SET status = 'POSTED', posted_by = ?, posted_at = CURRENT_TIMESTAMP WHERE id = ?

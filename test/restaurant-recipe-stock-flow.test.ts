@@ -10,6 +10,7 @@ import { CashierService } from '../src/services/domains/finance/CashierService.t
 import { RestaurantMenuService } from '../src/services/domains/restaurant/RestaurantMenuService.ts';
 import { RestaurantRecipeService } from '../src/services/domains/restaurant/RestaurantRecipeService.ts';
 import { RestaurantService } from '../src/services/domains/restaurant/RestaurantService.ts';
+import { stockPolicyService } from '../src/services/domains/restaurant/StockPolicyService.ts';
 
 async function setup(mode: 'BILLING' | 'MANUFACTURING' = 'BILLING') {
   const db = DatabaseManager.getInstance();
@@ -154,4 +155,181 @@ test('manufacturing mode consumes recipe ingredients in the production order and
   const after = db.query<{ quantity: number }>(`SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE product_id = ?`, [ingredientId])[0].quantity;
   assert.equal(Number((before - after).toFixed(3)), 0.25);
   assert.equal(db.query(`SELECT id FROM restaurant_recipe_consumptions WHERE order_id = ?`, [order.id]).length, 0);
+});
+
+function balances(db: Awaited<ReturnType<typeof setup>>, productId: string) {
+  return db.query<{ quantity: number; reserved: number }>(
+    `SELECT quantity_m2 AS quantity, COALESCE(reserved_m2, 0) AS reserved
+     FROM warehouse_stock WHERE product_id = ?`,
+    [productId]
+  )[0];
+}
+
+function activeHolds(db: Awaited<ReturnType<typeof setup>>, orderId: string) {
+  return db.query<{ orderItemId: string | null; quantity: number; status: string }>(
+    `SELECT order_item_id AS orderItemId, quantity_m2 AS quantity, status
+     FROM stock_reservations WHERE reference_type = 'ORDER' AND reference_id = ? AND status = 'ACTIVE'`,
+    [orderId]
+  );
+}
+
+function serve(restaurant: RestaurantService, itemId: string) {
+  restaurant.updateKitchenStatus(itemId, 'PREPARING');
+  restaurant.updateKitchenStatus(itemId, 'READY');
+  restaurant.updateKitchenStatus(itemId, 'SERVED');
+}
+
+test('billing consumes a reservation that uses the entire on-hand balance', async () => {
+  const db = await setup();
+  const suffix = Date.now();
+  const soldId = `prod_exact_${suffix}`;
+  const ingredientId = `ing_exact_${suffix}`;
+  db.run(
+    `INSERT INTO products (id, product_type, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, is_active)
+     VALUES (?, 'SERVICE', ?, ?, 'طبق رصيد مطابق', 'cat_floor', 'br_cleo', 'GRADE_1', '', 'SERVICE', 'SERVICE', 1, 1, 0, 8000, 1)`,
+    [soldId, `EX-${suffix}`, `EXB-${suffix}`]
+  );
+  db.run(
+    `INSERT INTO products (id, product_type, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, is_active)
+     VALUES (?, 'GENERAL', ?, ?, 'مكون مطابق', 'cat_floor', 'br_cleo', 'GRADE_1', '', 'KG', 'KG', 1, 1, 1000, 0, 1)`,
+    [ingredientId, `EXI-${suffix}`, `EXIB-${suffix}`]
+  );
+  db.run(`INSERT INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2) VALUES (?, 'wh_main', ?, 0.4, 0)`,
+    [`stk_exact_${suffix}`, ingredientId]);
+  const menu = new RestaurantMenuService();
+  const category = menu.saveCategory({ name: `رصيد مطابق ${suffix}` });
+  const menuItem = menu.saveMenuItem({ productId: soldId, menuCategoryId: category.id, unitPrice: 80 });
+  new RestaurantRecipeService().saveRecipe({
+    menuItemId: menuItem.id, yieldQuantity: 1, yieldUnit: 'PIECE', deductStock: true,
+    items: [{ productId: ingredientId, quantity: 0.4, unit: 'KG' }],
+  });
+  const customerId = `cus_exact_${suffix}`;
+  db.run(`INSERT INTO customers (id, code, name, phone) VALUES (?, ?, 'عميل المطابقة', '01000000444')`,
+    [customerId, `CUS-EX-${suffix}`]);
+  const restaurant = new RestaurantService();
+  const order = restaurant.createOrder({
+    serviceMode: 'COUNTER', customerId, warehouseId: 'wh_main',
+    items: [{ productId: soldId, menuItemId: menuItem.id, quantity: 1 }],
+  });
+  const held = balances(db, ingredientId);
+  assert.equal(held.quantity, 0.4);
+  assert.equal(Number(held.reserved.toFixed(3)), 0.4);
+  serve(restaurant, order.items[0].id);
+  restaurant.billOrder(order.id, 'CASH');
+  const after = balances(db, ingredientId);
+  assert.equal(after.quantity, 0);
+  assert.equal(after.reserved, 0);
+  assert.equal(db.query<{ status: string }>(
+    `SELECT status FROM restaurant_recipe_consumptions WHERE order_id = ?`, [order.id]
+  )[0]?.status, 'DONE');
+  assert.equal(activeHolds(db, order.id).length, 0);
+});
+
+test('line reservations stay independent across add, quantity, remove, replace, and a partial bill', async () => {
+  const db = await setup();
+  const suffix = Date.now();
+  const soldId = `prod_line_${suffix}`;
+  const ingredientId = `ing_line_${suffix}`;
+  db.run(
+    `INSERT INTO products (id, product_type, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, is_active)
+     VALUES (?, 'SERVICE', ?, ?, 'طبق سطر', 'cat_floor', 'br_cleo', 'GRADE_1', '', 'SERVICE', 'SERVICE', 1, 1, 0, 10000, 1)`,
+    [soldId, `LN-${suffix}`, `LNB-${suffix}`]
+  );
+  db.run(
+    `INSERT INTO products (id, product_type, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, is_active)
+     VALUES (?, 'GENERAL', ?, ?, 'مكون سطر', 'cat_floor', 'br_cleo', 'GRADE_1', '', 'KG', 'KG', 1, 1, 500, 0, 1)`,
+    [ingredientId, `LNI-${suffix}`, `LNIB-${suffix}`]
+  );
+  db.run(`INSERT INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2) VALUES (?, 'wh_main', ?, 5, 0)`,
+    [`stk_line_${suffix}`, ingredientId]);
+  const menu = new RestaurantMenuService();
+  const category = menu.saveCategory({ name: `سطر ${suffix}` });
+  const menuItem = menu.saveMenuItem({ productId: soldId, menuCategoryId: category.id, unitPrice: 100 });
+  new RestaurantRecipeService().saveRecipe({
+    menuItemId: menuItem.id, yieldQuantity: 1, yieldUnit: 'PIECE', deductStock: true,
+    items: [{ productId: ingredientId, quantity: 0.5, unit: 'KG' }],
+  });
+  const customerId = `cus_line_${suffix}`;
+  db.run(`INSERT INTO customers (id, code, name, phone) VALUES (?, ?, 'عميل السطر', '01000000555')`,
+    [customerId, `CUS-LN-${suffix}`]);
+  const restaurant = new RestaurantService();
+  const line = { productId: soldId, menuItemId: menuItem.id, quantity: 1, unitPrice: 70, priceChangeReason: 'سعر متفق عليه' };
+  let order = restaurant.createOrder({
+    serviceMode: 'COUNTER', customerId, warehouseId: 'wh_main',
+    items: [line, { ...line, notes: 'بدون بصل' }],
+  });
+  assert.equal(Number(balances(db, ingredientId).reserved.toFixed(3)), 1);
+  order = restaurant.addItemsToOrder(order.id, [{ productId: soldId, menuItemId: menuItem.id, quantity: 1 }]);
+  assert.equal(Number(balances(db, ingredientId).reserved.toFixed(3)), 1.5);
+  const priced = order.items.find((item) => item.unitPrice === 70)!;
+  order = restaurant.updateItemQuantity(priced.id, 2);
+  assert.equal(Number(balances(db, ingredientId).reserved.toFixed(3)), 2);
+  const extra = order.items.find((item) => item.unitPrice !== 70 && item.notes == null)!;
+  order = restaurant.removeOrderItem(extra.id);
+  assert.equal(Number(balances(db, ingredientId).reserved.toFixed(3)), 1.5);
+  const kept = order.items.find((item) => item.id !== priced.id)!;
+  const keptHold = activeHolds(db, order.id).find((row) => row.orderItemId === kept.id);
+  order = restaurant.replaceOrderItem(priced.id, [{
+    productId: soldId, menuItemId: menuItem.id, quantity: 2, unitPrice: 70, notes: 'ملاحظة جديدة',
+  }]);
+  const replaced = order.items.find((item) => item.notes === 'ملاحظة جديدة')!;
+  assert.equal(replaced.unitPrice, 70);
+  const holds = activeHolds(db, order.id);
+  assert.equal(holds.length, 2);
+  assert.ok(holds.some((row) => row.orderItemId === kept.id && Number(row.quantity.toFixed(3)) === Number(keptHold?.quantity.toFixed(3))));
+  assert.equal(Number(balances(db, ingredientId).reserved.toFixed(3)), 1.5);
+  for (const item of order.items) serve(restaurant, item.id);
+  restaurant.billOrder(order.id, 'CASH', { itemIds: [replaced.id] });
+  const remaining = activeHolds(db, order.id);
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].orderItemId, kept.id);
+  assert.equal(Number(balances(db, ingredientId).quantity.toFixed(3)), 4);
+  assert.equal(Number(balances(db, ingredientId).reserved.toFixed(3)), 0.5);
+});
+
+test('WARN allows the order when ingredients are short, and BLOCK still refuses it', async () => {
+  const db = await setup();
+  const suffix = Date.now();
+  const soldId = `prod_pol_${suffix}`;
+  const ingredientId = `ing_pol_${suffix}`;
+  db.run(
+    `INSERT INTO products (id, product_type, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, is_active)
+     VALUES (?, 'SERVICE', ?, ?, 'طبق سياسة', 'cat_floor', 'br_cleo', 'GRADE_1', '', 'SERVICE', 'SERVICE', 1, 1, 0, 4000, 1)`,
+    [soldId, `PO-${suffix}`, `POB-${suffix}`]
+  );
+  db.run(
+    `INSERT INTO products (id, product_type, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, is_active)
+     VALUES (?, 'GENERAL', ?, ?, 'مكون سياسة', 'cat_floor', 'br_cleo', 'GRADE_1', '', 'KG', 'KG', 1, 1, 100, 0, 1)`,
+    [ingredientId, `POI-${suffix}`, `POIB-${suffix}`]
+  );
+  db.run(`INSERT INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2) VALUES (?, 'wh_main', ?, 0, 0)`,
+    [`stk_pol_${suffix}`, ingredientId]);
+  const menu = new RestaurantMenuService();
+  const category = menu.saveCategory({ name: `سياسة ${suffix}` });
+  const menuItem = menu.saveMenuItem({ productId: soldId, menuCategoryId: category.id, unitPrice: 40 });
+  new RestaurantRecipeService().saveRecipe({
+    menuItemId: menuItem.id, yieldQuantity: 1, yieldUnit: 'PIECE', deductStock: true,
+    items: [{ productId: ingredientId, quantity: 1, unit: 'KG' }],
+  });
+  const customerId = `cus_pol_${suffix}`;
+  db.run(`INSERT INTO customers (id, code, name, phone) VALUES (?, ?, 'عميل السياسة', '01000000666')`,
+    [customerId, `CUS-PO-${suffix}`]);
+  const restaurant = new RestaurantService();
+  const previous = stockPolicyService.getSettings();
+  try {
+    stockPolicyService.saveSettings({ ...previous, enabled: true, policy: 'WARN' });
+    const order = restaurant.createOrder({
+      serviceMode: 'COUNTER', customerId, warehouseId: 'wh_main',
+      items: [{ productId: soldId, menuItemId: menuItem.id, quantity: 1 }],
+    });
+    assert.ok(order.id);
+    assert.equal(activeHolds(db, order.id).length, 0);
+    stockPolicyService.saveSettings({ ...previous, enabled: true, policy: 'BLOCK' });
+    assert.throws(() => restaurant.createOrder({
+      serviceMode: 'COUNTER', customerId, warehouseId: 'wh_main',
+      items: [{ productId: soldId, menuItemId: menuItem.id, quantity: 1 }],
+    }), /حجز|مخزون/);
+  } finally {
+    stockPolicyService.saveSettings(previous);
+  }
 });
