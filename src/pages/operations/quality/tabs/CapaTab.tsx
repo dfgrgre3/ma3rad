@@ -19,10 +19,9 @@ interface Props {
 }
 
 export const CapaTab: React.FC<Props> = ({ services, refreshKey, onChanged }) => {
-  const { qms, legacy } = services;
+  const { qms } = services;
   const [capas, setCapas] = useState<Capa[]>([]);
   const [ncs, setNcs] = useState<Nonconformance[]>([]);
-  const [legacyCapas, setLegacyCapas] = useState<any[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(false);
@@ -34,8 +33,7 @@ export const CapaTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =>
   const reload = useCallback(() => {
     try { setCapas(qms.getCapas()); } catch { setCapas([]); }
     try { setNcs(qms.getNonconformances('OPEN')); } catch { setNcs([]); }
-    try { setLegacyCapas(legacy.getCapas()); } catch { setLegacyCapas([]); }
-  }, [qms, legacy]);
+  }, [qms]);
   useEffect(() => { reload(); }, [reload, refreshKey]);
 
   const filtered = useMemo(() => capas.filter((c) =>
@@ -127,25 +125,6 @@ export const CapaTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =>
           </tbody>
         </table>
       </section>
-
-      {/* Legacy CAPAs (simple) */}
-      {legacyCapas.length > 0 && (
-        <section className="rounded-[2px] border border-line bg-surface p-3">
-          <h3 className="mb-2 text-sm font-bold text-ink">سجل CAPA المبسط (قديم)</h3>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {legacyCapas.slice(0, 9).map((c) => (
-              <div key={c.id} className="rounded border border-line p-2.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono font-bold text-primary">{c.code}</span>
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${c.status === 'CLOSED' ? 'bg-success-soft text-success' : 'bg-warning-soft text-warning'}`}>{c.status === 'CLOSED' ? 'مغلق' : 'مفتوح'}</span>
-                </div>
-                <div className="mt-1 font-bold">{c.issue}</div>
-                <div className="text-muted">{c.action} — {c.owner}</div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
 
       {/* New CAPA modal */}
       <Modal open={showForm} onClose={() => setShowForm(false)} title="إنشاء إجراء تصحيحي / وقائي CAPA" size="lg">

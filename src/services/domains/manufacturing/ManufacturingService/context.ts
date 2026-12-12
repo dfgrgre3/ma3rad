@@ -20,9 +20,15 @@ export class ManufacturingContext {
   public db = DatabaseManager.getInstance();
   public branchAccess = new BranchAccessService();
 
+  /** Depth of the currently running automatic kitchen→production link (see runKitchenLink). */
+  private kitchenLinkDepth = 0;
+
   public require(permission: string): User {
     const actor = AuthService.requireAuth();
-    PermissionService.require(actor, permission);
+    // The restaurant kitchen link drives production as an automatic side effect of a
+    // status change the actor was already authorized to make (restaurant.kitchen.manage);
+    // demanding manufacturing permissions from a chef would stall every BOM-backed dish.
+    if (!this.inKitchenLink) PermissionService.require(actor, permission);
     return actor;
   }
 
@@ -33,6 +39,7 @@ export class ManufacturingContext {
    */
   public requireAny(permissions: string[]): User {
     const actor = AuthService.requireAuth();
+    if (this.inKitchenLink) return actor;
     const allowed = permissions.some((code) => {
       try {
         PermissionService.require(actor, code);
@@ -45,6 +52,28 @@ export class ManufacturingContext {
       throw new Error(`ليس لديك صلاحية تنفيذ هذا الإجراء (${permissions.join(' / ')}).`);
     }
     return actor;
+  }
+
+  /** True while the restaurant kitchen flow drives production automatically. */
+  public get inKitchenLink(): boolean {
+    return this.kitchenLinkDepth > 0;
+  }
+
+  /**
+   * Runs `fn` with the automatic kitchen→production link open. Only the restaurant
+   * kitchen flow may call this: the chef's `restaurant.kitchen.manage` already
+   * authorized the outcome ("start preparing this dish"), so for the duration of the
+   * link the manufacturing guards accept the call instead of requiring
+   * `manufacturing.*` permissions the kitchen roles do not hold. The scope is
+   * synchronous and reentrant, and auditing still records the real actor.
+   */
+  public runKitchenLink<T>(fn: () => T): T {
+    this.kitchenLinkDepth += 1;
+    try {
+      return fn();
+    } finally {
+      this.kitchenLinkDepth -= 1;
+    }
   }
 
   public guardWrites(): void {

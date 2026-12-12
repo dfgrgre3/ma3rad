@@ -5,6 +5,7 @@ import { ProductPicker } from '../../../../components/products/ProductPicker';
 import { Modal } from '../../../../components/ui/Modal';
 import { ArrowDown, ArrowUp, Calculator, CheckCircle2, Copy, Link2, Pencil, Plus, Printer, Send, Trash2, XCircle } from 'lucide-react';
 import type { TabProps } from './OverviewTab';
+import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 
 interface BomItemDraft { componentProductId: string; quantity: string; unit: string; wastePercent: string; substituteProductId: string; isPhantom: boolean }
 interface BomOpDraft {
@@ -67,6 +68,8 @@ const itemDraft = (item?: any): BomItemDraft => ({
 });
 
 export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+  const can = usePermission();
+  const canBom = canManage || can('manufacturing.bom.manage');
   const [form, setForm] = useState({ productId: '', name: '', version: '1.0', notes: '', validFrom: '', validTo: '', requiresFinalQc: false });
   const [items, setItems] = useState<BomItemDraft[]>([itemDraft()]);
   const [operations, setOperations] = useState<BomOpDraft[]>([]);
@@ -490,7 +493,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
                 <button className="rounded bg-surface-sunken px-2 py-1 text-xs text-ink-secondary" title="مقارنة الإصدارات" onClick={() => openCompare(bom)}>
                   ⇄
                 </button>
-                {canManage && bom.status === 'DRAFT' && bom.approvalStatus !== 'PENDING' && (
+                {canBom && bom.status === 'DRAFT' && bom.approvalStatus !== 'PENDING' && (
                   <>
                     <button className="flex items-center gap-1 rounded bg-accent-soft px-2 py-1 text-xs text-primary" onClick={() => openEdit(bom)}>
                       <Pencil className="h-3 w-3" /> تعديل
@@ -504,7 +507,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
                     </button>
                   </>
                 )}
-                {canManage && bom.status === 'DRAFT' && bom.approvalStatus === 'PENDING' && (
+                {canBom && bom.status === 'DRAFT' && bom.approvalStatus === 'PENDING' && (
                   <>
                     <button className="flex items-center gap-1 rounded bg-success-soft px-2 py-1 text-xs text-success" title="اعتماد الإصدار" onClick={() => approve(bom)}>
                       <CheckCircle2 className="h-3 w-3" /> اعتماد
@@ -514,12 +517,12 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
                     </button>
                   </>
                 )}
-                {canManage && bom.status !== 'DRAFT' && (
+                {canBom && bom.status !== 'DRAFT' && (
                   <button className="flex items-center gap-1 rounded bg-surface-sunken px-2 py-1 text-xs text-ink-secondary" title="نسخ BOM" onClick={() => duplicateBom(bom)}>
                     <Copy className="h-3 w-3" /> نسخ
                   </button>
                 )}
-                {canManage && bom.status !== 'ARCHIVED' && (
+                {canBom && bom.status !== 'ARCHIVED' && (
                   <button className="rounded bg-surface-sunken px-2 py-1 text-xs text-ink-secondary" onClick={() => run(() => service.archiveBom(bom.id), 'تمت أرشفة BOM.')}>أرشفة</button>
                 )}
               </div>
@@ -529,7 +532,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         emptyTitle="لا توجد BOM."
       />
 
-      {canManage && (
+      {canBom && (
         <form onSubmit={create} className="space-y-2 rounded-xl border border-line bg-surface p-3 text-xs lg:col-span-2">
           <h3 className="font-black text-ink">إنشاء BOM</h3>
           <div className="grid gap-2 sm:grid-cols-3">

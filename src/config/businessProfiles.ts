@@ -127,6 +127,8 @@ export const BUSINESS_UNITS = [
   { id: 'KG', label: 'كيلوجرام' },
   { id: 'TON', label: 'طن' },
   { id: 'LITER', label: 'لتر' },
+  { id: 'ML', label: 'مليلتر' },
+  { id: 'M3', label: 'متر مكعب' },
   { id: 'SET', label: 'طقم' },
   { id: 'SERVICE', label: 'خدمة' },
 ] as const;
@@ -248,8 +250,7 @@ function validateBusinessProfile(value: unknown): BusinessProfile {
   }
   if (new Set(modules.enabledByDefault).size !== modules.enabledByDefault.length
     || new Set(modules.optional).size !== modules.optional.length
-    || modules.enabledByDefault.some((moduleId) => modules.optional.includes(moduleId))
-    || [...modules.enabledByDefault, ...modules.optional].length !== MODULE_IDS.length) {
+    || modules.enabledByDefault.some((moduleId) => modules.optional.includes(moduleId))) {
     fail('modules must be uniquely classified as enabled by default or optional.');
   }
   if (!profile.support || typeof profile.support !== 'object' || Array.isArray(profile.support)

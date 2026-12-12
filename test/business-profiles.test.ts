@@ -32,6 +32,7 @@ import {
   validateBusinessTermOverrides,
 } from '../src/config/businessTerminology.ts';
 import { NavigationService } from '../src/services/domains/config/NavigationService.ts';
+import { MANUFACTURING_TYPE_PROFILES, getManufacturingTypeProfile } from '../src/config/manufacturingTypes.ts';
 import { TerminologyService } from '../src/services/domains/config/TerminologyService.ts';
 import { validateModuleSelection } from '../src/config/moduleRegistry.ts';
 import {
@@ -40,6 +41,13 @@ import {
   BYPASS_FIRST_RUN_SETUP,
   OPEN_ALL_PAGES,
 } from '../src/config/setupLifecycle.ts';
+
+test('manufacturing type profiles cover discrete, process, batch and engineer-to-order models', () => {
+  assert.equal(MANUFACTURING_TYPE_PROFILES.length, 6);
+  assert.equal(getManufacturingTypeProfile('ASSEMBLY')?.requiresSerialTraceability, true);
+  assert.equal(getManufacturingTypeProfile('PROCESS')?.requiresRecipe, true);
+  assert.equal(getManufacturingTypeProfile('ENGINEER_TO_ORDER')?.requiresSerialTraceability, true);
+});
 
 test('custom business profiles start with every ERP module enabled', () => {
   // The restaurant module is activity-specific and only ships with the restaurant activity.

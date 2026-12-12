@@ -10,12 +10,11 @@ import { BreakdownsTab } from './tabs/BreakdownsTab';
 import { WorkOrdersTab } from './tabs/WorkOrdersTab';
 import { PartsTab } from './tabs/PartsTab';
 import { UtilitiesTab } from './tabs/UtilitiesTab';
-import { LegacyTab } from './tabs/LegacyTab';
 import { FailureAnalysisTab } from './tabs/FailureAnalysisTab';
 
 export type CmmsTabId =
   | 'dashboard' | 'assets' | 'pm' | 'breakdowns'
-  | 'workorders' | 'parts' | 'utilities' | 'failures' | 'legacy';
+  | 'workorders' | 'parts' | 'utilities' | 'failures';
 
 const TABS: Array<{ id: CmmsTabId; label: string }> = [
   { id: 'dashboard', label: 'لوحة الصيانة' },
@@ -26,7 +25,6 @@ const TABS: Array<{ id: CmmsTabId; label: string }> = [
   { id: 'parts', label: 'قطع الغيار' },
   { id: 'utilities', label: 'الاستهلاك والمرافق' },
   { id: 'failures', label: 'تحليل الأعطال' },
-  { id: 'legacy', label: 'السجلات الحالية' },
 ];
 
 export const MaintenanceHubPage: React.FC = () => {
@@ -71,7 +69,6 @@ export const MaintenanceHubPage: React.FC = () => {
       {tab === 'parts' && <PartsTab service={service} refreshKey={refreshKey} onChanged={reload} />}
       {tab === 'utilities' && <UtilitiesTab service={service} refreshKey={refreshKey} onChanged={reload} />}
       {tab === 'failures' && <FailureAnalysisTab service={service} refreshKey={refreshKey} onChanged={reload} />}
-      {tab === 'legacy' && <LegacyTab />}
     </div>
   );
 };

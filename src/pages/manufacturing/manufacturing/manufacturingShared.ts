@@ -109,7 +109,7 @@ export type ManufacturingTab = typeof TABS[number]['key'];
 
 /** مسار كل تبويب كصفحة مستقلة: /manufacturing/<slug> (الافتراضي = المفتاح). */
 export const TAB_SLUGS: Partial<Record<ManufacturingTab, string>> = {
-  shopFloor: 'operator-screen',
+  shopFloor: 'shop-floor',
   closeReview: 'close-review',
   workCenters: 'work-centers',
 };

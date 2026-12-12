@@ -376,7 +376,11 @@ export class RestaurantProfitLeakService {
       `SELECT o.id, o.order_number AS orderNumber, o.branch_id AS branchId,
               (SELECT COUNT(*) FROM restaurant_order_items i
                WHERE i.order_id = o.id AND i.kitchen_status != 'VOID'
-                 AND i.product_id IN (SELECT menu_item_id FROM restaurant_recipes WHERE is_active = 1 AND deduct_stock = 1)) AS recipeItems
+                 AND i.product_id IN (
+                   SELECT mi.product_id FROM restaurant_recipes r
+                   JOIN restaurant_menu_items mi ON mi.id = r.menu_item_id
+                   WHERE r.is_active = 1 AND r.deduct_stock = 1
+                 )) AS recipeItems
        FROM restaurant_orders o
        WHERE o.status = 'BILLED' AND ${scope.clause}
          ${dateFrom ? 'AND date(o.created_at) >= date(?)' : ''}

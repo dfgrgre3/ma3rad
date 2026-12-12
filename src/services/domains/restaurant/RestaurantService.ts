@@ -18,6 +18,7 @@ import { applyTimePricing } from './timePricing';
 import { loadTimePriceRules } from './timePricingStore';
 import { RestaurantGiftCardService, GIFT_CARD_REFERENCE_PREFIX, type IssueGiftCardInput, type GiftCardStatus } from './RestaurantGiftCardService';
 import { RestaurantWaiterPayService, type TipsDistributionInput } from './RestaurantWaiterPayService';
+import { RestaurantWasteService } from './RestaurantWasteService';
 import { computeTax } from './restaurantTax';
 import { roundingAdjustment } from './billAdjustments';
 import { OperationApprovalGate } from '../approvals/OperationApprovalGate';
@@ -1672,6 +1673,48 @@ export class RestaurantService {
     return this.getOrder(orderId)!;
   }
 
+  /**
+   * Starts preparation of every not-yet-started line of a delivery order. Called by
+   * the delivery pipeline when the dispatcher moves the delivery to PREPARING: the
+   * `restaurant.delivery.manage` they already hold covers the transition, so the
+   * kitchen permission is relaxed here — but the transition rules, kitchen history,
+   * recipe/production link and readiness sync all run exactly as if the kitchen
+   * screen had moved each line itself. (Writing `kitchen_status` directly used to
+   * skip all of that, so a delivered dish never consumed its recipe.)
+   */
+  public startDeliveryOrderPreparation(orderId: string): void {
+    const actor = AuthService.requireAuth();
+    PermissionService.requireAny(actor, ['restaurant.delivery.manage', 'restaurant.kitchen.manage']);
+    const order = this.getOrder(orderId);
+    if (!order) throw new Error('طلب المطعم غير موجود.');
+    // A closed (e.g. prepaid/billed) delivery order has no NEW lines to start: a paid
+    // bill already required every line to be SERVED. Skip silently instead of failing
+    // a delivery transition the dispatcher is allowed to make.
+    if (order.status !== 'OPEN') return;
+    this.branchAccess.requireBranchAccess(order.branchId, actor);
+    let started = 0;
+    for (const item of order.items) {
+      if (item.kitchenStatus !== 'NEW') continue;
+      const detail = this.getItemForUpdate(item.id, actor);
+      if (!KITCHEN_TRANSITIONS[detail.kitchenStatus]?.includes('PREPARING')) continue;
+      this.startRecipeProduction(detail, actor);
+      this.db.executeTransaction((db) => {
+        db.run(
+          `UPDATE restaurant_order_items SET kitchen_status = 'PREPARING', updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          [item.id]
+        );
+        this.recordKitchenTransition(db, detail, detail.kitchenStatus, 'PREPARING', actor.id);
+        this.syncOrderReadiness(db, detail.orderId);
+      });
+      started += 1;
+    }
+    if (started > 0) {
+      this.audit(actor.id, actor.fullName, 'بدء تحضير أصناف طلب توصيل', orderId, {
+        orderNumber: order.orderNumber, items: started,
+      });
+    }
+  }
+
   public voidOrderItem(
     itemId: string,
     reason?: string,
@@ -1712,7 +1755,49 @@ export class RestaurantService {
         from: item.kitchenStatus, reasonCode: options.reasonCode ?? null, reason: fullReason, approvalId: approvalId ?? null,
       });
     });
+    this.closeVoidedProduction(item, fullReason);
     return this.getOrder(item.orderId)!;
+  }
+
+  /**
+   * Closes the production side of a voided kitchen line.
+   *
+   * Materials are only issued when the order completes, so an unfinished production
+   * order just needs cancelling — that also releases its stock reservations, which
+   * otherwise sit on the ingredients forever. A completed order already consumed its
+   * ingredients and received the dish into stock, so the dish is booked as a *waste
+   * draft* (reason «إلغاء طلب بعد التحضير») that the kitchen disposes of through the
+   * normal approval flow; the deduction never happens silently.
+   */
+  private closeVoidedProduction(
+    item: { id: string; productId: string; quantity: number; productName: string; productionOrderId: string | null },
+    reason: string,
+  ): void {
+    if (!item.productionOrderId) return;
+    if (!ModuleRegistryService.isModuleEnabled('manufacturing')) return;
+    this.manufacturing.runKitchenLink(() => {
+      const production = this.manufacturing.getProductionOrder(item.productionOrderId!);
+      if (production.status === 'PLANNED' || production.status === 'RELEASED' || production.status === 'IN_PROGRESS') {
+        this.manufacturing.cancelOrder(item.productionOrderId!, reason);
+        return;
+      }
+      if (production.status !== 'COMPLETED' || !production.warehouseId) return;
+      try {
+        new RestaurantWasteService().saveDraft({
+          warehouseId: production.warehouseId,
+          productId: item.productId,
+          quantity: Number(production.quantity),
+          reasonId: 'rwr_cancel_after_prep',
+          notes: `إلغاء الصنف «${item.productName}» بعد اكتمال التحضير — ${reason}`,
+        });
+      } catch (error) {
+        // A missing waste permission or reason must not fail the void itself; the
+        // finished dish stays in stock and the failure is audited for follow-up.
+        console.error(`Failed to book waste draft for voided item ${item.id}`, error);
+        this.audit(AuthService.requireAuth().id, AuthService.requireAuth().fullName,
+          'تعذر تسجيل هالك إلغاء صنف بعد التحضير', item.id, { reason, error: (error as Error)?.message ?? null });
+      }
+    });
   }
 
   private getItemForUpdate(itemId: string, actor: ReturnType<typeof AuthService.requireAuth>) {
@@ -1757,43 +1842,51 @@ export class RestaurantService {
     // ingredients are deducted from the recipe at billing instead. (A BOM left on a
     // service item from an older version is ignored rather than stalling the kitchen.)
     if (isServiceProduct({ productType: item.productType, baseUnit: item.baseUnit } as any)) return;
-    ModuleRegistryService.assertModuleEnabled('manufacturing');
-    let productionOrderId = item.productionOrderId;
-    if (!productionOrderId) {
-      const production = this.manufacturing.createProductionOrder({
-        productId: item.productId,
-        bomId: bom.id,
-        quantity: item.quantity,
-        warehouseId: item.warehouseId,
-        branchId: item.branchId,
-      });
-      productionOrderId = production.id;
-      this.db.run(
-        `UPDATE restaurant_order_items SET production_order_id = ?, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ? AND production_order_id IS NULL`,
-        [productionOrderId, item.id]
-      );
-      const linked = this.db.query<{ productionOrderId: string }>(
-        `SELECT production_order_id AS productionOrderId FROM restaurant_order_items WHERE id = ?`,
-        [item.id]
-      )[0]?.productionOrderId;
-      if (linked !== productionOrderId) {
-        this.manufacturing.cancelOrder(productionOrderId);
-        productionOrderId = linked;
+    // A hand-made BOM that survived a manufacturing module switch is stale: the dish
+    // is prepared manually, and stalling the kitchen here would lock the order.
+    if (!ModuleRegistryService.isModuleEnabled('manufacturing')) return;
+    // The kitchen link owns the automatic production calls so a chef (who holds
+    // restaurant.kitchen.manage, not manufacturing.*) can start the dish.
+    this.manufacturing.runKitchenLink(() => {
+      let productionOrderId = item.productionOrderId;
+      if (!productionOrderId) {
+        const production = this.manufacturing.createProductionOrder({
+          productId: item.productId,
+          bomId: bom.id,
+          quantity: item.quantity,
+          warehouseId: item.warehouseId,
+          branchId: item.branchId,
+        });
+        productionOrderId = production.id;
+        this.db.run(
+          `UPDATE restaurant_order_items SET production_order_id = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND production_order_id IS NULL`,
+          [productionOrderId, item.id]
+        );
+        const linked = this.db.query<{ productionOrderId: string }>(
+          `SELECT production_order_id AS productionOrderId FROM restaurant_order_items WHERE id = ?`,
+          [item.id]
+        )[0]?.productionOrderId;
+        if (linked !== productionOrderId) {
+          this.manufacturing.cancelOrder(productionOrderId);
+          productionOrderId = linked;
+        }
       }
-    }
-    if (!productionOrderId) throw new Error('تعذر ربط أمر التحضير بتذكرة المطبخ.');
-    let production = this.manufacturing.getProductionOrder(productionOrderId);
-    if (production.status === 'PLANNED') production = this.manufacturing.releaseOrder(productionOrderId);
-    if (production.status === 'RELEASED') this.manufacturing.startOrder(productionOrderId);
+      if (!productionOrderId) throw new Error('تعذر ربط أمر التحضير بتذكرة المطبخ.');
+      let production = this.manufacturing.getProductionOrder(productionOrderId);
+      if (production.status === 'PLANNED') production = this.manufacturing.releaseOrder(productionOrderId);
+      if (production.status === 'RELEASED') this.manufacturing.startOrder(productionOrderId);
+    });
   }
 
-  private completeRecipeProduction(productionOrderId: string): ProductionOrder {
-    ModuleRegistryService.assertModuleEnabled('manufacturing');
-    const production = this.manufacturing.getProductionOrder(productionOrderId);
-    if (production.status === 'COMPLETED') return production;
-    if (production.status !== 'IN_PROGRESS') throw new Error('أمر تحضير الوصفة ليس قيد التنفيذ.');
-    return this.manufacturing.completeOrder(productionOrderId);
+  private completeRecipeProduction(productionOrderId: string): ProductionOrder | null {
+    if (!ModuleRegistryService.isModuleEnabled('manufacturing')) return null;
+    return this.manufacturing.runKitchenLink(() => {
+      const production = this.manufacturing.getProductionOrder(productionOrderId);
+      if (production.status === 'COMPLETED') return production;
+      if (production.status !== 'IN_PROGRESS') throw new Error('أمر تحضير الوصفة ليس قيد التنفيذ.');
+      return this.manufacturing.completeOrder(productionOrderId);
+    });
   }
 
   // ── Billing ─────────────────────────────────────────────────────────────

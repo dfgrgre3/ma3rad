@@ -3,11 +3,14 @@ import { DataTable } from '../../../../components/ui/DataTable';
 import { Modal } from '../../../../components/ui/Modal';
 import { Pencil, Plus } from 'lucide-react';
 import type { TabProps } from './OverviewTab';
+import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 
 const EMPTY_FORM = { code: '', name: '', description: '', costPerHour: '', overheadPerHour: '', capacityPerDay: '', branchId: '', productionLineId: '', controllerRef: '' };
 const EMPTY_LINE = { code: '', name: '', branchId: '' };
 
 export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+  const can = usePermission();
+  const canBom = canManage || can('manufacturing.bom.manage');
   const [form, setForm] = useState(EMPTY_FORM);
   const [editing, setEditing] = useState<any | null>(null);
   const [editForm, setEditForm] = useState(EMPTY_FORM);
@@ -130,7 +133,7 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
           },
           {
             key: 'actions', header: 'إجراءات',
-            render: (row) => canManage && (
+            render: (row) => canBom && (
               <div className="flex gap-1">
                 <button className="flex items-center gap-1 rounded bg-accent-soft px-2 py-1 text-xs text-primary" onClick={() => openEdit(row)}>
                   <Pencil className="h-3 w-3" /> تعديل
@@ -148,7 +151,7 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
         emptyTitle="لا توجد مراكز عمل."
       />
 
-      {canManage && (
+      {canBom && (
         <form onSubmit={create} className="space-y-2 rounded-xl border border-line bg-surface p-3 text-xs lg:col-span-2">
           <h3 className="font-black text-ink">إضافة مركز عمل</h3>
           <div className="grid gap-2 sm:grid-cols-2">
@@ -174,7 +177,7 @@ export const WorkCentersTab: React.FC<TabProps> = ({ service, data, reload, canM
         </form>
       )}
 
-      {canManage && (
+      {canBom && (
         <form
           onSubmit={async (e) => {
             e.preventDefault();

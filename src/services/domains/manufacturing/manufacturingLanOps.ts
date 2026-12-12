@@ -41,6 +41,12 @@ export const MANUFACTURING_LAN_OPS = [
   // Engineering change notices and first-article inspections.
   'createEcn', 'updateEcn', 'submitEcn', 'approveEcn', 'rejectEcn', 'implementEcn', 'cancelEcn',
   'createFirstArticle', 'recordFirstArticleMeasurements', 'decideFirstArticle', 'cancelFirstArticle',
+  // Inter-plant transfer pricing and transfer lifecycle.
+  'saveTransferPriceRule', 'deleteTransferPriceRule', 'createInterplantTransfer',
+  'sendInterplantTransfer', 'receiveInterplantTransfer', 'cancelInterplantTransfer',
+  'createBatchRecord', 'recordBatchReading', 'addBatchGenealogy', 'closeBatchRecord',
+  'createSerialNumber', 'registerAssemblyComponent',
+  'createRecipe', 'activateRecipe',
 ] as const satisfies readonly (keyof ManufacturingService)[];
 
 /** Ops that await (machine-gateway network call): served through the serialised async path. */

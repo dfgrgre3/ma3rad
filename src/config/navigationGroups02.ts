@@ -1,5 +1,5 @@
 import {
-  Activity, Armchair, BadgeCheck, BadgeDollarSign, BarChart3, Bell, BellRing, Bike, ReceiptText, BookOpen, Boxes, Briefcase, Building2, Calendar, CalendarClock, CalendarDays, Car,
+  Activity, Armchair, ArrowRightLeft, BadgeCheck, BadgeDollarSign, BarChart3, Bell, BellRing, Bike, ReceiptText, BookOpen, Boxes, Briefcase, Building2, Calendar, CalendarClock, CalendarDays, Car,
   CheckSquare, ChefHat, ClipboardList, Clock3, Cpu, CreditCard, Download, Factory, FileBarChart2, FileSignature, FileSpreadsheet, FileText, GitBranch,
   Gift, Gauge, GraduationCap, HardHat, Landmark, Lock, MapPin, MessageCircle, MonitorSmartphone, Network, Percent, RefreshCw, Settings, ShieldAlert, ShieldCheck,
   ShoppingCart, SlidersHorizontal, Sparkles, Star, Trash2, Truck, Usb, UserPlus, UserRound, UtensilsCrossed, Wallet, Warehouse, Wrench,
@@ -44,7 +44,6 @@ export const NAV_GROUPS_02: NavGroupDef[] = [
       { label: 'شاشة المشغّل', to: '/manufacturing/shop-floor', icon: MonitorSmartphone, anyPerms: ['ui.manufacturing.shop_floor.view', 'manufacturing.orders.execute'] },
       { label: 'أوامر الإنتاج', to: '/manufacturing/orders', icon: Factory, perm: 'ui.manufacturing.orders_list.view' },
       { label: 'أرضية الإنتاج', to: '/manufacturing/floor', icon: Factory, perm: 'ui.manufacturing.floor.view' },
-      { label: 'شاشة المشغل', to: '/manufacturing/operator-screen', icon: Factory, perm: 'ui.manufacturing.operator_screen.view' },
       { label: 'خطوط الإنتاج', to: '/manufacturing/lines', icon: Factory, perm: 'ui.manufacturing.lines.view' },
       { label: 'مراقبة المصنع', to: '/manufacturing/factory-monitor', icon: Gauge, perm: 'ui.manufacturing.factory_monitor.view' },
       { label: 'من أوامر البيع', to: '/manufacturing/sales', icon: Factory, perm: 'ui.manufacturing.sales_candidates.view' },
@@ -53,6 +52,8 @@ export const NAV_GROUPS_02: NavGroupDef[] = [
       { label: 'الجدولة', to: '/manufacturing/schedule', icon: Factory, perm: 'ui.manufacturing.schedule.view' },
       { label: 'لوحة الجدولة المعتمدة', to: '/manufacturing/scheduling-board', icon: CalendarClock, perm: 'ui.manufacturing.scheduling_board.view' },
       { label: 'التشغيل الخارجي', to: '/manufacturing/subcontracting', icon: Truck, perm: 'ui.manufacturing.subcontracting.view' },
+      { label: 'التحويل بين المصانع', to: '/manufacturing/interplant', icon: ArrowRightLeft, perm: 'manufacturing.view' },
+      { label: 'الدفعات والتجميع', to: '/manufacturing/batch-assembly', icon: Boxes, perm: 'manufacturing.view' },
       { label: 'استهلاك الخامات', to: '/manufacturing/consumption', icon: Factory, perm: 'ui.manufacturing.consumption.view' },
       { label: 'استلام الإنتاج', to: '/manufacturing/receipts', icon: Factory, perm: 'ui.manufacturing.receipts.view' },
       { label: 'إغلاق ومراجعة الأوامر', to: '/manufacturing/close-review', icon: Factory, perm: 'ui.manufacturing.close_review.view' },

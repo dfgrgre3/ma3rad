@@ -177,6 +177,8 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/manufacturing/routing', all: ['manufacturing.view'] },
   { path: '/manufacturing/scheduling-board', any: ['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view'] },
   { path: '/manufacturing/subcontracting', any: ['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view'] },
+  { path: '/manufacturing/interplant', any: ['manufacturing.view', 'manufacturing.manage', 'manufacturing.costing.view'] },
+  { path: '/manufacturing/batch-assembly', any: ['manufacturing.view', 'manufacturing.quality.view', 'manufacturing.orders.view'] },
   { path: '/manufacturing/engineering-changes', any: ['manufacturing.view', 'manufacturing.quality.view', 'manufacturing.bom.view'] },
   {
     path: '/operations/shifts',

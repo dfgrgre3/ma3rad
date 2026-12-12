@@ -4,6 +4,9 @@ import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
+// RestaurantService imports this module at module scope; this side only uses it inside
+// method bodies, so the cycle is safe at evaluation time.
+import { RestaurantService } from './RestaurantService';
 import type {
   RestaurantDeliveryOrder,
   RestaurantDeliveryStatus,
@@ -241,14 +244,14 @@ export class RestaurantDeliveryService {
         returning ? 1 : 0, returning ? 1 : 0, returning ? 1 : 0, status, deliveryId]
     );
     if (cur?.driverId) this.refreshDriverStatus(cur.driverId);
-    // Keep the parent order's kitchen flow in sync for DELIVERY-mode orders.
+    // Keep the parent order's kitchen flow in sync for DELIVERY-mode orders: the
+    // transition, its history and the recipe/production link run inside
+    // startDeliveryOrderPreparation instead of a raw status write.
     if (status === 'PREPARING') {
-      this.db.run(
-        `UPDATE restaurant_order_items SET kitchen_status = 'PREPARING', updated_at = CURRENT_TIMESTAMP
-         WHERE order_id = (SELECT order_id FROM restaurant_delivery_orders WHERE id = ?)
-           AND kitchen_status = 'NEW'`,
-        [deliveryId]
-      );
+      const orderId = this.db.query<{ orderId: string }>(
+        `SELECT order_id AS orderId FROM restaurant_delivery_orders WHERE id = ?`, [deliveryId]
+      )[0]?.orderId;
+      if (orderId) new RestaurantService().startDeliveryOrderPreparation(orderId);
     }
   }
 

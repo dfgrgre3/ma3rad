@@ -18,9 +18,22 @@
       "PIECE",
       "KG",
       "TON",
-      "METER"
+      "METER",
+      "M2",
+      "LINEAR_METER",
+      "LITER",
+      "M3",
+      "BOX",
+      "PACK",
+      "SET"
     ],
-    "customUnits": [],
+    "customUnits": [
+      "ROLL",
+      "PALLET",
+      "DRUM",
+      "BATCH",
+      "LOT"
+    ],
     "productAttributes": [
       "نوع المنتج",
       "الخامة",
@@ -43,14 +56,6 @@
       "sales",
       "projects",
       "customers",
-      "restaurant",
-      "restaurant_reservations",
-      "restaurant_delivery",
-      "restaurant_delivery_dispatch",
-      "restaurant_crm",
-      "restaurant_loyalty",
-      "restaurant_coupons",
-      "restaurant_feedback",
       "branches",
       "warehouses"
     ]

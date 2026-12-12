@@ -9,9 +9,6 @@ import { BranchService } from '../../../services/domains/organization/BranchServ
 import { SiteService, type OrgSite } from '../../../services/domains/organization/SiteService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
-import { SupplierService } from '../../../services/domains/suppliers/SupplierService';
-import { ProcurementService } from '../../../services/domains/procurement/ProcurementService';
-import { PurchaseService } from '../../../services/domains/purchases/PurchaseService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { useToast } from '../../../components/ui/Toast';
 import { getEffectiveBusinessType } from '../../../services/domains/config/BusinessTypeService';
@@ -47,55 +44,100 @@ export const ManufacturingTabShell: React.FC<{ tab: ManufacturingTab; children: 
   const load = useCallback(() => {
     const site = siteId || undefined;
     setLoading(true);
-    try {
-      setData({
-        workCenters: service.getWorkCenters(undefined, site),
-        boms: service.getBoms(),
-        orders: service.getProductionOrders(undefined, site),
-        products: new ProductService().getAllProducts(),
-        branches: new BranchService().getAllBranches(),
-        warehouses: new InventoryService().getAllWarehouses(),
-        qualityChecks: service.getQualityChecks(undefined, site),
-        maintenance: service.getMaintenanceRecords({ siteId: site }),
-        wip: service.getWipValuation(site),
-        costReport: service.getProductionCostReport(site),
-        capacityPlan: service.getCapacityPlan(site),
-        salesCandidates: service.getSalesOrderProductionCandidates(site),
-        analytics: service.getManufacturingAnalytics(site),
-        maintenanceAlerts: service.getMaintenanceAlerts(7, site),
-        materialShortages: service.getMaterialShortages(site),
-        purchaseSuggestions: service.getPurchaseSuggestions(site),
-        productionFloor: service.getProductionFloor(site),
-        bomStockAlerts: service.getBomStockAlerts(),
-        productionSchedule: service.getProductionSchedule({ siteId: site }),
-        mrp: service.getMrpPlan(site),
-        mpsEntries: service.getMpsEntries(undefined, site),
-        timePhasedMrp: service.getTimePhasedMrp(8, site),
-        downtime: service.getDowntimeRecords({ siteId: site }),
-        employees: (() => { try { return EmployeeService.getAll(); } catch { return []; } })(),
-        defectCodes: service.getDefectCodes(true),
-        oee: service.getOeeAnalytics({ siteId: site }),
-        operatorLabor: service.getOperatorLaborSummary(site),
-        operatorLaborDaily: service.getOperatorLaborDaily(site),
-        suppliers: (() => { try { return new SupplierService().getAllSuppliers(); } catch { return []; } })(),
-        goodsReceipts: (() => { try { return new ProcurementService().getAllGoodsReceipts(); } catch { return []; } })(),
-        purchases: (() => { try { return new PurchaseService().getAllPurchases(); } catch { return []; } })(),
-        hseIncidents: service.getHseIncidents({ siteId: site }),
-        hsePermits: service.getHsePermits({ siteId: site }),
-        hseInspections: service.getHseInspections({ siteId: site }),
-        hseTrainings: service.getHseTrainings({ siteId: site }),
-        hsePermitAlerts: service.getHsePermitAlerts(7, site),
-        productionLines: service.getProductionLines(undefined, site),
-        scrapRework: service.getScrapReworkReport(site),
-        dailySnapshot: service.getDailyProductionSnapshot(undefined, site),
-        receipts: service.getProductionReceipts(undefined, site),
-      });
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر تحميل بيانات التصنيع.');
-    } finally {
-      setLoading(false);
+    const next: ManufacturingData = { ...EMPTY_DATA };
+    const safe = <T,>(label: string, fn: () => T, apply: (value: T) => void) => {
+      try {
+        apply(fn());
+      } catch (error: any) {
+        toast.error(`${label}: ${error?.message || 'تعذر التحميل.'}`);
+      }
+    };
+
+    safe('الفروع', () => new BranchService().getAllBranches(), (value) => { next.branches = value; });
+    safe('المنتجات', () => new ProductService().getAllProducts(), (value) => { next.products = value; });
+    safe('المخازن', () => new InventoryService().getAllWarehouses(), (value) => { next.warehouses = value; });
+    safe('مراكز العمل', () => service.getWorkCenters(undefined, site), (value) => { next.workCenters = value; });
+
+    switch (tab) {
+      case 'overview':
+        safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        safe('فحوصات الجودة', () => service.getQualityChecks(undefined, site), (value) => { next.qualityChecks = value; });
+        safe('الصيانة', () => service.getMaintenanceRecords({ siteId: site }), (value) => { next.maintenance = value; });
+        safe('تحت التصنيع', () => service.getWipValuation(site), (value) => { next.wip = value; });
+        safe('تكاليف الإنتاج', () => service.getProductionCostReport(site), (value) => { next.costReport = value; });
+        safe('السعة', () => service.getCapacityPlan(site), (value) => { next.capacityPlan = value; });
+        safe('تنبيهات الصيانة', () => service.getMaintenanceAlerts(7, site), (value) => { next.maintenanceAlerts = value; });
+        safe('نواقص المواد', () => service.getMaterialShortages(site), (value) => { next.materialShortages = value; });
+        safe('مقترحات الشراء', () => service.getPurchaseSuggestions(site), (value) => { next.purchaseSuggestions = value; });
+        safe('OEE', () => service.getOeeAnalytics({ siteId: site }), (value) => { next.oee = value; });
+        safe('حوادث السلامة', () => service.getHseIncidents({ siteId: site }), (value) => { next.hseIncidents = value; });
+        safe('تصاريح السلامة', () => service.getHsePermits({ siteId: site }), (value) => { next.hsePermits = value; });
+        safe('تنبيهات التصاريح', () => service.getHsePermitAlerts(7, site), (value) => { next.hsePermitAlerts = value; });
+        safe('ملخص يومي', () => service.getDailyProductionSnapshot(undefined, site), (value) => { next.dailySnapshot = value; });
+        break;
+      case 'orders':
+      case 'floor':
+      case 'shopFloor':
+        safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        safe('أرضية الإنتاج', () => service.getProductionFloor(site), (value) => { next.productionFloor = value; });
+        safe('تعريفات العيوب', () => service.getDefectCodes(true), (value) => { next.defectCodes = value; });
+        safe('الموظفون', () => EmployeeService.getAll(), (value) => { next.employees = value; });
+        break;
+      case 'boms':
+        safe('قوائم المواد', () => service.getBoms(), (value) => { next.boms = value; });
+        break;
+      case 'quality':
+        safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        safe('فحوصات الجودة', () => service.getQualityChecks(undefined, site), (value) => { next.qualityChecks = value; });
+        safe('تعريفات العيوب', () => service.getDefectCodes(true), (value) => { next.defectCodes = value; });
+        break;
+      case 'maintenance':
+        safe('سجلات الصيانة', () => service.getMaintenanceRecords({ siteId: site }), (value) => { next.maintenance = value; });
+        safe('تنبيهات الصيانة', () => service.getMaintenanceAlerts(7, site), (value) => { next.maintenanceAlerts = value; });
+        safe('التوقفات', () => service.getDowntimeRecords({ siteId: site }), (value) => { next.downtime = value; });
+        break;
+      case 'costing':
+        safe('تحت التصنيع', () => service.getWipValuation(site), (value) => { next.wip = value; });
+        safe('تكاليف الإنتاج', () => service.getProductionCostReport(site), (value) => { next.costReport = value; });
+        safe('تحليل المراكز', () => service.getManufacturingAnalytics(site), (value) => { next.analytics = value; });
+        break;
+      case 'mrp':
+      case 'schedule':
+        safe('خطة MRP', () => service.getMrpPlan(site), (value) => { next.mrp = value; });
+        safe('MPS', () => service.getMpsEntries(undefined, site), (value) => { next.mpsEntries = value; });
+        safe('جدول الإنتاج', () => service.getProductionSchedule({ siteId: site }), (value) => { next.productionSchedule = value; });
+        safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        break;
+      case 'hse':
+        safe('حوادث السلامة', () => service.getHseIncidents({ siteId: site }), (value) => { next.hseIncidents = value; });
+        safe('تصاريح السلامة', () => service.getHsePermits({ siteId: site }), (value) => { next.hsePermits = value; });
+        safe('تفتيش السلامة', () => service.getHseInspections({ siteId: site }), (value) => { next.hseInspections = value; });
+        safe('تدريب السلامة', () => service.getHseTrainings({ siteId: site }), (value) => { next.hseTrainings = value; });
+        safe('تنبيهات التصاريح', () => service.getHsePermitAlerts(7, site), (value) => { next.hsePermitAlerts = value; });
+        break;
+      case 'lines':
+      case 'machines':
+        safe('خطوط الإنتاج', () => service.getProductionLines(undefined, site), (value) => { next.productionLines = value; });
+        safe('OEE', () => service.getOeeAnalytics({ siteId: site }), (value) => { next.oee = value; });
+        safe('التوقفات', () => service.getDowntimeRecords({ siteId: site }), (value) => { next.downtime = value; });
+        break;
+      case 'scrap':
+        safe('الهالك وإعادة التشغيل', () => service.getScrapReworkReport(site), (value) => { next.scrapRework = value; });
+        break;
+      case 'consumption':
+      case 'receipts':
+      case 'closeReview':
+        safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        safe('استلامات الإنتاج', () => service.getProductionReceipts(undefined, site), (value) => { next.receipts = value; });
+        break;
+      default:
+        safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        break;
     }
-  }, [service, toast, siteId]);
+
+    setData(next);
+    setLoading(false);
+  }, [service, toast, siteId, tab]);
 
   useEffect(() => { load(); }, [load]);
 

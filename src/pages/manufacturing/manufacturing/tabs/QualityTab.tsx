@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { Modal } from '../../../../components/ui/Modal';
 import { ClipboardCheck, Pencil, Plus, Tags } from 'lucide-react';
 import type { TabProps } from './OverviewTab';
+import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 
 const INSPECTION_TYPES = [
   { value: 'INCOMING', label: 'وارد' },
@@ -25,6 +27,10 @@ const DISPOSITIONS = [
 const EMPTY_CHECK_FORM = { productionOrderId: '', operationId: '', inspectionType: 'FINAL', result: 'PENDING', quantityInspected: '', quantityAccepted: '', quantityRejected: '', sampleSize: '', acceptNumber: '', rejectNumber: '', notes: '' };
 
 export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+  const navigate = useNavigate();
+  const can = usePermission();
+  const canQuality = canManage || can('manufacturing.quality.manage');
+  const canDisposition = canQuality || can('manufacturing.disposition.manage');
   const [form, setForm] = useState(EMPTY_CHECK_FORM);
   const [defectRows, setDefectRows] = useState<Array<{ defectCodeId: string; quantity: string }>>([]);
   const [dispositionForm, setDispositionForm] = useState<Record<string, { disposition: string; quantity: string }>>({});
@@ -169,6 +175,13 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
   };
 
   return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between rounded-xl border border-primary/20 bg-accent-soft p-3 text-xs">
+        <span className="font-bold text-ink-secondary">تُدار خطط الجودة وNC وCAPA والمعايرة والمعمل من نظام QMS المركزي.</span>
+        <button type="button" className="rounded-lg border border-line bg-surface px-3 py-1.5 font-bold text-primary" onClick={() => navigate('/operations/quality')}>
+          فتح نظام الجودة
+        </button>
+      </div>
     <div className="grid gap-3 lg:grid-cols-3">
       <div className="lg:col-span-2">
         <div className="mb-2 flex items-center gap-2">
@@ -203,7 +216,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
             { key: 'disposition', header: 'القرار', render: (row) => row.disposition !== 'NONE' ? `${DISPOSITIONS.find((d) => d.value === row.disposition)?.label || row.disposition} (${row.dispositionQty})` : '—' },
             {
               key: 'editAction', header: 'تعديل',
-              render: (row) => canManage && row.disposition === 'NONE' && (
+              render: (row) => canQuality && row.disposition === 'NONE' && (
                 <button
                   className="flex items-center gap-1 rounded bg-accent-soft px-2 py-0.5 text-xs font-bold text-primary"
                   onClick={() => openEditCheck(row)}
@@ -214,7 +227,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
             },
             {
               key: 'dispositionAction', header: 'معالجة',
-              render: (row) => canManage && row.disposition === 'NONE' && (
+              render: (row) => canDisposition && row.disposition === 'NONE' && (
                 <div className="flex items-center gap-1">
                   <select
                     className="rounded border border-line px-1 py-0.5 text-xs"
@@ -236,7 +249,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
             },
             {
               key: 'reworkAction', header: 'إعادة عمل',
-              render: (row) => canManage && row.disposition === 'REWORK' && row.productionOrderId && (
+              render: (row) => canDisposition && row.disposition === 'REWORK' && row.productionOrderId && (
                 <button
                   className="rounded bg-accent-soft px-2 py-0.5 text-xs font-bold text-primary"
                   onClick={() => createRework(row)}
@@ -250,7 +263,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
         />
       </div>
 
-      {canManage && (
+      {canQuality && (
         <form onSubmit={create} className="space-y-2 rounded-xl border border-line bg-surface p-3 text-xs">
           <h3 className="font-black text-ink">فحص جديد</h3>
           <select required value={form.productionOrderId} onChange={(e) => setForm({ ...form, productionOrderId: e.target.value, operationId: '' })} className="w-full rounded-lg border border-line px-2 py-1.5">
@@ -342,14 +355,14 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
             },
             {
               key: 'action', header: '',
-              render: (row) => canManage && row.isActive !== false && (
+              render: (row) => canQuality && row.isActive !== false && (
                 <button className="rounded bg-danger-soft px-2 py-0.5 text-xs text-danger" onClick={() => deactivateDefect(row)}>إيقاف</button>
               ),
             },
           ]}
           emptyTitle="لا توجد أكواد عيوب — أضف أول كود."
         />
-        {canManage && (
+        {canQuality && (
           <form onSubmit={createDefect} className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2">
             <input required placeholder="الرمز" value={defectForm.code} onChange={(e) => setDefectForm({ ...defectForm, code: e.target.value })} className="w-28 rounded-lg border border-line px-2 py-1.5" />
             <input required placeholder="اسم العيب" value={defectForm.name} onChange={(e) => setDefectForm({ ...defectForm, name: e.target.value })} className="min-w-48 flex-1 rounded-lg border border-line px-2 py-1.5" />
@@ -362,6 +375,8 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
             </button>
           </form>
         )}
+      </div>
+
       </div>
 
       <Modal

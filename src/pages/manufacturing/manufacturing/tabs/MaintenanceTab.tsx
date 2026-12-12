@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { Modal } from '../../../../components/ui/Modal';
 import { Wrench, Plus } from 'lucide-react';
 import type { TabProps } from './OverviewTab';
+import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 
 const TYPES = [
   { value: 'PREVENTIVE', label: 'وقائية' },
@@ -17,6 +19,9 @@ const STATUSES = [
 ];
 
 export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+  const navigate = useNavigate();
+  const can = usePermission();
+  const canMaintenance = canManage || can('manufacturing.maintenance.manage');
   const [form, setForm] = useState({ workCenterId: '', equipmentName: '', maintenanceType: 'PREVENTIVE', scheduledDate: '', recurrenceDays: '', notes: '', branchId: '' });
   const [statusEdits, setStatusEdits] = useState<Record<string, { status: string; cost: string }>>({});
   const [downModal, setDownModal] = useState(false);
@@ -88,6 +93,12 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
 
   return (
     <div className="space-y-3">
+      <div className="flex items-center justify-between rounded-xl border border-primary/20 bg-accent-soft p-3 text-xs">
+        <span className="font-bold text-ink-secondary">إدارة المعدات وأوامر الصيانة المركزية تتم في CMMS.</span>
+        <button type="button" className="rounded-lg border border-line bg-surface px-3 py-1.5 font-bold text-primary" onClick={() => navigate('/operations/maintenance')}>
+          فتح نظام الصيانة
+        </button>
+      </div>
       {(alerts.overdue.length > 0 || alerts.dueSoon.length > 0) && (
         <div className={`rounded-xl border p-3 text-xs ${alerts.overdue.length > 0 ? 'border-danger-border bg-danger-soft text-danger' : 'border-warning-border bg-warning-soft text-warning'}`}>
           {alerts.overdue.length > 0 && <div className="font-bold">{alerts.overdue.length} صيانة وقائية متأخرة: {alerts.overdue.map((r) => r.equipmentName).join('، ')}</div>}
@@ -115,7 +126,7 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
             { key: 'cost', header: 'التكلفة', render: (row) => row.cost },
             {
               key: 'update', header: 'تحديث',
-              render: (row) => canManage && row.status !== 'COMPLETED' && row.status !== 'CANCELLED' && (
+              render: (row) => canMaintenance && row.status !== 'COMPLETED' && row.status !== 'CANCELLED' && (
                 <div className="flex items-center gap-1">
                   <select
                     className="rounded border border-line px-1 py-0.5 text-xs"
@@ -143,7 +154,7 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
       <div className="rounded-xl border border-line bg-surface p-3">
         <div className="mb-2 flex items-center justify-between">
           <h3 className="text-sm font-black text-ink">توقفات الإنتاج</h3>
-          {canManage && (
+          {canMaintenance && (
             <button
               className="rounded-lg bg-warning-soft px-2 py-1 text-xs font-bold text-warning"
               onClick={() => setDownModal(true)}
@@ -168,7 +179,7 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
         />
       </div>
 
-      {canManage && (
+      {canMaintenance && (
         <form onSubmit={create} className="space-y-2 rounded-xl border border-line bg-surface p-3 text-xs">
           <h3 className="font-black text-ink">جدولة صيانة</h3>
           <input required placeholder="اسم المعدة" value={form.equipmentName} onChange={(e) => setForm({ ...form, equipmentName: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5" />

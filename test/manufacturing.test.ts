@@ -11,6 +11,7 @@ import { ProductService } from '../src/services/domains/products/ProductService.
 import { ManufacturingService } from '../src/services/domains/manufacturing/ManufacturingService.ts';
 import { ModuleRegistryService } from '../src/services/domains/config/ModuleRegistryService.ts';
 import { localDateString } from '../src/utils/shared/date.ts';
+import { SiteService } from '../src/services/domains/organization/SiteService.ts';
 import type { User } from '../src/types/auth/identity.ts';
 
 const admin: User = {
@@ -122,6 +123,77 @@ test('work centers are branch scoped', async () => {
   assert.ok(!visible.some((row) => row.id === betaCenter.id));
   assert.throws(() => service.createWorkCenter({ code: 'WC-CROSS', name: 'Cross', branchId: betaBranch.id }), /صلاحية/);
   asAdmin();
+});
+
+test('batch records and serial assembly genealogy are recorded', async () => {
+  await boot();
+  const service = new ManufacturingService();
+  const product = createProduct('Batch product');
+  const component = createProduct('Batch component');
+  const recipe = service.createRecipe({
+    code: 'RECIPE-TEST-001',
+    name: 'Test recipe',
+    productId: product,
+    version: '1.0',
+    items: [{ componentProductId: component, quantity: 1, tolerancePercent: 5 }],
+  });
+  assert.equal(recipe.status, 'DRAFT');
+  const activeRecipe = service.activateRecipe(recipe.id);
+  assert.equal(activeRecipe.status, 'ACTIVE');
+  const bom = service.createBom({
+    productId: product,
+    name: 'Batch BOM',
+    items: [{ componentProductId: component, quantity: 1 }],
+  });
+  service.activateBom(bom.id);
+  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 10 });
+
+  const batch = service.createBatchRecord({
+    batchNumber: 'BATCH-TEST-001',
+    productionOrderId: order.id,
+    productId: product,
+    recipeId: activeRecipe.id,
+    expectedYield: 10,
+    attributes: { grade: 'GRADE_1' },
+  });
+  service.recordBatchReading({
+    batchId: batch.id,
+    phaseName: 'Mixing',
+    parameterName: 'Temperature',
+    numericValue: 72,
+    unit: 'C',
+  });
+  service.addBatchGenealogy({
+    batchId: batch.id,
+    componentProductId: component,
+    quantity: 10,
+    sourceReference: 'GRN-TEST-001',
+  });
+  const released = service.closeBatchRecord(batch.id, {
+    status: 'RELEASED',
+    actualYield: 9.5,
+    scrapQty: 0.5,
+  });
+  assert.equal(released.status, 'RELEASED');
+  assert.equal(released.actualYield, 9.5);
+  assert.equal(released.readings[0].numericValue, 72);
+  assert.equal(released.genealogy[0].sourceReference, 'GRN-TEST-001');
+
+  const serial = service.createSerialNumber({
+    serialNumber: 'SN-TEST-001',
+    productId: product,
+    productionOrderId: order.id,
+    configuration: { voltage: '220V' },
+  });
+  service.registerAssemblyComponent({
+    serialId: serial.id,
+    componentProductId: component,
+    quantity: 1,
+    stationName: 'Station 1',
+  });
+  const serialDetails = service.getSerialAssembly(serial.id);
+  assert.equal(serialDetails?.serialNumber, 'SN-TEST-001');
+  assert.equal(serialDetails?.components[0].stationName, 'Station 1');
 });
 
 test('BOM lifecycle requires components and activation', async () => {
@@ -446,6 +518,8 @@ test('standalone manufacturing route revisions can be assigned to draft BOMs', a
   const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 4 });
   assert.equal(order.operations.length, 1);
   assert.equal(order.operations[0].workCenterId, workCenter.id);
+  const routeDetails = service.getManufacturingRoute(route.id);
+  assert.equal(order.operations[0].manufacturingRouteOperationId, routeDetails.operations[0].id);
   assert.equal(order.operations[0].plannedMinutes, 19);
   assert.ok(order.operations[0].manufacturingRouteOperationId);
 
@@ -1177,6 +1251,49 @@ test('updateWorkCenter updates rates and deactivates safely', async () => {
   const inactive = service.updateWorkCenter(wc.id, { isActive: false });
   assert.ok(!inactive.isActive);
   assert.ok(service.getWorkCenters().some((row) => row.id === wc.id && !row.isActive));
+});
+
+test('interplant transfers follow draft, transit and received lifecycle', async () => {
+  await boot();
+  const db = DatabaseManager.getInstance();
+  const branch = db.query<{ id: string; companyId: string }>(
+    'SELECT id, company_id AS companyId FROM branches WHERE id = ?',
+    ['br_main'],
+  )[0];
+  const productId = createProduct('Interplant Product');
+  db.run(
+    "UPDATE products SET cost_price = 1000, selling_price_m2 = 1500 WHERE id = ?",
+    [productId],
+  );
+  db.run(
+    `INSERT OR REPLACE INTO sites (id, company_id, branch_id, code, name, site_type, is_active)
+     VALUES ('site_interplant_a', ?, 'br_main', 'IPA', 'Interplant A', 'PLANT', 1),
+            ('site_interplant_b', ?, 'br_main', 'IPB', 'Interplant B', 'PLANT', 1)`,
+    [branch?.companyId ?? null, branch?.companyId ?? null],
+  );
+
+  const service = new ManufacturingService();
+  const transfer = service.createInterplantTransfer({
+    productId,
+    fromSiteId: 'site_interplant_a',
+    toSiteId: 'site_interplant_b',
+    quantity: 12,
+  });
+  assert.equal(transfer.status, 'DRAFT');
+  assert.equal(transfer.quantity, 12);
+  assert.ok(transfer.transferNumber.startsWith('IHT-'));
+
+  const sent = service.sendInterplantTransfer(transfer.id);
+  assert.equal(sent.status, 'IN_TRANSIT');
+
+  const received = service.receiveInterplantTransfer(transfer.id, { quantityReceived: 10 });
+  assert.equal(received.status, 'RECEIVED');
+  assert.equal(received.quantityReceived, 10);
+  assert.throws(() => service.cancelInterplantTransfer(transfer.id), /مستلم/);
+
+  const analytics = service.getInterplantAnalytics();
+  assert.equal(analytics.totals.transfers, 1);
+  assert.equal(analytics.byStatus.find((row) => row.status === 'RECEIVED')?.transfers, 1);
 });
 
 test('factory comparison aggregates completed-month orders in one query per site', async () => {

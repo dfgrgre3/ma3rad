@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Factory, Loader2, RefreshCw } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
@@ -17,6 +18,8 @@ import { EMPTY_DATA, type ManufacturingData } from './manufacturingShared';
  */
 export const ShopFloorPage: React.FC = () => {
   const service = useMemo(() => createRoutedManufacturingService(), []);
+  const [searchParams] = useSearchParams();
+  const siteId = searchParams.get('site') || undefined;
   const toast = useToast();
   const can = usePermission();
   const canManage = can('manufacturing.manage');
@@ -29,7 +32,7 @@ export const ShopFloorPage: React.FC = () => {
     try {
       setData({
         ...EMPTY_DATA,
-        productionFloor: service.getProductionFloor(),
+        productionFloor: service.getProductionFloor(siteId),
         employees: (() => { try { return EmployeeService.getAll(); } catch { return []; } })(),
         defectCodes: service.getDefectCodes(true),
       });
@@ -38,7 +41,7 @@ export const ShopFloorPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [service, toast]);
+  }, [service, toast, siteId]);
 
   useEffect(() => { load(); }, [load]);
 

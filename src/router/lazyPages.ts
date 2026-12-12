@@ -65,7 +65,7 @@ export { EmployeeDocumentsPage } from './lazyPages_part02';
 export { RecruitmentPage } from './lazyPages_part02';
 export { ManufacturingPage, ProductionOrderDetailPage, ShopFloorPage } from './lazyPages_part02';
 export { RoutingPage } from './lazyPages_part02';
-export { SchedulingBoardPage, SubcontractingPage, EngineeringChangePage } from './lazyPages_part02';
+export { SchedulingBoardPage, SubcontractingPage, InterplantPage, BatchAssemblyPage, EngineeringChangePage } from './lazyPages_part02';
 export { ManufacturingOrdersPage, ManufacturingFloorPage, ManufacturingShopFloorPage, ManufacturingLinesMonitorPage, FactoryMonitorPage, ManufacturingSalesCandidatesPage, ManufacturingDemandForecastPage, ManufacturingMrpPage, ManufacturingSchedulePage, ManufacturingConsumptionPage, ManufacturingReceiptsPage, ManufacturingCloseReviewPage, ManufacturingWorkInstructionsPage, ManufacturingDowntimePage, ManufacturingWorkCentersPage, ManufacturingMachinesPage, ManufacturingBomsPage, ManufacturingTraceabilityPage, ManufacturingQualityPage, ManufacturingScrapReworkPage, ManufacturingMaintenancePage, ManufacturingHsePage, ManufacturingCostingPage } from './lazyPages_part02';
 export { HrDashboardPage } from './lazyPages_part02';
 export const HrNotificationsPage = lazy(() => import('../pages/hr/notifications/HrNotificationsPage'));

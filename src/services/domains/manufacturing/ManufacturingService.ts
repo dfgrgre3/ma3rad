@@ -77,7 +77,19 @@ import { ManufacturingSchedulingModule } from './ManufacturingService/scheduling
 import { SubcontractingModule } from './ManufacturingService/subcontracting';
 import { EngineeringChangesModule } from './ManufacturingService/engineeringChanges';
 import { FirstArticleModule } from './ManufacturingService/firstArticle';
+export type {
+  TransferPriceMethod,
+  TransferPriceRule,
+  SaveTransferPriceRuleDTO,
+  ResolvedTransferPrice,
+  InterplantTransferSummary,
+  InterplantTransfer,
+  CreateInterplantTransferDTO,
+  InterplantAnalytics,
+} from './ManufacturingService/interplant';
 import { InterplantModule } from './ManufacturingService/interplant';
+import { BatchAssemblyModule } from './ManufacturingService/batchAssembly';
+export type { BatchRecord, SerialAssembly, ManufacturingRecipe } from './ManufacturingService/batchAssembly';
 import type {
   FactoryMonitorSnapshot,
   MachineGatewayConfig,
@@ -165,6 +177,18 @@ export class ManufacturingService {
   private subcontracting = new SubcontractingModule(this.ctx);
   private engineeringChanges = new EngineeringChangesModule(this.ctx);
   private firstArticle = new FirstArticleModule(this.ctx);
+  private interplant = new InterplantModule(this.ctx);
+  private batchAssembly = new BatchAssemblyModule(this.ctx);
+
+  /**
+   * Opens the automatic kitchen→production link for `fn`. Only the restaurant
+   * kitchen flow uses it: the dish's own production calls then run without
+   * demanding `manufacturing.*` permissions from the chef, while auditing the real
+   * actor. See ManufacturingContext.runKitchenLink.
+   */
+  public runKitchenLink<T>(fn: () => T): T {
+    return this.ctx.runKitchenLink(fn);
+  }
 
   // ── Work centers ──────────────────────────────────────────────────────────
 
@@ -1034,5 +1058,109 @@ export class ManufacturingService {
     branchId?: string;
   }): { groupBy: string; period: { from: string; to: string }; rows: OeeBreakdownRow[]; note: string } {
     return this.monitor.getOeeBreakdown(options);
+  }
+
+  // ── Inter-plant transfers ───────────────────────────────────────────────
+
+  public getTransferPriceRules(filter?: Parameters<InterplantModule['getTransferPriceRules']>[0]) {
+    return this.interplant.getTransferPriceRules(filter);
+  }
+
+  public saveTransferPriceRule(input: Parameters<InterplantModule['saveTransferPriceRule']>[0]) {
+    return this.interplant.saveTransferPriceRule(input);
+  }
+
+  public deleteTransferPriceRule(id: string): void {
+    this.interplant.deleteTransferPriceRule(id);
+  }
+
+  public resolveTransferPrice(input: Parameters<InterplantModule['resolveTransferPrice']>[0]) {
+    return this.interplant.resolveTransferPrice(input);
+  }
+
+  public getInterplantTransfers(filter?: Parameters<InterplantModule['getInterplantTransfers']>[0]) {
+    return this.interplant.getInterplantTransfers(filter);
+  }
+
+  public getInterplantTransfer(id: string) {
+    return this.interplant.getInterplantTransfer(id);
+  }
+
+  public createInterplantTransfer(input: Parameters<InterplantModule['createInterplantTransfer']>[0]) {
+    return this.interplant.createInterplantTransfer(input);
+  }
+
+  public sendInterplantTransfer(id: string) {
+    return this.interplant.sendInterplantTransfer(id);
+  }
+
+  public receiveInterplantTransfer(id: string, payload?: Parameters<InterplantModule['receiveInterplantTransfer']>[1]) {
+    return this.interplant.receiveInterplantTransfer(id, payload);
+  }
+
+  public cancelInterplantTransfer(id: string, reason?: string) {
+    return this.interplant.cancelInterplantTransfer(id, reason);
+  }
+
+  public getInterplantAnalytics(filter?: Parameters<InterplantModule['getInterplantAnalytics']>[0]) {
+    return this.interplant.getInterplantAnalytics(filter);
+  }
+
+  // ── Batch and serial assembly foundations ───────────────────────────────
+
+  public createBatchRecord(input: Parameters<BatchAssemblyModule['createBatchRecord']>[0]) {
+    return this.batchAssembly.createBatchRecord(input);
+  }
+
+  public getBatchRecord(id: string) {
+    return this.batchAssembly.getBatchRecord(id);
+  }
+
+  public recordBatchReading(input: Parameters<BatchAssemblyModule['recordBatchReading']>[0]) {
+    return this.batchAssembly.recordBatchReading(input);
+  }
+
+  public addBatchGenealogy(input: Parameters<BatchAssemblyModule['addBatchGenealogy']>[0]) {
+    return this.batchAssembly.addBatchGenealogy(input);
+  }
+
+  public closeBatchRecord(id: string, input: Parameters<BatchAssemblyModule['closeBatchRecord']>[1]) {
+    return this.batchAssembly.closeBatchRecord(id, input);
+  }
+
+  public createSerialNumber(input: Parameters<BatchAssemblyModule['createSerialNumber']>[0]) {
+    return this.batchAssembly.createSerialNumber(input);
+  }
+
+  public registerAssemblyComponent(input: Parameters<BatchAssemblyModule['registerAssemblyComponent']>[0]) {
+    return this.batchAssembly.registerAssemblyComponent(input);
+  }
+
+  public getSerialAssembly(id: string) {
+    return this.batchAssembly.getSerialAssembly(id);
+  }
+
+  public createRecipe(input: Parameters<BatchAssemblyModule['createRecipe']>[0]) {
+    return this.batchAssembly.createRecipe(input);
+  }
+
+  public getRecipes(productId?: string) {
+    return this.batchAssembly.getRecipes(productId);
+  }
+
+  public getRecipe(id: string) {
+    return this.batchAssembly.getRecipe(id);
+  }
+
+  public activateRecipe(id: string) {
+    return this.batchAssembly.activateRecipe(id);
+  }
+
+  public getBatchRecords(productionOrderId?: string, limit = 300) {
+    return this.batchAssembly.getBatchRecords(productionOrderId, limit);
+  }
+
+  public getSerialAssemblies(productionOrderId?: string, limit = 300) {
+    return this.batchAssembly.getSerialAssemblies(productionOrderId, limit);
   }
 }

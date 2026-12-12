@@ -119,7 +119,6 @@ async function signEtaDocument(document, signer) {
 
 function loadPkcs11() {
   try {
-    // @ts-expect-error optional native peer dependency
     return require('pkcs11js');
   } catch {
     throw new Error('وحدة pkcs11js غير مثبتة. ثبّتها (npm i pkcs11js) مع تعريف التوكن من الجهة المصدرة للشهادة.');

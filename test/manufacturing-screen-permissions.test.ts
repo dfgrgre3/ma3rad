@@ -8,6 +8,7 @@ import { PAGE_VIEW_PERMISSIONS } from '../src/config/permissionMatrix.ts';
 import { screenRequirementFor } from '../src/config/screenRegistry.ts';
 import { NAV_GROUPS } from '../src/config/navigation.tsx';
 import { ModuleRegistryService } from '../src/services/domains/config/ModuleRegistryService.ts';
+import { manufacturingTabPath } from '../src/pages/manufacturing/manufacturing/manufacturingShared.ts';
 
 /**
  * فصل الواجبات داخل نشاط المصانع: كل شاشة تصنيع تملك صلاحية عرض مستقلة
@@ -57,6 +58,10 @@ function makeUser(db: DatabaseManager, id: string, role: string): any {
   );
   return { id, username: id, fullName: id, role, phone: null, isActive: true, createdAt: '', updatedAt: '' };
 }
+
+test('legacy shop-floor tab slug points to the standalone operator route', () => {
+  assert.equal(manufacturingTabPath('shopFloor'), '/manufacturing/shop-floor');
+});
 
 test('each manufacturing screen owns a distinct, catalogued page permission', async () => {
   const db = DatabaseManager.getInstance();
