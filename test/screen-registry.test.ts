@@ -8,6 +8,7 @@ import {
 } from '../src/config/screenRegistry.ts';
 import { PAGE_VIEW_PERMISSIONS } from '../src/config/permissionMatrix.ts';
 import { ROUTE_PERMISSIONS } from '../src/config/routePermissions.ts';
+import { NAV_GROUPS } from '../src/config/navigation.tsx';
 
 const samplePath = (pattern: string): string =>
   pattern.includes(':') ? pattern.replace(/:[^/]+/g, 'x1') : pattern;
@@ -50,6 +51,23 @@ test('unknown paths have no screen requirement', () => {
 test('fixed conflicts stay unified', () => {
   const debts = screenRequirementFor('/finance/debts');
   assert.ok(debts?.all.includes('finance.debts.view'));
+});
+
+test('restaurant nav permissions match route permissions', () => {
+  const paths = [
+    '/restaurant/alerts',
+    '/restaurant/maintenance',
+    '/restaurant/supplier-contracts',
+    '/restaurant/orders-analysis',
+  ];
+  for (const path of paths) {
+    const route = ROUTE_PERMISSIONS.find((rule) => rule.path === path);
+    assert.ok(route, `missing route rule for ${path}`);
+    const item = NAV_GROUPS.flatMap((group) => group.items).find((navItem) => navItem.to === path);
+    assert.ok(item, `missing navigation item for ${path}`);
+    assert.deepEqual([...(item.anyPerms ?? [])].sort(), [...(route.any ?? [])].sort(),
+      `navigation and route permissions differ for ${path}`);
+  }
 });
 
 test('screen permission base and tab codes', () => {

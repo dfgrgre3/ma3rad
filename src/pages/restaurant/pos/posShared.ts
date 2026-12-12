@@ -43,6 +43,16 @@ export interface PosCartLine {
   discount: number;
   /** Optional price override for the base unit (major units); modifiers are added on top. */
   unitPrice?: number;
+  /** Mandatory reason when unitPrice differs from the server-resolved catalog price. */
+  priceChangeReason?: string;
+  /** Selected menu size for server-side size-price resolution. */
+  sizeId?: string;
+  /** Manager-authorized shortage override recorded after the order is saved. */
+  stockOverride?: {
+    reason: string;
+    requiredStock: Record<string, number>;
+    availableStock: Record<string, number>;
+  };
   /** Optional course tag for Hold & Fire kitchen pacing. */
   course?: PosCourse;
   /** Urgent preparation priority. */
@@ -153,8 +163,10 @@ export function cartToItemInputs(lines: PosCartLine[]) {
   return lines.map((line) => ({
     productId: line.menuItem.productId,
     menuItemId: line.menuItem.id,
+    sizeId: line.sizeId,
     quantity: line.quantity,
     unitPrice: line.unitPrice,
+    priceChangeReason: line.priceChangeReason,
     discount: line.discount || undefined,
     notes: line.notes || undefined,
     exclusions: (line.exclusions ?? []).map((name) => ({ name })),

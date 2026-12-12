@@ -785,6 +785,7 @@ export class RestaurantService {
    */
   public changeItemPrice(itemId: string, newPrice: number, reason: string, options: { approvalId?: string } = {}): RestaurantOrder {
     const actor = this.requirePermission('restaurant.orders.update');
+    PermissionService.require(actor, 'restaurant.item.price_change');
     const item = this.getItemForUpdate(itemId, actor);
     if (!reason?.trim()) throw new Error('سبب تغيير السعر مطلوب.');
     const price = Number(newPrice);
@@ -884,6 +885,19 @@ export class RestaurantService {
       [productId, ...company.params]
     )[0];
     if (!product) throw new Error('أحد الأصناف غير موجود أو غير نشط.');
+    if (product.productName) {
+      const quarantined = this.db.query<{ lotNumber: string | null }>(
+        `SELECT lot_number AS lotNumber
+         FROM restaurant_goods_receiving_logs
+         WHERE branch_id = ? AND condition = 'QUARANTINE'
+           AND lower(trim(item_name)) = lower(trim(?))
+         ORDER BY recorded_at DESC LIMIT 1`,
+        [branchId, product.productName]
+      )[0];
+      if (quarantined) {
+        throw new Error(`لا يمكن بيع «${product.productName}» لوجوده في الحجر الصحي${quarantined.lotNumber ? ` (الدفعة ${quarantined.lotNumber})` : ''}.`);
+      }
+    }
     // The POS sends an explicit unitPrice because it already resolved the central pricing
     // engine in the UI. Every other channel (QR, online, external) is priced here by the
     // same engine, so the menu display and the saved order line can never diverge.
@@ -892,21 +906,39 @@ export class RestaurantService {
       : minor(Number(this.db.query<{ price: number }>(
           `SELECT selling_price_m2 / 100.0 AS price FROM products WHERE id = ?`, [productId]
         )[0]?.price ?? 0));
-    let unitPriceMinor: number;
+    const channel = menuChannelForMode(serviceMode);
+    const resolvedBase = resolveRestaurantPrice({
+      branchId,
+      channel,
+      productId,
+      categoryId: menuItem?.menuCategoryId ?? null,
+      basePrice: major(baseUnitPriceMinor),
+      priceMap: resolvePriceListMap(this.db, branchId, channel),
+      timeRules: loadTimePriceRules(this.db),
+    }).price;
+    let trustedUnitPriceMinor = minor(resolvedBase);
+    if (input.sizeId && menuItem) {
+      const sizeRow = this.db.query<{ priceMinor: number; isAvailable: number }>(
+        `SELECT price_minor AS priceMinor, is_available AS isAvailable
+         FROM restaurant_menu_item_sizes WHERE id = ? AND menu_item_id = ?`,
+        [input.sizeId, menuItem.id]
+      )[0];
+      if (!sizeRow || sizeRow.isAvailable !== 1) throw new Error('حجم الصنف غير صالح أو غير متاح.');
+      const sizeOverride = this.db.query<{ priceMinor: number }>(
+        `SELECT price_minor AS priceMinor FROM restaurant_menu_branch_prices
+         WHERE menu_item_id = ? AND size_id = ? AND branch_id = ?`,
+        [menuItem.id, input.sizeId, branchId]
+      )[0];
+      trustedUnitPriceMinor = sizeOverride?.priceMinor ?? sizeRow.priceMinor;
+    }
+    let unitPriceMinor = trustedUnitPriceMinor;
     if (input.unitPrice != null) {
-      unitPriceMinor = minor(input.unitPrice);
-    } else {
-      const channel = menuChannelForMode(serviceMode);
-      const { price } = resolveRestaurantPrice({
-        branchId,
-        channel,
-        productId,
-        categoryId: menuItem?.menuCategoryId ?? null,
-        basePrice: major(baseUnitPriceMinor),
-        priceMap: resolvePriceListMap(this.db, branchId, channel),
-        timeRules: loadTimePriceRules(this.db),
-      });
-      unitPriceMinor = minor(price);
+      const requestedMinor = minor(input.unitPrice);
+      if (requestedMinor !== trustedUnitPriceMinor) {
+        PermissionService.require(actor, 'restaurant.item.price_change');
+        if (!input.priceChangeReason?.trim()) throw new Error('سبب تغيير سعر الصنف مطلوب.');
+      }
+      unitPriceMinor = requestedMinor;
     }
     if (!Number.isFinite(unitPriceMinor) || unitPriceMinor < 0) {
       throw new Error(`سعر الصنف «${product.productName}» غير صالح.`);
@@ -919,6 +951,9 @@ export class RestaurantService {
     this.assertModifierRules(product.productName, menuItem?.id ?? null, modifiers);
     const exclusions = this.resolveExclusions(product.productName, menuItem?.id ?? null, input.exclusions);
     const approvalId = menuItem?.requiresApproval === 1 ? this.requireItemSaleApproval(menuItem.id, product.productName, branchId, actor, input.approvalId) : null;
+    if (Number(input.discount) > 0) {
+      PermissionService.require(actor, 'restaurant.discounts.apply');
+    }
     const discountMinor = Math.min(
       minor(Math.max(0, Number(input.discount) || 0)),
       Math.max(0, unitPriceMinor * quantity + modifiers.reduce((s, m) => s + m.priceMinor, 0) * quantity)
@@ -1301,7 +1336,16 @@ export class RestaurantService {
    * line can never auto-cancel the order, and a failure leaves the order intact.
    */
   public replaceOrderItem(itemId: string, input: RestaurantOrderItemInput[]): RestaurantOrder {
-    this.requirePermission('restaurant.orders.update');
+    const actor = this.requirePermission('restaurant.orders.update');
+    if (input.some((line) => line.unitPrice != null)) {
+      PermissionService.require(actor, 'restaurant.item.price_change');
+      if (input.some((line) => line.unitPrice != null && !line.priceChangeReason?.trim())) {
+        throw new Error('سبب تغيير سعر الصنف مطلوب.');
+      }
+    }
+    if (input.some((line) => Number(line.discount) > 0)) {
+      PermissionService.require(actor, 'restaurant.discounts.apply');
+    }
     const orderId = this.db.query<{ orderId: string }>(
       `SELECT order_id AS orderId FROM restaurant_order_items WHERE id = ?`, [itemId]
     )[0]?.orderId;
@@ -1316,9 +1360,16 @@ export class RestaurantService {
   /** Edit unit price, line discount, notes or seat of an order line from the POS. */
   public updateOrderItem(
     itemId: string,
-    patch: { unitPrice?: number; discount?: number; notes?: string; seatNo?: number | null }
+    patch: { unitPrice?: number; discount?: number; priceChangeReason?: string; notes?: string; seatNo?: number | null }
   ): RestaurantOrder {
     const actor = this.requirePermission('restaurant.orders.update');
+    if (patch.unitPrice !== undefined) {
+      PermissionService.require(actor, 'restaurant.item.price_change');
+      if (!patch.priceChangeReason?.trim()) throw new Error('سبب تغيير سعر الصنف مطلوب.');
+    }
+    if (patch.discount !== undefined && Math.max(0, Number(patch.discount) || 0) > 0) {
+      PermissionService.require(actor, 'restaurant.discounts.apply');
+    }
     const item = this.getItemForUpdate(itemId, actor);
     const row = this.db.query<{
       quantity: number; unitPriceMinor: number; discountMinor: number;
@@ -1342,12 +1393,17 @@ export class RestaurantService {
       }
     }
     if (patch.unitPrice !== undefined) {
+      PermissionService.require(actor, 'restaurant.item.price_change');
+      if (!patch.priceChangeReason?.trim()) throw new Error('سبب تغيير سعر الصنف مطلوب.');
       const price = Number(patch.unitPrice);
       if (!Number.isFinite(price) || price < 0) throw new Error('سعر الصنف غير صالح.');
       sets.push('unit_price_minor = ?');
       params.push(minor(price));
     }
     if (patch.discount !== undefined) {
+      if (Math.max(0, Number(patch.discount) || 0) > 0) {
+        PermissionService.require(actor, 'restaurant.discounts.apply');
+      }
       const effectiveUnitMinor = patch.unitPrice !== undefined ? minor(Number(patch.unitPrice)) : row.unitPriceMinor;
       const cap = Math.max(0, (effectiveUnitMinor + row.modifierTotalMinor) * row.quantity);
       const discount = Math.min(minor(Math.max(0, Number(patch.discount) || 0)), cap);

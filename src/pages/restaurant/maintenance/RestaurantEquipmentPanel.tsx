@@ -71,9 +71,20 @@ export const RestaurantEquipmentPanel: React.FC = () => {
           <FormField label="رقم المسلسل"><input className={inputCls} value={f('serialNumber')} onChange={(e) => set('serialNumber', e.target.value)} /></FormField>
           <FormField label="الموديل"><input className={inputCls} value={f('model')} onChange={(e) => set('model', e.target.value)} /></FormField>
           <FormField label="تاريخ الشراء"><input type="date" className={inputCls} value={f('purchasedAt')} onChange={(e) => set('purchasedAt', e.target.value)} /></FormField>
-          <div className="md:col-span-4"><Button size="sm" variant="primary" onClick={() => save(() => service.saveEquipment({ name: f('name'), equipmentType: f('equipmentType'), location: f('location'), serialNumber: f('serialNumber'), model: f('model'), purchasedAt: f('purchasedAt') }))}>إضافة معدة</Button></div>
+          <FormField label="الحالة"><select className={inputCls} value={f('equipmentStatus', 'ACTIVE')} onChange={(e) => set('equipmentStatus', e.target.value)}><option value="ACTIVE">نشطة</option><option value="INACTIVE">غير نشطة</option><option value="REPAIR">قيد الإصلاح</option><option value="DISPOSED">مهملة</option></select></FormField>
+          <FormField label="ملاحظات"><input className={inputCls} value={f('equipmentNotes')} onChange={(e) => set('equipmentNotes', e.target.value)} /></FormField>
+          <div className="md:col-span-4 flex gap-2">
+            <Button size="sm" variant="primary" onClick={() => save(() => service.saveEquipment({ id: f('equipmentId') || undefined, name: f('name'), equipmentType: f('equipmentType'), location: f('location'), serialNumber: f('serialNumber'), model: f('model'), status: f('equipmentStatus', 'ACTIVE') as 'ACTIVE' | 'INACTIVE' | 'REPAIR' | 'DISPOSED', purchasedAt: f('purchasedAt'), notes: f('equipmentNotes') }))}>{f('equipmentId') ? 'حفظ تعديلات المعدة' : 'إضافة معدة'}</Button>
+            {f('equipmentId') && <Button size="sm" variant="secondary" onClick={() => setForm({})}>إلغاء التعديل</Button>}
+          </div>
         </div>}
-        <SimpleTable headers={['المعدة', 'النوع', 'الموقع', 'المسلسل', 'الحالة', 'الشراء']} rows={equipment.map((e) => [e.name, e.equipmentType, e.location ?? '—', e.serialNumber ?? '—', e.status, fmt(e.purchasedAt)])} />
+        <SimpleTable
+          headers={['المعدة', 'النوع', 'الموقع', 'المسلسل', 'الحالة', 'الشراء', 'إجراء']}
+          rows={equipment.map((e) => [
+            e.name, e.equipmentType, e.location ?? '—', e.serialNumber ?? '—', e.status, fmt(e.purchasedAt),
+            canConfig ? <Button key={e.id} size="sm" variant="secondary" onClick={() => setForm({ equipmentId: e.id, name: e.name, equipmentType: e.equipmentType, location: e.location ?? '', serialNumber: e.serialNumber ?? '', model: e.model ?? '', purchasedAt: e.purchasedAt ?? '', equipmentStatus: e.status, equipmentNotes: e.notes ?? '' })}>تعديل</Button> : '—',
+          ])}
+        />
       </>}
 
       {tab === 'calibration' && <>
@@ -120,7 +131,7 @@ export const RestaurantEquipmentPanel: React.FC = () => {
   );
 };
 
-const SimpleTable: React.FC<{ headers: string[]; rows: (string | number)[][] }> = ({ headers, rows }) => (
+const SimpleTable: React.FC<{ headers: string[]; rows: (string | number | React.ReactNode)[][] }> = ({ headers, rows }) => (
   rows.length === 0 ? <div className="text-sm text-muted">لا توجد سجلات.</div> : (
     <div className="overflow-x-auto"><table className="w-full text-sm">
       <thead><tr className="text-right text-xs text-muted">{headers.map((h) => <th key={h} className="p-1.5">{h}</th>)}</tr></thead>

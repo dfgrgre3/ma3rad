@@ -166,17 +166,17 @@ export class RestaurantDeliveryService {
     LEFT JOIN restaurant_delivery_zones dz ON dz.id = d.zone_id
   `;
 
-  /** Driver record linked to the acting user, if any (by user id or full name in the branch). */
+  /** Driver record linked to the acting user by its stable account id. */
   private driverForActor(actor: ReturnType<typeof AuthService.requireAuth>): { id: string; name: string } | null {
     const branchId = this.branchAccess.getDefaultAccessibleBranchId(actor);
     return this.db.query<{ id: string; name: string }>(
-      `SELECT id, name FROM restaurant_drivers WHERE branch_id = ? AND (id = ? OR name = ?) LIMIT 1`,
-      [branchId, actor.id, actor.fullName]
+      `SELECT id, name FROM restaurant_drivers WHERE branch_id = ? AND user_id = ? LIMIT 1`,
+      [branchId, actor.id]
     )[0] ?? null;
   }
 
   public getDeliveryOrders(status?: RestaurantDeliveryStatus | 'ALL'): RestaurantDeliveryOrder[] {
-    const actor = this.requirePermission('restaurant.view');
+    const actor = this.requireAny(['restaurant.view', 'restaurant.driver.own_orders.view']);
     const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
     const clauses = [scope.clause];
     const params: unknown[] = [...scope.params];
@@ -185,8 +185,8 @@ export class RestaurantDeliveryService {
     if (!PermissionService.can(actor, 'restaurant.delivery.manage') && PermissionService.can(actor, 'restaurant.driver.own_orders.view')) {
       const driver = this.driverForActor(actor);
       if (!driver) return [];
-      clauses.push('(d.driver_id = ? OR d.driver_name = ?)');
-      params.push(driver.id, driver.name);
+      clauses.push('d.driver_id = ?');
+      params.push(driver.id);
     }
     if (status && status !== 'ALL') {
       clauses.push('d.status = ?');
@@ -228,12 +228,17 @@ export class RestaurantDeliveryService {
     if (!row) throw new Error('طلب التوصيل غير موجود.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
     if (!['NEW', 'ACCEPTED', 'PREPARING', 'READY'].includes(row.status)) throw new Error('لا يمكن تعيين سائق لطلب في هذه الحالة.');
+    const driver = this.db.query<{ id: string }>(
+      `SELECT id FROM restaurant_drivers WHERE branch_id = ? AND name = ? AND is_active = 1 LIMIT 1`,
+      [row.branchId, driverName.trim()]
+    )[0];
+    if (!driver) throw new Error('المندوب غير موجود أو غير نشط.');
     this.db.run(
-      `UPDATE restaurant_delivery_orders SET driver_name = ?, driver_phone = ?,
+      `UPDATE restaurant_delivery_orders SET driver_id = ?, driver_name = ?, driver_phone = ?,
          status = CASE WHEN status = 'NEW' THEN 'ACCEPTED' ELSE status END,
          assigned_at = COALESCE(assigned_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
-      [driverName.trim(), driverPhone?.trim() || null, deliveryId]
+      [driver.id, driverName.trim(), driverPhone?.trim() || null, deliveryId]
     );
   }
 
@@ -254,10 +259,10 @@ export class RestaurantDeliveryService {
     this.branchAccess.requireBranchAccess(row.branchId, actor);
     if (isDriver) {
       const driver = this.db.query<{ id: string; name: string }>(
-        `SELECT id, name FROM restaurant_drivers WHERE branch_id = ? AND (name = ? OR id = ?)`,
-        [row.branchId, actor.fullName, actor.id]
+        `SELECT id, name FROM restaurant_drivers WHERE branch_id = ? AND user_id = ?`,
+        [row.branchId, actor.id]
       )[0];
-      if (!driver || (row.driverId !== driver.id && row.driverName !== driver.name)) {
+      if (!driver || row.driverId !== driver.id) {
         throw new Error('يمكن للسائق تحديث حالة طلباته المسندة إليه فقط.');
       }
       if ((status === 'DELIVERED' || status === 'FAILED') && !PermissionService.can(actor, 'restaurant.driver.own_orders.proof')) {
@@ -296,7 +301,9 @@ export class RestaurantDeliveryService {
       const orderId = this.db.query<{ orderId: string }>(
         `SELECT order_id AS orderId FROM restaurant_delivery_orders WHERE id = ?`, [deliveryId]
       )[0]?.orderId;
-      if (orderId) new RestaurantService().startDeliveryOrderPreparation(orderId);
+      if (orderId && (isManager || PermissionService.can(actor, 'restaurant.kitchen.manage'))) {
+        new RestaurantService().startDeliveryOrderPreparation(orderId);
+      }
     }
   }
 
@@ -335,20 +342,20 @@ export class RestaurantDeliveryService {
     ]);
     const scope = this.branchAccess.sqlScope('dr.branch_id', undefined, actor);
     return this.db.query<any>(
-      `SELECT dr.id, dr.branch_id AS branchId, dr.name, dr.phone, dr.vehicle, dr.status,
+      `SELECT dr.id, dr.branch_id AS branchId, dr.user_id AS userId, dr.name, dr.phone, dr.vehicle, dr.status,
               dr.is_active AS isActive, dr.shift_started_at AS shiftStartedAt,
         (SELECT COUNT(*) FROM restaurant_delivery_orders d
-           WHERE (d.driver_id = dr.id OR (d.driver_id IS NULL AND d.driver_name = dr.name))
+           WHERE d.driver_id = dr.id
              AND d.status IN ('ACCEPTED','PREPARING','READY','OUT_FOR_DELIVERY')) AS currentOrders,
         (SELECT COUNT(*) FROM restaurant_delivery_orders d
-           WHERE (d.driver_id = dr.id OR (d.driver_id IS NULL AND d.driver_name = dr.name))
+           WHERE d.driver_id = dr.id
              AND d.status = 'DELIVERED') AS completedOrders,
         (SELECT COALESCE(SUM(
             (SELECT COALESCE(SUM(ii.quantity * ii.unit_price_minor), 0) FROM restaurant_order_items ii
               WHERE ii.order_id = o.id AND ii.kitchen_status != 'VOID')
             - o.discount_minor + o.service_charge_minor + o.tax_minor + o.delivery_fee_minor), 0)
            FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id
-           WHERE (d.driver_id = dr.id OR (d.driver_id IS NULL AND d.driver_name = dr.name))
+           WHERE d.driver_id = dr.id
              AND d.status = 'DELIVERED') AS collectedMinor,
         (SELECT COALESCE(SUM(amount_minor), 0) FROM restaurant_driver_ledger l
            WHERE l.driver_id = dr.id AND l.entry_type = 'CUSTODY') AS custodyMinor,
@@ -363,7 +370,7 @@ export class RestaurantDeliveryService {
       const custody = major(r.custodyMinor);
       const cashSettled = major(r.settledMinor);
       return {
-        id: r.id, branchId: r.branchId, name: r.name, phone: r.phone ?? null,
+        id: r.id, branchId: r.branchId, userId: r.userId ?? null, name: r.name, phone: r.phone ?? null,
         vehicle: r.vehicle, status: r.status, isActive: r.isActive === 1,
         shiftStartedAt: r.shiftStartedAt ?? null,
         currentOrders: Number(r.currentOrders), completedOrders: Number(r.completedOrders),
@@ -374,24 +381,36 @@ export class RestaurantDeliveryService {
   }
 
   public saveDriver(input: {
-    id?: string; name: string; phone?: string; vehicle?: RestaurantDriverVehicle; isActive?: boolean;
+    id?: string; name: string; phone?: string; userId?: string | null; vehicle?: RestaurantDriverVehicle; isActive?: boolean;
   }): RestaurantDriver {
     const actor = this.requireAny(['restaurant.drivers.manage', 'restaurant.delivery.manage']);
     const name = input.name.trim();
     if (!name) throw new Error('اسم المندوب مطلوب.');
+    const userId = input.userId?.trim() || null;
+    if (userId) {
+      const user = this.db.query<{ id: string }>(
+        `SELECT id FROM users WHERE id = ? AND is_active = 1`, [userId]
+      )[0];
+      if (!user) throw new Error('حساب المستخدم المرتبط بالمندوب غير موجود أو غير نشط.');
+      const used = this.db.query<{ id: string }>(
+        `SELECT id FROM restaurant_drivers WHERE user_id = ? AND id != ? LIMIT 1`,
+        [userId, input.id ?? '']
+      )[0];
+      if (used) throw new Error('حساب المستخدم مرتبط بمندوب آخر بالفعل.');
+    }
     const vehicle = input.vehicle ?? 'MOTORCYCLE';
     let id = input.id;
     if (id) {
       const row = this.requireDriver(id, actor);
       this.db.run(
-        `UPDATE restaurant_drivers SET name = ?, phone = ?, vehicle = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        [name, input.phone?.trim() || null, vehicle, input.isActive === false ? 0 : 1, row.id]
+        `UPDATE restaurant_drivers SET name = ?, phone = ?, user_id = ?, vehicle = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [name, input.phone?.trim() || null, userId, vehicle, input.isActive === false ? 0 : 1, row.id]
       );
     } else {
       id = `rdr_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       this.db.run(
-        `INSERT INTO restaurant_drivers (id, branch_id, name, phone, vehicle) VALUES (?, ?, ?, ?, ?)`,
-        [id, this.branchAccess.getDefaultAccessibleBranchId(actor), name, input.phone?.trim() || null, vehicle]
+        `INSERT INTO restaurant_drivers (id, branch_id, name, phone, user_id, vehicle) VALUES (?, ?, ?, ?, ?, ?)`,
+        [id, this.branchAccess.getDefaultAccessibleBranchId(actor), name, input.phone?.trim() || null, userId, vehicle]
       );
     }
     return this.getDrivers().find((d) => d.id === id)!;

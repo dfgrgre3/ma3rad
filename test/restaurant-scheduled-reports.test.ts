@@ -41,6 +41,19 @@ test('schedule, run due once, and read the stored snapshot', async () => {
   assert.equal(data.columns.length > 0, true);
   const manual = svc.runNow(id);
   assert.ok(svc.getRun(manual));
+  db.run(
+    `INSERT INTO restaurant_report_schedules
+     (id, branch_id, report_key, title, frequency, next_run_date, is_active)
+     VALUES (?, ?, 'unknown_report', 'تقرير غير صالح', 'DAILY', '2000-01-01', 1)`,
+    [`rrs_bad_${Date.now()}`, db.query<{ id: string }>(`SELECT id FROM branches ORDER BY id LIMIT 1`)[0].id]
+  );
+  assert.equal(svc.runDue(), 0);
+  assert.equal(
+    db.query<{ nextRunDate: string }>(
+      `SELECT next_run_date AS nextRunDate FROM restaurant_report_schedules WHERE id LIKE 'rrs_bad_%' LIMIT 1`
+    )[0].nextRunDate,
+    '2000-01-01'
+  );
   svc.setScheduleActive(id, false);
   db.run(`UPDATE restaurant_report_schedules SET next_run_date = '2000-01-01' WHERE id = ?`, [id]);
   assert.equal(svc.runDue(), 0); // inactive

@@ -122,6 +122,9 @@ export class StockPolicyService {
     if (!this.canOverrideStock()) {
       throw new Error('ليس لديك صلاحية تجاوز نقص المخزون');
     }
+    if (!input.reason?.trim()) {
+      throw new Error('سبب تجاوز نقص المخزون مطلوب.');
+    }
 
     const id = `override_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
 

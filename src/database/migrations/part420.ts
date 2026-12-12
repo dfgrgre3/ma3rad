@@ -1,3 +1,4 @@
+import { addColumn } from './support';
 import type { Migration } from './support';
 
 /** Migration 420: restaurant food-safety records and specialised equipment maintenance. */
@@ -95,7 +96,8 @@ export const MIGRATION_420_RESTAURANT_FOOD_SAFETY_AND_EQUIPMENT: Migration = {
         purchased_at TEXT,
         notes TEXT,
         created_by TEXT,
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
       CREATE INDEX IF NOT EXISTS idx_rest_equipment_branch ON restaurant_equipment(branch_id, status);
 
@@ -145,5 +147,6 @@ export const MIGRATION_420_RESTAURANT_FOOD_SAFETY_AND_EQUIPMENT: Migration = {
       );
       CREATE INDEX IF NOT EXISTS idx_rest_spare_parts_branch ON restaurant_spare_parts(branch_id);
     `);
+    addColumn(db, 'restaurant_equipment', 'updated_at', 'TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP');
   },
 };

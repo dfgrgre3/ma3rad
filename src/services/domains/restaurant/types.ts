@@ -302,8 +302,10 @@ export interface RestaurantOrder {
 export interface RestaurantOrderItemInput {
   productId: string;
   menuItemId?: string;
+  sizeId?: string;
   quantity: number;
   unitPrice?: number;
+  priceChangeReason?: string;
   /** Line discount in major currency units (applied once per line, not per unit). */
   discount?: number;
   notes?: string;
@@ -386,6 +388,7 @@ export type RestaurantDriverStatus = 'AVAILABLE' | 'BUSY' | 'OFF_SHIFT';
 export interface RestaurantDriver {
   id: string;
   branchId: string;
+  userId: string | null;
   name: string;
   phone: string | null;
   vehicle: RestaurantDriverVehicle;

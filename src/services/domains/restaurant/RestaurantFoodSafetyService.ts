@@ -108,7 +108,10 @@ export class RestaurantFoodSafetyService {
     const actor = this.requirePermission('restaurant.kitchen.manage');
     if (!input.source?.trim()) throw new Error('مصدر العينة مطلوب.');
     const ph = input.ph ?? null;
-    const passed = !(ph != null && (ph < 6.5 || ph > 8.5)) && !(input.chlorine != null && (input.chlorine < 0.2 || input.chlorine > 5));
+    const turbidity = input.turbidity ?? null;
+    const passed = !(ph != null && (ph < 6.5 || ph > 8.5))
+      && !(input.chlorine != null && (input.chlorine < 0.2 || input.chlorine > 5))
+      && !(turbidity != null && (turbidity < 0 || turbidity > 5));
     if (!passed && !input.correctiveAction?.trim()) throw new Error('الإجراء التصحيحي مطلوب عند عدم مطابقة العينة.');
     const logId = id('wql');
     this.db.run(
@@ -226,7 +229,11 @@ export class RestaurantFoodSafetyService {
   }
 
   /** Finds every lot-linked receiving record and the incidents that reference it. */
-  public traceLot(lotNumber: string): { receiving: ReceivingLog[]; incidents: FoodSafetyIncident[] } {
+  public traceLot(lotNumber: string): {
+    receiving: ReceivingLog[];
+    incidents: FoodSafetyIncident[];
+    inventoryBatches: Array<{ id: string; productId: string; productName: string; warehouseId: string; batchNumber: string; quantityRemaining: number }>;
+  } {
     this.requirePermission('restaurant.view');
     const s = this.scope();
     const receiving = this.db.query<any>(
@@ -239,6 +246,21 @@ export class RestaurantFoodSafetyService {
               affected_item AS affectedItem, action_taken AS actionTaken, status, closed_at AS closedAt, recorded_at AS recordedAt
        FROM restaurant_food_safety_incidents WHERE ${s.clause} AND affected_lot = ? ORDER BY recorded_at DESC`, [...s.params, lotNumber]
     );
-    return { receiving, incidents };
+    const inventoryBatches = this.db.query<any>(
+      `SELECT pb.id, pb.product_id AS productId, p.name AS productName,
+              pb.warehouse_id AS warehouseId, pb.batch_number AS batchNumber,
+              COALESCE(pb.quantity_remaining_m2, 0) AS quantityRemaining
+       FROM product_batches pb
+       LEFT JOIN products p ON p.id = pb.product_id
+       WHERE pb.batch_number = ?`, [lotNumber]
+    ).map((row: any) => ({
+      id: row.id,
+      productId: row.productId,
+      productName: row.productName ?? '',
+      warehouseId: row.warehouseId,
+      batchNumber: row.batchNumber,
+      quantityRemaining: Number(row.quantityRemaining) || 0,
+    }));
+    return { receiving, incidents, inventoryBatches };
   }
 }

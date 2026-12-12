@@ -17,6 +17,24 @@ async function setup() {
   admin.securityKeySetupRequired = false;
   AuthService.setCurrentUser(admin);
   ModuleRegistryService.setEnabledModules(['restaurant', 'sales', 'inventory', 'customers'], admin, 'driver permissions test');
+  const driverRoleDef = (restaurantProfile as any).permissions?.roles?.find((r: any) => r.role === 'RESTAURANT_DRIVER');
+  if (driverRoleDef) {
+    db.run(
+      `INSERT OR IGNORE INTO roles (id, code, name, description, is_system)
+       VALUES (?, ?, ?, '', 1)`,
+      ['role_restaurant_driver', 'RESTAURANT_DRIVER', 'السائق']
+    );
+    for (const permission of driverRoleDef.permissions as string[]) {
+      db.run(
+        `INSERT OR IGNORE INTO role_permissions (role_code, permission_code) VALUES (?, ?)`,
+        ['RESTAURANT_DRIVER', permission]
+      );
+    }
+    db.run(
+      `INSERT OR IGNORE INTO role_permissions (role_code, permission_code) VALUES (?, ?)`,
+      ['RESTAURANT_DRIVER', 'branches.access_all']
+    );
+  }
   return db;
 }
 
@@ -85,5 +103,88 @@ test('driver cannot create a driver settlement', async () => {
     () => service.createDriverSettlement({ driverName: 'سائق اختبار', periodFrom: '2026-01-01', periodTo: '2026-01-31' }),
     /صلاحية|permission/i
   );
+  AuthService.setCurrentUser(admin);
+});
+
+test('cashier profile has separate permissions for line discounts and manual prices', async () => {
+  await setup();
+  const roles = (restaurantProfile as any).permissions?.roles ?? [];
+  const cashier = roles.find((r: any) => r.role === 'RESTAURANT_CASHIER');
+  assert.ok(cashier, 'RESTAURANT_CASHIER role must exist');
+  assert.ok(cashier.permissions.includes('restaurant.discounts.apply'));
+  assert.ok(cashier.permissions.includes('restaurant.item.price_change'));
+});
+
+test('driver sees only assigned deliveries and cannot update another driver delivery', async () => {
+  const db = await setup();
+  const branch = db.query<{ id: string }>(`SELECT id FROM branches ORDER BY id LIMIT 1`)[0];
+  const customer = db.query<{ id: string }>(`SELECT id FROM customers ORDER BY id LIMIT 1`)[0];
+  const warehouse = db.query<{ id: string }>(`SELECT id FROM warehouses ORDER BY id LIMIT 1`)[0];
+  assert.ok(branch && customer && warehouse);
+
+  const suffix = Date.now();
+  const ownUserId = db.query<{ id: string }>(`SELECT id FROM users WHERE username = 'admin' LIMIT 1`)[0]?.id
+    ?? db.query<{ id: string }>(`SELECT id FROM users ORDER BY id LIMIT 1`)[0].id;
+  const otherUserId = `usr_other_driver_${suffix}`;
+  const ownDriverId = `rdr_own_${suffix}`;
+  const otherDriverId = `rdr_other_${suffix}`;
+  db.run(
+    `INSERT INTO restaurant_drivers (id, branch_id, name, phone, vehicle, user_id, is_active)
+     VALUES (?, ?, ?, NULL, 'MOTORCYCLE', ?, 1)`,
+    [ownDriverId, branch.id, 'سائق التطوير', ownUserId]
+  );
+  db.run(
+    `INSERT INTO restaurant_drivers (id, branch_id, name, phone, vehicle, user_id, is_active)
+     VALUES (?, ?, ?, NULL, 'MOTORCYCLE', ?, 1)`,
+    [otherDriverId, branch.id, 'سائق آخر', otherUserId]
+  );
+
+  const ownOrderId = `ord_own_${suffix}`;
+  const otherOrderId = `ord_other_${suffix}`;
+  for (const [orderId, number] of [[ownOrderId, `OWN-${suffix}`], [otherOrderId, `OTHER-${suffix}`]]) {
+    db.run(
+      `INSERT INTO restaurant_orders
+       (id, order_number, branch_id, customer_id, warehouse_id, service_mode, status, created_by)
+       VALUES (?, ?, ?, ?, ?, 'DELIVERY', 'OPEN', ?)`,
+      [orderId, number, branch.id, customer.id, warehouse.id, 'usr_test_admin']
+    );
+  }
+  db.run(
+    `INSERT INTO restaurant_delivery_orders (id, order_id, driver_id, driver_name, status)
+     VALUES (?, ?, ?, 'سائق التطوير', 'NEW')`,
+    [`rdo_own_${suffix}`, ownOrderId, ownDriverId]
+  );
+  db.run(
+    `INSERT INTO restaurant_delivery_orders (id, order_id, driver_id, driver_name, status)
+     VALUES (?, ?, ?, 'سائق آخر', 'NEW')`,
+    [`rdo_other_${suffix}`, otherOrderId, otherDriverId]
+  );
+
+  const admin = AuthService.getCurrentUser()!;
+  const driver = {
+    ...admin,
+    id: ownUserId,
+    username: `own_driver_${suffix}`,
+    fullName: 'سائق التطوير',
+    role: 'RESTAURANT_DRIVER' as any,
+  };
+  AuthService.setCurrentUser(driver);
+  const service = new RestaurantDeliveryService();
+
+  const visible = service.getDeliveryOrders('ALL');
+  assert.ok(visible.some((delivery) => delivery.id === `rdo_own_${suffix}`));
+  assert.ok(!visible.some((delivery) => delivery.id === `rdo_other_${suffix}`));
+
+  service.updateDeliveryStatus(`rdo_own_${suffix}`, 'ACCEPTED');
+  assert.throws(
+    () => service.updateDeliveryStatus(`rdo_other_${suffix}`, 'ACCEPTED'),
+    /مسندة إليه|صلاحية/
+  );
+
+  for (const status of ['PREPARING', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED'] as const) {
+    service.updateDeliveryStatus(`rdo_own_${suffix}`, status, status === 'DELIVERED' ? 'تم التسليم للعميل' : undefined);
+  }
+  const delivered = service.getDeliveryOrders('DELIVERED');
+  assert.ok(delivered.some((delivery) => delivery.id === `rdo_own_${suffix}`));
   AuthService.setCurrentUser(admin);
 });

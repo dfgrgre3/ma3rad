@@ -33,6 +33,7 @@ interface PosItemModalProps {
   price: string;
   onPrice: (v: string) => void;
   canEditPrice: boolean;
+  canDiscount: boolean;
   previewUnitPrice: number;
   previewTotal: number;
   isEdit: boolean;
@@ -156,15 +157,17 @@ export const PosItemModal: React.FC<PosItemModalProps> = (props) => {
               />
             </FormField>
           )}
-          <FormField label="خصم الصنف">
-            <input
-              type="number" min={0} step="0.01"
-              className="w-full rounded-lg border border-line px-2 py-1.5 text-sm"
-              value={props.discount || ''}
-              onChange={(e) => props.onDiscount(Math.max(0, Number(e.target.value) || 0))}
-              placeholder="0"
-            />
-          </FormField>
+          {props.canDiscount && (
+            <FormField label="خصم الصنف">
+              <input
+                type="number" min={0} step="0.01"
+                className="w-full rounded-lg border border-line px-2 py-1.5 text-sm"
+                value={props.discount || ''}
+                onChange={(e) => props.onDiscount(Math.max(0, Number(e.target.value) || 0))}
+                placeholder="0"
+              />
+            </FormField>
+          )}
         </div>
       </div>
 

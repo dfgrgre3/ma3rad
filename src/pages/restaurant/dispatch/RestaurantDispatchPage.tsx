@@ -21,7 +21,7 @@ import { usePermission } from '../../../hooks/domains/auth/usePermission';
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const VEHICLE_LABEL: Record<RestaurantDriverVehicle, string> = { MOTORCYCLE: 'دراجة نارية', CAR: 'سيارة', BICYCLE: 'دراجة هوائية', OTHER: 'أخرى' };
 const DRIVER_STATUS_LABEL = { AVAILABLE: 'متاح', BUSY: 'في توصيل', OFF_SHIFT: 'خارج الوردية' } as const;
-interface DriverForm { id?: string; name: string; phone: string; vehicle: RestaurantDriverVehicle; isActive: boolean }
+interface DriverForm { id?: string; name: string; phone: string; userId: string; vehicle: RestaurantDriverVehicle; isActive: boolean }
 interface LedgerForm { driverId: string; type: 'CUSTODY' | 'COLLECTION_SETTLEMENT'; amount: number; notes: string }
 const today = () => localDateString();
 
@@ -122,7 +122,7 @@ export const RestaurantDispatchPage: React.FC = () => {
               rows={shownSettlements.map((s) => ({ driver: s.driverName, period: `${s.periodFrom} → ${s.periodTo}`, orders: s.orderCount, amount: s.amount,
                 method: s.method === 'CASH' ? 'نقدي' : 'تحويل', status: s.status === 'SETTLED' ? 'مسددة' : 'معلقة' }))}
             />
-            {canDrivers && <Button size="sm" variant="primary" onClick={() => setDriverForm({ name: '', phone: '', vehicle: 'MOTORCYCLE', isActive: true })}><Plus className="ml-1 h-4 w-4" />إضافة مندوب</Button>}
+            {canDrivers && <Button size="sm" variant="primary" onClick={() => setDriverForm({ name: '', phone: '', userId: '', vehicle: 'MOTORCYCLE', isActive: true })}><Plus className="ml-1 h-4 w-4" />إضافة مندوب</Button>}
             {canSettle && <Button size="sm" onClick={() => setForm({ driverName: drivers[0]?.name ?? '', periodFrom: today(), periodTo: today(), method: 'CASH', notes: '' })}><Plus className="ml-1 h-4 w-4" />تسوية جديدة</Button>}
             <Button size="sm" variant="ghost" onClick={load}><RefreshCw className="h-4 w-4" /></Button>
           </div>
@@ -151,7 +151,7 @@ export const RestaurantDispatchPage: React.FC = () => {
               <div><div className="font-extrabold text-danger">{currency.format(d.balance)}</div><div className="text-muted">في ذمته</div></div>
             </div>
             <div className="mt-3 flex flex-wrap gap-1">
-              {canDrivers && <Button size="sm" variant="secondary" onClick={() => setDriverForm({ id: d.id, name: d.name, phone: d.phone ?? '', vehicle: d.vehicle, isActive: d.isActive })}>تعديل</Button>}
+              {canDrivers && <Button size="sm" variant="secondary" onClick={() => setDriverForm({ id: d.id, name: d.name, phone: d.phone ?? '', userId: d.userId ?? '', vehicle: d.vehicle, isActive: d.isActive })}>تعديل</Button>}
               {canAssign && d.isActive && d.status !== 'OFF_SHIFT' && <Button size="sm" variant="secondary" onClick={() => setAssignFor({ driverId: d.id, deliveryIds: [] })}>تعيين طلبات</Button>}
               {canDrivers && d.isActive && (d.status === 'OFF_SHIFT'
                 ? <Button size="sm" variant="primary" onClick={() => run(async () => await service.setDriverShift(d.id, true), 'بدأت الوردية.')}>بدء وردية</Button>
@@ -244,6 +244,7 @@ export const RestaurantDispatchPage: React.FC = () => {
           <div className="space-y-3">
             <FormField label="اسم المندوب" required><input className="w-full rounded-lg border px-2 py-1.5" value={driverForm.name} onChange={(e) => setDriverForm({ ...driverForm, name: e.target.value })} /></FormField>
             <FormField label="رقم الهاتف"><input className="w-full rounded-lg border px-2 py-1.5" value={driverForm.phone} onChange={(e) => setDriverForm({ ...driverForm, phone: e.target.value })} /></FormField>
+            <FormField label="معرف حساب المستخدم" hint="ربط ثابت يمنع اعتماد الاسم كهوية للسائق"><input className="w-full rounded-lg border px-2 py-1.5" value={driverForm.userId} onChange={(e) => setDriverForm({ ...driverForm, userId: e.target.value })} /></FormField>
             <FormField label="وسيلة النقل">
               <select className="w-full rounded-lg border px-2 py-1.5" value={driverForm.vehicle} onChange={(e) => setDriverForm({ ...driverForm, vehicle: e.target.value as RestaurantDriverVehicle })}>
                 {(Object.keys(VEHICLE_LABEL) as RestaurantDriverVehicle[]).map((v) => <option key={v} value={v}>{VEHICLE_LABEL[v]}</option>)}

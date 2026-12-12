@@ -179,6 +179,7 @@ export const BUSINESS_PERMISSIONS: PermissionDef[] = [
   // Discounts
   { code: 'restaurant.discounts.apply', name: 'تطبيق خصم على طلب مطعم', module: 'RESTAURANT' },
   { code: 'restaurant.discounts.approve', name: 'اعتماد خصومات المطعم الكبيرة', module: 'RESTAURANT' },
+  { code: 'restaurant.item.price_change', name: 'تغيير سعر صنف مطعم يدوياً', module: 'RESTAURANT' },
   // Menu, recipes & kitchen
   { code: 'restaurant.menu.view', name: 'عرض منيو المطعم', module: 'RESTAURANT' },
   { code: 'restaurant.menu.create', name: 'إضافة أصناف وفئات المنيو', module: 'RESTAURANT' },

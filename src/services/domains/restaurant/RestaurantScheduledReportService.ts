@@ -174,13 +174,33 @@ export class RestaurantScheduledReportService {
     let produced = 0;
     for (const s of due) {
       try {
-        // Advance first so a concurrent caller or a crash mid-way never produces the same run twice.
-        const claimed = this.db.query<{ n: number }>(`SELECT COUNT(*) AS n FROM restaurant_report_schedules WHERE id = ? AND next_run_date <= ?`, [s.id, localDateString(today)])[0]?.n;
+        const claimed = this.db.query<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM restaurant_report_schedules
+           WHERE id = ? AND is_active = 1 AND next_run_date <= ?`,
+          [s.id, localDateString(today)]
+        )[0]?.n;
         if (!claimed) continue;
-        this.db.run(`UPDATE restaurant_report_schedules SET next_run_date = ?, last_run_at = CURRENT_TIMESTAMP WHERE id = ?`, [nextRunDate(s.frequency, today), s.id]);
         this.generate(s.id, s.reportKey, s.title, s.frequency, actor, branch);
+        this.db.run(
+          `UPDATE restaurant_report_schedules
+           SET next_run_date = ?, last_run_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND is_active = 1`,
+          [nextRunDate(s.frequency, today), s.id]
+        );
         produced++;
-      } catch { /* one failing report (e.g. missing permission) must not block the others */ }
+      } catch (error) {
+        writeAuditLog({
+          userId: actor.id,
+          action: 'فشل تشغيل جدولة تقرير مطعم',
+          module: 'RESTAURANT',
+          recordId: s.id,
+          newValues: JSON.stringify({
+            reportKey: s.reportKey,
+            error: error instanceof Error ? error.message : 'خطأ غير معروف',
+          }),
+          source: 'RESTAURANT',
+        });
+      }
     }
     return produced;
   }

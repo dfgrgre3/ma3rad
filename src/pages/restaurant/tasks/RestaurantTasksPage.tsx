@@ -91,8 +91,13 @@ export const RestaurantTasksPage: React.FC = () => {
   useEffect(() => {
     if (!canManage) { load(); return; }
     // Daily series are materialised lazily: create today's occurrences, then load.
-    void Promise.resolve(service.generateRecurringTasks()).catch(() => 0).finally(() => load());
-  }, [load, canManage, service]);
+    void Promise.resolve(service.generateRecurringTasks())
+      .catch((error) => {
+        toast.error('تعذر إنشاء مهام التكرار', error instanceof Error ? error.message : undefined);
+        return 0;
+      })
+      .finally(() => load());
+  }, [load, canManage, service, toast]);
 
   const checklistItems = () => form.checklistText.split('\n').map((line) => line.trim()).filter(Boolean);
 

@@ -413,7 +413,8 @@ export const RestaurantPosPage: React.FC = () => {
         onDiscount={setModalDiscount}
         price={modalPrice}
         onPrice={setModalPrice}
-        canEditPrice={can('restaurant.orders.update')}
+        canEditPrice={can('restaurant.item.price_change')}
+        canDiscount={can('restaurant.discounts.apply')}
         previewUnitPrice={modalPreview.unitPrice}
         previewTotal={modalPreview.total}
         isEdit={!!(itemModal?.editItem || itemModal?.editCartKey)}

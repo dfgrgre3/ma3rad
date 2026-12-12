@@ -32,6 +32,8 @@ test('food safety records cover sanitation, water, receiving, incidents and lot 
 
   const water = s.addWaterQualityLog({ source: 'خزان رئيسي', ph: 7.2, chlorine: 0.5 });
   assert.equal(water.passed, true);
+  const cloudy = s.addWaterQualityLog({ source: 'خزان ثانوي', turbidity: 6, correctiveAction: 'إيقاف الخزان وتنظيفه' });
+  assert.equal(cloudy.passed, false);
   assert.throws(() => s.addWaterQualityLog({ source: 'خزان', ph: 9 }), /الإجراء التصحيحي/);
 
   assert.throws(() => s.addReceivingLog({ itemName: 'دجاج', condition: 'REJECTED' }), /سبب الرفض/);
@@ -59,6 +61,10 @@ test('equipment service manages register, calibration, contracts and low-stock s
   const equipment = s.saveEquipment({ name: 'ثلاجة主', equipmentType: 'تبريد', location: 'مطبخ', serialNumber: 'SN-1' });
   assert.equal(equipment.status, 'ACTIVE');
   assert.ok(s.getEquipment().some((e) => e.id === equipment.id));
+  s.saveEquipment({ id: equipment.id, name: 'ثلاجة مطبخ', equipmentType: 'تبريد', location: 'المطبخ الرئيسي', serialNumber: 'SN-1', status: 'REPAIR' });
+  const updated = s.getEquipment(true).find((e) => e.id === equipment.id);
+  assert.equal(updated?.name, 'ثلاجة مطبخ');
+  assert.equal(updated?.status, 'REPAIR');
 
   const cal = s.addCalibration({ equipmentId: equipment.id, nextDueDate: '2020-01-01', result: 'PASS' });
   assert.equal(cal.result, 'PASS');

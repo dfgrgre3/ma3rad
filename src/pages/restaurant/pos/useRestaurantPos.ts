@@ -897,7 +897,12 @@ export function useRestaurantPos() {
     setProcessing(true);
     let createInput: Record<string, unknown> | null = null;
     try {
-      const items = cartToItemInputs(lines);
+      const items = cartToItemInputs(lines).map((item) => ({
+        ...item,
+        unitPrice: can('restaurant.item.price_change') ? item.unitPrice : undefined,
+        priceChangeReason: can('restaurant.item.price_change') ? item.priceChangeReason : undefined,
+        discount: can('restaurant.discounts.apply') ? item.discount : undefined,
+      }));
       const hasDelivery = ORDER_TYPE_PROFILES[draft.mode].fields.includes('delivery');
       let updated: RestaurantOrder;
       if (order) {
@@ -924,6 +929,20 @@ export function useRestaurantPos() {
         updated = await routeRestaurant(restaurant, 'createOrder', createInput as unknown as Parameters<RestaurantService['createOrder']>[0]);
         if (draft.mode === 'DELIVERY' || draft.mode === 'CATERING') {
           try { await routeCall('restaurant.ensureDeliveryOrder', deliveryService, 'ensureDeliveryOrder', [updated.id]); } catch { /* optional */ }
+        }
+      }
+      for (const line of lines) {
+        if (line.stockOverride) {
+          stockPolicy.recordOverride({
+            orderId: updated.id,
+            menuItemId: line.menuItem.id,
+            menuItemName: line.menuItem.productName,
+            sizeId: line.sizeId ?? null,
+            quantity: line.quantity,
+            requiredStock: line.stockOverride.requiredStock,
+            availableStock: line.stockOverride.availableStock,
+            reason: line.stockOverride.reason,
+          });
         }
       }
       setOrder(updated);
@@ -1164,8 +1183,45 @@ export function useRestaurantPos() {
     return { modifiers, unitPrice, total: round2(unitPrice * qty - Math.max(0, modalDiscount || 0)) };
   }, [itemModal, modalGroups, modalMods, modalPrice, modalSizeId, modalTemp, modalQty, modalDiscount, draft.lines]);
 
-  const confirmItemModal = useCallback(async (sendToKitchen = false, keepOpen = false) => {
+  const confirmItemModal = useCallback(async (
+    sendToKitchen = false,
+    keepOpen = false,
+    approvedPriceReason?: string,
+    approvedStockOverride?: { reason: string; requiredStock: Record<string, number>; availableStock: Record<string, number> },
+  ) => {
     if (!itemModal) return;
+    if (modalDiscount > 0 && !can('restaurant.discounts.apply')) {
+      toast.error('ليست لديك صلاحية منح خصم للصنف');
+      return;
+    }
+    const baseOverride = modalPrice !== '' ? Number(modalPrice) : undefined;
+    const priceOverride = baseOverride !== undefined && Number.isFinite(baseOverride) && baseOverride >= 0
+      ? baseOverride
+      : undefined;
+    if (priceOverride !== undefined && !can('restaurant.item.price_change')) {
+      toast.error('ليست لديك صلاحية تغيير سعر الصنف');
+      return;
+    }
+    const selectedSize = itemModal.item.sizes.find((size) => size.id === modalSizeId);
+    const isCatalogSizePrice = !!selectedSize && priceOverride !== undefined
+      && Math.abs(priceOverride - selectedSize.price) < 0.001;
+    const isCatalogBasePrice = !selectedSize && priceOverride !== undefined
+      && Math.abs(priceOverride - itemModal.item.unitPrice) < 0.001;
+    const needsPriceReason = priceOverride !== undefined && !isCatalogSizePrice && !isCatalogBasePrice;
+    if (needsPriceReason && !approvedPriceReason?.trim()) {
+      setPromptDialog({
+        title: 'تغيير سعر الصنف',
+        label: 'سبب تغيير السعر',
+        placeholder: 'مثال: تسعير خاص للعميل',
+        required: true,
+        confirmLabel: 'اعتماد السبب',
+        onSubmit: async (reason) => {
+          setPromptDialog(null);
+          await confirmItemModal(sendToKitchen, keepOpen, reason);
+        },
+      });
+      return;
+    }
     if (itemModal.item.sizes.some((z) => z.isAvailable) && !itemModal.item.sizes.some((z) => z.id === modalSizeId && z.isAvailable)) {
       toast.error('اختر حجم الصنف');
       return;
@@ -1214,8 +1270,23 @@ export function useRestaurantPos() {
             case 'MANAGER_OVERRIDE':
               // Check if user can override
               if (stockPolicy.canOverrideStock()) {
-                toast.warning('مخزون المكونات غير كافٍ - سيتم تسجيل تجاوز', shortageMessage);
-                // Record override when order is saved
+                if (!approvedStockOverride) {
+                  setPromptDialog({
+                    title: 'تجاوز نقص المخزون',
+                    label: 'سبب التجاوز المفوض',
+                    placeholder: 'مثال: اعتماد مدير على توافر بديل',
+                    required: true,
+                    confirmLabel: 'اعتماد التجاوز',
+                    onSubmit: async (reason) => {
+                      setPromptDialog(null);
+                      const requiredStock = Object.fromEntries(check.shortages.map((x) => [x.productId, x.required]));
+                      const availableStock = Object.fromEntries(check.shortages.map((x) => [x.productId, x.available]));
+                      await confirmItemModal(sendToKitchen, keepOpen, approvedPriceReason, { reason, requiredStock, availableStock });
+                    },
+                  });
+                  return;
+                }
+                toast.warning('مخزون المكونات غير كافٍ - تم اعتماد تجاوز مسجل', shortageMessage);
               } else {
                 toast.error('لا يمكن إضافة الصنف: مخزون المكونات غير كافٍ (يتطلب صلاحية المدير)', shortageMessage);
                 return;
@@ -1223,13 +1294,21 @@ export function useRestaurantPos() {
               break;
           }
         }
-      } catch { /* stock check is advisory — never block the sale */ }
+      } catch {
+        if (policySettings.policy === 'BLOCK') {
+          toast.error('تعذر التحقق من مخزون المكونات', 'تم منع الإضافة لضمان الامتثال لسياسة حظر النقص');
+          return;
+        }
+        if (policySettings.policy === 'MANAGER_OVERRIDE') {
+          if (!stockPolicy.canOverrideStock()) {
+            toast.error('تعذر التحقق من مخزون المكونات ويتطلب تجاوزاً للمدير');
+            return;
+          }
+          toast.warning('تعذر التحقق من مخزون المكونات', 'تم السماح بتجاوز مفوض مسجل للصلاحية فقط');
+        }
+      }
     }
     const { modifiers } = modalPreview;
-    const baseOverride = modalPrice !== '' ? Number(modalPrice) : undefined;
-    const priceOverride = baseOverride !== undefined && Number.isFinite(baseOverride) && baseOverride >= 0
-      ? baseOverride
-      : undefined;
 
     if (itemModal.editItem) {
       if (!order) { setItemModal(null); return; }
@@ -1239,8 +1318,10 @@ export function useRestaurantPos() {
         const input = [{
           productId: itemModal.item.productId,
           menuItemId: itemModal.item.id,
+          sizeId: modalSizeId || undefined,
           quantity: modalQty,
           unitPrice: priceOverride,
+          priceChangeReason: approvedPriceReason,
           discount: modalDiscount || undefined,
           notes: modalNotes || undefined,
           seatNo: modalSeat === '' ? undefined : Number(modalSeat),
@@ -1248,6 +1329,18 @@ export function useRestaurantPos() {
           exclusions: modalExclusions.map((name) => ({ name })),
         }];
         const updated = await routeRestaurant(restaurant, 'replaceOrderItem', itemModal.editItem.id, input);
+        if (approvedStockOverride) {
+          stockPolicy.recordOverride({
+            orderId: updated.id,
+            menuItemId: itemModal.item.id,
+            menuItemName: itemModal.item.productName,
+            sizeId: modalSizeId || null,
+            quantity: modalQty,
+            requiredStock: approvedStockOverride.requiredStock,
+            availableStock: approvedStockOverride.availableStock,
+            reason: approvedStockOverride.reason,
+          });
+        }
         setOrder(updated);
         setItemModal(null);
         toast.success('تم تعديل الصنف');
@@ -1269,6 +1362,9 @@ export function useRestaurantPos() {
       seatNo: modalSeat === '' ? null : Number(modalSeat),
       discount: modalDiscount || 0,
       unitPrice: priceOverride,
+      priceChangeReason: approvedPriceReason,
+      sizeId: modalSizeId || undefined,
+      stockOverride: approvedStockOverride,
     };
     if (itemModal.editCartKey) {
       updateCartLine(itemModal.editCartKey, {
@@ -1279,6 +1375,9 @@ export function useRestaurantPos() {
         seatNo: modalSeat === '' ? null : Number(modalSeat),
         discount: modalDiscount || 0,
         unitPrice: priceOverride,
+        priceChangeReason: approvedPriceReason,
+        sizeId: modalSizeId || undefined,
+        stockOverride: approvedStockOverride,
       });
       setItemModal(null);
       toast.success('تم تعديل الصنف');
@@ -1294,7 +1393,7 @@ export function useRestaurantPos() {
     addCartLine(line);
     if (!keepOpen) setItemModal(null);
     toast.success(`أُضيف ${itemModal.item.productName} للسلة`);
-  }, [itemModal, modalTemp, modalGroups, modalMods, modalPreview, modalQty, modalNotes, modalExclusions, modalSeat, modalDiscount, modalPrice, modalSizeId, recipeService, order, restaurant, addCartLine, updateCartLine, toast, sendLinesToOrder]);
+  }, [itemModal, modalTemp, modalGroups, modalMods, modalPreview, modalQty, modalNotes, modalExclusions, modalSeat, modalDiscount, modalPrice, modalSizeId, recipeService, order, restaurant, stockPolicy, can, setPromptDialog, addCartLine, updateCartLine, toast, sendLinesToOrder]);
 
   // ── Catalog quick actions ────────────────────────────────────────────────
 
@@ -1309,11 +1408,26 @@ export function useRestaurantPos() {
         `${x.productName}: المطلوب ${Number(x.required.toFixed(2))} — المتاح ${Number(x.available.toFixed(2))}`).join('، ');
       if (policySettings.policy === 'WARN') { toast.warning('مخزون المكونات غير كافٍ', msg); return true; }
       if (policySettings.policy === 'MANAGER_OVERRIDE' && stockPolicy.canOverrideStock()) {
-        toast.warning('مخزون المكونات غير كافٍ - سيتم تسجيل تجاوز', msg); return true;
+        toast.error('يتطلب تسجيل سبب واضح لتجاوز نقص المخزون'); return false;
       }
       toast.error('لا يمكن إضافة الصنف: مخزون المكونات غير كافٍ', msg);
       return false;
-    } catch { return true; /* advisory */ }
+    } catch {
+      if (policySettings.policy === 'BLOCK') {
+        toast.error('تعذر التحقق من مخزون المكونات', 'تم منع الإضافة لضمان الامتثال لسياسة حظر النقص');
+        return false;
+      }
+      if (policySettings.policy === 'MANAGER_OVERRIDE') {
+        if (!stockPolicy.canOverrideStock()) {
+          toast.error('تعذر التحقق من مخزون المكونات ويتطلب تجاوزاً للمدير');
+          return false;
+        }
+        toast.error('تعذر التحقق من مخزون المكونات', 'يتطلب سبب تجاوز مفوض ولا يمكن المتابعة.');
+        return false;
+      }
+      toast.warning('تعذر التحقق من مخزون المكونات', 'سياسة التحذير سمحت بالإضافة');
+      return true;
+    }
   }, [stockPolicy, recipeService, toast]);
 
   /** Why an item cannot be sold now (menu flags or short ingredients), or null. */
@@ -1335,6 +1449,54 @@ export function useRestaurantPos() {
     const base = unavailableReason(item);
     if (base) { toast.error(`${item.productName} غير متاح`, base); return; }
     if (hasMandatoryChoices(item, groupsForItem(item, groups))) { openItemModal(item); return; }
+    const quickPolicy = stockPolicy.getSettings();
+    if (quickPolicy.enabled && quickPolicy.policy === 'MANAGER_OVERRIDE') {
+      try {
+        const check = recipeService.checkIngredientStock(item.id, null, 1);
+        if (!check.ok && stockPolicy.canOverrideStock()) {
+          setPromptDialog({
+            title: 'تجاوز نقص المخزون',
+            label: 'سبب التجاوز المفوض',
+            required: true,
+            confirmLabel: 'اعتماد التجاوز والإضافة',
+            onSubmit: (reason) => {
+              setPromptDialog(null);
+              const modifiers: PosModifierSelection[] = [];
+              const itemGroups = groupsForItem(item, groups);
+              for (const g of itemGroups) {
+                let taken = 0;
+                for (const m of g.modifiers) {
+                  if (m.isDefault && m.isActive) {
+                    const free = taken < (g.freeSelectCount ?? 0);
+                    taken += 1;
+                    modifiers.push({
+                      modifierId: m.id,
+                      name: m.name,
+                      priceMinor: free ? 0 : m.priceMinor,
+                    });
+                  }
+                }
+              }
+              addCartLine({
+                key: nextLineKey(), menuItem: item, quantity: 1, modifiers,
+                notes: '', seatNo: null, discount: 0,
+                sizeId: undefined,
+                stockOverride: {
+                  reason,
+                  requiredStock: Object.fromEntries(check.shortages.map((x) => [x.productId, x.required])),
+                  availableStock: Object.fromEntries(check.shortages.map((x) => [x.productId, x.available])),
+                },
+              });
+              toast.success(`أُضيف ${item.productName} للسلة`);
+            },
+          });
+          return;
+        }
+      } catch {
+        toast.error('تعذر التحقق من مخزون المكونات');
+        return;
+      }
+    }
     if (!stockGate(item, null, 1)) return;
     // Default options (e.g. a standard syrup) are part of a plain one-tap add.
     const itemGroups = groupsForItem(item, groups);
@@ -1352,7 +1514,7 @@ export function useRestaurantPos() {
     }
     addCartLine({ key: nextLineKey(), menuItem: item, quantity: 1, modifiers, notes: '', seatNo: null, discount: 0 });
     toast.success(`أُضيف ${item.productName} للسلة`);
-  }, [groups, openItemModal, stockGate, addCartLine, toast]);
+  }, [groups, openItemModal, stockGate, stockPolicy, recipeService, setPromptDialog, addCartLine, toast]);
 
   const showItemAvailability = useCallback((item: RestaurantMenuItem) => {
     const reason = itemUnavailableReason(item);
