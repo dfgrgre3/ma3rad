@@ -471,9 +471,17 @@ export class MaterialIssueService {
       // Handle FIFO costing
       const fifoEnabled = InventoryCostingService.costingMethod(txDb) === 'FIFO';
       if (fifoEnabled) {
-        const fifoPlan = InventoryCostingService.planFifo(txDb, item.productId, issue.warehouseId, item.quantityM2);
-        if (fifoPlan) {
-          InventoryCostingService.consumeFifo(txDb, transactionId, fifoPlan);
+        try {
+          const fifoPlan = InventoryCostingService.planFifo(txDb, item.productId, issue.warehouseId, item.quantityM2);
+          if (fifoPlan) {
+            InventoryCostingService.consumeFifo(txDb, transactionId, fifoPlan);
+          }
+        } catch (e) {
+          const layerCount = txDb.query<{ c: number }>(
+            `SELECT COUNT(*) AS c FROM inventory_cost_layers WHERE product_id = ? AND warehouse_id = ?`,
+            [item.productId, issue.warehouseId]
+          )[0]?.c ?? 0;
+          if (layerCount > 0) throw e;
         }
       }
 

@@ -328,6 +328,7 @@ export class RestaurantRecipeService {
    */
   public checkIngredientStock(
     menuItemId: string, sizeId: string | null, quantity: number, warehouseId?: string, modifierIds?: string[],
+    excludedProductIds?: string[],
   ): IngredientStockCheck {
     const actor = this.requirePermission('restaurant.view');
     const recipe = this.getRecipesWithCost({ menuItemId, onlyActive: true })[0];
@@ -368,6 +369,7 @@ export class RestaurantRecipeService {
     const shortages: IngredientStockCheck['shortages'] = [];
     let servings = Number.POSITIVE_INFINITY;
     for (const l of lines) {
+      if ((excludedProductIds ?? []).includes(l.productId)) continue;
       const productUnit = this.db.query<{ baseUnit: string | null }>(
         `SELECT base_unit AS baseUnit FROM products WHERE id = ?`,
         [l.productId]
@@ -389,7 +391,13 @@ export class RestaurantRecipeService {
         if (tracked) {
           try {
             const lot = this.db.query<{ q: number }>(
-              `SELECT COALESCE(SUM(l.quantity_remaining), 0) AS q
+              `SELECT COALESCE(SUM(l.quantity_remaining), 0)
+                    - COALESCE(SUM((
+                      SELECT SUM(sr.quantity_m2)
+                      FROM stock_reservations sr
+                      WHERE sr.status = 'ACTIVE' AND sr.product_id = l.product_id
+                        AND sr.warehouse_id = l.warehouse_id AND sr.lot_id = l.id
+                    )), 0) AS q
                FROM product_expiry_lots l
                WHERE l.product_id = ?
                  AND l.expiry_date >= ?
@@ -493,27 +501,75 @@ export class RestaurantRecipeService {
          FROM warehouse_stock WHERE product_id = ? AND warehouse_id = ?`,
         [productId, args.warehouseId]
       )[0];
-      const available = stock ? Number(stock.quantity) - Number(stock.reserved) : 0;
       const quantity = line.quantity;
+      const requestedQuantity = quantity;
+      const tracked = db.query<{ trackExpiry: number }>(
+        `SELECT COALESCE(track_expiry, 0) AS trackExpiry FROM products WHERE id = ?`,
+        [productId]
+      )[0]?.trackExpiry === 1;
+      let available = stock ? Number(stock.quantity) - Number(stock.reserved) : 0;
+      const lotAllocations: Array<{ lotId: string | null; quantity: number }> = [];
+      if (tracked) {
+        available = 0;
+        const lots = db.query<{ lotId: string; remaining: number }>(
+          `SELECT l.id AS lotId,
+                  l.quantity_remaining - COALESCE((
+                    SELECT SUM(sr.quantity_m2)
+                    FROM stock_reservations sr
+                    WHERE sr.status = 'ACTIVE' AND sr.product_id = l.product_id
+                      AND sr.warehouse_id = l.warehouse_id AND sr.lot_id = l.id
+                  ), 0) AS remaining
+           FROM product_expiry_lots l
+           WHERE l.product_id = ? AND l.warehouse_id = ?
+             AND l.expiry_date >= ? AND l.quantity_remaining > 0
+             AND NOT EXISTS (
+               SELECT 1 FROM restaurant_lot_quarantine q
+               WHERE q.lot_id = l.id AND q.status IN ('HELD','DISPOSAL_PENDING')
+             )
+           ORDER BY l.expiry_date ASC, l.received_date ASC, l.id ASC`,
+          [productId, args.warehouseId, localDateString()]
+        );
+        for (const lot of lots) {
+          const remaining = Math.max(0, Number(lot.remaining));
+          available += remaining;
+          const take = Math.min(requestedQuantity - lotAllocations.reduce((s, a) => s + a.quantity, 0), remaining);
+          if (take > 1e-9) lotAllocations.push({ lotId: lot.lotId, quantity: take });
+        }
+      }
       // In strict mode (BLOCK policy), reject if insufficient available stock
       if (strict && (!stock || available + 1e-9 < quantity)) {
         throw new Error(`تعذر حجز مكون «${line.productName}» ذريًا: الرصيد المتاح ${available} والمطلوب ${line.quantity}.`);
       }
-      // In WARN/MANAGER_OVERRIDE mode, always reserve the full required quantity
-      // This ensures reservation matches consumption at billing time
-      if (!(quantity > 0)) continue;
-      const reservationId = `res_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-      db.run(
-        `INSERT INTO stock_reservations
-         (id, product_id, warehouse_id, quantity_m2, reference_type, reference_id, order_item_id, status, notes, created_by, created_at)
-         VALUES (?, ?, ?, ?, 'ORDER', ?, ?, 'ACTIVE', ?, ?, ?)`,
-        [reservationId, productId, args.warehouseId, quantity, args.orderId, args.orderItemId,
-          `حجز مكونات صنف طلب مطعم`, AuthService.requireAuth().id, new Date().toISOString()]
-      );
+      const reserveQuantity = strict ? requestedQuantity : Math.min(requestedQuantity, available);
+      let allocations: Array<{ lotId: string | null; quantity: number }>;
+      if (tracked) {
+        allocations = [];
+        let left = reserveQuantity;
+        for (const allocation of lotAllocations) {
+          const take = Math.min(left, allocation.quantity);
+          if (take > 0) allocations.push({ lotId: allocation.lotId, quantity: take });
+          left = Math.max(0, left - take);
+          if (left <= 1e-9) break;
+        }
+      } else {
+        allocations = reserveQuantity > 0 ? [{ lotId: null, quantity: reserveQuantity }] : [];
+      }
+      if (!(reserveQuantity > 0)) continue;
+      for (const allocation of allocations) {
+        if (!(allocation.quantity > 0)) continue;
+        const reservationId = `res_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+        db.run(
+          `INSERT INTO stock_reservations
+           (id, product_id, warehouse_id, quantity_m2, reference_type, reference_id, order_item_id, lot_id, status, notes, created_by, created_at)
+           VALUES (?, ?, ?, ?, 'ORDER', ?, ?, ?, 'ACTIVE', ?, ?, ?)`,
+          [reservationId, productId, args.warehouseId, allocation.quantity, args.orderId, args.orderItemId,
+            allocation.lotId, `حجز مكونات صنف طلب مطعم`, AuthService.requireAuth().id, new Date().toISOString()]
+        );
+      }
       db.run(
         `UPDATE warehouse_stock SET reserved_m2 = reserved_m2 + ?, last_updated = CURRENT_TIMESTAMP
          WHERE product_id = ? AND warehouse_id = ?`,
-        [quantity, productId, args.warehouseId]
+        [reserveQuantity, productId, args.warehouseId]
       );
     }
   }
@@ -705,21 +761,28 @@ export class RestaurantRecipeService {
       const billedIds = args.items.map((item) => item.id);
       const coveredReservationIds = this.reservationIdsForBilledLines(args.orderId, billedIds);
 
-      // Read actual reservation quantities per product for the billed items
-      const reservationQuantities = new Map<string, { productName: string; quantity: number }>();
+      // Reservations are kept per billed line. Never merge a burger's cheese into a pizza's
+      // combined demand and then reuse the same quantity for the pizza again.
+      const reservationQuantitiesByItem = new Map<string, Map<string, { productName: string; quantity: number }>>();
       if (coveredReservationIds.length > 0) {
         const placeholders = coveredReservationIds.map(() => '?').join(',');
-        const reservations = this.db.query<{ productId: string; productName: string; quantity: number }>(
-          `SELECT sr.product_id AS productId, p.name AS productName, sr.quantity_m2 AS quantity
+        const reservations = this.db.query<{ orderItemId: string | null; productId: string; productName: string; quantity: number }>(
+          `SELECT sr.order_item_id AS orderItemId, sr.product_id AS productId, p.name AS productName, sr.quantity_m2 AS quantity
            FROM stock_reservations sr
            JOIN products p ON p.id = sr.product_id
            WHERE sr.id IN (${placeholders}) AND sr.status = 'ACTIVE'`,
           coveredReservationIds
         );
         for (const r of reservations) {
-          const current = reservationQuantities.get(r.productId);
+          if (!r.orderItemId) continue;
+          let lineReservations = reservationQuantitiesByItem.get(r.orderItemId);
+          if (!lineReservations) {
+            lineReservations = new Map();
+            reservationQuantitiesByItem.set(r.orderItemId, lineReservations);
+          }
+          const current = lineReservations.get(r.productId);
           if (current) current.quantity += r.quantity;
-          else reservationQuantities.set(r.productId, { productName: r.productName, quantity: r.quantity });
+          else lineReservations.set(r.productId, { productName: r.productName, quantity: r.quantity });
         }
       }
 
@@ -784,14 +847,13 @@ export class RestaurantRecipeService {
           }
         }
 
-        // Merge: prefer reservation quantities for products that have them; fall back to recipe demand
+        const reservationQuantities = reservationQuantitiesByItem.get(item.id) ?? new Map();
+        // Merge only this line's reservations with this line's recipe demand.
         const combinedLines: FailedRecipeConsumption['lines'] = [];
         const allProductIds = new Set([...reservationQuantities.keys(), ...recipeDemand.keys()]);
         for (const productId of allProductIds) {
           const reserved = reservationQuantities.get(productId);
           const demanded = recipeDemand.get(productId);
-          // Use reservation quantity if available, otherwise use recipe demand
-          // This ensures we only issue what was actually reserved (respecting WARN/OVERRIDE partial reservations)
           const quantity = reserved?.quantity ?? demanded?.quantity ?? 0;
           if (quantity > 0) {
             combinedLines.push({
@@ -799,23 +861,9 @@ export class RestaurantRecipeService {
               productName: reserved?.productName ?? demanded?.productName ?? productId,
               quantity,
             });
-            // Remove from reservationQuantities so we don't double-count across items
-            if (reserved) reservationQuantities.delete(productId);
           }
         }
         if (combinedLines.length > 0) entries.push({ itemId: item.id, productId: item.productId, quantity: item.quantity, lines: combinedLines });
-      }
-
-      // Any remaining reservation quantities not matched to billed items (shouldn't happen but handle gracefully)
-      for (const [productId, { productName, quantity }] of reservationQuantities) {
-        if (quantity > 0) {
-          entries.push({
-            itemId: 'reservation-only',
-            productId,
-            quantity: 0,
-            lines: [{ productId, productName, quantity }],
-          });
-        }
       }
 
       if (entries.length === 0) {
@@ -829,18 +877,36 @@ export class RestaurantRecipeService {
         return { deducted: 0, failed: 0 };
       }
       try {
-        const issue = new MaterialIssueService().postSystemIssue({
-          requestorType: 'SALES', requestorId: args.orderId, requestorName: `طلب مطعم ${args.orderNumber}`,
-          warehouseId: args.warehouseId,
-          items: entries.flatMap((e) => e.lines.map((l) => ({ productId: l.productId, quantity: l.quantity }))),
-          notes: `خصم مكونات الوصفات — فاتورة طلب مطعم ${args.orderNumber}`,
-          coveredReservationIds,
+        this.db.executeFinancialTransaction((txDb) => {
+          entries.forEach((e) => this.insertConsumption(args, e, 'FAILED', null, 'جارٍ تثبيت خصم مكونات الوصفة.'));
+          const issue = new MaterialIssueService().postSystemIssue({
+            requestorType: 'SALES', requestorId: args.orderId, requestorName: `طلب مطعم ${args.orderNumber}`,
+            warehouseId: args.warehouseId,
+            items: entries.flatMap((e) => e.lines.map((l) => ({ productId: l.productId, quantity: l.quantity }))),
+            notes: `خصم مكونات الوصفات — فاتورة طلب مطعم ${args.orderNumber}`,
+            coveredReservationIds,
+          });
+          entries.forEach((e) => {
+            txDb.run(
+              `UPDATE restaurant_recipe_consumptions
+               SET status = 'DONE', issue_id = ?, error = NULL, updated_at = CURRENT_TIMESTAMP
+               WHERE order_item_id = ? AND status = 'FAILED'`,
+              [issue.id, e.itemId]
+            );
+          });
         });
-        entries.forEach((e) => this.insertConsumption(args, e, 'DONE', issue.id, null));
         return { deducted: entries.length, failed: 0 };
       } catch (e) {
         const message = e instanceof Error ? e.message : 'تعذر خصم المكونات.';
-        entries.forEach((en) => this.insertConsumption(args, en, 'FAILED', null, message));
+        entries.forEach((en) => {
+          this.insertConsumption(args, en, 'FAILED', null, message);
+          this.db.run(
+            `UPDATE restaurant_recipe_consumptions
+             SET status = 'FAILED', issue_id = NULL, error = ?, updated_at = CURRENT_TIMESTAMP
+             WHERE order_item_id = ?`,
+            [message, en.itemId]
+          );
+        });
         return { deducted: 0, failed: entries.length, error: message };
       }
     } catch (e) {
@@ -964,15 +1030,19 @@ export class RestaurantRecipeService {
       const first = group[0];
       try {
         const itemIds = group.map((r) => r.orderItemId).filter((id: string | null) => !!id);
-        const issue = new MaterialIssueService().postSystemIssue({
-          requestorType: 'SALES', requestorId: first.orderId, requestorName: `طلب مطعم ${first.orderNumber ?? ''}`.trim(),
-          warehouseId: first.warehouseId,
-          items: group.flatMap((r) => (JSON.parse(r.linesJson) as FailedRecipeConsumption['lines']).map((l) => ({ productId: l.productId, quantity: l.quantity }))),
-          notes: `إعادة محاولة خصم مكونات الوصفات — ${first.orderNumber ?? ''}`,
-          coveredReservationIds: this.reservationIdsForBilledLines(first.orderId, itemIds),
+        this.db.executeFinancialTransaction((txDb) => {
+          const issue = new MaterialIssueService().postSystemIssue({
+            requestorType: 'SALES', requestorId: first.orderId, requestorName: `طلب مطعم ${first.orderNumber ?? ''}`.trim(),
+            warehouseId: first.warehouseId,
+            items: group.flatMap((r) => (JSON.parse(r.linesJson) as FailedRecipeConsumption['lines']).map((l) => ({ productId: l.productId, quantity: l.quantity }))),
+            notes: `إعادة محاولة خصم مكونات الوصفات — ${first.orderNumber ?? ''}`,
+            coveredReservationIds: this.reservationIdsForBilledLines(first.orderId, itemIds),
+          });
+          group.forEach((r) => txDb.run(
+            `UPDATE restaurant_recipe_consumptions SET status = 'DONE', issue_id = ?, error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+            [issue.id, r.id]
+          ));
         });
-        group.forEach((r) => this.db.run(
-          `UPDATE restaurant_recipe_consumptions SET status = 'DONE', issue_id = ?, error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [issue.id, r.id]));
         done += group.length;
       } catch (e) {
         const message = e instanceof Error ? e.message : 'تعذر خصم المكونات.';

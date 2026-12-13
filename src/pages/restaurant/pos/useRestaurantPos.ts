@@ -1873,6 +1873,55 @@ export function useRestaurantPos() {
       setVoidTarget(item);
       return;
     }
+    if (next > item.quantity && item.menuItemId) {
+      const policy = stockPolicy.getSettings();
+      if (policy.enabled) {
+        try {
+          const check = recipeService.checkIngredientStock(
+            item.menuItemId,
+            null,
+            next,
+            order?.warehouseId,
+            item.modifiers.map((m) => m.modifierId).filter((id): id is string => !!id),
+            item.exclusions.map((e) => e.productId).filter((id): id is string => !!id),
+          );
+          if (!check.ok) {
+            if (policy.policy === 'BLOCK') {
+              toast.error('لا يمكن زيادة الكمية', 'مخزون المكونات غير كافٍ وفق سياسة حظر النقص');
+              return;
+            }
+            if (policy.policy === 'MANAGER_OVERRIDE') {
+              if (!stockPolicy.canOverrideStock()) {
+                toast.error('يتطلب تجاوز نقص المخزون صلاحية المدير');
+                return;
+              }
+              setPromptDialog({
+                title: 'اعتماد زيادة الكمية',
+                label: 'سبب التجاوز وموافقة المدير',
+                required: true,
+                confirmLabel: 'اعتماد الزيادة',
+                onSubmit: async (reason) => {
+                  setPromptDialog(null);
+                  await routeRestaurant(restaurant, 'updateItemQuantity', item.id, next, {
+                    stockOverride: {
+                      reason,
+                      requiredStock: Object.fromEntries(check.shortages.map((x) => [x.productId, x.required])),
+                      availableStock: Object.fromEntries(check.shortages.map((x) => [x.productId, x.available])),
+                    },
+                  }).then((updated) => setOrder(updated)).catch((e: any) => toast.error(e?.message));
+                },
+              });
+              return;
+            }
+          }
+        } catch (e: any) {
+          if (policy.policy === 'BLOCK' || policy.policy === 'MANAGER_OVERRIDE') {
+            toast.error('تعذر التحقق من المخزون عند زيادة الكمية', e?.message);
+            return;
+          }
+        }
+      }
+    }
     try {
       const updated = await routeRestaurant(restaurant, 'updateItemQuantity', item.id, next);
       setOrder(updated);
@@ -1882,7 +1931,7 @@ export function useRestaurantPos() {
       }
     } catch (e: any) { toast.error(e?.message); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restaurant, toast, order, printItemModification]);
+  }, [restaurant, toast, order, printItemModification, stockPolicy, recipeService, setPromptDialog, setVoidTarget]);
 
   const setItemQty = useCallback(async (item: RestaurantOrderItem, qty: number) => {
     if (!Number.isFinite(qty) || qty <= 0) return;
@@ -1892,6 +1941,55 @@ export function useRestaurantPos() {
       setVoidTarget(item);
       return;
     }
+    if (qty > item.quantity && item.menuItemId) {
+      const policy = stockPolicy.getSettings();
+      if (policy.enabled) {
+        try {
+          const check = recipeService.checkIngredientStock(
+            item.menuItemId,
+            null,
+            qty,
+            order?.warehouseId,
+            item.modifiers.map((m) => m.modifierId).filter((id): id is string => !!id),
+            item.exclusions.map((e) => e.productId).filter((id): id is string => !!id),
+          );
+          if (!check.ok) {
+            if (policy.policy === 'BLOCK') {
+              toast.error('لا يمكن زيادة الكمية', 'مخزون المكونات غير كافٍ وفق سياسة حظر النقص');
+              return;
+            }
+            if (policy.policy === 'MANAGER_OVERRIDE') {
+              if (!stockPolicy.canOverrideStock()) {
+                toast.error('يتطلب تجاوز نقص المخزون صلاحية المدير');
+                return;
+              }
+              setPromptDialog({
+                title: 'اعتماد زيادة الكمية',
+                label: 'سبب التجاوز وموافقة المدير',
+                required: true,
+                confirmLabel: 'اعتماد الزيادة',
+                onSubmit: async (reason) => {
+                  setPromptDialog(null);
+                  await routeRestaurant(restaurant, 'updateItemQuantity', item.id, qty, {
+                    stockOverride: {
+                      reason,
+                      requiredStock: Object.fromEntries(check.shortages.map((x) => [x.productId, x.required])),
+                      availableStock: Object.fromEntries(check.shortages.map((x) => [x.productId, x.available])),
+                    },
+                  }).then((updated) => setOrder(updated)).catch((e: any) => toast.error(e?.message));
+                },
+              });
+              return;
+            }
+          }
+        } catch (e: any) {
+          if (policy.policy === 'BLOCK' || policy.policy === 'MANAGER_OVERRIDE') {
+            toast.error('تعذر التحقق من المخزون عند زيادة الكمية', e?.message);
+            return;
+          }
+        }
+      }
+    }
     try {
       const updated = await routeRestaurant(restaurant, 'updateItemQuantity', item.id, qty);
       setOrder(updated);
@@ -1900,7 +1998,7 @@ export function useRestaurantPos() {
         if (fresh) printItemModification(updated, fresh, `الكمية: ${item.quantity} → ${qty}`);
       }
     } catch (e: any) { toast.error(e?.message); }
-  }, [restaurant, toast, order, printItemModification]);
+  }, [restaurant, toast, order, printItemModification, stockPolicy, recipeService, setPromptDialog, setVoidTarget]);
 
   /** Edit the kitchen note of a line that was already sent (PREPARING/READY). */
   const editSentItemNotes = useCallback((item: RestaurantOrderItem) => {

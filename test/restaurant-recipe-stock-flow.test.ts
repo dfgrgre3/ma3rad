@@ -287,6 +287,57 @@ test('line reservations stay independent across add, quantity, remove, replace, 
   assert.equal(Number(balances(db, ingredientId).reserved.toFixed(3)), 0.5);
 });
 
+test('billing multiple lines consumes each line reservation once without cross-line reuse', async () => {
+  const db = await setup();
+  const suffix = Date.now();
+  const ingredientId = `ing_multi_${suffix}`;
+  db.run(
+    `INSERT INTO products (id, product_type, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, is_active)
+     VALUES (?, 'GENERAL', ?, ?, 'جبن متعدد', 'cat_floor', 'br_cleo', 'GRADE_1', '', 'KG', 'KG', 1, 1, 1000, 0, 1)`,
+    [ingredientId, `MI-${suffix}`, `MIB-${suffix}`]
+  );
+  db.run(`INSERT INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2) VALUES (?, 'wh_main', ?, 10, 0)`,
+    [`stk_multi_${suffix}`, ingredientId]);
+
+  const soldIds = [`prod_burger_${suffix}`, `prod_pizza_${suffix}`];
+  const menu = new RestaurantMenuService();
+  const category = menu.saveCategory({ name: `تعدد سطور ${suffix}` });
+  const recipes = new RestaurantRecipeService();
+  const menuItems = [];
+  for (let i = 0; i < soldIds.length; i++) {
+    db.run(
+      `INSERT INTO products (id, product_type, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, is_active)
+       VALUES (?, 'SERVICE', ?, ?, ?, 'cat_floor', 'br_cleo', 'GRADE_1', '', 'SERVICE', 'SERVICE', 1, 1, 0, ?, 1)`,
+      [soldIds[i], `MP-${suffix}-${i}`, `MPB-${suffix}-${i}`, i === 0 ? 'برجر جبن' : 'بيتزا جبن', i === 0 ? 5000 : 6000]
+    );
+    const menuItem = menu.saveMenuItem({ productId: soldIds[i], menuCategoryId: category.id, unitPrice: i === 0 ? 50 : 60 });
+    menuItems.push(menuItem);
+    recipes.saveRecipe({
+      menuItemId: menuItem.id, yieldQuantity: 1, yieldUnit: 'PIECE', deductStock: true,
+      items: [{ productId: ingredientId, quantity: i === 0 ? 0.1 : 0.2, unit: 'KG' }],
+    });
+  }
+
+  const customerId = `cus_multi_${suffix}`;
+  db.run(`INSERT INTO customers (id, code, name, phone) VALUES (?, ?, 'عميل تعدد السطور', '01000000777')`,
+    [customerId, `CUS-MI-${suffix}`]);
+  const restaurant = new RestaurantService();
+  const order = restaurant.createOrder({
+    serviceMode: 'COUNTER', customerId, warehouseId: 'wh_main',
+    items: menuItems.map((menuItem) => ({ productId: menuItem.productId, menuItemId: menuItem.id, quantity: 1 })),
+  });
+  assert.equal(Number(balances(db, ingredientId).reserved.toFixed(3)), 0.3);
+  for (const item of order.items) serve(restaurant, item.id);
+
+  restaurant.billOrder(order.id, 'CASH');
+  const after = balances(db, ingredientId);
+  assert.equal(Number((10 - after.quantity).toFixed(3)), 0.3);
+  assert.equal(after.reserved, 0);
+  assert.equal(db.query<{ c: number }>(
+    `SELECT COUNT(*) AS c FROM restaurant_recipe_consumptions WHERE order_id = ?`, [order.id]
+  )[0].c, 2);
+});
+
 test('WARN allows the order when ingredients are short, and BLOCK still refuses it', async () => {
   const db = await setup();
   const suffix = Date.now();

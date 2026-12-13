@@ -790,6 +790,11 @@ export class RestaurantService {
     const source = this.getOrder(item.orderId)!;
     this.db.executeTransaction((db) => {
       db.run(`UPDATE restaurant_order_items SET order_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [targetOrderId, itemId]);
+      db.run(
+        `UPDATE stock_reservations SET reference_id = ?, notes = CASE WHEN notes IS NULL THEN ? ELSE notes END
+         WHERE reference_type = 'ORDER' AND reference_id = ? AND order_item_id = ? AND status = 'ACTIVE'`,
+        [targetOrderId, 'حجز مكونات صنف طلب مطعم (تم نقله)', item.orderId, itemId]
+      );
       db.run(`UPDATE restaurant_orders SET updated_at = CURRENT_TIMESTAMP WHERE id IN (?, ?)`, [targetOrderId, item.orderId]);
       this.auditIn(db, actor.id, actor.fullName, 'نقل صنف إلى طلب آخر', itemId, { from: source.orderNumber, to: target.orderNumber, productName: item.productName, kitchenStatus: item.kitchenStatus });
       this.auditIn(db, actor.id, actor.fullName, 'استلام صنف منقول من طلب آخر', targetOrderId, { from: source.orderNumber, productName: item.productName });
@@ -1482,7 +1487,11 @@ export class RestaurantService {
     return this.getOrder(orderId)!;
   }
 
-  public updateItemQuantity(itemId: string, quantity: number): RestaurantOrder {
+  public updateItemQuantity(
+    itemId: string,
+    quantity: number,
+    options: { stockOverride?: { reason: string; requiredStock: Record<string, number>; availableStock: Record<string, number> } } = {}
+  ): RestaurantOrder {
     const actor = this.requirePermission('restaurant.orders.update');
     const item = this.getItemForUpdate(itemId, actor);
     if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('الكمية غير صالحة.');
@@ -1490,12 +1499,91 @@ export class RestaurantService {
     if (item.kitchenStatus !== 'NEW' && quantity < item.quantity) {
       throw new Error('لا يمكن تقليل كمية صنف بدأ تحضيره؛ استخدم «إلغاء صنف» لتسجيل السبب والموافقة.');
     }
+    if (quantity > item.quantity && item.menuItemId) {
+      const sizeName = this.db.query<{ name: string }>(
+        `SELECT name FROM restaurant_order_item_modifiers WHERE order_item_id = ? AND name LIKE 'الحجم: %' LIMIT 1`,
+        [itemId]
+      )[0]?.name?.slice('الحجم: '.length);
+      const sizeId = sizeName
+        ? this.db.query<{ id: string }>(
+          `SELECT id FROM restaurant_menu_item_sizes WHERE menu_item_id = ? AND name = ? LIMIT 1`,
+          [item.menuItemId, sizeName]
+        )[0]?.id ?? null
+        : null;
+      const modifierIds = this.db.query<{ id: string }>(
+        `SELECT modifier_id AS id FROM restaurant_order_item_modifiers
+         WHERE order_item_id = ? AND modifier_id IS NOT NULL`,
+        [itemId]
+      ).map((row) => row.id);
+      const excludedProductIds = this.db.query<{ productId: string }>(
+        `SELECT product_id AS productId FROM restaurant_order_item_exclusions WHERE order_item_id = ?`,
+        [itemId]
+      ).map((row) => row.productId);
+
+      const policy = stockPolicyService.getSettings();
+      if (policy.enabled) {
+        let stockCheck: ReturnType<RestaurantRecipeService['checkIngredientStock']>;
+        try {
+          stockCheck = new RestaurantRecipeService().checkIngredientStock(
+            item.menuItemId,
+            sizeId,
+            quantity,
+            item.warehouseId,
+            modifierIds,
+            excludedProductIds
+          );
+        } catch {
+          stockCheck = { ok: false, servings: null, shortages: [] };
+        }
+        if (!stockCheck.ok) {
+          if (policy.policy === 'BLOCK') {
+            throw new Error('لا يمكن زيادة الكمية: مخزون المكونات غير كافٍ وفق سياسة حظر النقص.');
+          }
+          if (policy.policy === 'MANAGER_OVERRIDE') {
+            if (!options.stockOverride?.reason?.trim()) {
+              throw new Error('زيادة الكمية تتطلب سببًا موثقًا وموافقة صريحة على تجاوز نقص المخزون.');
+            }
+            if (!stockPolicyService.canOverrideStockFor(actor)) {
+              throw new Error('ليس لديك صلاحية توثيق تجاوز نقص المخزون عند زيادة الكمية.');
+            }
+          }
+        }
+        if (!stockCheck.ok && policy.policy === 'MANAGER_OVERRIDE') {
+          // Recorded inside the same transaction as the quantity and reservation update.
+        }
+      }
+    }
     this.db.executeTransaction((db) => {
       db.run(
         `UPDATE restaurant_order_items SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [quantity, itemId]
       );
       this.resyncLineReservation(db, item.orderId, itemId);
+      if (quantity > item.quantity && item.menuItemId && options.stockOverride?.reason?.trim()) {
+        const sizeName = this.db.query<{ name: string }>(
+          `SELECT name FROM restaurant_order_item_modifiers WHERE order_item_id = ? AND name LIKE 'الحجم: %' LIMIT 1`,
+          [itemId]
+        )[0]?.name?.slice('الحجم: '.length);
+        const sizeId = sizeName
+          ? this.db.query<{ id: string }>(
+            `SELECT id FROM restaurant_menu_item_sizes WHERE menu_item_id = ? AND name = ? LIMIT 1`,
+            [item.menuItemId, sizeName]
+          )[0]?.id ?? null
+          : null;
+        stockPolicyService.recordOverrideInDb(db, actor, {
+          orderId: item.orderId,
+          menuItemId: item.menuItemId,
+          menuItemName: item.productName,
+          sizeId,
+          quantity,
+          requiredStock: options.stockOverride.requiredStock,
+          availableStock: options.stockOverride.availableStock,
+          reason: options.stockOverride.reason,
+        });
+      }
+      this.auditIn(db, actor.id, actor.fullName, 'تغيير كمية صنف طلب مطعم', itemId, {
+        orderId: item.orderId, productName: item.productName, oldQuantity: item.quantity, newQuantity: quantity,
+      });
     });
     return this.getOrder(item.orderId)!;
   }
@@ -2194,7 +2282,7 @@ export class RestaurantService {
               i.kitchen_status AS kitchenStatus, i.production_order_id AS productionOrderId,
               i.billed_invoice_id AS billedInvoiceId,
               o.status AS orderStatus, o.warehouse_id AS warehouseId, o.branch_id AS branchId,
-              p.base_unit AS baseUnit
+              p.base_unit AS baseUnit, i.menu_item_id AS menuItemId
        FROM restaurant_order_items i
        JOIN restaurant_orders o ON o.id = i.order_id
        JOIN products p ON p.id = i.product_id
