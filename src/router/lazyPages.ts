@@ -185,7 +185,7 @@ export {
   RestaurantKitchenPage, RestaurantTasksPage, RestaurantTablesPage, RestaurantMenuPage, RestaurantModifiersPage,
   RestaurantRecipesPage, RestaurantWastePage, RestaurantShiftsPage, RestaurantStaffPage, RestaurantReservationsPage, RestaurantDeliveryPage,
   RestaurantDispatchPage, RestaurantLoyaltyPage, RestaurantCustomersPage,
-  RestaurantExternalDeliveryPage, RestaurantIntegrationsPage,
-  RestaurantCouponsPage, RestaurantGiftCardsPage, RestaurantFeedbackPage, RestaurantReportsPage, RestaurantSettingsPage, RestaurantAuditIntegrityPage, RestaurantProfitLeaksPage, RestaurantBranchComparisonPage, RestaurantAlertsCenterPage, RestaurantOrderAnalysisPage, RestaurantIntelligencePage, RestaurantMaintenancePage, RestaurantSupplierContractsPage, RestaurantMenuEngineeringPage, RestaurantItem360Page, RestaurantHaccpPage, RestaurantStockControlPage, RestaurantPurchasingPage, RestaurantNutritionPage, RestaurantPrepBatchesPage, RestaurantInventoryPage, RestaurantPrepPlanPage, RestaurantScheduledReportsPage,
+  RestaurantOnlineOrdersPage, RestaurantIntegrationsPage,
+  RestaurantCouponsPage, RestaurantGiftCardsPage, RestaurantFeedbackPage, RestaurantReportsPage, RestaurantSettingsPage, RestaurantAuditIntegrityPage, RestaurantProfitLeaksPage, RestaurantBranchComparisonPage, RestaurantChainHqPage, RestaurantAlertsCenterPage, RestaurantOrderAnalysisPage, RestaurantIntelligencePage, RestaurantMaintenancePage, RestaurantSupplierContractsPage, RestaurantMenuEngineeringPage, RestaurantItem360Page, RestaurantHaccpPage, RestaurantStockControlPage, RestaurantPurchasingPage, RestaurantNutritionPage, RestaurantPrepBatchesPage, RestaurantInventoryPage, RestaurantPrepPlanPage, RestaurantScheduledReportsPage,
 } from './lazyPages_part01';
 export const StockPolicySettings = moduleLazy('restaurant', () => import('../pages/restaurant/settings/StockPolicySettings').then(m => ({ default: m.StockPolicySettings })));

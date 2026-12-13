@@ -5,6 +5,11 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { UnitConsistencyService } from '../products/UnitConsistencyService';
+import {
+  RestaurantChainSyncService,
+  type RestaurantChainEntityType,
+} from '../../../sync/RestaurantChainSyncService';
+import type { SyncOperation } from '../../../types/sync/index';
 import type {
   RestaurantMenuCategory,
   RestaurantBranchPrice,
@@ -185,6 +190,24 @@ export class RestaurantMenuService {
   private db = DatabaseManager.getInstance();
   private branchAccess = new BranchAccessService();
   private units = new UnitConsistencyService();
+  private chainSync = new RestaurantChainSyncService(this.db);
+
+  /**
+   * Queue a chain-sync event for a menu master-data change. Never breaks the
+   * local write: when sync is not configured or the policy gates the entity,
+   * capture() returns null; unexpected failures are logged, not thrown.
+   */
+  private syncCapture(entityType: RestaurantChainEntityType, keyValues: string[], operationType: SyncOperation = 'UPSERT'): void {
+    try {
+      this.chainSync.capture(this.db, entityType, keyValues, operationType);
+    } catch (error) {
+      console.error(`[chain-sync] capture failed for ${entityType} (${keyValues.join('::')})`, error);
+    }
+  }
+
+  private syncCaptureById(entityType: RestaurantChainEntityType, id: string, operationType: SyncOperation = 'UPSERT'): void {
+    this.syncCapture(entityType, [id], operationType);
+  }
 
   private requirePermission(permission: string) {
     ModuleRegistryService.assertModuleEnabled('restaurant');
@@ -240,9 +263,14 @@ export class RestaurantMenuService {
     const allowed = new Set(this.branchAccess.getSelectableBranches(actor).map((b) => b.id));
     const extras = Array.from(new Set(branchIds)).filter((id) => id !== item.branchId);
     for (const id of extras) if (!allowed.has(id)) throw new Error('لا تملك صلاحية على أحد الفروع المختارة.');
+    const oldExtras = this.db.query<{ branchId: string }>(
+      `SELECT branch_id AS branchId FROM restaurant_menu_item_branches WHERE menu_item_id = ?`, [menuItemId]
+    ).map((r) => r.branchId);
     this.db.run(`DELETE FROM restaurant_menu_item_branches WHERE menu_item_id = ?`, [menuItemId]);
     this.db.run(`DELETE FROM restaurant_menu_branch_prices WHERE menu_item_id = ?`, [menuItemId]);
     for (const id of extras) this.db.run(`INSERT INTO restaurant_menu_item_branches (menu_item_id, branch_id) VALUES (?, ?)`, [menuItemId, id]);
+    for (const id of extras) this.syncCapture('restaurant_menu_item_branch', [menuItemId, id]);
+    for (const id of oldExtras) if (!extras.includes(id)) this.syncCapture('restaurant_menu_item_branch', [menuItemId, id], 'DELETE');
     this.audit(actor.id, actor.fullName, 'تحديد فروع ظهور صنف منيو', menuItemId, { extraBranches: extras });
   }
 
@@ -257,17 +285,24 @@ export class RestaurantMenuService {
     )[0];
     if (!cat) throw new Error('الفئة غير موجودة.');
     if (cat.branchId) this.branchAccess.requireBranchAccess(cat.branchId, actor);
+    const oldExtras = this.db.query<{ branchId: string }>(
+      `SELECT branch_id AS branchId FROM restaurant_menu_category_branches WHERE category_id = ?`, [categoryId]
+    ).map((r) => r.branchId);
     this.db.run(`DELETE FROM restaurant_menu_category_branches WHERE category_id = ?`, [categoryId]);
+    let newExtras: string[] = [];
     if (scope.allBranches) {
       this.db.run(`UPDATE restaurant_menu_categories SET branch_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [categoryId]);
     } else {
       const allowed = new Set(this.branchAccess.getSelectableBranches(actor).map((b) => b.id));
       const owner = cat.branchId ?? this.branchAccess.getCurrentBranchId(actor);
-      const extras = Array.from(new Set(scope.branchIds)).filter((id) => id !== owner);
-      for (const id of extras) if (!allowed.has(id)) throw new Error('لا تملك صلاحية على أحد الفروع المختارة.');
+      newExtras = Array.from(new Set(scope.branchIds)).filter((id) => id !== owner);
+      for (const id of newExtras) if (!allowed.has(id)) throw new Error('لا تملك صلاحية على أحد الفروع المختارة.');
       this.db.run(`UPDATE restaurant_menu_categories SET branch_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [owner, categoryId]);
-      for (const id of extras) this.db.run(`INSERT INTO restaurant_menu_category_branches (category_id, branch_id) VALUES (?, ?)`, [categoryId, id]);
+      for (const id of newExtras) this.db.run(`INSERT INTO restaurant_menu_category_branches (category_id, branch_id) VALUES (?, ?)`, [categoryId, id]);
     }
+    this.syncCaptureById('restaurant_menu_category', categoryId);
+    for (const id of newExtras) this.syncCapture('restaurant_menu_category_branch', [categoryId, id]);
+    for (const id of oldExtras) if (!newExtras.includes(id)) this.syncCapture('restaurant_menu_category_branch', [categoryId, id], 'DELETE');
     this.audit(actor.id, actor.fullName, 'تحديد فروع ظهور فئة منيو', categoryId, { name: cat.name, ...scope });
   }
 
@@ -303,6 +338,7 @@ export class RestaurantMenuService {
       );
       resultId = id;
     }
+    this.syncCaptureById('restaurant_menu_category', resultId!);
     return this.getCategories().find((c) => c.id === resultId)!;
   }
 
@@ -318,6 +354,7 @@ export class RestaurantMenuService {
     )[0]?.c ?? 0;
     if (used > 0) throw new Error('لا يمكن حذف فئة مرتبطة بأصناف منيو.');
     this.db.run(`DELETE FROM restaurant_menu_categories WHERE id = ?`, [id]);
+    this.syncCaptureById('restaurant_menu_category', id, 'DELETE');
   }
 
   // ── Stations ────────────────────────────────────────────────────────────
@@ -358,6 +395,7 @@ export class RestaurantMenuService {
       );
       resultId = id;
     }
+    this.syncCaptureById('restaurant_kitchen_station', resultId!);
     return this.getStations().find((s) => s.id === resultId)!;
   }
 
@@ -369,6 +407,7 @@ export class RestaurantMenuService {
     if (!row) throw new Error('المحطة غير موجودة.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
     this.db.run(`UPDATE restaurant_kitchen_stations SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [id]);
+    this.syncCaptureById('restaurant_kitchen_station', id);
   }
 
   // ── Menu items ──────────────────────────────────────────────────────────
@@ -479,6 +518,11 @@ export class RestaurantMenuService {
       if (p.sizeId && !sizeIds.has(p.sizeId)) throw new Error('الحجم غير موجود لهذا الصنف.');
     }
     // Keep overrides of branches the user cannot manage; replace only the manageable ones.
+    const oldPriceKeys = this.db.query<{ sizeId: string; branchId: string }>(
+      `SELECT size_id AS sizeId, branch_id AS branchId FROM restaurant_menu_branch_prices
+       WHERE menu_item_id = ? AND branch_id IN (${Array.from(allowed).map(() => '?').join(',') || "''"})`,
+      [menuItemId, ...Array.from(allowed)]
+    );
     this.db.run(
       `DELETE FROM restaurant_menu_branch_prices WHERE menu_item_id = ? AND branch_id IN (${Array.from(allowed).map(() => '?').join(',') || "''"})`,
       [menuItemId, ...Array.from(allowed)]
@@ -488,6 +532,13 @@ export class RestaurantMenuService {
         `INSERT OR REPLACE INTO restaurant_menu_branch_prices (menu_item_id, size_id, branch_id, price_minor) VALUES (?, ?, ?, ?)`,
         [menuItemId, p.sizeId ?? '', p.branchId, minor(p.price as number)]
       );
+    }
+    const newPriceKeys = new Set(valid.map((p) => `${p.sizeId ?? ''}::${p.branchId}`));
+    for (const p of valid) this.syncCapture('restaurant_menu_branch_price', [menuItemId, p.sizeId ?? '', p.branchId]);
+    for (const k of oldPriceKeys) {
+      if (!newPriceKeys.has(`${k.sizeId}::${k.branchId}`)) {
+        this.syncCapture('restaurant_menu_branch_price', [menuItemId, k.sizeId, k.branchId], 'DELETE');
+      }
     }
     this.audit(actor.id, actor.fullName, 'تحديد أسعار الفروع لصنف منيو', menuItemId, { overrides: valid.length });
   }
@@ -502,8 +553,10 @@ export class RestaurantMenuService {
         `UPDATE restaurant_menu_branch_prices SET price_minor = ?, updated_at = CURRENT_TIMESTAMP WHERE menu_item_id = ? AND size_id = '' AND branch_id = ?`,
         [value, item.id, current]
       );
+      this.syncCapture('restaurant_menu_branch_price', [item.id, '', current]);
     } else {
       this.db.run(`UPDATE restaurant_menu_items SET unit_price_minor = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [value, item.id]);
+      this.syncCaptureById('restaurant_menu_item', item.id);
     }
   }
 
@@ -560,6 +613,10 @@ export class RestaurantMenuService {
     if (clean.length === 1) throw new Error('أضف حجمين على الأقل أو احذف الأحجام واستخدم سعرًا واحدًا.');
     const existingIds = new Set(this.db.query<{ id: string }>(`SELECT id FROM restaurant_menu_item_sizes WHERE menu_item_id = ?`, [menuItemId]).map((r) => r.id));
     const keptIds = new Set(clean.filter((z) => z.id && existingIds.has(z.id)).map((z) => z.id as string));
+    const removedBranchPriceKeys = this.db.query<{ sizeId: string; branchId: string }>(
+      `SELECT size_id AS sizeId, branch_id AS branchId FROM restaurant_menu_branch_prices WHERE menu_item_id = ?`,
+      [menuItemId]
+    ).filter((k) => !keptIds.has(k.sizeId) && existingIds.has(k.sizeId));
     for (const id of existingIds) {
       if (!keptIds.has(id)) {
         this.db.run(`DELETE FROM restaurant_menu_item_sizes WHERE id = ?`, [id]);
@@ -586,6 +643,15 @@ export class RestaurantMenuService {
       }
     });
     this.audit(actor.id, actor.fullName, 'تحديث أحجام صنف منيو', menuItemId, { sizes: clean.map((z) => `${z.name}:${z.price}`) });
+    for (const id of existingIds) {
+      if (!keptIds.has(id)) this.syncCaptureById('restaurant_menu_item_size', id, 'DELETE');
+    }
+    for (const k of removedBranchPriceKeys) {
+      this.syncCapture('restaurant_menu_branch_price', [menuItemId, k.sizeId, k.branchId], 'DELETE');
+    }
+    for (const row of this.db.query<{ id: string }>(`SELECT id FROM restaurant_menu_item_sizes WHERE menu_item_id = ?`, [menuItemId])) {
+      this.syncCaptureById('restaurant_menu_item_size', row.id);
+    }
     const saved = this.getMenuItems({ includeHidden: true }).find((m) => m.id === menuItemId);
     return saved?.sizes ?? [];
   }
@@ -637,6 +703,8 @@ export class RestaurantMenuService {
 
     const now = new Date().toISOString();
     let resultId = input.id;
+    let oldModifierGroupIds: string[] | null = null;
+    let oldExclusionIds: string[] | null = null;
     if (input.id) {
       const existing = this.db.query<{ id: string; branchId: string }>(
         `SELECT id, branch_id AS branchId FROM restaurant_menu_items WHERE id = ?`, [input.id]
@@ -676,6 +744,9 @@ export class RestaurantMenuService {
           (input.defaultTemperature !== undefined ? input.defaultTemperature : cur.defaultTemperature) || null, now, input.id]
       );
       if (input.modifierGroupIds !== undefined) {
+        oldModifierGroupIds = this.db.query<{ groupId: string }>(
+          `SELECT group_id AS groupId FROM restaurant_item_modifier_map WHERE menu_item_id = ?`, [input.id]
+        ).map((r) => r.groupId);
         this.db.run(`DELETE FROM restaurant_item_modifier_map WHERE menu_item_id = ?`, [input.id]);
       }
     } else {
@@ -714,6 +785,9 @@ export class RestaurantMenuService {
           throw new Error(`منتج المكوّن «${e.name}» غير موجود.`);
         }
       }
+      oldExclusionIds = this.db.query<{ id: string }>(
+        `SELECT id FROM restaurant_menu_item_exclusions WHERE menu_item_id = ?`, [resultId]
+      ).map((r) => r.id);
       this.db.run(`DELETE FROM restaurant_menu_item_exclusions WHERE menu_item_id = ?`, [resultId]);
       list.forEach((e, i) => this.db.run(
         `INSERT INTO restaurant_menu_item_exclusions (id, menu_item_id, name, product_id, sort_order) VALUES (?, ?, ?, ?, ?)`,
@@ -725,6 +799,26 @@ export class RestaurantMenuService {
         `INSERT OR IGNORE INTO restaurant_item_modifier_map (menu_item_id, group_id) VALUES (?, ?)`,
         [resultId, groupId]
       );
+    }
+    this.syncCaptureById('restaurant_menu_item', resultId!);
+    if (input.modifierGroupIds !== undefined) {
+      for (const groupId of input.modifierGroupIds) this.syncCapture('restaurant_item_modifier_map', [resultId!, groupId]);
+      if (oldModifierGroupIds) {
+        for (const groupId of oldModifierGroupIds) {
+          if (!input.modifierGroupIds.includes(groupId)) this.syncCapture('restaurant_item_modifier_map', [resultId!, groupId], 'DELETE');
+        }
+      }
+    }
+    if (input.exclusions !== undefined) {
+      const currentExclusionIds = this.db.query<{ id: string }>(
+        `SELECT id FROM restaurant_menu_item_exclusions WHERE menu_item_id = ?`, [resultId]
+      ).map((r) => r.id);
+      for (const id of currentExclusionIds) this.syncCaptureById('restaurant_menu_item_exclusion', id);
+      if (oldExclusionIds) {
+        for (const id of oldExclusionIds) {
+          if (!currentExclusionIds.includes(id)) this.syncCaptureById('restaurant_menu_item_exclusion', id, 'DELETE');
+        }
+      }
     }
     return this.getMenuItems({ includeHidden: true }).find((m) => m.id === resultId)!;
   }
@@ -784,6 +878,7 @@ export class RestaurantMenuService {
       `UPDATE restaurant_menu_items SET is_available = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [isAvailable ? 1 : 0, menuItemId]
     );
+    this.syncCaptureById('restaurant_menu_item', menuItemId);
   }
 
   public setMenuItemHidden(menuItemId: string, isHidden: boolean): void {
@@ -797,6 +892,7 @@ export class RestaurantMenuService {
       `UPDATE restaurant_menu_items SET is_hidden = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [isHidden ? 1 : 0, menuItemId]
     );
+    this.syncCaptureById('restaurant_menu_item', menuItemId);
   }
 
   public setMenuItemServiceModes(menuItemId: string, serviceModes: RestaurantServiceMode[]): void {
@@ -808,12 +904,19 @@ export class RestaurantMenuService {
     this.branchAccess.requireBranchAccess(item.branchId, actor);
     const modes = Array.from(new Set(serviceModes));
     if (modes.some((mode) => !MENU_SERVICE_MODES.includes(mode))) throw new Error('إحدى قنوات البيع المحددة غير صالحة.');
+    const oldModes = this.db.query<{ serviceMode: string }>(
+      `SELECT service_mode AS serviceMode FROM restaurant_menu_item_service_modes WHERE menu_item_id = ?`, [menuItemId]
+    ).map((r) => r.serviceMode as RestaurantServiceMode);
     this.db.run(`DELETE FROM restaurant_menu_item_service_modes WHERE menu_item_id = ?`, [menuItemId]);
     for (const mode of modes) {
       this.db.run(
         `INSERT INTO restaurant_menu_item_service_modes (menu_item_id, service_mode) VALUES (?, ?)`,
         [menuItemId, mode]
       );
+    }
+    for (const mode of modes) this.syncCapture('restaurant_menu_item_service_mode', [menuItemId, mode]);
+    for (const mode of oldModes) {
+      if (!modes.includes(mode)) this.syncCapture('restaurant_menu_item_service_mode', [menuItemId, mode], 'DELETE');
     }
     this.audit(actor.id, actor.fullName, 'تحديث قنوات بيع صنف منيو', menuItemId, { serviceModes: modes });
   }
@@ -985,9 +1088,22 @@ export class RestaurantMenuService {
     )[0];
     if (!row) throw new Error('صنف المنيو غير موجود.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
+    const removedSizeIds = this.db.query<{ id: string }>(
+      `SELECT id FROM restaurant_menu_item_sizes WHERE menu_item_id = ?`, [menuItemId]
+    ).map((r) => r.id);
+    const removedBranchIds = this.db.query<{ branchId: string }>(
+      `SELECT branch_id AS branchId FROM restaurant_menu_item_branches WHERE menu_item_id = ?`, [menuItemId]
+    ).map((r) => r.branchId);
+    const removedGroupIds = this.db.query<{ groupId: string }>(
+      `SELECT group_id AS groupId FROM restaurant_item_modifier_map WHERE menu_item_id = ?`, [menuItemId]
+    ).map((r) => r.groupId);
     this.db.run(`DELETE FROM restaurant_menu_item_sizes WHERE menu_item_id = ?`, [menuItemId]);
     this.db.run(`DELETE FROM restaurant_menu_item_branches WHERE menu_item_id = ?`, [menuItemId]);
     this.db.run(`DELETE FROM restaurant_menu_items WHERE id = ?`, [menuItemId]);
+    for (const id of removedSizeIds) this.syncCaptureById('restaurant_menu_item_size', id, 'DELETE');
+    for (const branchId of removedBranchIds) this.syncCapture('restaurant_menu_item_branch', [menuItemId, branchId], 'DELETE');
+    for (const groupId of removedGroupIds) this.syncCapture('restaurant_item_modifier_map', [menuItemId, groupId], 'DELETE');
+    this.syncCaptureById('restaurant_menu_item', menuItemId, 'DELETE');
   }
 
   /** All modifier groups with their modifiers, for a branch. */
@@ -1080,6 +1196,9 @@ export class RestaurantMenuService {
       normalizedItems.push({ ...item, ...normalized, wastePercent });
     }
 
+    const oldRecipeItemIds = this.db.query<{ id: string }>(
+      `SELECT id FROM restaurant_modifier_recipe_items WHERE modifier_id = ?`, [modifierId]
+    ).map((r) => r.id);
     this.db.executeTransaction((db) => {
       db.run(`DELETE FROM restaurant_modifier_recipe_items WHERE modifier_id = ?`, [modifierId]);
       for (const item of normalizedItems) {
@@ -1091,6 +1210,13 @@ export class RestaurantMenuService {
       }
       this.audit(actor.id, actor.fullName, 'حفظ وصفة إضافة مطعم', modifierId, { ingredients: items.length });
     });
+    const newRecipeItemIds = this.db.query<{ id: string }>(
+      `SELECT id FROM restaurant_modifier_recipe_items WHERE modifier_id = ?`, [modifierId]
+    ).map((r) => r.id);
+    for (const id of newRecipeItemIds) this.syncCaptureById('restaurant_modifier_recipe_item', id);
+    for (const id of oldRecipeItemIds) {
+      if (!newRecipeItemIds.includes(id)) this.syncCaptureById('restaurant_modifier_recipe_item', id, 'DELETE');
+    }
   }
 
   public saveModifierGroup(input: {
@@ -1125,6 +1251,7 @@ export class RestaurantMenuService {
       );
       resultId = id;
     }
+    this.syncCaptureById('restaurant_modifier_group', resultId!);
     return this.getModifierGroups().find((g) => g.id === resultId)!;
   }
 
@@ -1136,9 +1263,16 @@ export class RestaurantMenuService {
     )[0];
     if (!group) throw new Error('المجموعة غير موجودة.');
     this.branchAccess.requireBranchAccess(group.branchId, actor);
+    const oldItemIds = this.db.query<{ menuItemId: string }>(
+      `SELECT menu_item_id AS menuItemId FROM restaurant_item_modifier_map WHERE group_id = ?`, [groupId]
+    ).map((r) => r.menuItemId);
     this.db.run(`DELETE FROM restaurant_item_modifier_map WHERE group_id = ?`, [groupId]);
     for (const itemId of new Set(menuItemIds)) {
       this.db.run(`INSERT OR IGNORE INTO restaurant_item_modifier_map (menu_item_id, group_id) VALUES (?, ?)`, [itemId, groupId]);
+    }
+    for (const itemId of new Set(menuItemIds)) this.syncCapture('restaurant_item_modifier_map', [itemId, groupId]);
+    for (const itemId of oldItemIds) {
+      if (!new Set(menuItemIds).has(itemId)) this.syncCapture('restaurant_item_modifier_map', [itemId, groupId], 'DELETE');
     }
     this.audit(actor.id, actor.fullName, 'ربط مجموعة إضافات بمنتجات', groupId, { group: group.name, count: menuItemIds.length });
   }
@@ -1150,7 +1284,16 @@ export class RestaurantMenuService {
     )[0];
     if (!row) throw new Error('المجموعة غير موجودة.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
+    const removedModifierIds = this.db.query<{ id: string }>(
+      `SELECT id FROM restaurant_modifiers WHERE group_id = ?`, [id]
+    ).map((r) => r.id);
+    const removedMapItemIds = this.db.query<{ menuItemId: string }>(
+      `SELECT menu_item_id AS menuItemId FROM restaurant_item_modifier_map WHERE group_id = ?`, [id]
+    ).map((r) => r.menuItemId);
     this.db.run(`DELETE FROM restaurant_modifier_groups WHERE id = ?`, [id]);
+    for (const modifierId of removedModifierIds) this.syncCaptureById('restaurant_modifier', modifierId, 'DELETE');
+    for (const itemId of removedMapItemIds) this.syncCapture('restaurant_item_modifier_map', [itemId, id], 'DELETE');
+    this.syncCaptureById('restaurant_modifier_group', id, 'DELETE');
   }
 
   public saveModifier(input: {
@@ -1189,6 +1332,7 @@ export class RestaurantMenuService {
       );
       resultId = id;
     }
+    this.syncCaptureById('restaurant_modifier', resultId!);
     return this.db.query<any>(
       `SELECT id, group_id AS groupId, name, price_minor AS priceMinor,
               sort_order AS sortOrder, is_active AS isActiveFlag, is_default AS isDefaultFlag, rules_json AS rulesJson
@@ -1206,7 +1350,12 @@ export class RestaurantMenuService {
     )[0];
     if (!row) throw new Error('الإضافة غير موجودة.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
+    const removedRecipeItemIds = this.db.query<{ id: string }>(
+      `SELECT id FROM restaurant_modifier_recipe_items WHERE modifier_id = ?`, [id]
+    ).map((r) => r.id);
     this.db.run(`DELETE FROM restaurant_modifiers WHERE id = ?`, [id]);
+    for (const recipeItemId of removedRecipeItemIds) this.syncCaptureById('restaurant_modifier_recipe_item', recipeItemId, 'DELETE');
+    this.syncCaptureById('restaurant_modifier', id, 'DELETE');
   }
 
   public listPriceLists(branchId?: string): Array<{
@@ -1250,6 +1399,7 @@ export class RestaurantMenuService {
       [id, bid, name, channel, input.startsAt || null, input.endsAt || null, input.isActive === false ? 0 : 1, actor.id]
     );
     this.audit(actor.id, actor.fullName, 'إنشاء قائمة أسعار', id, { name, channel, branchId: bid });
+    this.syncCaptureById('restaurant_price_list', id);
     return { id };
   }
 
@@ -1260,7 +1410,12 @@ export class RestaurantMenuService {
     )[0];
     if (!row) throw new Error('قائمة الأسعار غير موجودة.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
+    const removedProductIds = this.db.query<{ productId: string }>(
+      `SELECT product_id AS productId FROM restaurant_price_list_items WHERE list_id = ?`, [id]
+    ).map((r) => r.productId);
     this.db.run(`DELETE FROM restaurant_price_lists WHERE id = ?`, [id]);
+    for (const productId of removedProductIds) this.syncCapture('restaurant_price_list_item', [id, productId], 'DELETE');
+    this.syncCaptureById('restaurant_price_list', id, 'DELETE');
   }
 
   public listPriceListItems(listId: string): Array<{ listId: string; productId: string; price: number }> {
@@ -1283,6 +1438,7 @@ export class RestaurantMenuService {
       `INSERT OR REPLACE INTO restaurant_price_list_items (list_id, product_id, price) VALUES (?, ?, ?)`,
       [listId, productId, price]
     );
+    this.syncCapture('restaurant_price_list_item', [listId, productId]);
   }
 
   public deletePriceListItem(listId: string, productId: string): void {
@@ -1297,6 +1453,7 @@ export class RestaurantMenuService {
       `DELETE FROM restaurant_price_list_items WHERE list_id = ? AND product_id = ?`,
       [listId, productId]
     );
+    this.syncCapture('restaurant_price_list_item', [listId, productId], 'DELETE');
   }
 
   /**

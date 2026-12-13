@@ -78,10 +78,6 @@ test('permission-guarded routes declare at least one permission code', () => {
     '/api/v1/tenant/v1/usage',
     '/api/v1/tenant/v1/devices',
     '/api/v1/tenant/v1/entitlements',
-    '/api/v1/tenant/v1/delivery-events',
-    '/api/v1/tenant/v1/delivery-events/:id/ack',
-    '/api/v1/tenant/v1/payment-events',
-    '/api/v1/tenant/v1/payment-events/:id/ack',
     // Live controls endpoints for desktop/client apps (device credential auth).
     '/api/v1/client/live-controls',
     '/api/v1/client/live-controls/commands/:commandId/result',
@@ -89,11 +85,6 @@ test('permission-guarded routes declare at least one permission code', () => {
     '/api/v1/configuration/establishment',
     // Device-authenticated installation funnel events.
     '/api/v1/telemetry/installation-events',
-    // Public inbound delivery webhook — external platforms post here; the
-    // route enforces an optional shared secret, no staff session exists.
-    '/api/v1/admin/integrations/restaurant/delivery-webhook/:platform',
-    // Public inbound payment-gateway callback; the route requires a shared secret.
-    '/api/v1/admin/integrations/restaurant/payment-webhook/:gateway',
   ]);
 
   for (const entry of ROUTE_MANIFEST) {

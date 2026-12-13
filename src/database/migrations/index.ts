@@ -284,6 +284,7 @@ import { MIGRATION_423_RESTAURANT_LOT_RELEASE_AUDIT } from './part423';
 import { MIGRATION_424_RESTAURANT_SCHEDULE_RUN_GUARDS } from './part424';
 import { MIGRATION_425_RESTAURANT_LINE_RESERVATIONS } from './part425';
 import { MIGRATION_426_RESTAURANT_RESERVATION_LOTS } from './part426';
+import { MIGRATION_427_RESTAURANT_CHAIN_SYNC_POLICIES } from './part427';
 import { MIGRATION_415_RESTAURANT_RECIPE_BOM_POLICY } from './part415';
 import { MIGRATION_392_RESTAURANT_FINANCE } from './part392';
 import { MIGRATION_393_RESERVATION_DEPOSITS } from './part393';
@@ -722,6 +723,7 @@ export const MIGRATIONS: Migration[] = [
   MIGRATION_424_RESTAURANT_SCHEDULE_RUN_GUARDS,
   MIGRATION_425_RESTAURANT_LINE_RESERVATIONS,
   MIGRATION_426_RESTAURANT_RESERVATION_LOTS,
+  MIGRATION_427_RESTAURANT_CHAIN_SYNC_POLICIES,
 ].flat().sort((left, right) => {
   const leftNumber = Number(/^([0-9]+)/.exec(left.id || '')?.[1] ?? Number.MAX_SAFE_INTEGER);
   const rightNumber = Number(/^([0-9]+)/.exec(right.id || '')?.[1] ?? Number.MAX_SAFE_INTEGER);

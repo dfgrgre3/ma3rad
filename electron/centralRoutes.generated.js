@@ -3,7 +3,7 @@
  * Source: central-server/routeManifest.js
  * Regenerate with: node central-server/scripts/generate-routes.mjs
  *
- * 298 allowlisted endpoint pattern(s).
+ * 291 allowlisted endpoint pattern(s).
  */
 
 const ROUTE_DEFINITIONS = [
@@ -696,24 +696,6 @@ const ROUTE_DEFINITIONS = [
     "pattern": "/api/v1/admin/integrations/adapters/:type/ingest",
     "methods": [
       "POST"
-    ]
-  },
-  {
-    "pattern": "/api/v1/admin/integrations/restaurant/delivery-webhook/:platform",
-    "methods": [
-      "POST"
-    ]
-  },
-  {
-    "pattern": "/api/v1/admin/integrations/restaurant/delivery-webhook/events",
-    "methods": [
-      "GET"
-    ]
-  },
-  {
-    "pattern": "/api/v1/admin/integrations/restaurant/payment-webhook/:gateway",
-    "methods": [
-      "_ALL"
     ]
   },
   {
@@ -1546,30 +1528,6 @@ const ROUTE_DEFINITIONS = [
     "pattern": "/api/v1/tenant/v1/entitlements",
     "methods": [
       "GET"
-    ]
-  },
-  {
-    "pattern": "/api/v1/tenant/v1/delivery-events",
-    "methods": [
-      "GET"
-    ]
-  },
-  {
-    "pattern": "/api/v1/tenant/v1/delivery-events/:id/ack",
-    "methods": [
-      "POST"
-    ]
-  },
-  {
-    "pattern": "/api/v1/tenant/v1/payment-events",
-    "methods": [
-      "GET"
-    ]
-  },
-  {
-    "pattern": "/api/v1/tenant/v1/payment-events/:id/ack",
-    "methods": [
-      "POST"
     ]
   },
   {

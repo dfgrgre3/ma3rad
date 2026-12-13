@@ -9,6 +9,11 @@ import { MaterialIssueService } from '../inventory/MaterialIssueService';
 import { StockTrackedProductPolicy } from '../inventory/StockTrackedProductPolicy';
 import { UnitConsistencyService } from '../products/UnitConsistencyService';
 import { localDateString } from '../../../utils/shared/date';
+import {
+  RestaurantChainSyncService,
+  type RestaurantChainEntityType,
+} from '../../../sync/RestaurantChainSyncService';
+import type { SyncOperation } from '../../../types/sync/index';
 
 export interface RestaurantRecipeItem {
   id: string;
@@ -163,6 +168,20 @@ export function maskRecipeCosts(r: RestaurantRecipe): RestaurantRecipe {
 export class RestaurantRecipeService {
   private db = DatabaseManager.getInstance();
   private branchAccess = new BranchAccessService();
+  private chainSync = new RestaurantChainSyncService(this.db);
+
+  /** Queue a chain-sync event; never breaks the local write (see RestaurantMenuService). */
+  private syncCapture(entityType: RestaurantChainEntityType, keyValues: string[], operationType: SyncOperation = 'UPSERT'): void {
+    try {
+      this.chainSync.capture(this.db, entityType, keyValues, operationType);
+    } catch (error) {
+      console.error(`[chain-sync] capture failed for ${entityType} (${keyValues.join('::')})`, error);
+    }
+  }
+
+  private syncCaptureById(entityType: RestaurantChainEntityType, id: string, operationType: SyncOperation = 'UPSERT'): void {
+    this.syncCapture(entityType, [id], operationType);
+  }
   private units = new UnitConsistencyService();
 
   private requirePermission(permission: string) {
@@ -308,6 +327,12 @@ export class RestaurantRecipeService {
         if (!Number.isFinite(o.quantity) || o.quantity < 0) throw new Error('كمية مكوّن غير صالحة.');
       }
     }
+    const oldFactorSizeIds = this.db.query<{ sizeId: string }>(
+      `SELECT size_id AS sizeId FROM restaurant_recipe_size_factors WHERE recipe_id = ?`, [recipe.id]
+    ).map((r) => r.sizeId);
+    const oldSizeItemKeys = this.db.query<{ sizeId: string; productId: string }>(
+      `SELECT size_id AS sizeId, product_id AS productId FROM restaurant_recipe_size_items WHERE recipe_id = ?`, [recipe.id]
+    );
     this.db.executeTransaction((db) => {
       db.run(`DELETE FROM restaurant_recipe_size_factors WHERE recipe_id = ?`, [recipe.id]);
       db.run(`DELETE FROM restaurant_recipe_size_items WHERE recipe_id = ?`, [recipe.id]);
@@ -319,6 +344,20 @@ export class RestaurantRecipeService {
       }
       this.auditIn(db, actor.id, actor.fullName, 'حفظ كميات وصفة حسب الحجم', recipe.id, { menuItemId, sizes: plans.length });
     });
+    const newFactorSizeIds = new Set(plans.map((p) => p.sizeId));
+    for (const p of plans) {
+      this.syncCapture('restaurant_recipe_size_factor', [recipe.id, p.sizeId]);
+      for (const o of p.overrides) this.syncCapture('restaurant_recipe_size_item', [recipe.id, p.sizeId, o.productId]);
+    }
+    for (const sizeId of oldFactorSizeIds) {
+      if (!newFactorSizeIds.has(sizeId)) this.syncCapture('restaurant_recipe_size_factor', [recipe.id, sizeId], 'DELETE');
+    }
+    const newSizeItemKeys = new Set(plans.flatMap((p) => p.overrides.map((o) => `${p.sizeId}::${o.productId}`)));
+    for (const k of oldSizeItemKeys) {
+      if (!newSizeItemKeys.has(`${k.sizeId}::${k.productId}`)) {
+        this.syncCapture('restaurant_recipe_size_item', [recipe.id, k.sizeId, k.productId], 'DELETE');
+      }
+    }
     return this.getRecipes({ menuItemId })[0];
   }
 
@@ -1125,6 +1164,9 @@ export class RestaurantRecipeService {
       `SELECT id FROM restaurant_recipes WHERE menu_item_id = ?`, [input.menuItemId]
     )[0];
     const recipeId = existing?.id ?? `rrc_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    const oldRecipeItemIds = existing
+      ? this.db.query<{ id: string }>(`SELECT id FROM restaurant_recipe_items WHERE recipe_id = ?`, [recipeId]).map((r) => r.id)
+      : [];
 
     this.db.executeTransaction((db) => {
       if (existing) {
@@ -1154,6 +1196,14 @@ export class RestaurantRecipeService {
       this.auditIn(db, actor.id, actor.fullName, 'حفظ وصفة مطعم', recipeId, { menuItemId: input.menuItemId, deductStock: input.deductStock ?? null });
       this.syncRecipeBomForRecipe(db, recipeId, actor.id);
     });
+    this.syncCaptureById('restaurant_recipe', recipeId);
+    const newRecipeItemIds = this.db.query<{ id: string }>(
+      `SELECT id FROM restaurant_recipe_items WHERE recipe_id = ?`, [recipeId]
+    ).map((r) => r.id);
+    for (const itemId of newRecipeItemIds) this.syncCaptureById('restaurant_recipe_item', itemId);
+    for (const itemId of oldRecipeItemIds) {
+      if (!newRecipeItemIds.includes(itemId)) this.syncCaptureById('restaurant_recipe_item', itemId, 'DELETE');
+    }
     const saved = this.getRecipesWithCost({ menuItemId: input.menuItemId })[0];
     this.recordVersion(saved, actor.id, input.notes);
     return financialFieldVisibility().cost ? saved : maskRecipeCosts(saved);
@@ -1542,6 +1592,15 @@ export class RestaurantRecipeService {
     )[0];
     if (!row) throw new Error('الوصفة غير موجودة.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
+    const removedItemIds = this.db.query<{ id: string }>(
+      `SELECT id FROM restaurant_recipe_items WHERE recipe_id = ?`, [id]
+    ).map((r) => r.id);
+    const removedFactorSizeIds = this.db.query<{ sizeId: string }>(
+      `SELECT size_id AS sizeId FROM restaurant_recipe_size_factors WHERE recipe_id = ?`, [id]
+    ).map((r) => r.sizeId);
+    const removedSizeItemKeys = this.db.query<{ sizeId: string; productId: string }>(
+      `SELECT size_id AS sizeId, product_id AS productId FROM restaurant_recipe_size_items WHERE recipe_id = ?`, [id]
+    );
     this.db.executeTransaction((db) => {
       db.run(
         `UPDATE bills_of_materials SET status = 'ARCHIVED', updated_at = CURRENT_TIMESTAMP
@@ -1554,6 +1613,10 @@ export class RestaurantRecipeService {
       db.run(`DELETE FROM restaurant_recipe_branch_items WHERE recipe_id = ?`, [id]);
       db.run(`DELETE FROM restaurant_recipes WHERE id = ?`, [id]);
     });
+    for (const itemId of removedItemIds) this.syncCaptureById('restaurant_recipe_item', itemId, 'DELETE');
+    for (const sizeId of removedFactorSizeIds) this.syncCapture('restaurant_recipe_size_factor', [id, sizeId], 'DELETE');
+    for (const k of removedSizeItemKeys) this.syncCapture('restaurant_recipe_size_item', [id, k.sizeId, k.productId], 'DELETE');
+    this.syncCaptureById('restaurant_recipe', id, 'DELETE');
   }
 
   /** Menu items with no recipe yet — for the "missing recipe" alert. */

@@ -68,20 +68,13 @@ export interface RestaurantSettingsValues {
   loyaltyGoldAt: number;
 }
 
-export interface RestaurantExternalIntegrationConfig {
+export interface RestaurantIntegrationConfig {
   id: string;
   name: string;
-  category: 'DELIVERY' | 'PAYMENT' | 'MESSAGING';
+  category: 'MESSAGING';
   enabled: boolean;
   apiKey: string;
   merchantId: string;
-  autoAccept: boolean;
-  /** Central-server base URL used to poll delivery-platform webhook events. */
-  webhookBaseUrl?: string;
-  /** Optional platform endpoint that receives this order's status changes (outbound push). */
-  statusPushUrl?: string;
-  lastSyncAt?: string;
-  syncedItemsCount?: number;
 }
 
 export interface RestaurantOperationalSettings {
@@ -648,7 +641,7 @@ export class RestaurantSettingsService {
     this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.tipsHistory, next, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.tips);
   }
 
-  public getIntegrations(): RestaurantExternalIntegrationConfig[] | null {
+  public getIntegrations(): RestaurantIntegrationConfig[] | null {
     const user = this.actor();
     PermissionService.requireAny(user, [
       'restaurant.settings.manage',
@@ -663,7 +656,9 @@ export class RestaurantSettingsService {
     if (!raw) return null;
     try {
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? (parsed as RestaurantExternalIntegrationConfig[]) : null;
+      return Array.isArray(parsed)
+        ? (parsed as Array<RestaurantIntegrationConfig & { category?: string }>).filter((row) => row.category === 'MESSAGING')
+        : null;
     } catch {
       return null;
     }
@@ -674,7 +669,7 @@ export class RestaurantSettingsService {
    * (AES-GCM, device-bound) before hitting `system_settings`. Additional
    * security validation is performed using SecretManager.
    */
-  public async saveIntegrations(configs: RestaurantExternalIntegrationConfig[]): Promise<void> {
+  public async saveIntegrations(configs: RestaurantIntegrationConfig[]): Promise<void> {
     const user = this.actor();
     PermissionService.require(user, 'restaurant.settings.manage');
 
@@ -716,9 +711,9 @@ export class RestaurantSettingsService {
   /**
    * Returns the stored configs with `apiKey` decrypted. Use this wherever the
    * real secret is needed (webhook sync, payment calls) — never expose the
-   * result to the UI.
+   * result to the UI; currently this is used by WhatsApp messaging only.
    */
-  public async getDecryptedIntegrations(): Promise<RestaurantExternalIntegrationConfig[] | null> {
+  public async getDecryptedIntegrations(): Promise<RestaurantIntegrationConfig[] | null> {
     const configs = this.getIntegrations();
     if (!configs) return null;
     return Promise.all(configs.map(async (c) => ({ ...c, apiKey: await decryptSecret(c.apiKey) })));

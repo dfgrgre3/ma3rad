@@ -7,8 +7,6 @@ import { AuthService } from '../auth/AuthService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { RestaurantService } from './RestaurantService';
 import type { RestaurantOrderItemInput } from './types';
-import { createPaymentIntent } from './payment/PaymentGatewayRegistry';
-import { paymentTransactionService } from './payment/PaymentTransactionService';
 
 /**
  * QrMenuService — backend for the customer-facing QR self-ordering channel.
@@ -433,7 +431,11 @@ export class QrMenuService {
     const openTime = this.readSetting('restaurant.open_time') || '00:00';
     const closeTime = this.readSetting('restaurant.close_time') || '23:59';
     const closed = (this.readSetting('restaurant.closed_days') || '')
-      .split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n));
+      .split(',')
+      .map((x) => x.trim())
+      .filter((x) => x !== '')
+      .map(Number)
+      .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
     const label = `${openTime} – ${closeTime}`;
     if (closed.includes(now.getDay())) return { open: false, label };
     const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -722,164 +724,4 @@ export class QrMenuService {
     return { ok: true };
   }
 
-  public async requestOnlinePayment(
-    token: string,
-    orderNumber: string,
-    provider: 'PAYMOB' | 'STC_PAY' | 'CARD' = 'CARD',
-  ): Promise<{
-    ok: true;
-    orderNumber: string;
-    provider: string;
-    status: 'PAYMENT_INITIATED' | 'CASHIER_BILL_REQUESTED';
-    paymentUrl?: string;
-    message: string;
-  }> {
-    this.guard();
-    const table = this.resolveTable(token);
-    const num = String(orderNumber || '').trim();
-    if (!num) throw new Error('رقم الطلب مطلوب.');
-
-    const order = this.db.query<{ id: string; status: string; total: number; currency: string }>(
-      `SELECT id, status, total, currency FROM restaurant_orders WHERE table_id = ? AND order_number = ? LIMIT 1`,
-      [table.id, num],
-    )[0];
-    if (!order) throw new Error('الطلب غير موجود.');
-    if (order.status !== 'OPEN') {
-      throw new Error('لا يمكن طلب الدفع لطلب مغلق أو ملغى.');
-    }
-
-    // Map provider name to gateway ID
-    const gatewayMap: Record<string, string> = {
-      PAYMOB: 'paymob',
-      STC_PAY: 'stcpay',
-      CARD: 'paymob', // Default to Paymob for CARD
-    };
-    const gatewayId = gatewayMap[provider] || 'paymob';
-
-    try {
-      // Gateways expect the amount in minor units (piastres/cents).
-      const decimals: Record<string, number> = { JOD: 3, KWD: 3, BHD: 3, OMR: 3 };
-      const factor = 10 ** (decimals[(order.currency || 'EGP').toUpperCase()] ?? 2);
-      const amountMinor = Math.round(order.total * factor);
-
-      // Create payment intent with the gateway
-      const intent = await createPaymentIntent(
-        gatewayId,
-        amountMinor,
-        order.currency || 'EGP',
-        `Restaurant Order ${num}`,
-        {
-          orderId: order.id,
-          orderNumber: num,
-          tableId: table.id,
-          tableNumber: table.tableNumber,
-        }
-      );
-
-      // Record the payment transaction
-      paymentTransactionService.recordPaymentIntent({
-        orderId: order.id,
-        orderNumber: num,
-        gatewayId,
-        gatewayName: provider,
-        intent,
-      });
-
-      // Mark bill as requested
-      this.db.run(
-        `UPDATE restaurant_orders SET bill_requested = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        [order.id],
-      );
-
-      return {
-        ok: true,
-        orderNumber: num,
-        provider: String(provider || 'CARD').toUpperCase(),
-        status: 'PAYMENT_INITIATED',
-        paymentUrl: intent.paymentUrl,
-        message: intent.paymentUrl
-          ? 'تم إنشاء رابط الدفع الإلكتروني. اتبع الرابط لإتمام الدفع.'
-          : 'تم إرسال طلب الدفع الإلكتروني بنجاح.',
-      };
-    } catch (error) {
-      // Fallback to bill request if payment gateway fails
-      console.error('Payment gateway error, falling back to bill request:', error);
-      this.db.run(
-        `UPDATE restaurant_orders SET bill_requested = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        [order.id],
-      );
-      return {
-        ok: true,
-        orderNumber: num,
-        provider: String(provider || 'CARD').toUpperCase(),
-        status: 'CASHIER_BILL_REQUESTED',
-        message: 'تعذر إنشاء رابط الدفع الإلكتروني. سيقوم الكاشير بتأكيد الفاتورة.',
-      };
-    }
-  }
-
-  /**
-   * Guest-side payment status check. Verifies a pending online payment
-   * transaction against the gateway (Paymob/STC Pay) and reports whether the
-   * order has been paid. Called by the QR menu page while the guest waits
-   * after being redirected back from the payment page.
-   */
-  public async checkOnlinePayment(
-    token: string,
-    orderNumber: string,
-  ): Promise<{
-    ok: true;
-    orderNumber: string;
-    paid: boolean;
-    status: string;
-    paymentUrl?: string;
-    message: string;
-  }> {
-    this.guard();
-    const table = this.resolveTable(token);
-    const num = String(orderNumber ?? '').trim();
-    if (!num) throw new Error('رقم الطلب مطلوب.');
-
-    const order = this.db.query<{ id: string; orderNumber: string; paid: number }>(
-      `SELECT id, order_number AS orderNumber, paid FROM restaurant_orders
-       WHERE table_id = ? AND order_number = ? LIMIT 1`,
-      [table.id, num],
-    )[0];
-    if (!order) throw new Error('الطلب غير موجود.');
-
-    const tx = paymentTransactionService.getTransactionByOrderId(order.id);
-    if (!tx) {
-      return {
-        ok: true,
-        orderNumber: order.orderNumber,
-        paid: order.paid === 1,
-        status: order.paid === 1 ? 'PAID' : 'NO_PAYMENT',
-        message: order.paid === 1 ? 'تم الدفع.' : 'لا يوجد دفع إلكتروني لهذا الطلب.',
-      };
-    }
-
-    if (!['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(tx.status)) {
-      try {
-        await paymentTransactionService.verifyTransaction(tx.id);
-      } catch {
-        // Gateway unreachable — report the last known status.
-      }
-    }
-
-    const fresh = paymentTransactionService.getTransaction(tx.id);
-    const status = fresh?.status ?? tx.status;
-    const paid = status === 'SUCCEEDED' || order.paid === 1;
-    return {
-      ok: true,
-      orderNumber: order.orderNumber,
-      paid,
-      status,
-      paymentUrl: fresh?.paymentUrl ?? tx.paymentUrl,
-      message: paid
-        ? 'تم استلام الدفع بنجاح — شكراً لك.'
-        : status === 'FAILED'
-          ? 'فشلت عملية الدفع. حاول مرة أخرى أو راجع الكاشير.'
-          : 'بانتظار اكتمال الدفع…',
-    };
-  }
 }

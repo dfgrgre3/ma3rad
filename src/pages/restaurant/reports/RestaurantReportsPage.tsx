@@ -146,7 +146,6 @@ export const RestaurantReportsPage: React.FC = () => {
         return { title: 'تقرير أداء التوصيل', columns: [{ key: 'kind', label: 'النوع' }, { key: 'name', label: 'الاسم' }, { key: 'orders', label: 'الطلبات', type: 'number' }, { key: 'value', label: 'القيمة', type: 'number' }, { key: 'extra', label: 'تفصيل' }],
           rows: [
             ...(deliveryRep?.drivers ?? []).map((d) => ({ kind: 'سائق', name: d.driverName, orders: d.deliveries, value: d.feesTotal, extra: d.avgMinutes == null ? '' : `${d.avgMinutes} د` })),
-            ...(deliveryRep?.platforms ?? []).map((p) => ({ kind: 'منصة', name: p.platform, orders: p.orders, value: p.commission, extra: `${p.commissionPct}%` })),
           ] };
       case 'inventory':
         return { title: 'تقرير استهلاك المكوّنات', columns: [{ key: 'name', label: 'المكوّن' }, { key: 'qty', label: 'الكمية المستهلكة', type: 'number' }, { key: 'orders', label: 'الطلبات', type: 'number' }],
@@ -288,16 +287,6 @@ export const RestaurantReportsPage: React.FC = () => {
                   <tbody>
                     {(deliveryRep?.drivers ?? []).map((d) => <tr key={d.driverName} className="border-t"><td className="p-1.5 font-medium">{d.driverName}</td><td>{d.deliveries}</td><td>{d.avgMinutes ?? '—'}</td><td>{currency.format(d.feesTotal)}</td></tr>)}
                     {(deliveryRep?.drivers.length ?? 0) === 0 && <tr><td colSpan={4} className="py-4 text-center text-muted">لا توجد توصيلات مكتملة في الفترة</td></tr>}
-                  </tbody>
-                </table>
-              </Card>
-              <Card className="p-4">
-                <h3 className="mb-2 font-semibold">عمولات منصات التوصيل</h3>
-                <table className="w-full text-sm">
-                  <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">المنصة</th><th>الطلبات</th><th>المبيعات</th><th>العمولة</th><th>نسبتها</th></tr></thead>
-                  <tbody>
-                    {(deliveryRep?.platforms ?? []).map((p) => <tr key={p.platform} className="border-t"><td className="p-1.5 font-medium">{p.platform}</td><td>{p.orders}</td><td>{currency.format(p.sales)}</td><td>{currency.format(p.commission)}</td><td>{currency.format(p.commissionPct)}%</td></tr>)}
-                    {(deliveryRep?.platforms.length ?? 0) === 0 && <tr><td colSpan={5} className="py-4 text-center text-muted">لا طلبات منصات في الفترة</td></tr>}
                   </tbody>
                 </table>
               </Card>

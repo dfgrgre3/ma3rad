@@ -70,7 +70,7 @@
 ## العملاء `customers`
 
 ### `src/types/customers/customerPrograms.ts`
-- **المحتوى:** `ElectronicInvoice`/`ElectronicInvoiceStatus` الفواتير الإلكترونية، `LoyaltyTier`/`CustomerLoyalty`/`LoyaltyTransaction` برنامج الولاء، DTOs لكسب واستبدال النقاط.
+- **المحتوى:** `LoyaltyTier`/`CustomerLoyalty`/`LoyaltyTransaction` برنامج الولاء، DTOs لكسب واستبدال النقاط.
 
 ---
 

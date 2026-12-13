@@ -2,8 +2,8 @@ import { createRoutedByOps } from '../lan/routedService';
 import { RestaurantDeliveryService } from './RestaurantDeliveryService';
 
 /**
- * Restaurant delivery configuration, dispatch, driver ledger/settlements and
- * external-platform (Talabat etc.) writes. Host serves them as `restaurantDelivery.*`.
+ * Restaurant delivery configuration, dispatch, driver ledger and settlements.
+ * Host serves them as `restaurantDelivery.*`.
  * (`ensureDeliveryOrder` is registered separately as `restaurant.ensureDeliveryOrder`.)
  */
 export const RESTAURANT_DELIVERY_LAN_OPS = [
@@ -17,16 +17,7 @@ export const RESTAURANT_DELIVERY_LAN_OPS = [
   'assignDriverById',
   'createDriverSettlement',
   'settleDriverSettlement',
-  'importExternalOrder',
-  'updateExternalStatus',
-  'saveExternalMenuMapping',
-  'deleteExternalMenuMapping',
-  'logExternalSync',
-  'queueExternalStatusUpdate',
-  'markSyncEntrySent',
-  'markSyncEntryFailed',
-  'confirmExternalSync',
-  'markExternalSyncFailed',
+  'rejectOnlineOrder',
 ] as const satisfies readonly (keyof RestaurantDeliveryService)[];
 export type RoutedRestaurantDeliveryService = {
   [K in keyof RestaurantDeliveryService]: K extends typeof RESTAURANT_DELIVERY_LAN_OPS[number]

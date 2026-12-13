@@ -122,6 +122,7 @@ export const NAV_GROUPS_02: NavGroupDef[] = [
       { label: 'تحليل الطلبات', to: '/restaurant/orders-analysis', icon: ReceiptText, anyPerms: ['restaurant.reports.view'] },
       { label: 'مركز التنبيهات', to: '/restaurant/alerts', icon: BellRing, anyPerms: ['restaurant.leaks.view', 'restaurant.reports.view', 'restaurant.manage'] },
       { label: 'مقارنة أداء الفروع', to: '/restaurant/branch-comparison', icon: BarChart3, anyPerms: ['restaurant.comparison.view', 'restaurant.view'] },
+      { label: 'إدارة سلسلة المطاعم المركزية', to: '/restaurant/chain-hq', icon: Network, anyPerms: ['restaurant.chain.view', 'restaurant.chain.manage'] },
       { label: 'عقود الموردين', to: '/restaurant/supplier-contracts', icon: FileSignature, anyPerms: ['restaurant.purchasing.view', 'restaurant.manage'] },
       { label: 'الصيانة الدورية للمطعم', to: '/restaurant/maintenance', icon: Wrench, anyPerms: ['restaurant.tasks.manage', 'restaurant.manage'] },
       { label: 'الذكاء المالي', to: '/restaurant/intelligence', icon: Sparkles, anyPerms: ['restaurant.reports.view', 'restaurant.view'] },
@@ -140,7 +141,7 @@ export const NAV_GROUPS_02: NavGroupDef[] = [
     items: [
       { label: 'التوصيل', to: '/restaurant/delivery', icon: Bike, anyPerms: ['restaurant.delivery.manage', 'restaurant.view', 'restaurant.driver.own_orders.view', 'restaurant.driver.own_orders.update', 'restaurant.driver.own_orders.proof'] },
       { label: 'سائقي التوصيل', to: '/restaurant/delivery/dispatch', icon: Truck, anyPerms: ['restaurant.delivery.manage', 'restaurant.drivers.manage', 'restaurant.delivery.assign', 'restaurant.delivery.settle', 'restaurant.driver.own_orders.view'] },
-      { label: 'وارد الطلبات الخارجية', to: '/restaurant/external-delivery', icon: Bike, anyPerms: ['restaurant.delivery.manage'] },
+      { label: 'طلبات QR الواردة', to: '/restaurant/online-orders', icon: Bike, anyPerms: ['restaurant.delivery.manage'] },
       { label: 'عملاء المطعم (CRM)', to: '/restaurant/customers', icon: UserRound, anyPerms: ['restaurant.view', 'restaurant.manage'] },
       { label: 'نقاط الولاء', to: '/restaurant/loyalty', icon: Star, anyPerms: ['restaurant.loyalty.manage', 'restaurant.view'] },
       { label: 'الكوبونات', to: '/restaurant/coupons', icon: Percent, anyPerms: ['restaurant.coupons.manage', 'restaurant.view'] },

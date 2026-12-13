@@ -543,8 +543,6 @@ export const PERMISSION_BACKFILL_SOURCES: Record<string, string[]> = {
   'settings.numbering.manage': ['settings.update'],
   'settings.printers.manage': ['settings.update'],
   'settings.export': ['settings.view'],
-  'electronic_invoices.print': ['electronic_invoices.view'],
-  'electronic_invoices.export': ['electronic_invoices.view'],
   'hr.recruitment.hire': ['hr.recruitment.manage'],
   'hr.leave.export': ['hr.leave.view'],
   'hr.contracts.export': ['hr.contracts.view'],

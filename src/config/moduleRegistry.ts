@@ -200,8 +200,8 @@ export const MODULE_REGISTRY: ModuleDefinition[] = [
     label: 'المطاعم والمقاهي',
     description: 'الصالة والطاولات وPOS والمطبخ KDS والمنيو والوصفات والتوصيل والولاء.',
     dependencies: ['sales', 'inventory', 'customers'],
-    permissions: ['restaurant.view', 'restaurant.audit.view', 'restaurant.leaks.view', 'restaurant.comparison.view'],
-    paths: ['/restaurant', '/restaurant/audit', '/restaurant/profit-leaks', '/restaurant/branch-comparison', '/restaurant/alerts', '/restaurant/orders-analysis', '/restaurant/menu-engineering', '/restaurant/item-360', '/restaurant/haccp', '/restaurant/stock-control', '/restaurant/purchasing', '/restaurant/nutrition', '/restaurant/prep-batches', '/restaurant/inventory', '/restaurant/prep-plan', '/restaurant/scheduled-reports', '/restaurant/intelligence', '/restaurant/maintenance', '/restaurant/supplier-contracts', '/restaurant/staff'],
+    permissions: ['restaurant.view', 'restaurant.audit.view', 'restaurant.leaks.view', 'restaurant.comparison.view', 'restaurant.chain.view'],
+    paths: ['/restaurant', '/restaurant/audit', '/restaurant/profit-leaks', '/restaurant/branch-comparison', '/restaurant/chain-hq', '/restaurant/alerts', '/restaurant/orders-analysis', '/restaurant/menu-engineering', '/restaurant/item-360', '/restaurant/haccp', '/restaurant/stock-control', '/restaurant/purchasing', '/restaurant/nutrition', '/restaurant/prep-batches', '/restaurant/inventory', '/restaurant/prep-plan', '/restaurant/scheduled-reports', '/restaurant/intelligence', '/restaurant/maintenance', '/restaurant/supplier-contracts', '/restaurant/staff'],
     businessEvents: ['restaurant.order.created', 'restaurant.order.billed', 'restaurant.order.cancelled'],
     settings: [
       { key: 'serviceChargePercent', label: 'نسبة الخدمة %', type: 'number', defaultValue: 0 },

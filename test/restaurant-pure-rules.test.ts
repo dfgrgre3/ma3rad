@@ -5,10 +5,6 @@ import { roundingStep, roundingAdjustment, tipAmount } from '../src/services/dom
 import {
   normalizeTimePriceRule, isTimePriceRuleActive, findTimePriceRule, applyTimePricing,
 } from '../src/services/domains/restaurant/timePricing.ts';
-import { DatabaseManager } from '../src/database/repositories/databaseManager.ts';
-import {
-  registerPaymentGateway, getPaymentGateway, getAllPaymentGateways, createPaymentIntent,
-} from '../src/services/domains/restaurant/payment/PaymentGatewayRegistry.ts';
 
 test('billAdjustments: rounding is always upward and never negative', () => {
   assert.equal(roundingStep('NONE'), 0);
@@ -20,7 +16,6 @@ test('billAdjustments: rounding is always upward and never negative', () => {
   assert.equal(roundingAdjustment(10.01, 'ONE'), 0.99);
   assert.equal(roundingAdjustment(10, 'ONE'), 0);
 });
-
 test('billAdjustments: tip percentage, fixed amount, disabled and invalid values', () => {
   assert.equal(tipAmount(200, { kind: 'PCT', value: 10 }, true), 20);
   assert.equal(tipAmount(200, { kind: 'PCT', value: 500 }, true), 200); // capped at 100%
@@ -64,14 +59,4 @@ test('timePricing: first matching rule wins and applies only to its categories',
   assert.deepEqual(applyTimePricing(50, 'drinks', rules, now).price, 45);
   assert.equal(applyTimePricing(50, 'food', [], now).rule, null);
   assert.equal(applyTimePricing(50, 'food', [], now).price, 50);
-});
-
-test('PaymentGatewayRegistry: register/get and unknown or unconfigured gateway errors', async () => {
-  const adapter: any = { gatewayId: 'test-gw', validateConfig: () => true, createPaymentIntent: async () => ({}) };
-  registerPaymentGateway(adapter);
-  assert.equal(getPaymentGateway('test-gw'), adapter);
-  assert.ok(getAllPaymentGateways().includes(adapter));
-  await DatabaseManager.getInstance().initialize();
-  await assert.rejects(() => createPaymentIntent('nope', 10, 'EGP', 'x', {}), /غير مسجّلة/);
-  await assert.rejects(() => createPaymentIntent('test-gw', 10, 'EGP', 'x', {}), /غير مُعدّة|غير مفعّلة/);
 });

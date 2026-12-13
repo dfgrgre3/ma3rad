@@ -22,7 +22,6 @@ import { RestaurantOperatingModelService } from '../restaurant/RestaurantOperati
 import { RestaurantSettingsService } from '../restaurant/RestaurantSettingsService';
 import { themeStorageWriter } from '../../../pages/admin/admin/AppearanceCustomizationTab/themeStorage';
 import { businessProfileFollowUp } from './settingsRouted';
-import { etaSettingsWriter } from '../sales/EtaIntegration';
 import { PendingChangeService } from '../../../sync/PendingChangeService';
 
 /**
@@ -72,7 +71,6 @@ export const GLOBAL_SETTINGS_OPS: readonly GlobalSettingsOp[] = [
   { op: 'restaurantSettings.appendTipsDistribution', entity: 'system_settings', make: () => new RestaurantSettingsService(), method: 'appendTipsDistribution' },
   { op: 'restaurantSettings.saveTipsPoolingConfig', entity: 'system_settings', make: () => new RestaurantSettingsService(), method: 'saveTipsPoolingConfig' },
   { op: 'settings.applyBusinessProfile', entity: 'system_settings', actorAt: 1, method: 'run', make: () => businessProfileFollowUp },
-  { op: 'eta.saveEtaSettings', entity: 'system_settings', make: () => etaSettingsWriter, method: 'save', async: true },
   { op: 'restaurantSettings.saveIntegrations', entity: 'system_settings', make: () => new RestaurantSettingsService(), method: 'saveIntegrations', async: true },
   { op: 'customization.setOverride', entity: 'customization', make: () => CustomizationService, method: 'setOverride' },
   { op: 'customization.deleteOverride', entity: 'customization', make: () => CustomizationService, method: 'deleteOverride' },

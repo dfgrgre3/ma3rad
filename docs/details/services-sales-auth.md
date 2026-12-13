@@ -22,26 +22,6 @@
 - `evaluateManualDiscountPolicy` — تحسب نسبة الخصم من الإجمالي قبل الخصم وتقرر اشتراط موافقة عند تجاوز الحد.
 **ملاحظات:** يستخدمها مسار إنشاء الفاتورة عبر `invoiceCreation/approvals.ts` لضمان اتساق قاعدة الخصم في الواجهة والخدمة.
 
-### `src/services/domains/sales/ElectronicInvoiceService.ts`
-**الغرض:** يدير الفواتير الإلكترونية وحالات إرسالها ومزامنتها وإلغائها عبر مزود ETA مع عزل التكامل الخارجي.
-**الأعضاء الرئيسية:**
-- `ElectronicInvoiceProvider` — واجهة المزود للعمليات `submit` و`getStatus` و`cancel`.
-- `EtaInvoiceDocumentBuilder` — واجهة لبناء مستند ETA القانوني.
-- `EtaElectronicInvoiceProvider` — تنفيذ نقل ETA v1 مع مصادقة `client_credentials` وتوقيع المستند عبر حقن.
-- `EtaElectronicInvoiceProvider.token` — يجلب رمز الوصول من `/connect/token`.
-- `EtaElectronicInvoiceProvider.request` — ينفذ طلبات ETA المصرّح بها ويعالج الأخطاء.
-- `EtaElectronicInvoiceProvider.submit` — يرسل المستند الموقع إلى `/documentsubmissions/`.
-- `EtaElectronicInvoiceProvider.getStatus` — يقرأ حالة التقديم أو المستند ويحوّلها إلى حالة موحدة.
-- `EtaElectronicInvoiceProvider.cancel` — يطلب إلغاء مستند بحالة `cancelled` وسبب.
-- `ElectronicInvoiceService` — خدمة قاعدة البيانات والصلاحيات لدورة الفواتير الإلكترونية.
-- `ElectronicInvoiceService.getIntegrationReadiness` — يقيّم جاهزية التكامل والإعدادات.
-- `ElectronicInvoiceService.getAllElectronicInvoices` / `getElectronicInvoiceById` / `getElectronicInvoiceBySalesInvoice` — استعلامات قراءة محصورة بالفرع/الشركة.
-- `ElectronicInvoiceService.createElectronicInvoice` — ينشئ سجل فاتورة إلكترونية مرتبطاً بفاتورة مبيعات.
-- `ElectronicInvoiceService.submitElectronicInvoice` / `acceptElectronicInvoice` / `syncElectronicInvoice` / `reconcileFromProvider` / `reconcileState` — إدارة الإرسال والقبول والمزامنة والتسوية.
-- `ElectronicInvoiceService.rejectElectronicInvoice` / `cancelElectronicInvoice` / `reconcileCancellation` — معالجة الرفض والإلغاء والتسوية اللاحقة.
-- `ElectronicInvoiceService.getStats` — إحصاءات الفواتير الإلكترونية.
-**ملاحظات:** يعتمد على `AuthService` و`PermissionService` و`BranchAccessService`، ويستخدم `unscaleMoneyRow` لتحويل القيم المالية من الوحدات الصغرى، ويترك توقيع المستند وبناء ETA للمزوّد المحقون لتجنب ربط الخدمة ببنية ETA الكاملة.
-
 ### `src/services/domains/sales/HeldOrderService.ts`
 **الغرض:** يحفظ الطلبات المعلقة/الممسوكة ويسترجعها ويحذفها.
 **الأعضاء الرئيسية:**

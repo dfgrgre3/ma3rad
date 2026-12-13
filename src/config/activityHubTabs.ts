@@ -117,17 +117,6 @@ const ACTIVITY_TAB_LABELS: Record<ActivityHubId, Record<string, Record<string, s
       healthcare_admin: 'خدمات ملغاة', services: 'خدمات ملغاة', professional_services: 'ملفات ملغاة',
       custom: 'المرتجعات',
     },
-    'electronic-invoicing': {
-      ceramics: 'الفاتورة الإلكترونية', sanitary: 'الفاتورة الإلكترونية', furniture: 'الفاتورة الإلكترونية',
-      home_appliances: 'الفاتورة الإلكترونية', electronics: 'الفاتورة الإلكترونية', clothing: 'الفاتورة الإلكترونية',
-      food: 'الفاتورة الإلكترونية', cosmetics: 'الفاتورة الإلكترونية', automotive: 'الفاتورة الإلكترونية',
-      building_materials: 'الفاتورة الإلكترونية', lighting: 'الفاتورة الإلكترونية', ecommerce: 'الفاتورة الإلكترونية',
-      general: 'الفاتورة الإلكترونية', hospitality: 'الفاتورة الإلكترونية',
-      education: 'الفاتورة الإلكترونية', workshop: 'الفاتورة الإلكترونية', manufacturing: 'الفاتورة الإلكترونية',
-      construction: 'الفاتورة الإلكترونية', import_export: 'الفاتورة الإلكترونية', logistics: 'الفاتورة الإلكترونية',
-      healthcare_admin: 'الفاتورة الإلكترونية', services: 'الفاتورة الإلكترونية',
-      professional_services: 'الفاتورة الإلكترونية', custom: 'الفاتورة الإلكترونية',
-    },
   },
   inventory: {
     overview: {
@@ -452,7 +441,6 @@ const FAMILY_TAB_LABELS: Record<ActivityHubId, Record<string, Record<string, str
     quotations: { retail: 'عروض الأسعار', distribution: 'عروض الأسعار', manufacturing: 'عروض التصنيع', construction: 'عروض المقاولات', transport: 'عروض الصيانة', hospitality: 'عروض الإقامة', healthcare: 'عروض الفحوصات', education: 'عروض الدورات', professional_services: 'عروض الأتعاب' },
     orders: { retail: 'طلبات العملاء', distribution: 'طلبات التوريد', manufacturing: 'طلبات البيع', construction: 'أوامر العملاء', transport: 'أوامر العمل', hospitality: 'طلبات النزلاء', healthcare: 'طلبات الخدمات', education: 'طلبات التسجيل', professional_services: 'ملفات العملاء' },
     returns: { retail: 'مرتجعات المبيعات', distribution: 'مرتجعات الشحنات', manufacturing: 'منتجات مرتجعة', construction: 'بنود ملغاة', transport: 'قطع مستبدلة', hospitality: 'إلغاءات', healthcare: 'خدمات ملغاة', education: 'انسحابات', professional_services: 'ملفات ملغاة' },
-    'electronic-invoicing': { retail: 'الفاتورة الإلكترونية', distribution: 'الفاتورة الإلكترونية', manufacturing: 'الفاتورة الإلكترونية', construction: 'الفاتورة الإلكترونية', transport: 'الفاتورة الإلكترونية', hospitality: 'الفاتورة الإلكترونية', healthcare: 'الفاتورة الإلكترونية', education: 'الفاتورة الإلكترونية', professional_services: 'الفاتورة الإلكترونية' },
   },
   inventory: {
     overview: { retail: 'مخزون المعرض', distribution: 'مخزون المستودعات', manufacturing: 'مخزون الإنتاج', construction: 'مخزون المواقع', transport: 'مخزون القطع', hospitality: 'مستلزمات الضيافة', healthcare: 'مستلزمات المنشأة', education: 'مستلزمات المؤسسة', professional_services: 'مستلزمات المكتب' },
@@ -504,7 +492,6 @@ const FAMILY_TAB_LABELS: Record<ActivityHubId, Record<string, Record<string, str
 const RESTAURANT_TAB_LABELS: Record<ActivityHubId, Record<string, string>> = {
   sales: {
     invoices: 'فواتير المطعم', analytics: 'تحليلات مبيعات المطعم', statement: 'كشف حساب ضيف',
-    'electronic-invoicing': 'الفاتورة الإلكترونية',
   },
   inventory: {
     overview: 'مخزون المواد الخام', receiving: 'استلام المواد', 'reorder-planning': 'تجديد المواد',
@@ -533,19 +520,19 @@ const RESTAURANT_TAB_LABELS: Record<ActivityHubId, Record<string, string>> = {
  */
 const ACTIVITY_TAB_ORDER: Partial<Record<ActivityHubId, Record<string, string[]>>> = {
   sales: {
-    hospitality: ['orders-deposits', 'orders', 'invoices', 'statement', 'returns', 'after-sales', 'quotations', 'analytics', 'cycle', 'electronic-invoicing'],
-    education: ['orders-deposits', 'statement', 'orders', 'invoices', 'quotations', 'returns', 'after-sales', 'analytics', 'cycle', 'electronic-invoicing'],
-    healthcare_admin: ['orders', 'orders-deposits', 'statement', 'invoices', 'quotations', 'after-sales', 'returns', 'analytics', 'cycle', 'electronic-invoicing'],
-    workshop: ['orders', 'cycle', 'orders-deposits', 'quotations', 'invoices', 'after-sales', 'returns', 'statement', 'analytics', 'electronic-invoicing'],
-    construction: ['orders-deposits', 'quotations', 'orders', 'cycle', 'invoices', 'statement', 'after-sales', 'returns', 'analytics', 'electronic-invoicing'],
-    manufacturing: ['orders', 'cycle', 'invoices', 'orders-deposits', 'quotations', 'returns', 'after-sales', 'analytics', 'statement', 'electronic-invoicing'],
-    import_export: ['orders', 'orders-deposits', 'invoices', 'quotations', 'returns', 'cycle', 'statement', 'after-sales', 'analytics', 'electronic-invoicing'],
-    logistics: ['orders', 'orders-deposits', 'invoices', 'returns', 'quotations', 'cycle', 'statement', 'after-sales', 'analytics', 'electronic-invoicing'],
-    professional_services: ['orders', 'statement', 'quotations', 'invoices', 'orders-deposits', 'after-sales', 'returns', 'analytics', 'cycle', 'electronic-invoicing'],
-    services: ['orders', 'statement', 'quotations', 'invoices', 'orders-deposits', 'after-sales', 'returns', 'analytics', 'cycle', 'electronic-invoicing'],
-    ecommerce: ['orders', 'invoices', 'returns', 'quotations', 'orders-deposits', 'after-sales', 'analytics', 'statement', 'cycle', 'electronic-invoicing'],
-    food: ['invoices', 'orders', 'returns', 'orders-deposits', 'quotations', 'after-sales', 'analytics', 'statement', 'cycle', 'electronic-invoicing'],
-    restaurant: ['invoices', 'analytics', 'statement', 'electronic-invoicing'],
+    hospitality: ['orders-deposits', 'orders', 'invoices', 'statement', 'returns', 'after-sales', 'quotations', 'analytics', 'cycle'],
+    education: ['orders-deposits', 'statement', 'orders', 'invoices', 'quotations', 'returns', 'after-sales', 'analytics', 'cycle'],
+    healthcare_admin: ['orders', 'orders-deposits', 'statement', 'invoices', 'quotations', 'after-sales', 'returns', 'analytics', 'cycle'],
+    workshop: ['orders', 'cycle', 'orders-deposits', 'quotations', 'invoices', 'after-sales', 'returns', 'statement', 'analytics'],
+    construction: ['orders-deposits', 'quotations', 'orders', 'cycle', 'invoices', 'statement', 'after-sales', 'returns', 'analytics'],
+    manufacturing: ['orders', 'cycle', 'invoices', 'orders-deposits', 'quotations', 'returns', 'after-sales', 'analytics', 'statement'],
+    import_export: ['orders', 'orders-deposits', 'invoices', 'quotations', 'returns', 'cycle', 'statement', 'after-sales', 'analytics'],
+    logistics: ['orders', 'orders-deposits', 'invoices', 'returns', 'quotations', 'cycle', 'statement', 'after-sales', 'analytics'],
+    professional_services: ['orders', 'statement', 'quotations', 'invoices', 'orders-deposits', 'after-sales', 'returns', 'analytics', 'cycle'],
+    services: ['orders', 'statement', 'quotations', 'invoices', 'orders-deposits', 'after-sales', 'returns', 'analytics', 'cycle'],
+    ecommerce: ['orders', 'invoices', 'returns', 'quotations', 'orders-deposits', 'after-sales', 'analytics', 'statement', 'cycle'],
+    food: ['invoices', 'orders', 'returns', 'orders-deposits', 'quotations', 'after-sales', 'analytics', 'statement', 'cycle'],
+    restaurant: ['invoices', 'analytics', 'statement'],
   },
   inventory: {
     restaurant: ['overview', 'reorder-planning', 'damage-quarantine', 'expiry', 'stock-reservations'],

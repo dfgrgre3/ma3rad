@@ -450,7 +450,7 @@ export class RestaurantEngagementService {
               cp.applies_to AS appliesTo, cp.channel, cp.audience, cp.stackable AS stackableFlag,
               cp.per_customer_limit AS perCustomerLimit, cp.buy_qty AS buyQty,
               cp.get_qty AS getQty, cp.get_percent AS getPercent,
-              COALESCE(cp.cost_bearer, 'RESTAURANT') AS costBearer, COALESCE(cp.platform_share_percent, 0) AS platformShare, cp.required_tier_id AS requiredTierId,
+              cp.required_tier_id AS requiredTierId,
               cp.starts_at AS startsAt, cp.ends_at AS endsAt, cp.is_active AS isActiveFlag
        FROM restaurant_coupons cp
        LEFT JOIN branches b ON b.id = cp.branch_id
@@ -483,7 +483,7 @@ export class RestaurantEngagementService {
       buyQty: row.buyQty == null ? null : Number(row.buyQty),
       getQty: row.getQty == null ? null : Number(row.getQty),
       getPercent: row.getPercent == null ? null : Number(row.getPercent),
-      requiredTierId: row.requiredTierId ?? null, costBearer: row.costBearer, platformSharePercent: Number(row.platformShare),
+      requiredTierId: row.requiredTierId ?? null,
       menuItemIds: maps.items.get(row.id) ?? [],
       categoryIds: maps.categories.get(row.id) ?? [],
       redemptionCount: stats.get(row.id)?.count ?? 0,
@@ -499,7 +499,7 @@ export class RestaurantEngagementService {
     channel?: 'ALL' | 'POS' | 'QR' | 'DELIVERY'; audience?: 'ALL' | 'NEW' | 'EXISTING';
     stackable?: boolean; perCustomerLimit?: number | null;
     buyQty?: number | null; getQty?: number | null; getPercent?: number | null;
-    costBearer?: 'RESTAURANT' | 'PLATFORM' | 'SHARED'; platformSharePercent?: number; requiredTierId?: string | null;
+    requiredTierId?: string | null;
     menuItemIds?: string[]; categoryIds?: string[];
   }): RestaurantCoupon {
     const actor = this.requirePermission('restaurant.coupons.manage');
@@ -519,9 +519,6 @@ export class RestaurantEngagementService {
       ? this.branchAccess.getDefaultAccessibleBranchId(actor)
       : input.branchId;
     if (branchId) this.branchAccess.requireBranchAccess(branchId, actor);
-    const bearer = input.costBearer ?? 'RESTAURANT';
-    const share = bearer === 'PLATFORM' ? 100 : bearer === 'SHARED' ? Number(input.platformSharePercent ?? 0) : 0;
-    if (bearer === 'SHARED' && !(share > 0 && share < 100)) throw new Error('حصة المنصة من الخصم يجب أن تكون بين 1 و99 للتحميل المشترك.');
     const now = new Date().toISOString();
     const id = input.id ?? `rcp_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     this.db.executeTransaction((db) => {
@@ -534,7 +531,7 @@ export class RestaurantEngagementService {
           `UPDATE restaurant_coupons SET code = ?, branch_id = ?, type = ?, percent_value = ?, value_minor = ?,
              min_order_minor = ?, max_uses = ?, starts_at = ?, ends_at = ?, is_active = ?,
              max_discount_minor = ?, applies_to = ?, channel = ?, audience = ?, stackable = ?,
-             per_customer_limit = ?, buy_qty = ?, get_qty = ?, get_percent = ?, cost_bearer = ?, platform_share_percent = ?, required_tier_id = ?, updated_at = ?
+             per_customer_limit = ?, buy_qty = ?, get_qty = ?, get_percent = ?, required_tier_id = ?, updated_at = ?
            WHERE id = ?`,
           [code, branchId, type, input.percentValue ?? null, minor(input.value ?? 0),
             minor(input.minOrder ?? 0), input.maxUses ?? null, input.startsAt || null,
@@ -542,20 +539,20 @@ export class RestaurantEngagementService {
             input.maxDiscount == null ? null : minor(input.maxDiscount),
             appliesTo, input.channel ?? 'ALL', input.audience ?? 'ALL', input.stackable ? 1 : 0,
             input.perCustomerLimit ?? null, input.buyQty ?? null, input.getQty ?? null,
-            input.getPercent ?? null, bearer, share, input.requiredTierId || null, now, input.id]
+            input.getPercent ?? null, input.requiredTierId || null, now, input.id]
         );
       } else {
         db.run(
           `INSERT INTO restaurant_coupons
             (id, code, branch_id, type, percent_value, value_minor, min_order_minor, max_uses,
              starts_at, ends_at, max_discount_minor, applies_to, channel, audience, stackable,
-             per_customer_limit, buy_qty, get_qty, get_percent, cost_bearer, platform_share_percent, required_tier_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             per_customer_limit, buy_qty, get_qty, get_percent, required_tier_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [id, code, branchId, type, input.percentValue ?? null, minor(input.value ?? 0),
             minor(input.minOrder ?? 0), input.maxUses ?? null, input.startsAt || null, input.endsAt || null,
             input.maxDiscount == null ? null : minor(input.maxDiscount), appliesTo,
             input.channel ?? 'ALL', input.audience ?? 'ALL', input.stackable ? 1 : 0,
-            input.perCustomerLimit ?? null, input.buyQty ?? null, input.getQty ?? null, input.getPercent ?? null, bearer, share, input.requiredTierId || null]
+            input.perCustomerLimit ?? null, input.buyQty ?? null, input.getQty ?? null, input.getPercent ?? null, input.requiredTierId || null]
         );
       }
       db.run(`DELETE FROM restaurant_coupon_items WHERE coupon_id = ?`, [id]);

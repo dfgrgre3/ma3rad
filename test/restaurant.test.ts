@@ -521,6 +521,9 @@ test('online ordering: public order lands in inbox, staff accept creates real or
   DatabaseManager.getInstance().run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('restaurant.online_enabled', '0')`);
   assert.throws(() => qr.getOnlineMenu(), /غير مفعّل/);
   DatabaseManager.getInstance().run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('restaurant.online_enabled', '1')`);
+  DatabaseManager.getInstance().run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('restaurant.open_time', '00:00')`);
+  DatabaseManager.getInstance().run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('restaurant.close_time', '23:59')`);
+  DatabaseManager.getInstance().run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('restaurant.closed_days', '')`);
 
   const pub = qr.getOnlineMenu();
   assert.ok(pub.modes.includes('TAKEAWAY'));
@@ -542,13 +545,12 @@ test('online ordering: public order lands in inbox, staff accept creates real or
 
   // لا يدخل المطبخ قبل القبول.
   assert.equal(qr.getOnlineOrderStatus(placed.ref).stage, 'PENDING');
-  const ext = new RestaurantDeliveryService().getExternalOrders().find((o) => o.externalRef === placed.ref)!;
-  assert.equal(ext.platform, 'ONLINE');
+  const ext = new RestaurantDeliveryService().getOnlineOrders().find((o) => o.externalRef === placed.ref)!;
   assert.equal(ext.status, 'NEW');
   assert.equal(ext.restaurantOrderId, null);
 
   // قبول الموظف يحوّله لطلب سفري حقيقي بالسعر المحسوب من الخادم.
-  const order = restaurant.acceptExternalOrder(ext.id);
+  const order = restaurant.acceptOnlineOrder(ext.id);
   assert.equal(order.serviceMode, 'TAKEAWAY');
   assert.equal(order.channel, 'EXTERNAL');
   assert.equal(order.guestName, 'سارة');
@@ -571,8 +573,8 @@ test('online ordering: public order lands in inbox, staff accept creates real or
     items: [{ menuItemId: meal.id, quantity: 1, modifierIds: [mod.id] }],
   });
   assert.equal(withMod.subtotal, 45);
-  const extMod = new RestaurantDeliveryService().getExternalOrders().find((o) => o.externalRef === withMod.ref)!;
-  const orderMod = restaurant.acceptExternalOrder(extMod.id);
+  const extMod = new RestaurantDeliveryService().getOnlineOrders().find((o) => o.externalRef === withMod.ref)!;
+  const orderMod = restaurant.acceptOnlineOrder(extMod.id);
   assert.equal(orderMod.items[0].unitPrice, 40);
   assert.equal(orderMod.items[0].modifiers[0].name, 'جبنة إضافية');
 
@@ -1108,57 +1110,17 @@ test('stock control: expired lot is disposed only through approved waste; count 
   assert.ok(q(`PRAGMA table_info(purchase_request_items)`).some((c: any) => c.name === 'suggested_supplier_id'));
 });
 
-// ── External delivery platform conversion ──────────────────────────────────
-
-test('external delivery order converts to an internal restaurant order', async () => {
+test('legacy delivery platform orders cannot be accepted as local QR orders', async () => {
   await boot();
-  ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'restaurant external test');
+  ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'legacy delivery guard test');
   const restaurant = new RestaurantService();
-  const menu = new RestaurantMenuService();
-  const delivery = new RestaurantDeliveryService();
-
-  seedProduct('prod_ext_meal');
-  seedCustomer('cus_ext');
-  const category = menu.saveCategory({ name: 'توصيل خارجي', sortOrder: 3 });
-  const meal = menu.saveMenuItem({ productId: 'prod_ext_meal', menuCategoryId: category.id, unitPrice: 40 });
-
-  const imported = delivery.importExternalOrder({
-    platform: 'Talabat', externalRef: `TB-${Date.now()}`,
-    customerName: 'ضيف خارجي', phone: '01001112223', address: 'شارع 1',
-    itemsJson: JSON.stringify([
-      { menuItemId: meal.id, quantity: 2, notes: 'حار' },
-      { name: 'صنف مطعم prod_ext_meal', quantity: 1 },
-    ]),
-  });
-  assert.equal(imported.status, 'NEW');
-
-  const order = restaurant.acceptExternalOrder(imported.id, { customerId: 'cus_ext' });
-  assert.equal(order.serviceMode, 'DELIVERY');
-  assert.equal(order.items.length, 2);
-  assert.equal(order.items.reduce((sum, item) => sum + item.quantity, 0), 3);
-  assert.equal(order.deliveryAddress, 'شارع 1');
-
-  const linked = delivery.getExternalOrders().find((o) => o.id === imported.id)!;
-  assert.equal(linked.status, 'ACCEPTED');
-  assert.equal(linked.restaurantOrderId, order.id);
-  assert.throws(() => restaurant.acceptExternalOrder(imported.id), /مرتبط بطلب داخلي/);
-
-  const internalDelivery = delivery.getDeliveryOrders().find((entry) => entry.orderId === order.id);
-  assert.ok(internalDelivery, 'accepted external order should have an internal delivery record');
-  delivery.updateDeliveryStatus(internalDelivery.id, 'ACCEPTED');
-  delivery.updateDeliveryStatus(internalDelivery.id, 'PREPARING');
-  delivery.updateDeliveryStatus(internalDelivery.id, 'READY');
-  const deliveryInsight = new RestaurantInsightsService().getInsights()
-    .find((insight) => insight.id === 'delivery-assignment-backlog');
-  assert.equal(deliveryInsight?.metric, '1 طلب');
-  q(`INSERT OR IGNORE INTO restaurant_drivers (id, branch_id, name, phone, vehicle, is_active)
-     VALUES ('rdr_external_test', 'br_main', 'مندوب الاختبار', '01000000123', 'MOTORCYCLE', 1)`);
-  delivery.assignDriver(internalDelivery.id, 'مندوب الاختبار', '01000000123');
-  delivery.updateDeliveryStatus(internalDelivery.id, 'OUT_FOR_DELIVERY');
-  q(`UPDATE restaurant_delivery_orders SET eta_at = '2000-01-01T00:00:00.000Z' WHERE id = ?`, [internalDelivery.id]);
-  const overdueInsight = new RestaurantInsightsService().getInsights()
-    .find((insight) => insight.id === 'overdue-deliveries');
-  assert.equal(overdueInsight?.metric, '1 طلب');
+  const legacyId = `legacy_delivery_${Date.now()}`;
+  q(
+    `INSERT INTO restaurant_external_delivery_orders (id, platform, external_ref, branch_id, items_json)
+     VALUES (?, 'TALABAT', ?, 'br_main', '[]')`,
+    [legacyId, legacyId],
+  );
+  assert.throws(() => restaurant.acceptOnlineOrder(legacyId), /طلب QR غير موجود/);
 });
 
 // ── Configuration drift guard ───────────────────────────────────────────────
@@ -1190,7 +1152,7 @@ test('restaurant routes, sidebar navigation and profile navigation stay in sync'
   }
 });
 
-test('restaurant enhancements: price lists, integrations persistence, and QR online payment APIs are exposed', async () => {
+test('restaurant enhancements: price lists, messaging integrations, and QR orders are exposed', async () => {
   const { RestaurantMenuService } = await import('../src/services/domains/restaurant/RestaurantMenuService');
   const { RestaurantSettingsService } = await import('../src/services/domains/restaurant/RestaurantSettingsService');
   const { QrMenuService } = await import('../src/services/domains/restaurant/QrMenuService');
@@ -1202,8 +1164,8 @@ test('restaurant enhancements: price lists, integrations persistence, and QR onl
 
   assert.equal(typeof RestaurantSettingsService.prototype.getIntegrations, 'function');
   assert.equal(typeof RestaurantSettingsService.prototype.saveIntegrations, 'function');
+  assert.equal(typeof QrMenuService.prototype.createOnlineOrder, 'function');
 
-  assert.equal(typeof QrMenuService.prototype.requestOnlinePayment, 'function');
 });
 
 test('restaurant staffing joins branch attendance, published shift assignments, and area requirements', async () => {

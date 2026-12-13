@@ -1,29 +1,3 @@
-export type ElectronicInvoiceStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'CANCELLED';
-
-export interface ElectronicInvoice {
-  id: string;
-  invoiceNumber: string;
-  salesInvoiceId: string;
-  customerId: string;
-  status: ElectronicInvoiceStatus;
-  xmlFilePath?: string | null;
-  pdfFilePath?: string | null;
-  submissionDate?: string | null;
-  acceptedDate?: string | null;
-  rejectionReason?: string | null;
-  taxAuthorityReference?: string | null;
-  totalTax: number;
-  totalAmount: number;
-  createdBy?: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface CreateElectronicInvoiceDTO {
-  salesInvoiceId: string;
-  customerId: string;
-}
-
 // ─── LOYALTY PROGRAM ──────────────────────────────────────────────────────────
 
 export type LoyaltyTransactionType = 'EARN' | 'REDEEM' | 'EXPIRE' | 'ADJUST';

@@ -57,11 +57,10 @@ export const RestaurantPosPage: React.FC = () => {
     couponCode, couponAppliedAmt, couponBusy, applyCoupon, clearCoupon,
     giftCard, giftBusy, giftApplied, payPreview, applyGiftCard, clearGiftCard,
     loyaltyRedeemed, loyaltyBalance,
-    receipt, setReceipt, printReceipt, sendElectronicInvoice, voidReceipt, openCashDrawer, closeReceipt,
+    receipt, setReceipt, printReceipt, voidReceipt, openCashDrawer, closeReceipt,
     newOrder, categories, tables, customers, enabledModes, searchRef,
     confirmDialog, setConfirmDialog, promptDialog, setPromptDialog,
     customerDisplayOpen, toggleCustomerDisplay,
-    onlinePaymentTx, verifyOnlinePayment,
   } = vm;
 
   const navigate = useNavigate();
@@ -348,8 +347,6 @@ export const RestaurantPosPage: React.FC = () => {
             canCancelOrder={can('restaurant.orders.cancel')}
             pendingServeCount={pendingServeCount}
             processing={processing}
-            onlinePaymentTx={onlinePaymentTx}
-            onVerifyOnlinePayment={verifyOnlinePayment}
           />
           {waiterMode ? (
             <PosWaiterBillPanel
@@ -555,7 +552,6 @@ export const RestaurantPosPage: React.FC = () => {
         taxLines={vm.receiptTaxLines}
         processing={processing}
         onPrint={() => void printReceipt()}
-        onSendElectronic={() => void sendElectronicInvoice()}
         onNewOrder={() => { closeReceipt(); }}
         onVoid={() => void voidReceipt('إلغاء فاتورة نقطة بيع')}
         onClose={() => setReceipt(null)}

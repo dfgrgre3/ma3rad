@@ -12,7 +12,7 @@ import { RestaurantMenuService } from '../../../services/domains/restaurant/Rest
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 
 const KINDS: Record<RestaurantDiscountPresetKind, string> = { CATEGORY: 'فئة', MEAL: 'وجبة', EMPLOYEE: 'موظف', VIP: 'VIP', PAYMENT: 'طريقة دفع' };
-const METHODS = ['CASH', 'CARD', 'WALLET', 'BANK_TRANSFER', 'ONLINE'];
+const METHODS = ['CASH', 'CARD', 'WALLET', 'BANK_TRANSFER'];
 const input = 'rounded-lg border border-line px-2 py-1 text-xs';
 
 export const DiscountPolicyCard: React.FC = () => {

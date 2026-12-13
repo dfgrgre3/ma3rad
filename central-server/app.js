@@ -1,5 +1,7 @@
 'use strict';
 
+const path = require('node:path');
+
 require('dotenv').config();
 
 const express = require('express');
@@ -70,6 +72,32 @@ function createApp() {
   }));
 
   app.use('/api/v1', createApiRouter());
+
+  // Chain-owner portal (static, read-only): served as middleware only, so it
+  // stays out of the API route manifest/Electron allowlist. All data flows
+  // through the tenant API above with a tenant-scoped API key.
+  // The portal-scoped CSP drops `upgrade-insecure-requests` (present in the
+  // global helmet defaults): some browsers would otherwise upgrade the
+  // portal's same-origin API fetches to HTTPS and fail against a plain-HTTP
+  // local/LAN deployment. Behind an HTTPS proxy the page is already secure.
+  app.use('/portal', helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:'],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        upgradeInsecureRequests: null,
+      },
+    },
+  }), express.static(path.join(__dirname, 'public', 'portal'), {
+    setHeaders: (res) => res.setHeader('Cache-Control', 'no-store'),
+  }));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

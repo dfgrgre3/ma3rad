@@ -93,8 +93,6 @@ interface PosOrderPanelProps {
   canCancelOrder: boolean;
   pendingServeCount: number;
   processing: boolean;
-  onlinePaymentTx?: { status: string; gatewayName: string } | null;
-  onVerifyOnlinePayment?: () => void;
 }
 
 const Thumb: React.FC<{ src?: string }> = ({ src }) => (
@@ -136,21 +134,6 @@ export const PosOrderPanel: React.FC<PosOrderPanelProps> = (props) => {
             {p.order && <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${p.paidAmount > 0 ? 'bg-warning-soft text-warning' : 'bg-danger-soft text-danger'}`}>{p.paidAmount > 0 ? `مدفوع جزئياً ${fmt(p.paidAmount)}` : 'غير مدفوع'}</span>}
             {p.pendingServeCount > 0 && (
               <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[10px] font-bold text-warning">{p.pendingServeCount} قيد التحضير</span>
-            )}
-            {p.onlinePaymentTx && p.onlinePaymentTx.status === 'SUCCEEDED' && (
-              <span className="rounded-full bg-success-soft px-2 py-0.5 text-[10px] font-bold text-success">مدفوع إلكترونياً</span>
-            )}
-            {p.onlinePaymentTx && !['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(p.onlinePaymentTx.status) && (
-              <button type="button" onClick={p.onVerifyOnlinePayment}
-                className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-bold text-accent-text">
-                دفع إلكتروني ({p.onlinePaymentTx.gatewayName}) — تحقق
-              </button>
-            )}
-            {p.onlinePaymentTx?.status === 'FAILED' && (
-              <button type="button" onClick={p.onVerifyOnlinePayment}
-                className="rounded-full bg-danger-soft px-2 py-0.5 text-[10px] font-bold text-danger">
-                دفع إلكتروني فشل — تحقق
-              </button>
             )}
           </span>
           {detailsOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Banknote, CheckSquare, CreditCard, FileText, Landmark, QrCode, Scale, Smartphone, SplitSquareHorizontal, Square } from 'lucide-react';
+import { Banknote, CheckSquare, CreditCard, FileText, Landmark, Scale, Smartphone, SplitSquareHorizontal, Square } from 'lucide-react';
 import type { RestaurantOrderItem } from '../../../../services/domains/restaurant/types';
 import { Modal } from '../../../../components/ui/Modal';
 import { Button } from '../../../../components/ui/Button';
@@ -60,7 +60,6 @@ const METHODS: Array<{ value: PosPaymentType; icon: React.ReactNode }> = [
   { value: 'BANK_TRANSFER', icon: <Landmark size={15} /> },
   { value: 'CHEQUE', icon: <FileText size={15} /> },
   { value: 'CREDIT', icon: <Scale size={15} /> },
-  { value: 'ONLINE', icon: <QrCode size={15} /> },
   { value: 'MIXED', icon: <SplitSquareHorizontal size={15} /> },
 ];
 
@@ -70,7 +69,6 @@ const SPLIT_METHODS: Array<{ key: string; label: string }> = [
   { key: 'BANK_TRANSFER', label: 'تحويل' },
   { key: 'CHEQUE', label: 'شيك' },
   { key: 'WALLET', label: 'محفظة' },
-  { key: 'ONLINE', label: 'QR إلكتروني' },
 ];
 
 export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
@@ -86,7 +84,7 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = (props) => {
     : (p.preview?.total ?? 0);
   const changeDue = Math.max(0, tendered - (p.preview?.total ?? 0));
   const mixedTendered = SPLIT_METHODS.reduce((s, m) => s + (p.splitAmounts[m.key] || 0), 0);
-  const ELECTRONIC = ['CARD', 'WALLET', 'BANK_TRANSFER', 'ONLINE'];
+  const ELECTRONIC = ['CARD', 'WALLET', 'BANK_TRANSFER'];
   const electronicMethods = p.paymentType === 'MIXED'
     ? ELECTRONIC.filter((m) => (p.splitAmounts[m] || 0) > 0)
     : ELECTRONIC.filter((m) => m === p.paymentType);

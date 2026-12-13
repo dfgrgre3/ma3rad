@@ -41,9 +41,6 @@ interface WebhookEndpoint {
 interface ProviderConfig {
   fawryMerchantCode: string;
   fawrySecurityKey: string;
-  paymobApiKey: string;
-  paymobIntegrationId: string;
-  paymobIframeId: string;
   autoCapture: boolean;
 }
 
@@ -200,9 +197,6 @@ export const PlatformIntegrationsPage: React.FC = () => {
   const [paymentConfig, setPaymentConfig] = useState<ProviderConfig>({
     fawryMerchantCode: '',
     fawrySecurityKey: '',
-    paymobApiKey: '',
-    paymobIntegrationId: '',
-    paymobIframeId: '',
     autoCapture: true,
   });
   const [paymentsLoading, setPaymentsLoading] = useState(false);
@@ -215,7 +209,6 @@ export const PlatformIntegrationsPage: React.FC = () => {
       if (centralActive) {
         const providers = await centralPlatformClient.listIntegrationProviders();
         const fawry = providers.payments.find((p) => p.provider_code === 'FAWRY');
-        const paymob = providers.payments.find((p) => p.provider_code === 'PAYMOB');
         const sms = providers.sms[0];
         if (fawry?.config) {
           const cfg = typeof fawry.config === 'string' ? JSON.parse(fawry.config) : fawry.config;
@@ -223,9 +216,6 @@ export const PlatformIntegrationsPage: React.FC = () => {
             ...prev,
             fawryMerchantCode: cfg.merchantCode || '',
             fawrySecurityKey: cfg.securityKey ? '••••••••' + String(cfg.securityKey).slice(-4) : '',
-            paymobApiKey: cfg.apiKey ? '••••••••' + String(cfg.apiKey).slice(-4) : '',
-            paymobIntegrationId: cfg.integrationId || '',
-            paymobIframeId: cfg.iframeId || '',
           }));
         }
         if (sms) {
@@ -279,18 +269,6 @@ export const PlatformIntegrationsPage: React.FC = () => {
         config: {
           merchantCode: paymentConfig.fawryMerchantCode,
           securityKey: paymentConfig.fawrySecurityKey.startsWith('••••') ? undefined : paymentConfig.fawrySecurityKey,
-        },
-      });
-      // Save Paymob
-      await centralPlatformClient.updateIntegrationProvider({
-        type: 'payment',
-        providerCode: 'PAYMOB',
-        providerName: 'Paymob',
-        isEnabled: true,
-        config: {
-          apiKey: paymentConfig.paymobApiKey.startsWith('••••') ? undefined : paymentConfig.paymobApiKey,
-          integrationId: paymentConfig.paymobIntegrationId,
-          iframeId: paymentConfig.paymobIframeId,
         },
       });
       // Save SMS
@@ -548,40 +526,6 @@ export const PlatformIntegrationsPage: React.FC = () => {
                   className={inputClass}
                 />
                 <p className="text-[10px] text-muted mt-1">يتم تخزين المفتاح على السيرفر المركزي فقط. يُعرض جزء أخير للتأكيد.</p>
-              </div>
-            </div>
-
-            <h3 className="text-xs font-bold text-muted flex items-center gap-2 pt-3 border-t border-line-strong">
-              <CreditCard className="h-4 w-4 text-primary" />
-              تكوين بوابة بيموب (Paymob / Accept)
-            </h3>
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-muted mb-1">Integration ID</label>
-                <input
-                  type="text"
-                  value={paymentConfig.paymobIntegrationId}
-                  onChange={(e) => setPaymentConfig({ ...paymentConfig, paymobIntegrationId: e.target.value })}
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-muted mb-1">Iframe ID</label>
-                <input
-                  type="text"
-                  value={paymentConfig.paymobIframeId}
-                  onChange={(e) => setPaymentConfig({ ...paymentConfig, paymobIframeId: e.target.value })}
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-muted mb-1">API Key</label>
-                <input
-                  type="password"
-                  value={maskSecret(paymentConfig.paymobApiKey)}
-                  readOnly
-                  className={inputClass}
-                />
               </div>
             </div>
 

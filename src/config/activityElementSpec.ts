@@ -333,7 +333,6 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
     'promotions': { hiddenPath: '/promotions' },
     'installments': { hiddenPath: '/finance/installments' },
     'statement': { hiddenPath: '/sales/statement', labels: { hospitality: 'كشف حساب النزيل', healthcare: 'كشف حساب المريض', education: 'كشف حساب ولي الأمر', restaurant: 'كشف حساب ضيف' } },
-    'electronic-invoicing': { hiddenPath: '/sales/e-invoicing' },
     'export': {},
     'print': {},
     'collect-payment': { labels: { restaurant: 'تحصيل من ضيف' } },

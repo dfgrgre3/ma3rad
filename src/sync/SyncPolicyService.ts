@@ -30,6 +30,26 @@ export const SUPPORTED_SYNC_ENTITIES = [
   { entityType: 'stock_adjustment', label: 'تعديل رصيد مخزون (نسخ تقارير)' },
   { entityType: 'customization_override', label: 'المصطلحات والنصوص المخصصة' },
   { entityType: 'custom_page', label: 'الصفحات المخصصة' },
+  // Restaurant chain master data (managed by head office, see RestaurantChainSyncService)
+  { entityType: 'restaurant_menu_category', label: 'فئات منيو المطعم' },
+  { entityType: 'restaurant_menu_item', label: 'أصناف منيو المطعم' },
+  { entityType: 'restaurant_menu_item_branch', label: 'ظهور أصناف المنيو بالفروع' },
+  { entityType: 'restaurant_menu_category_branch', label: 'ظهور فئات المنيو بالفروع' },
+  { entityType: 'restaurant_modifier_group', label: 'مجموعات إضافات المطعم' },
+  { entityType: 'restaurant_modifier', label: 'خيارات إضافات المطعم' },
+  { entityType: 'restaurant_item_modifier_map', label: 'ربط الأصناف بمجموعات الإضافات' },
+  { entityType: 'restaurant_modifier_recipe_item', label: 'وصفات الإضافات' },
+  { entityType: 'restaurant_kitchen_station', label: 'محطات تحضير المطبخ' },
+  { entityType: 'restaurant_recipe', label: 'وصفات المطعم' },
+  { entityType: 'restaurant_recipe_item', label: 'مكونات الوصفات' },
+  { entityType: 'restaurant_recipe_size_factor', label: 'عوامل أحجام الوصفات' },
+  { entityType: 'restaurant_recipe_size_item', label: 'مكونات الوصفات بالأحجام' },
+  { entityType: 'restaurant_menu_item_size', label: 'أحجام أصناف المنيو' },
+  { entityType: 'restaurant_menu_item_service_mode', label: 'قنوات بيع أصناف المنيو' },
+  { entityType: 'restaurant_menu_branch_price', label: 'أسعار الأصناف بالفروع' },
+  { entityType: 'restaurant_menu_item_exclusion', label: 'استبعادات أصناف المنيو' },
+  { entityType: 'restaurant_price_list', label: 'قوائم أسعار المطعم' },
+  { entityType: 'restaurant_price_list_item', label: 'بنود قوائم الأسعار' },
 ] as const;
 
 /**

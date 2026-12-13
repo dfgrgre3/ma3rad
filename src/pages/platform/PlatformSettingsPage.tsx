@@ -546,7 +546,6 @@ export const PlatformSettingsPage: React.FC<PlatformSettingsPageProps> = ({ curr
                   onChange={(e) => setSettings({ ...settings, paymentGateway: e.target.value })}
                   className={inputClass}
                 >
-                  <option value="PAYMOB">Paymob (بطاقات ومحافظ)</option>
                   <option value="FAWRY">Fawry Pay</option>
                   <option value="STRIPE">Stripe Global</option>
                   <option value="MOYASAR">Moyasar (مدى وفيزا)</option>

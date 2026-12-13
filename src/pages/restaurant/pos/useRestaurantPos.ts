@@ -2,7 +2,6 @@ import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { kickCashDrawer } from '../../../services/domains/restaurant/cashDrawer';
 import { resolveRestaurantPrice } from '../../../services/domains/restaurant/RestaurantPricingEngine';
 import type { VoidItemSubmit } from '../shared/VoidItemModal';
-import { electronicInvoiceDomain } from '../../../services/domains/lan/routedDomains';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseCoordinates, formatCoordinates } from '../../../utils/shared/geo';
@@ -20,14 +19,11 @@ import { getLanClientSnapshot, isLanClient } from '../../../services/domains/lan
 import { HOST_OFFLINE_MARKER, isHostOfflineError, loadOfflineOrders, newOfflineOrder, saveOfflineOrders, type OfflineOrder } from './posOfflineQueue';
 import { CashierService } from '../../../services/domains/finance/CashierService';
 import { SalesService } from '../../../services/domains/sales/SalesService';
-import { ElectronicInvoiceService } from '../../../services/domains/sales/ElectronicInvoiceService';
 import { PrintService } from '../../../services/shared/PrintService';
 import { createRoutedRestaurantPrintFailureService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
 import { printKitchenTicketsByStation, printKitchenModificationTicket, type KotPrintFailure } from '../../../services/domains/restaurant/kitchenTicketPrinter';
 import { printOrderTypeTickets, orderTypeHeaderLines, extraChannelsFor, loadPrintRouting } from '../../../services/domains/restaurant/orderTypePrinting';
 import { stockPolicyService, type StockShortagePolicy } from '../../../services/domains/restaurant/StockPolicyService';
-import { paymentTransactionService, type PaymentTransaction } from '../../../services/domains/restaurant/payment/PaymentTransactionService';
-import { pullPaymentWebhookEvents } from '../../../services/domains/restaurant/PaymentWebhookClient';
 import { notifyRestaurantKdsUpdate } from '../../../services/domains/restaurant/restaurantEvents';
 import { SettingsService } from '../../../services/domains/config/SettingsService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
@@ -70,7 +66,7 @@ import {
   EMPTY_TYPE_DETAILS, type HeldPosOrder, type PosCartLine, type PosDraft, type PosModifierSelection, type PosTypeDetailsDraft,
 } from './posShared';
 
-export type PosPaymentType = 'CASH' | 'CARD' | 'WALLET' | 'BANK_TRANSFER' | 'CHEQUE' | 'CREDIT' | 'MIXED' | 'ONLINE';
+export type PosPaymentType = 'CASH' | 'CARD' | 'WALLET' | 'BANK_TRANSFER' | 'CHEQUE' | 'CREDIT' | 'MIXED';
 
 export interface ItemModalState {
   item: RestaurantMenuItem;
@@ -158,7 +154,6 @@ function typeDetailsToDraft(t: RestaurantOrder['typeDetails'] | undefined): PosT
 const PAYMENT_LABELS: Record<PosPaymentType, string> = {
   CASH: 'نقدي', CARD: 'بطاقة', WALLET: 'محفظة إلكترونية',
   BANK_TRANSFER: 'تحويل بنكي', CHEQUE: 'شيك', CREDIT: 'آجل', MIXED: 'دفع مختلط',
-  ONLINE: 'دفع QR إلكتروني',
 };
 
 let lineKeySeq = 0;
@@ -197,7 +192,6 @@ export function useRestaurantPos() {
   const inventoryService = useMemo(() => new InventoryService(), []);
   const cashierService = useMemo(() => new CashierService(), []);
   const salesService = useMemo(() => new SalesService(), []);
-  const einvoiceService = useMemo(() => electronicInvoiceDomain.create(), []);
   const recipeService = useMemo(() => new RestaurantRecipeService(), []);
   const printService = useMemo(() => new PrintService(), []);
   const branchAccess = useMemo(() => new BranchAccessService(), []);
@@ -223,7 +217,6 @@ export function useRestaurantPos() {
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
 
   const [order, setOrder] = useState<RestaurantOrder | null>(null);
-  const [onlinePaymentTx, setOnlinePaymentTx] = useState<PaymentTransaction | null>(null);
   const [draft, setDraft] = useState<PosDraft>({ ...EMPTY_DRAFT });
   const [discountPct, setDiscountPct] = useState(0);
   const [discountFixed, setDiscountFixed] = useState(0);
@@ -259,7 +252,7 @@ export function useRestaurantPos() {
   /** Terminal / wallet / transfer reference per method + explicit "confirmed on terminal" flag. */
   const [paymentRefs, setPaymentRefs] = useState<Record<string, string>>({});
   const [terminalConfirmed, setTerminalConfirmed] = useState(false);
-  const [splitAmounts, setSplitAmounts] = useState<Record<string, number>>({ CASH: 0, CARD: 0, BANK_TRANSFER: 0, CHEQUE: 0, WALLET: 0, ONLINE: 0 });
+  const [splitAmounts, setSplitAmounts] = useState<Record<string, number>>({ CASH: 0, CARD: 0, BANK_TRANSFER: 0, CHEQUE: 0, WALLET: 0 });
   const [splitBillMode, setSplitBillMode] = useState(false);
   const [billItemIds, setBillItemIds] = useState<Set<string>>(new Set());
   const [receipt, setReceipt] = useState<(SalesInvoice & { items: any[] }) | null>(null);
@@ -352,50 +345,6 @@ export function useRestaurantPos() {
   }, [restaurant, menuService, customersService, inventoryService, cashierService, branchAccess, toast]);
 
   useEffect(() => { load(); }, [load]);
-
-  // Track the latest online-payment transaction for the open order so the
-  // cashier can see/verify a guest's QR payment request.
-  useEffect(() => {
-    if (!order?.id) { setOnlinePaymentTx(null); return; }
-    try {
-      setOnlinePaymentTx(paymentTransactionService.getTransactionByOrderId(order.id));
-    } catch {
-      setOnlinePaymentTx(null);
-    }
-  }, [order?.id, order?.status]);
-
-  // Periodically pull payment-gateway webhook callbacks from Central Server
-  // (silent) so online payments confirm even if the guest never polls.
-  useEffect(() => {
-    const pull = async () => {
-      try {
-        const r = await pullPaymentWebhookEvents();
-        if (r.verified > 0 && order?.id) {
-          setOnlinePaymentTx(paymentTransactionService.getTransactionByOrderId(order.id));
-        }
-      } catch { /* offline / not configured — polling stays manual */ }
-    };
-    const t = setInterval(() => void pull(), 60000);
-    return () => clearInterval(t);
-  }, [order?.id]);
-
-  const verifyOnlinePayment = useCallback(async () => {
-    if (!order?.id) return;
-    try {
-      let tx = paymentTransactionService.getTransactionByOrderId(order.id);
-      if (!tx) { toast.info('لا يوجد دفع إلكتروني لهذا الطلب.'); return; }
-      if (!['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(tx.status)) {
-        await paymentTransactionService.verifyTransaction(tx.id);
-        tx = paymentTransactionService.getTransaction(tx.id);
-      }
-      setOnlinePaymentTx(tx);
-      if (tx?.status === 'SUCCEEDED') toast.success('تم تأكيد الدفع الإلكتروني.');
-      else if (tx?.status === 'FAILED') toast.error(tx.error || 'فشلت عملية الدفع الإلكتروني.');
-      else toast.info('الدفع الإلكتروني ما زال قيد الانتظار.');
-    } catch (e: any) {
-      toast.error('تعذر التحقق من الدفع', e?.message);
-    }
-  }, [order?.id, toast]);
 
   useEffect(() => {
     const on = () => setOnline(true);
@@ -2323,7 +2272,7 @@ export function useRestaurantPos() {
 
     // Electronic tenders must carry a reference and an explicit terminal confirmation:
     // a card/wallet/transfer payment is never treated as successful before it is confirmed.
-    const ELECTRONIC = ['CARD', 'WALLET', 'BANK_TRANSFER', 'ONLINE'];
+    const ELECTRONIC = ['CARD', 'WALLET', 'BANK_TRANSFER'];
     const electronicUsed = payDue <= 0.004 ? [] : paymentType === 'MIXED'
       ? ELECTRONIC.filter((m) => (splitAmounts[m] || 0) > 0)
       : ELECTRONIC.filter((m) => m === paymentType);
@@ -2454,22 +2403,6 @@ export function useRestaurantPos() {
     }
   }, [receipt, order, restaurant, salesService, toast]);
 
-  const sendElectronicInvoice = useCallback(async () => {
-    if (!receipt) return;
-    setProcessing(true);
-    try {
-      const einv = await einvoiceService.createElectronicInvoice({
-        salesInvoiceId: receipt.id,
-        customerId: receipt.customerId,
-      });
-      const submitted = await einvoiceService.submitElectronicInvoice(einv.id);
-      toast.success(`تم إرسال الفاتورة الإلكترونية (${submitted.status})`);
-    } catch (e: any) {
-      toast.error('تعذر إرسال الفاتورة إلكترونياً', e?.message);
-    } finally {
-      setProcessing(false);
-    }
-  }, [receipt, einvoiceService, toast]);
 
   /** فتح يدوي («بدون بيع»): يتطلب سببًا ويُسجَّل في التدقيق. */
   const openCashDrawer = useCallback(() => {
@@ -2532,11 +2465,10 @@ export function useRestaurantPos() {
     splitBillMode, setSplitBillMode, billItemIds, setBillItemIds, toggleBillItem,
     confirmPayment, processing,
     discountApprovalId, setDiscountApprovalId, approvalRetry, setApprovalRetry,
-    receipt, setReceipt, receiptTaxLines, printReceipt, sendElectronicInvoice, voidReceipt, openCashDrawer, closeReceipt,
+    receipt, setReceipt, receiptTaxLines, printReceipt, voidReceipt, openCashDrawer, closeReceipt,
     newOrder,
     confirmDialog, setConfirmDialog, promptDialog, setPromptDialog,
     customerDisplayOpen, toggleCustomerDisplay,
-    onlinePaymentTx, verifyOnlinePayment,
     lineUnitPrice, lineTotal, modifierTotal, cartToItemInputs,
     orderItemToCartLine, MODE_LABELS: SERVICE_MODE_LABELS,
     searchRef, HELD_POS_KEY,

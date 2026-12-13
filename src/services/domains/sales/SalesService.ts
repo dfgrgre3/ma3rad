@@ -387,15 +387,6 @@ export class SalesService {
         label: `مرتجع مبيعات ${ret.return_number}`, status: null,
       });
     }
-    for (const einv of this.db.query<any>(
-      `SELECT id, invoice_number, status FROM electronic_invoices WHERE sales_invoice_id = ? ORDER BY created_at`,
-      [invoiceId]
-    )) {
-      related.push({
-        kind: 'E_INVOICE', id: einv.id, number: einv.invoice_number,
-        label: `فاتورة إلكترونية ${einv.invoice_number}`, status: einv.status ?? null,
-      });
-    }
     return related;
   }
 }

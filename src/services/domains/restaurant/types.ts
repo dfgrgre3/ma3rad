@@ -20,7 +20,7 @@ export type RestaurantKitchenStatus = 'NEW' | 'PREPARING' | 'READY' | 'SERVED' |
 export type RestaurantReservationStatus = 'PENDING' | 'CONFIRMED' | 'SEATED' | 'CANCELLED' | 'NO_SHOW';
 export type RestaurantWaitlistStatus = 'WAITING' | 'NOTIFIED' | 'SEATED' | 'CANCELLED';
 export type RestaurantDeliveryStatus = 'NEW' | 'ACCEPTED' | 'PREPARING' | 'READY' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'FAILED' | 'CANCELLED';
-export type RestaurantExternalStatus = 'NEW' | 'ACCEPTED' | 'REJECTED' | 'PREPARING' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED';
+export type RestaurantOnlineOrderStatus = 'NEW' | 'ACCEPTED' | 'REJECTED' | 'PREPARING' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED';
 export type RestaurantTableShape = 'SQUARE' | 'ROUND' | 'RECTANGLE';
 export type RestaurantOrderChannel = 'POS' | 'QR' | 'EXTERNAL';
 
@@ -449,27 +449,27 @@ export interface RestaurantDriverSettlement {
   notes: string | null;
 }
 
-export interface RestaurantExternalOrder {
+export interface RestaurantOnlineOrder {
   id: string;
-  platform: string;
   externalRef: string;
   branchId: string | null;
   customerName: string | null;
   phone: string | null;
   address: string | null;
   itemsSummary: string | null;
-  items?: RestaurantExternalMenuItem[];
-  status: RestaurantExternalStatus;
+  items?: RestaurantOnlineOrderItem[];
+  status: RestaurantOnlineOrderStatus;
   restaurantOrderId: string | null;
-  subtotal: number;
   total: number;
-  commission: number;
-  fees: number;
-  currency: string;
-  acceptedAt: string | null;
-  syncedAt: string | null;
-  syncError: string | null;
   createdAt: string;
+}
+
+export interface RestaurantOnlineOrderItem {
+  name: string;
+  quantity: number;
+  unitPrice?: number;
+  modifiers?: string[];
+  notes?: string;
 }
 
 export interface RestaurantLoyaltyAccount {
@@ -524,44 +524,11 @@ export interface RestaurantCoupon {
   getPercent: number | null;
   menuItemIds: string[];
   categoryIds: string[];
-  /** من يتحمل تكلفة الخصم: المطعم أو منصة التوصيل أو مشتركة. */
   /** عرض مقصور على عملاء مستوى ولاء معيّن فأعلى (null = الجميع). */
   requiredTierId: string | null;
-  costBearer: 'RESTAURANT' | 'PLATFORM' | 'SHARED';
-  /** حصة المنصة من الخصم % (للحالة المشتركة؛ 100 للمنصة). */
-  platformSharePercent: number;
   /** Number of redemptions and total discount cost for reports. */
   redemptionCount?: number;
   discountCost?: number;
-}
-
-export interface RestaurantExternalMenuItem {
-  name: string;
-  quantity: number;
-  unitPrice?: number;
-  modifiers?: string[];
-  notes?: string;
-}
-
-export interface RestaurantExternalMenuMapping {
-  id: string;
-  platform: string;
-  branchId: string | null;
-  externalName: string;
-  menuItemId: string;
-  menuItemName?: string | null;
-}
-
-export interface RestaurantExternalSyncLogEntry {
-  id: string;
-  platform: string;
-  externalRef: string | null;
-  direction: 'IN' | 'OUT';
-  action: string;
-  status: 'PENDING' | 'SENT' | 'FAILED';
-  attempts: number;
-  error: string | null;
-  createdAt: string;
 }
 
 export interface RestaurantFeedback {

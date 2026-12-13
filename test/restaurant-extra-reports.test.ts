@@ -55,7 +55,7 @@ test('customer spend sums net invoices per customer and consumption aggregates D
   assert.equal(use.orders, 2);
 });
 
-test('delivery report aggregates driver deliveries and platform commissions', async () => {
+test('delivery report aggregates internal driver deliveries', async () => {
   const db = DatabaseManager.getInstance();
   await db.initialize();
   const { BranchAccessService } = await import('../src/services/domains/auth/BranchAccessService.ts');
@@ -64,15 +64,12 @@ test('delivery report aggregates driver deliveries and platform commissions', as
   const s = Date.now();
   db.run(`INSERT INTO restaurant_orders (id, order_number, branch_id, customer_id, warehouse_id, status, service_mode, delivery_fee_minor) VALUES (?, ?, ?, ?, ?, 'BILLED', 'DELIVERY', 1500)`, [`ord_dl_${s}`, `RST-DL-${s}`, branch, db.query<{ id: string }>(`SELECT id FROM customers ORDER BY created_at LIMIT 1`)[0]?.id ?? 'c1', warehouseId]);
   db.run(`INSERT INTO restaurant_delivery_orders (id, order_id, driver_name, status, assigned_at, delivered_at) VALUES (?, ?, 'سائق تقرير', 'DELIVERED', datetime('now','-30 minutes'), datetime('now'))`, [`dlv_${s}`, `ord_dl_${s}`]);
-  db.run(`INSERT INTO restaurant_external_delivery_orders (id, platform, external_ref, branch_id, status, total_minor, commission_minor) VALUES (?, 'منصة تقرير', ?, ?, 'ACCEPTED', 20000, 3000)`, [`ext_${s}`, `X-${s}`, branch]);
   const rep = new RestaurantExtraReportsService().deliveryReport();
   const d = rep.drivers.find((x) => x.driverName === 'سائق تقرير')!;
   assert.equal(d.deliveries, 1);
   assert.ok(d.avgMinutes! >= 29 && d.avgMinutes! <= 31);
   assert.equal(d.feesTotal, 15);
-  const p = rep.platforms.find((x) => x.platform === 'منصة تقرير')!;
-  assert.equal(p.commission, 30);
-  assert.equal(p.commissionPct, 15);
+  assert.equal('platforms' in rep, false);
 });
 
 test('attendance summary counts statuses per employee of the branch', async () => {

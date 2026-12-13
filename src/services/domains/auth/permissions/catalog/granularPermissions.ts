@@ -241,6 +241,4 @@ export const GRANULAR_PAGE_PERMISSIONS: PermissionDef[] = [
   { code: 'settings.export', name: 'تصدير الإعدادات', module: 'SETTINGS' },
 
   // Electronic invoicing extras
-  { code: 'electronic_invoices.print', name: 'طباعة فاتورة إلكترونية', module: 'E_INVOICING' },
-  { code: 'electronic_invoices.export', name: 'تصدير الفواتير الإلكترونية', module: 'E_INVOICING' },
 ];

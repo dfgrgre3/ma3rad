@@ -25,6 +25,7 @@ export * from './PendingChangeService.ts';
 export * from './SyncChangeApprovalService.ts';
 export * from './SyncStatusService.ts';
 export * from './MasterDataSyncService.ts';
+export * from './RestaurantChainSyncService.ts';
 export * from './BusinessRecordSyncService.ts';
 export * from './SalesSyncService.ts';
 export * from './PurchaseSyncService.ts';

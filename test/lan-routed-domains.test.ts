@@ -26,7 +26,6 @@ const DOMAIN_TABLES: Record<string, string[]> = {
   inventoryExtras: ['inventory_reconciliation_logs', 'product_warehouse_planning'],
   pricing: ['promotion_branches', 'promotion_customers', 'promotion_usage', 'quotation_service_items'],
   warrantyClaims: ['customer_warranty_claim_events', 'customer_warranty_claims', 'warranty_claim_executions'],
-  electronicInvoices: ['electronic_invoices'],
   returnReconciliation: ['sales_return_reconciliation_reviews', 'sales_return_reconciliations'],
   salesReconciliation: ['sales_financial_reconciliations'],
   availability: ['sales_availability_checks'],
@@ -69,7 +68,7 @@ test('replica rejects direct writes to routed-domain tables', () => {
 
 test('async routed ops are exactly the network/secret ones', () => {
   const asyncOps = ROUTED_DOMAINS.flatMap((d) => (d.asyncOps ?? []).map((m) => `${d.prefix}.${m}`)).sort();
-  assert.deepEqual(asyncOps, ['electronicInvoices.cancelElectronicInvoice', 'electronicInvoices.submitElectronicInvoice', 'electronicInvoices.syncElectronicInvoice']);
+  assert.deepEqual(asyncOps, []);
 });
 
 test('raw data-admin tools are Host-only on a replica', async () => {

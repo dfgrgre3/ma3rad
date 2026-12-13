@@ -1263,15 +1263,15 @@ export class RestaurantService {
   }
 
   /**
-   * Converts an imported external delivery-platform order into an internal
+   * Converts a local online order into an internal
    * restaurant order so it flows through the kitchen and dispatch pipeline.
    *
    * `items_json` accepts either a bare array or `{ items: [...] }`; each entry
    * may carry `productId` / `menuItemId`, or a `name` matched against the
-   * branch menu. The external row is linked to the new order on success.
+   * branch menu. The local QR row is linked to the new order on success.
    */
-  public acceptExternalOrder(
-    externalOrderId: string,
+  public acceptOnlineOrder(
+    onlineOrderId: string,
     input: { customerId?: string; warehouseId?: string; deliveryFeeMinor?: number; notes?: string } = {}
   ): RestaurantOrder {
     const actor = this.requirePermission('restaurant.orders.create');
@@ -1284,25 +1284,25 @@ export class RestaurantService {
       `SELECT platform, external_ref AS externalRef, branch_id AS branchId,
               customer_name AS customerName, phone, address, items_json AS itemsJson,
               status, restaurant_order_id AS linkedOrderId, raw_json AS rawJson
-       FROM restaurant_external_delivery_orders WHERE id = ?`,
-      [externalOrderId]
+       FROM restaurant_external_delivery_orders WHERE id = ? AND platform = 'ONLINE'`,
+      [onlineOrderId]
     )[0];
-    if (!row) throw new Error('الطلب الخارجي غير موجود.');
-    if (row.linkedOrderId) throw new Error('هذا الطلب الخارجي مرتبط بطلب داخلي بالفعل.');
-    if (row.status === 'CANCELLED' || row.status === 'REJECTED') {
-      throw new Error('لا يمكن تحويل طلب خارجي ملغي أو مرفوض.');
+    if (!row) throw new Error('طلب QR غير موجود.');
+    if (row.linkedOrderId) throw new Error('طلب QR مرتبط بطلب داخلي بالفعل.');
+    if (row.status !== 'NEW') {
+      throw new Error('لا يمكن تحويل إلا طلب QR جديد.');
     }
-    if (!row.branchId) throw new Error('الطلب الخارجي غير مرتبط بفرع.');
+    if (!row.branchId) throw new Error('طلب QR غير مرتبط بفرع.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
 
     let payload: unknown = null;
     try { payload = row.itemsJson ? JSON.parse(row.itemsJson) : null; }
-    catch { throw new Error('أصناف الطلب الخارجي غير صالحة (JSON).'); }
+    catch { throw new Error('أصناف طلب QR غير صالحة (JSON).'); }
     const rawItems: any[] = Array.isArray(payload)
       ? payload as any[]
       : Array.isArray((payload as any)?.items) ? (payload as any).items : [];
     if (!rawItems.length) {
-      throw new Error('لا توجد أصناف في الطلب الخارجي — أضف الأصناف (itemsJson) أولاً.');
+      throw new Error('لا توجد أصناف في طلب QR.');
     }
 
     const items: RestaurantOrderItemInput[] = rawItems.map((raw, index) => {
@@ -1320,30 +1320,18 @@ export class RestaurantService {
       }
       if (!productId && typeof raw?.name === 'string' && raw.name.trim()) {
         const name = raw.name.trim();
-        // Explicit platform→internal mapping wins over fuzzy name matching.
-        const mappedItemId = new RestaurantDeliveryService()
-          .resolveExternalMenuItem(row.platform, name, row.branchId ?? undefined);
-        if (mappedItemId) {
-          menuItemId = mappedItemId;
-          productId = this.db.query<{ productId: string }>(
-            `SELECT product_id AS productId FROM restaurant_menu_items WHERE id = ?`,
-            [mappedItemId]
-          )[0]?.productId;
-        }
-        if (!productId) {
-          const match = this.db.query<{ id: string; menuItemId: string | null }>(
-            `SELECT p.id, mi.id AS menuItemId
-             FROM products p
-             LEFT JOIN restaurant_menu_items mi ON mi.product_id = p.id AND mi.branch_id = ?
-             WHERE p.name = ? COLLATE NOCASE AND p.is_active = 1
-             ORDER BY mi.id IS NULL LIMIT 1`,
-            [row.branchId, name]
-          )[0];
-          if (match) { productId = match.id; menuItemId = menuItemId ?? match.menuItemId ?? undefined; }
-        }
+        const match = this.db.query<{ id: string; menuItemId: string | null }>(
+          `SELECT p.id, mi.id AS menuItemId
+           FROM products p
+           LEFT JOIN restaurant_menu_items mi ON mi.product_id = p.id AND mi.branch_id = ?
+           WHERE p.name = ? COLLATE NOCASE AND p.is_active = 1
+           ORDER BY mi.id IS NULL LIMIT 1`,
+          [row.branchId, name]
+        )[0];
+        if (match) { productId = match.id; menuItemId = menuItemId ?? match.menuItemId ?? undefined; }
       }
       if (!productId) {
-        throw new Error(`تعذر مطابقة الصنف «${raw?.name ?? index + 1}» بمنتجات الفرع — أضف productId.`);
+        throw new Error(`تعذر مطابقة الصنف «${raw?.name ?? index + 1}» بمنتجات الفرع.`);
       }
       const unitPrice = Number(raw?.unitPrice ?? raw?.price);
       return {
@@ -1367,13 +1355,10 @@ export class RestaurantService {
     const warehouseId = input.warehouseId ?? this.db.query<{ id: string }>(
       `SELECT id FROM warehouses WHERE branch_id = ? ORDER BY id LIMIT 1`, [row.branchId]
     )[0]?.id;
-    if (!warehouseId) throw new Error('لا يوجد مستودع متاح في فرع الطلب الخارجي.');
+    if (!warehouseId) throw new Error('لا يوجد مستودع متاح في فرع الطلب.');
 
-    // Orders from the public online-order page carry their own mode/zone/fee (computed server-side).
     let online: { serviceMode?: string; zone?: string | null; deliveryFeeMinor?: number; notes?: string | null } = {};
-    if (row.platform === 'ONLINE') {
-      try { online = JSON.parse(row.rawJson || '{}') ?? {}; } catch { online = {}; }
-    }
+    try { online = JSON.parse(row.rawJson || '{}') ?? {}; } catch { online = {}; }
     const serviceMode: RestaurantServiceMode = online.serviceMode === 'TAKEAWAY' ? 'TAKEAWAY' : 'DELIVERY';
 
     const order = this.createOrder({
@@ -1387,10 +1372,7 @@ export class RestaurantService {
       deliveryPhone: serviceMode === 'DELIVERY' ? row.phone ?? undefined : undefined,
       deliveryZone: serviceMode === 'DELIVERY' ? online.zone ?? undefined : undefined,
       deliveryFeeMinor: input.deliveryFeeMinor ?? (serviceMode === 'DELIVERY' ? online.deliveryFeeMinor : undefined),
-      notes: input.notes?.trim()
-        || (row.platform === 'ONLINE'
-          ? `طلب أونلاين — ${row.externalRef}${online.notes ? ` — ${online.notes}` : ''}`
-          : `طلب ${row.platform} — ${row.externalRef}`),
+      notes: input.notes?.trim() || `طلب QR — ${row.externalRef}${online.notes ? ` — ${online.notes}` : ''}`,
       items,
     });
 
@@ -1400,14 +1382,11 @@ export class RestaurantService {
       `UPDATE restaurant_external_delivery_orders
        SET status = 'ACCEPTED', restaurant_order_id = ?, accepted_at = COALESCE(accepted_at, CURRENT_TIMESTAMP),
            updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      [order.id, externalOrderId]
+       WHERE id = ? AND platform = 'ONLINE' AND status = 'NEW'`,
+      [order.id, onlineOrderId]
     );
-    try {
-       deliveryService.queueExternalStatusUpdate(externalOrderId, 'ACCEPTED');
-    } catch { /* outbound status push is retried from the sync log */ }
-    this.audit(actor.id, actor.fullName, 'تحويل طلب توصيل خارجي إلى طلب مطعم', order.id, {
-      platform: row.platform, externalRef: row.externalRef, externalOrderId,
+    this.audit(actor.id, actor.fullName, 'تحويل طلب QR إلى طلب مطعم', order.id, {
+      externalRef: row.externalRef, onlineOrderId,
     });
     return order;
   }
@@ -2426,7 +2405,7 @@ export class RestaurantService {
          WHERE p.reference = ? LIMIT 1`, [ref])[0];
       if (duplicate) throw new Error(`مرجع الدفع ${ref} استُخدم بالفعل في فاتورة أخرى — تم منع التحصيل المكرر.`);
     }
-    if (!['CASH', 'CARD', 'BANK_TRANSFER', 'CHEQUE', 'WALLET', 'ONLINE', 'MIXED', 'CREDIT'].includes(paymentType)) {
+    if (!['CASH', 'CARD', 'BANK_TRANSFER', 'CHEQUE', 'WALLET', 'MIXED', 'CREDIT'].includes(paymentType)) {
       throw new Error('وسيلة التحصيل غير صالحة.');
     }
     const order = this.getOrder(orderId);

@@ -14,8 +14,7 @@ export interface CustomerSpendReport {
   avgSpendPerCustomer: number;
 }
 export interface DriverPerformanceRow { driverName: string; deliveries: number; avgMinutes: number | null; feesTotal: number }
-export interface PlatformCommissionRow { platform: string; orders: number; sales: number; commission: number; fees: number; commissionPct: number }
-export interface DeliveryReport { drivers: DriverPerformanceRow[]; platforms: PlatformCommissionRow[] }
+export interface DeliveryReport { drivers: DriverPerformanceRow[] }
 export interface AttendanceSummaryRow { employeeId: string; name: string; present: number; late: number; absent: number; leave: number }
 export interface IngredientUse { productId: string; productName: string; quantity: number; orders: number }
 
@@ -93,7 +92,7 @@ export class RestaurantExtraReportsService {
       .sort((a, b) => b.quantity - a.quantity);
   }
 
-  /** Driver performance (internal delivery) and commissions charged by external platforms. */
+  /** Driver performance for the restaurant's own delivery operation. */
   public deliveryReport(dateFrom?: string, dateTo?: string): DeliveryReport {
     const actor = this.requirePermission('restaurant.reports.view');
     const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
@@ -109,20 +108,7 @@ export class RestaurantExtraReportsService {
       [...scope.params, ...(from ? [from] : []), ...(to ? [to] : [])]
     ).map((r) => ({ driverName: r.driverName, deliveries: r.deliveries, avgMinutes: r.avgMinutes == null ? null : round2(Number(r.avgMinutes)), feesTotal: round2(major(r.feesMinor)) }));
 
-    const eScope = this.branchAccess.sqlScope('e.branch_id', undefined, actor);
-    const eRange = `${from ? ' AND date(e.created_at) >= date(?)' : ''}${to ? ' AND date(e.created_at) <= date(?)' : ''}`;
-    const platforms = this.db.query<any>(
-      `SELECT e.platform, COUNT(*) AS orders, COALESCE(SUM(e.total_minor), 0) AS totalMinor,
-              COALESCE(SUM(e.commission_minor), 0) AS commissionMinor, COALESCE(SUM(e.fees_minor), 0) AS feesMinor
-       FROM restaurant_external_delivery_orders e
-       WHERE e.status NOT IN ('REJECTED','CANCELLED') AND ${eScope.clause}${eRange}
-       GROUP BY e.platform ORDER BY totalMinor DESC`,
-      [...eScope.params, ...(from ? [from] : []), ...(to ? [to] : [])]
-    ).map((r) => {
-      const sales = major(r.totalMinor); const commission = major(r.commissionMinor);
-      return { platform: r.platform, orders: r.orders, sales: round2(sales), commission: round2(commission), fees: round2(major(r.feesMinor)), commissionPct: sales > 0 ? round2((commission / sales) * 100) : 0 };
-    });
-    return { drivers, platforms };
+    return { drivers };
   }
 
   /** Attendance days per employee of the current branch; needs the HR attendance view grant as well. */

@@ -12,7 +12,7 @@ export const RESTAURANT_LAN_OPS = [
   'createOrder', 'addItemsToOrder', 'replaceOrderItem', 'updateItemQuantity', 'updateItemNotes',
   'removeOrderItem', 'voidOrderItem', 'updateOrderItem', 'assignOrderToTable', 'updateOrderDetails',
   'requestBill', 'clearBillRequest', 'cancelOrder', 'reopenOrder', 'setItemPriorityCourse', 'setItemGroup', 'moveOrderItem', 'changeItemPrice', 'requestOrderCancellation', 'mergeOrders', 'splitOrderItems', 'setOrderReadyStatus', 'updateKitchenStatus',
-  'logKitchenEvent', 'logOrderReprint', 'logCashDrawerOpen', 'addOrderNote', 'changeOrderCustomer', 'acceptExternalOrder',
+  'logKitchenEvent', 'logOrderReprint', 'logCashDrawerOpen', 'addOrderNote', 'changeOrderCustomer', 'acceptOnlineOrder',
   'setTableWaiter', 'setTableCleaning', 'startTableCleaning', 'setTableState', 'splitTable', 'mergeSplitTableBack',
   // Floor/section configuration, QR tokens, reservations and waitlist.
   'saveSection', 'deleteSection', 'saveTable', 'updateTablePosition', 'setTableActive', 'ensureTableQrToken',

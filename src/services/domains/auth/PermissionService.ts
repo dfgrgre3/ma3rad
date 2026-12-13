@@ -112,7 +112,6 @@ export class PermissionService {
       SETTINGS: 'الإعدادات',
       AUDIT: 'سجل التدقيق',
       ADMIN: 'الإدارة والنظام',
-      E_INVOICING: 'الفاتورة الإلكترونية',
       LOYALTY: 'برنامج الولاء',
       ANALYTICS: 'التحليلات',
       MODULES: 'وحدات الأعمال',

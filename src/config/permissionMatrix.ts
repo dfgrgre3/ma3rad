@@ -244,7 +244,6 @@ const moduleOf = (legacyView: string): string => {
     settings: 'SETTINGS',
     audit: 'AUDIT',
     admin: 'ADMIN',
-    electronic_invoices: 'E_INVOICING',
     loyalty: 'LOYALTY',
     analytics: 'ANALYTICS',
     modules: 'MODULES',
@@ -847,8 +846,6 @@ const PAGES: PageSpec[] = [
     actions: [...CONFIG, 'manage', 'activate', 'deactivate', 'sync', 'verify'] },
 
   // وحدات إضافية
-  { key: 'invoices', label: 'الفواتير الإلكترونية', module: 'E_INVOICING', route: '/sales', legacyView: 'electronic_invoices.view',
-    actions: [...APPROVE, 'send_to_tax', 'accept', 'reject', 'cancel', 'sign', 'print', 'share', 'timeline'] },
   { key: 'program', label: 'برنامج الولاء', module: 'LOYALTY', route: '/customers', legacyView: 'loyalty.view',
     actions: [...CONFIG, 'manage', 'earn', 'redeem', 'adjust', 'print', 'analytics'] },
   { key: 'overview', label: 'التحليلات المتقدمة', module: 'ANALYTICS', route: '/dashboard', legacyView: 'analytics.view',
@@ -898,6 +895,9 @@ const PAGES: PageSpec[] = [
   { key: 'branch_comparison', label: 'مقارنة أداء الفروع', module: 'RESTAURANT', route: '/restaurant/branch-comparison', legacyView: 'restaurant.comparison.view',
     actions: [...READ, 'compare'],
     sections: [section('branches', 'الفروع'), section('causes', 'أسباب الاختلاف')] },
+  { key: 'chain_hq', label: 'إدارة سلسلة المطاعم المركزية', module: 'RESTAURANT', route: '/restaurant/chain-hq', legacyView: 'restaurant.chain.view',
+    actions: [...READ, 'publish', 'update_policy'],
+    sections: [section('publish', 'النشر المركزي'), section('policies', 'سياسات المزامنة')] },
   { key: 'orders_analysis', label: 'تحليل طلبات المطعم', module: 'RESTAURANT', route: '/restaurant/orders-analysis', legacyView: 'restaurant.reports.view',
     actions: [...READ],
     sections: [section('summary', 'الملخص'), section('peaks', 'أوقات الذروة')] },

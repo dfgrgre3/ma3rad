@@ -4,9 +4,8 @@ import { addColumn, tableExists } from './support';
 /**
  * Migration 345: online payment transactions for restaurant QR payments.
  *
- * `restaurant_payment_transactions` tracks Paymob / STC Pay payment intents
- * created from the QR menu so the cashier and the guest page can verify and
- * confirm them. `restaurant_orders.paid` / `payment_method` record that an
+ * `restaurant_payment_transactions` tracks online payment intents created from
+ * the QR menu. `restaurant_orders.paid` / `payment_method` record that an
  * order was settled online.
  */
 export const MIGRATION_345_RESTAURANT_ONLINE_PAYMENTS: Migration = {
@@ -37,7 +36,7 @@ export const MIGRATION_345_RESTAURANT_ONLINE_PAYMENTS: Migration = {
         CREATE INDEX IF NOT EXISTS idx_rest_paytx_status ON restaurant_payment_transactions(status);
       `);
     }
-    // Gateway-side intent/order id (e.g. Paymob order id) used to correlate
+    // Gateway-side intent/order id used to correlate
     // asynchronous payment webhook callbacks with this transaction.
     addColumn(db, 'restaurant_payment_transactions', 'intent_id', 'TEXT');
     if (tableExists(db, 'restaurant_orders')) {

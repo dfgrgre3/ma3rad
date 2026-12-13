@@ -213,6 +213,9 @@ export const BUSINESS_PERMISSIONS: PermissionDef[] = [
   { code: 'restaurant.leaks.manage', name: 'فحص ومعالجة تنبيهات تسريب الأرباح', module: 'RESTAURANT' },
   // Branch comparison
   { code: 'restaurant.comparison.view', name: 'عرض مقارنة أداء الفروع', module: 'RESTAURANT' },
+  // Chain head-office publishing
+  { code: 'restaurant.chain.view', name: 'عرض إدارة سلسلة المطاعم المركزية', module: 'RESTAURANT' },
+  { code: 'restaurant.chain.manage', name: 'نشر بيانات المنيو والوصفات والأسعار لفروع السلسلة', module: 'RESTAURANT' },
   // Delivery & drivers
   { code: 'restaurant.delivery.view', name: 'عرض طلبات التوصيل', module: 'RESTAURANT' },
   { code: 'restaurant.delivery.manage', name: 'إدارة توصيل المطعم والسائقين', module: 'RESTAURANT' },

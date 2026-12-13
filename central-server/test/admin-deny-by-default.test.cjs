@@ -17,11 +17,9 @@ const dbPath = tempDbPath('deny-default');
 let server;
 const app = createApp();
 
-// Intentionally unauthenticated (login, inbound third-party webhooks).
+// Intentionally unauthenticated (login only).
 const PUBLIC_ADMIN = [
   '/api/v1/admin/auth/login',
-  '/api/v1/admin/integrations/restaurant/delivery-webhook/:platform',
-  '/api/v1/admin/integrations/restaurant/payment-webhook/:gateway',
 ];
 
 before(async () => {

@@ -62,7 +62,7 @@ const REPLICA_PROTECTED_TABLES = [
   'label_prints', 'label_templates', 'load_units', 'material_issue_items', 'material_issues',
   'pick_list_lines', 'pick_lists', 'pick_waves', 'product_serials', 'product_expiry_lots',
   'inventory_reconciliation_logs', 'product_warehouse_planning',
-  // Sales extras (pricing.*, warrantyClaims.*, electronicInvoices.*, reconciliation, availability ops).
+  // Sales extras (pricing.*, warranty claims, reconciliation and availability ops); legacy invoice records remain protected.
   'customer_warranty_claim_events', 'customer_warranty_claims', 'warranty_claim_executions', 'electronic_invoices',
   'promotion_branches', 'promotion_customers', 'promotion_usage', 'quotation_service_items', 'sales_availability_checks',
   'sales_financial_reconciliations', 'sales_return_reconciliation_reviews', 'sales_return_reconciliations',

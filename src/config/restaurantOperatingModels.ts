@@ -158,6 +158,7 @@ const OPERATIONS_CORE = ['/restaurant/pos', '/restaurant/orders', '/restaurant/t
 
 const MANAGEMENT_CORE = [
   '/restaurant',
+  '/restaurant/chain-hq',
   '/restaurant/menu',
   '/restaurant/modifiers',
   '/restaurant/waste',

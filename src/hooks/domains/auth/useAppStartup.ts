@@ -143,10 +143,12 @@ export function useAppStartup() {
       import('../../../sync/MasterDataSyncService'),
       import('../../../sync/SyncPolicyService'),
       import('../../../sync/CustomizationSyncService'),
-    ]).then(([{ ElectronSyncTransport }, { SyncEngine }, { SyncWorker }, { MasterDataSyncService }, { SyncPolicyService }, { CustomizationSyncService }]) => {
+      import('../../../sync/RestaurantChainSyncService'),
+    ]).then(([{ ElectronSyncTransport }, { SyncEngine }, { SyncWorker }, { MasterDataSyncService }, { SyncPolicyService }, { CustomizationSyncService }, { RestaurantChainSyncService }]) => {
       if (cancelled) return;
       MasterDataSyncService.configure(null);
       CustomizationSyncService.configure(null);
+      RestaurantChainSyncService.configure(null);
       void getStatus()
         .then((configuration) => {
           if (cancelled || !configuration.clientConfigured || !configuration.clientIdentity) {
@@ -155,6 +157,7 @@ export function useAppStartup() {
           }
           MasterDataSyncService.configure(configuration.clientIdentity);
           CustomizationSyncService.configure(configuration.clientIdentity);
+          RestaurantChainSyncService.configure(configuration.clientIdentity);
           const engine = new SyncEngine({
             scope: configuration.clientIdentity.tenantId,
             transport: new ElectronSyncTransport({
@@ -166,6 +169,7 @@ export function useAppStartup() {
           const syncData = new MasterDataSyncService();
           syncData.registerHandlers(engine.dispatcher);
           new CustomizationSyncService().registerHandlers(engine.dispatcher);
+          new RestaurantChainSyncService().registerHandlers(engine.dispatcher);
           new SyncPolicyService().publishUnmanagedPolicies();
           const worker = new SyncWorker(engine, 5000);
           syncWorker.current = worker;

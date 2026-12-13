@@ -65,19 +65,6 @@ export function initQrMenuBridge(): void {
             guestName: payload.guestName as string | undefined,
           });
           break;
-        case 'requestPayment':
-          data = await service.requestOnlinePayment(
-            String(payload.token ?? ''),
-            String(payload.orderNumber ?? ''),
-            (payload.provider as 'PAYMOB' | 'STC_PAY' | 'CARD') || 'CARD',
-          );
-          break;
-        case 'paymentStatus':
-          data = await service.checkOnlinePayment(
-            String(payload.token ?? ''),
-            String(payload.orderNumber ?? ''),
-          );
-          break;
         case 'onlineMenu':
           data = service.getOnlineMenu();
           break;

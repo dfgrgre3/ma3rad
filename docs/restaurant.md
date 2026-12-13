@@ -37,7 +37,7 @@ test/restaurant.test.ts          ← اختبارات
 |---|---|---|
 | `RestaurantService` | `RestaurantService.ts` (~1140 سطر) | الأقسام، الطاولات، الطلبات، عناصرها، المطبخ (KDS)، الفوترة، الحجوزات، قائمة الانتظار، KPIs لوحة التحكم |
 | `RestaurantMenuService` | `RestaurantMenuService.ts` | فئات المنيو، محطات التحضير، أصناف المنيو، مجموعات الإضافات والمعدّلات |
-| `RestaurantDeliveryService` | `RestaurantDeliveryService.ts` | مناطق التوصيل، طلبات التوصيل الداخلي، تعيين السائقين، تسويات السائقين، طلبات المنصات الخارجية |
+| `RestaurantDeliveryService` | `RestaurantDeliveryService.ts` | مناطق التوصيل، طلبات التوصيل الداخلي وطلبات QR المحلية، تعيين السائقين، تسويات السائقين |
 | `RestaurantEngagementService` | `RestaurantEngagementService.ts` | نقاط الولاء، العروض الشخصية بحسب مشتريات العميل، الكوبونات، التقييمات/الشكاوى |
 | `RestaurantRecipeService` | `RestaurantRecipeService.ts` | الوصفات (BOM) وربطها بأصناف المنيو وحساب التكلفة |
 | `RestaurantReportsService` | `RestaurantReportsService.ts` | `getDashboard()` (نظرة عامة شاملة للوحة التحكم) + تقارير: مبيعات بالساعة، أكثر الأصناف، أوقات تحضير المطبخ، مبيعات بالفروع، مرتجعات/إلغاءات، مبيعات بالنادل |
@@ -84,8 +84,8 @@ test/restaurant.test.ts          ← اختبارات
 | `/restaurant/reservations` | `RestaurantReservationsPage` | الحجوزات وقائمة الانتظار |
 | `/restaurant/delivery` | `RestaurantDeliveryPage` | طلبات التوصيل الداخلي ومناطق التوصيل |
 | `/restaurant/delivery/dispatch` | `RestaurantDispatchPage` | السائقون النشطون وأحمالهم اليومية وتسويات المستحقات |
-| `/restaurant/external-delivery` | `RestaurantExternalDeliveryPage` | وارد طلبات المنصات وQR: سحب الأحداث من المركز، ربط أصناف المنصة بالمنيو، القبول والتحويل لطلب داخلي، إرسال تحديثات الحالة، وسجل المزامنة |
-| `/restaurant/integrations` | `RestaurantIntegrationsPage` | تكاملات المطعم — مفاتيح التوصيل والدفع والرسائل، عنوان المركز للسحب، وعنوان إرسال الحالات |
+| `/restaurant/online-orders` | `RestaurantOnlineOrdersPage` | وارد الطلبات المحلية عبر QR، مع القبول أو الرفض وتحويل المقبول إلى طلب داخلي |
+| `/restaurant/integrations` | `RestaurantIntegrationsPage` | إعدادات WhatsApp Business للمطعم |
 | `/restaurant/loyalty` | `RestaurantLoyaltyPage` | أرصدة العملاء وسجل المعاملات — تُمنح النقاط تلقائياً عند إغلاق الفاتورة |
 | `/restaurant/coupons` | `RestaurantCouponsPage` | كوبونات خصم (نسبة/مبلغ) مع حدود الاستخدام وفترات السريان واختبار الكوبون |
 | `/restaurant/feedback` | `RestaurantFeedbackPage` | تقييمات العملاء — متوسط التقييم والملاحظات والشكاوى والردود |
@@ -163,7 +163,7 @@ test/restaurant.test.ts          ← اختبارات
 | `restaurant_delivery_zones` | مناطق التوصيل (اسم، رسوم، فرع، نشط) |
 | `restaurant_delivery_orders` | طلبات التوصيل: حالة (NEW→ACCEPTED→PREPARING→OUT_FOR_DELIVERY→DELIVERED/CANCELLED)، سائق (اسم/هاتف)، إثبات تسليم |
 | `restaurant_driver_settlements` | تسويات السائقين: فترة، عدد طلبات، مبلغ، طريقة دفع (CASH/TRANSFER)، حالة (PENDING/SETTLED) |
-| `restaurant_external_delivery_orders` | طلبات المنصات الخارجية: منصة، مرجع خارجي، حالة (NEW/ACCEPTED/REJECTED/PREPARING/OUT_FOR_DELIVERY/DELIVERED/CANCELLED)، ربط بطلب داخلي |
+| `restaurant_external_delivery_orders` | مخزن قديم مشترك يحتفظ بطلبات QR المحلية ذات `platform = 'ONLINE'`؛ تكامل المنصات الخارجية أزيل |
 | `restaurant_delivery_tracking` | تتبع التوصيل |
 
 ### الولاء والتفاعل
@@ -254,13 +254,8 @@ test/restaurant.test.ts          ← اختبارات
 ### 5.5 التوصيل
 
 - **داخلي:** `restaurant_delivery_zones` (مناطق برسوم) → الطلب بحالة `DELIVERY` ينشئ سجل `restaurant_delivery_orders` عبر `ensureDeliveryOrder` → تعيين سائق (`assignDriver`) → تتبع الحالات → إثبات تسليم (`proofNote`) → تسويات السائقين (`restaurant_driver_settlements`) بمبالغ مستحقة وفترات دفع.
-- **خارجي:** دورة كاملة داخل التطبيق:
-  1. المنصة ترسل الطلب إلى السيرفر المركزي (`POST /api/v1/admin/integrations/restaurant/delivery-webhook/:platform?tenant=…`)، الذي يخزنه في `delivery_webhook_events`.
-  2. صفحة `/restaurant/external-delivery` تسحب الأحداث عبر `pullExternalDeliveryEvents` (`GET /api/v1/tenant/v1/delivery-events` بمفتاح `pk_` الخاص بتكامل التوصيل)، تستوردها بـ`importExternalOrder` (تكرار آمن على `platform + external_ref`)، ثم تُقرّ الحدث بـ`/ack` — فلا يُفقد طلب إذا انقطع الاستيراد.
-  3. الأصناف تُطابق عبر `restaurant_external_menu_map` أولاً (`resolveExternalMenuItem`) ثم بالاسم.
-  4. القبول يحوّل الطلب إلى طلب مطعم داخلي عبر `acceptExternalOrder` وينشئ سجل توصيل داخلي، فيصل إلى المطبخ وشاشة التوزيع.
-  5. كل تغيير حالة يُسجَّل صادراً في `restaurant_external_sync_log`، و`pushExternalDeliveryStatuses` يرسله إلى `statusPushUrl` الخاص بالتكامل؛ لا يُعلَّم «SENT» إلا بعد رد 2xx، وإلا يبقى في الطابور مع عدّاد محاولات ورسالة خطأ لإعادة الإرسال.
-- إعدادات الربط (المفتاح، عنوان المركز، عنوان إرسال الحالات، القبول التلقائي) في صفحة `/restaurant/integrations`؛ المفتاح يُحفظ مشفّراً بمفتاح مرتبط بالجهاز.
+- **طلبات QR المحلية:** يقدم العميل طلبه من قائمة QR، ويظهر في `/restaurant/online-orders` للمراجعة؛ لا يتحول إلى طلب داخلي/مطبخ إلا بعد قبوله. لا يوجد اتصال بمنصات توصيل خارجية.
+- إعداد WhatsApp Business يبقى في `/restaurant/integrations`؛ بياناته السرية مشفّرة محليًا.
 
 ### 5.6 الولاء والكوبونات والتقييمات
 
@@ -562,3 +557,18 @@ test/restaurant.test.ts          ← اختبارات
 - **مؤشرات المطبخ:** شاشة المطبخ تعرض أعداد الأصناف المكتملة والمتأخرة والملغاة، معدل أسباب الأخطاء المسجلة، ومتوسط وقت التحضير من بدء التحضير إلى الجاهزية. تصنيف الخطأ الحالي يعتمد على احتواء سبب الإلغاء على «خطأ» أو `error`.
 - **التدقيق:** إنشاء المهام وإرفاق الأدلة وإرسالها ومراجعتها وإصدار العروض الشخصية تُسجل عبر الكاتب المركزي مع القيم المناسبة قبل/بعد التغيير.
 - **الاختبارات:** `test/restaurant.test.ts` يغطي دورة المهمة، عرض الولاء الشخصي عند الفوترة، وتسجيل مؤشرات المطبخ.
+
+---
+
+## 17. مزامنة بيانات السلسلة بين الفروع (Chain Sync)
+
+بيانات المطعم الأساسية (master data) تُزامَن الآن بين الفروع عبر الخادم المركزي بسجل أحداث `tenant_sync_events` — بنفس عقد المزامنة العام (`sync_outbox`/`sync_inbox` + سياسات `sync_entity_policies`).
+
+- **الكيانات (19 نوعًا):** فئات المنيو، أصناف المنيو، ظهور الأصناف/الفئات بالفروع، مجموعات وخيارات الإضافات، ربط الأصناف بالإضافات، وصفات الإضافات، محطات المطبخ، الوصفات ومكوناتها، عوامل وكميات الأحجام، أحجام الأصناف، قنوات البيع، أسعار الفروع، استبعادات الأصناف، قوائم الأسعار وبنودها — انظر `RESTAURANT_CHAIN_ENTITY_SPECS` في `src/sync/RestaurantChainSyncService.ts`. السياسات تُبذر بهجرة `427_restaurant_chain_sync_policies` بنطاق TENANT وإدارة المقرّ (managed_by_head_office=1).
+- **النموذج:** الجهاز الرئيسي المهيأ بصلاحية إدارة سياسات المزامنة (head-office) ينشر؛ الفروع تستقبل فقط. الصفوف تحتفظ بـ `branch_id` المالكة الأصلية + جداول الظهور (`restaurant_menu_item_branches`/`restaurant_menu_category_branches`)، وهو نفس نموذج الظهور المحلي في `RestaurantMenuService` — لذا صنف منشور من المقرّ يظهر في فرعٍ ما فقط إذا كان الفرع مالكًا أو مدرجًا في جدول الظهور.
+- **المنتِج:** كتابات `RestaurantMenuService` و`RestaurantRecipeService` (حفظ فئة/صنف/محطة/إضافة/وصفة/قائمة أسعار…) تُلتقط تلقائيًا في الـ outbox عبر `syncCapture` (لا تكسر الكتابة المحلية أبدًا، وتعمل فقط من جهاز المقرّ). منشئ المنتجات الموحد يمر عبر نفس الدوال فتُلتقط تعديلاته تلقائيًا أيضًا.
+- **النشر الكامل:** زر «نشر بيانات المنيو إلى الفروع» في صفحة `/restaurant/chain-hq` (خدمة `RestaurantChainHqService.publishMenu`) يعيد نشر الصورة الكاملة بترتيب آمن للعلاقات الأبوية (FK) ويلتقط المنتجات المرتبطة عبر مزامنة البيانات الرئيسية حتى تُحلّ العلاقات في الفروع.
+- **المستهلك:** `RestaurantChainSyncService.applyIncoming` — حارس إصدارات (الأحداث الأقدم/المكررة تُتجاهل لأن اللقطات كاملة الصف)، حذف آمن (تليين `is_active=0` عند وجود مراجع)، وإعادة تعيين `created_by` لمستخدم محلي نشط عند غياب مستخدم الناشر محليًا.
+- **الصلاحيات:** `restaurant.chain.view` للعرض و`restaurant.chain.manage` للنشر وتغيير السياسات. تغيير السياسات نفسها محكوم بـ `SyncPolicyService` (جهاز المقرّ فقط).
+- **الاختبارات:** `test/restaurant-chain-sync.test.ts` — نشر كامل وإعادة إنشاء على فرع فارغ، تجاهل الإصدارات القديمة، التقاط الكتابات التلقائي، بوابة السياسات، وخدمة المقرّ.
+- **بوابة السلسلة السحابية (Portal):** الخادم المركزي يقدّم واجهة ثابتة للعرض فقط على `/portal` (`central-server/public/portal/`) — تُسجَّل الدخول بمفتاح API خاص بالمنشأة (`pk_…` بنطاق `read`، يُنشأ من ملف العميل في لوحة المنصة)، وتعرض لوحة معلومات (أعداد الكيانات وحالة المزامنة من `/sync/summary` و`/erp/types`)، ومتصفح بيانات المطعم بفلتر فرع/بحث وسجل نسخ لكل سجل (`/erp/:entityType` و`/history`)، وقائمة الأجهزة (`/devices`)، وأحدث أحداث المزامنة (`/sync/events`). البوابة لا تنشر ولا تكتب — النشر يبقى من جهاز المقرّ في التطبيق، وكل الاستعلامات محصورة بمستأجر المفتاح خادميًا. الاختبارات: `central-server/test/chain-portal.test.cjs`.

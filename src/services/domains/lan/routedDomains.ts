@@ -19,7 +19,6 @@ import { BatchService } from '../inventory/BatchService';
 import { InventoryService } from '../inventory/InventoryService';
 import { PricingService } from '../sales/PricingService';
 import { WarrantyClaimService } from '../sales/WarrantyClaimService';
-import { ElectronicInvoiceService } from '../sales/ElectronicInvoiceService';
 import { HistoricalReturnReconciliationService } from '../sales/HistoricalReturnReconciliationService';
 import { SalesFinancialReconciliationService } from '../sales/SalesFinancialReconciliationService';
 import { AvailabilityPromiseService } from '../sales/AvailabilityPromiseService';
@@ -153,9 +152,6 @@ export const pricingDomain = defineRoutedDomain('pricing', 'pricing', () => new 
 export const warrantyClaimDomain = defineRoutedDomain('warrantyClaims', 'warranty', () => new WarrantyClaimService(), [
   'createClaim', 'transition',
 ] as const);
-export const electronicInvoiceDomain = defineRoutedDomain('electronicInvoices', 'electronic_invoice', () => new ElectronicInvoiceService(), [
-  'createElectronicInvoice', 'submitElectronicInvoice', 'syncElectronicInvoice', 'cancelElectronicInvoice',
-] as const, ['submitElectronicInvoice', 'syncElectronicInvoice', 'cancelElectronicInvoice']);
 export const returnReconciliationDomain = defineRoutedDomain('returnReconciliation', 'sales_return', () => new HistoricalReturnReconciliationService(), [
   'recordReportReview', 'approve',
 ] as const);
@@ -198,7 +194,7 @@ export const ROUTED_DOMAINS: readonly RoutedDomain[] = [
   intercompanySupplyDomain, warehouseOpsDomain, packagingDomain, materialIssueDomain, pickingDomain,
   productSerialDomain, expiryDomain, batchDomain, branchDomain, siteDomain, sodDomain, attributeDomain, operationalFieldDomain, dataImportDomain, dynamicDataDomain, dynamicImportDomain, reportDesignerDomain, inventoryExtrasDomain,
   approvalsDomain, approvalChainDomain, approvalPolicyDomain, documentCommentsDomain, documentsDomain,
-  commercialContractsDomain, productionCloseDomain, pricingDomain, warrantyClaimDomain, electronicInvoiceDomain, returnReconciliationDomain,
+  commercialContractsDomain, productionCloseDomain, pricingDomain, warrantyClaimDomain, returnReconciliationDomain,
   salesReconciliationDomain, availabilityDomain,
   educationDomain, hospitalityDomain, workshopDomain, ceramicsDomain, timeBillingDomain, showroomDisplayDomain,
 ];

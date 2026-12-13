@@ -44,16 +44,15 @@ interface CouponForm {
   maxDiscount: number | null; appliesTo: CouponScope; channel: RestaurantCouponChannel; audience: RestaurantCouponAudience;
   stackable: boolean; perCustomerLimit: number | null;
   buyQty: number; getQty: number; getPercent: number;
-  costBearer: 'RESTAURANT' | 'PLATFORM' | 'SHARED'; platformSharePercent: number; requiredTierId: string;
+  requiredTierId: string;
   menuItemIds: string[]; categoryIds: string[];
 }
 
 const EMPTY_COUPON: CouponForm = {
   code: '', kind: 'PERCENT', percentValue: 10, value: 0, minOrder: 0, maxUses: null, startsAt: '', endsAt: '', isActive: true,
   maxDiscount: null, appliesTo: 'ALL', channel: 'ALL', audience: 'ALL', stackable: false, perCustomerLimit: null,
-  buyQty: 1, getQty: 1, getPercent: 100, costBearer: 'RESTAURANT', platformSharePercent: 50, requiredTierId: '', menuItemIds: [], categoryIds: [],
+  buyQty: 1, getQty: 1, getPercent: 100, requiredTierId: '', menuItemIds: [], categoryIds: [],
 };
-const BEARER_LABEL = { RESTAURANT: 'المطعم', PLATFORM: 'منصة التوصيل', SHARED: 'مشتركة' } as const;
 
 const couponKind = (c: RestaurantCoupon): CouponKind => (c.buyQty && c.getQty ? 'BOGO' : c.type);
 
@@ -62,7 +61,7 @@ const couponToForm = (c: RestaurantCoupon): CouponForm => ({
   maxUses: c.maxUses, startsAt: c.startsAt?.slice(0, 10) ?? '', endsAt: c.endsAt?.slice(0, 10) ?? '', isActive: c.isActive,
   maxDiscount: c.maxDiscount, appliesTo: c.appliesTo, channel: c.channel, audience: c.audience, stackable: c.stackable,
   perCustomerLimit: c.perCustomerLimit, buyQty: c.buyQty ?? 1, getQty: c.getQty ?? 1, getPercent: c.getPercent ?? 100,
-  costBearer: c.costBearer, platformSharePercent: c.platformSharePercent || 50, requiredTierId: c.requiredTierId ?? '',
+  requiredTierId: c.requiredTierId ?? '',
   menuItemIds: c.menuItemIds, categoryIds: c.categoryIds,
 });
 
@@ -77,7 +76,7 @@ const formToInput = (f: CouponForm) => ({
   stackable: f.stackable, perCustomerLimit: f.perCustomerLimit,
   buyQty: f.kind === 'BOGO' ? f.buyQty : null, getQty: f.kind === 'BOGO' ? f.getQty : null,
   getPercent: f.kind === 'BOGO' ? f.getPercent : null,
-  requiredTierId: f.requiredTierId || null, costBearer: f.costBearer, platformSharePercent: f.costBearer === 'SHARED' ? f.platformSharePercent : undefined,
+  requiredTierId: f.requiredTierId || null,
   menuItemIds: f.appliesTo === 'ITEMS' ? f.menuItemIds : [], categoryIds: f.appliesTo === 'CATEGORIES' ? f.categoryIds : [],
 });
 
@@ -138,11 +137,10 @@ export const RestaurantCouponsPage: React.FC = () => {
     { key: 'value', header: 'الخصم', align: 'end', render: (c) => c.buyQty && c.getQty ? `اشترِ ${c.buyQty} واحصل على ${c.getQty}${c.getPercent && c.getPercent < 100 ? ` (${c.getPercent}%)` : ''}` : c.type === 'PERCENT' ? `${c.percentValue}%` : currency.format(c.value) },
     { key: 'scope', header: 'النطاق', render: (c) => `${SCOPE_LABEL[c.appliesTo]}${c.appliesTo === 'ITEMS' ? ` (${c.menuItemIds.length})` : c.appliesTo === 'CATEGORIES' ? ` (${c.categoryIds.length})` : ''}` },
     { key: 'channel', header: 'القناة / الفئة', render: (c) => `${CHANNEL_LABEL[c.channel]} · ${AUDIENCE_LABEL[c.audience]}${c.requiredTierId ? ` · مستوى: ${tiers.find((t) => t.id === c.requiredTierId)?.name ?? '—'}+` : ''}` },
-    { key: 'bearer', header: 'تحمّل الخصم', render: (c) => c.costBearer === 'SHARED' ? `مشتركة (المنصة ${c.platformSharePercent}%)` : BEARER_LABEL[c.costBearer] },
     { key: 'stack', header: 'الجمع', render: (c) => (c.stackable ? 'يُجمع مع عروض أخرى' : 'لا يُجمع') },
     { key: 'min', header: 'حد أدنى', align: 'end', render: (c) => currency.format(c.minOrder) },
     { key: 'uses', header: 'الاستخدام', align: 'end', render: (c) => `${c.usedCount}${c.maxUses ? ` / ${c.maxUses}` : ''}` },
-    { key: 'cost', header: 'تكلفة الخصم (مطعم / منصة)', align: 'end', render: (c) => { const total = c.discountCost ?? 0; const plat = total * (c.costBearer === 'PLATFORM' ? 100 : c.costBearer === 'SHARED' ? c.platformSharePercent : 0) / 100; return `${currency.format(total - plat)} / ${currency.format(plat)}`; } },
+    { key: 'cost', header: 'تكلفة الخصم', align: 'end', render: (c) => currency.format(c.discountCost ?? 0) },
     { key: 'period', header: 'السريان', render: (c) => `${c.startsAt ?? '—'} → ${c.endsAt ?? '—'}` },
     { key: 'active', header: 'الحالة', render: (c) => COUPON_STATE_LABEL[couponState(c)] },
     {
@@ -305,18 +303,6 @@ export const RestaurantCouponsPage: React.FC = () => {
                 {tiers.map((t) => <option key={t.id} value={t.id}>{t.name} (من {t.minPoints} نقطة)</option>)}
               </select>
             </FormField>
-            <div className="grid grid-cols-2 gap-3">
-              <FormField label="من يتحمل تكلفة الخصم">
-                <select className="w-full rounded-lg border px-2 py-1.5" value={form.costBearer} onChange={(e) => setForm({ ...form, costBearer: e.target.value as CouponForm['costBearer'] })}>
-                  {(Object.keys(BEARER_LABEL) as Array<keyof typeof BEARER_LABEL>).map((k) => <option key={k} value={k}>{BEARER_LABEL[k]}</option>)}
-                </select>
-              </FormField>
-              {form.costBearer === 'SHARED' && (
-                <FormField label="حصة المنصة من الخصم %">
-                  <input type="number" min={1} max={99} className="w-full rounded-lg border px-2 py-1.5" value={form.platformSharePercent} onChange={(e) => setForm({ ...form, platformSharePercent: Number(e.target.value) })} />
-                </FormField>
-              )}
-            </div>
             <label className="flex items-center gap-2 text-xs font-bold"><input type="checkbox" checked={form.stackable} onChange={(e) => setForm({ ...form, stackable: e.target.checked })} />يمكن جمعه مع عروض أخرى (عند التعطيل لا يُجمع مع أي عرض آخر)</label>
             <div className="grid grid-cols-2 gap-3">
               <FormField label="حد أدنى للطلب">

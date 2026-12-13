@@ -29,7 +29,7 @@ test('themeMode is a device-local setting', () => {
 
 test('secret-handling ops use the serialised async path', () => {
   const asyncOps = GLOBAL_SETTINGS_OPS.filter((o) => o.async).map((o) => o.op).sort();
-  assert.deepEqual(asyncOps, ['eta.saveEtaSettings', 'restaurantSettings.saveIntegrations', 'users.createUser', 'users.regenerateAllLoginPinsForAdmin', 'users.requestOwnLoginPinChange', 'users.updateUser']);
+  assert.deepEqual(asyncOps, ['restaurantSettings.saveIntegrations', 'users.createUser', 'users.regenerateAllLoginPinsForAdmin', 'users.requestOwnLoginPinChange', 'users.updateUser']);
 });
 
 test('runAsActorAsync rejects an empty identity', async () => {

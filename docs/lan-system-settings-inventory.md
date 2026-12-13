@@ -20,7 +20,6 @@ client-side settings write is silently reverted by the next sync.
 | `cashShiftAutoCloseEnabled`, `cashShiftAutoCloseTime` | `CashierService` |
 | operations work mode key (`WORK_MODE_KEY`) | `OperationsShiftService.saveWorkMode` — **already routed** (`operationsShift.saveWorkMode`) |
 | `sync.change_approval.mode` | `PendingChangeService` |
-| `etaConfig` | `EtaIntegration` (secrets inside are `secretBox`-encrypted) |
 | `restaurant.*` scalar settings (service charge, tax, order types, QR port/url, open time, rounding…) | `RestaurantSettingsService.saveSettings` |
 | `restaurant.print_tax_config`, `restaurant.happy_hour`, `restaurant.multi_menus`, `restaurant.tips_pooling`, `restaurant.tips_history` | `RestaurantSettingsService.saveJsonDoc` |
 | `restaurant.operating_model` | `RestaurantOperatingModelService` |

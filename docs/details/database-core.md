@@ -217,7 +217,7 @@
 
 - **الغرض:** وسائط المنتجات، قوائم الأسعار، الفواتير الإلكترونية، وولاء العملاء.
 - **الأعضاء الرئيسية:** `SCHEMA_PART_10`.
-- **ملاحظات:** الجداول: `product_images`, `product_documents`, `price_lists`, `price_list_items`, `customer_price_overrides`, `price_change_history`, `electronic_invoices`, `loyalty_tiers`, `customer_loyalty`, `loyalty_transactions`.
+- **ملاحظات:** الجداول: `product_images`, `product_documents`, `price_lists`, `price_list_items`, `customer_price_overrides`, `price_change_history`, `loyalty_tiers`, `customer_loyalty`, `loyalty_transactions`. جدول `electronic_invoices` يبقى في قواعد البيانات القديمة لحفظ السجلات السابقة؛ ميزة الفوترة الإلكترونية أزيلت.
 
 ### `src/database/schema/part-11.ts`
 

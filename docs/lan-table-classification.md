@@ -12,7 +12,7 @@ Status: PROPOSAL — no guards added yet; awaiting approval.
 - manufacturing extras: HSE, defect codes, downtime, QC holds, BOM, closures
 - hospitality (hotel_*), education (edu_*), workshop_*, ceramics_*, professional (time_*), retail showroom_*
 - CRM: leads, crm_activities; customers: complaints, contacts, business_partners + partner_* ledgers
-- sales: warranty claims, promotion_*, electronic_invoices, sales_*_reconciliations, quotation_service_items
+- sales: warranty claims, promotion_*, legacy `electronic_invoices` records, sales_*_reconciliations, quotation_service_items
 - purchases/suppliers: supplier_payment_allocations, supplier_documents, supplier_items
 - documents/approvals/contracts: enterprise_*, document_*, approval_*
 - config/products: app_config_*, attributes/options, operational_field_definitions/options, product_*_options, custom_pages, module_settings

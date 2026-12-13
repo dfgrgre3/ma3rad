@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Mail, Printer, ReceiptText } from 'lucide-react';
+import { Printer, ReceiptText } from 'lucide-react';
 import QRCode from 'qrcode';
 import type { SalesInvoice } from '../../../../types';
 import { Modal } from '../../../../components/ui/Modal';
@@ -19,7 +19,6 @@ interface PosReceiptModalProps {
   meta?: { serviceAmt: number; tipAmt: number; roundingAmt: number } | null;
   taxLines?: Array<{ id: string; name: string; pct: number; amount: number }>;
   onPrint: () => void;
-  onSendElectronic: () => void;
   onNewOrder: () => void;
   onVoid?: () => void;
   onClose: () => void;
@@ -69,7 +68,6 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = (props) => {
       footer={
         <div className="flex w-full flex-wrap justify-end gap-2">
           <Button variant="secondary" leadingIcon={<Printer size={15} />} onClick={props.onPrint}>طباعة الإيصال</Button>
-          <Button variant="secondary" leadingIcon={<Mail size={15} />} loading={props.processing} onClick={props.onSendElectronic}>إرسال إلكتروني</Button>
           {props.onVoid && (
             <Button
               variant="secondary"

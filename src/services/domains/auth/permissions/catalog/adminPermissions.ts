@@ -59,14 +59,6 @@ export const ADMIN_PERMISSIONS: PermissionDef[] = [
   { code: 'platform.audit.view', name: 'عرض سجل عمليات المنصة', module: 'PLATFORM' },
   { code: 'platform.settings.manage', name: 'إدارة إعدادات المنصة', module: 'PLATFORM' },
 
-  // Electronic invoicing
-  { code: 'electronic_invoices.view', name: 'عرض الفواتير الإلكترونية', module: 'E_INVOICING' },
-  { code: 'electronic_invoices.create', name: 'إنشاء فاتورة إلكترونية', module: 'E_INVOICING' },
-  { code: 'electronic_invoices.submit', name: 'إرسال الفاتورة الإلكترونية للهيئة الضريبية', module: 'E_INVOICING' },
-  { code: 'electronic_invoices.accept', name: 'قبول الفاتورة الإلكترونية', module: 'E_INVOICING' },
-  { code: 'electronic_invoices.reject', name: 'رفض الفاتورة الإلكترونية', module: 'E_INVOICING' },
-  { code: 'electronic_invoices.cancel', name: 'إلغاء الفاتورة الإلكترونية', module: 'E_INVOICING' },
-
   // Loyalty program
   { code: 'loyalty.view', name: 'عرض برنامج الولاء', module: 'LOYALTY' },
   { code: 'loyalty.earn', name: 'إضافة نقاط ولاء', module: 'LOYALTY' },
