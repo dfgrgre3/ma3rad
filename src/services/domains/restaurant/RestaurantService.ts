@@ -59,6 +59,18 @@ import { resolvePriceListMap } from './priceListResolver';
 import { major, minor } from './restaurantMoney';
 import { ORDER_SELECT, mapOrderRow, type OrderRow } from './orderMapping';
 
+function isUnknownRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readQrPayloadItems(payload: unknown): Record<string, unknown>[] {
+  if (Array.isArray(payload)) return payload.filter(isUnknownRecord);
+  if (isUnknownRecord(payload) && Array.isArray(payload.items)) {
+    return payload.items.filter(isUnknownRecord);
+  }
+  return [];
+}
+
 /** أكواد أسباب إلغاء صنف الطلب (للتقارير والتدقيق). */
 export const RESTAURANT_VOID_REASONS = {
   WRONG_ORDER: 'خطأ في الطلب',
@@ -1371,9 +1383,7 @@ export class RestaurantService {
     let payload: unknown = null;
     try { payload = row.itemsJson ? JSON.parse(row.itemsJson) : null; }
     catch { throw new Error('أصناف طلب QR غير صالحة (JSON).'); }
-    const rawItems: any[] = Array.isArray(payload)
-      ? payload as any[]
-      : Array.isArray((payload as any)?.items) ? (payload as any).items : [];
+    const rawItems = readQrPayloadItems(payload);
     if (!rawItems.length) {
       throw new Error('لا توجد أصناف في طلب QR.');
     }
@@ -1383,15 +1393,19 @@ export class RestaurantService {
       if (!Number.isFinite(quantity) || quantity <= 0) {
         throw new Error(`كمية غير صالحة في الصنف رقم ${index + 1}.`);
       }
-      let productId: string | undefined = raw?.productId ?? raw?.product_id ?? undefined;
-      let menuItemId: string | undefined = raw?.menuItemId ?? raw?.menu_item_id ?? undefined;
+      let productId: string | undefined = typeof raw.productId === 'string'
+        ? raw.productId
+        : typeof raw.product_id === 'string' ? raw.product_id : undefined;
+      let menuItemId: string | undefined = typeof raw.menuItemId === 'string'
+        ? raw.menuItemId
+        : typeof raw.menu_item_id === 'string' ? raw.menu_item_id : undefined;
       if (menuItemId && !productId) {
         productId = this.db.query<{ productId: string }>(
           `SELECT product_id AS productId FROM restaurant_menu_items
            WHERE id = ? AND branch_id = ?`, [menuItemId, row.branchId]
         )[0]?.productId;
       }
-      if (!productId && typeof raw?.name === 'string' && raw.name.trim()) {
+      if (!productId && typeof raw.name === 'string' && raw.name.trim()) {
         const name = raw.name.trim();
         const match = this.db.query<{ id: string; menuItemId: string | null }>(
           `SELECT p.id, mi.id AS menuItemId
@@ -1404,19 +1418,23 @@ export class RestaurantService {
         if (match) { productId = match.id; menuItemId = menuItemId ?? match.menuItemId ?? undefined; }
       }
       if (!productId) {
-        throw new Error(`تعذر مطابقة الصنف «${raw?.name ?? index + 1}» بمنتجات الفرع.`);
+        throw new Error(`تعذر مطابقة الصنف «${typeof raw.name === 'string' ? raw.name : index + 1}» بمنتجات الفرع.`);
       }
-      const unitPrice = Number(raw?.unitPrice ?? raw?.price);
+      const unitPrice = Number(raw.unitPrice ?? raw.price);
       return {
         productId,
         menuItemId,
         quantity,
         unitPrice: Number.isFinite(unitPrice) && unitPrice >= 0 ? unitPrice : undefined,
-        notes: typeof raw?.notes === 'string' ? raw.notes : undefined,
-        modifiers: Array.isArray(raw?.modifierDetails)
+        notes: typeof raw.notes === 'string' ? raw.notes : undefined,
+        modifiers: Array.isArray(raw.modifierDetails)
           ? raw.modifierDetails
-              .filter((m: any) => m && typeof m.name === 'string')
-              .map((m: any) => ({ modifierId: m.modifierId ?? undefined, name: m.name, priceMinor: Number(m.priceMinor) || 0 }))
+              .filter((m): m is Record<string, unknown> & { name: string } => isUnknownRecord(m) && typeof m.name === 'string')
+              .map((m) => ({
+                modifierId: typeof m.modifierId === 'string' ? m.modifierId : undefined,
+                name: m.name,
+                priceMinor: Number(m.priceMinor) || 0,
+              }))
           : undefined,
       };
     });
@@ -2365,7 +2383,7 @@ export class RestaurantService {
     // A service item has no stock movement, so it can never be produced: its
     // ingredients are deducted from the recipe at billing instead. (A BOM left on a
     // service item from an older version is ignored rather than stalling the kitchen.)
-    if (isServiceProduct({ productType: item.productType, baseUnit: item.baseUnit } as any)) return;
+    if (isServiceProduct({ productType: item.productType, baseUnit: item.baseUnit })) return;
     // A hand-made BOM that survived a manufacturing module switch is stale: the dish
     // is prepared manually, and stalling the kitchen here would lock the order.
     if (!ModuleRegistryService.isModuleEnabled('manufacturing')) return;
@@ -2429,11 +2447,11 @@ export class RestaurantService {
       return await this.billOrderCore(orderId, paymentType, options, state);
     } catch (error) {
       if (state.redeemed && !state.saleCreated) {
-        try { this.engagement.refundRedemption(state.redeemed.customerId, state.redeemed.points, orderId); }
+        try { await this.engagement.refundRedemption(state.redeemed.customerId, state.redeemed.points, orderId); }
         catch { /* the original error is more useful than a failed refund */ }
       }
       if (state.giftTxnId && !state.saleCreated) {
-        try { this.giftCards.releaseRedeem(state.giftTxnId, state.giftActorId ?? '', state.giftBranchId ?? ''); }
+        try { await this.giftCards.releaseRedeem(state.giftTxnId, state.giftActorId ?? '', state.giftBranchId ?? ''); }
         catch (releaseError) { console.error('Failed to release gift card redemption', releaseError); }
       }
       throw error;
@@ -2560,7 +2578,7 @@ export class RestaurantService {
     let couponId: string | null = null;
     let couponDiscountMinor = 0;
     if (couponCode) {
-      const validated = this.engagement.validateCoupon(couponCode, itemsTotal, order.branchId, {
+      const validated = await this.engagement.validateCoupon(couponCode, itemsTotal, order.branchId, {
         channel: order.serviceMode === 'DELIVERY' ? 'DELIVERY' : order.channel,
         customerId: order.customerId,
         items: billableItems.map((item) => ({
@@ -2577,7 +2595,7 @@ export class RestaurantService {
     const loyaltyRedemption = options.loyaltyRedemption;
     if (loyaltyRedemption && Number(loyaltyRedemption.points) > 0) {
       const redeemValue = restaurantSettingsService.getPolicySettings().loyaltyRedeemValue;
-      const redeemedValue = this.engagement.redeemPointsForOrder(
+      const redeemedValue = await this.engagement.redeemPointsForOrder(
         order.customerId, Math.floor(loyaltyRedemption.points), orderId, redeemValue,
       );
       loyaltyDiscountMinor = Math.round(redeemedValue * 100);
@@ -2613,7 +2631,7 @@ export class RestaurantService {
       ? { code: String(options.giftCard.code).trim().toUpperCase(), amount: round2(Number(options.giftCard.amount)) }
       : null;
     if (giftCard) {
-      this.giftCards.assertRedeemable(giftCard.code, giftCard.amount);
+      await this.giftCards.assertRedeemable(giftCard.code, giftCard.amount);
       const leg = (options.payments ?? []).find((p) => p.method === 'WALLET' && p.reference?.trim().toUpperCase() === `${GIFT_CARD_REFERENCE_PREFIX}${giftCard.code}`);
       if (!leg || Math.abs(round2(leg.amount) - giftCard.amount) > 0.009) {
         throw new Error('سطر دفع بطاقة الهدية لا يطابق المبلغ أو الكود.');
@@ -2639,7 +2657,7 @@ export class RestaurantService {
 
     if (giftCard) {
       // Redeem first (balance + liability), link the invoice afterwards; a failed bill releases it again.
-      state.giftTxnId = this.giftCards.redeemReserved(giftCard.code, giftCard.amount, { orderId, invoiceId: '', branchId: order.branchId, actorId: actor.id }).txnId;
+      state.giftTxnId = (await this.giftCards.redeemReserved(giftCard.code, giftCard.amount, { orderId, invoiceId: '', branchId: order.branchId, actorId: actor.id })).txnId;
       state.giftBranchId = order.branchId;
       state.giftActorId = actor.id;
     }
@@ -2747,7 +2765,7 @@ export class RestaurantService {
       return created;
     });
     if (giftCard && state.giftTxnId) {
-      this.giftCards.linkInvoice(state.giftTxnId, invoice.id);
+      await this.giftCards.linkInvoice(state.giftTxnId, invoice.id);
       this.audit(actor.id, actor.fullName, 'استبدال بطاقة هدية', orderId, { code: giftCard.code, amount: giftCard.amount, invoiceNumber: invoice.invoiceNumber });
     }
     // عمولة النادل + تسجيل الإكرامية (best-effort: لا تُفشل الفاتورة بعد صدورها).
@@ -2760,7 +2778,7 @@ export class RestaurantService {
     // never surface as a failed payment after the invoice was already issued.
     if (couponId) {
       try {
-        this.engagement.redeemCoupon(couponId, orderId, couponDiscountMinor, {
+        await this.engagement.redeemCoupon(couponId, orderId, couponDiscountMinor, {
           customerId: order.customerId,
           channel: order.channel,
         });
@@ -2783,14 +2801,14 @@ export class RestaurantService {
         orderNumber: order.orderNumber, failedLines: consumption.failed, error: consumption.error ?? null,
       });
     }
-    if (isFullBill) this.awardLoyaltyPoints(order.customerId, orderId, total);
+    if (isFullBill) await this.awardLoyaltyPoints(order.customerId, orderId, total);
     return invoice;
   }
 
   // ── بطاقات الهدايا ────────────────────────────────────────────────────────
-  public issueGiftCard(input: IssueGiftCardInput) { return this.giftCards.issue(input); }
-  public cancelGiftCard(cardId: string, reason: string) { return this.giftCards.cancel(cardId, reason); }
-  public setGiftCardFrozen(cardId: string, frozen: boolean, reason?: string) { return this.giftCards.setFrozen(cardId, frozen, reason); }
+  public async issueGiftCard(input: IssueGiftCardInput) { return await this.giftCards.issue(input); }
+  public async cancelGiftCard(cardId: string, reason: string) { return await this.giftCards.cancel(cardId, reason); }
+  public async setGiftCardFrozen(cardId: string, frozen: boolean, reason?: string) { return await this.giftCards.setFrozen(cardId, frozen, reason); }
   public lookupGiftCard(code: string) { return this.giftCards.lookup(code); }
   public listGiftCards(filter: { status?: GiftCardStatus | 'ALL'; search?: string } = {}) { return this.giftCards.list(filter); }
   public getGiftCardTransactions(cardId: string) { return this.giftCards.getTransactions(cardId); }
@@ -2815,18 +2833,18 @@ export class RestaurantService {
    * in the loyalty programme earn automatically (avoids pooling points on a generic
    * walk-in customer); a failure here must never fail the bill itself.
    */
-  private awardLoyaltyPoints(customerId: string, orderId: string, total: number): void {
+  private async awardLoyaltyPoints(customerId: string, orderId: string, total: number): Promise<void> {
     try {
-      const enrolled = this.db.query<{ id: string }>(
+      const enrolled = (await this.db.queryAsync<{ id: string }>(
         `SELECT id FROM restaurant_loyalty_accounts WHERE customer_id = ?`, [customerId]
-      )[0];
+      ))[0];
       if (!enrolled) return;
-      const already = this.db.query<{ id: string }>(
+      const already = (await this.db.queryAsync<{ id: string }>(
         `SELECT id FROM restaurant_loyalty_transactions WHERE order_id = ? AND type = 'EARN' LIMIT 1`, [orderId]
-      )[0];
+      ))[0];
       if (already) return;
       const { loyaltyPointsPerCurrency } = restaurantSettingsService.getPolicySettings();
-      new RestaurantEngagementService().earnForOrder(customerId, orderId, total, loyaltyPointsPerCurrency);
+      await new RestaurantEngagementService().earnForOrder(customerId, orderId, total, loyaltyPointsPerCurrency);
     } catch {
       /* loyalty is optional — never block billing */
     }

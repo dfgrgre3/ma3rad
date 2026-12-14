@@ -520,10 +520,18 @@ export const usePosCheckout = ({
       if (selectedWarehouseId) {
         loadStock(selectedWarehouseId);
       }
-      setActiveShift(cashierService.getActiveShift());
+      let shiftRefreshFailed = false;
+      try {
+        setActiveShift(await cashierService.getActiveShiftAsync());
+      } catch (error) {
+        shiftRefreshFailed = true;
+        console.error('Unable to refresh cashier shift after checkout:', error);
+      }
       notify(
-        `تم إصدار الفاتورة ${invoice.invoiceNumber} بنجاح`,
-        'success'
+        shiftRefreshFailed
+          ? `تم إصدار الفاتورة ${invoice.invoiceNumber}، لكن تعذر تحديث بيانات الوردية.`
+          : `تم إصدار الفاتورة ${invoice.invoiceNumber} بنجاح`,
+        shiftRefreshFailed ? 'warning' : 'success'
       );
     } catch (error: any) {
       if (error?.kind === 'INSUFFICIENT_STOCK' || error?.kind === 'REJECTED') checkoutKeyRef.current = null;

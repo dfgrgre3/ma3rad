@@ -34,15 +34,20 @@ export function useCashier() {
     setNotification({ type, message });
     setTimeout(() => setNotification(null), 3000);
   }, []);
+  const suggestedOpeningBalance = useCallback(
+    (regId: string) => cashierService.getSuggestedOpeningBalanceAsync(regId),
+    []
+  );
 
   const loadData = useCallback(async () => {
     try {
       setIsLoading(true);
-      const [regs, shift, exps, cats] = await Promise.all([
+      const [regs, shift, exps, cats, schedule] = await Promise.all([
         cashierService.getAllRegistersAsync(),
         cashierService.getActiveShiftAsync(currentUser?.id),
         cashierService.getAllExpensesAsync(),
         cashierService.getExpenseCategoriesAsync(),
+        cashierService.getShiftAutoCloseScheduleAsync(),
       ]);
       let currentOperationsShift: OperationShiftInstance | null = null;
       try {
@@ -51,7 +56,6 @@ export function useCashier() {
         currentOperationsShift = null;
       }
       const defaultRegister = regs.find((register) => register.isDefault) || regs[0];
-      const schedule = cashierService.getShiftAutoCloseSchedule();
 
       setRegisters(regs);
       setActiveShift(shift);
@@ -146,6 +150,6 @@ export function useCashier() {
         showNotification('error', e instanceof Error ? e.message : 'تعذر حفظ جدول الإغلاق.');
       }
     },
-    suggestedOpeningBalance: (regId: string) => cashierService.getSuggestedOpeningBalance(regId),
+    suggestedOpeningBalance,
   };
 }

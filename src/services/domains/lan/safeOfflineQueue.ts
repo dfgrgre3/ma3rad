@@ -41,6 +41,13 @@ export interface SafeOfflineItem {
   message?: string;
 }
 
+export class SafeOfflineQueuedError extends Error {
+  constructor(message = 'تم حفظ التحديث مؤقتاً وسيُرسل تلقائياً عند عودة الاتصال.') {
+    super(message);
+    this.name = 'SafeOfflineQueuedError';
+  }
+}
+
 function readQueue(): SafeOfflineItem[] {
   let raw: string | null;
   try { raw = globalThis.localStorage?.getItem(KEY) ?? null; }
@@ -61,7 +68,7 @@ function writeQueue(items: SafeOfflineItem[]): void {
   } catch (error) {
     throw new Error(`تعذر حفظ قائمة العمليات المعلّقة: ${error instanceof Error ? error.message : String(error)}`);
   }
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent !== 'undefined') {
     window.dispatchEvent(new CustomEvent('restaurant-safe-offline-changed', { detail: { count: items.filter((i) => i.status === 'PENDING').length } }));
   }
 }

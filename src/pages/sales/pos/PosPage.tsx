@@ -22,7 +22,7 @@ export const PosView: React.FC = () => {
   const posCopy = usePosActivityCopy();  const {
     navigate, currentUser, actingUser, setActingUser,
     productsTotal, gradeOptions,
-    customers, customersTotal, warehouses, registers, activeShift, setActiveShift, settings,
+    customers, customersTotal, warehouses, registers, activeShift, settings,
     discountedStocks, setIsDiscountedStocksOpen,
     selectedWarehouseId, setSelectedWarehouseId, selectedCustomer, setSelectedCustomer,
     salesRepId, setSalesRepId, salesReps,
@@ -37,10 +37,9 @@ export const PosView: React.FC = () => {
     loyaltyDiscount, setLoyaltyDiscount, notes, setNotes,
     setIsCalculatorOpen, setIsCustomerModalOpen, setCustomerError,
     setIsHeldModalOpen, setIsShortcutsOpen,
-    setIsShiftModalOpen, setIsCloseShiftModalOpen,
-    shiftRegisterId, setShiftRegisterId, setOpeningBalance,
+    setIsCloseShiftModalOpen, setShiftRegisterId,
     barcodeInputRef, paidInputRef,
-    cashierService, customerService, loyaltyService, operationsService, crmService,
+    customerService, loyaltyService, operationsService, crmService, openShiftDialog,
     notify, can, stockOf,
     searchQuery, setSearchQuery, selectedCategory, setSelectedCategory,
     selectedBrand, setSelectedBrand, selectedGrade, setSelectedGrade,
@@ -163,10 +162,7 @@ export const PosView: React.FC = () => {
           onResetActingUser={() => { setActingUser(null); notify(posCopy.returnedToOriginalUser, 'info'); }}
           onOpenCustomerDisplay={openCustomerDisplay}
           onToggleTouchMode={() => setTouchMode((v) => !v)}
-          onOpenShift={() => {
-            setOpeningBalance(cashierService.getSuggestedOpeningBalance(shiftRegisterId));
-            setIsShiftModalOpen(true);
-          }}
+          onOpenShift={() => { void openShiftDialog(); }}
           onOpenCashboxes={() => navigate('/cashboxes')}
           onOpenHeldOrders={() => setIsHeldModalOpen(true)}
           onOpenShortcuts={() => setIsShortcutsOpen(true)}
@@ -191,7 +187,6 @@ export const PosView: React.FC = () => {
             const warehouse = warehouses.find((item) => item.id === warehouseId);
             setSelectedWarehouseId(warehouseId);
             loadStock(warehouseId);
-            setActiveShift(cashierService.getActiveShift(currentUser?.id, warehouse?.branchId));
             const branchRegister = registers.find((register) => register.branchId === warehouse?.branchId && register.isDefault)
               || registers.find((register) => register.branchId === warehouse?.branchId);
             if (branchRegister) setShiftRegisterId(branchRegister.id);

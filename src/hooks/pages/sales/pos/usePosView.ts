@@ -133,6 +133,7 @@ export function usePosView() {
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const paidInputRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<number | null>(null);
+  const openingBalanceRequestRef = useRef(0);
 
   const productService = useMemo(() => new ProductService(), []);
   const operationalFieldService = useMemo(() => new OperationalFieldService(), []);
@@ -153,6 +154,36 @@ export function usePosView() {
   const crmService = useMemo(() => new CrmService(), []);
   const productSerialService = useMemo(() => new ProductSerialService(), []);
 
+  // ── Helpers ─────────────────────────────────────────────────────────────────
+  const notify = useCallback((message: string, type: Toast['type'] = 'info') => {
+    setToast({ message, type });
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 4200);
+  }, []);
+
+  const loadSuggestedOpeningBalance = useCallback(async (registerId: string) => {
+    if (!registerId) return;
+    const request = ++openingBalanceRequestRef.current;
+    try {
+      const balance = await cashierService.getSuggestedOpeningBalanceAsync(registerId);
+      if (request === openingBalanceRequestRef.current) setOpeningBalance(balance);
+    } catch (error) {
+      if (request === openingBalanceRequestRef.current) {
+        notify(error instanceof Error ? error.message : 'تعذر تحميل الرصيد الافتتاحي', 'error');
+      }
+    }
+  }, [cashierService, notify]);
+
+  const changeShiftRegister = useCallback((registerId: string) => {
+    setShiftRegisterId(registerId);
+    void loadSuggestedOpeningBalance(registerId);
+  }, [loadSuggestedOpeningBalance]);
+
+  const openShiftDialog = useCallback(async () => {
+    await loadSuggestedOpeningBalance(shiftRegisterId);
+    setIsShiftModalOpen(true);
+  }, [loadSuggestedOpeningBalance, shiftRegisterId]);
+
   useEffect(() => {
     if (!registers.length) {
       if (shiftRegisterId) setShiftRegisterId('');
@@ -161,15 +192,8 @@ export function usePosView() {
     if (registers.some((register) => register.id === shiftRegisterId)) return;
     const selected = registers.find((register) => register.isDefault) || registers[0];
     setShiftRegisterId(selected.id);
-    setOpeningBalance(cashierService.getSuggestedOpeningBalance(selected.id));
-  }, [cashierService, registers, shiftRegisterId]);
-
-  // ── Helpers ─────────────────────────────────────────────────────────────────
-  const notify = useCallback((message: string, type: Toast['type'] = 'info') => {
-    setToast({ message, type });
-    if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 4200);
-  }, []);
+    void loadSuggestedOpeningBalance(selected.id);
+  }, [loadSuggestedOpeningBalance, registers, shiftRegisterId]);
 
   const can = useCallback(
     (permission: string) => PermissionService.can(effectiveUser, permission),
@@ -429,13 +453,13 @@ export function usePosView() {
     }
   }, [inventoryService, notify]);
 
-  const loadInitialData = useCallback(() => {
+  const loadInitialData = useCallback(async () => {
     try {
       const firstProductsPage = productService.getProductsPage('', undefined, undefined, 1, 48, { status: 'active' });
       const allCusts = customerService.getCustomersPage('', 1, 1).items;
       const allWhs = inventoryService.getAllWarehouses();
       const allCats = categoryService.getAllCategories();
-      const allRegs = cashierService.getAllRegisters();
+      const allRegs = await cashierService.getAllRegistersAsync();
       const sysSettings = printService.getSettings();
       const configuredGrades = operationalFieldService.getProductGradeOptions();
       setGradeOptions(configuredGrades);
@@ -446,7 +470,6 @@ export function usePosView() {
         setFacets(null);
       }
       const defaultWarehouse = allWhs[0];
-      const shift = cashierService.getActiveShift();
 
       setProducts(firstProductsPage.items);
       setProductsTotal(firstProductsPage.totalItems);
@@ -454,7 +477,6 @@ export function usePosView() {
       setWarehouses(allWhs);
       setCategories(allCats);
       setRegisters(allRegs);
-      setActiveShift(shift);
       setSettings(sysSettings);
       CeramicMath.setCurrencySymbol(sysSettings.currencySymbol);
       setTaxPercentage(sysSettings.defaultTaxPercentage || 0);
@@ -478,8 +500,20 @@ export function usePosView() {
   }, [productService, operationalFieldService, customerService, inventoryService, categoryService, cashierService, printService, loadStock, notify]);
 
   useEffect(() => {
-    loadInitialData();
+    void loadInitialData();
   }, [loadInitialData]);
+
+  useEffect(() => {
+    const warehouse = warehouses.find((item) => item.id === selectedWarehouseId);
+    if (!warehouse) return;
+    let cancelled = false;
+    cashierService.getActiveShiftAsync(currentUser?.id, warehouse.branchId)
+      .then((shift) => { if (!cancelled) setActiveShift(shift); })
+      .catch((error) => {
+        if (!cancelled) notify(error instanceof Error ? error.message : 'تعذر تحميل الوردية النشطة', 'error');
+      });
+    return () => { cancelled = true; };
+  }, [cashierService, currentUser?.id, notify, selectedWarehouseId, warehouses]);
 
   useEffect(() => {
     try {
@@ -951,8 +985,17 @@ export function usePosView() {
       await routeWrite('sales.voidInvoice', { invoiceId: invoice.id, reason }, () => salesService.voidInvoice(invoice.id, reason), `void:${invoice.id}`);
       setSuccessInvoice(null);
       if (selectedWarehouseId) loadStock(selectedWarehouseId);
-      setActiveShift(cashierService.getActiveShift());
+      let shiftRefreshError: unknown;
+      try {
+        setActiveShift(await cashierService.getActiveShiftAsync());
+      } catch (error) {
+        shiftRefreshError = error;
+        console.error('Unable to refresh cashier shift after voiding an invoice:', error);
+      }
       notify(`تم إلغاء الفاتورة ${invoice.invoiceNumber}`, 'success');
+      if (shiftRefreshError) {
+        notify('تم إلغاء الفاتورة، لكن تعذر تحديث بيانات الوردية.', 'warning');
+      }
     } catch (e: any) {
       notify(e?.message || 'فشل إلغاء الفاتورة', 'error');
     } finally {
@@ -1077,6 +1120,7 @@ export function usePosView() {
     newCustName, setNewCustName, newCustPhone, setNewCustPhone, newCustType, setNewCustType,
     newCustCredit, setNewCustCredit, customerError, setCustomerError,
     shiftRegisterId, setShiftRegisterId, openingBalance, setOpeningBalance,
+    changeShiftRegister, openShiftDialog,
     barcodeInputRef, paidInputRef,
     productService, operationalFieldService, inventoryService, customerService,
     categoryService, salesService, batchService, cashierService, heldOrderService,

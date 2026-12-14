@@ -10,9 +10,34 @@ import { SalesService } from '../src/services/domains/sales/SalesService.ts';
 import { invokeLanOperation, STATEMENT_BYTES_MARKER } from '../src/services/domains/lan/LanHostBridge.ts';
 import { registerSalesLanOperations } from '../src/services/domains/lan/lanOperations.ts';
 import * as lan from '../src/services/domains/lan/LanClientService.ts';
+import {
+  dismissSafeOfflineConflict,
+  getSafeOfflineQueue,
+  pendingSafeOfflineCount,
+  queueSafeOffline,
+  SAFE_OFFLINE_OPS,
+} from '../src/services/domains/lan/safeOfflineQueue.ts';
 
 const q = (sql: string, p: unknown[] = []) => DatabaseManager.getInstance().query<any>(sql, p as any[]);
 const stock = () => Number(q(`SELECT quantity_m2 AS q FROM warehouse_stock WHERE product_id='prod_off'`)[0].q);
+
+test('LAN safe offline queue: kitchen state operations are durable and can be replayed once', () => {
+  localStorage.removeItem('ceramisys_lan_safe_offline_v1');
+  assert.equal(SAFE_OFFLINE_OPS.has('restaurant.updateKitchenStatus'), true);
+  assert.equal(SAFE_OFFLINE_OPS.has('sales.createInvoice'), false);
+  assert.equal(queueSafeOffline('restaurant.updateKitchenStatus', ['item-1', 'PREPARING']), true);
+  assert.equal(queueSafeOffline('sales.createInvoice', [{ invoiceNumber: 'unsafe' }]), false);
+  assert.equal(pendingSafeOfflineCount(), 1);
+  const queued = getSafeOfflineQueue();
+  assert.equal(queued[0].op, 'restaurant.updateKitchenStatus');
+  assert.deepEqual(queued[0].args, ['item-1', 'PREPARING']);
+  dismissSafeOfflineConflict(queued[0].key);
+  assert.equal(pendingSafeOfflineCount(), 0);
+
+  assert.equal(lan.isHostUnreachable(new Error('ECONNREFUSED 192.168.1.10:47900')), true);
+  assert.equal(lan.isHostUnreachable(new Error('الجهاز الرئيسي غير متصل — عُد لاحقاً')), true);
+  assert.equal(lan.isHostUnreachable(new Error('المخزون غير كافٍ')), false);
+});
 
 test('LAN offline mode: sell with device numbers while the Host is down, replay when it returns', async () => {
   const db = DatabaseManager.getInstance();

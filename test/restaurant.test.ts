@@ -999,7 +999,7 @@ test('coupon is validated, discounted, and redeemed through billOrder', async ()
   const meal = menu.saveMenuItem({
     productId: 'prod_rst_coupon', menuCategoryId: category.id, unitPrice: 200,
   });
-  const coupon = engagement.saveCoupon({
+  const coupon = await engagement.saveCoupon({
     code: 'RST10', type: 'PERCENT', percentValue: 10, maxUses: 5,
   });
   assert.equal(coupon.usedCount, 0);
@@ -1044,20 +1044,20 @@ test('coupon is validated, discounted, and redeemed through billOrder', async ()
   const usage = q<{ used_count: number }>(`SELECT used_count FROM restaurant_coupons WHERE id = ?`, [coupon.id])[0];
   assert.equal(usage.used_count, 1);
 
-  engagement.saveCoupon({
+  await engagement.saveCoupon({
     code: 'CATEGORY10',
     type: 'PERCENT',
     percentValue: 10,
     appliesTo: 'CATEGORIES',
     categoryIds: [category.id],
   });
-  assert.equal(engagement.validateCoupon('CATEGORY10', 200, order.branchId, {
+  assert.equal((await engagement.validateCoupon('CATEGORY10', 200, order.branchId, {
     customerId: 'cus_rst_coupon',
     channel: 'POS',
     items: [{ productId: 'prod_rst_coupon', menuItemId: meal.id, unitPrice: 200, quantity: 1 }],
-  }).discount, 20);
+  })).discount, 20);
 
-  engagement.adjustPoints('cus_rst_coupon', 1, 'ADJUST', 'test enrollment');
+  await engagement.adjustPoints('cus_rst_coupon', 1, 'ADJUST', 'test enrollment');
   const candidate = engagement.getPersonalizedOfferCandidates('cus_rst_coupon')[0];
   assert.equal(candidate.productId, 'prod_rst_coupon');
   const personalOffer = engagement.createPersonalizedOffer({
@@ -1066,7 +1066,7 @@ test('coupon is validated, discounted, and redeemed through billOrder', async ()
     discountPct: 15,
     expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
   });
-  assert.throws(() => engagement.validateCoupon(personalOffer.code, 200, order.branchId, {
+  await assert.rejects(engagement.validateCoupon(personalOffer.code, 200, order.branchId, {
     customerId: 'cus_rst_other',
     channel: 'POS',
     items: [{ productId: 'prod_rst_coupon', menuItemId: meal.id, unitPrice: 200, quantity: 1 }],

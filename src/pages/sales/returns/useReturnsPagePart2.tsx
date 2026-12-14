@@ -158,7 +158,7 @@ export function useReturnsPagePart2(s: ReturnType<typeof useReturnsPageBase>) {
       } else {
         const cashRefund = refundCash && refundMethod === 'CASH' && Number(invoiceInfo?.paidAmount || 0) > 0;
         const activeShift = cashRefund
-          ? cashierService.getActiveShift(AuthService.getCurrentUser()?.id, invoiceInfo?.branchId)
+          ? await cashierService.getActiveShiftAsync(AuthService.getCurrentUser()?.id, invoiceInfo?.branchId)
           : null;
         const returnItemsArg: ReturnRequestItem[] = selected.map((l) => ({
             productId: l.productId, invoiceItemId: l.invoiceItemId, quantityM2: l.quantityM2, boxesCount: 0,

@@ -1,5 +1,5 @@
 import { hasLanSession, isHostUnreachable, isLanClient, remoteQuery, routeCall } from '../lan/LanClientService';
-import { queueSafeOffline, SAFE_OFFLINE_OPS } from '../lan/safeOfflineQueue';
+import { queueSafeOffline, SAFE_OFFLINE_OPS, SafeOfflineQueuedError } from '../lan/safeOfflineQueue';
 import type { RestaurantService } from './RestaurantService';
 
 /**
@@ -48,7 +48,7 @@ export function routeRestaurant<M extends RestaurantLanOp>(
     // Only state/labelling operations may survive a Host outage locally.
     // Billing, payments, refunds and stock-affecting writes stay Host-authoritative.
     if (isHostUnreachable(error) && SAFE_OFFLINE_OPS.has(op as never)) {
-      queueSafeOffline(op, args);
+      if (queueSafeOffline(op, args)) throw new SafeOfflineQueuedError();
     }
     throw error;
   }) as Promise<Awaited<ReturnType<RestaurantService[M]>>>;

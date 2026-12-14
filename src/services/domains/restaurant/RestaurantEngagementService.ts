@@ -85,13 +85,13 @@ export class RestaurantEngagementService {
     ).map((row: any) => ({ ...row, balanceAfter: row.balanceAfter }));
   }
 
-  private getOrCreateAccount(customerId: string, branchId: string | null, actorId: string): string {
-    const existing = this.db.query<{ id: string }>(
+  private async getOrCreateAccount(customerId: string, branchId: string | null, actorId: string): Promise<string> {
+    const existing = (await this.db.queryAsync<{ id: string }>(
       `SELECT id FROM restaurant_loyalty_accounts WHERE customer_id = ?`, [customerId]
-    )[0];
+    ))[0];
     if (existing) return existing.id;
     const id = `rla_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-    this.db.run(
+    await this.db.runAsync(
       `INSERT INTO restaurant_loyalty_accounts (id, customer_id, branch_id) VALUES (?, ?, ?)`,
       [id, customerId, branchId]
     );
@@ -99,23 +99,23 @@ export class RestaurantEngagementService {
     return id;
   }
 
-  public adjustPoints(customerId: string, points: number, type: 'EARN' | 'REDEEM' | 'ADJUST', notes?: string): RestaurantLoyaltyAccount {
+  public async adjustPoints(customerId: string, points: number, type: 'EARN' | 'REDEEM' | 'ADJUST', notes?: string): Promise<RestaurantLoyaltyAccount> {
     const actor = this.requirePermission('restaurant.loyalty.manage');
     if (!Number.isInteger(points) || points === 0) throw new Error('النقاط يجب أن تكون رقماً صحيحاً غير صفري.');
-    const customer = this.db.query<{ id: string }>(
+    const customer = (await this.db.queryAsync<{ id: string }>(
       `SELECT id FROM customers WHERE id = ?`, [customerId]
-    )[0];
+    ))[0];
     if (!customer) throw new Error('العميل غير موجود.');
     const branchId = this.branchAccess.getDefaultAccessibleBranchId(actor);
-    const accountId = this.getOrCreateAccount(customerId, branchId, actor.id);
-    const account = this.db.query<{ pointsBalance: number; isFrozen: number }>(
+    const accountId = await this.getOrCreateAccount(customerId, branchId, actor.id);
+    const account = (await this.db.queryAsync<{ pointsBalance: number; isFrozen: number }>(
       `SELECT points_balance AS pointsBalance, is_frozen AS isFrozen FROM restaurant_loyalty_accounts WHERE id = ?`,
       [accountId]
-    )[0];
+    ))[0];
     if (account.isFrozen === 1 && type !== 'ADJUST') throw new Error('حساب الولاء مجمد.');
     const next = account.pointsBalance + (type === 'REDEEM' ? -Math.abs(points) : points);
     if (next < 0) throw new Error('رصيد النقاط لا يكفي.');
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE restaurant_loyalty_accounts SET points_balance = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [next, accountId]
@@ -130,13 +130,13 @@ export class RestaurantEngagementService {
     return this.getLoyaltyAccounts().find((a) => a.customerId === customerId)!;
   }
 
-  public setLoyaltyFrozen(customerId: string, isFrozen: boolean): void {
+  public async setLoyaltyFrozen(customerId: string, isFrozen: boolean): Promise<void> {
     this.requirePermission('restaurant.loyalty.manage');
-    const account = this.db.query<{ id: string }>(
+    const account = (await this.db.queryAsync<{ id: string }>(
       `SELECT id FROM restaurant_loyalty_accounts WHERE customer_id = ?`, [customerId]
-    )[0];
+    ))[0];
     if (!account) throw new Error('حساب الولاء غير موجود.');
-    this.db.run(
+    await this.db.runAsync(
       `UPDATE restaurant_loyalty_accounts SET is_frozen = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [isFrozen ? 1 : 0, account.id]
     );
@@ -147,11 +147,11 @@ export class RestaurantEngagementService {
    * Writes an ADJUST transaction per account so the ledger stays auditable.
    * Returns the number of accounts and total points expired.
    */
-  public expireInactivePoints(days: number): { accounts: number; points: number } {
+  public async expireInactivePoints(days: number): Promise<{ accounts: number; points: number }> {
     const actor = this.requirePermission('restaurant.loyalty.manage');
     if (!Number.isInteger(days) || days <= 0) throw new Error('عدد أيام الصلاحية غير صالح.');
     const scope = this.branchAccess.sqlScope('a.branch_id', undefined, actor);
-    const stale = this.db.query<{ id: string; points: number }>(
+    const stale = await this.db.queryAsync<{ id: string; points: number }>(
       `SELECT a.id, a.points_balance AS points
        FROM restaurant_loyalty_accounts a
        WHERE ${scope.clause} AND a.points_balance > 0 AND a.is_frozen = 0
@@ -160,7 +160,7 @@ export class RestaurantEngagementService {
       [...scope.params, `-${days} days`]
     );
     if (!stale.length) return { accounts: 0, points: 0 };
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       for (const acc of stale) {
         db.run(
           `UPDATE restaurant_loyalty_accounts SET points_balance = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
@@ -187,34 +187,34 @@ export class RestaurantEngagementService {
   }
 
   /** Spends points on a configured reward; recorded in the ledger as a REDEEM. */
-  public redeemReward(customerId: string, rewardId: string): RestaurantLoyaltyAccount {
-    const reward = this.db.query<{ name: string; cost: number; active: number }>(
+  public async redeemReward(customerId: string, rewardId: string): Promise<RestaurantLoyaltyAccount> {
+    const reward = (await this.db.queryAsync<{ name: string; cost: number; active: number }>(
       `SELECT name, points_cost AS cost, is_active AS active FROM restaurant_loyalty_rewards WHERE id = ?`, [rewardId]
-    )[0];
+    ))[0];
     if (!reward) throw new Error('المكافأة غير موجودة.');
     if (reward.active !== 1) throw new Error('المكافأة موقوفة.');
-    return this.adjustPoints(customerId, reward.cost, 'REDEEM', `استبدال مكافأة: ${reward.name}`);
+    return await this.adjustPoints(customerId, reward.cost, 'REDEEM', `استبدال مكافأة: ${reward.name}`);
   }
 
   /** Called after billing: earns points (1 point per `pointsPerCurrency` spent). */
-  public earnForOrder(customerId: string, orderId: string, orderTotal: number, pointsPerCurrency = 1): void {
+  public async earnForOrder(customerId: string, orderId: string, orderTotal: number, pointsPerCurrency = 1): Promise<void> {
     if (orderTotal <= 0 || pointsPerCurrency <= 0) return;
     const basePoints = Math.floor(orderTotal * pointsPerCurrency);
     if (basePoints <= 0) return;
-    const branchId = this.db.query<{ branchId: string }>(
+    const branchId = (await this.db.queryAsync<{ branchId: string }>(
       `SELECT branch_id AS branchId FROM restaurant_orders WHERE id = ?`, [orderId]
-    )[0]?.branchId ?? null;
-    const accountId = this.getOrCreateAccount(customerId, branchId, 'system');
-    const account = this.db.query<{ pointsBalance: number; isFrozen: number }>(
+    ))[0]?.branchId ?? null;
+    const accountId = await this.getOrCreateAccount(customerId, branchId, 'system');
+    const account = (await this.db.queryAsync<{ pointsBalance: number; isFrozen: number }>(
       `SELECT points_balance AS pointsBalance, is_frozen AS isFrozen FROM restaurant_loyalty_accounts WHERE id = ?`,
       [accountId]
-    )[0];
+    ))[0];
     if (account.isFrozen === 1) return;
     const multiplier = this.tierMultiplier(account.pointsBalance);
     const points = Math.floor(basePoints * multiplier);
     if (points <= 0) return;
     const next = account.pointsBalance + points;
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE restaurant_loyalty_accounts SET points_balance = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [next, accountId]
@@ -336,21 +336,21 @@ export class RestaurantEngagementService {
    * Spends loyalty points on an order and records a REDEEM ledger entry tied to
    * the order. Returns the monetary value actually redeemed.
    */
-  public redeemPointsForOrder(customerId: string, points: number, orderId: string, redeemValue: number): number {
+  public async redeemPointsForOrder(customerId: string, points: number, orderId: string, redeemValue: number): Promise<number> {
     const actor = this.requirePermission('restaurant.orders.update');
     if (!Number.isInteger(points) || points <= 0) throw new Error('عدد النقاط غير صالح.');
-    const account = this.db.query<{ id: string; pointsBalance: number; isFrozen: number }>(
+    const account = (await this.db.queryAsync<{ id: string; pointsBalance: number; isFrozen: number }>(
       `SELECT id, points_balance AS pointsBalance, is_frozen AS isFrozen
        FROM restaurant_loyalty_accounts WHERE customer_id = ?`,
       [customerId]
-    )[0];
+    ))[0];
     if (!account) throw new Error('العميل غير مسجل في برنامج الولاء.');
     if (account.isFrozen === 1) throw new Error('حساب الولاء مجمد.');
     if (points > account.pointsBalance) throw new Error('رصيد النقاط لا يكفي.');
     const value = this.pointsValue(points, redeemValue);
     if (value <= 0) throw new Error('قيمة استبدال النقاط غير مضبوطة.');
     const next = account.pointsBalance - points;
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE restaurant_loyalty_accounts SET points_balance = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [next, account.id]
@@ -366,15 +366,15 @@ export class RestaurantEngagementService {
   }
 
   /** Gives back points redeemed for a bill that failed before its invoice was created (booked as an ADJUST). */
-  public refundRedemption(customerId: string, points: number, orderId: string): void {
+  public async refundRedemption(customerId: string, points: number, orderId: string): Promise<void> {
     const actor = this.requirePermission('restaurant.orders.update');
     if (!Number.isInteger(points) || points <= 0) return;
-    const account = this.db.query<{ id: string; pointsBalance: number }>(
+    const account = (await this.db.queryAsync<{ id: string; pointsBalance: number }>(
       `SELECT id, points_balance AS pointsBalance FROM restaurant_loyalty_accounts WHERE customer_id = ?`, [customerId]
-    )[0];
+    ))[0];
     if (!account) return;
     const next = Number(account.pointsBalance) + points;
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(`UPDATE restaurant_loyalty_accounts SET points_balance = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [next, account.id]);
       db.run(
         `INSERT INTO restaurant_loyalty_transactions (id, account_id, order_id, points, type, balance_after, notes, created_by)
@@ -385,15 +385,15 @@ export class RestaurantEngagementService {
   }
 
   /** Reverses EARN and REDEEM movements of a voided/refunded order (best effort). */
-  public restorePointsForOrder(orderId: string): void {
+  public async restorePointsForOrder(orderId: string): Promise<void> {
     const actor = this.requirePermission('restaurant.orders.update');
-    const rows = this.db.query<{ id: string; accountId: string; points: number; type: string }>(
+    const rows = await this.db.queryAsync<{ id: string; accountId: string; points: number; type: string }>(
       `SELECT id, account_id AS accountId, points, type
        FROM restaurant_loyalty_transactions WHERE order_id = ? AND type IN ('EARN','REDEEM')`,
       [orderId]
     );
     if (!rows.length) return;
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       for (const tx of rows) {
         const reversal = tx.type === 'EARN' ? -Math.abs(tx.points) : Math.abs(tx.points);
         const account = db.query<{ points: number }>(
@@ -491,7 +491,7 @@ export class RestaurantEngagementService {
     }));
   }
 
-  public saveCoupon(input: {
+  public async saveCoupon(input: {
     id?: string; code: string; type?: 'PERCENT' | 'FIXED'; percentValue?: number;
     value?: number; minOrder?: number; maxUses?: number | null;
     startsAt?: string; endsAt?: string; isActive?: boolean; branchId?: string | null;
@@ -501,7 +501,7 @@ export class RestaurantEngagementService {
     buyQty?: number | null; getQty?: number | null; getPercent?: number | null;
     requiredTierId?: string | null;
     menuItemIds?: string[]; categoryIds?: string[];
-  }): RestaurantCoupon {
+  }): Promise<RestaurantCoupon> {
     const actor = this.requirePermission('restaurant.coupons.manage');
     const code = input.code.trim().toUpperCase();
     if (!code) throw new Error('كود الكوبون مطلوب.');
@@ -521,7 +521,7 @@ export class RestaurantEngagementService {
     if (branchId) this.branchAccess.requireBranchAccess(branchId, actor);
     const now = new Date().toISOString();
     const id = input.id ?? `rcp_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       if (input.id) {
         const existing = db.query<{ id: string }>(
           `SELECT id FROM restaurant_coupons WHERE id = ?`, [input.id]
@@ -567,9 +567,9 @@ export class RestaurantEngagementService {
     return this.getCoupons().find((c) => c.id === id)!;
   }
 
-  public deleteCoupon(id: string): void {
+  public async deleteCoupon(id: string): Promise<void> {
     this.requirePermission('restaurant.coupons.manage');
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(`DELETE FROM restaurant_coupon_items WHERE coupon_id = ?`, [id]);
       db.run(`DELETE FROM restaurant_coupon_categories WHERE coupon_id = ?`, [id]);
       db.run(`DELETE FROM restaurant_coupons WHERE id = ?`, [id]);
@@ -581,7 +581,7 @@ export class RestaurantEngagementService {
    * The optional context enables item/category scoping, channel/sales-channel
    * restrictions, new/existing customer offers, per-customer limits and BOGO.
    */
-  public validateCoupon(
+  public async validateCoupon(
     code: string,
     orderTotal: number,
     branchId?: string,
@@ -590,15 +590,15 @@ export class RestaurantEngagementService {
       customerId?: string;
       items?: Array<{ productId?: string | null; menuItemId?: string | null; categoryId?: string | null; unitPrice: number; quantity: number }>;
     } = {},
-  ): { couponId: string; discount: number } {
+  ): Promise<{ couponId: string; discount: number }> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'restaurant.view');
-    const personal = this.db.query<any>(
+    const personal = (await this.db.queryAsync<any>(
       `SELECT id, customer_id AS customerId, product_id AS productId, discount_pct AS discountPct,
               expires_at AS expiresAt, status
        FROM restaurant_loyalty_personalized_offers WHERE code = ?`,
       [code.trim().toUpperCase()]
-    )[0];
+    ))[0];
     if (personal) {
       if (personal.status !== 'OFFERED' || Date.parse(personal.expiresAt) <= Date.now()) {
         throw new Error('العرض الشخصي منتهي أو سبق استخدامه.');
@@ -614,7 +614,7 @@ export class RestaurantEngagementService {
       return { couponId: personal.id, discount };
     }
 
-    const row = this.db.query<any>(
+    const row = (await this.db.queryAsync<any>(
       `SELECT cp.id, cp.type, cp.percent_value AS percentValue, cp.value_minor AS valueMinor,
               cp.min_order_minor AS minOrderMinor, cp.max_uses AS maxUses, cp.used_count AS usedCount,
               cp.max_discount_minor AS maxDiscountMinor, cp.applies_to AS appliesTo,
@@ -624,7 +624,7 @@ export class RestaurantEngagementService {
               cp.branch_id AS branchId, cp.required_tier_id AS requiredTierId
        FROM restaurant_coupons cp WHERE cp.code = ?`,
       [code.trim().toUpperCase()]
-    )[0];
+    ))[0];
     if (!row || row.isActiveFlag !== 1) throw new Error('الكوبون غير صالح.');
     if (row.branchId && row.branchId !== branchId) throw new Error('الكوبون غير صالح لهذا الفرع.');
     if (row.channel && row.channel !== 'ALL' && context.channel && row.channel !== context.channel) {
@@ -638,49 +638,49 @@ export class RestaurantEngagementService {
 
     if (row.audience && row.audience !== 'ALL') {
       if (!context.customerId) throw new Error('هذا العرض مخصص لعملاء محددين — اختر العميل أولاً.');
-      const prior = this.db.query<{ c: number }>(
+      const prior = (await this.db.queryAsync<{ c: number }>(
         `SELECT COUNT(*) AS c FROM restaurant_orders
          WHERE customer_id = ? AND status = 'BILLED'`, [context.customerId]
-      )[0]?.c ?? 0;
+      ))[0]?.c ?? 0;
       if (row.audience === 'NEW' && prior > 0) throw new Error('هذا العرض للعملاء الجدد فقط.');
       if (row.audience === 'EXISTING' && prior === 0) throw new Error('هذا العرض للعملاء الحاليين فقط.');
     }
     if (row.requiredTierId) {
       if (!context.customerId) throw new Error('هذا العرض مخصص لمستوى ولاء محدد — اختر العميل أولاً.');
-      const tier = this.db.query<{ name: string; minPoints: number }>(
+      const tier = (await this.db.queryAsync<{ name: string; minPoints: number }>(
         `SELECT name, min_points AS minPoints FROM restaurant_loyalty_tiers WHERE id = ? AND is_active = 1`, [row.requiredTierId]
-      )[0];
+      ))[0];
       if (!tier) throw new Error('مستوى الولاء المرتبط بالعرض غير متاح.');
-      const pts = this.db.query<{ p: number }>(
+      const pts = (await this.db.queryAsync<{ p: number }>(
         `SELECT points_balance AS p FROM restaurant_loyalty_accounts WHERE customer_id = ?`, [context.customerId]
-      )[0]?.p ?? 0;
+      ))[0]?.p ?? 0;
       if (pts < tier.minPoints) throw new Error(`هذا العرض لعملاء مستوى "${tier.name}" فأعلى.`);
     }
     if (row.perCustomerLimit != null && context.customerId) {
-      const used = this.db.query<{ c: number }>(
+      const used = (await this.db.queryAsync<{ c: number }>(
         `SELECT COUNT(*) AS c FROM restaurant_coupon_redemptions WHERE coupon_id = ? AND customer_id = ?`,
         [row.id, context.customerId]
-      )[0]?.c ?? 0;
+      ))[0]?.c ?? 0;
       if (used >= Number(row.perCustomerLimit)) throw new Error('تم استهلاك حد استخدام هذا الكوبون لهذا العميل.');
     }
 
     // Determine the base amount the coupon applies to.
     let eligible = orderTotal;
-    const scopedItemIds = new Set(this.db.query<{ id: string }>(
+    const scopedItemIds = new Set((await this.db.queryAsync<{ id: string }>(
       `SELECT menu_item_id AS id FROM restaurant_coupon_items WHERE coupon_id = ?`, [row.id]
-    ).map((r) => r.id));
-    const scopedCategoryIds = new Set(this.db.query<{ id: string }>(
+    )).map((r) => r.id));
+    const scopedCategoryIds = new Set((await this.db.queryAsync<{ id: string }>(
       `SELECT menu_category_id AS id FROM restaurant_coupon_categories WHERE coupon_id = ?`, [row.id]
-    ).map((r) => r.id));
+    )).map((r) => r.id));
     const categoryByMenuItem = new Map<string, string>();
     if (row.appliesTo === 'CATEGORIES' && context.items?.length) {
       const menuItemIds = [...new Set(context.items.map((item) => item.menuItemId).filter((id): id is string => Boolean(id)))];
       if (menuItemIds.length) {
-        this.db.query<{ menuItemId: string; categoryId: string }>(
+        (await this.db.queryAsync<{ menuItemId: string; categoryId: string }>(
           `SELECT id AS menuItemId, menu_category_id AS categoryId
            FROM restaurant_menu_items WHERE id IN (${menuItemIds.map(() => '?').join(',')})`,
           menuItemIds
-        ).forEach((item) => categoryByMenuItem.set(item.menuItemId, item.categoryId));
+        )).forEach((item) => categoryByMenuItem.set(item.menuItemId, item.categoryId));
       }
     }
     const matchesScope = (item: NonNullable<typeof context.items>[number]) =>
@@ -728,33 +728,33 @@ export class RestaurantEngagementService {
     return { couponId: row.id, discount: round2(discount) };
   }
 
-  public redeemCoupon(
+  public async redeemCoupon(
     couponId: string,
     orderId: string,
     discountMinor: number,
     context: { customerId?: string; channel?: string } = {},
-  ): void {
-    const personal = this.db.query<{ id: string; customerId: string; status: string }>(
+  ): Promise<void> {
+    const personal = (await this.db.queryAsync<{ id: string; customerId: string; status: string }>(
       `SELECT id, customer_id AS customerId, status
        FROM restaurant_loyalty_personalized_offers WHERE id = ?`,
       [couponId]
-    )[0];
+    ))[0];
     if (personal) {
       if (personal.status !== 'OFFERED' || !context.customerId || context.customerId !== personal.customerId) {
         throw new Error('لا يمكن استهلاك العرض الشخصي في هذه الحالة.');
       }
       const actor = AuthService.requireAuth();
       PermissionService.require(actor, 'restaurant.orders.update');
-      this.db.run(
+      await this.db.runAsync(
         `UPDATE restaurant_loyalty_personalized_offers SET status = 'REDEEMED', redeemed_order_id = ?,
            updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'OFFERED'`,
         [orderId, couponId]
       );
-      const redeemed = this.db.query<{ status: string; orderId: string | null }>(
+      const redeemed = (await this.db.queryAsync<{ status: string; orderId: string | null }>(
         `SELECT status, redeemed_order_id AS orderId
          FROM restaurant_loyalty_personalized_offers WHERE id = ?`,
         [couponId]
-      )[0];
+      ))[0];
       if (redeemed?.status !== 'REDEEMED' || redeemed.orderId !== orderId) {
         throw new Error('تعذر تسجيل استهلاك العرض الشخصي للطلب.');
       }
@@ -767,7 +767,7 @@ export class RestaurantEngagementService {
       });
       return;
     }
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE restaurant_coupons SET used_count = used_count + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [couponId]

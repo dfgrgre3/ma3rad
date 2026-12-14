@@ -216,6 +216,48 @@ test('financial transaction with no writes does not re-export the whole database
   assert.equal(manager.getPersistenceStatus().status, 'saved');
 });
 
+test('executeDurableTransaction serializes concurrent outer transactions', async () => {
+  const manager = DatabaseManager.getInstance();
+  await manager.initialize();
+
+  let releaseFirst: (() => void) | null = null;
+  let firstEntered = false;
+  let secondStarted = false;
+
+  const first = manager.executeDurableTransaction(async (transaction) => {
+    firstEntered = true;
+    transaction.run(
+      `INSERT OR REPLACE INTO system_settings (key, value) VALUES ('durable_tx_serial_a', 'first')`,
+    );
+    await new Promise<void>((resolve) => { releaseFirst = resolve; });
+    return 'first';
+  });
+
+  while (!firstEntered) await new Promise((resolve) => setTimeout(resolve, 5));
+
+  const second = manager.executeDurableTransaction(async (transaction) => {
+    secondStarted = true;
+    transaction.run(
+      `INSERT OR REPLACE INTO system_settings (key, value) VALUES ('durable_tx_serial_b', 'second')`,
+    );
+    return 'second';
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(secondStarted, false, 'the second outer transaction must wait behind the first');
+
+  releaseFirst!();
+  assert.equal(await first, 'first');
+  assert.equal(await second, 'second');
+  assert.equal(secondStarted, true);
+  assert.equal(manager.query<{ value: string }>(
+    `SELECT value FROM system_settings WHERE key = 'durable_tx_serial_a'`,
+  )[0]?.value, 'first');
+  assert.equal(manager.query<{ value: string }>(
+    `SELECT value FROM system_settings WHERE key = 'durable_tx_serial_b'`,
+  )[0]?.value, 'second');
+});
+
 test('executeDurableTransaction resolves only after the snapshot is durable', async () => {
   let persistedSnapshot: Uint8Array | null = null;
   let failNextSave = false;

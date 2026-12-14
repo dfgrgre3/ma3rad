@@ -481,7 +481,7 @@ export function pendingOfflineCount(): number { return readOutbox().filter((i) =
 /** True only for failures that prove the request never reached the Host. */
 export function isHostUnreachable(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_AGAIN/i.test(message);
+  return /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_AGAIN|failed to fetch|networkerror|network error|socket hang up|timeout|الجهاز الرئيسي غير متصل/i.test(message);
 }
 
 let flushing: Promise<void> | null = null;

@@ -31,7 +31,7 @@ import { restaurantSettingsService, RESTAURANT_SETTINGS_DEFAULTS, type Restauran
 import { type BillTip } from '../../../services/domains/restaurant/billAdjustments';
 import { RESTAURANT_TAX_RULES_DEFAULTS } from '../../../services/domains/restaurant/restaurantTax';
 import { computeBillPreview, manualDiscountAmount, presetDiscount } from './posTotals';
-import { blockedReason, ruleViolations, SIZE_PREFIX, TEMPERATURE_LABELS, TEMPERATURE_PREFIX } from '../../../services/domains/restaurant/modifierRules';
+import { blockedReason, ruleViolations, SIZE_PREFIX, TEMPERATURE_LABELS, TEMPERATURE_PREFIX, isTemperatureCode } from '../../../services/domains/restaurant/modifierRules';
 import {
   FavoriteCombo, defaultModifierSelection, hasMandatoryChoices, loadFavorites, matchesQuery, saveFavorites, searchScore, unavailableReason,
   type PosFavorites,
@@ -59,6 +59,7 @@ import type {
   RestaurantCourse,
   RestaurantServiceMode,
   RestaurantTable,
+  TemperatureCode,
 } from '../../../services/domains/restaurant/types';
 import {
   HELD_POS_KEY, cartToItemInputs, groupsForItem, lineTotal, lineUnitPrice,
@@ -114,9 +115,10 @@ const EMPTY_DRAFT: PosDraft = {
 };
 
 /** Temperature code stored in a line's «الحرارة: X» modifier (or ''). */
-function tempCodeFromModifiers(mods: Array<{ name: string }>): string {
+function tempCodeFromModifiers(mods: Array<{ name: string }>): TemperatureCode | '' {
   const label = mods.find((m) => m.name.startsWith(TEMPERATURE_PREFIX))?.name.slice(TEMPERATURE_PREFIX.length);
-  return (Object.entries(TEMPERATURE_LABELS).find(([, l]) => l === label)?.[0]) ?? '';
+  const code = Object.entries(TEMPERATURE_LABELS).find(([, l]) => l === label)?.[0];
+  return isTemperatureCode(code) ? code : '';
 }
 
 function buildTypeDetails(d: PosTypeDetailsDraft) {
@@ -232,7 +234,7 @@ export function useRestaurantPos() {
   const [quickView, setQuickView] = useState<'ALL' | 'FAVORITES' | 'RECENT' | 'BEST' | 'OFFERS'>('ALL');
   const [favorites, setFavorites] = useState<PosFavorites>(() => loadFavorites(AuthService.getCurrentUser()?.id ?? ''));
   const [salesStats, setSalesStats] = useState<Array<{ menuItemId: string; quantity: number; lastSoldAt: string }>>([]);
-  const [modalTemp, setModalTemp] = useState('');
+  const [modalTemp, setModalTemp] = useState<TemperatureCode | ''>('');
   const [itemModal, setItemModal] = useState<ItemModalState | null>(null);
   const [modalQty, setModalQty] = useState(1);
   const [modalNotes, setModalNotes] = useState('');
@@ -286,7 +288,7 @@ export function useRestaurantPos() {
     [actor]
   );
 
-  const load = useCallback(() => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       setCategories(menuService.getCategories().filter((c) => c.isActive));
@@ -301,29 +303,22 @@ export function useRestaurantPos() {
       const user = AuthService.getCurrentUser();
       setActor(user);
       try {
-        const db = (restaurant as any).db;
-        const rows: { key: string; value: string }[] = db.query(
-          `SELECT key, value FROM system_settings WHERE key IN (
-            'restaurant.service_charge_pct','restaurant.tax_pct',
-            'restaurant.enable_dine_in','restaurant.enable_takeaway','restaurant.enable_delivery','restaurant.enable_counter',
-            'restaurant.enable_pickup','restaurant.enable_drive_thru','restaurant.enable_curbside','restaurant.enable_room_service','restaurant.enable_catering','restaurant.enable_qr_order')`
-        );
-        const map = new Map(rows.map((r: any) => [r.key, r.value]));
-        setServicePct(Number(map.get('restaurant.service_charge_pct') ?? 0) || 0);
+        const operational = restaurantSettingsService.getOperationalSettings();
+        setServicePct(operational.serviceChargePct);
         const configuredTax = Number(SettingsService.getSettings().defaultTaxPercentage ?? 0) || 0;
-        setTaxPct(Number(map.get('restaurant.tax_pct') ?? configuredTax) || configuredTax);
+        setTaxPct(operational.taxPct || configuredTax);
         setEnabledModes({
-          DINE_IN: map.get('restaurant.enable_dine_in') !== '0',
-          TAKEAWAY: map.get('restaurant.enable_takeaway') !== '0',
-          DELIVERY: map.get('restaurant.enable_delivery') !== '0',
-          COUNTER: map.get('restaurant.enable_counter') !== '0',
+          DINE_IN: operational.enableDineIn,
+          TAKEAWAY: operational.enableTakeaway,
+          DELIVERY: operational.enableDelivery,
+          COUNTER: operational.enableCounter,
           // Extended order types are opt-in (enabled in restaurant settings).
-          PICKUP: map.get('restaurant.enable_pickup') === '1',
-          DRIVE_THRU: map.get('restaurant.enable_drive_thru') === '1',
-          CURBSIDE: map.get('restaurant.enable_curbside') === '1',
-          ROOM_SERVICE: map.get('restaurant.enable_room_service') === '1',
-          CATERING: map.get('restaurant.enable_catering') === '1',
-          QR: map.get('restaurant.enable_qr_order') === '1',
+          PICKUP: operational.enablePickup,
+          DRIVE_THRU: operational.enableDriveThru,
+          CURBSIDE: operational.enableCurbside,
+          ROOM_SERVICE: operational.enableRoomService,
+          CATERING: operational.enableCatering,
+          QR: operational.enableQrOrder,
         });
       } catch { /* settings optional */ }
       try {
@@ -336,7 +331,7 @@ export function useRestaurantPos() {
         const currentId = branchAccess.getCurrentBranchId(user ?? undefined);
         setBranchName(branches.find((b) => b.id === currentId)?.name ?? branches[0]?.name ?? '');
       } catch { /* branch optional */ }
-      setActiveShift(user ? cashierService.getActiveShift(user.id) : null);
+      setActiveShift(user ? await cashierService.getActiveShiftAsync(user.id) : null);
     } catch (e: any) {
       toast.error('تعذر تحميل بيانات نقطة البيع', e?.message);
     } finally {
@@ -344,7 +339,7 @@ export function useRestaurantPos() {
     }
   }, [restaurant, menuService, customersService, inventoryService, cashierService, branchAccess, toast]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
     const on = () => setOnline(true);
@@ -643,7 +638,7 @@ export function useRestaurantPos() {
   }, []);
 
   /** Validates a coupon against the current order and applies its discount to the preview. */
-  const applyCoupon = useCallback((rawCode: string) => {
+  const applyCoupon = useCallback(async (rawCode: string) => {
     const code = rawCode.trim().toUpperCase();
     if (!code) { clearCoupon(); return; }
     if (!order) { toast.error('لا يوجد طلب لتطبيق الكوبون'); return; }
@@ -651,7 +646,7 @@ export function useRestaurantPos() {
     const manualDiscount = manualDiscountAmount(subtotal, discountPct, discountFixed);
     setCouponBusy(true);
     try {
-      const result = engagementService.validateCoupon(code, round2(subtotal - manualDiscount), order.branchId);
+      const result = await engagementService.validateCoupon(code, round2(subtotal - manualDiscount), order.branchId);
       setCouponCode(code);
       setCouponAppliedAmt(round2(result.discount));
       toast.success(`تم تطبيق الكوبون ${code}`, `خصم ${fmt(result.discount)}`);
@@ -1085,7 +1080,7 @@ export function useRestaurantPos() {
     const modifiers: PosModifierSelection[] = [];
     const chosenSize = itemModal.item.sizes.find((z) => z.id === modalSizeId);
     if (chosenSize) modifiers.push({ name: `الحجم: ${chosenSize.name}`, priceMinor: 0 });
-    if (modalTemp && (TEMPERATURE_LABELS as Record<string, string>)[modalTemp]) modifiers.push({ name: `${TEMPERATURE_PREFIX}${(TEMPERATURE_LABELS as Record<string, string>)[modalTemp]}`, priceMinor: 0 });
+    if (isTemperatureCode(modalTemp)) modifiers.push({ name: `${TEMPERATURE_PREFIX}${TEMPERATURE_LABELS[modalTemp]}`, priceMinor: 0 });
     for (const g of modalGroups) {
       let taken = 0;
       for (const modId of modalMods[g.id] ?? []) {
@@ -1501,7 +1496,7 @@ export function useRestaurantPos() {
     const label = `${itemModal.item.productName}${itemModal.item.sizes.find((z) => z.id === modalSizeId) ? ` (${itemModal.item.sizes.find((z) => z.id === modalSizeId)!.name})` : ''}`;
     const combo: FavoriteCombo = {
       id: `fav-${Date.now()}`, label, menuItemId: itemModal.item.id, sizeId: modalSizeId,
-      mods: modalMods, notes: modalNotes, quantity: modalQty > 0 ? modalQty : 1, temperature: modalTemp,
+      mods: modalMods, notes: modalNotes, quantity: modalQty > 0 ? modalQty : 1, temperature: modalTemp || undefined,
     };
     updateFavorites({ ...favorites, combos: [...favorites.combos, combo] });
     toast.success('تم حفظ التركيبة في المفضلة', label);
@@ -1523,7 +1518,7 @@ export function useRestaurantPos() {
     if (size) modifiers.push({ name: `الحجم: ${size.name}`, priceMinor: 0 });
     const tempLabel = (TEMPERATURE_LABELS as Record<string, string>)[combo.temperature ?? ''];
     if ((item.temperatureOptions ?? []).length > 0) {
-      if (!tempLabel || !item.temperatureOptions!.includes(combo.temperature as any)) { toast.error('درجة حرارة التركيبة لم تعد متاحة'); return; }
+      if (!tempLabel || !combo.temperature || !item.temperatureOptions?.includes(combo.temperature)) { toast.error('درجة حرارة التركيبة لم تعد متاحة'); return; }
       modifiers.push({ name: `${TEMPERATURE_PREFIX}${tempLabel}`, priceMinor: 0 });
     }
     for (const g of groupsForItem(item, groups)) {

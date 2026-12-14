@@ -689,8 +689,70 @@ test('inventory and accounting audit: movements, reservations, transfers and led
   const closedSetting = one<{ value: string }>(
     `SELECT value FROM system_settings WHERE key = 'accounting_closed_until_date'`
   );
+  const postCloseCustomer = await new CustomerService().createCustomer({
+    name: 'عميل اختبار إلغاء ومرتجع بعد الإقفال',
+    phone: '01000009004',
+    customerType: 'RETAIL',
+    creditLimit: 100000,
+  });
+  const salesForPostClose = new SalesService();
+  const voidTarget = await salesForPostClose.createSale({
+    customerId: postCloseCustomer.id,
+    warehouseId: 'wh_main',
+    items: [{ productId, soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 4, unitPrice: 300 }],
+    paidAmount: 0,
+    paymentType: 'CREDIT',
+  });
+  const returnTarget = await salesForPostClose.createSale({
+    customerId: postCloseCustomer.id,
+    warehouseId: 'wh_main',
+    items: [{ productId, soldBy: 'M2', quantityM2: 2, boxesCount: 2, piecesCount: 8, unitPrice: 300 }],
+    paidAmount: 0,
+    paymentType: 'CREDIT',
+  });
+  const stockBeforePostCloseActions = stockOf(productId);
+  const returnCountBefore = one<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM sales_returns WHERE original_invoice_id = ?`,
+    [returnTarget.id],
+  ).n;
+
   const today = localDateString();
   q(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('accounting_closed_until_date', ?)`, [today]);
+  await assert.rejects(
+    salesForPostClose.voidInvoice(voidTarget.id, 'محاولة إلغاء فاتورة داخل فترة مغلقة'),
+    /فترة محاسبية مغلقة/,
+  );
+  const voidTargetLine = one<{ id: string }>(
+    `SELECT id FROM sales_invoice_items WHERE invoice_id = ? LIMIT 1`,
+    [returnTarget.id],
+  );
+  await assert.rejects(
+    salesForPostClose.returnSale(returnTarget.id, [{
+      productId,
+      invoiceItemId: voidTargetLine.id,
+      quantityM2: 1,
+      boxesCount: 1,
+      unitPrice: 300,
+      unitCost: 100,
+      reason: 'محاولة مرتجع داخل فترة مغلقة',
+    }], false),
+    /فترة محاسبية مغلقة/,
+  );
+  assert.equal(
+    salesForPostClose.getInvoiceById(voidTarget.id)?.invoiceStatus,
+    'COMPLETED',
+    'closed-period void must not change invoice status',
+  );
+  assert.equal(stockOf(productId), stockBeforePostCloseActions, 'closed-period void/return must roll stock back');
+  assert.equal(
+    one<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sales_returns WHERE original_invoice_id = ?`,
+      [returnTarget.id],
+    ).n,
+    returnCountBefore,
+    'closed-period return must not create a return document',
+  );
+
   const invoicesBefore = one<{ n: number }>(`SELECT COUNT(*) AS n FROM sales_invoices`).n;
   const stockBeforeClosedSale = stockOf(productId);
   const customer = await new CustomerService().createCustomer({

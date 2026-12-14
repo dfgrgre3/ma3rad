@@ -1,4 +1,4 @@
-import type { RestaurantMenuItem, RestaurantModifierGroup } from '../../../services/domains/restaurant/types';
+import type { RestaurantMenuItem, RestaurantModifierGroup, TemperatureCode } from '../../../services/domains/restaurant/types';
 import { blockedReason } from '../../../services/domains/restaurant/modifierRules';
 
 /** Arabic-aware normalisation: strips diacritics/tatweel and unifies alef, ya, ta-marbuta, hamza forms. */
@@ -83,7 +83,7 @@ export interface FavoriteCombo {
   mods: Record<string, string[]>;
   notes: string;
   quantity: number;
-  temperature?: string;
+  temperature?: TemperatureCode;
 }
 
 export interface PosFavorites { itemIds: string[]; combos: FavoriteCombo[] }

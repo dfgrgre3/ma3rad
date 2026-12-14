@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Clock } from 'lucide-react';
 import type { CashRegister } from '../../../types';
 
@@ -6,23 +6,44 @@ interface Props {
   isOpen: boolean;
   registers: CashRegister[];
   defaultRegisterId: string;
-  defaultOpeningBalance: number;
   onClose: () => void;
   onSubmit: (regId: string, balance: number) => Promise<void>;
-  getSuggestedBalance: (regId: string) => number;
+  getSuggestedBalance: (regId: string) => Promise<number>;
+  onSuggestionError: (error: unknown) => void;
 }
 
 export const OpenShiftModal: React.FC<Props> = ({
   isOpen,
   registers,
   defaultRegisterId,
-  defaultOpeningBalance,
   onClose,
   onSubmit,
   getSuggestedBalance,
+  onSuggestionError,
 }) => {
   const [registerId, setRegisterId] = useState(defaultRegisterId);
-  const [openingBalance, setOpeningBalance] = useState(defaultOpeningBalance);
+  const [openingBalance, setOpeningBalance] = useState(0);
+  const openingBalanceEdited = useRef(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setRegisterId(defaultRegisterId);
+    openingBalanceEdited.current = false;
+  }, [isOpen, defaultRegisterId]);
+
+  useEffect(() => {
+    if (!isOpen || !registerId) return;
+    let cancelled = false;
+    openingBalanceEdited.current = false;
+    getSuggestedBalance(registerId)
+      .then((balance) => {
+        if (!cancelled && !openingBalanceEdited.current) setOpeningBalance(balance);
+      })
+      .catch((error) => {
+        if (!cancelled) onSuggestionError(error);
+      });
+    return () => { cancelled = true; };
+  }, [getSuggestedBalance, isOpen, onSuggestionError, registerId]);
 
   if (!isOpen) return null;
 
@@ -51,7 +72,6 @@ export const OpenShiftModal: React.FC<Props> = ({
                 value={registerId}
                 onChange={(e) => {
                   setRegisterId(e.target.value);
-                  setOpeningBalance(getSuggestedBalance(e.target.value));
                 }}
                 className="w-full px-4 py-3 bg-surface-muted rounded-xl border border-line font-bold"
               >
@@ -69,7 +89,10 @@ export const OpenShiftModal: React.FC<Props> = ({
               type="number"
               required
               value={openingBalance}
-              onChange={(e) => setOpeningBalance(parseFloat(e.target.value) || 0)}
+              onChange={(e) => {
+                openingBalanceEdited.current = true;
+                setOpeningBalance(parseFloat(e.target.value) || 0);
+              }}
               className="w-full px-4 py-3 bg-surface-muted rounded-xl border border-line font-black text-lg focus:ring-2 focus:ring-success/20 focus:border-success outline-none"
             />
           </div>

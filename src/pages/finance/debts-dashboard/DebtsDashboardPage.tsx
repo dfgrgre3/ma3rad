@@ -404,7 +404,7 @@ export const DebtsDashboardPage: React.FC = () => {
       return toast.warning("أحد المبالغ أكبر من المتبقي في الفاتورة.");
     setSaving(true);
     try {
-      const registers = new CashierService().getAllRegisters();
+      const registers = await new CashierService().getAllRegistersAsync();
       const registerId =
         registers.find((r) => (r as any).isDefault)?.id || registers[0]?.id;
       if (target.type === "CUSTOMER_RECEIVABLE") {

@@ -7,11 +7,13 @@ export function useExpenseCategories() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    try {
-      setCategories(new CashierService().getExpenseCategories());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذر تحميل تصنيفات المصروفات');
-    }
+    let cancelled = false;
+    new CashierService().getExpenseCategoriesAsync()
+      .then((rows) => { if (!cancelled) setCategories(rows); })
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : 'تعذر تحميل تصنيفات المصروفات');
+      });
+    return () => { cancelled = true; };
   }, []);
 
   return { categories, error };

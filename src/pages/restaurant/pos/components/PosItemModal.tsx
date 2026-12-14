@@ -39,8 +39,8 @@ interface PosItemModalProps {
   isEdit: boolean;
   onClose: () => void;
   onConfirm: (sendToKitchen: boolean, keepOpen?: boolean) => void;
-  selectedTemp: string;
-  onTemp: (code: string) => void;
+  selectedTemp: TemperatureCode | '';
+  onTemp: (code: TemperatureCode) => void;
   blockedReason: (group: RestaurantModifierGroup, modId: string) => string | null;
   onReset: () => void;
   onSaveFavorite: () => void;

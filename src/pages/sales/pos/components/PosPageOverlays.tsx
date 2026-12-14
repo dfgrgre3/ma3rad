@@ -22,8 +22,8 @@ export const PosPageOverlays: React.FC<{ vm: PosViewVm }> = ({ vm }) => {
     heldOrderTtlHours, heldOrderStaleHours,
     isCustomerModalOpen, newCustName, newCustPhone, newCustType, newCustCredit, customerError,
     setNewCustName, setNewCustPhone, setNewCustType, setNewCustCredit, handleCreateCustomer, setIsCustomerModalOpen,
-    isShiftModalOpen, registers, shiftRegisterId, openingBalance, setShiftRegisterId, setOpeningBalance,
-    cashierService, handleOpenShift, setIsShiftModalOpen,
+    isShiftModalOpen, registers, shiftRegisterId, openingBalance, changeShiftRegister, setOpeningBalance,
+    handleOpenShift, setIsShiftModalOpen,
     isCloseShiftModalOpen, activeShift, expectedClosingCash, closingCash, closingNotes,
     setClosingCash, setClosingNotes, handleCloseShift, settings, currentUser, printZReport, setIsCloseShiftModalOpen,
     isToneWarningOpen, toneConflicts, setIsToneWarningOpen, setToneConflicts, handleCheckout,
@@ -142,10 +142,7 @@ export const PosPageOverlays: React.FC<{ vm: PosViewVm }> = ({ vm }) => {
           registers={registers}
           registerId={shiftRegisterId}
           openingBalance={openingBalance}
-          onRegisterChange={(registerId) => {
-            setShiftRegisterId(registerId);
-            setOpeningBalance(cashierService.getSuggestedOpeningBalance(registerId));
-          }}
+          onRegisterChange={changeShiftRegister}
           onOpeningBalanceChange={setOpeningBalance}
           onConfirm={handleOpenShift}
           onClose={() => setIsShiftModalOpen(false)}

@@ -93,20 +93,36 @@ export class CashierService {
   }
 
   /** Recent cash shifts across registers the actor can access (money unscaled to major units). */
-  public getRecentShifts(limit = 50): CashShift[] {
+  private buildRecentShiftsQuery(limit: number): { sql: string; params: unknown[] } {
     const actor = AuthService.requireAuth();
     PermissionService.requireAny(actor, ['cashier.view', 'cashier.shift', 'restaurant.view']);
     const scope = this.branchAccess.sqlScope('cr.branch_id', undefined, actor);
     const safeLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 50, 1), 200);
-    return this.db.query<CashShift>(`
+    return {
+      sql: `
       SELECT cs.*, cs.branch_id AS branchId, cr.name AS registerName, u.full_name AS userName
       FROM cash_shifts cs
       JOIN cash_registers cr ON cs.register_id = cr.id
       JOIN users u ON cs.user_id = u.id
       WHERE ${scope.clause}
       ORDER BY cs.opened_at DESC LIMIT ?
-    `, [...scope.params, safeLimit])
-      .map((row) => unscaleMoneyRow(row, CASH_SHIFT_MONEY_FIELDS));
+      `,
+      params: [...scope.params, safeLimit],
+    };
+  }
+
+  private mapRecentShifts(rows: CashShift[]): CashShift[] {
+    return rows.map((row) => unscaleMoneyRow(row, CASH_SHIFT_MONEY_FIELDS));
+  }
+
+  public getRecentShifts(limit = 50): CashShift[] {
+    const { sql, params } = this.buildRecentShiftsQuery(limit);
+    return this.mapRecentShifts(this.db.query<CashShift>(sql, params));
+  }
+
+  public async getRecentShiftsAsync(limit = 50): Promise<CashShift[]> {
+    const { sql, params } = this.buildRecentShiftsQuery(limit);
+    return this.mapRecentShifts(await this.db.queryAsync<CashShift>(sql, params));
   }
 
   public getLastClosedShift(registerId: string): CashShift | null {
@@ -152,11 +168,36 @@ export class CashierService {
     return Number(register?.currentBalance || 0);
   }
 
+  public async getSuggestedOpeningBalanceAsync(registerId: string): Promise<number> {
+    this.branchAccess.requireRegisterAccess(registerId);
+    const lastShift = await this.getLastClosedShiftAsync(registerId);
+    if (lastShift) {
+      return Number(lastShift.actualEndingCash ?? lastShift.expectedEndingCash ?? 0);
+    }
+    const register = (await this.db.queryAsync<{ currentBalance: number }>(
+      'SELECT current_balance / 100.0 AS currentBalance FROM cash_registers WHERE id = ?',
+      [registerId]
+    ))[0];
+    return Number(register?.currentBalance || 0);
+  }
+
   public getShiftAutoCloseSchedule(): { enabled: boolean; closeTime: string } {
     const rows = this.db.query<{ key: string; value: string }>(
       `SELECT key, value FROM system_settings WHERE key IN (?, ?)`,
       [CashierService.AUTO_CLOSE_ENABLED_KEY, CashierService.AUTO_CLOSE_TIME_KEY]
     );
+    return this.mapShiftAutoCloseSchedule(rows);
+  }
+
+  public async getShiftAutoCloseScheduleAsync(): Promise<{ enabled: boolean; closeTime: string }> {
+    const rows = await this.db.queryAsync<{ key: string; value: string }>(
+      `SELECT key, value FROM system_settings WHERE key IN (?, ?)`,
+      [CashierService.AUTO_CLOSE_ENABLED_KEY, CashierService.AUTO_CLOSE_TIME_KEY]
+    );
+    return this.mapShiftAutoCloseSchedule(rows);
+  }
+
+  private mapShiftAutoCloseSchedule(rows: Array<{ key: string; value: string }>): { enabled: boolean; closeTime: string } {
     const enabledValue = rows.find((row) => row.key === CashierService.AUTO_CLOSE_ENABLED_KEY)?.value;
     const timeValue = rows.find((row) => row.key === CashierService.AUTO_CLOSE_TIME_KEY)?.value;
     return {
@@ -191,7 +232,7 @@ export class CashierService {
   }
 
   public async closeScheduledShifts(now = new Date()): Promise<CashShift[]> {
-    const schedule = this.getShiftAutoCloseSchedule();
+    const schedule = await this.getShiftAutoCloseScheduleAsync();
     if (!schedule.enabled) return [];
     const [hours, minutes] = schedule.closeTime.split(':').map(Number);
     const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes);
@@ -643,20 +684,34 @@ export class CashierService {
     return { id, direction, amount: round2(amount) };
   }
 
-  public getCashMovements(shiftId: string): { id: string; direction: 'IN' | 'OUT'; amount: number; notes: string | null; createdAt: string; userName: string | null; counterKind: string | null }[] {
+  private buildCashMovementsQuery(shiftId: string): { sql: string; params: unknown[] } {
     const actor = AuthService.requireAuth();
-    const rows = this.db.query<any>(
-      `SELECT cm.id, cm.direction, cm.amount / 100.0 AS amount, cm.notes, cm.created_at AS createdAt,
+    const scope = this.branchAccess.sqlScope('cs.branch_id', undefined, actor);
+    return {
+      sql: `SELECT cm.id, cm.direction, cm.amount / 100.0 AS amount, cm.notes, cm.created_at AS createdAt,
               cm.counter_kind AS counterKind, u.full_name AS userName
        FROM cash_movements cm
        LEFT JOIN users u ON u.id = cm.created_by
        JOIN cash_shifts cs ON cs.id = cm.shift_id
        JOIN cash_registers cr ON cr.id = cs.register_id
-       WHERE cm.shift_id = ? AND ${this.branchAccess.sqlScope('cs.branch_id', undefined, actor).clause}
+       WHERE cm.shift_id = ? AND ${scope.clause}
        ORDER BY cm.created_at DESC`,
-      [shiftId, ...this.branchAccess.sqlScope('cs.branch_id', undefined, actor).params]
-    );
+      params: [shiftId, ...scope.params],
+    };
+  }
+
+  private mapCashMovements(rows: any[]): { id: string; direction: 'IN' | 'OUT'; amount: number; notes: string | null; createdAt: string; userName: string | null; counterKind: string | null }[] {
     return rows.map((row) => ({ ...row, amount: round2(Number(row.amount)) }));
+  }
+
+  public getCashMovements(shiftId: string): { id: string; direction: 'IN' | 'OUT'; amount: number; notes: string | null; createdAt: string; userName: string | null; counterKind: string | null }[] {
+    const { sql, params } = this.buildCashMovementsQuery(shiftId);
+    return this.mapCashMovements(this.db.query<any>(sql, params));
+  }
+
+  public async getCashMovementsAsync(shiftId: string): Promise<{ id: string; direction: 'IN' | 'OUT'; amount: number; notes: string | null; createdAt: string; userName: string | null; counterKind: string | null }[]> {
+    const { sql, params } = this.buildCashMovementsQuery(shiftId);
+    return this.mapCashMovements(await this.db.queryAsync<any>(sql, params));
   }
 
   private async closeShiftInternal(

@@ -446,7 +446,7 @@ test('loyalty points redeemed on a bill that fails before the invoice exists are
   const restaurant = new RestaurantService();
   const item = new RestaurantMenuService().getMenuItems().find((m) => m.productId === 'prod_ot')!;
   q(`INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2) VALUES ('stk_prod_ot_loy', 'wh_main', 'prod_ot', 100, 0)`);
-  engagement.adjustPoints('cus_ot', 500, 'EARN', 'اختبار');
+  await engagement.adjustPoints('cus_ot', 500, 'EARN', 'اختبار');
   const before = engagement.getLoyaltyBalance('cus_ot');
   const o = restaurant.createOrder({ serviceMode: 'COUNTER', customerId: 'cus_ot', warehouseId: 'wh_main', items: [{ productId: 'prod_ot', menuItemId: item.id, quantity: 1 }] });
   for (const i of o.items) { await restaurant.updateKitchenStatus(i.id, 'PREPARING'); await restaurant.updateKitchenStatus(i.id, 'READY'); await restaurant.updateKitchenStatus(i.id, 'SERVED'); }
@@ -465,7 +465,7 @@ test('gift card redemption is part of the bill: balance drops with the invoice, 
   q(`INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2) VALUES ('stk_prod_ot_gc', 'wh_main', 'prod_ot', 100, 0)`);
   const restaurant = new RestaurantService();
   const item = new RestaurantMenuService().getMenuItems().find((m) => m.productId === 'prod_ot')!;
-  const card = restaurant.issueGiftCard({ amount: 40, method: 'CARD' });
+  const card = await restaurant.issueGiftCard({ amount: 40, method: 'CARD' });
   const make = async () => {
     const o = restaurant.createOrder({ serviceMode: 'COUNTER', customerId: 'cus_ot', warehouseId: 'wh_main', items: [{ productId: 'prod_ot', menuItemId: item.id, quantity: 1 }] });
     for (const i of o.items) { await restaurant.updateKitchenStatus(i.id, 'PREPARING'); await restaurant.updateKitchenStatus(i.id, 'READY'); await restaurant.updateKitchenStatus(i.id, 'SERVED'); }
@@ -494,13 +494,13 @@ test('gift card: a reserved redemption is fully undone when the bill never produ
   user.securityKeySetupRequired = false;
   AuthService.setCurrentUser(user);
   const gifts = new RestaurantGiftCardService();
-  const card = gifts.issue({ amount: 50, method: 'CARD' });
+  const card = await gifts.issue({ amount: 50, method: 'CARD' });
   const branchId = card.branchId;
   const ledgerRows = () => q(`SELECT COUNT(*) AS c FROM journal_entries WHERE reference_type IN ('GIFT_CARD_REDEEM','GIFT_CARD_REDEEM_REVERSAL')`)[0]?.c ?? 0;
   const before = ledgerRows();
-  const { txnId } = gifts.redeemReserved(card.code, 20, { orderId: 'ord_x', invoiceId: '', branchId, actorId: user.id });
+  const { txnId } = await gifts.redeemReserved(card.code, 20, { orderId: 'ord_x', invoiceId: '', branchId, actorId: user.id });
   assert.equal(gifts.getByCode(card.code)!.balance, 30);
-  gifts.releaseRedeem(txnId, user.id, branchId);
+  await gifts.releaseRedeem(txnId, user.id, branchId);
   const after = gifts.getByCode(card.code)!;
   assert.equal(after.balance, 50);
   assert.equal(after.status, 'ACTIVE');

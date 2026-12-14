@@ -23,6 +23,8 @@ import { SERVICE_MODE_LABELS, ALL_SERVICE_MODES, type OrderReadyStatus } from '.
 import { OrderReadinessStrip } from './OrderReadinessStrip';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 import { hasLanSession, isLanClient, remoteQuery, subscribeLanChanged } from '../../../services/domains/lan/LanClientService';
+import { SafeOfflineQueuedError } from '../../../services/domains/lan/safeOfflineQueue';
+import { SafeOfflinePanel } from '../pos/SafeOfflinePanel';
 
 const MODE_LABEL: Record<string, string> = SERVICE_MODE_LABELS;
 const NEXT_ACTION: Record<RestaurantKitchenStatus, { label: string; to: RestaurantKitchenStatus; icon: React.ReactNode } | null> = {
@@ -238,7 +240,10 @@ export const RestaurantKitchenPage: React.FC = () => {
       await routeRestaurant(restaurant, 'setOrderReadyStatus', order.id, status);
       toast.success(status === 'READY' ? `الطلب ${order.orderNumber} جاهز للاستلام` : status === 'HANDED_OVER' ? `تم تسليم الطلب ${order.orderNumber}` : 'تمت إعادة الطلب للتحضير');
       void load(true);
-    } catch (e: any) { toast.error(e?.message); }
+    } catch (e: any) {
+      if (e instanceof SafeOfflineQueuedError) toast.success(e.message);
+      else toast.error(e?.message);
+    }
   };
 
   /** Column of one item. Late = not yet ready and waiting longer than LATE_MINUTES. */
@@ -273,7 +278,10 @@ export const RestaurantKitchenPage: React.FC = () => {
 
   const act = async (itemId: string, to: RestaurantKitchenStatus, success: string) => {
     try { await routeRestaurant(restaurant, 'updateKitchenStatus', itemId, to); toast.success(success); void load(true); }
-    catch (e: any) { toast.error('تعذر تحديث الحالة', e?.message); }
+    catch (e: any) {
+      if (e instanceof SafeOfflineQueuedError) toast.success(e.message);
+      else toast.error('تعذر تحديث الحالة', e?.message);
+    }
   };
 
   /** Advance every item of the group one step (start whole order / complete whole order). */
@@ -284,7 +292,10 @@ export const RestaurantKitchenPage: React.FC = () => {
         if (next) await routeRestaurant(restaurant, 'updateKitchenStatus', i.id, next.to);
       }
       toast.success(`${label} — ${g.order.orderNumber}`);
-    } catch (e: any) { toast.error('تعذر تنفيذ العملية', e?.message); }
+    } catch (e: any) {
+      if (e instanceof SafeOfflineQueuedError) toast.success(`${e.message} — ${g.order.orderNumber}`);
+      else toast.error('تعذر تنفيذ العملية', e?.message);
+    }
     void load(true);
   };
 
@@ -369,6 +380,8 @@ export const RestaurantKitchenPage: React.FC = () => {
           </div>
         }
       />
+
+      <SafeOfflinePanel />
 
       <div className="flex flex-wrap gap-2">
         <button onClick={() => setStationFilter('ALL')} className={`rounded-full px-3 py-1 text-xs border ${stationFilter === 'ALL' ? 'bg-[var(--cerami-primary)] text-white' : 'bg-white'}`}>كل المحطات</button>

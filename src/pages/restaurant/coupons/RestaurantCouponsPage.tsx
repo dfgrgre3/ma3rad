@@ -122,10 +122,10 @@ export const RestaurantCouponsPage: React.FC = () => {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'فشل الحفظ.'); }
   };
 
-  const runTest = () => {
+  const runTest = async () => {
     if (!test?.code.trim()) return;
     try {
-      const r = service.validateCoupon(test.code.trim(), test.total);
+      const r = await service.validateCoupon(test.code.trim(), test.total);
       setTest({ ...test, result: `خصم ${currency.format(r.discount)}` });
     } catch (e) {
       setTest({ ...test, result: e instanceof Error ? e.message : 'كوبون غير صالح.' });

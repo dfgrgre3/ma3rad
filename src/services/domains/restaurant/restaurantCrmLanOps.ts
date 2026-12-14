@@ -20,7 +20,7 @@ export const RESTAURANT_CRM_LAN_OPS = [
 ] as const satisfies readonly (keyof RestaurantCrmService)[];
 export type RoutedRestaurantCrmService = {
   [K in keyof RestaurantCrmService]: K extends typeof RESTAURANT_CRM_LAN_OPS[number]
-    ? (...args: Parameters<RestaurantCrmService[K]>) => Promise<ReturnType<RestaurantCrmService[K]>>
+    ? (...args: Parameters<RestaurantCrmService[K]>) => Promise<Awaited<ReturnType<RestaurantCrmService[K]>>>
     : RestaurantCrmService[K];
 };
 export const createRoutedRestaurantCrmService = () => createRoutedByOps(new RestaurantCrmService(), 'restaurantCrm', RESTAURANT_CRM_LAN_OPS) as unknown as RoutedRestaurantCrmService;
@@ -45,7 +45,7 @@ export const RESTAURANT_ENGAGEMENT_LAN_OPS = [
 ] as const satisfies readonly (keyof RestaurantEngagementService)[];
 export type RoutedRestaurantEngagementService = {
   [K in keyof RestaurantEngagementService]: K extends typeof RESTAURANT_ENGAGEMENT_LAN_OPS[number]
-    ? (...args: Parameters<RestaurantEngagementService[K]>) => Promise<ReturnType<RestaurantEngagementService[K]>>
+    ? (...args: Parameters<RestaurantEngagementService[K]>) => Promise<Awaited<ReturnType<RestaurantEngagementService[K]>>>
     : RestaurantEngagementService[K];
 };
 export const createRoutedRestaurantEngagementService = () => createRoutedByOps(new RestaurantEngagementService(), 'restaurantEngagement', RESTAURANT_ENGAGEMENT_LAN_OPS) as unknown as RoutedRestaurantEngagementService;

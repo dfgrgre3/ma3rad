@@ -119,7 +119,20 @@ function rollbackTransaction(db: Database, isOuterTransaction: boolean, savepoin
  * write survived a crash, not just the in-memory COMMIT.
  * Nested calls behave like savepoints and never flush on their own.
  */
+let durableTransactionQueue: Promise<void> = Promise.resolve();
+
 export async function executeDurableTransaction<T>(
+  host: DatabaseManager,
+  callback: (db: DatabaseManager) => T | Promise<T>,
+): Promise<T> {
+  const result = durableTransactionQueue.then(
+    () => executeDurableTransactionImpl(host, callback),
+  );
+  durableTransactionQueue = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+async function executeDurableTransactionImpl<T>(
   host: DatabaseManager,
   callback: (db: DatabaseManager) => T | Promise<T>,
 ): Promise<T> {

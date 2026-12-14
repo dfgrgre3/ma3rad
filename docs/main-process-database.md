@@ -123,7 +123,17 @@ Web Worker — ما يجعل الـ Host ممتازاً لفروع صغيرة/م
    تضيف فحص صلاحية عرض لا تطلبه مسارات الكتابة الداخلية)، وقراءات
    `billOrderCore` المسبقة في `RestaurantService` عبر توأم داخلي جديد
    (`getOrderInternalAsync` + `getOrderItemsAsync` بتعيين مشترك مستخرج
-   `mapOrderItemRows`). يتبقى تحويل بقية الخدمات
+   `mapOrderItemRows`)، ودفعة ولاء/هدايا المطاعم: `validateCoupon` و
+   `redeemPointsForOrder`/`refundRedemption`/`restorePointsForOrder`/
+   `redeemCoupon` في `RestaurantEngagementService` (قراءات `queryAsync` +
+   كتابات durable) وسطح الكتابة الكامل في `RestaurantGiftCardService`
+   (`issue`/`assertRedeemable`/`redeemReserved`/`redeem`/`linkInvoice`/
+   `releaseRedeem`/`cancel`/`setFrozen`) مع توأم `getByCodeAsync`، وكل
+   الاستدعاءات داخل `billOrderCore` ومسارات التعويض في `catch` الخاص بها
+   أصبحت منتظَرة، ثم بقية كتابات الولاء (`adjustPoints`/`earnForOrder`/
+   `redeemReward`/`expireInactivePoints`/`setLoyaltyFrozen`/`saveCoupon`/
+   `deleteCoupon` + `awardLoyaltyPoints` بعد الفوترة) فأصبحت الخدمتان بلا أي
+   معاملة متزامنة متبقية. يتبقى تحويل بقية الخدمات
    منطقةً منطقة (خاصة قراءات التحقق قبل المعاملات المالية) مع بقاء الـ facade
    المتزامن احتياطياً. أما WAL على
    ملف: **قرار بعدم الاعتماد** — ملف SQLite صريح على القرص يكسر ضمان التشفير عند

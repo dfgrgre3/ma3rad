@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
 import { Wallet, Play, Square, ArrowDownToLine, ArrowUpFromLine, Receipt, Calculator, Printer } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -94,13 +94,23 @@ export const RestaurantShiftsPage: React.FC = () => {
   };
   const [busy, setBusy] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('ALL');
+  const openingBalanceRequest = useRef(0);
 
-  const load = (silent?: unknown) => {
+  const load = async (silent?: unknown) => {
     if (silent !== true) setLoading(true);
     try {
-      setRegisters(cashier.getAllRegisters().filter((r) => r.isActive));
-      setShifts(cashier.getRecentShifts(50));
-      try { setCategories((cashier.getExpenseCategories() as ExpenseCategory[]).filter((c) => c.is_restaurant)); } catch { /* optional */ }
+      const [registerRows, shiftRows] = await Promise.all([
+        cashier.getAllRegistersAsync(),
+        cashier.getRecentShiftsAsync(50),
+      ]);
+      setRegisters(registerRows.filter((r) => r.isActive));
+      setShifts(shiftRows);
+      try {
+        const categoryRows = await cashier.getExpenseCategoriesAsync();
+        setCategories((categoryRows as ExpenseCategory[]).filter((c) => c.is_restaurant));
+      } catch (error) {
+        toast.error('تعذر تحميل تصنيفات المصروفات', error instanceof Error ? error.message : undefined);
+      }
       try { setCostCenters(new FinanceEnterpriseService().getCostCenters().map((c: any) => ({ id: c.id, code: c.code, name: c.name }))); } catch { /* no finance view permission */ }
     } catch (e: any) {
       toast.error('تعذر تحميل الورديات', e?.message);
@@ -108,8 +118,34 @@ export const RestaurantShiftsPage: React.FC = () => {
       setLoading(false);
     }
   };
-  useEffect(() => { load(); }, []);
-  const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
+  useEffect(() => { void load(); }, []);
+  const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => { void load(true); }, 30000, false);
+
+  const loadSuggestedOpeningBalance = async (registerId: string) => {
+    if (!registerId) return;
+    const request = ++openingBalanceRequest.current;
+    try {
+      const openingBalance = await cashier.getSuggestedOpeningBalanceAsync(registerId);
+      setOpenForm((current) => request === openingBalanceRequest.current && current?.registerId === registerId
+        ? { ...current, openingBalance }
+        : current);
+    } catch (e: any) {
+      if (request === openingBalanceRequest.current) {
+        toast.error('تعذر تحميل الرصيد الافتتاحي', e?.message);
+      }
+    }
+  };
+
+  const beginOpenShift = () => {
+    const registerId = registers[0]?.id ?? '';
+    setOpenForm({ registerId, openingBalance: 0 });
+    void loadSuggestedOpeningBalance(registerId);
+  };
+
+  const changeOpenRegister = (registerId: string) => {
+    setOpenForm((current) => current ? { ...current, registerId } : current);
+    void loadSuggestedOpeningBalance(registerId);
+  };
 
   const activeShifts = shifts.filter((s) => s.status === 'OPEN');
   const actor = AuthService.getCurrentUser?.() ?? null;
@@ -122,7 +158,7 @@ export const RestaurantShiftsPage: React.FC = () => {
       if (!userId) throw new Error('يجب تسجيل الدخول');
       await cashier.openShift(openForm.registerId, userId, openForm.openingBalance);
       toast.success('تم فتح الوردية');
-      setOpenForm(null); load();
+      setOpenForm(null); void load();
     } catch (e: any) { toast.error('تعذر فتح الوردية', e?.message); }
     finally { setBusy(false); }
   };
@@ -154,7 +190,7 @@ export const RestaurantShiftsPage: React.FC = () => {
         closeForm.approvalId.trim() || undefined,
       );
       toast.success('تم إغلاق الوردية');
-      setCloseForm(null); load();
+      setCloseForm(null); void load();
     } catch (e: any) { toast.error('تعذر إغلاق الوردية', e?.message); }
     finally { setBusy(false); }
   };
@@ -165,7 +201,7 @@ export const RestaurantShiftsPage: React.FC = () => {
     try {
       await cashier.recordCashMovement(moveForm.shiftId, moveForm.direction, moveForm.amount, moveForm.notes, moveForm.counterKind);
       toast.success('تم تسجيل الحركة');
-      setMoveForm(null); load();
+      setMoveForm(null); void load();
     } catch (e: any) { toast.error('تعذر التسجيل', e?.message); }
     finally { setBusy(false); }
   };
@@ -180,7 +216,7 @@ export const RestaurantShiftsPage: React.FC = () => {
         { attachment: expenseForm.attachment, attachmentName: expenseForm.attachmentName, costCenterId: expenseForm.costCenterId || null, enforceReceipt: true },
       );
       toast.success('تم تسجيل المصروف النقدي وترحيله محاسبيًا');
-      setExpenseForm(null); load();
+      setExpenseForm(null); void load();
     } catch (e: any) { toast.error('تعذر تسجيل المصروف', e?.message); }
     finally { setBusy(false); }
   };
@@ -196,11 +232,18 @@ export const RestaurantShiftsPage: React.FC = () => {
     finally { setBusy(false); }
   };
 
-  const printShiftReport = (s: CashShift) => {
-    let moves: ReturnType<typeof cashier.getCashMovements> = [];
-    let exps: Array<{ category: string; amount: number; description: string }> = [];
-    try { moves = cashier.getCashMovements(s.id); } catch { /* no access */ }
-    try { exps = cashier.getAllExpenses().filter((e) => e.shiftId === s.id); } catch { /* no access */ }
+  const printShiftReport = async (s: CashShift) => {
+    let moves: Awaited<ReturnType<typeof cashier.getCashMovementsAsync>>;
+    let exps: Array<{ category: string; amount: number; description: string }>;
+    try {
+      [moves, exps] = await Promise.all([
+        cashier.getCashMovementsAsync(s.id),
+        cashier.getAllExpensesAsync().then((rows) => rows.filter((expense) => expense.shiftId === s.id)),
+      ]);
+    } catch (error) {
+      toast.error('تعذر تحميل بيانات تقرير الوردية', error instanceof Error ? error.message : undefined);
+      return;
+    }
     const esc = (v: unknown) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
     const win = window.open('', '_blank', 'width=720,height=900');
     if (!win) { toast.error('تعذر فتح نافذة الطباعة'); return; }
@@ -247,7 +290,7 @@ export const RestaurantShiftsPage: React.FC = () => {
           <Button size="sm" variant="primary" leadingIcon={<Square size={13} />} onClick={() => setCloseForm({ shift: s, actualEndingCash: s.expectedEndingCash ?? 0, notes: '', blind: false, denominationJson: '', managerName: '', differenceReason: '', approvalId: '' })}>إغلاق</Button>
         </div>
       ) : (
-        <Button size="sm" variant="ghost" leadingIcon={<Printer size={13} />} onClick={() => printShiftReport(s)}>تقرير</Button>
+        <Button size="sm" variant="ghost" leadingIcon={<Printer size={13} />} onClick={() => { void printShiftReport(s); }}>تقرير</Button>
       ),
     },
   ];
@@ -272,7 +315,7 @@ export const RestaurantShiftsPage: React.FC = () => {
                 opening: s.openingBalance, sales: s.totalSalesCash ?? 0, expected: s.expectedEndingCash ?? 0, actual: s.actualEndingCash ?? '', diff: s.cashDifference ?? '',
                 status: s.status === 'OPEN' ? 'مفتوحة' : 'مغلقة' }))}
             />
-            <Button variant="primary" leadingIcon={<Play size={16} />} onClick={() => setOpenForm({ registerId: registers[0]?.id ?? '', openingBalance: cashier.getSuggestedOpeningBalance(registers[0]?.id ?? '') })}>فتح وردية</Button>
+            <Button variant="primary" leadingIcon={<Play size={16} />} onClick={beginOpenShift}>فتح وردية</Button>
           </div>
         )} />
 
@@ -331,12 +374,15 @@ export const RestaurantShiftsPage: React.FC = () => {
         {openForm && (
           <div className="space-y-3">
             <FormField label="الخزينة" required>
-              <select className="w-full rounded-lg border px-2 py-1.5" value={openForm.registerId} onChange={(e) => setOpenForm({ ...openForm, registerId: e.target.value, openingBalance: cashier.getSuggestedOpeningBalance(e.target.value) })}>
+              <select className="w-full rounded-lg border px-2 py-1.5" value={openForm.registerId} onChange={(e) => changeOpenRegister(e.target.value)}>
                 {registers.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
             </FormField>
             <FormField label="الرصيد الافتتاحي" hint="يُقترح رصيد آخر إغلاق للخزينة">
-              <input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={openForm.openingBalance} onChange={(e) => setOpenForm({ ...openForm, openingBalance: Number(e.target.value) })} />
+              <input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={openForm.openingBalance} onChange={(e) => {
+                openingBalanceRequest.current += 1;
+                setOpenForm({ ...openForm, openingBalance: Number(e.target.value) });
+              }} />
             </FormField>
           </div>
         )}

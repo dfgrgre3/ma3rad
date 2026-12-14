@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { AlertCircle, CheckCircle, Loader2, X } from 'lucide-react';
 import { useCashier } from '../../../hooks/domains/treasury/useCashier';
 import { CashierHeader } from './CashierHeader';
@@ -42,6 +42,12 @@ export const CashierPage: React.FC = () => {
     saveSchedule,
     suggestedOpeningBalance,
   } = useCashier();
+  const onSuggestedBalanceError = useCallback((error: unknown) => {
+    setNotification({
+      type: 'error',
+      message: `تعذر تحميل الرصيد الافتتاحي: ${error instanceof Error ? error.message : String(error)}`,
+    });
+  }, [setNotification]);
 
   const defaultReg = registers.find((r) => r.isDefault) || registers[0];
   // قيود أقسام الخزينة من المنصة المركزية — تخفي أقسام الواجهة عند تعطيلها.
@@ -123,10 +129,10 @@ export const CashierPage: React.FC = () => {
         isOpen={isOpenShiftModal}
         registers={registers}
         defaultRegisterId={shiftRegisterId}
-        defaultOpeningBalance={suggestedOpeningBalance(shiftRegisterId || defaultReg?.id || '')}
         onClose={() => setIsOpenShiftModal(false)}
         onSubmit={openShift}
         getSuggestedBalance={suggestedOpeningBalance}
+        onSuggestionError={onSuggestedBalanceError}
       />
       )}
 

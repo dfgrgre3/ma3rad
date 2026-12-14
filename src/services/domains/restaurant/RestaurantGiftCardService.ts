@@ -78,15 +78,15 @@ export class RestaurantGiftCardService {
     throw new Error('تعذر توليد كود بطاقة فريد.');
   }
 
-  private openShift(actorId: string): { id: string; registerId: string } {
-    const shift = this.db.query<{ id: string; registerId: string }>(
+  private async openShift(actorId: string): Promise<{ id: string; registerId: string }> {
+    const shift = (await this.db.queryAsync<{ id: string; registerId: string }>(
       `SELECT id, register_id AS registerId FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [actorId]
-    )[0];
+    ))[0];
     if (!shift) throw new Error('افتح وردية كاشير أولاً — البيع/الاسترداد النقدي يُسجَّل على الوردية.');
     return shift;
   }
 
-  public issue(input: IssueGiftCardInput): GiftCard {
+  public async issue(input: IssueGiftCardInput): Promise<GiftCard> {
     const actor = this.requireManage();
     const amount = Math.round(Number(input.amount) * 100) / 100;
     if (!Number.isFinite(amount) || amount <= 0) throw new Error('قيمة البطاقة يجب أن تكون أكبر من صفر.');
@@ -98,12 +98,12 @@ export class RestaurantGiftCardService {
     }
     const branchId = input.branchId || this.branchAccess.getCurrentBranchId(actor);
     this.branchAccess.requireBranchAccess(branchId, actor);
-    const shift = input.method === 'CASH' ? this.openShift(actor.id) : null;
+    const shift = input.method === 'CASH' ? await this.openShift(actor.id) : null;
     const id = `gc_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const code = this.newCode();
     const date = localDateString();
 
-    this.db.executeTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(
         `INSERT INTO restaurant_gift_cards (id, code, branch_id, initial_minor, balance_minor, status, expires_at,
            recipient_name, purchaser_name, issue_method, notes, issued_by)
@@ -137,6 +137,12 @@ export class RestaurantGiftCardService {
     return row ? this.mapCard(row) : null;
   }
 
+  /** Async twin of getByCode for pre-transaction reads inside async mutations. */
+  private async getByCodeAsync(code: string): Promise<GiftCard | null> {
+    const rows = await this.db.queryAsync<any>(`${CARD_SELECT} WHERE code = ?`, [this.normalizeCode(code)]);
+    return rows[0] ? this.mapCard(rows[0]) : null;
+  }
+
   /** بحث برصيد بطاقة (الكاشير أو مدير البطاقات). */
   public lookup(code: string): GiftCard {
     const actor = AuthService.requireAuth();
@@ -147,8 +153,8 @@ export class RestaurantGiftCardService {
   }
 
   /** يتحقق قبل إصدار الفاتورة أن البطاقة صالحة وتكفي المبلغ. */
-  public assertRedeemable(code: string, amount: number): GiftCard {
-    const card = this.getByCode(code);
+  public async assertRedeemable(code: string, amount: number): Promise<GiftCard> {
+    const card = await this.getByCodeAsync(code);
     if (!card) throw new Error('بطاقة الهدية غير موجودة.');
     if (card.status !== 'ACTIVE') throw new Error(`بطاقة الهدية غير فعالة (${card.status === 'REDEEMED' ? 'مستنفدة' : 'ملغاة'}).`);
     if (card.frozen) throw new Error(`بطاقة الهدية مجمّدة${card.frozenReason ? `: ${card.frozenReason}` : ''}.`);
@@ -158,20 +164,20 @@ export class RestaurantGiftCardService {
   }
 
   /** يخصم الرصيد ويسوّي الالتزام بعد صدور الفاتورة (سطر WALLET). */
-  public redeem(code: string, amount: number, ctx: { orderId: string; invoiceId: string; branchId: string; actorId: string }): GiftCard {
-    return this.redeemReserved(code, amount, ctx).card;
+  public async redeem(code: string, amount: number, ctx: { orderId: string; invoiceId: string; branchId: string; actorId: string }): Promise<GiftCard> {
+    return (await this.redeemReserved(code, amount, ctx)).card;
   }
 
   /**
    * Redeems before the invoice exists (invoiceId may be empty and linked later with `linkInvoice`).
    * If the bill then fails, `releaseRedeem` puts the balance and the liability back.
    */
-  public redeemReserved(code: string, amount: number, ctx: { orderId: string; invoiceId: string; branchId: string; actorId: string }): { card: GiftCard; txnId: string } {
-    const card = this.assertRedeemable(code, amount);
+  public async redeemReserved(code: string, amount: number, ctx: { orderId: string; invoiceId: string; branchId: string; actorId: string }): Promise<{ card: GiftCard; txnId: string }> {
+    const card = await this.assertRedeemable(code, amount);
     let txnId = '';
     const amountMinor = minor(amount);
     const after = minor(card.balance) - amountMinor;
-    this.db.executeTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(`UPDATE restaurant_gift_cards SET balance_minor = ?, status = ? WHERE id = ?`, [after, after === 0 ? 'REDEEMED' : 'ACTIVE', card.id]);
       txnId = `gct_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       tx.run(
@@ -189,22 +195,22 @@ export class RestaurantGiftCardService {
         ],
       });
     });
-    return { card: this.getByCode(card.code)!, txnId };
+    return { card: (await this.getByCodeAsync(card.code))!, txnId };
   }
 
-  public linkInvoice(txnId: string, invoiceId: string): void {
-    this.db.run(`UPDATE restaurant_gift_card_txns SET invoice_id = ? WHERE id = ? AND type = 'REDEEM'`, [invoiceId, txnId]);
+  public async linkInvoice(txnId: string, invoiceId: string): Promise<void> {
+    await this.db.runAsync(`UPDATE restaurant_gift_card_txns SET invoice_id = ? WHERE id = ? AND type = 'REDEEM'`, [invoiceId, txnId]);
   }
 
   /** Undoes a reserved redemption of a bill that never produced an invoice. */
-  public releaseRedeem(txnId: string, actorId: string, branchId: string): void {
-    const row = this.db.query<{ cardId: string; amountMinor: number; code: string }>(
+  public async releaseRedeem(txnId: string, actorId: string, branchId: string): Promise<void> {
+    const row = (await this.db.queryAsync<{ cardId: string; amountMinor: number; code: string }>(
       `SELECT t.card_id AS cardId, t.amount_minor AS amountMinor, c.code AS code
        FROM restaurant_gift_card_txns t JOIN restaurant_gift_cards c ON c.id = t.card_id
        WHERE t.id = ? AND t.type = 'REDEEM'`, [txnId]
-    )[0];
+    ))[0];
     if (!row) return;
-    this.db.executeTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(`UPDATE restaurant_gift_cards SET balance_minor = balance_minor + ?, status = 'ACTIVE' WHERE id = ?`, [row.amountMinor, row.cardId]);
       tx.run(`DELETE FROM restaurant_gift_card_txns WHERE id = ?`, [txnId]);
       postLedgerEntry(tx.getDatabase(), {
@@ -219,18 +225,18 @@ export class RestaurantGiftCardService {
   }
 
   /** إلغاء بطاقة لم تُستخدم واسترداد ثمنها بنفس طريقة الشراء. */
-  public cancel(cardId: string, reason: string): GiftCard {
+  public async cancel(cardId: string, reason: string): Promise<GiftCard> {
     const actor = this.requireManage();
     if (!reason?.trim()) throw new Error('سبب الإلغاء مطلوب.');
-    const row = this.db.query<any>(`${CARD_SELECT} WHERE id = ?`, [cardId])[0];
+    const row = (await this.db.queryAsync<any>(`${CARD_SELECT} WHERE id = ?`, [cardId]))[0];
     if (!row) throw new Error('بطاقة الهدية غير موجودة.');
     const card = this.mapCard(row);
     this.branchAccess.requireBranchAccess(card.branchId, actor);
     if (card.status !== 'ACTIVE') throw new Error('لا يمكن إلغاء بطاقة غير فعالة.');
     if (card.frozen) throw new Error('البطاقة مجمّدة — ارفع التجميد أولاً.');
     if (minor(card.balance) !== minor(card.initialAmount)) throw new Error('لا يمكن إلغاء بطاقة استُخدم جزء من رصيدها.');
-    const shift = card.issueMethod === 'CASH' ? this.openShift(actor.id) : null;
-    this.db.executeTransaction((tx) => {
+    const shift = card.issueMethod === 'CASH' ? await this.openShift(actor.id) : null;
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(`UPDATE restaurant_gift_cards SET balance_minor = 0, status = 'CANCELLED' WHERE id = ?`, [card.id]);
       const txnId = `gct_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       tx.run(
@@ -256,16 +262,16 @@ export class RestaurantGiftCardService {
   }
 
   /** تجميد/رفع تجميد بطاقة فعالة (لا حركة مالية — يُسجَّل في كشف الحركات والتدقيق). */
-  public setFrozen(cardId: string, frozen: boolean, reason?: string): GiftCard {
+  public async setFrozen(cardId: string, frozen: boolean, reason?: string): Promise<GiftCard> {
     const actor = this.requireManage();
-    const row = this.db.query<any>(`${CARD_SELECT} WHERE id = ?`, [cardId])[0];
+    const row = (await this.db.queryAsync<any>(`${CARD_SELECT} WHERE id = ?`, [cardId]))[0];
     if (!row) throw new Error('بطاقة الهدية غير موجودة.');
     const card = this.mapCard(row);
     this.branchAccess.requireBranchAccess(card.branchId, actor);
     if (card.status !== 'ACTIVE') throw new Error('لا يمكن تجميد بطاقة غير فعالة.');
     if (frozen && !reason?.trim()) throw new Error('سبب التجميد مطلوب.');
     if (card.frozen === frozen) throw new Error(frozen ? 'البطاقة مجمّدة بالفعل.' : 'البطاقة غير مجمّدة.');
-    this.db.executeTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(`UPDATE restaurant_gift_cards SET is_frozen = ?, frozen_reason = ?, frozen_at = ? WHERE id = ?`,
         [frozen ? 1 : 0, frozen ? reason!.trim() : null, frozen ? new Date().toISOString() : null, card.id]);
       tx.run(

@@ -330,7 +330,7 @@ export function registerSalesLanOperations(): void {
   for (const method of RESTAURANT_LAN_OPS) {
     // updateKitchenStatus/voidOrderItem await the recipe-production link (durable manufacturing calls);
     // reservation writes await the cashier deposit-movement durable path.
-    if (method === 'updateKitchenStatus' || method === 'voidOrderItem' || method === 'saveReservation' || method === 'updateReservationStatus' || method === 'refundReservationDeposit') {
+    if (method === 'updateKitchenStatus' || method === 'voidOrderItem' || method === 'saveReservation' || method === 'updateReservationStatus' || method === 'refundReservationDeposit' || method === 'issueGiftCard' || method === 'cancelGiftCard' || method === 'setGiftCardFrozen') {
       asyncForward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
     } else {
       forward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
@@ -518,7 +518,13 @@ export function registerSalesLanOperations(): void {
       forward(`restaurantCrm.${method}`, 'restaurant_customer', () => new RestaurantCrmService(), method);
     }
   }
-  for (const method of RESTAURANT_ENGAGEMENT_LAN_OPS) forward(`restaurantEngagement.${method}`, 'restaurant_loyalty', () => new RestaurantEngagementService(), method);
+  for (const method of RESTAURANT_ENGAGEMENT_LAN_OPS) {
+    if (method === 'redeemPointsForOrder' || method === 'restorePointsForOrder' || method === 'redeemCoupon' || method === 'adjustPoints' || method === 'setLoyaltyFrozen' || method === 'expireInactivePoints' || method === 'redeemReward' || method === 'earnForOrder' || method === 'saveCoupon' || method === 'deleteCoupon') {
+      asyncForward(`restaurantEngagement.${method}`, 'restaurant_loyalty', () => new RestaurantEngagementService(), method);
+    } else {
+      forward(`restaurantEngagement.${method}`, 'restaurant_loyalty', () => new RestaurantEngagementService(), method);
+    }
+  }
   for (const method of RESTAURANT_DELIVERY_LAN_OPS) {
     if (method === 'updateDeliveryStatus') {
       asyncForward(`restaurantDelivery.${method}`, 'restaurant_delivery', () => new RestaurantDeliveryService(), method);

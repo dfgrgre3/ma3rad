@@ -57,19 +57,22 @@ const ExpensesManagement: React.FC<{ dateMode: 'today' | 'range' }> = ({ dateMod
   const [error, setError] = useState<string | null>(null);
   const [editor, setEditor] = useState<{ initial?: Expense } | null>(null);
 
-  const fetchData = useCallback(() => {
+  const fetchData = useCallback(async () => {
     if (dateMode === 'today') {
       const day = dateFrom || localToday();
       const result = dailyOps.getExpenses(day);
       return { rows: result.rows as unknown as Expense[], daily: result };
     }
-    return { rows: service.getAllExpenses(dateFrom || undefined, dateTo || undefined), daily: null };
+    return {
+      rows: await service.getAllExpensesAsync(dateFrom || undefined, dateTo || undefined),
+      daily: null,
+    };
   }, [dateMode, dateFrom, dateTo, service, dailyOps]);
 
-  const load = useCallback(() => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      const { rows, daily: result } = fetchData();
+      const { rows, daily: result } = await fetchData();
       setExpenses(rows);
       setDaily(result);
       setError(null);
@@ -80,17 +83,19 @@ const ExpensesManagement: React.FC<{ dateMode: 'today' | 'range' }> = ({ dateMod
     }
   }, [fetchData]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
+      void (async () => {
       try {
-        const { rows, daily: result } = fetchData();
+        const { rows, daily: result } = await fetchData();
         setExpenses(rows);
         setDaily(result);
       } catch {
         // keep last rendered data on transient refresh failures
       }
+      })();
     }, 30000);
     return () => window.clearInterval(timer);
   }, [fetchData]);

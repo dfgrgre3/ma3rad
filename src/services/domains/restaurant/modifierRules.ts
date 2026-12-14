@@ -4,6 +4,9 @@ export const TEMPERATURE_CODES: TemperatureCode[] = ['HOT', 'ICED', 'EXTRA_HOT',
 export const TEMPERATURE_LABELS: Record<TemperatureCode, string> = {
   HOT: 'ساخن (Hot)', ICED: 'مثلج (Iced)', EXTRA_HOT: 'ساخن جداً (Extra Hot)', ROOM: 'درجة حرارة الغرفة',
 };
+export function isTemperatureCode(value: unknown): value is TemperatureCode {
+  return typeof value === 'string' && (TEMPERATURE_CODES as readonly string[]).includes(value);
+}
 /** Order-line modifier names that carry non-modifier choices. */
 export const SIZE_PREFIX = 'الحجم: ';
 export const TEMPERATURE_PREFIX = 'الحرارة: ';
