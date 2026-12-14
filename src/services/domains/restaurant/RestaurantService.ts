@@ -511,6 +511,14 @@ export class RestaurantService {
       list.push(mod);
       modifiersByItem.set(mod.orderItemId, list);
     }
+    return this.mapOrderItemRows(rows, modifiersByItem, exclusionsByItem);
+  }
+
+  private mapOrderItemRows(
+    rows: any[],
+    modifiersByItem: Map<string, RestaurantOrderItemModifier[]>,
+    exclusionsByItem: Map<string, RestaurantExclusion[]>,
+  ): RestaurantOrderItem[] {
     return rows.map((row: any) => {
       const modifiers = modifiersByItem.get(row.id) ?? [];
       const modifierTotal = modifiers.reduce((sum, m) => sum + m.priceMinor, 0);
@@ -546,6 +554,71 @@ export class RestaurantService {
 
   private hydrateOrder(row: OrderRow): RestaurantOrder {
     return mapOrderRow(row, this.getOrderItems(row.id));
+  }
+
+  /** Async twin of getOrderItems (same queries + shared mapping) for pre-transaction reads. */
+  private async getOrderItemsAsync(orderId: string): Promise<RestaurantOrderItem[]> {
+    const [rows, mods, exclusions] = await Promise.all([
+      this.db.queryAsync<any>(
+        `SELECT i.id, i.order_id AS orderId, i.product_id AS productId,
+                p.name AS productName, i.menu_item_id AS menuItemId,
+                p.base_unit AS baseUnit, i.quantity,
+                i.unit_price_minor AS unitPriceMinor, i.discount_minor AS discountMinor,
+                i.notes, i.seat_no AS seatNo, i.station_id AS stationId,
+                st.name AS stationName,
+                i.kitchen_status AS kitchenStatus,
+                i.production_order_id AS productionOrderId,
+                i.billed_invoice_id AS billedInvoiceId, i.priority AS priority, i.course AS course, i.group_label AS groupLabel
+         FROM restaurant_order_items i
+         JOIN products p ON p.id = i.product_id
+         JOIN restaurant_orders o ON o.id = i.order_id
+         LEFT JOIN restaurant_kitchen_stations st ON st.id = i.station_id
+         WHERE i.order_id = ? AND (o.status != 'OPEN' OR i.billed_invoice_id IS NULL)
+         ORDER BY i.seat_no, i.created_at, i.id`,
+        [orderId]
+      ),
+      this.db.queryAsync<RestaurantOrderItemModifier>(
+        `SELECT m.id, m.order_item_id AS orderItemId, m.modifier_id AS modifierId,
+                m.name, m.price_minor AS priceMinor
+         FROM restaurant_order_item_modifiers m
+         JOIN restaurant_order_items i ON i.id = m.order_item_id
+         WHERE i.order_id = ?`,
+        [orderId]
+      ),
+      this.db.queryAsync<{ id: string; orderItemId: string; name: string; productId: string | null }>(
+        `SELECT x.id, x.order_item_id AS orderItemId, x.name, x.product_id AS productId
+         FROM restaurant_order_item_exclusions x JOIN restaurant_order_items i ON i.id = x.order_item_id
+         WHERE i.order_id = ?`, [orderId]
+      ),
+    ]);
+    const modifiersByItem = new Map<string, RestaurantOrderItemModifier[]>();
+    for (const mod of mods) {
+      const list = modifiersByItem.get(mod.orderItemId) ?? [];
+      list.push(mod);
+      modifiersByItem.set(mod.orderItemId, list);
+    }
+    const exclusionsByItem = new Map<string, RestaurantExclusion[]>();
+    for (const ex of exclusions) {
+      const list = exclusionsByItem.get(ex.orderItemId) ?? [];
+      list.push({ id: ex.id, name: ex.name, productId: ex.productId });
+      exclusionsByItem.set(ex.orderItemId, list);
+    }
+    return this.mapOrderItemRows(rows, modifiersByItem, exclusionsByItem);
+  }
+
+  private async hydrateOrderAsync(row: OrderRow): Promise<RestaurantOrder> {
+    return mapOrderRow(row, await this.getOrderItemsAsync(row.id));
+  }
+
+  /** Internal async twin of getOrder without the view-permission gate (mutations check their own permissions). */
+  private async getOrderInternalAsync(orderId: string, actor: ReturnType<typeof AuthService.requireAuth>): Promise<RestaurantOrder | null> {
+    const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const rows = await this.db.queryAsync<OrderRow>(
+      `${ORDER_SELECT} WHERE o.id = ? AND ${scope.clause}`,
+      [orderId, ...scope.params]
+    );
+    const row = rows[0];
+    return row ? this.hydrateOrderAsync(row) : null;
   }
 
   public getOpenOrders(): RestaurantOrder[] {
@@ -2400,15 +2473,15 @@ export class RestaurantService {
     for (const leg of options.payments ?? []) {
       const ref = leg.reference?.trim();
       if (!ref || (ref.startsWith('GC:') && leg.method === 'WALLET')) continue;
-      const duplicate = this.db.query<{ id: string }>(
+      const duplicate = (await this.db.queryAsync<{ id: string }>(
         `SELECT p.invoice_id AS id FROM sales_invoice_payments p
-         WHERE p.reference = ? LIMIT 1`, [ref])[0];
+         WHERE p.reference = ? LIMIT 1`, [ref]))[0];
       if (duplicate) throw new Error(`مرجع الدفع ${ref} استُخدم بالفعل في فاتورة أخرى — تم منع التحصيل المكرر.`);
     }
     if (!['CASH', 'CARD', 'BANK_TRANSFER', 'CHEQUE', 'WALLET', 'MIXED', 'CREDIT'].includes(paymentType)) {
       throw new Error('وسيلة التحصيل غير صالحة.');
     }
-    const order = this.getOrder(orderId);
+    const order = await this.getOrderInternalAsync(orderId, actor);
     if (!order) throw new Error('طلب المطعم غير موجود.');
     if (order.status === 'CANCELLED') throw new Error('لا يمكن فوترة طلب ملغى.');
     // شروط السياق وحد مبلغ الفوترة (حالة الطلب/وقت العمل/المبلغ).
@@ -2416,14 +2489,14 @@ export class RestaurantService {
       recordStatus: order.status, amount: order.total, operation: 'restaurant.invoices.create',
     });
 
-    const existing = this.db.query<{ id: string }>(
+    const existing = (await this.db.queryAsync<{ id: string }>(
       `SELECT id FROM restaurant_orders WHERE id = ? AND invoice_id IS NOT NULL`, [orderId]
-    )[0];
+    ))[0];
     if (existing && !options.itemIds?.length) {
-      const inv = this.db.query<{ invoiceId: string }>(
+      const inv = (await this.db.queryAsync<{ invoiceId: string }>(
         `SELECT invoice_id AS invoiceId FROM restaurant_orders WHERE id = ?`, [orderId]
-      )[0];
-      return this.sales.getInvoiceById(inv.invoiceId)!;
+      ))[0];
+      return (await this.sales.getInvoiceByIdAsync(inv.invoiceId))!;
     }
 
     const openItems = order.items.filter((i) => i.kitchenStatus !== 'VOID' && !i.billedInvoiceId);
@@ -2787,12 +2860,12 @@ export class RestaurantService {
     }));
   }
 
-  public saveReservation(input: {
+  public async saveReservation(input: {
     id?: string; customerName: string; phone?: string; guestsCount?: number;
     reservationDate: string; reservationTime?: string; tableId?: string | null;
     status?: RestaurantReservationStatus; occasion?: string; depositMinor?: number; notes?: string;
     extraTableIds?: string[]; isEvent?: boolean; depositMethod?: 'CASH' | 'CARD' | 'BANK_TRANSFER';
-  }): RestaurantReservation {
+  }): Promise<RestaurantReservation> {
     const actor = this.requirePermission('restaurant.reservations.manage');
     const name = input.customerName.trim();
     if (!name) throw new Error('اسم الضيف مطلوب.');
@@ -2862,7 +2935,7 @@ export class RestaurantService {
       patchReservationMetaLocal(resultId, { depositMethod: input.depositMethod });
     }
     if (resultId && status !== 'CANCELLED' && status !== 'NO_SHOW') {
-      this.syncDepositReceipt(resultId, branchId, actor.id, oldDeposit, input.depositMinor ?? 0, name);
+      await this.syncDepositReceipt(resultId, branchId, actor.id, oldDeposit, input.depositMinor ?? 0, name);
     }
     return this.getReservations().find((r) => r.id === resultId)!;
   }
@@ -2931,17 +3004,17 @@ export class RestaurantService {
   }
 
   /** Ledger posting for reservation deposits: receipt (DR cash / CR 2109), forfeiture (DR 2109 / CR 4195), refund. */
-  private postDepositEntry(
+  private async postDepositEntry(
     reservationId: string, branchId: string, userId: string, kind: 'RECEIVE' | 'FORFEIT' | 'REFUND' | 'REFUND_FORFEITED',
     amountMinor: number, description: string, refSuffix: string
-  ): void {
+  ): Promise<void> {
     if (amountMinor <= 0) return;
     const amount = amountMinor / 100;
     const method = loadReservationMeta()[reservationId]?.depositMethod ?? 'CASH';
     const asset = paymentAccountCode(method);
     // Cash deposits/refunds go through the drawer of the actor's open shift (counted in expected cash).
     if (method === 'CASH' && kind !== 'FORFEIT') {
-      new CashierService().recordReservationDepositMovement(kind === 'RECEIVE' ? 'IN' : 'OUT', amount, description);
+      await new CashierService().recordReservationDepositMovement(kind === 'RECEIVE' ? 'IN' : 'OUT', amount, description);
     }
     const lines = kind === 'RECEIVE'
       ? [{ accountCode: asset, debit: amount, credit: 0 }, { accountCode: '2109', debit: 0, credit: amount }]
@@ -2950,7 +3023,7 @@ export class RestaurantService {
         : kind === 'REFUND'
           ? [{ accountCode: '2109', debit: amount, credit: 0 }, { accountCode: asset, debit: 0, credit: amount }]
           : [{ accountCode: '4195', debit: amount, credit: 0 }, { accountCode: asset, debit: 0, credit: amount }];
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       postLedgerEntry(db.getDatabase(), {
         date: localDateString(), description, referenceType: 'RESERVATION_DEPOSIT',
         referenceId: `${reservationId}:${refSuffix}`, createdBy: userId, branchId, lines,
@@ -2964,7 +3037,7 @@ export class RestaurantService {
   }
 
   /** Keeps the deposit liability in step with the reservation's deposit amount while it is still held. */
-  private syncDepositReceipt(id: string, branchId: string, userId: string, oldMinor: number, newMinor: number, name: string): void {
+  private async syncDepositReceipt(id: string, branchId: string, userId: string, oldMinor: number, newMinor: number, name: string): Promise<void> {
     const meta = loadReservationMeta()[id];
     const state = meta?.depositState ?? 'HELD';
     if (state !== 'HELD') return;
@@ -2975,12 +3048,12 @@ export class RestaurantService {
     if (target === current) return;
     const delta = target - current;
     const stamp = Date.now().toString(36);
-    if (delta > 0) this.postDepositEntry(id, branchId, userId, 'RECEIVE', delta, `استلام عربون حجز — ${name}`, `rcv:${stamp}`);
-    else this.postDepositEntry(id, branchId, userId, 'REFUND', -delta, `تخفيض عربون حجز — ${name}`, `adj:${stamp}`);
+    if (delta > 0) await this.postDepositEntry(id, branchId, userId, 'RECEIVE', delta, `استلام عربون حجز — ${name}`, `rcv:${stamp}`);
+    else await this.postDepositEntry(id, branchId, userId, 'REFUND', -delta, `تخفيض عربون حجز — ${name}`, `adj:${stamp}`);
     patchReservationMetaLocal(id, { depositPostedMinor: target });
   }
 
-  public updateReservationStatus(id: string, status: RestaurantReservationStatus, opts?: { reason?: string }): void {
+  public async updateReservationStatus(id: string, status: RestaurantReservationStatus, opts?: { reason?: string }): Promise<void> {
     const actor = this.requirePermission('restaurant.reservations.manage');
     const row = this.db.query<{ id: string; branchId: string; date: string; time: string | null; deposit: number; status: string }>(
       `SELECT id, branch_id AS branchId, reservation_date AS date, reservation_time AS time, deposit_minor AS deposit, status
@@ -3002,7 +3075,7 @@ export class RestaurantService {
       patchReservationMetaLocal(id, { depositState: forfeit ? 'FORFEITED' : 'HELD', cancelReason: opts?.reason });
       const posted = loadReservationMeta()[id]?.depositPostedMinor ?? 0;
       if (forfeit && posted > 0) {
-        this.postDepositEntry(id, row.branchId, actor.id, 'FORFEIT', posted, 'مصادرة عربون حجز', 'forfeit');
+        await this.postDepositEntry(id, row.branchId, actor.id, 'FORFEIT', posted, 'مصادرة عربون حجز', 'forfeit');
       }
       values.deposit = forfeit ? 'FORFEITED' : 'REFUNDABLE';
     } else if (opts?.reason) {
@@ -3012,7 +3085,7 @@ export class RestaurantService {
   }
 
   /** Marks a deposit as refunded (audited) and reverses its liability / forfeited revenue when it was posted to the ledger. */
-  public refundReservationDeposit(id: string, reason?: string): void {
+  public async refundReservationDeposit(id: string, reason?: string): Promise<void> {
     const actor = this.requirePermission('restaurant.reservations.manage');
     const row = this.db.query<{ id: string; branchId: string; deposit: number }>(
       `SELECT id, branch_id AS branchId, deposit_minor AS deposit FROM restaurant_reservations WHERE id = ?`, [id]
@@ -3025,7 +3098,7 @@ export class RestaurantService {
     const posted = loadReservationMeta()[id]?.depositPostedMinor ?? 0;
     this.assertCashShiftIfNeeded(loadReservationMeta()[id]?.depositMethod, posted > 0);
     if (posted > 0) {
-      this.postDepositEntry(id, row.branchId, actor.id, state === 'FORFEITED' ? 'REFUND_FORFEITED' : 'REFUND', posted, 'استرداد عربون حجز', 'refund');
+      await this.postDepositEntry(id, row.branchId, actor.id, state === 'FORFEITED' ? 'REFUND_FORFEITED' : 'REFUND', posted, 'استرداد عربون حجز', 'refund');
     }
     patchReservationMetaLocal(id, { depositState: 'REFUNDED', depositNote: reason?.trim() || undefined });
     this.audit(actor.id, actor.fullName, 'استرداد عربون حجز', id, { amountMinor: row.deposit, reason: reason ?? null, wasForfeited: state === 'FORFEITED', ledgerPosted: posted > 0 });

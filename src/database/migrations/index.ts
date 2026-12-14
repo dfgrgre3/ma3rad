@@ -828,10 +828,10 @@ function applyMigration(db: Database, migration: Migration, report: MigrationRep
   return applied;
 }
 
-function applyPendingMigrations(db: Database, report: MigrationReport): void {
+function applyPendingMigrations(db: Database, report: MigrationReport, forceMigrationIds: Set<string> = new Set()): void {
   const done = appliedIds(db);
   for (const migration of MIGRATIONS) {
-    if (done.has(migration.id)) {
+    if (done.has(migration.id) && !forceMigrationIds.has(migration.id)) {
       report.skipped.push(migration.id);
       continue;
     }
@@ -966,11 +966,67 @@ export function runMigrations(db: Database): MigrationReport {
   // inside a transaction, so configure it before executing schema/migrations.
   setForeignKeysEnabled(db, 'SQLite foreign key enforcement could not be enabled.');
 
+  // A table can be missing even when a schema marker and migration ledger are
+  // both present (for example after a partial restore or manual repair).
+  // Reapply only the migrations that own the missing restaurant tables; this
+  // prevents an otherwise-valid marker from bypassing the repair.
+  const tableMissing = (table: string): boolean => {
+    try {
+      const rows = db.exec(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        [table],
+      );
+      return rows.length === 0 || rows[0].values.length === 0;
+    } catch {
+      return true;
+    }
+  };
+  const columnMissing = (table: string, column: string): boolean => {
+    if (tableMissing(table)) return false;
+    try {
+      const rows = db.exec(`PRAGMA table_info(${table})`);
+      const nameIdx = rows[0]?.columns?.indexOf('name') ?? -1;
+      if (nameIdx < 0) return true;
+      return !(rows[0]?.values ?? []).some((row) => String(row[nameIdx]) === column);
+    } catch {
+      return true;
+    }
+  };
+  const forceMigrationIds = new Set<string>();
+  if (tableMissing('restaurant_recipes') || tableMissing('restaurant_recipe_items')) {
+    forceMigrationIds.add('321_restaurant_system');
+    forceMigrationIds.add('356_restaurant_product_builder');
+  }
+  if (columnMissing('restaurant_recipe_items', 'waste_percent')) {
+    forceMigrationIds.add('356_restaurant_product_builder');
+  }
+  if (columnMissing('restaurant_recipes', 'deduct_stock')) {
+    forceMigrationIds.add('329_restaurant_recipe_consumption');
+  }
+  if (tableMissing('restaurant_recipe_size_factors') || tableMissing('restaurant_recipe_size_items')) {
+    forceMigrationIds.add('328_restaurant_recipe_sizes');
+  }
+  if (tableMissing('restaurant_recipe_consumptions')) {
+    forceMigrationIds.add('329_restaurant_recipe_consumption');
+  }
+  if (tableMissing('restaurant_recipe_consumptions') || columnMissing('restaurant_recipe_consumptions', 'sold_product_id')) {
+    forceMigrationIds.add('331_restaurant_recipe_restore');
+  }
+  if (tableMissing('restaurant_recipe_branch_items')) {
+    forceMigrationIds.add('363_restaurant_recipe_branch_overrides');
+  }
+  if (tableMissing('restaurant_recipe_versions')) {
+    forceMigrationIds.add('378_restaurant_recipe_versions');
+  }
+  if (tableMissing('restaurant_waste_records') || tableMissing('restaurant_waste_reasons')) {
+    forceMigrationIds.add('333_restaurant_waste');
+  }
+
   // 0. Steady-state fast path: when the stored bundle fingerprint matches, the
   //    schema tables, indexes and every migration already reflect this exact
   //    SCHEMA_SQL + migration catalog, so replaying thousands of idempotent
   //    DDL statements on every boot is pure overhead.
-  if (isSchemaBundleCurrent(db)) {
+  if (forceMigrationIds.size === 0 && isSchemaBundleCurrent(db)) {
     report.schemaReplayed = true;
     report.skipped.push(...MIGRATIONS.map((migration) => migration.id));
     ensureSqliteStats(db);
@@ -984,7 +1040,7 @@ export function runMigrations(db: Database): MigrationReport {
   createSchemaTables(db);
 
   // 2. Apply the ordered migration list.
-  applyPendingMigrations(db, report);
+  applyPendingMigrations(db, report, forceMigrationIds);
 
   // 3. Re-run the idempotent schema after column migrations so all indexes
   //    exist on both fresh and upgraded databases.

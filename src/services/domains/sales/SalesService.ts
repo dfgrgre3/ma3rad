@@ -256,7 +256,7 @@ export class SalesService {
   ): Promise<{ return: SalesReturn; invoice: SalesInvoice }> {
     ModuleRegistryService.assertModuleEnabled('sales');
     const ctx = this.context();
-    const inv = ctx.getInvoiceById(invoiceId);
+    const inv = await fetchInvoiceByIdAsync(ctx, invoiceId);
     if (!inv) throw new Error('الفاتورة الأصلية غير موجودة.');
     const warehouseId = options.warehouseId || inv.warehouseId;
 

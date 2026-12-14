@@ -249,6 +249,13 @@ export class CustomerService {
     return rows.length > 0 ? unscaleMoneyRow(rows[0], CUSTOMER_MONEY_FIELDS) : null;
   }
 
+  /** Async twin of findCustomerById for pre-transaction reads inside async mutations. */
+  private async findCustomerByIdAsync(id: string): Promise<Customer | null> {
+    const scope = this.branchAccess.companyScope('company_id');
+    const rows = await this.db.queryAsync<Customer>(`SELECT * FROM customers WHERE id = ? AND ${scope.clause}`, [id, ...scope.params]);
+    return rows.length > 0 ? unscaleMoneyRow(rows[0], CUSTOMER_MONEY_FIELDS) : null;
+  }
+
   public async createCustomer(customer: Omit<Customer, 'id' | 'code' | 'createdAt' | 'updatedAt' | 'totalPurchases' | 'currentBalance'> & { code?: string; initialBalance?: number }, _performedBy = 'usr_admin'): Promise<Customer> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.customers.list.create');
@@ -319,7 +326,7 @@ export class CustomerService {
   public async updateCustomer(id: string, updates: Partial<Customer> & { expectedVersion?: number }): Promise<Customer> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.customers.list.update');
-    const existing = this.findCustomerById(id);
+    const existing = await this.findCustomerByIdAsync(id);
     if (!existing) throw new Error('العميل غير موجود.');
     assertRowVersion(this.db, 'customers', id, updates.expectedVersion);
 
@@ -392,7 +399,7 @@ export class CustomerService {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.customers.detail.payment');
 
-    const cust = this.findCustomerById(customerId);
+    const cust = await this.findCustomerByIdAsync(customerId);
     if (!cust) throw new Error('العميل غير موجود.');
     const register = registerId || 'cr_main';
     const branchId = this.branchAccess.requireRegisterAccess(register, actor);
@@ -500,31 +507,31 @@ export class CustomerService {
   public async deletePayment(paymentId: string): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'customers.payment.reverse');
-    const payment = this.db.query<any>(
+    const payment = (await this.db.queryAsync<any>(
       `SELECT id, receipt_number, customer_id, invoice_id, amount / 100.0 AS amount, payment_type, register_id, shift_id, branch_id, bank_account_id AS bankAccountId
        FROM customer_payments WHERE id = ?`,
       [paymentId]
-    )[0];
+    ))[0];
     if (!payment) throw new Error('سند القبض غير موجود.');
-    const linkedOrderDeposit = this.db.query<{ id: string }>(
+    const linkedOrderDeposit = (await this.db.queryAsync<{ id: string }>(
       'SELECT id FROM order_deposits WHERE receipt_id = ? LIMIT 1', [paymentId]
-    )[0];
+    ))[0];
     if (linkedOrderDeposit) throw new Error('This receipt is an order deposit. Use the refund action on the orders and deposits screen.');
     this.branchAccess.requireBranchAccess(payment.branchId, actor);
     if (payment.registerId) this.branchAccess.requireRegisterAccess(payment.registerId, actor, payment.branchId);
     if (payment.invoiceId) throw new Error('سند مرتبط بفاتورة بيع. اعكسه من تفاصيل الفاتورة.');
 
-    const installment = this.db.query<{ count: number }>(
+    const installment = (await this.db.queryAsync<{ count: number }>(
       'SELECT COUNT(*) AS count FROM installments WHERE payment_id = ?',
       [paymentId]
-    )[0]?.count ?? 0;
+    ))[0]?.count ?? 0;
     if (installment > 0) {
       throw new Error('السند مرتبط بقسط. ألغِ سداد القسط من صفحة الأقساط أولًا.');
     }
 
-    const downPaymentPlan = this.db.query<{ count: number }>(
+    const downPaymentPlan = (await this.db.queryAsync<{ count: number }>(
       `SELECT COUNT(*) AS count FROM installment_plans WHERE down_payment_payment_id=? AND status!='CANCELLED'`, [paymentId]
-    )[0]?.count ?? 0;
+    ))[0]?.count ?? 0;
     if (downPaymentPlan) throw new Error('This receipt is the down payment for an installment plan. Cancel the plan from the installments screen first.');
 
     const amount = round2(payment.amount);

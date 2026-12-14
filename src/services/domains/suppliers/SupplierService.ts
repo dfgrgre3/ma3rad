@@ -76,6 +76,13 @@ export class SupplierService {
     return rows.length > 0 ? unscaleMoneyRow(rows[0], SUPPLIER_MONEY_FIELDS) : null;
   }
 
+  /** Async twin of readSupplier for pre-transaction reads inside async mutations. */
+  private async readSupplierAsync(id: string): Promise<Supplier | null> {
+    const scope = this.branchAccess.companyScope('company_id');
+    const rows = await this.db.queryAsync<Supplier>(`SELECT * FROM suppliers WHERE id = ? AND ${scope.clause}`, [id, ...scope.params]);
+    return rows.length > 0 ? unscaleMoneyRow(rows[0], SUPPLIER_MONEY_FIELDS) : null;
+  }
+
   private buildSuppliersQuery(search?: string, includeInactive = false): { sql: string; params: any[] } {
     const scope = this.branchAccess.companyScope('company_id');
     let sql = `SELECT * FROM suppliers`;
@@ -390,7 +397,7 @@ export class SupplierService {
         gate.assertApproved(options.approvalId, 'purchases.supplier.payment', paymentMatchDetails);
       }
       if (!resolvedApprovalId) {
-        const supName = this.readSupplier(supplierId)?.name ?? supplierId;
+        const supName = (await this.readSupplierAsync(supplierId))?.name ?? supplierId;
         const approvalId = gate.requestApproval({
           operationCode: 'purchases.supplier.payment',
           requestType: 'SUPPLIER_PAYMENT',
@@ -404,15 +411,15 @@ export class SupplierService {
       }
     }
 
-    const sup = this.readSupplier(supplierId);
+    const sup = await this.readSupplierAsync(supplierId);
     if (!sup) throw new Error('المورد غير موجود.');
     if (invoiceId) {
-      const invoice = this.db.query<{ supplierId: string; remainingAmount: number; branchId: string | null }>(`
+      const invoice = (await this.db.queryAsync<{ supplierId: string; remainingAmount: number; branchId: string | null }>(`
         SELECT pi.supplier_id AS supplierId, pi.remaining_amount / 100.0 AS remainingAmount,
           COALESCE(pi.branch_id, w.branch_id) AS branchId
         FROM purchase_invoices pi JOIN warehouses w ON w.id = pi.warehouse_id
         WHERE pi.id = ?
-      `, [invoiceId])[0];
+      `, [invoiceId]))[0];
       if (!invoice || invoice.supplierId !== supplierId || invoice.branchId !== branchId) {
         throw new Error('فاتورة المورد غير موجودة أو خارج نطاق صلاحية الفرع.');
       }

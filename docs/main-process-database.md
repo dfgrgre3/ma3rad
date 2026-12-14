@@ -109,7 +109,21 @@ Web Worker — ما يجعل الـ Host ممتازاً لفروع صغيرة/م
    إلى فاتورة، تحويل طلب الشراء إلى أمر، تحديث حالة التوصيل، إنشاء دفعة تحضير،
    اعتماد الهالك، وعود التسليم (حفظ/تحرير حجز)، تسجيل دفعات التقويم المالي،
    بدء تحضير وصفة المطبخ، أوامر MRP والإنتاج والتشغيل الخارجي، وتسجيل دخول/خروج
-   رموز الدخول. يتبقى تحويل بقية الخدمات
+   رموز الدخول. ودفعة ثالثة شملت: قراءات التحقق قبل المعاملات في
+   `CashierService` (فتح/إغلاق وردية، حركة نقدية، مصروفات — مع توحيد استعلام
+   حد المصروف اليومي بدل تكراره) وتحويل `recordCashCount` إلى كتابة durable،
+   وقراءات `createPurchase` المسبقة الثلاث في `PurchaseService` وقراءات
+   `recordPayment`/`deletePurchase` المسبقة عبر التوأم `readPurchaseByIdAsync`،
+   وقراءة فاتورة `exchangeSale` المسبقة عبر `fetchInvoiceByIdAsync`، وتحويل
+   `recordReservationDepositMovement` وسلسلة عربون الحجز في `RestaurantService`
+   (`postDepositEntry`/`syncDepositReceipt`/`saveReservation`/
+   `updateReservationStatus`/`refundReservationDeposit`) إلى كتابات durable،
+   وقراءات الدفع المسبقة في `CustomerService`/`SupplierService` عبر توأمين
+   خاصين جديدين (`findCustomerByIdAsync`/`readSupplierAsync` — التوائم العامة
+   تضيف فحص صلاحية عرض لا تطلبه مسارات الكتابة الداخلية)، وقراءات
+   `billOrderCore` المسبقة في `RestaurantService` عبر توأم داخلي جديد
+   (`getOrderInternalAsync` + `getOrderItemsAsync` بتعيين مشترك مستخرج
+   `mapOrderItemRows`). يتبقى تحويل بقية الخدمات
    منطقةً منطقة (خاصة قراءات التحقق قبل المعاملات المالية) مع بقاء الـ facade
    المتزامن احتياطياً. أما WAL على
    ملف: **قرار بعدم الاعتماد** — ملف SQLite صريح على القرص يكسر ضمان التشفير عند

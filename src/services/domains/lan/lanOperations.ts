@@ -328,8 +328,9 @@ export function registerSalesLanOperations(): void {
     return new RestaurantService().billOrder(orderId as string, paymentType as never, options as never);
   });
   for (const method of RESTAURANT_LAN_OPS) {
-    // updateKitchenStatus/voidOrderItem await the recipe-production link (durable manufacturing calls).
-    if (method === 'updateKitchenStatus' || method === 'voidOrderItem') {
+    // updateKitchenStatus/voidOrderItem await the recipe-production link (durable manufacturing calls);
+    // reservation writes await the cashier deposit-movement durable path.
+    if (method === 'updateKitchenStatus' || method === 'voidOrderItem' || method === 'saveReservation' || method === 'updateReservationStatus' || method === 'refundReservationDeposit') {
       asyncForward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
     } else {
       forward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);

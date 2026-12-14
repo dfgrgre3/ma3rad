@@ -249,29 +249,29 @@ export class CashierService {
     if (actor.id !== userId && actor.role !== 'ADMIN') {
       PermissionService.require(actor, 'ui.cashier.cashier.manage');
     }
-    const target = this.db.query<{ branchScope: string }>(
+    const target = (await this.db.queryAsync<{ branchScope: string }>(
       'SELECT branch_scope AS branchScope FROM users WHERE id = ? AND is_active = 1',
       [userId]
-    )[0];
+    ))[0];
     if (!target) {
       throw new Error('المستخدم المحدد غير موجود أو غير نشط.');
     }
-    const targetCanWorkBranch = target.branchScope === 'ALL' || Boolean(this.db.query(
+    const targetCanWorkBranch = target.branchScope === 'ALL' || Boolean((await this.db.queryAsync(
       'SELECT 1 FROM users_branches WHERE user_id = ? AND branch_id = ?',
       [userId, branchId]
-    ).length);
+    )).length);
     if (!targetCanWorkBranch) {
       throw new Error('المستخدم المحدد غير مخول للعمل على فرع الخزينة.');
     }
     if (!Number.isFinite(openingBalance) || openingBalance < 0) {
       throw new Error('الرصيد الافتتاحي يجب أن يكون رقمًا صحيحًا غير سالب.');
     }
-    const existing = this.getActiveShift(userId);
+    const existing = await this.getActiveShiftAsync(userId);
     if (existing) {
       throw new Error(`توجد وردية مفتوحة بالفعل للكاشير (${existing.shiftNumber}). يجب إغلاقها أولاً.`);
     }
     const linkedOperationShiftId = operationShiftId
-      ? this.validateOperationShiftLink(operationShiftId, branchId)
+      ? await this.validateOperationShiftLink(operationShiftId, branchId)
       : null;
 
     const shiftId = `shf_${uuidv4().substring(0, 8)}`;
@@ -295,11 +295,11 @@ export class CashierService {
     });
   }
 
-  private validateOperationShiftLink(operationShiftId: string, branchId: string): string {
-    const operationShift = this.db.query<{ branchId: string; status: string }>(
+  private async validateOperationShiftLink(operationShiftId: string, branchId: string): Promise<string> {
+    const operationShift = (await this.db.queryAsync<{ branchId: string; status: string }>(
       `SELECT branch_id AS branchId, status FROM operation_shifts WHERE id = ?`,
       [operationShiftId]
-    )[0];
+    ))[0];
     if (!operationShift) throw new Error('وردية التشغيل المحددة غير موجودة.');
     if (operationShift.branchId !== branchId) {
       throw new Error('وردية التشغيل لا تتبع نفس فرع الخزينة.');
@@ -390,14 +390,14 @@ export class CashierService {
       [nextUserId, previous.branchId]
     )).length);
     if (!canWorkBranch) throw new Error('المستخدم البديل غير مخول للعمل على فرع الخزينة.');
-    if (this.getActiveShift(nextUserId)) {
+    if (await this.getActiveShiftAsync(nextUserId)) {
       throw new Error('المستخدم البديل لديه وردية كاشير مفتوحة بالفعل.');
     }
     if (!Number.isFinite(openingBalance) || openingBalance < 0) {
       throw new Error('الرصيد الافتتاحي يجب أن يكون رقمًا صحيحًا غير سالب.');
     }
     if (previous.operationShiftId) {
-      this.validateOperationShiftLink(previous.operationShiftId, previous.branchId);
+      await this.validateOperationShiftLink(previous.operationShiftId, previous.branchId);
     }
 
     await this.closeShift(previousShiftId, this.calculateExpectedEndingCash(previous), closingNotes, actor.id);
@@ -442,7 +442,7 @@ export class CashierService {
     if (actor.id !== shift.userId && actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN') {
       PermissionService.require(actor, 'ui.cashier.cashier.manage');
     }
-    const settlement = this.resolveVarianceSettlement(shiftId, actualEndingCash, actor, approvalId?.trim() || null, differenceReason?.trim() || null);
+    const settlement = await this.resolveVarianceSettlement(shiftId, actualEndingCash, actor, approvalId?.trim() || null, differenceReason?.trim() || null);
     return this.closeShiftInternal(shiftId, actualEndingCash, closingNotes, actor.id, false, denominations ?? null, managerName?.trim() || null, differenceReason?.trim() || null, settlement);
   }
 
@@ -452,15 +452,15 @@ export class CashierService {
    * A free-text approval id is no longer accepted: it is validated against the approvals inbox.
    * Returns the reference stored on the shift (`direct:<userId>` or the consumed approval id).
    */
-  private resolveVarianceSettlement(
+  private async resolveVarianceSettlement(
     shiftId: string,
     actualEndingCash: number | null,
     actor: ReturnType<typeof AuthService.requireAuth>,
     approvalId: string | null,
     reason: string | null
-  ): string | null {
+  ): Promise<string | null> {
     if (actualEndingCash === null) return null;
-    const row = this.db.query<CashShift>(`SELECT * FROM cash_shifts WHERE id = ? AND status = 'OPEN'`, [shiftId])
+    const row = (await this.db.queryAsync<CashShift>(`SELECT * FROM cash_shifts WHERE id = ? AND status = 'OPEN'`, [shiftId]))
       .map((r) => unscaleMoneyRow(r, CASH_SHIFT_MONEY_FIELDS))[0];
     if (!row) throw new Error('الوردية غير موجودة أو مغلقة مسبقاً.');
     const diff = Number((actualEndingCash - this.calculateExpectedEndingCash(row)).toFixed(2));
@@ -494,21 +494,23 @@ export class CashierService {
    * Spot count of an open drawer (جرد الصندوق): records the counted cash against the expected
    * balance in the audit trail without closing the shift or posting anything.
    */
-  public recordCashCount(shiftId: string, countedCash: number, notes = ''): { expected: number; counted: number; difference: number } {
+  public async recordCashCount(shiftId: string, countedCash: number, notes = ''): Promise<{ expected: number; counted: number; difference: number }> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.cashier.cashier.manage');
     if (!Number.isFinite(countedCash) || countedCash < 0) throw new Error('المبلغ المعدود غير صالح.');
-    const shift = this.db.query<CashShift>(`SELECT * FROM cash_shifts WHERE id = ? AND status = 'OPEN'`, [shiftId])
+    const shift = (await this.db.queryAsync<CashShift>(`SELECT * FROM cash_shifts WHERE id = ? AND status = 'OPEN'`, [shiftId]))
       .map((r) => unscaleMoneyRow(r, CASH_SHIFT_MONEY_FIELDS))[0];
     if (!shift) throw new Error('الوردية غير موجودة أو مغلقة.');
     this.branchAccess.requireShiftAccess(shiftId, actor, shift.registerId);
     const expected = this.calculateExpectedEndingCash(shift);
     const difference = Number((countedCash - expected).toFixed(2));
-    this.db.run(
-      `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-       VALUES (?, ?, ?, 'جرد صندوق', 'CASHIER', ?, ?)`,
-      [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, shiftId, JSON.stringify({ expected, counted: round2(countedCash), difference, notes })]
-    );
+    await this.db.executeDurableTransaction(async (db) => {
+      db.run(
+        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
+         VALUES (?, ?, ?, 'جرد صندوق', 'CASHIER', ?, ?)`,
+        [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, shiftId, JSON.stringify({ expected, counted: round2(countedCash), difference, notes })]
+      );
+    });
     return { expected, counted: round2(countedCash), difference };
   }
 
@@ -563,16 +565,16 @@ export class CashierService {
    * Cash moved by a reservation deposit (IN on receipt, OUT on refund) is booked on the drawer of the actor's open
    * shift so it counts in the shift's expected cash. The ledger entry is posted by the caller (reservation flow).
    */
-  public recordReservationDepositMovement(direction: 'IN' | 'OUT', amount: number, notes: string, shiftId?: string): string {
+  public async recordReservationDepositMovement(direction: 'IN' | 'OUT', amount: number, notes: string, shiftId?: string): Promise<string> {
     const actor = AuthService.requireAuth();
     const shift = shiftId
-      ? this.db.query<{ id: string; registerId: string; branchId: string }>(
-        `SELECT id, register_id AS registerId, branch_id AS branchId FROM cash_shifts WHERE id = ? AND status = 'OPEN'`, [shiftId])[0]
+      ? (await this.db.queryAsync<{ id: string; registerId: string; branchId: string }>(
+        `SELECT id, register_id AS registerId, branch_id AS branchId FROM cash_shifts WHERE id = ? AND status = 'OPEN'`, [shiftId]))[0]
       : this.requireOwnOpenShift();
     if (!shift) throw new Error('الوردية غير موجودة أو مغلقة.');
     const id = `cm_${uuidv4().substring(0, 8)}`;
     const signed = direction === 'IN' ? 1 : -1;
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run('UPDATE cash_registers SET current_balance = current_balance + ROUND(?*100) WHERE id = ?', [signed * amount, shift.registerId]);
       db.run(direction === 'IN'
         ? 'UPDATE cash_shifts SET cash_in_total = cash_in_total + ROUND(?*100) WHERE id = ?'
@@ -598,10 +600,10 @@ export class CashierService {
     PermissionService.require(actor, 'ui.cashier.cashier.manage');
     if (!Number.isFinite(amount) || amount <= 0) throw new Error('مبلغ الحركة النقدية غير صالح.');
     if (direction === 'OUT' && !notes.trim()) throw new Error('سبب السحب النقدي مطلوب.');
-    const shift = this.db.query<{ registerId: string; branchId: string }>(
+    const shift = (await this.db.queryAsync<{ registerId: string; branchId: string }>(
       `SELECT register_id AS registerId, branch_id AS branchId FROM cash_shifts WHERE id = ? AND status = 'OPEN'`,
       [shiftId]
-    )[0];
+    ))[0];
     if (!shift) throw new Error('الوردية غير موجودة أو مغلقة.');
     this.branchAccess.requireShiftAccess(shiftId, actor, shift.registerId);
     const id = `cm_${uuidv4().substring(0, 8)}`;
@@ -829,11 +831,12 @@ export class CashierService {
     const today = localDateString();
     const dailyLimit = AppConfigService.getPolicyNumber('finance.dailyExpenseLimit', 0);
     let dailyExceeded = false;
+    let spentToday: number | null = null;
     if (dailyLimit > 0) {
-      const spentToday = Number(this.db.query<{ total: number }>(
+      spentToday = Number((await this.db.queryAsync<{ total: number }>(
         `SELECT COALESCE(SUM(amount), 0) / 100.0 AS total FROM expenses WHERE branch_id = ? AND date = ?`,
         [branchId, today]
-      )[0]?.total || 0);
+      ))[0]?.total || 0);
       dailyExceeded = round2(spentToday + amount) > dailyLimit;
     }
     const approvalRequired = policyRequired || dailyExceeded;
@@ -841,10 +844,7 @@ export class CashierService {
     if (approvalRequired) {
       const details = {
         category, amount, description, paymentType, registerId, branchId,
-        dailySpent: dailyLimit > 0 ? Number(this.db.query<{ total: number }>(
-          `SELECT COALESCE(SUM(amount), 0) / 100.0 AS total FROM expenses WHERE branch_id = ? AND date = ?`,
-          [branchId, today]
-        )[0]?.total || 0) : null,
+        dailySpent: spentToday,
         dailyLimit: dailyLimit > 0 ? dailyLimit : null,
         reasons: [...(policyRequired ? ['policy'] : []), ...(dailyExceeded ? ['daily_limit'] : [])],
       };
@@ -867,10 +867,10 @@ export class CashierService {
       }
     }
     if (shiftId) {
-      const shift = this.db.query<{ registerId: string; status: string }>(
+      const shift = (await this.db.queryAsync<{ registerId: string; status: string }>(
         'SELECT register_id AS registerId, status FROM cash_shifts WHERE id = ? AND branch_id = ?',
         [shiftId, branchId]
-      )[0];
+      ))[0];
       if (!shift || shift.status !== 'OPEN' || shift.registerId !== registerId) {
         throw new Error('الوردية المحددة غير مفتوحة أو لا تتبع خزينة هذا الفرع.');
       }
@@ -951,11 +951,11 @@ export class CashierService {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'cashier.expense.update');
     const scope = this.branchAccess.sqlScope('e.branch_id', 'cr.branch_id', actor);
-    const current = this.db.query<any>(`
+    const current = (await this.db.queryAsync<any>(`
       SELECT e.*, e.branch_id AS branchId
       FROM expenses e LEFT JOIN cash_registers cr ON cr.id = e.register_id
       WHERE e.id = ? AND ${scope.clause}
-    `, [id, ...scope.params]).map((row) => unscaleMoneyRow(row, EXPENSE_MONEY_FIELDS))[0];
+    `, [id, ...scope.params])).map((row) => unscaleMoneyRow(row, EXPENSE_MONEY_FIELDS))[0];
     if (!current) throw new Error('المصروف غير موجود.');
     if (!patch.description.trim()) throw new Error('بيان المصروف مطلوب.');
     if (!patch.amount || patch.amount <= 0) throw new Error('أدخل مبلغًا صحيحًا أكبر من صفر.');
@@ -1025,11 +1025,11 @@ export class CashierService {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'cashier.expense.delete');
     const scope = this.branchAccess.sqlScope('e.branch_id', 'cr.branch_id', actor);
-    const expense = this.db.query<any>(`
+    const expense = (await this.db.queryAsync<any>(`
       SELECT e.*, e.branch_id AS branchId
       FROM expenses e LEFT JOIN cash_registers cr ON cr.id = e.register_id
       WHERE e.id = ? AND ${scope.clause}
-    `, [id, ...scope.params]).map((row) => unscaleMoneyRow(row, EXPENSE_MONEY_FIELDS))[0];
+    `, [id, ...scope.params])).map((row) => unscaleMoneyRow(row, EXPENSE_MONEY_FIELDS))[0];
     if (!expense) throw new Error('المصروف غير موجود.');
     this.branchAccess.requireRegisterAccess(expense.register_id, actor, expense.branchId);
 

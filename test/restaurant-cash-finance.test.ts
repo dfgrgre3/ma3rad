@@ -46,7 +46,7 @@ test('restaurant expense posts to its category account with a cost centre; bank 
   assert.deepEqual(bank.map((l) => l.code).sort(), ['1101', '1102']);
   assert.equal(bank.find((l) => l.code === '1102')!.debit, 5000);
 
-  const count = cashier.recordCashCount(shift.id, 0, 'جرد اختبار');
+  const count = await cashier.recordCashCount(shift.id, 0, 'جرد اختبار');
   assert.equal(typeof count.difference, 'number');
   await cashier.closeShift(shift.id, null, 'إغلاق');
 });
@@ -133,13 +133,13 @@ test('reservation deposit is a liability on receipt, then forfeited to revenue o
   const lines = (ref: string) => entry(db, 'RESERVATION_DEPOSIT', ref);
 
   // A cash deposit needs an open shift of the signed-in user.
-  assert.throws(() => svc.saveReservation({ customerName: 'بدون وردية', reservationDate: '2031-06-01', depositMinor: 1000 }), /افتح وردية/);
+  await assert.rejects(svc.saveReservation({ customerName: 'بدون وردية', reservationDate: '2031-06-01', depositMinor: 1000 }), /افتح وردية/);
   const cashier = new CashierService();
   const shift = await cashier.openShift('cr_main', admin.id, 0);
   const shiftRow = () => db.query<{ i: number; o: number }>('SELECT cash_in_total AS i, cash_out_total AS o FROM cash_shifts WHERE id = ?', [shift.id])[0];
 
   // Receipt: DR 1101 / CR 2109.
-  const a = svc.saveReservation({ customerName: 'ضيف أ', reservationDate: '2031-06-01', depositMinor: 20000 });
+  const a = await svc.saveReservation({ customerName: 'ضيف أ', reservationDate: '2031-06-01', depositMinor: 20000 });
   const posted = db.query<{ code: string; debit: number; credit: number }>(
     `SELECT a.code, l.debit, l.credit FROM journal_entries je JOIN journal_entry_lines l ON l.entry_id = je.id
      JOIN chart_of_accounts a ON a.id = l.account_id WHERE je.reference_type = 'RESERVATION_DEPOSIT' AND je.reference_id LIKE ?`, [`${a.id}:%`]);
@@ -148,31 +148,31 @@ test('reservation deposit is a liability on receipt, then forfeited to revenue o
   assert.equal(posted.find((l) => l.code === '1101')!.debit, 20000);
 
   // No-show forfeits: DR 2109 / CR 4195.
-  svc.updateReservationStatus(a.id, 'NO_SHOW');
+  await svc.updateReservationStatus(a.id, 'NO_SHOW');
   const forfeit = lines(`${a.id}:forfeit`);
   assert.equal(forfeit.find((l) => l.code === '2109')!.debit, 20000);
   assert.equal(forfeit.find((l) => l.code === '4195')!.credit, 20000);
 
   // Refunding a forfeited deposit reverses the revenue: DR 4195 / CR 1101.
-  svc.refundReservationDeposit(a.id, 'قرار الإدارة');
+  await svc.refundReservationDeposit(a.id, 'قرار الإدارة');
   const refundF = lines(`${a.id}:refund`);
   assert.equal(refundF.find((l) => l.code === '4195')!.debit, 20000);
   assert.equal(shiftRow().o, 20000);
 
   // Held deposit refunded: DR 2109 / CR 1101.
-  const b = svc.saveReservation({ customerName: 'ضيف ب', reservationDate: '2031-06-02', depositMinor: 5000 });
-  svc.refundReservationDeposit(b.id);
+  const b = await svc.saveReservation({ customerName: 'ضيف ب', reservationDate: '2031-06-02', depositMinor: 5000 });
+  await svc.refundReservationDeposit(b.id);
   const refundH = lines(`${b.id}:refund`);
   assert.equal(refundH.find((l) => l.code === '2109')!.debit, 5000);
   assert.equal(refundH.find((l) => l.code === '1101')!.credit, 5000);
 
   // Card deposit lands in the bank account (1102) and the refund leaves from it.
-  const c = svc.saveReservation({ customerName: 'ضيف ج', reservationDate: '2031-06-03', depositMinor: 3000, depositMethod: 'CARD' });
+  const c = await svc.saveReservation({ customerName: 'ضيف ج', reservationDate: '2031-06-03', depositMinor: 3000, depositMethod: 'CARD' });
   const cr = db.query<{ code: string }>(
     `SELECT a.code FROM journal_entries je JOIN journal_entry_lines l ON l.entry_id = je.id JOIN chart_of_accounts a ON a.id = l.account_id
      WHERE je.reference_type = 'RESERVATION_DEPOSIT' AND je.reference_id LIKE ?`, [`${c.id}:%`]).map((r) => r.code).sort();
   assert.deepEqual(cr, ['1102', '2109']);
-  svc.refundReservationDeposit(c.id);
+  await svc.refundReservationDeposit(c.id);
   assert.equal(lines(`${c.id}:refund`).find((l) => l.code === '1102')!.credit, 3000);
   assert.equal(shiftRow().i, 25000); // card deposit never touches the drawer (20000 + 5000 cash)
   await cashier.closeShift(shift.id, null, 'إغلاق');

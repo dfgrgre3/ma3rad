@@ -4,7 +4,7 @@
   "description": "نظام مكتبي لإدارة معارض السيراميك ومواد التشطيب",
   "main": "electron/entry.js",
   "engines": {
-    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+    "node": "^24.16.0 || >=26.1.0"
   },
   "scripts": {
     "dev": "node scripts/electron-dev.mjs",

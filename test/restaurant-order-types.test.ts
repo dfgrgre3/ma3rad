@@ -298,7 +298,7 @@ test('item groups: set at order time, change later, copied on split, printed on 
   assert.deepEqual(kotDetailLines({ groupLabel: 'حلوى' }), ['  [مجموعة: حلوى]']);
 });
 
-test('tables board: derived statuses, cleaning flow, reservation window, blocked/out-of-service', () => {
+test('tables board: derived statuses, cleaning flow, reservation window, blocked/out-of-service', async () => {
   const restaurant = new RestaurantService();
   const t1 = restaurant.saveTable({ tableNumber: 801, label: 'B1', capacity: 4 });
   const t2 = restaurant.saveTable({ tableNumber: 802, label: 'B2', capacity: 2 });
@@ -325,7 +325,7 @@ test('tables board: derived statuses, cleaning flow, reservation window, blocked
 
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
-  restaurant.saveReservation({
+  await restaurant.saveReservation({
     customerName: 'حجز اختبار', guestsCount: 2, tableId: t2.id, status: 'CONFIRMED',
     reservationDate: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
     reservationTime: `${pad(now.getHours())}:${pad(now.getMinutes())}`,

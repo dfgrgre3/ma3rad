@@ -112,6 +112,60 @@ test('restaurant migration creates the full schema', async () => {
   assert.ok(itemCol.includes('billed_invoice_id'), 'restaurant_order_items.billed_invoice_id missing');
 });
 
+test('missing restaurant recipe tables are repaired despite the schema marker', async () => {
+  await boot();
+  const manager = DatabaseManager.getInstance();
+
+  manager.run('DROP TABLE IF EXISTS restaurant_recipe_items');
+  manager.run('DROP TABLE IF EXISTS restaurant_recipes');
+  manager.run('DROP TABLE IF EXISTS restaurant_recipe_consumptions');
+
+  const report = runMigrations(manager.getDatabase());
+
+  assert.equal(report.failed.length, 0);
+  assert.ok(report.applied.includes('321_restaurant_system'));
+  assert.ok(report.applied.includes('329_restaurant_recipe_consumption'));
+  assert.ok(report.applied.includes('356_restaurant_product_builder'));
+  assert.equal(q<{ name: string }>(
+    `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'restaurant_recipes'`
+  )[0]?.name, 'restaurant_recipes');
+  assert.equal(q<{ name: string }>(
+    `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'restaurant_recipe_items'`
+  )[0]?.name, 'restaurant_recipe_items');
+  assert.equal(q<{ name: string }>(
+    `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'restaurant_recipe_consumptions'`
+  )[0]?.name, 'restaurant_recipe_consumptions');
+});
+
+test('missing deduct_stock column is repaired despite applied migration ledger', async () => {
+  await boot();
+  const manager = DatabaseManager.getInstance();
+
+  manager.run('DROP TABLE IF EXISTS restaurant_recipe_items');
+  manager.run('DROP TABLE IF EXISTS restaurant_recipes');
+  manager.run(`
+    CREATE TABLE restaurant_recipes (
+      id TEXT PRIMARY KEY,
+      branch_id TEXT NOT NULL,
+      menu_item_id TEXT NOT NULL UNIQUE,
+      yield_quantity REAL NOT NULL DEFAULT 1,
+      yield_unit TEXT NOT NULL DEFAULT 'PIECE',
+      notes TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  const report = runMigrations(manager.getDatabase());
+
+  assert.equal(report.failed.length, 0);
+  assert.ok(report.applied.includes('329_restaurant_recipe_consumption'));
+  const columns = q<{ name: string }>(`SELECT name FROM pragma_table_info('restaurant_recipes')`);
+  assert.ok(columns.some((column) => column.name === 'deduct_stock'));
+});
+
 test('pending restaurant migrations preserve existing orders and invoice links', async () => {
   const manager = await boot();
   const orderId = 'rst_pending_migration_order';
@@ -315,12 +369,12 @@ test('restaurant lifecycle: section → table → order → kitchen → bill →
   assert.ok(Array.isArray(dash.openShifts));
 
   // ── Reservation + waitlist smoke ─────────────────────────────────────
-  const reservation = restaurant.saveReservation({
+  const reservation = await restaurant.saveReservation({
     customerName: 'ضيف حجز', phone: '0100', guestsCount: 3,
     reservationDate: new Date().toISOString().slice(0, 10), reservationTime: '20:00',
   });
   assert.equal(reservation.status, 'PENDING');
-  restaurant.updateReservationStatus(reservation.id, 'CONFIRMED');
+  await restaurant.updateReservationStatus(reservation.id, 'CONFIRMED');
   assert.equal(restaurant.getReservations().find((r) => r.id === reservation.id)?.status, 'CONFIRMED');
 
   const entry = restaurant.addToWaitlist({ customerName: 'ضيف انتظار', guestsCount: 2 });

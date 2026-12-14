@@ -471,19 +471,19 @@ export class PurchaseService {
     PermissionService.require(actor, 'ui.purchases.invoices.create');
     ModuleRegistryService.assertModuleEnabled('purchasing');
     const branchId = this.branchAccess.requireWarehouseAccess(dto.warehouseId, actor);
-    const warehouseCompany = this.db.query<{ companyId: string | null }>(
+    const warehouseCompany = (await this.db.queryAsync<{ companyId: string | null }>(
       `SELECT b.company_id AS companyId FROM branches b JOIN warehouses w ON w.branch_id = b.id WHERE w.id = ?`,
       [dto.warehouseId]
-    )[0];
+    ))[0];
     if (!warehouseCompany) throw new Error('المخزن المحدد غير موجود.');
     const companyId = warehouseCompany.companyId;
     const branchRegisterId = this.branchAccess.getDefaultRegisterId(branchId, actor);
 
     if (!dto.isNoNumberSupplier && dto.supplierInvoiceNumber && dto.supplierInvoiceNumber.trim()) {
-      const existing = this.db.query<any>(
+      const existing = (await this.db.queryAsync<any>(
         `SELECT invoice_number, date FROM purchase_invoices WHERE supplier_id = ? AND supplier_invoice_number = ? AND is_no_number_supplier = 0`,
         [dto.supplierId, dto.supplierInvoiceNumber.trim()]
-      )[0];
+      ))[0];
       if (existing) {
         throw new Error(`رقم فاتورة المورد (${dto.supplierInvoiceNumber}) مكرر ومسجل بالفعل بالفاتورة ${existing.invoice_number} بتاريخ ${existing.date}.`);
       }
@@ -492,10 +492,10 @@ export class PurchaseService {
     const purchaseId = `pur_${uuidv4().substring(0, 8)}`;
     const today = localDateString();
     const performedBy = actor.id;
-    const supplierTerms = this.db.query<{ paymentTermsDays: number; isActive: number }>(
+    const supplierTerms = (await this.db.queryAsync<{ paymentTermsDays: number; isActive: number }>(
       'SELECT payment_terms_days AS paymentTermsDays, is_active AS isActive FROM suppliers WHERE id = ?',
       [dto.supplierId]
-    )[0];
+    ))[0];
     if (!supplierTerms) throw new Error('المورد المحدد غير موجود.');
     if (Number(supplierTerms.isActive) !== 1) throw new Error('المورد المحدد معطل ولا يمكن إنشاء فاتورة توريد له.');
     const paymentTermsDays = Number(supplierTerms.paymentTermsDays);
@@ -672,7 +672,7 @@ export class PurchaseService {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.suppliers.supplier_detail.payment');
     ModuleRegistryService.assertModuleEnabled('purchasing');
-    const invoice = this.readPurchaseById(purchaseId);
+    const invoice = await this.readPurchaseByIdAsync(purchaseId);
     if (!invoice) throw new Error('فاتورة الشراء غير موجودة.');
     if (invoice.remainingAmount <= 0) throw new Error('الفاتورة مسددة بالكامل بالفعل.');
     const invoiceBranchId = invoice.branchId || this.branchAccess.requireWarehouseAccess(invoice.warehouseId, actor);
@@ -761,12 +761,12 @@ export class PurchaseService {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.invoices.delete');
     ModuleRegistryService.assertModuleEnabled('purchasing');
-    const invoice = this.readPurchaseById(purchaseId);
+    const invoice = await this.readPurchaseByIdAsync(purchaseId);
     if (!invoice) throw new Error('فاتورة الشراء غير موجودة.');
     const invoiceBranchId = invoice.branchId || this.branchAccess.requireWarehouseAccess(invoice.warehouseId, actor);
     if (!reason || !reason.trim()) throw new Error('سبب الحذف مطلوب.');
 
-    this.ensurePurchaseHasNoReturns(purchaseId);
+    await this.ensurePurchaseHasNoReturns(purchaseId);
 
     await this.db.executeDurableTransaction(async (db) => {
       const trackInventory = ModuleRegistryService.isInventoryTracked();
@@ -792,11 +792,11 @@ export class PurchaseService {
     });
   }
 
-  private ensurePurchaseHasNoReturns(purchaseId: string): void {
-    const returnsCount = this.db.query<{ count: number }>(
+  private async ensurePurchaseHasNoReturns(purchaseId: string): Promise<void> {
+    const returnsCount = (await this.db.queryAsync<{ count: number }>(
       'SELECT COUNT(*) AS count FROM purchase_returns WHERE original_purchase_id = ?',
       [purchaseId]
-    )[0]?.count ?? 0;
+    ))[0]?.count ?? 0;
     if (returnsCount > 0) throw new Error('لا يمكن حذف فاتورة لها مرتجعات مسجلة. احذف المرتجعات أولًا.');
   }
 

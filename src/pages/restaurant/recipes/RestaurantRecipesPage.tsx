@@ -66,14 +66,14 @@ export const RestaurantRecipesPage: React.FC = () => {
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
     try {
-      setRecipes(service.getRecipes());
-      setFailedDeductions(service.getFailedConsumptions());
+      try { setRecipes(service.getRecipes()); } catch (e: any) { setRecipes([]); console.error('[restaurant-recipes] getRecipes failed', e); }
+      try { setFailedDeductions(service.getFailedConsumptions()); } catch (e: any) { setFailedDeductions([]); console.error('[restaurant-recipes] getFailedConsumptions failed', e); }
       try { setVariance(service.getUsageVariance(30)); } catch { setVariance([]); }
       try { setFoodCost(foodCostService.getReport(30)); } catch { setFoodCost(null); }
       try { setBranches(menuService.getBranchOptions()); setStandards(service.getBranchStandards()); } catch { setStandards([]); }
-      setMissing(service.getItemsWithoutRecipe());
-      setMenuItems(menuService.getMenuItems({ availableOnly: true }));
-      setProducts(productsService.getAllProducts());
+      try { setMissing(service.getItemsWithoutRecipe()); } catch (e: any) { setMissing([]); console.error('[restaurant-recipes] getItemsWithoutRecipe failed', e); }
+      try { setMenuItems(menuService.getMenuItems({ availableOnly: true })); } catch (e: any) { setMenuItems([]); console.error('[restaurant-menu] getMenuItems failed', e); }
+      try { setProducts(productsService.getAllProducts()); } catch (e: any) { setProducts([]); console.error('[restaurant-recipes] getAllProducts failed', e); }
     } catch (e: any) {
       toast.error('تعذر تحميل الوصفات', e?.message);
     } finally {

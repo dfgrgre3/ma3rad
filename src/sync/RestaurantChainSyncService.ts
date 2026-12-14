@@ -1,4 +1,5 @@
 import { DatabaseManager } from '../database/repositories/databaseManager.ts';
+import { v4 as uuidv4 } from 'uuid';
 import { OutboxRepository } from './OutboxRepository.ts';
 import { SyncPolicyService } from './SyncPolicyService.ts';
 import { MasterDataSyncService } from './MasterDataSyncService.ts';
@@ -215,6 +216,24 @@ function snakeToCamel(column: string): string {
   return column.replace(/_([a-z])/g, (_m, letter: string) => letter.toUpperCase());
 }
 
+function normalizeValue(value: unknown): unknown {
+  if (value === true) return 1;
+  if (value === false) return 0;
+  return value === undefined ? null : value;
+}
+
+/** Serialize a row in a fixed column order so snapshots can be compared safely. */
+function stableRowJson(columns: string[], row: Record<string, unknown>): string {
+  const normalized: Record<string, unknown> = {};
+  for (const column of columns) {
+    const camel = snakeToCamel(column);
+    normalized[column] = normalizeValue(
+      Object.prototype.hasOwnProperty.call(row, column) ? row[column] : row[camel],
+    );
+  }
+  return JSON.stringify(normalized);
+}
+
 export function encodeChainEntityId(keyValues: string[]): string {
   return keyValues.join(KEY);
 }
@@ -417,27 +436,39 @@ export class RestaurantChainSyncService {
     const keyValues = decodeChainEntityId(spec, event.entityId);
     const columns = this.availableColumns(this.dbManager, spec);
 
-    const incomingVersion = Number(event.entityVersion) || 0;
-    const localVersion = this.currentVersion(event.entityType, event.entityId);
-    if (incomingVersion <= localVersion) return; // stale or duplicate: full-row snapshots are idempotent
-
-    if (payload.deleted === true) {
+    const isDeletion = payload.deleted === true;
+    let remoteRow: Record<string, unknown> | null = null;
+    if (isDeletion) {
       if (event.operationType !== 'DELETE') {
         throw new Error('Restaurant chain deletion marker must match a DELETE event');
       }
-      this.deleteRow(spec, columns, keyValues);
     } else {
-      const row = payload.row as Record<string, unknown> | null;
-      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+      remoteRow = payload.row as Record<string, unknown> | null;
+      if (!remoteRow || typeof remoteRow !== 'object' || Array.isArray(remoteRow)) {
         throw new Error('Restaurant chain event must contain a row snapshot or deletion marker');
       }
       spec.keyColumns.forEach((column, index) => {
-        const value = row[column] ?? row[snakeToCamel(column)];
+        const value = remoteRow![column] ?? remoteRow![snakeToCamel(column)];
         if (value === undefined || String(value) !== keyValues[index]) {
           throw new Error(`Restaurant chain payload key mismatch for ${column}`);
         }
       });
-      this.writeRow(spec, columns, row);
+    }
+
+    const incomingVersion = Number(event.entityVersion) || 0;
+    const localVersion = this.currentVersion(event.entityType, event.entityId);
+    if (incomingVersion <= localVersion) {
+      const localRow = this.readRow(this.dbManager, spec, columns, keyValues);
+      if (!this.isIdempotentReplay(incomingVersion, localVersion, localRow, remoteRow, isDeletion, columns)) {
+        this.recordConflict(event, incomingVersion, localVersion, localRow, columns);
+      }
+      return; // stale or duplicate: full-row snapshots are idempotent, keep the local row
+    }
+
+    if (isDeletion) {
+      this.deleteRow(spec, columns, keyValues);
+    } else {
+      this.writeRow(spec, columns, remoteRow!);
     }
 
     this.dbManager.run(
@@ -490,6 +521,75 @@ export class RestaurantChainSyncService {
       }
       throw error;
     }
+  }
+
+  /** A replay of the exact version already stored must not be reported as a conflict. */
+  private isIdempotentReplay(
+    incomingVersion: number,
+    localVersion: number,
+    localRow: Record<string, unknown> | null,
+    remoteRow: Record<string, unknown> | null,
+    isDeletion: boolean,
+    columns: string[],
+  ): boolean {
+    if (incomingVersion !== localVersion) return false;
+    if (isDeletion) return localRow === null;
+    if (!localRow || !remoteRow) return false;
+    return stableRowJson(columns, localRow) === stableRowJson(columns, remoteRow);
+  }
+
+  /**
+   * A different snapshot arriving at the same (or an older) version means two
+   * devices edited the same menu row concurrently. The local row is kept and
+   * the divergence is recorded for review instead of being silently dropped.
+   */
+  private recordConflict(
+    event: SyncEvent,
+    incomingVersion: number,
+    localVersion: number,
+    localRow: Record<string, unknown> | null,
+    columns: string[],
+  ): void {
+    const identity = RestaurantChainSyncService.configuredIdentity;
+    if (!identity) return;
+    const reason = `Concurrent restaurant edit: branch ${event.branchId} sent version ${incomingVersion} but local version is ${localVersion}`;
+    this.dbManager.executeTransaction((transaction) => {
+      transaction.run(
+        `INSERT OR IGNORE INTO sync_conflicts
+          (id, event_id, tenant_id, source_branch_id, entity_type, entity_id,
+           remote_version, local_version, remote_payload, local_payload, reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `scf_${uuidv4()}`,
+          event.eventId,
+          identity.tenantId,
+          event.branchId,
+          event.entityType,
+          event.entityId,
+          incomingVersion,
+          localVersion,
+          JSON.stringify(event),
+          localRow ? stableRowJson(columns, localRow) : null,
+          reason.slice(0, 1000),
+        ],
+      );
+      transaction.run(
+        `INSERT INTO sync_audit_log (id, tenant_id, branch_id, device_id, action, details)
+         VALUES (?, ?, ?, ?, 'CONFLICT_RECORDED', ?)`,
+        [
+          `sal_${uuidv4()}`,
+          identity.tenantId,
+          identity.branchId,
+          identity.deviceId,
+          JSON.stringify({
+            eventId: event.eventId,
+            entityType: event.entityType,
+            entityId: event.entityId,
+            reason,
+          }),
+        ],
+      );
+    });
   }
 
   /**
