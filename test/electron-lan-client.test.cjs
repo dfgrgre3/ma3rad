@@ -17,7 +17,7 @@ test('client pairs, calls the host, downloads a snapshot and receives change eve
     send: (ch, req) => {
       if (ch !== 'lan-host:request') return;
       const data = req.op === 'db.snapshot'
-        ? { base64: Buffer.from([1, 2, 3, 4]).toString('base64') }
+        ? { base64: Buffer.alloc(200000, 7).toString('base64'), seq: 5, size: 200000 }
         : { echo: req.payload, code: req.device.deviceCode };
       setImmediate(() => hostIpc.on['lan-host:response'](null, { id: req.id, ok: true, data }));
     },
@@ -40,8 +40,17 @@ test('client pairs, calls the host, downloads a snapshot and receives change eve
   const out = await clientIpc.h['lanClient:call'](null, { op: 'ping', payload: { a: 1 } });
   assert.deepEqual(out, { echo: { a: 1 }, code: 'D2' });
 
+  const snapCall = await clientIpc.h['lanClient:call'](null, { op: 'db.snapshot', payload: {} });
+  assert.equal(snapCall.encoding, 'gzip', 'host main process gzips large snapshots before the wire');
+  assert.equal(snapCall.size, 200000, 'raw size preserved alongside the compressed payload');
+  assert.equal(snapCall.seq, 5);
+  assert.ok(snapCall.base64.length < 5000, 'compressed payload is far smaller on the wire');
+
   const snap = await clientIpc.h['lanClient:snapshot']();
-  assert.deepEqual([...snap], [1, 2, 3, 4]);
+  assert.equal(snap.bytes.length, 200000, 'client main process gunzips transparently');
+  assert.equal(snap.bytes[0], 7);
+  assert.equal(snap.bytes[199999], 7);
+  assert.equal(snap.seq, 5);
 
   await new Promise((r) => setTimeout(r, 300));
   hostIpc.on['lan-host:broadcast'](null, { type: 'changed', entity: 'sales_invoice' });

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الطلب الأونلاين</title>
+<style>
+  body{font-family:Tahoma,Arial,sans-serif;margin:0;background:#faf7f2;color:#222}
+  header{position:sticky;top:0;background:#fff;border-bottom:1px solid #e5ddd0;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;z-index:2}
+  h1{font-size:18px;margin:0}
+  main{max-width:760px;margin:0 auto;padding:12px}
+  .cat{margin:18px 0 8px;font-size:16px}
+  .item{background:#fff;border:1px solid #e8e0d2;border-radius:10px;padding:10px 12px;margin-bottom:8px;display:flex;justify-content:space-between;gap:10px;align-items:center}
+  .item .name{font-weight:700}.item .desc{font-size:12px;color:#777}
+  .qty button{width:32px;height:32px;border-radius:8px;border:1px solid #ccc;background:#fff;font-size:16px}
+  .card{background:#fff;border:1px solid #e8e0d2;border-radius:10px;padding:12px;margin-top:16px}
+  label{display:block;font-size:13px;margin:8px 0 4px}
+  input,select,textarea{width:100%;padding:9px;border:1px solid #ccc;border-radius:8px;box-sizing:border-box}
+  .mods{font-size:12px;color:#555;margin-top:6px}
+  .mods label{display:inline-block;margin:2px 0 2px 10px}
+  button.order{background:#b4551d;color:#fff;border:0;border-radius:10px;padding:12px;width:100%;font-size:16px;margin-top:12px}
+  .err{color:#b00020}.ok{color:#1b7a43}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<header><h1 id="title">الطلب الأونلاين</h1><span id="hours" class="desc"></span></header>
+<main>
+  <div id="menu">جارٍ تحميل المنيو…</div>
+  <form id="form" class="card hidden">
+    <div><b>بيانات الطلب</b></div>
+    <label>الاسم<input id="customerName" required minlength="2"></label>
+    <label>رقم الموبايل<input id="phone" required dir="ltr"></label>
+    <label>نوع الطلب<select id="mode"></select></label>
+    <div id="deliveryBox" class="hidden">
+      <label>العنوان<textarea id="address" rows="2"></textarea></label>
+      <label>المنطقة<select id="zone"></select></label>
+    </div>
+    <label>ملاحظات<textarea id="notes" rows="2"></textarea></label>
+    <div id="total"></div>
+    <button class="order" type="submit">تأكيد الطلب</button>
+    <p id="msg"></p>
+  </form>
+</main>
+<script src="/api/v1/public/cloud-orders-assets/app.js"></script>
+</body>
+</html>

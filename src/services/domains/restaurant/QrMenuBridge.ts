@@ -1,5 +1,7 @@
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { QrMenuService, type QrOrderItemInput, type OnlineOrderInput } from './QrMenuService';
+import { notifyRestaurantKdsUpdate } from './restaurantEvents';
+import { startCloudOrderRelay, type RunningCloudRelay } from './CloudOrderRelayService';
 
 /**
  * QrMenuBridge — connects the local HTTP server (Electron main process) to
@@ -15,6 +17,15 @@ interface QrMenuRequest {
 }
 
 let started = false;
+let activeQrService: QrMenuService | null = null;
+let cloudRelay: RunningCloudRelay | null = null;
+
+/** (Re)starts the outbound cloud-order relay for the configured slug, if any. */
+function restartCloudRelay(): void {
+  cloudRelay?.stop();
+  cloudRelay = null;
+  if (activeQrService) cloudRelay = startCloudOrderRelay(activeQrService);
+}
 
 /** Alerts staff (desktop notification + in-app event) that an online order is waiting for confirmation. */
 function notifyOnlineOrder(ref: string, total: number): void {
@@ -37,6 +48,8 @@ export function initQrMenuBridge(): void {
   started = true;
 
   const service = new QrMenuService();
+  activeQrService = service;
+  restartCloudRelay();
   const respond = api.respond;
   api.onRequest(async (req: QrMenuRequest) => {
     try {
@@ -53,6 +66,9 @@ export function initQrMenuBridge(): void {
             guestPhone: payload.guestPhone as string | undefined,
             guestCount: payload.guestCount as number | undefined,
           });
+          // A KDS window on this same device must show the QR order now, not
+          // on its next polling tick.
+          notifyRestaurantKdsUpdate('ORDER_CREATED');
           break;
         case 'orderStatus':
           data = service.getOrderStatus(String(payload.token ?? ''), String(payload.orderNumber ?? ''));
@@ -72,6 +88,7 @@ export function initQrMenuBridge(): void {
           const created = service.createOnlineOrder(payload as unknown as OnlineOrderInput);
           data = created;
           notifyOnlineOrder(created.ref, created.total);
+          notifyRestaurantKdsUpdate('ORDER_CREATED');
           break;
         }
         case 'onlineOrderStatus':
@@ -95,6 +112,7 @@ const QR_SETTINGS_KEYS = [
   'restaurant.qr_enabled',
   'restaurant.online_enabled',
   'restaurant.qr_port',
+  'restaurant.qr_proxy_secret',
 ] as const;
 
 /** Pushes the persisted QR settings to the main-process HTTP server. */
@@ -114,7 +132,11 @@ export async function pushQrMenuConfig(): Promise<void> {
       // both the table QR menus and the online-order page.
       enabled: map.get('restaurant.qr_enabled') !== '0' || map.get('restaurant.online_enabled') !== '0',
       port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : 47823,
+      // Trusted-proxy secret (empty = LAN-only). Held by the main process in memory.
+      proxySecret: map.get('restaurant.qr_proxy_secret') ?? '',
     });
+    // Slug may have just been set/changed: (re)start the outbound cloud relay.
+    restartCloudRelay();
   } catch {
     // Database not ready yet — configuration is retried after login/db init.
   }

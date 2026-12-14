@@ -26,10 +26,27 @@ const PLATFORM_MODULE_TO_REGISTRY_IDS = {
   projects: ['projects'],
   manufacturing: ['manufacturing'],
   documents: ['documents'],
+  restaurant: ['restaurant'],
+  operations: ['operations'],
+  approvals: ['approvals'],
+  branches: ['branches'],
+  warehouses: ['warehouses'],
 };
 
-/** Registry modules that have no platform catalog counterpart stay untouched. */
-const UNMAPPED_REGISTRY_IDS = ['operations', 'approvals'];
+/**
+ * Registry ids that have no platform code of their own: the optional restaurant
+ * add-ons. They follow `restaurant` and are enabled per tenant, so a plan never
+ * grants them directly.
+ */
+const UNMAPPED_REGISTRY_IDS = [
+  'restaurant_reservations',
+  'restaurant_delivery',
+  'restaurant_delivery_dispatch',
+  'restaurant_crm',
+  'restaurant_loyalty',
+  'restaurant_coupons',
+  'restaurant_feedback',
+];
 
 /**
  * Translate platform module codes to tenant registry module ids.

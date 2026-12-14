@@ -4,11 +4,40 @@ import { DB_STORAGE_KEY } from './constants';
 import type { IdleCallbackHost } from './constants';
 import type { DatabaseManagerInternals } from './internals';
 import { importAsyncService } from './asyncApi';
+import {
+  appendJournalRecordSync,
+  journalBytesApprox,
+  JOURNAL_CHECKPOINT_BYTES,
+  scheduleJournalTruncate,
+  stampSnapshotSeq,
+  type JournalStatement,
+} from './journal';
 import { deleteBrowserSnapshot, getBrowserSnapshotEncryptionState, writeBrowserSnapshot } from './storage';
 import { persistenceErrorMessage } from './utils';
+import { maybeRunRetentionPrune } from './retention';
 
 const SLOW_SNAPSHOT_EXPORT_THRESHOLD_MS = 500;
 const SLOW_SNAPSHOT_PERSIST_THRESHOLD_MS = 10000;
+const LARGE_SNAPSHOT_WARN_BYTES = 20 * 1024 * 1024;
+const LARGE_SNAPSHOT_WARN_INTERVAL_MS = 60 * 60 * 1000;
+
+let lastSnapshotBytes = 0;
+let lastLargeSnapshotWarnAtMs = 0;
+
+/** Tracks snapshot size for status reporting and warns (throttled) when the
+ *  database grows past the size where full exports start hurting: every LAN
+ *  replica pull and every financial persist serializes these bytes. */
+function noteSnapshotSize(bytes: number): void {
+  lastSnapshotBytes = bytes;
+  const now = Date.now();
+  if (bytes >= LARGE_SNAPSHOT_WARN_BYTES && now - lastLargeSnapshotWarnAtMs >= LARGE_SNAPSHOT_WARN_INTERVAL_MS) {
+    lastLargeSnapshotWarnAtMs = now;
+    console.warn('[performance] Database snapshot is large; older rows should be archived to a separate file', JSON.stringify({
+      bytes,
+      mb: Math.round((bytes / (1024 * 1024)) * 10) / 10,
+    }));
+  }
+}
 
 /**
  * Snapshot export, debounced/idle saving, serialized persistence to the
@@ -37,6 +66,10 @@ export function scheduleDebouncedSave(host: DatabaseManager, delayMs = 3000): vo
     if (typeof idleHost.requestIdleCallback === 'function') {
       h.idleSaveHandle = idleHost.requestIdleCallback(() => {
         h.idleSaveHandle = null;
+        // Housekeeping shares this idle slot: prune expired operational rows
+        // (and reclaim free pages when warranted) BEFORE the export so the
+        // snapshot that reaches disk — and every replica — is smaller.
+        maybeRunRetentionPrune(host);
         saveToStorage(host);
       }, { timeout: 10000 });
     } else {
@@ -45,6 +78,7 @@ export function scheduleDebouncedSave(host: DatabaseManager, delayMs = 3000): vo
       // we start the synchronous multi-megabyte db.export().
       h.idleSaveTimer = setTimeout(() => {
         h.idleSaveTimer = null;
+        maybeRunRetentionPrune(host);
         saveToStorage(host);
       }, 300);
     }
@@ -104,6 +138,9 @@ async function performSaveToStorage(host: DatabaseManager): Promise<void> {
   // The worker is kept in sync via statement forwarding, so its snapshot is
   // identical to the main one. Any failure falls back to the main-thread
   // export so persistence never depends on the worker being healthy.
+  // Stamp the snapshot sequence INSIDE the bytes about to be exported so
+  // journal replay can skip exactly what this snapshot already contains.
+  stampSnapshotSeq(host);
   const requestedSeq = h.mutationSeq;
   try {
     const service = await importAsyncService();
@@ -152,6 +189,7 @@ async function performSaveToStorage(host: DatabaseManager): Promise<void> {
  */
 function persist(host: DatabaseManager, snapshot: Uint8Array, seq: number): void {
   const h = host as unknown as DatabaseManagerInternals;
+  noteSnapshotSize(snapshot.byteLength);
   h.pendingSnapshot = { bytes: snapshot, seq };
   if (h.isPersisting) return;
   h.isPersisting = true;
@@ -207,6 +245,9 @@ async function persistSnapshot(host: DatabaseManager, snapshot: Uint8Array, seq:
     if (persistSucceeded && h.mutationSeq === h.lastSnapshotSeq) {
       h.dirtySinceLastSave = false;
     }
+    // The durable snapshot now covers journal records up to its sequence:
+    // drop them (crash-safe — replay also filters by the in-snapshot stamp).
+    if (persistSucceeded) scheduleJournalTruncate(seq);
     const durationMs = Math.max(0, performance.now() - persistStartedAt);
     if (durationMs >= SLOW_SNAPSHOT_PERSIST_THRESHOLD_MS) {
       console.warn('[performance] Slow database snapshot persistence', JSON.stringify({
@@ -318,31 +359,35 @@ export function getPersistenceStatus(host: DatabaseManager): {
   encryption?: 'encrypted-at-rest' | 'plaintext' | 'file-encrypted' | 'unknown';
   error?: string;
   code?: string;
+  /** Size of the most recent snapshot export, when one has been produced. */
+  snapshotBytes?: number;
 } {
   const h = host as unknown as DatabaseManagerInternals;
-  if (h.lastPersistError) return { status: 'error', error: h.lastPersistError, code: h.lastPersistErrorCode || 'DATABASE_PERSIST_FAILED' };
-  if (h.storageBackend === 'none') return { status: 'unavailable' };
+  const size = lastSnapshotBytes > 0 ? { snapshotBytes: lastSnapshotBytes } : {};
+  if (h.lastPersistError) return { status: 'error', error: h.lastPersistError, code: h.lastPersistErrorCode || 'DATABASE_PERSIST_FAILED', ...size };
+  if (h.storageBackend === 'none') return { status: 'unavailable', ...size };
   if (h.debounceSaveTimer || h.idleSaveHandle !== null || h.idleSaveTimer !== null || h.isPersisting || h.pendingSnapshot || h.saveInProgress) {
-    return { status: 'saving' };
+    return { status: 'saving', ...size };
   }
   if (h.storageBackend === 'file') {
-    return { status: 'saved', encryption: 'file-encrypted' };
+    return { status: 'saved', encryption: 'file-encrypted', ...size };
   }
   if (h.storageBackend === 'localStorage') {
-    return { status: 'unencrypted', encryption: 'plaintext' };
+    return { status: 'unencrypted', encryption: 'plaintext', ...size };
   }
   if (h.storageBackend === 'indexedDB') {
     // IndexedDB snapshots are AES-GCM ciphertext whenever the Web Crypto
     // key is available; only report 'unencrypted' when we actually wrote or
     // read a plaintext snapshot.
     return getBrowserSnapshotEncryptionState() === true
-      ? { status: 'saved', encryption: 'encrypted-at-rest' }
+      ? { status: 'saved', encryption: 'encrypted-at-rest', ...size }
       : {
           status: 'unencrypted',
           encryption: getBrowserSnapshotEncryptionState() === false ? 'plaintext' : 'unknown',
+          ...size,
         };
   }
-  return { status: 'saved', encryption: 'unknown' };
+  return { status: 'saved', encryption: 'unknown', ...size };
 }
 
 /**
@@ -352,9 +397,40 @@ export function getPersistenceStatus(host: DatabaseManager): {
  * executeFinancialTransaction; any failure throws so the caller never sees
  * a successful result for a write that is not on disk.
  */
-export function persistSnapshotSynchronously(host: DatabaseManager): void {
+export function persistSnapshotSynchronously(host: DatabaseManager, journalStatements?: JournalStatement[]): void {
   const h = host as unknown as DatabaseManagerInternals;
+  // Nothing changed since the last completed snapshot: disk already holds
+  // exactly this database image, so re-exporting the whole file (O(db size)
+  // on the UI thread) would be pure waste — e.g. a financial transaction
+  // whose callback only read rows. In-flight or failed persists leave
+  // dirtySinceLastSave set, so this guard can never skip needed work.
+  if (!h.dirtySinceLastSave && h.mutationSeq === h.lastSnapshotSeq) return;
+  // The transaction wrote nothing (collector captured no statements): this
+  // commit has nothing to make durable. Earlier state is already covered by
+  // the snapshot and/or journal, so neither path needs to run.
+  if (journalStatements && journalStatements.length === 0) return;
   const fileApi = typeof window !== 'undefined' ? window.ceramisys?.db : undefined;
+
+  // Preferred durable path: append only this transaction's statements to the
+  // encrypted journal (fsynced in main) instead of exporting the whole DB.
+  // The snapshot stays stale until the next checkpoint (threshold/flush),
+  // which is safe because startup replays journal records past the stamp.
+  if (journalStatements?.length && typeof fileApi?.journalAppendSync === 'function') {
+    const recordSeq = h.mutationSeq;
+    if (appendJournalRecordSync({ v: 1, seq: recordSeq, statements: journalStatements })) {
+      h.lastSyncPersistedSeq = recordSeq;
+      h.storageBackend = 'file';
+      h.lastPersistError = null;
+      h.lastPersistErrorCode = null;
+      if (journalBytesApprox() > JOURNAL_CHECKPOINT_BYTES) {
+        saveToStorage(host, true);
+        if (h.dirtySinceLastSave) host.scheduleDebouncedSave(0);
+      }
+      return;
+    }
+    // Journal append failed: fall through to the full-snapshot path below,
+    // which durably captures this transaction before acknowledging it.
+  }
   if (typeof fileApi?.saveSync !== 'function' || !h.db) {
     // No synchronous durable channel (browser build, tests, older Electron
     // preload): degrade to the immediate async persist. Durability is then
@@ -365,7 +441,9 @@ export function persistSnapshotSynchronously(host: DatabaseManager): void {
     return;
   }
 
+  stampSnapshotSeq(host);
   const snapshot = exportSnapshot(host);
+  noteSnapshotSize(snapshot.byteLength);
   const seq = h.mutationSeq;
   h.lastSnapshotSeq = seq;
 
@@ -411,6 +489,7 @@ export function persistSnapshotSynchronously(host: DatabaseManager): void {
     h.migratedLegacyStorage = false;
   }
   h.dirtySinceLastSave = false;
+  scheduleJournalTruncate(seq);
 }
 
 export function exportSnapshot(host: DatabaseManager): Uint8Array {

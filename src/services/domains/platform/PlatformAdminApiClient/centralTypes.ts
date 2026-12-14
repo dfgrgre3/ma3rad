@@ -563,7 +563,6 @@ export interface CentralIntegrationProviderRow {
 
 /** GET/PUT /admin/integrations/providers payloads. */
 export interface CentralIntegrationProviders {
-  payments: CentralIntegrationProviderRow[];
   sms: CentralIntegrationProviderRow[];
   [key: string]: any;
 }

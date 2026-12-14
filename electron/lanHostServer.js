@@ -27,6 +27,9 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const zlib = require('zlib');
+const { promisify } = require('util');
+const gzipAsync = promisify(zlib.gzip);
 const lanTls = require('./lanTls');
 const lanSecrets = require('./lanSecrets');
 
@@ -39,6 +42,9 @@ const PAIRING_TTL_MS = 5 * 60 * 1000;
 const PAIR_ATTEMPTS_PER_MINUTE = 10;
 const RPC_PER_MINUTE = 600;
 const MAX_QUEUE_LENGTH = 200;
+/** Snapshots larger than this are gzip-compressed in the main process before
+ *  crossing Wi-Fi (SQLite images compress ~3-5x); smaller ones stay raw. */
+const SNAPSHOT_COMPRESS_MIN_BYTES = 64 * 1024;
 const REGISTRY_FILE = 'lan-host-devices.json';
 
 let server = null;
@@ -51,8 +57,7 @@ let identity = null;
 let registry = { devices: [] }; // [{ id, name, deviceCode, secret, createdAt, lastSeenAt, revoked }]
 let hostName = os.hostname();
 let requestSeq = 0;
-let queueTail = Promise.resolve();
-let queueLength = 0;
+// Serial scheduler state (see pumpQueue below): two FIFO lanes, one runner.
 const pending = new Map();
 const usedNonces = new Map();
 const pairingCodes = new Map(); // code -> expiresAt
@@ -241,15 +246,80 @@ function callRenderer(device, op, payload) {
   });
 }
 
-/** Chains work so only one command touches the database at a time. */
-function enqueue(task) {
-  if (queueLength >= MAX_QUEUE_LENGTH) {
+/**
+ * Serial scheduler: still only ONE command touches the database at a time,
+ * but lightweight reads (ping, restaurantRead.*) jump ahead of queued writes
+ * so a KDS/floor screen never waits behind a burst of billing operations.
+ * Anti-starvation: after 10 consecutive priority picks a queued write runs
+ * next if one is waiting.
+ */
+const priorityQueue = [];
+const normalQueue = [];
+let queueRunning = false;
+let consecutivePriorityPicks = 0;
+// Host-load telemetry (read via getStatus): lets operators see whether the
+// serial renderer queue — not the network — is the evening bottleneck before
+// raising MAX_QUEUE_LENGTH or redesigning the storage engine.
+const queueStats = { enqueued: 0, completed: 0, rejected: 0, peakDepth: 0, maxWaitMs: 0, lastOverloadWarnAt: 0 };
+
+function queueDepth() {
+  return priorityQueue.length + normalQueue.length + (queueRunning ? 1 : 0);
+}
+
+function pumpQueue() {
+  if (queueRunning) return;
+  let entry;
+  if (priorityQueue.length && normalQueue.length && consecutivePriorityPicks >= 10) {
+    entry = normalQueue.shift();
+    consecutivePriorityPicks = 0;
+  } else if (priorityQueue.length) {
+    entry = priorityQueue.shift();
+    consecutivePriorityPicks += 1;
+  } else if (normalQueue.length) {
+    entry = normalQueue.shift();
+    consecutivePriorityPicks = 0;
+  }
+  if (!entry) return;
+  queueRunning = true;
+  const waitMs = Date.now() - (entry.enqueuedAt || Date.now());
+  if (waitMs > queueStats.maxWaitMs) queueStats.maxWaitMs = waitMs;
+  Promise.resolve().then(entry.task).then(entry.resolve, entry.reject).finally(() => {
+    queueStats.completed += 1;
+    queueRunning = false;
+    pumpQueue();
+  });
+}
+
+function enqueue(task, priority = false) {
+  if (queueDepth() >= MAX_QUEUE_LENGTH) {
+    queueStats.rejected += 1;
     return Promise.reject(Object.assign(new Error('الجهاز الرئيسي مشغول — أعد المحاولة.'), { status: 503 }));
   }
-  queueLength += 1;
-  const run = queueTail.then(task, task);
-  queueTail = run.catch(() => undefined).finally(() => { queueLength -= 1; });
-  return run;
+  queueStats.enqueued += 1;
+  const depth = queueDepth() + 1;
+  if (depth > queueStats.peakDepth) queueStats.peakDepth = depth;
+  // Throttled tripwire: a queue living near the cap means the single Host
+  // renderer (sql.js writes + full-snapshot persists) is saturated.
+  if (depth >= 150 && Date.now() - queueStats.lastOverloadWarnAt > 60000) {
+    queueStats.lastOverloadWarnAt = Date.now();
+    console.warn(`[lan-host] queue overload risk: depth=${depth} peak=${queueStats.peakDepth} rejected=${queueStats.rejected} maxWaitMs=${queueStats.maxWaitMs}`);
+  }
+  return new Promise((resolve, reject) => {
+    (priority ? priorityQueue : normalQueue).push({ task, resolve, reject, enqueuedAt: Date.now() });
+    pumpQueue();
+  });
+}
+
+function getQueueStats() {
+  return {
+    depth: queueDepth(),
+    maxQueueLength: MAX_QUEUE_LENGTH,
+    enqueued: queueStats.enqueued,
+    completed: queueStats.completed,
+    rejected: queueStats.rejected,
+    peakDepth: queueStats.peakDepth,
+    maxWaitMs: queueStats.maxWaitMs,
+  };
 }
 
 function handleRendererResponse(_event, payload) {
@@ -345,7 +415,24 @@ async function handleRpc(req, res, ip) {
     return sendJson(res, 400, { error: 'عملية غير صالحة.' });
   }
   try {
-    const data = await enqueue(() => callRenderer(device, op, body.payload ?? {}));
+    const isRead = op === 'ping' || op.startsWith('restaurantRead.');
+    let data = await enqueue(() => callRenderer(device, op, body.payload ?? {}), isRead);
+    // Compress whole-database snapshots here (main process, off the renderer
+    // thread) — joins/heals after an outage move the full DB to every device.
+    if (op === 'db.snapshot' && data && typeof data.base64 === 'string') {
+      try {
+        const raw = Buffer.from(data.base64, 'base64');
+        if (raw.length > SNAPSHOT_COMPRESS_MIN_BYTES) {
+          const compressed = await gzipAsync(raw);
+          data = {
+            ...data,
+            base64: compressed.toString('base64'),
+            encoding: 'gzip',
+            size: typeof data.size === 'number' ? data.size : raw.length,
+          };
+        }
+      } catch { /* fall through with the uncompressed payload */ }
+    }
     return sendJson(res, 200, { ok: true, data });
   } catch (error) {
     return sendJson(res, error.status || 422, { ok: false, error: error.message || 'تعذر تنفيذ العملية.' });
@@ -439,7 +526,8 @@ function getStatus() {
     addresses: lanAddresses(),
     error: serverError,
     devices: registry.devices.map(publicDevice),
-    queueLength,
+    queueLength: queueDepth(),
+    queueStats: getQueueStats(),
     fingerprint: getIdentity().fingerprint,
   };
 }
@@ -503,6 +591,7 @@ function register({ ipcMain, getWebContents: getWebContentsFn, userDataDir, safe
 module.exports = {
   register,
   getStatus,
+  getQueueStats,
   createPairingCode,
   revokeDevice,
   computeSignature,

@@ -87,8 +87,8 @@ export function useAppSession(
       if (isChecking) return;
       isChecking = true;
       void import('../../../services/domains/finance/CashierService')
-        .then(({ CashierService }) => {
-          const closedShifts = new CashierService().closeScheduledShifts();
+        .then(async ({ CashierService }) => {
+          const closedShifts = await new CashierService().closeScheduledShifts();
           if (closedShifts.length > 0) {
             window.dispatchEvent(new CustomEvent('cash-shift-auto-closed', { detail: closedShifts }));
           }

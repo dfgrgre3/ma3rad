@@ -8,34 +8,53 @@
 </head>
 <body>
   <!-- Login view -->
-  <section id="login-view" class="login-wrap">
-    <form id="login-form" class="login-card">
-      <div class="brand">
-        <div class="brand-mark">C</div>
-        <div>
-          <h1>بوابة سلسلة المطاعم</h1>
-          <p>متابعة الفروع والمنيو والوصفات المنشورة من المقرّ الرئيسي — للعرض فقط</p>
+  <main id="login-view" class="login-wrap">
+    <div class="login-shell">
+      <aside class="login-story" aria-label="نبذة عن البوابة">
+        <div class="story-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><path d="M24 6 39 14v16L24 42 9 30V14Z"/><path d="M24 6v36M9 14l30 16M39 14 9 30"/></svg>
         </div>
-      </div>
-      <label class="field">
-        <span>مفتاح الوصول الخاص بالمنشأة (API Key)</span>
-        <input id="api-key-input" type="password" dir="ltr" autocomplete="current-password"
-               placeholder="pk_…" required />
-      </label>
-      <div id="login-error" class="alert alert-error" hidden></div>
-      <button type="submit" class="btn btn-primary btn-block" id="login-btn">دخول البوابة</button>
-      <p class="hint">
-        المفتاح يُنشأ من لوحة منصة CeramiSys (ملف العميل ← مفاتيح API) مرة واحدة،
-        ويُحفظ في متصفحك فقط. لا يمنح المفتاح أي صلاحية كتابة أو نشر.
-      </p>
-    </form>
-  </section>
+        <div>
+          <p class="eyebrow">CERAMISYS · CHAIN CONTROL</p>
+          <h1>صورة تشغيلية واضحة<br>لكل فروعك.</h1>
+          <p class="story-copy">متابعة لحظية لبيانات المطعم والأجهزة والأحداث من مقرّ السلسلة، دون صلاحيات تعديل أو نشر.</p>
+        </div>
+        <div class="story-status"><span></span> بوابة عرض آمنة ومؤمّنة</div>
+      </aside>
+      <form id="login-form" class="login-card" aria-labelledby="login-heading">
+        <div class="login-heading">
+          <div class="brand-mark" aria-hidden="true">C</div>
+          <div>
+            <p class="eyebrow">بوابة سلسلة المطاعم</p>
+            <h2 id="login-heading">تسجيل الدخول</h2>
+          </div>
+        </div>
+        <label class="field" for="api-key-input">
+          <span>مفتاح الوصول الخاص بالمنشأة</span>
+          <div class="password-field">
+            <input id="api-key-input" type="password" dir="ltr" autocomplete="current-password"
+                   placeholder="pk_••••••••" required aria-describedby="key-hint" />
+            <button type="button" id="toggle-key-btn" class="password-toggle" aria-label="إظهار المفتاح"
+                    aria-controls="api-key-input" aria-pressed="false">إظهار</button>
+          </div>
+        </label>
+        <div id="login-error" class="alert alert-error" role="alert" hidden></div>
+        <button type="submit" class="btn btn-primary btn-block" id="login-btn">
+          <span>دخول البوابة</span>
+        </button>
+        <p class="hint" id="key-hint">
+          يُنشأ المفتاح من لوحة CeramiSys ويُحفظ في متصفحك فقط.
+          صلاحية الدخول للعرض ولا تسمح بأي تغيير أو نشر.
+        </p>
+      </form>
+    </div>
+  </main>
 
   <!-- App view -->
   <div id="app-view" class="app" hidden>
     <header class="topbar">
       <div class="brand brand-sm">
-        <div class="brand-mark">C</div>
+        <div class="brand-mark" aria-hidden="true">C</div>
         <div>
           <div class="brand-title">بوابة سلسلة المطاعم</div>
           <div class="brand-sub" id="tenant-sub">—</div>
@@ -43,22 +62,44 @@
       </div>
       <div class="topbar-actions">
         <span id="readonly-badge" class="badge badge-info">عرض فقط</span>
-        <button type="button" class="btn btn-ghost" id="refresh-btn">تحديث</button>
-        <button type="button" class="btn btn-ghost" id="logout-btn">تسجيل الخروج</button>
+        <button type="button" class="icon-btn" id="refresh-btn" aria-label="تحديث البيانات" title="تحديث البيانات">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5"/><path d="M6.1 9A7 7 0 0 1 18 6l2 5M18 15a7 7 0 0 1-12 3l-2-5"/></svg>
+          <span class="action-label">تحديث</span>
+        </button>
+        <button type="button" class="icon-btn" id="logout-btn" aria-label="تسجيل الخروج" title="تسجيل الخروج">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h5M14 8l4 4-4 4M8 12h10"/></svg>
+          <span class="action-label">خروج</span>
+        </button>
       </div>
     </header>
 
-    <nav class="tabs" id="tabs">
-      <button type="button" class="tab active" data-tab="dashboard">لوحة المعلومات</button>
-      <button type="button" class="tab" data-tab="data">بيانات المطعم والفروع</button>
-      <button type="button" class="tab" data-tab="devices">الأجهزة</button>
-      <button type="button" class="tab" data-tab="events">أحداث المزامنة</button>
-    </nav>
+    <div class="app-layout">
+      <nav class="tabs" id="tabs" role="tablist" aria-label="أقسام البوابة">
+        <button type="button" class="tab active" data-tab="dashboard" role="tab" aria-selected="true" aria-controls="tab-dashboard" aria-current="page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4v9Zm10 7h6v-9h-6v9ZM4 20h6v-3H4v3Zm10-13h6V4h-6v3Z"/></svg><span>لوحة المعلومات</span>
+        </button>
+        <button type="button" class="tab" data-tab="data" role="tab" aria-selected="false" aria-controls="tab-data">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 9h16M8 5v14"/></svg><span>بيانات المطعم والفروع</span>
+        </button>
+        <button type="button" class="tab" data-tab="devices" role="tab" aria-selected="false" aria-controls="tab-devices">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M10 7h4M11 18h2"/></svg><span>الأجهزة</span>
+        </button>
+        <button type="button" class="tab" data-tab="events" role="tab" aria-selected="false" aria-controls="tab-events">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg><span>أحداث المزامنة</span>
+        </button>
+        <button type="button" class="tab" data-tab="account" role="tab" aria-selected="false" aria-controls="tab-account">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7v5c0 5 3.4 8 8 9 4.6-1 8-4 8-9V7l-8-4Z"/><path d="m9 12 2 2 4-4"/></svg><span>الاشتراك والرخص</span>
+        </button>
+      </nav>
 
-    <main>
-      <div id="global-error" class="alert alert-error" hidden></div>
+      <main>
+        <div id="global-error" class="alert alert-error" role="alert" aria-live="assertive" hidden></div>
 
-      <section id="tab-dashboard" class="tab-panel">
+      <section id="tab-dashboard" class="tab-panel" role="tabpanel" aria-label="لوحة المعلومات" tabindex="0">
+        <header class="section-heading">
+          <div><p class="eyebrow">نظرة تشغيلية</p><h1>لوحة المعلومات</h1></div>
+          <span class="last-updated" id="dashboard-updated">تحديث تلقائي كل دقيقة</span>
+        </header>
         <div class="kpi-grid">
           <div class="kpi"><span class="kpi-label">إجمالي السجلات المتزامنة</span><strong id="kpi-records">—</strong></div>
           <div class="kpi"><span class="kpi-label">أحداث مزامنة</span><strong id="kpi-events">—</strong></div>
@@ -78,9 +119,30 @@
             </table>
           </div>
         </div>
+        <div class="dashboard-bottom">
+          <div class="card">
+            <div class="card-heading">
+              <div><h2>أحدث النشاطات</h2><p class="hint">آخر تحديثات المزامنة للمنشأة</p></div>
+            </div>
+            <div id="dashboard-activity" class="activity-list"></div>
+          </div>
+          <div class="card">
+            <div class="card-heading">
+              <div><h2>حالة الاتصالات</h2><p class="hint">حالة المكونات المرتبطة بالبوابة</p></div>
+            </div>
+            <div class="status-grid">
+              <div class="status-item"><span>الخادم المركزي</span><strong id="status-server" class="status-live">متصل</strong></div>
+              <div class="status-item"><span>بيانات المزامنة</span><strong id="status-sync">—</strong></div>
+              <div class="status-item"><span>مفتاح الوصول</span><strong id="status-key">نشط</strong></div>
+            </div>
+          </div>
+        </div>
       </section>
 
-      <section id="tab-data" class="tab-panel" hidden>
+      <section id="tab-data" class="tab-panel" role="tabpanel" aria-label="بيانات المطعم والفروع" tabindex="0" hidden>
+        <header class="section-heading">
+          <div><p class="eyebrow">المنيو والوصفات والمنتجات</p><h1>بيانات المطعم والفروع</h1></div>
+        </header>
         <div class="card">
           <div class="toolbar">
             <label class="field inline">
@@ -95,7 +157,24 @@
               <span>بحث</span>
               <input id="records-search" type="search" placeholder="جزء من المعرف أو محتوى السجل…" />
             </label>
+            <label class="field inline">
+              <span>العملية</span>
+              <select id="operation-filter-select">
+                <option value="">كل العمليات</option>
+                <option value="UPSERT">إضافة أو تحديث</option>
+                <option value="DELETE">حذف</option>
+              </select>
+            </label>
+            <label class="field inline">
+              <span>من تاريخ</span>
+              <input id="records-from-date" type="date" />
+            </label>
+            <label class="field inline">
+              <span>إلى تاريخ</span>
+              <input id="records-to-date" type="date" />
+            </label>
             <button type="button" class="btn btn-primary" id="records-load-btn">تحميل</button>
+            <button type="button" class="btn btn-ghost" id="export-records-btn" disabled>تصدير CSV</button>
           </div>
           <div class="table-wrap">
             <table>
@@ -122,7 +201,10 @@
         </div>
       </section>
 
-      <section id="tab-devices" class="tab-panel" hidden>
+      <section id="tab-devices" class="tab-panel" role="tabpanel" aria-label="الأجهزة" tabindex="0" hidden>
+        <header class="section-heading">
+          <div><p class="eyebrow">حالة الحضور والاتصال</p><h1>الأجهزة</h1></div>
+        </header>
         <div class="card">
           <h2>أجهزة المنشأة المسجلة</h2>
           <div class="table-wrap">
@@ -134,7 +216,10 @@
         </div>
       </section>
 
-      <section id="tab-events" class="tab-panel" hidden>
+      <section id="tab-events" class="tab-panel" role="tabpanel" aria-label="أحداث المزامنة" tabindex="0" hidden>
+        <header class="section-heading">
+          <div><p class="eyebrow">سجل التحديثات الأخير</p><h1>أحداث المزامنة</h1></div>
+        </header>
         <div class="card">
           <h2>أحدث أحداث مزامنة بيانات المطعم</h2>
           <p class="hint">آخر 100 حدث من أحداث أنواع <code>restaurant_*</code> الواصلة للخادم المركزي.</p>
@@ -146,7 +231,33 @@
           </div>
         </div>
       </section>
-    </main>
+
+      <section id="tab-account" class="tab-panel" role="tabpanel" aria-label="الاشتراك والرخص" tabindex="0" hidden>
+        <header class="section-heading">
+          <div><p class="eyebrow">الخطة والصلاحيات والرخص</p><h1>الاشتراك والرخص</h1></div>
+        </header>
+        <div class="account-grid">
+          <div class="card">
+            <h2>تفاصيل الاشتراك</h2>
+            <div id="subscription-details" class="details-grid"></div>
+          </div>
+          <div class="card">
+            <h2>المميزات والصلاحيات الفعلية</h2>
+            <div id="entitlements-list" class="tag-list"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>الرخص الصادرة</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>اسم الرخصة</th><th>الحالة</th><th>الموديولات</th><th>البداية</th><th>النهاية</th></tr></thead>
+              <tbody id="licenses-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      </main>
+    </div>
   </div>
 
   <script src="./app.js"></script>

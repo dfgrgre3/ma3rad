@@ -60,7 +60,7 @@ test('tax rate must match settings unless the actor holds sales.tax.override', a
 
   // Admin bypasses granular grants: an explicit deviating rate is accepted and
   // the backend still computes taxAmount itself.
-  const adminInvoice = sales.createSale(saleDto(productId, customerId, deviatingRate));
+  const adminInvoice = await sales.createSale(saleDto(productId, customerId, deviatingRate));
   const expectedTax = Math.round(600 * deviatingRate) / 100;
   assert.equal(adminInvoice.taxAmount, expectedTax);
   assert.equal(adminInvoice.taxPercentage, deviatingRate);
@@ -80,15 +80,15 @@ test('tax rate must match settings unless the actor holds sales.tax.override', a
   AuthService.setCurrentUser(cashier);
   PermissionService.invalidate(cashier);
 
-  assert.throws(
-    () => sales.createSale(saleDto(productId, customerId, deviatingRate)),
+  await assert.rejects(
+    sales.createSale(saleDto(productId, customerId, deviatingRate)),
     /الضريبة|sales\.tax\.override/,
     'deviating tax rate must be rejected for a cashier'
   );
 
   // The configured default (and an omitted rate) remain allowed.
-  const okInvoice = sales.createSale(saleDto(productId, customerId, configured));
+  const okInvoice = await sales.createSale(saleDto(productId, customerId, configured));
   assert.equal(okInvoice.taxAmount, Math.round(600 * configured) / 100);
-  const omittedInvoice = sales.createSale(saleDto(productId, customerId));
+  const omittedInvoice = await sales.createSale(saleDto(productId, customerId));
   assert.equal(omittedInvoice.taxPercentage, configured, 'omitted rate falls back to the configured default');
 });

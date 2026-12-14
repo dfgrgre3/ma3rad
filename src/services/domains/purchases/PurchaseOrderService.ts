@@ -149,7 +149,7 @@ export class PurchaseOrderService {
   }
 
   /** Create a new DRAFT order copying this order's supplier/items/totals. */
-  public duplicateOrder(id: string): PurchaseOrderRow {
+  public async duplicateOrder(id: string): Promise<PurchaseOrderRow> {
     const source = this.getOrderById(id);
     if (!source) throw new Error('أمر الشراء غير موجود.');
     return this.createOrder({
@@ -217,7 +217,7 @@ export class PurchaseOrderService {
   }
 
   /** Edit a DRAFT order: header fields and the full item list are replaced. */
-  public updateOrder(id: string, dto: CreatePurchaseOrderDTO): PurchaseOrderRow {
+  public async updateOrder(id: string, dto: CreatePurchaseOrderDTO): Promise<PurchaseOrderRow> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.orders.update');
     if (!dto.supplierId) throw new Error('يجب اختيار المورد.');
@@ -228,7 +228,7 @@ export class PurchaseOrderService {
     if (!current) throw new Error('أمر الشراء غير موجود.');
     if (current.status !== 'DRAFT') throw new Error('لا يمكن تعديل أمر الشراء إلا وهو مسودة.');
 
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       const { prepared, subtotal } = this.prepareLines(db, lines);
       const discount = round2(dto.discountAmount || 0);
       const tax = round2(dto.taxAmount || 0);
@@ -259,7 +259,7 @@ export class PurchaseOrderService {
     });
   }
 
-  public createOrder(dto: CreatePurchaseOrderDTO): PurchaseOrderRow {
+  public async createOrder(dto: CreatePurchaseOrderDTO): Promise<PurchaseOrderRow> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.orders.create');
     if (!dto.supplierId) throw new Error('يجب اختيار المورد.');
@@ -270,7 +270,7 @@ export class PurchaseOrderService {
     const orderId = `po_${uuidv4().substring(0, 8)}`;
     const today = localDateString();
 
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       const orderNumber = db.nextNumber('PO');
       const { prepared, subtotal } = this.prepareLines(db, lines);
 
@@ -311,7 +311,7 @@ export class PurchaseOrderService {
     });
   }
 
-  public updateStatus(id: string, status: PurchaseOrderStatus): void {
+  public async updateStatus(id: string, status: PurchaseOrderStatus): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.orders.update');
     const order = this.db.query<any>(`SELECT status FROM purchase_orders WHERE id = ?`, [id])[0];
@@ -320,7 +320,7 @@ export class PurchaseOrderService {
     if (order.status === 'CANCELLED') throw new Error('أمر الشراء ملغي.');
     if (status === 'RECEIVED') throw new Error('استخدم زر الاستلام لترحيل الفاتورة تلقائيًا.');
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(`UPDATE purchase_orders SET status = ? WHERE id = ?`, [status, id]);
       db.run(`
         INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
@@ -330,14 +330,14 @@ export class PurchaseOrderService {
     });
   }
 
-  public receiveOrder(id: string): PurchaseInvoice {
+  public async receiveOrder(id: string): Promise<PurchaseInvoice> {
     const order = this.getOrderById(id);
     if (!order) throw new Error('أمر الشراء غير موجود.');
     return this.receiveQuantities(id, Object.fromEntries(order.items.map((item) => [item.id, round2(item.quantityM2 - item.receivedM2)])));
   }
 
   /** Post only quantities physically received; stock, invoice and receipt history commit atomically. */
-  public receiveQuantities(id: string, requested: Record<string, number>, notes = ''): PurchaseInvoice {
+  public async receiveQuantities(id: string, requested: Record<string, number>, notes = ''): Promise<PurchaseInvoice> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.orders.create');
     const order = this.getOrderById(id);
@@ -354,14 +354,14 @@ export class PurchaseOrderService {
     const remainingValue = order.items.reduce((sum, item) => sum + Math.max(0, item.quantityM2 - item.receivedM2) * item.unitCost, 0);
     const receiptValue = lines.reduce((sum, line) => sum + line.quantity * line.item.unitCost, 0);
     const ratio = remainingValue > 0 ? receiptValue / remainingValue : 1;
-    const invoice = this.db.executeFinancialTransaction((db) => {
+    const invoice = await this.db.executeDurableTransaction(async (db) => {
       const prevReceipts = db.query<{ count: number }>(
         `SELECT COUNT(*) AS count FROM purchase_order_receipts WHERE purchase_order_id = ?`,
         [id]
       )[0]?.count || 0;
       const receiptInvoiceNumber = prevReceipts > 0 ? `${order.orderNumber}-R${prevReceipts + 1}` : order.orderNumber;
 
-      const created = new PurchaseService().createPurchase({
+      const created = await new PurchaseService().createPurchase({
         supplierId: order.supplierId,
         supplierInvoiceNumber: receiptInvoiceNumber,
         isNoNumberSupplier: true,
@@ -411,19 +411,19 @@ export class PurchaseOrderService {
       WHERE r.purchase_order_id = ? ORDER BY r.created_at DESC`, [orderId]);
   }
 
-  public updateFollowUp(id: string, expectedDate: string | null, notes: string): void {
+  public async updateFollowUp(id: string, expectedDate: string | null, notes: string): Promise<void> {
     const actor = AuthService.requireAuth(); PermissionService.require(actor, 'purchases.update');
     const order = this.getOrderById(id);
     if (!order || ['RECEIVED','CANCELLED'].includes(order.status)) throw new Error('لا يمكن تحديث متابعة هذا الطلب.');
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(`UPDATE purchase_orders SET expected_date=?,notes=? WHERE id=?`, [expectedDate || null, notes || null, id]);
       db.run(`INSERT INTO audit_logs (id,user_id,user_name,action,module,record_id,old_values,new_values) VALUES (?,?,?,?,?,?,?,?)`,
         [`aud_${uuidv4().slice(0,8)}`,actor.id,actor.fullName,'تحديث متابعة توريد','PURCHASES',id,JSON.stringify({expectedDate:order.expectedDate,notes:order.notes}),JSON.stringify({expectedDate,notes})]);
       new BusinessRecordSyncService(db).capture(db, 'purchase_order', id, 'UPDATE');
     });
   }
-  public cancelOrder(id: string): void {
-    this.updateStatus(id, 'CANCELLED');
+  public async cancelOrder(id: string): Promise<void> {
+    await this.updateStatus(id, 'CANCELLED');
   }
 
   /** Audit trail for the order detail page history tab. */

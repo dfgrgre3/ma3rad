@@ -663,7 +663,7 @@ export class QuotationService {
     return this.getQuotation(id)!;
   }
 
-  public convertToInvoice(id: string, options: ConvertQuotationOptions = {}): SalesInvoice {
+  public async convertToInvoice(id: string, options: ConvertQuotationOptions = {}): Promise<SalesInvoice> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'sales.create');
     const quotation = this.getQuotation(id);
@@ -697,11 +697,11 @@ export class QuotationService {
       ? total
       : round2(Math.min(total, Math.max(0, options.paidAmount || 0)));
 
-    return this.db.executeTransaction(() => {
+    return this.db.executeDurableTransaction(async () => {
       const fresh = this.fetchQuotation(id, actor);
       if (!fresh || fresh.status !== 'PENDING' || fresh.convertedOrderId || fresh.convertedInvoiceId
         || fresh.validUntil < localDateString()) throw new Error('Quotation was already converted or is no longer valid.');
-      const invoice = this.sales.createSale({
+      const invoice = await this.sales.createSale({
         customerId: fresh.customerId,
         warehouseId,
         quotationId: fresh.id,
@@ -744,7 +744,7 @@ export class QuotationService {
       });
       new BusinessRecordSyncService(this.db).capture(this.db, 'sales_quotation', id, 'UPDATE');
       return invoice;
-    }, { immediatePersist: true, durableSync: true });
+    });
   }
 
   public getDefaultWarehouseId(): string | undefined {

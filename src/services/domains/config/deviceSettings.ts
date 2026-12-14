@@ -12,7 +12,7 @@ export const DEVICE_SETTING_PREFIX = 'device.';
 
 /** Settings keys (as used by SettingsService callers) that are stored device-locally. */
 export const DEVICE_LOCAL_SETTING_KEYS: ReadonlySet<string> = new Set([
-  'thermalPrinterName', 'thermalCodepage', 'thermalPaperWidth', 'thermalTransport', 'thermalHost', 'thermalPort',
+  'thermalPrinterName', 'thermalCodepage', 'thermalArabicMode', 'thermalPaperWidth', 'thermalTransport', 'thermalHost', 'thermalPort',
   'barcodePrinterName', 'themeMode',
 ]);
 

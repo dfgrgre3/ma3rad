@@ -148,7 +148,7 @@ export class PurchaseRequestService {
     return items.map((row) => unscaleMoneyRow(row as Record<string, any>, ['estimated_unit_cost']));
   }
 
-  public createRequest(input: {
+  public async createRequest(input: {
     warehouseId?: string;
     branchId?: string;
     neededBy?: string;
@@ -156,7 +156,7 @@ export class PurchaseRequestService {
     notes?: string;
     projectId?: string;
     items: PurchaseRequestItemInput[];
-  }): PurchaseRequest {
+  }): Promise<PurchaseRequest> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.requests.create');
     const items = input.items.filter((i) => i.quantityM2 > 0);
@@ -177,7 +177,7 @@ export class PurchaseRequestService {
     this.branchAccess.requireBranchAccess(branchId, actor);
 
     const id = `prq_${uuidv4().substring(0, 8)}`;
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       const requestNumber = db.nextNumber('PRQ');
       db.run(
         `INSERT INTO purchase_requests (id, request_number, date, branch_id, warehouse_id, requested_by,
@@ -245,13 +245,13 @@ export class PurchaseRequestService {
    * Edit a PENDING request (header + full item list). Only the requester, or a user
    * allowed to approve requests, may edit; approved/closed requests are immutable.
    */
-  public updateRequest(id: string, input: {
+  public async updateRequest(id: string, input: {
     warehouseId?: string;
     neededBy?: string;
     priority?: RequestPriority;
     notes?: string;
     items: PurchaseRequestItemInput[];
-  }): PurchaseRequest {
+  }): Promise<PurchaseRequest> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.requests.create');
     const items = input.items.filter((i) => i.productId && i.quantityM2 > 0);
@@ -269,7 +269,7 @@ export class PurchaseRequestService {
     let branchId: string | null = null;
     if (input.warehouseId) branchId = this.branchAccess.requireWarehouseAccess(input.warehouseId, actor);
 
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE purchase_requests SET warehouse_id = ?, branch_id = COALESCE(?, branch_id), needed_by = ?, priority = ?, notes = ?
          WHERE id = ? AND status = 'PENDING'`,
@@ -294,7 +294,7 @@ export class PurchaseRequestService {
    * Converts an APPROVED request into a real DRAFT purchase order (items, quantities and
    * estimated costs copied, linked through request_id) and marks the request ORDERED.
    */
-  public convertToOrder(id: string, input: { supplierId: string; warehouseId?: string }): PurchaseOrderRow {
+  public async convertToOrder(id: string, input: { supplierId: string; warehouseId?: string }): Promise<PurchaseOrderRow> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.requests.approve');
     PermissionService.require(actor, 'ui.purchases.orders.create');
@@ -307,7 +307,7 @@ export class PurchaseRequestService {
     const items = this.getItems(id);
     if (items.length === 0) throw new Error('الطلب لا يحتوي على أصناف.');
 
-    const order = new PurchaseOrderService().createOrder({
+    const order = await new PurchaseOrderService().createOrder({
       supplierId: input.supplierId,
       warehouseId,
       requestId: id,

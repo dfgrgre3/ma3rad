@@ -197,7 +197,7 @@
 ### `src/config/platformModuleMap.ts`
 
 - **الغرض:** يترجم رموز وحدات الكتالوج في المنصة إلى معرّفات `MODULE_REGISTRY` في التطبيق.
-- **المحتوى:** يعرّف `PLATFORM_MODULE_TO_REGISTRY_IDS` لرموز مثل `sales` و`pos` و`inventory` و`purchases` و`customers` و`crm` و`finance` و`cashier` و`reports` و`hr` و`projects` و`manufacturing` و`documents` و`restaurant`، و`platformCodesToRegistryIds()` التي تُسقط الرموز المجهولة وتعيد معرّفات فريدة. يجب مزامنته مع `central-server/lib/platformModuleMap.js`.
+- **المحتوى:** يعرّف `PLATFORM_MODULE_TO_REGISTRY_IDS` لرموز مثل `sales` و`pos` و`inventory` و`purchases` و`customers` و`crm` و`finance` و`cashier` و`reports` و`hr` و`projects` و`manufacturing` و`documents` و`restaurant` و`operations` و`approvals` و`branches` و`warehouses`، و`platformCodesToRegistryIds()` التي تُسقط الرموز المجهولة وتعيد معرّفات فريدة. الوحدات الفرعية الاختيارية للمطعم (`restaurant_reservations` و`restaurant_delivery` و`restaurant_loyalty` وغيرها) ليس لها رمز منصة مستقل: تتبع `restaurant` وتُفعَّل لكل مستأجر على حدة، وهي مسجّلة في `UNMAPPED_REGISTRY_IDS`. يجب مزامنة هذا الملف مع `central-server/lib/platformModuleMap.js`، وأي رمز جديد في كتالوج المنصة يجب أن يُضاف إلى النسختين وإلا أُسقط بصمت.
 
 ### `src/config/posActivityCopy.ts`
 

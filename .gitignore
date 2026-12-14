@@ -105,8 +105,10 @@ Microsoft/
 docs/ui-audit/manifest.json
 docs/ui-audit/smoke-report.json
 e2e-data/ceramisys-e2e-d0qghf/DevToolsActivePort
-.env.example/
-.env.example/*
-central-server/.env.example
 .vercel
+
+# Environment files: ignore every variant, but keep the example templates.
+# The negations must come after `.env*` because the last matching rule wins.
 .env*
+!.env.example
+!central-server/.env.example

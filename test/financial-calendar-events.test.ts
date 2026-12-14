@@ -52,7 +52,7 @@ test('financial calendar stores scoped events, audited partial payments, and uni
   assert.equal(event.amount, 100);
   assert.equal(event.paidAmount, 0);
 
-  service.recordPayment({
+  await service.recordPayment({
     eventId,
     amount: 35,
     paymentDate: dueDate,
@@ -64,17 +64,17 @@ test('financial calendar stores scoped events, audited partial payments, and uni
 
   const duplicateReference = `PAY-${uuidv4()}`;
   const secondEventId = service.saveEvent({ ...eventInput, title: 'Second receivable', reference: '' });
-  service.recordPayment({ eventId: secondEventId, amount: 10, paymentDate: dueDate, reference: duplicateReference });
-  assert.throws(
-    () => service.recordPayment({ eventId, amount: 10, paymentDate: dueDate, reference: duplicateReference }),
+  await service.recordPayment({ eventId: secondEventId, amount: 10, paymentDate: dueDate, reference: duplicateReference });
+  await assert.rejects(
+    service.recordPayment({ eventId, amount: 10, paymentDate: dueDate, reference: duplicateReference }),
     /مرجع مستخدم/
   );
-  assert.throws(
-    () => service.recordPayment({ eventId, amount: 66, paymentDate: dueDate, reference: `OVER-${uuidv4()}` }),
+  await assert.rejects(
+    service.recordPayment({ eventId, amount: 66, paymentDate: dueDate, reference: `OVER-${uuidv4()}` }),
     /يتجاوز الرصيد/
   );
 
-  service.recordPayment({
+  await service.recordPayment({
     eventId,
     amount: 65,
     paymentDate: dueDate,
@@ -115,7 +115,7 @@ test('financial calendar stores scoped events, audited partial payments, and uni
   assert.ok(sourceInvoice, 'Unpaid invoices should appear in the calendar automatically.');
   assert.equal(sourceInvoice.sourceType, 'SALES_INVOICE');
 
-  service.recordPayment({
+  await service.recordPayment({
     eventId: sourceInvoice.id,
     amount: 40,
     paymentDate: '2099-01-20',

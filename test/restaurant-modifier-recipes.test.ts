@@ -20,7 +20,7 @@ async function setup() {
   AuthService.setCurrentUser(user);
   ModuleRegistryService.setEnabledModules([...MODULE_IDS], user, 'restaurant modifier recipe test');
   if (!db.query(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [user.id]).length) {
-    new CashierService().openShift('cr_main', user.id, 0);
+    await new CashierService().openShift('cr_main', user.id, 0);
   }
   return db;
 }
@@ -77,8 +77,8 @@ test('modifier recipe stores price and stock ingredient and POS billing consumes
   restaurant.updateKitchenStatus(itemId, 'SERVED');
 
   const before = db.query<{ quantity: number }>(`SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE product_id = ?`, [ingredientId])[0].quantity;
-  restaurant.billOrder(order.id, 'CASH');
-  restaurant.billOrder(order.id, 'CASH');
+  await restaurant.billOrder(order.id, 'CASH');
+  await restaurant.billOrder(order.id, 'CASH');
   const after = db.query<{ quantity: number }>(`SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE product_id = ?`, [ingredientId])[0].quantity;
   assert.equal(Number((before - after).toFixed(3)), 0.05);
 });

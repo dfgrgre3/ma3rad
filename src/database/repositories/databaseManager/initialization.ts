@@ -7,6 +7,7 @@ import { DB_STORAGE_KEY } from './constants';
 import type { DatabaseFileApi } from './constants';
 import { applyPerformancePragmas, initializeSqlEngine } from './engine';
 import type { DatabaseManagerInternals } from './internals';
+import { clearJournal, replayJournalFromDisk } from './journal';
 import { markDirty } from './mutationSync';
 import { clearQueryCache } from './queries';
 import { readBrowserSnapshot, writeBrowserSnapshot } from './storage';
@@ -56,6 +57,15 @@ export async function initializeDatabase(host: DatabaseManager): Promise<Databas
     isFreshDatabase,
   }));
   selectStorageBackend(host, fileApi);
+  // Replay journaled financial transactions that landed after this snapshot
+  // (crash/shutdown between journal append and the next checkpoint). This
+  // runs before pre-migration backups/migrations so the recovered state is
+  // exactly the live timeline those steps expect.
+  try {
+    await replayJournalFromDisk(host);
+  } catch (error) {
+    throw await databaseRecoveryError(error);
+  }
   await backupBeforeGrossProfitMigration(host, savedBytes, loadedFromFile, isFreshDatabase, fileApi);
   await backupBeforePendingMigrations(host, savedBytes, loadedFromFile, isFreshDatabase, fileApi);
   // sql.js has copied the database into WASM memory; don't retain the raw
@@ -380,6 +390,7 @@ export async function createFreshAfterRecovery(host: DatabaseManager): Promise<v
   if (!recoveryApi) throw new Error('إنشاء قاعدة جديدة بعد التعذر متاح فقط من تطبيق سطح المكتب.');
   const result = await recoveryApi();
   if (!result?.ok) throw new Error('تعذر أرشفة قاعدة البيانات السابقة قبل إنشاء قاعدة جديدة.');
+  clearJournal(); // sequences belong to the archived timeline only
   h.db = null;
   h.forceFreshAfterRecovery = true;
   h.storageBackend = 'none';

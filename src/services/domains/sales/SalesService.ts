@@ -128,13 +128,17 @@ export class SalesService {
     return fetchInvoiceByIdAsync(this.context(), id);
   }
 
-  public createSale(dto: CreateSaleDTO): SalesInvoice {
+  public async createSale(dto: CreateSaleDTO): Promise<SalesInvoice> {
     ModuleRegistryService.assertModuleEnabled('sales');
-    return createSalesInvoice(this.context(), dto);
+    // Durable async boundary: the invoice transaction itself stays sync
+    // (nested savepoint when a caller already opened a durable one), but the
+    // snapshot export + disk write run through the worker/flush instead of
+    // freezing the caller on a synchronous full-database export.
+    return this.db.executeDurableTransaction(async () => createSalesInvoice(this.context(), dto));
   }
 
   /** Collect a payment against an unpaid/partially-paid invoice (brief §68/§220). */
-  public recordInvoicePayment(
+  public async recordInvoicePayment(
     invoiceId: string,
     amount: number,
     paymentType: PaymentType = 'CASH',
@@ -144,13 +148,14 @@ export class SalesService {
     idempotencyKey?: string,
     paymentDate?: string,
     bankAccountId?: string
-  ): CustomerPayment {
+  ): Promise<CustomerPayment> {
     ModuleRegistryService.assertModuleEnabled('sales');
-    return recordInvoicePaymentEntry(this.context(), invoiceId, amount, paymentType, registerId, shiftId, notes, idempotencyKey, paymentDate, bankAccountId);
+    return this.db.executeDurableTransaction(async () =>
+      recordInvoicePaymentEntry(this.context(), invoiceId, amount, paymentType, registerId, shiftId, notes, idempotencyKey, paymentDate, bankAccountId));
   }
 
   /** Record a mixed collection as separate tender receipts and ledger lines in one transaction. */
-  public recordInvoicePaymentComponents(
+  public async recordInvoicePaymentComponents(
     invoiceId: string,
     components: InvoicePaymentComponent[],
     registerId?: string,
@@ -158,15 +163,16 @@ export class SalesService {
     notes = '',
     idempotencyKey?: string,
     paymentDate?: string,
-  ): CustomerPayment[] {
+  ): Promise<CustomerPayment[]> {
     ModuleRegistryService.assertModuleEnabled('sales');
-    return recordInvoicePaymentComponentsEntry(
-      this.context(), invoiceId, components, registerId, shiftId, notes, idempotencyKey, paymentDate
-    );
+    return this.db.executeDurableTransaction(async () =>
+      recordInvoicePaymentComponentsEntry(
+        this.context(), invoiceId, components, registerId, shiftId, notes, idempotencyKey, paymentDate
+      ));
   }
 
   /** Record one receipt allocated across several open invoices in one transaction. */
-  public recordCustomerPaymentAllocations(
+  public async recordCustomerPaymentAllocations(
     customerId: string,
     allocations: Array<{ invoiceId: string; amount: number }>,
     paymentType: PaymentType = 'CASH',
@@ -177,21 +183,22 @@ export class SalesService {
     shiftId?: string,
     idempotencyKey?: string,
     bankAccountId?: string,
-  ): { groupId: string; total: number; receipts: string[] } {
+  ): Promise<{ groupId: string; total: number; receipts: string[] }> {
     ModuleRegistryService.assertModuleEnabled('sales');
-    return recordCustomerPaymentAllocationsEntry(
-      this.context(),
-      customerId,
-      allocations,
-      paymentType,
-      registerId,
-      date,
-      reference,
-      notes,
-      shiftId,
-      idempotencyKey,
-      bankAccountId,
-    );
+    return this.db.executeDurableTransaction(async () =>
+      recordCustomerPaymentAllocationsEntry(
+        this.context(),
+        customerId,
+        allocations,
+        paymentType,
+        registerId,
+        date,
+        reference,
+        notes,
+        shiftId,
+        idempotencyKey,
+        bankAccountId,
+      ));
   }
 
   public getInvoicePayments(invoiceId: string): CustomerPayment[] {
@@ -204,13 +211,13 @@ export class SalesService {
     return fetchInvoicePaymentsAsync(this.context(), invoiceId);
   }
 
-  public deleteInvoicePayment(paymentId: string): void {
-    deleteInvoicePaymentEntry(this.context(), paymentId);
+  public async deleteInvoicePayment(paymentId: string): Promise<void> {
+    await this.db.executeDurableTransaction(async () => deleteInvoicePaymentEntry(this.context(), paymentId));
   }
 
   // ─── Returns ────────────────────────────────────────────────────────────────
 
-  public returnSale(
+  public async returnSale(
     invoiceId: string,
     returnItems: ReturnRequestItem[],
     refundCash = true,
@@ -223,9 +230,10 @@ export class SalesService {
       idempotencyKey?: string;
       approvalId?: string;
     } = {}
-  ): SalesReturn {
+  ): Promise<SalesReturn> {
     ModuleRegistryService.assertModuleEnabled('sales');
-    return createSaleReturn(this.context(), invoiceId, returnItems, refundCash, performedBy, options);
+    return this.db.executeDurableTransaction(async () =>
+      createSaleReturn(this.context(), invoiceId, returnItems, refundCash, performedBy, options));
   }
 
   /**
@@ -233,7 +241,7 @@ export class SalesService {
    * and sell new items in the same operation. The returned value becomes credit that
    * offsets the new purchase, so the customer's balance nets automatically.
    */
-  public exchangeSale(
+  public async exchangeSale(
     invoiceId: string,
     returnItems: ReturnRequestItem[],
     newItems: CreateSaleDTO['items'],
@@ -245,14 +253,14 @@ export class SalesService {
       discountPercentage?: number;
       taxPercentage?: number;
     } = {}
-  ): { return: SalesReturn; invoice: SalesInvoice } {
+  ): Promise<{ return: SalesReturn; invoice: SalesInvoice }> {
     ModuleRegistryService.assertModuleEnabled('sales');
     const ctx = this.context();
     const inv = ctx.getInvoiceById(invoiceId);
     if (!inv) throw new Error('الفاتورة الأصلية غير موجودة.');
     const warehouseId = options.warehouseId || inv.warehouseId;
 
-    return this.db.executeTransaction(() => {
+    return this.db.executeDurableTransaction(async () => {
       // 1. Return selected items, refunding to customer balance (credit).
       const ret = createSaleReturn(ctx, invoiceId, returnItems, false, performedBy, {
         refundMethod: 'BALANCE',
@@ -274,12 +282,12 @@ export class SalesService {
       });
 
       return { return: ret, invoice: newInvoice };
-    }, { immediatePersist: true, durableSync: true });
+    });
   }
 
   /** Void a completed sales invoice with full reversal (brief §67/§220). */
-  public voidInvoice(invoiceId: string, reason: string): SalesInvoice {
-    return voidSalesInvoice(this.context(), invoiceId, reason);
+  public async voidInvoice(invoiceId: string, reason: string): Promise<SalesInvoice> {
+    return this.db.executeDurableTransaction(async () => voidSalesInvoice(this.context(), invoiceId, reason));
   }
 
   public getReturns(search = '', dateFrom?: string, dateTo?: string): (SalesReturn & { customerName: string; invoiceNumber: string })[] {

@@ -111,6 +111,8 @@ test('portal: static shell, script and styles are served under /portal', async (
   assert.match(index.text, /بوابة سلسلة المطاعم/);
   assert.match(index.text, /app\.js/);
   assert.match(index.text, /styles\.css/);
+  assert.match(index.text, /operation-filter-select/);
+  assert.match(index.text, /records-from-date/);
 
   const script = await api(server.base, '/portal/app.js');
   assert.equal(script.status, 200);
@@ -120,6 +122,7 @@ test('portal: static shell, script and styles are served under /portal', async (
   const styles = await api(server.base, '/portal/styles.css');
   assert.equal(styles.status, 200);
   assert.match(styles.headers.get('content-type') || '', /text\/css/);
+  assert.match(styles.text, /\[hidden\]\s*\{\s*display:\s*none\s*!important/, 'hidden attribute must win over author display rules');
 
   const missing = await api(server.base, '/portal/no-such-file.txt');
   assert.equal(missing.status, 404);

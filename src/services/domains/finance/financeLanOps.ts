@@ -27,9 +27,9 @@ export const LEDGER_LAN_OPS = [
   'createAccount', 'updateAccount', 'deleteAccount', 'createJournalEntry', 'reverseJournalEntry',
 ] as const satisfies readonly (keyof FinanceExtrasService)[];
 
-/** Bank accounts, reconciliation, budgets, payment gateways and the fiscal-close workflow. */
+/** Bank accounts, reconciliation, budgets and the fiscal-close workflow. */
 export const FINANCE_ENTERPRISE_LAN_OPS = [
-  'saveBankAccount', 'createBankReconciliation', 'saveBudget', 'savePaymentGateway', 'recordGatewaySettlement',
+  'saveBankAccount', 'createBankReconciliation', 'saveBudget',
   'createFiscalYear', 'closeFiscalYear', 'generateFiscalYearOpenings', 'closePeriod', 'reopenPeriod', 'lockPeriod',
   'startPeriodReview', 'submitPeriodForApproval', 'approveAndClosePeriod',
   'createPeriodCloseTask', 'updatePeriodCloseTask', 'generateDefaultPeriodTasks',

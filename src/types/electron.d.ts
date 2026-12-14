@@ -38,6 +38,10 @@ export interface LanHostStatus {
   addresses: string[];
   error: string | null;
   queueLength: number;
+  queueStats?: {
+    depth: number; maxQueueLength: number; enqueued: number; completed: number;
+    rejected: number; peakDepth: number; maxWaitMs: number;
+  };
   fingerprint: string;
   devices: Array<{
     id: string; name: string; deviceCode: string;
@@ -77,6 +81,15 @@ declare global {
         // process. Returns DATABASE_SYNC_UNAVAILABLE when the OS secure
         // storage only exposes async APIs on this platform.
         saveSync?: (bytes: Uint8Array) => { ok: boolean; code?: string; retryable?: boolean; path?: string; bytes?: number; error?: string };
+        // Incremental durability journal: synchronous append of one committed
+        // transaction's statements (fsynced in main), plus load/truncate/clear.
+        journalAppendSync?: (recordJson: string) => { ok: boolean; code?: string; retryable?: boolean; bytes?: number; error?: string };
+        journalLoad?: () => Promise<{ ok: boolean; records: string[]; code?: string; error?: string }>;
+        journalTruncate?: (watermarkSeq: number) => Promise<{ ok: boolean; remainingBytes?: number; error?: string }>;
+        journalClear?: () => Promise<{ ok: boolean }>;
+        // Encrypted retention archive (e.g. audit logs moved out of the live
+        // database): stored under the backups/archives directory.
+        saveArchive?: (bytes: Uint8Array, kind: string) => Promise<{ ok: boolean; code?: string; retryable?: boolean; path?: string; fileName?: string; bytes?: number; checksumSha256?: string; error?: string }>;
         decryptLocalBackup?: (bytes: Uint8Array) => Promise<Uint8Array>;
         exportRecoveryKey?: (password: string) => Promise<Uint8Array>;
         decryptBackupWithRecoveryKey?: (
@@ -345,7 +358,7 @@ declare global {
         info?: () => Promise<{ ok: boolean; directory?: string; maxBytes?: number }>;
       };
       qrMenu?: {
-        configure?: (config: { enabled: boolean; port?: number }) => Promise<{
+        configure?: (config: { enabled: boolean; port?: number; proxySecret?: string }) => Promise<{
           enabled: boolean; running: boolean; port: number; addresses: string[]; error: string | null;
         }>;
         getInfo?: () => Promise<{

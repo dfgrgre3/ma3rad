@@ -50,7 +50,11 @@ export const MANUFACTURING_LAN_OPS = [
 ] as const satisfies readonly (keyof ManufacturingService)[];
 
 /** Ops that await (machine-gateway network call): served through the serialised async path. */
-export const MANUFACTURING_ASYNC_OPS = ['pollMachineGateway'] as const satisfies readonly (typeof MANUFACTURING_LAN_OPS)[number][];
+export const MANUFACTURING_ASYNC_OPS = [
+  'pollMachineGateway',
+  // These run their own durable transaction (worker snapshot + awaited write).
+  'createPurchaseRequestsFromShortages', 'createPurchaseRequestsFromMrp', 'createPurchaseOrdersFromMrp',
+] as const satisfies readonly (typeof MANUFACTURING_LAN_OPS)[number][];
 
 export type ManufacturingLanOp = typeof MANUFACTURING_LAN_OPS[number];
 

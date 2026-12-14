@@ -141,13 +141,24 @@ export class RestaurantAuditIntegrityService {
        FROM audit_logs ORDER BY created_at, rowid`
     );
     const issues: AuditIntegrityIssue[] = [];
+    // Retention archives the chain prefix to a separate encrypted file; the
+    // ledger's checkpoint hash (last archived record_hash) legitimises the
+    // first surviving link instead of reporting it as tampering.
+    const archiveCheckpoints = new Set<string>();
+    try {
+      for (const row of this.db.query<{ h: string }>(
+        `SELECT chain_checkpoint_hash AS h FROM platform_audit_retention_archives
+         WHERE chain_checkpoint_hash IS NOT NULL`,
+      )) archiveCheckpoints.add(row.h);
+    } catch { /* ledger/table predates migration 428 — no checkpoints */ }
     let expectedPrev = AUDIT_GENESIS_HASH;
     rows.forEach((row, index) => {
       if (!row.recordHash || !row.prevHash) {
         issues.push({ id: row.id, index, kind: 'MISSING_HASH', expected: expectedPrev, actual: row.recordHash ?? '' });
         return;
       }
-      if (row.prevHash !== expectedPrev) {
+      const atArchiveBoundary = index === 0 && archiveCheckpoints.has(row.prevHash);
+      if (!atArchiveBoundary && row.prevHash !== expectedPrev) {
         issues.push({ id: row.id, index, kind: 'BROKEN_LINK', expected: expectedPrev, actual: row.prevHash });
       }
       const recomputed = computeAuditRecordHash({

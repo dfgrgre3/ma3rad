@@ -298,14 +298,14 @@ test('scheduled shift closure records the expected till balance for the next ope
 
   try {
     service.saveShiftAutoCloseSchedule(true, '23:59');
-    const opened = service.openShift('cr_main', 'usr_admin', 125);
+    const opened = await service.openShift('cr_main', 'usr_admin', 125);
     shiftId = opened.id;
     manager.run(
       'UPDATE cash_shifts SET total_sales_cash = 4000, total_expenses = 1500 WHERE id = ?',
       [opened.id]
     );
 
-    const closed = service.closeScheduledShifts(new Date(2100, 0, 1, 23, 59));
+    const closed = await service.closeScheduledShifts(new Date(2100, 0, 1, 23, 59));
     assert.equal(closed.length, 1);
     assert.equal(closed[0].id, opened.id);
     assert.equal(closed[0].status, 'CLOSED');
@@ -611,7 +611,7 @@ test('pricing and financial statements: overrides, aging and balance sheet', asy
   assert.equal(overridden.priceM2, 260);
   assert.equal(overridden.source, 'OVERRIDE');
 
-  const sale = new SalesService().createSale({
+  const sale = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId: pid, soldBy: 'M2', quantityM2: 10, boxesCount: 7, piecesCount: 28, unitPrice: 260, pricingSource: 'POS' }],

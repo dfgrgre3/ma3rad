@@ -114,6 +114,12 @@
 - **الأعضاء الرئيسية:** `scheduleDebouncedSave()`, `saveToStorage(force)`, `cancelIdleSave()`, `flush()`, `exportSnapshot()`, `persistSnapshotSynchronously()`, `getStorageBackend()`, `getPersistenceStatus()`, `getLastPersistError()`.
 - **ملاحظات:** يختار backend بين file (Electron `window.ceramisys.db`)، IndexedDB، localStorage؛ يحترم `persistenceSuppressed` (العامل) و`dirtySinceLastSave`/`mutationSeq` لتجنّب تصدير DB كامل بدون تغييرات؛ `SAVE_MIN_INTERVAL_MS = 3000` يمنع عواصف الحفظ.
 
+### `src/database/repositories/databaseManager/journal.ts`
+
+- **الغرض:** الحفظ التفاضلي المتزايد (incremental journal): المعاملة المالية تزامن عباراتها فقط إلى سجل ملحق مشفّر في الـ main (`db:journal-append-sync`، AES-256-GCM + fsync) بدل تصدير DB كامل عند كل COMMIT؛ اللقطات الدورية تظل هي نقاط التكامل وتختم تسلسلها داخل نفسها (`_journal_meta.snapshot_seq`) فيُقصّ الـ journal عندها ويُعاد تشغيل ما بعدها عند بدء التشغيل.
+- **الأعضاء الرئيسية:** `TxStatementCollector` (savepoint-aware)، `serializeJournalRecord`/`parseJournalRecord` (ترميز معاملات ثنائية آمن JSON)، `appendJournalRecordSync`، `scheduleJournalTruncate`، `stampSnapshotSeq`/`readSnapshotSeq`، `replayJournalRecords`/`replayJournalFromDisk`، `clearJournal`.
+- **ملاحظات:** التراجع عند أي فشل (لا قناة journal/لا مفتاح/IO) يعود لمسار اللقطة المتزامنة الكاملة؛ الاستيراد/الاستعادة/`createFreshAfterRecovery` يمسح الـ journal (التسلسل يخص خطاً زمنياً واحداً)؛ ذيل ممزق عند الكراش يُتجاهل عند القراءة (معاملة لم يُقرّ بديمومتها). إعدادات الـ main في `electron/databaseHandlers.js` (`db:journal-append-sync/load/truncate/clear`).
+
 ### `src/database/repositories/databaseManager/storage.ts`
 
 - **الغرض:** قراءة/كتابة لقطة القاعدة في IndexedDB مع تشفير AES-GCM عبر Web Crypto، وسقوط إلى localStorage base64.

@@ -563,3 +563,83 @@ test('an interrupted backup publish leaves no visible partial backup', async () 
     await fs.rm(context.appDataDir, { recursive: true, force: true });
   }
 });
+
+test('db:save-archive writes an encrypted archive file with checksum and sanitizes kind', async () => {
+  const archiveBytes = await createDatabaseBytes(['audit_logs']);
+  const context = await createHandlers(fs, undefined, undefined, archiveBytes.length);
+  try {
+    const { handlers, event, backupDir } = context;
+    const saved = await handlers.get('db:save-archive')(event, archiveBytes, 'audit-logs');
+    assert.equal(saved.ok, true);
+    assert.match(saved.fileName, /^audit-logs_.*\.sqlite\.enc$/);
+    assert.match(saved.checksumSha256, /^[0-9a-f]{64}$/);
+    const storedPath = path.join(backupDir, 'archives', saved.fileName);
+    assert.ok(fsSync.existsSync(storedPath), 'archive stored under backups/archives');
+    assert.equal((await fs.readFile(storedPath)).subarray(0, 16).toString(), 'CERAMISYS-DB\0v1\0', 'archive encrypted like the main database');
+
+    const evilKind = await handlers.get('db:save-archive')(event, archiveBytes, '../../evil');
+    assert.equal(evilKind.ok, true);
+    assert.match(evilKind.fileName, /^archive_.*\.sqlite\.enc$/, 'unsanitary kind falls back to a safe prefix');
+    assert.equal(path.dirname(evilKind.path), path.join(backupDir, 'archives'));
+
+    const invalid = await handlers.get('db:save-archive')(event, 'not-bytes', 'audit-logs');
+    assert.equal(invalid.ok, false);
+    const empty = await handlers.get('db:save-archive')(event, new Uint8Array(0), 'audit-logs');
+    assert.equal(empty.ok, false);
+  } finally {
+    await fs.rm(context.appDataDir, { recursive: true, force: true });
+  }
+});
+
+test('db journal channels append, load, truncate by watermark, and clear', async () => {
+  const context = await createHandlers(fs);
+  try {
+    const { handlers, events, event, dataDir } = context;
+    // Establish this context's database key file first (as app startup does
+    // with its initial snapshot save) so sync/async key reads agree.
+    const seeded = await handlers.get('db:save')(event, await createValidDatabaseBytes());
+    assert.equal(seeded.ok, true, JSON.stringify(seeded));
+    const journalFile = path.join(dataDir, 'ceramisys.journal');
+    const append = (record) => {
+      const ev = { senderFrame: event.senderFrame, returnValue: undefined };
+      events.get('db:journal-append-sync')(ev, record);
+      return ev.returnValue;
+    };
+
+    assert.deepEqual(await handlers.get('db:journal-load')(event), { ok: true, records: [] });
+
+    const r1 = append(JSON.stringify({ v: 1, seq: 5, statements: [{ kind: 'run', sql: 'INSERT INTO t VALUES (1)', params: [] }] }));
+    assert.equal(r1.ok, true, JSON.stringify(r1));
+    assert.ok(r1.bytes > 32);
+    const r2 = append(JSON.stringify({ v: 1, seq: 9, statements: [{ kind: 'run', sql: 'INSERT INTO t VALUES (2)', params: [] }] }));
+    assert.equal(r2.ok, true);
+    // Journal at rest is encrypted, never plaintext SQL.
+    const onDisk = await fs.readFile(journalFile);
+    assert.ok(!onDisk.toString('utf8').includes('INSERT INTO'));
+
+    const loaded = await handlers.get('db:journal-load')(event);
+    assert.equal(loaded.ok, true);
+    assert.deepEqual(loaded.records.map((t) => JSON.parse(t).seq), [5, 9]);
+
+    const truncated = await handlers.get('db:journal-truncate')(event, 5);
+    assert.equal(truncated.ok, true);
+    assert.ok(truncated.remainingBytes > 0 && truncated.remainingBytes < onDisk.length, 'only the seq-9 record remains');
+    const afterTruncate = await handlers.get('db:journal-load')(event);
+    assert.deepEqual(afterTruncate.records.map((t) => JSON.parse(t).seq), [9]);
+
+    // Torn tail (crash mid-append) is ignored, intact records still load.
+    await fs.appendFile(journalFile, Buffer.from([0, 0, 0, 64, 1, 2, 3]));
+    const afterTorn = await handlers.get('db:journal-load')(event);
+    assert.deepEqual(afterTorn.records.map((t) => JSON.parse(t).seq), [9]);
+
+    const cleared = await handlers.get('db:journal-clear')(event);
+    assert.equal(cleared.ok, true);
+    assert.equal(fsSync.existsSync(journalFile), false);
+    assert.deepEqual(await handlers.get('db:journal-load')(event), { ok: true, records: [] });
+
+    const invalid = append('');
+    assert.equal(invalid.ok, false);
+  } finally {
+    await fs.rm(context.appDataDir, { recursive: true, force: true });
+  }
+});

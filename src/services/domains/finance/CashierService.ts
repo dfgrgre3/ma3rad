@@ -190,7 +190,7 @@ export class CashierService {
     });
   }
 
-  public closeScheduledShifts(now = new Date()): CashShift[] {
+  public async closeScheduledShifts(now = new Date()): Promise<CashShift[]> {
     const schedule = this.getShiftAutoCloseSchedule();
     if (!schedule.enabled) return [];
     const [hours, minutes] = schedule.closeTime.split(':').map(Number);
@@ -203,21 +203,22 @@ export class CashierService {
       ORDER BY opened_at ASC
     `).map((row) => unscaleMoneyRow(row, CASH_SHIFT_MONEY_FIELDS));
     const cutoffTimestamp = cutoff.getTime();
-    const closed = shifts
-      .filter((shift) => {
-        const openedAtValue = String(shift.openedAt).replace(' ', 'T');
-        const openedAt = new Date(
-          /(?:Z|[+-]\d{2}:\d{2})$/i.test(openedAtValue) ? openedAtValue : `${openedAtValue}Z`
-        );
-        return !Number.isNaN(openedAt.getTime()) && openedAt.getTime() <= cutoffTimestamp;
-      })
-      .map((shift) => this.closeShiftInternal(
+    const closed: CashShift[] = [];
+    for (const shift of shifts.filter((s) => {
+      const openedAtValue = String(s.openedAt).replace(' ', 'T');
+      const openedAt = new Date(
+        /(?:Z|[+-]\d{2}:\d{2})$/i.test(openedAtValue) ? openedAtValue : `${openedAtValue}Z`
+      );
+      return !Number.isNaN(openedAt.getTime()) && openedAt.getTime() <= cutoffTimestamp;
+    })) {
+      closed.push(await this.closeShiftInternal(
         shift.id,
         null,
         `إغلاق تلقائي حسب الجدول (${schedule.closeTime})`,
         shift.userId,
         true
       ));
+    }
     if (closed.length) {
       try {
         const notifications = new NotificationService();
@@ -236,12 +237,12 @@ export class CashierService {
     return closed;
   }
 
-  public openShift(
+  public async openShift(
     registerId: string,
     userId: string,
     openingBalance: number,
     operationShiftId?: string | null
-  ): CashShift {
+  ): Promise<CashShift> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.cashier.cashier.open_shift');
     const branchId = this.branchAccess.requireRegisterAccess(registerId, actor);
@@ -276,7 +277,7 @@ export class CashierService {
     const shiftId = `shf_${uuidv4().substring(0, 8)}`;
     const shiftNumber = `SHF-${Date.now().toString().slice(-6)}`;
 
-    return this.db.executeTransaction((sqliteDb) => {
+    return this.db.executeDurableTransaction(async (sqliteDb) => {
       sqliteDb.run(`
         INSERT INTO cash_shifts (
           id, shift_number, register_id, user_id, branch_id, opening_balance,
@@ -291,7 +292,7 @@ export class CashierService {
       `, [`aud_${uuidv4().substring(0, 8)}`, userId, shiftId]);
 
       return this.getActiveShift(userId)!;
-    }, { immediatePersist: true, durableSync: true });
+    });
   }
 
   private validateOperationShiftLink(operationShiftId: string, branchId: string): string {
@@ -358,12 +359,12 @@ export class CashierService {
    * drawer for the replacement cashier, keeping the same register and the same
    * operations shift link.
    */
-  public openReplacementShift(
+  public async openReplacementShift(
     previousShiftId: string,
     nextUserId: string,
     openingBalance: number,
     closingNotes = 'تسليم وردية الكاشير إلى كاشير آخر'
-  ): CashShift {
+  ): Promise<CashShift> {
     const actor = AuthService.requireAuth();
     const previous = this.db.query<CashShift & {
       userId: string; registerId: string; branchId: string; operationShiftId: string | null;
@@ -399,7 +400,7 @@ export class CashierService {
       this.validateOperationShiftLink(previous.operationShiftId, previous.branchId);
     }
 
-    this.closeShift(previousShiftId, this.calculateExpectedEndingCash(previous), closingNotes, actor.id);
+    await this.closeShift(previousShiftId, this.calculateExpectedEndingCash(previous), closingNotes, actor.id);
     return this.openShift(
       previous.registerId,
       nextUserId,
@@ -408,7 +409,7 @@ export class CashierService {
     );
   }
 
-  public closeShift(
+  public async closeShift(
     shiftId: string,
     actualEndingCash: number | null,
     closingNotes = '',
@@ -417,7 +418,7 @@ export class CashierService {
     managerName?: string,
     differenceReason?: string,
     approvalId?: string
-  ): CashShift {
+  ): Promise<CashShift> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.cashier.cashier.close_shift');
     if (actualEndingCash !== null && (!Number.isFinite(actualEndingCash) || actualEndingCash < 0)) {
@@ -586,13 +587,13 @@ export class CashierService {
   }
 
   /** Cash deposit (IN) or withdrawal (OUT) recorded against an open shift's drawer. */
-  public recordCashMovement(
+  public async recordCashMovement(
     shiftId: string,
     direction: 'IN' | 'OUT',
     amount: number,
     notes = '',
     counterKind: 'BANK' | 'SAFE' | 'OTHER' = 'OTHER'
-  ): { id: string; direction: 'IN' | 'OUT'; amount: number } {
+  ): Promise<{ id: string; direction: 'IN' | 'OUT'; amount: number }> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.cashier.cashier.manage');
     if (!Number.isFinite(amount) || amount <= 0) throw new Error('مبلغ الحركة النقدية غير صالح.');
@@ -605,7 +606,7 @@ export class CashierService {
     this.branchAccess.requireShiftAccess(shiftId, actor, shift.registerId);
     const id = `cm_${uuidv4().substring(0, 8)}`;
     const signed = direction === 'IN' ? 1 : -1;
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run('UPDATE cash_registers SET current_balance = current_balance + ROUND(?*100) WHERE id = ?',
         [signed * amount, shift.registerId]);
       db.run(direction === 'IN'
@@ -636,7 +637,7 @@ export class CashierService {
           direction === 'IN' ? 'إيداع نقدي في الوردية' : 'سحب نقدي من الوردية',
           shiftId, JSON.stringify({ direction, amount, notes, counterKind })]
       );
-    }, { immediatePersist: true, durableSync: true });
+    });
     return { id, direction, amount: round2(amount) };
   }
 
@@ -656,7 +657,7 @@ export class CashierService {
     return rows.map((row) => ({ ...row, amount: round2(Number(row.amount)) }));
   }
 
-  private closeShiftInternal(
+  private async closeShiftInternal(
     shiftId: string,
     actualEndingCash: number | null,
     closingNotes: string,
@@ -666,8 +667,8 @@ export class CashierService {
     managerName: string | null = null,
     differenceReason?: string | null,
     approvalId?: string | null
-  ): CashShift {
-    return this.db.executeTransaction((sqliteDb) => {
+  ): Promise<CashShift> {
+    return this.db.executeDurableTransaction(async (sqliteDb) => {
       const shift = this.db.query<CashShift>(
         `SELECT * FROM cash_shifts WHERE id = ? AND status = 'OPEN'`,
         [shiftId]
@@ -747,7 +748,7 @@ export class CashierService {
       ]);
 
       return this.db.query<CashShift>(`SELECT * FROM cash_shifts WHERE id = ?`, [shiftId]).map((row) => unscaleMoneyRow(row, CASH_SHIFT_MONEY_FIELDS))[0];
-    }, { immediatePersist: true, durableSync: true });
+    });
   }
 
   public getExpenseCategories(): ExpenseCategory[] {
@@ -802,7 +803,7 @@ export class CashierService {
     return this.db.queryAsync<Expense>(sql, params);
   }
 
-  public addExpense(
+  public async addExpense(
     category: string,
     amount: number,
     description: string,
@@ -812,7 +813,7 @@ export class CashierService {
     recipient = '',
     performedBy = 'usr_admin',
     options: { approvalId?: string; attachment?: string | null; attachmentName?: string | null; costCenterId?: string | null; enforceReceipt?: boolean } = {}
-  ): Expense {
+  ): Promise<Expense> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.cashier.expenses.expense');
     if (amount <= 0) throw new Error('مبلغ المصروف يجب أن يكون أكبر من الصفر.');
@@ -877,7 +878,7 @@ export class CashierService {
 
     const expId = `exp_${uuidv4().substring(0, 8)}`;
 
-    return this.db.executeTransaction((sqliteDb) => {
+    return this.db.executeDurableTransaction(async (sqliteDb) => {
       // بُعدا المبلغ والنطاق داخل المعاملة — استهلاك اعتماد المبلغ ذرّي
       // مع قيد المصروف (فوق بوابة OperationApprovalGate القائمة).
       PermissionService.require(actor, 'ui.cashier.expenses.expense', undefined, {
@@ -940,13 +941,13 @@ export class CashierService {
         performedBy,
         createdAt: new Date().toISOString()
       };
-    }, { immediatePersist: true, durableSync: true });
+    });
   }
 
-  public updateExpense(
+  public async updateExpense(
     id: string,
     patch: { category: string; amount: number; description: string; recipient?: string; paymentType: PaymentType; registerId?: string }
-  ): void {
+  ): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'cashier.expense.update');
     const scope = this.branchAccess.sqlScope('e.branch_id', 'cr.branch_id', actor);
@@ -962,7 +963,7 @@ export class CashierService {
     const registerId = patch.registerId || current.register_id || 'cr_main';
     const branchId = this.branchAccess.requireRegisterAccess(registerId, actor, current.branchId);
     const updatedAccount = this.expenseAccountFor(patch.category).accountCode;
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const ledgerDb = db.getDatabase();
       const currentPosting = ledgerDb.exec(`
         SELECT id FROM journal_entries
@@ -1017,10 +1018,10 @@ export class CashierService {
         ]
       );
       new BusinessRecordSyncService(db).capture(db, 'expense', id, 'UPDATE');
-    }, { immediatePersist: true, durableSync: true });
+    });
   }
 
-  public deleteExpense(id: string): void {
+  public async deleteExpense(id: string): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'cashier.expense.delete');
     const scope = this.branchAccess.sqlScope('e.branch_id', 'cr.branch_id', actor);
@@ -1032,7 +1033,7 @@ export class CashierService {
     if (!expense) throw new Error('المصروف غير موجود.');
     this.branchAccess.requireRegisterAccess(expense.register_id, actor, expense.branchId);
 
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const ledgerDb = db.getDatabase();
       const currentPosting = ledgerDb.exec(`
         SELECT id FROM journal_entries
@@ -1067,6 +1068,6 @@ export class CashierService {
           JSON.stringify({ category: expense.category, amount: expense.amount, description: expense.description }),
         ]
       );
-    }, { immediatePersist: true, durableSync: true });
+    });
   }
 }

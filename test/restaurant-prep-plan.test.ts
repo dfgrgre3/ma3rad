@@ -56,7 +56,7 @@ test('prep plan: save, lock after completion, ingredients from recipe', async ()
   // No stock was seeded for the ingredient, so the whole requirement is a shortfall and a request can be raised.
   const gaps = svc.getShortfalls(date);
   assert.equal(gaps.find((g) => g.productId === ing)?.shortfall, 3);
-  const req = svc.createPurchaseRequest(date);
+  const req = await svc.createPurchaseRequest(date);
   assert.equal(req.items >= 1, true);
   assert.ok(req.requestId);
   assert.deepEqual(svc.getShortfalls('2031-04-01'), []);

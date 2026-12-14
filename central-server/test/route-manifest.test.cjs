@@ -85,6 +85,16 @@ test('permission-guarded routes declare at least one permission code', () => {
     '/api/v1/configuration/establishment',
     // Device-authenticated installation funnel events.
     '/api/v1/telemetry/installation-events',
+    // Cloud order relay: device-authenticated menu/pending/result channels
+    // plus the unauthenticated guest surface (slug acts as capability).
+    '/api/v1/device/cloud-orders/menu',
+    '/api/v1/device/cloud-orders/pending',
+    '/api/v1/device/cloud-orders/:ref/result',
+    '/api/v1/public/cloud-orders/:slug/menu',
+    '/api/v1/public/cloud-orders/:slug/orders',
+    '/api/v1/public/cloud-orders/:slug/orders/:ref',
+    '/api/v1/public/cloud-orders/:slug',
+    '/api/v1/public/cloud-orders-assets/app.js',
   ]);
 
   for (const entry of ROUTE_MANIFEST) {

@@ -13,6 +13,9 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
+const { promisify } = require('util');
+const gunzipAsync = promisify(zlib.gunzip);
 const { computeSignature, sha256Hex } = require('./lanHostServer');
 const lanTls = require('./lanTls');
 const lanSecrets = require('./lanSecrets');
@@ -175,11 +178,32 @@ async function call(op, payload) {
   throw new Error(res.json?.error || `فشل تنفيذ العملية على الجهاز الرئيسي (${res.status}).`);
 }
 
+/** Decodes a snapshot payload, transparently gunzipping when the Host compressed it. */
+async function decodeSnapshotData(data) {
+  if (!data || typeof data.base64 !== 'string') throw new Error('لقطة قاعدة البيانات غير صالحة.');
+  const raw = Buffer.from(data.base64, 'base64');
+  if (data.encoding === 'gzip') {
+    try {
+      return await gunzipAsync(raw);
+    } catch {
+      throw new Error('لقطة قاعدة البيانات المضغوطة تالفة.');
+    }
+  }
+  return raw;
+}
+
 /** Downloads the Host database (base64 over RPC) and returns raw bytes. */
 async function fetchSnapshot() {
+  return decodeSnapshotData(await call('db.snapshot', {}));
+}
+
+/** Same snapshot plus the Host statement sequence it includes (replication join point). */
+async function fetchSnapshotWithSeq() {
   const data = await call('db.snapshot', {});
-  if (!data || typeof data.base64 !== 'string') throw new Error('لقطة قاعدة البيانات غير صالحة.');
-  return Buffer.from(data.base64, 'base64');
+  return {
+    bytes: await decodeSnapshotData(data),
+    seq: typeof data.seq === 'number' && Number.isFinite(data.seq) ? data.seq : null,
+  };
 }
 
 function emit(event) {
@@ -270,14 +294,14 @@ function register({ ipcMain, getWebContents: getWebContentsFn, userDataDir, safe
   ipcMain.handle('lanClient:unpair', guarded(() => unpair()));
   ipcMain.handle('lanClient:call', guarded((_e, payload) => call(String(payload?.op || ''), payload?.payload)));
   ipcMain.handle('lanClient:snapshot', guarded(async () => {
-    const buf = await fetchSnapshot();
-    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    const { bytes, seq } = await fetchSnapshotWithSeq();
+    return { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), seq };
   }));
   if (config.role === 'client') startEvents();
 }
 
 module.exports = {
-  register, pair, call, fetchSnapshot, unpair, setRole, publicConfig, normalizeHostUrl,
+  register, pair, call, fetchSnapshot, fetchSnapshotWithSeq, unpair, setRole, publicConfig, normalizeHostUrl,
   _internal: {
     setConfigPath: (p) => { configPath = p; load(); },
     overrideHostUrl: (url) => { config.hostUrl = url; },

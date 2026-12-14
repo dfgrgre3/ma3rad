@@ -1,4 +1,4 @@
-import { isHostUnreachable, routeCall } from '../lan/LanClientService';
+import { hasLanSession, isHostUnreachable, isLanClient, remoteQuery, routeCall } from '../lan/LanClientService';
 import { queueSafeOffline, SAFE_OFFLINE_OPS } from '../lan/safeOfflineQueue';
 import type { RestaurantService } from './RestaurantService';
 
@@ -20,6 +20,22 @@ export const RESTAURANT_LAN_OPS = [
 ] as const;
 
 export type RestaurantLanOp = typeof RESTAURANT_LAN_OPS[number];
+
+/**
+ * Fetches a lightweight read (`restaurantRead.*`) from the Host — a few
+ * kilobytes of JSON instead of a whole-database snapshot pull. Returns null
+ * whenever the Host cannot serve it (standalone device, no LAN session, Host
+ * unreachable or session expired) so the caller falls back to its local
+ * replica read. Reads never queue offline and never write anywhere.
+ */
+export async function fetchRestaurantRead<T>(op: string, args?: unknown): Promise<T | null> {
+  if (!isLanClient() || !hasLanSession()) return null;
+  try {
+    return await remoteQuery<T>(op, args ?? {});
+  } catch {
+    return null;
+  }
+}
 
 /** Routes one restaurant order-cycle write (see RESTAURANT_LAN_OPS). */
 export function routeRestaurant<M extends RestaurantLanOp>(

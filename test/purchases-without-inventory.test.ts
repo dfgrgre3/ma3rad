@@ -69,7 +69,7 @@ test('a custom business without stock tracking can record and delete a purchase 
   assert.equal(ModuleRegistryService.isInventoryTracked(), false);
   assert.equal(ModuleRegistryService.isModuleEnabled('purchasing'), true);
 
-  const purchase = new PurchaseService().createPurchase({
+  const purchase = await new PurchaseService().createPurchase({
     supplierId,
     warehouseId: 'wh_main',
     items: [{ productId, quantityM2: 3, boxesCount: 0, unitCost: 40 }],
@@ -90,7 +90,7 @@ test('a custom business without stock tracking can record and delete a purchase 
   assert.equal(purchaseCodes.includes('1104'), false, 'no inventory asset debit');
   assert.equal(purchaseCodes.includes('5201'), true, 'purchase is expensed');
 
-  new PurchaseService().deletePurchase(purchase.id, 'اختبار حذف بدون مخزون');
+  await new PurchaseService().deletePurchase(purchase.id, 'اختبار حذف بدون مخزون');
   assert.equal(count(db, 'SELECT COUNT(*) AS count FROM purchase_invoices WHERE id = ?', [purchase.id]), 0);
   const voidCodes = ledgerCodes(db, 'PURCHASE_VOID', purchase.id);
   assert.equal(voidCodes.includes('1104'), false);

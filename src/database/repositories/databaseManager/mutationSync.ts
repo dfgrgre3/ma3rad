@@ -46,8 +46,42 @@ export function setMutationForwarder(
   h.mutationForwarder = forwarder;
 }
 
+export interface HostStatement {
+  kind: 'run' | 'exec' | 'reset';
+  sql: string;
+  params: unknown[];
+  /** Monotonic per-statement sequence on this database (1-based). */
+  seq: number;
+}
+
+export type MutationStatementListener = (statement: HostStatement) => void;
+
+const statementListeners = new Set<MutationStatementListener>();
+let hostStatementSeq = 0;
+
+/**
+ * Subscribes to every statement the moment it is applied to this database
+ * (the same stream the Web Worker replica consumes). Used for LAN delta
+ * replication: paired clients replay these statements on their replica
+ * instead of re-downloading whole snapshots. Listeners must never throw
+ * back into a write that already succeeded.
+ */
+export function addMutationStatementListener(listener: MutationStatementListener): () => void {
+  statementListeners.add(listener);
+  return () => { statementListeners.delete(listener); };
+}
+
+/** Sequence number of the most recently applied statement (0 = none yet). */
+export function getHostStatementSeq(): number {
+  return hostStatementSeq;
+}
+
 export function forwardMutation(host: DatabaseManager, kind: 'run' | 'exec' | 'reset', sql: string, params: unknown[]): void {
   const h = host as unknown as DatabaseManagerInternals;
+  const statement: HostStatement = { kind, sql, params, seq: ++hostStatementSeq };
+  for (const listener of statementListeners) {
+    try { listener(statement); } catch { /* replication must never break a write */ }
+  }
   try {
     h.mutationForwarder?.(kind, sql, params);
   } catch {

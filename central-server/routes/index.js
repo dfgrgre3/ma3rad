@@ -31,6 +31,7 @@ const tenantApiRoutes = require('./tenantApi');
 const tenantErpApiRoutes = require('./tenantErpApi');
 const tenantSalesRoutes = require('./tenantSales');
 const deviceNotificationsRoutes = require('./deviceNotifications');
+const cloudOrdersRoutes = require('./cloudOrders');
 const { router: fullControlRoutes } = require('./fullControl');
 
 /**
@@ -59,6 +60,7 @@ function createApiRouter() {
   router.use('/admin/support', supportRoutes);
   router.use('/admin/monitoring', monitoringRoutes);
   router.use('/admin/releases', releasesAdminRoutes);
+  router.use('/', cloudOrdersRoutes);
   router.use('/', adminExtraRoutes);
   router.use('/telemetry', telemetryRoutes);
   router.use('/licensing', licensingRoutes);

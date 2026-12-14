@@ -30,7 +30,7 @@ async function boot(): Promise<DatabaseManager> {
     const __open = manager.query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } }
   return manager;
 }
@@ -137,7 +137,7 @@ test('migration 118 recalculates legacy sales return credits including VAT', asy
     customerType: 'RETAIL',
     creditLimit: 100000,
   });
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{
@@ -205,7 +205,7 @@ test('restoring a production backup replaces live data only after a verified sna
 
   const sales = new SalesService();
 
-  const kept = sales.createSale({
+  const kept = await sales.createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId: 'prod_restore_a', soldBy: 'M2', quantityM2: 2, boxesCount: 2, piecesCount: 8, unitPrice: 300 }],
@@ -225,7 +225,7 @@ test('restoring a production backup replaces live data only after a verified sna
   assert.ok(productionSummary.journal >= 1);
 
   // Work that happened after the backup and must disappear on restore.
-  const discarded = sales.createSale({
+  const discarded = await sales.createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId: 'prod_restore_b', soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 4, unitPrice: 300 }],
@@ -299,7 +299,7 @@ test('restoring a production backup replaces live data only after a verified sna
   );
 
   // 6. After all that, sales still post normally against the restored data.
-  const afterRestore = new SalesService().createSale({
+  const afterRestore = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId: 'prod_restore_a', soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 4, unitPrice: 300 }],

@@ -1,4 +1,4 @@
-const { createCipheriv, createDecipheriv, randomBytes, scrypt } = require('node:crypto');
+const { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt } = require('node:crypto');
 const { gzipSync, gunzipSync } = require('node:zlib');
 const path = require('node:path');
 const os = require('node:os');
@@ -256,6 +256,47 @@ async function atomicCreate(fs, filePath, bytes) {
   }
 }
 
+// ── Incremental journal frames ──────────────────────────────────────────────
+// One framed AES-256-GCM record per committed financial transaction:
+// [uint32BE length][iv 12][auth-tag 16][ciphertext]. Length-prefixing makes
+// a torn tail (crash mid-append) detectable: parsing stops at the first
+// incomplete/undecryptable frame and ignores everything after it — that
+// transaction was never acknowledged as durable, so dropping it is correct.
+function encryptJournalFrame(plaintext, key) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const ciphertext = Buffer.concat([cipher.update(Buffer.from(plaintext)), cipher.final()]);
+  const body = Buffer.concat([iv, cipher.getAuthTag(), ciphertext]);
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(body.length, 0);
+  return Buffer.concat([header, body]);
+}
+
+function decryptJournalFrames(buffer, key) {
+  const data = Buffer.from(buffer);
+  const entries = [];
+  let offset = 0;
+  while (offset + 4 <= data.length) {
+    const bodyLength = data.readUInt32BE(offset);
+    if (bodyLength < 28 || offset + 4 + bodyLength > data.length) break; // torn tail
+    const frameStart = offset;
+    const bodyStart = offset + 4;
+    const iv = data.subarray(bodyStart, bodyStart + 12);
+    const tag = data.subarray(bodyStart + 12, bodyStart + 28);
+    const ciphertext = data.subarray(bodyStart + 28, bodyStart + bodyLength);
+    try {
+      const decipher = createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(tag);
+      const text = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+      entries.push({ text, rawFrame: data.subarray(frameStart, bodyStart + bodyLength) });
+    } catch {
+      break; // corrupt frame: everything from here on is untrusted tail
+    }
+    offset = bodyStart + bodyLength;
+  }
+  return { entries, torn: offset < data.length };
+}
+
 function describeError(error) {
   const seen = new Set();
   let current = error;
@@ -447,6 +488,46 @@ function registerDatabaseHandlers({
     }
   });
 
+  // Generic encrypted archive sink (audit-log retention): stores an
+  // arbitrary SQLite byte payload under BACKUP_DIR/archives with the same
+  // encryption as the main database. Returns the stored file name and the
+  // SHA-256 of the encrypted bytes so the caller can record both in its
+  // retention ledger before deleting the archived rows.
+  ipcMain.handle('db:save-archive', async (event, bytes, kind) => {
+    try {
+      validateIpcSender(event);
+      ensureDirs();
+      if (!(bytes instanceof Uint8Array) && !Array.isArray(bytes)) {
+        throw createCodedError('Archive payload must be a byte array.', 'DATABASE_INVALID_PAYLOAD');
+      }
+      const data = Buffer.from(bytes);
+      if (data.length === 0) throw createCodedError('Archive payload is empty.', 'DATABASE_INVALID_PAYLOAD');
+      if (data.length > MAX_DB_SIZE) throw new Error(maxDatabaseSizeMessage);
+      const safeKind = /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(kind || '')) ? String(kind) : 'archive';
+      const encrypted = encryptDatabaseBytes(data, await getKey());
+      const archiveDir = path.join(BACKUP_DIR, 'archives');
+      await fs.mkdir(archiveDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const fileName = `${safeKind}_${stamp}.sqlite.enc`;
+      const target = path.join(archiveDir, fileName);
+      await atomicWrite(fs, target, encrypted);
+      return {
+        ok: true,
+        path: target,
+        fileName,
+        bytes: encrypted.length,
+        checksumSha256: createHash('sha256').update(encrypted).digest('hex'),
+      };
+    } catch (error) {
+      const message = describeError(error);
+      const code = error && typeof error === 'object' && typeof error.code === 'string'
+        ? error.code
+        : 'ARCHIVE_SAVE_FAILED';
+      console.error('Failed to save archive file:', error);
+      return { ok: false, code, retryable: true, error: message };
+    }
+  });
+
   // Synchronous variant of readOrCreateDatabaseKey for the blocking
   // db:save-sync channel used by financial transactions. Requires the
   // synchronous safeStorage API (available on Windows/macOS); throws
@@ -534,6 +615,94 @@ function registerDatabaseHandlers({
         error: describeError(error),
       };
     }
+  });
+
+  // Incremental durability journal (see journal.ts in the renderer): the
+  // synchronous append is the financial-commit durability path, replacing a
+  // full-database export per transaction. Records are encrypted with the
+  // same database key and fsynced before the renderer is acknowledged.
+  const JOURNAL_FILE = path.join(path.dirname(DB_FILE), 'ceramisys.journal');
+  const MAX_JOURNAL_RECORD_BYTES = 16 * 1024 * 1024;
+
+  ipcMain.on('db:journal-append-sync', (event, recordJson) => {
+    try {
+      validateIpcSender(event);
+      ensureDirs();
+      if (typeof recordJson !== 'string' || recordJson.length === 0) {
+        event.returnValue = { ok: false, code: 'DATABASE_INVALID_PAYLOAD', retryable: true, error: 'Journal record must be a non-empty string.' };
+        return;
+      }
+      const plaintext = Buffer.from(recordJson, 'utf8');
+      if (plaintext.length > MAX_JOURNAL_RECORD_BYTES) {
+        event.returnValue = { ok: false, code: 'DATABASE_TOO_LARGE', retryable: false, error: 'Journal record exceeds the maximum record size.' };
+        return;
+      }
+      const frame = encryptJournalFrame(plaintext, getDatabaseKeySync());
+      const fd = fsSync.openSync(JOURNAL_FILE, 'a', 0o600);
+      try {
+        let written = 0;
+        while (written < frame.length) {
+          written += fsSync.writeSync(fd, frame, written, frame.length - written);
+        }
+        fsSync.fsyncSync(fd);
+      } finally {
+        fsSync.closeSync(fd);
+      }
+      event.returnValue = { ok: true, bytes: frame.length };
+    } catch (error) {
+      event.returnValue = {
+        ok: false,
+        code: error && typeof error === 'object' && typeof error.code === 'string' ? error.code : 'DATABASE_SAVE_FAILED',
+        retryable: true,
+        error: describeError(error),
+      };
+    }
+  });
+
+  ipcMain.handle('db:journal-load', async (event) => {
+    validateIpcSender(event);
+    ensureDirs();
+    if (!fsSync.existsSync(JOURNAL_FILE)) return { ok: true, records: [] };
+    const key = await readOrCreateDatabaseKey({
+      appDataDir: APP_DATA_DIR, fs, safeStorage, path, createIfMissing: false,
+    });
+    const data = await fs.readFile(JOURNAL_FILE);
+    const { entries } = decryptJournalFrames(data, key);
+    return { ok: true, records: entries.map((entry) => entry.text) };
+  });
+
+  ipcMain.handle('db:journal-truncate', async (event, watermark) => {
+    validateIpcSender(event);
+    ensureDirs();
+    const wm = Number(watermark) || 0;
+    if (!fsSync.existsSync(JOURNAL_FILE)) return { ok: true, remainingBytes: 0 };
+    if (!(wm > 0)) return { ok: true, remainingBytes: (await fs.stat(JOURNAL_FILE)).size };
+    const key = await readOrCreateDatabaseKey({
+      appDataDir: APP_DATA_DIR, fs, safeStorage, path, createIfMissing: false,
+    });
+    const data = await fs.readFile(JOURNAL_FILE);
+    const { entries } = decryptJournalFrames(data, key);
+    // Keep records newer than the snapshot watermark (and anything whose
+    // sequence cannot be parsed — conservative: never drop what we cannot read).
+    const kept = entries.filter((entry) => {
+      try {
+        const seq = Number(JSON.parse(entry.text)?.seq) || 0;
+        return seq > wm;
+      } catch {
+        return true;
+      }
+    });
+    const rewritten = Buffer.concat(kept.map((entry) => entry.rawFrame));
+    await atomicWrite(fs, JOURNAL_FILE, rewritten);
+    return { ok: true, remainingBytes: rewritten.length };
+  });
+
+  ipcMain.handle('db:journal-clear', async (event) => {
+    validateIpcSender(event);
+    ensureDirs();
+    try { await fs.unlink(JOURNAL_FILE); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    return { ok: true };
   });
 
   ipcMain.handle('security:encrypt-db-secret', async (event, secret) => {
@@ -801,6 +970,8 @@ ipcMain.handle('db:cleanup-backups', async (event, retention = {}) => {
 
 module.exports = {
   registerDatabaseHandlers,
+  encryptJournalFrame,
+  decryptJournalFrames,
   encryptDatabaseBytes,
   decryptDatabaseBytes,
   decryptRecoveryKey,

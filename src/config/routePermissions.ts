@@ -145,7 +145,6 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/finance/consistency-audit', any: ['finance.view'] },
   { path: '/finance/budgets-cost-centers', any: ['finance.budgets.view', 'finance.view'] },
   { path: '/finance/cash-forecast', any: ['finance.cash_forecast.view', 'finance.view'] },
-  { path: '/finance/epayment-settlements', any: ['finance.epayments.view', 'finance.view'] },
   { path: '/finance/assets', any: ['finance.assets.view', 'finance.view'] },
   { path: '/finance/consolidation', any: ['ui.finance.consolidation.view', 'finance.view'] },
   { path: '/finance/intercompany', any: ['ui.finance.intercompany_ledger.view', 'finance.view'] },

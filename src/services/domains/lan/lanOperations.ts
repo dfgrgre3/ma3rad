@@ -1,5 +1,4 @@
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
-import { routeCall } from '../../../services/domains/lan/LanClientService';
 import { SalesService } from '../sales/SalesService';
 import { OrderService } from '../sales/OrderService';
 import { QuotationService } from '../sales/QuotationService';
@@ -80,7 +79,7 @@ import { OPERATIONS_SHIFT_LAN_OPS, LOGISTICS_LAN_OPS, OPERATIONS_CORE_LAN_OPS, M
 import { CmmsService } from '../operations/CmmsService';
 import { CMMS_LAN_OPS } from '../operations/cmmsLanOps';
 import { MANUFACTURING_ASYNC_OPS, MANUFACTURING_LAN_OPS, FORECAST_LAN_OPS, WORK_INSTRUCTION_LAN_OPS } from '../manufacturing/manufacturingLanOps';
-import { CASHIER_LAN_OPS, FINANCE_EXTRAS_LAN_OPS, INSTALLMENT_LAN_OPS, CHEQUE_EXTRAS_LAN_OPS, CHEQUE_ENTERPRISE_LAN_OPS, FINANCE_ENTERPRISE_LAN_OPS, CALENDAR_LAN_OPS, INTERCOMPANY_LAN_OPS } from '../finance/financeLanOps';
+import { CASHIER_LAN_OPS, FINANCE_EXTRAS_LAN_OPS, INSTALLMENT_LAN_OPS, FINANCE_ENTERPRISE_LAN_OPS, CALENDAR_LAN_OPS, INTERCOMPANY_LAN_OPS } from '../finance/financeLanOps';
 import { FinancialCalendarEventsService } from '../finance/FinancialCalendarEventsService';
 import { IntercompanyService } from '../finance/IntercompanyService';
 import { EmployeeService } from '../hr/EmployeeService';
@@ -123,6 +122,10 @@ import { DemandForecastService } from '../manufacturing/ManufacturingService/for
 import { WorkInstructionService } from '../manufacturing/ManufacturingService/workInstructions';
 import type { CreateSaleDTO, ReturnRequestItem } from '../../../types/sales/serviceTypes';
 import { registerLanOperation, notifyLanClients, type LanCallContext } from './LanHostBridge';
+import { notifyRestaurantKdsUpdate } from '../restaurant/restaurantEvents';
+import { localDateString } from '../../../utils/shared/date';
+import { getHostStatementSeq } from '../../../database/repositories/databaseManager/mutationSync';
+import { exportReplicaSnapshotAsync } from '../../../database/databaseAsyncService';
 import { runAsActor, runAsActorAsync } from './lanActor';
 import { ROUTED_DOMAINS } from './routedDomains';
 import { GLOBAL_SETTINGS_OPS, hostArgs } from '../config/globalSettingsLanOps';
@@ -221,7 +224,21 @@ function mutation<A, R>(
     }
     try { pruneIdempotency(); } catch { /* best-effort housekeeping */ }
     notifyLanClients({ type: 'changed', entity, op: name });
+    // A KDS window open on the Host itself must refresh immediately, not on
+    // its next polling cycle (the SSE notice only reaches remote devices).
+    if (entity === 'restaurant_order' || name === 'restaurant.billOrder') {
+      try { notifyRestaurantKdsUpdate('KITCHEN_STATUS'); } catch { /* best-effort */ }
+    }
     return result;
+  });
+}
+
+/** Lightweight read: authenticated as the cashier, but no idempotency record, no transaction, no change broadcast. */
+function query<A, R>(name: string, run: (args: A, ctx: LanCallContext) => R): void {
+  registerLanOperation(name, (payload, ctx) => {
+    const env = (payload ?? {}) as Envelope<A>;
+    const actorUserId = resolveLanSession(env.sessionToken, ctx.device.id);
+    return runAsActor(actorUserId, () => run((env.args ?? {}) as A, ctx));
   });
 }
 
@@ -255,6 +272,7 @@ export function registerSalesLanOperations(): void {
   if (registered) return;
   registered = true;
   registerSnapshotOperation();
+  registerRestaurantReadOperations();
   registerLanOperation('lan.login', (payload, ctx) => lanLogin(ctx.device.id, (payload ?? {}) as never));
   registerLanOperation('lan.logout', (payload) => {
     lanLogout(String((payload as { sessionToken?: string })?.sessionToken ?? ''));
@@ -262,7 +280,7 @@ export function registerSalesLanOperations(): void {
   });
   const sales = new SalesService();
 
-  mutation<CreateSaleDTO, unknown>('sales.createInvoice', 'sales_invoice', (dto, ctx) => {
+  asyncMutation<CreateSaleDTO, unknown>('sales.createInvoice', 'sales_invoice', async (dto, ctx) => {
     if (dto.offlineNumber) {
       // Only the device that issued the number may replay it: INV-<deviceCode>-...
       const code = ctx.device.deviceCode;
@@ -273,13 +291,13 @@ export function registerSalesLanOperations(): void {
     return sales.createSale(dto);
   });
 
-  mutation<{
+  asyncMutation<{
     invoiceId: string;
     items: ReturnRequestItem[];
     refundCash?: boolean;
     performedBy?: string;
     options?: Record<string, unknown>;
-  }, unknown>('sales.createReturn', 'sales_return', (a) =>
+  }, unknown>('sales.createReturn', 'sales_return', async (a) =>
     sales.returnSale(a.invoiceId, a.items, a.refundCash ?? true, a.performedBy, a.options as never));
 
   // Document conversions / billing: same service methods the screens already
@@ -287,11 +305,20 @@ export function registerSalesLanOperations(): void {
   const forward = <T extends object>(name: string, entity: string, make: () => T, method: keyof T & string) =>
     mutation<{ args: unknown[] }, unknown>(name, entity, (a) =>
       (make()[method] as unknown as (...x: unknown[]) => unknown).apply(make(), a.args));
+  // Async variant for methods that run their own durable transaction.
+  const asyncForward = <T extends object>(name: string, entity: string, make: () => T, method: keyof T & string) =>
+    asyncMutation<{ args: unknown[] }, unknown>(name, entity, async (a) =>
+      (make()[method] as unknown as (...x: unknown[]) => Promise<unknown>).apply(make(), a.args));
   forward('audit.append', 'audit', () => new AuditHostOps(), 'append');
-  forward('orders.convertToInvoice', 'sales_invoice', () => new OrderService(), 'convertToInvoice');
-  forward('quotations.convertToInvoice', 'sales_invoice', () => new QuotationService(), 'convertToInvoice');
-  forward('operations.convertDeliveryToInvoice', 'sales_invoice', () => new OperationsService(), 'convertDeliveryToInvoice');
-  forward('restaurant.billOrder', 'sales_invoice', () => new RestaurantService(), 'billOrder');
+  asyncForward('orders.convertToInvoice', 'sales_invoice', () => new OrderService(), 'convertToInvoice');
+  asyncForward('quotations.convertToInvoice', 'sales_invoice', () => new QuotationService(), 'convertToInvoice');
+  asyncForward('operations.convertDeliveryToInvoice', 'sales_invoice', () => new OperationsService(), 'convertDeliveryToInvoice');
+  // Billing runs its own durable transaction (worker snapshot + awaited disk
+  // write), so it must go through the async mutation path, not the sync one.
+  asyncMutation<{ args: unknown[] }, unknown>('restaurant.billOrder', 'sales_invoice', async (a) => {
+    const [orderId, paymentType, options] = a.args ?? [];
+    return new RestaurantService().billOrder(orderId as string, paymentType as never, options as never);
+  });
   for (const method of RESTAURANT_LAN_OPS) {
     forward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
   }
@@ -316,10 +343,10 @@ export function registerSalesLanOperations(): void {
     else mutation<{ args: unknown[] }, unknown>(entry.op, entry.entity, call);
   }
   forward('restaurant.ensureDeliveryOrder', 'restaurant_order', () => new RestaurantDeliveryService(), 'ensureDeliveryOrder');
-  forward('sales.recordInvoicePayment', 'sales_invoice', () => new SalesService(), 'recordInvoicePayment');
-  forward('sales.deleteInvoicePayment', 'sales_invoice', () => new SalesService(), 'deleteInvoicePayment');
-  forward('sales.recordCustomerPaymentAllocations', 'sales_invoice', () => new SalesService(), 'recordCustomerPaymentAllocations');
-  forward('sales.exchangeSale', 'sales_return', () => new SalesService(), 'exchangeSale');
+  asyncForward('sales.recordInvoicePayment', 'sales_invoice', () => new SalesService(), 'recordInvoicePayment');
+  asyncForward('sales.deleteInvoicePayment', 'sales_invoice', () => new SalesService(), 'deleteInvoicePayment');
+  asyncForward('sales.recordCustomerPaymentAllocations', 'sales_invoice', () => new SalesService(), 'recordCustomerPaymentAllocations');
+  asyncForward('sales.exchangeSale', 'sales_return', () => new SalesService(), 'exchangeSale');
   forward('inventory.createAdjustment', 'inventory', () => new InventoryService(), 'createAdjustment');
   forward('inventory.createTransferRequest', 'inventory', () => new InventoryService(), 'createTransferRequest');
   forward('inventory.submitTransferDraft', 'inventory', () => new InventoryService(), 'submitTransferDraft');
@@ -328,9 +355,9 @@ export function registerSalesLanOperations(): void {
   forward('inventory.dispatchTransfer', 'inventory', () => new InventoryService(), 'dispatchTransfer');
   forward('inventory.receiveTransfer', 'inventory', () => new InventoryService(), 'receiveTransfer');
   forward('inventory.rejectTransfer', 'inventory', () => new InventoryService(), 'rejectTransfer');
-  forward('purchases.createPurchase', 'purchase', () => new PurchaseService(), 'createPurchase');
-  forward('purchases.recordPayment', 'purchase', () => new PurchaseService(), 'recordPayment');
-  forward('purchases.deletePurchase', 'purchase', () => new PurchaseService(), 'deletePurchase');
+  asyncForward('purchases.createPurchase', 'purchase', () => new PurchaseService(), 'createPurchase');
+  asyncForward('purchases.recordPayment', 'purchase', () => new PurchaseService(), 'recordPayment');
+  asyncForward('purchases.deletePurchase', 'purchase', () => new PurchaseService(), 'deletePurchase');
   forward('customers.recordPayment', 'customer', () => new CustomerService(), 'recordPayment');
   forward('suppliers.recordPayment', 'supplier', () => new SupplierService(), 'recordPayment');
   forward('customers.createCustomer', 'customer', () => new CustomerService(), 'createCustomer');
@@ -346,12 +373,12 @@ export function registerSalesLanOperations(): void {
   forward('products.deleteProduct', 'product', () => new ProductService(), 'deleteProduct');
   forward('products.setProductActive', 'product', () => new ProductService(), 'setProductActive');
   forward('customers.deletePayment', 'customer', () => new CustomerService(), 'deletePayment');
-  forward('purchaseReturns.createReturn', 'purchase_return', () => new PurchaseReturnService(), 'createReturn');
+  asyncForward('purchaseReturns.createReturn', 'purchase_return', () => new PurchaseReturnService(), 'createReturn');
 
   // Purchase requests.
-  forward('purchaseRequests.createRequest', 'purchase_request', () => new PurchaseRequestService(), 'createRequest');
-  forward('purchaseRequests.updateRequest', 'purchase_request', () => new PurchaseRequestService(), 'updateRequest');
-  forward('purchaseRequests.convertToOrder', 'purchase_order', () => new PurchaseRequestService(), 'convertToOrder');
+  asyncForward('purchaseRequests.createRequest', 'purchase_request', () => new PurchaseRequestService(), 'createRequest');
+  asyncForward('purchaseRequests.updateRequest', 'purchase_request', () => new PurchaseRequestService(), 'updateRequest');
+  asyncForward('purchaseRequests.convertToOrder', 'purchase_order', () => new PurchaseRequestService(), 'convertToOrder');
 
   forward('purchaseRequests.decide', 'purchase_request', () => new PurchaseRequestService(), 'decide');
   forward('approvals.decide', 'approval', () => new ApprovalService(), 'decide');
@@ -390,13 +417,13 @@ export function registerSalesLanOperations(): void {
   forward('operationalFields.setRecordValues', 'operational_field', () => new OperationalFieldService(), 'setRecordValues');
 
   // Purchase orders: status changes and receiving create invoices and move stock.
-  forward('purchaseOrders.createOrder', 'purchase_order', () => new PurchaseOrderService(), 'createOrder');
-  forward('purchaseOrders.updateOrder', 'purchase_order', () => new PurchaseOrderService(), 'updateOrder');
-  forward('purchaseOrders.updateStatus', 'purchase_order', () => new PurchaseOrderService(), 'updateStatus');
-  forward('purchaseOrders.receiveOrder', 'purchase_order', () => new PurchaseOrderService(), 'receiveOrder');
-  forward('purchaseOrders.receiveQuantities', 'purchase_order', () => new PurchaseOrderService(), 'receiveQuantities');
-  forward('purchaseOrders.updateFollowUp', 'purchase_order', () => new PurchaseOrderService(), 'updateFollowUp');
-  forward('purchaseOrders.duplicateOrder', 'purchase_order', () => new PurchaseOrderService(), 'duplicateOrder');
+  asyncForward('purchaseOrders.createOrder', 'purchase_order', () => new PurchaseOrderService(), 'createOrder');
+  asyncForward('purchaseOrders.updateOrder', 'purchase_order', () => new PurchaseOrderService(), 'updateOrder');
+  asyncForward('purchaseOrders.updateStatus', 'purchase_order', () => new PurchaseOrderService(), 'updateStatus');
+  asyncForward('purchaseOrders.receiveOrder', 'purchase_order', () => new PurchaseOrderService(), 'receiveOrder');
+  asyncForward('purchaseOrders.receiveQuantities', 'purchase_order', () => new PurchaseOrderService(), 'receiveQuantities');
+  asyncForward('purchaseOrders.updateFollowUp', 'purchase_order', () => new PurchaseOrderService(), 'updateFollowUp');
+  asyncForward('purchaseOrders.duplicateOrder', 'purchase_order', () => new PurchaseOrderService(), 'duplicateOrder');
 
   // Supplier RFQs / quotations.
   forward('procurement.createRfq', 'rfq', () => new ProcurementService(), 'createRfq');
@@ -438,7 +465,13 @@ export function registerSalesLanOperations(): void {
   for (const method of MENU_ENGINEERING_LAN_OPS) forward(`menuEngineering.${method}`, 'restaurant_menu', () => new MenuEngineeringService(), method);
   for (const method of RESTAURANT_RECIPE_LAN_OPS) forward(`restaurantRecipes.${method}`, 'restaurant_recipe', () => new RestaurantRecipeService(), method);
   for (const method of RESTAURANT_SCHEDULED_REPORT_LAN_OPS) forward(`restaurantScheduledReport.${method}`, 'restaurant_scheduled_report', () => new RestaurantScheduledReportService(), method);
-  for (const method of RESTAURANT_PREP_PLAN_LAN_OPS) forward(`restaurantPrepPlan.${method}`, 'restaurant_prep_plan', () => new RestaurantPrepPlanService(), method);
+  for (const method of RESTAURANT_PREP_PLAN_LAN_OPS) {
+    if (method === 'createPurchaseRequest') {
+      asyncForward(`restaurantPrepPlan.${method}`, 'restaurant_prep_plan', () => new RestaurantPrepPlanService(), method);
+    } else {
+      forward(`restaurantPrepPlan.${method}`, 'restaurant_prep_plan', () => new RestaurantPrepPlanService(), method);
+    }
+  }
   for (const method of RESTAURANT_NUTRITION_LAN_OPS) forward(`restaurantNutrition.${method}`, 'restaurant_menu', () => new RestaurantNutritionService(), method);
   for (const method of RESTAURANT_PREP_LAN_OPS) forward(`restaurantPrep.${method}`, 'restaurant_recipe', () => new RestaurantPrepService(), method);
   for (const method of RESTAURANT_INVENTORY_LAN_OPS) forward(`restaurantInventory.${method}`, 'restaurant_recipe', () => new RestaurantInventoryService(), method);
@@ -446,7 +479,7 @@ export function registerSalesLanOperations(): void {
   for (const method of RESTAURANT_FOOD_SAFETY_LAN_OPS) forward(`restaurantFoodSafety.${method}`, 'restaurant_haccp', () => new RestaurantFoodSafetyService(), method);
   for (const method of RESTAURANT_EQUIPMENT_LAN_OPS) forward(`restaurantEquipment.${method}`, 'restaurant_haccp', () => new RestaurantEquipmentService(), method);
   for (const method of RESTAURANT_STOCK_CONTROL_LAN_OPS) forward(`restaurantStockControl.${method}`, 'restaurant_stock_control', () => new RestaurantStockControlService(), method);
-  for (const method of RESTAURANT_PURCHASING_LAN_OPS) forward(`restaurantPurchasing.${method}`, 'restaurant_purchasing', () => new RestaurantPurchasingService(), method);
+  for (const method of RESTAURANT_PURCHASING_LAN_OPS) asyncForward(`restaurantPurchasing.${method}`, 'restaurant_purchasing', () => new RestaurantPurchasingService(), method);
   for (const method of RESTAURANT_WASTE_LAN_OPS) forward(`restaurantWaste.${method}`, 'restaurant_waste', () => new RestaurantWasteService(), method);
   for (const method of RESTAURANT_CRM_LAN_OPS) forward(`restaurantCrm.${method}`, 'restaurant_customer', () => new RestaurantCrmService(), method);
   for (const method of RESTAURANT_ENGAGEMENT_LAN_OPS) forward(`restaurantEngagement.${method}`, 'restaurant_loyalty', () => new RestaurantEngagementService(), method);
@@ -460,10 +493,16 @@ export function registerSalesLanOperations(): void {
   for (const method of RESTAURANT_WORKFORCE_LAN_OPS) forward(`restaurantWorkforce.${method}`, 'restaurantWorkforce', () => new RestaurantWorkforcePlanService(), method);
   for (const method of RESTAURANT_STAFF_LAN_OPS) forward(`restaurantStaff.${method}`, 'restaurantWorkforce', () => new RestaurantStaffService(), method);
   for (const method of CASHIER_LAN_OPS) {
-    forward(`cashier.${method}`, 'cash_shift', () => new CashierService(), method);
+    // All cashier writes run their own durable transaction now.
+    asyncForward(`cashier.${method}`, 'cash_shift', () => new CashierService(), method);
   }
   for (const method of CALENDAR_LAN_OPS) {
-    forward(`financialCalendar.${method}`, 'financial_calendar', () => new FinancialCalendarEventsService(), method);
+    // recordPayment awaits the durable sales-payment path.
+    if (method === 'recordPayment') {
+      asyncForward(`financialCalendar.${method}`, 'financial_calendar', () => new FinancialCalendarEventsService(), method);
+    } else {
+      forward(`financialCalendar.${method}`, 'financial_calendar', () => new FinancialCalendarEventsService(), method);
+    }
   }
   for (const method of INTERCOMPANY_LAN_OPS) {
     forward(`intercompany.${method}`, 'intercompany', () => new IntercompanyService(), method);
@@ -557,7 +596,7 @@ export function registerSalesLanOperations(): void {
     forward(`manufacturingInstructions.${method}`, 'manufacturing', () => new WorkInstructionService(), method);
   }
 
-  mutation<{ invoiceId: string; reason: string }, unknown>('sales.voidInvoice', 'sales_invoice', (a) =>
+  asyncMutation<{ invoiceId: string; reason: string }, unknown>('sales.voidInvoice', 'sales_invoice', async (a) =>
     sales.voidInvoice(a.invoiceId, a.reason));
 }
 
@@ -566,10 +605,89 @@ export function registerSalesLanOperations(): void {
  * (fast, synchronous reads for every existing screen) and send all WRITES to
  * the Host; after each change they pull a fresh snapshot.
  */
+let snapshotPayloadCache: { seq: number; base64: string; size: number } | null = null;
+
 export function registerSnapshotOperation(): void {
-  registerLanOperation('db.snapshot', () => {
-    const bytes = DatabaseManager.getInstance().exportReplicaSnapshot();
-    return { base64: bytesToBase64(bytes), size: bytes.length, at: new Date().toISOString() };
+  registerLanOperation('db.snapshot', async () => {
+    // Fast path: database unchanged since the last build (statement seq is
+    // monotonic and never repeats) — serve the cached encoding without
+    // touching any thread's export machinery.
+    const seqNow = getHostStatementSeq();
+    if (snapshotPayloadCache && snapshotPayloadCache.seq === seqNow) {
+      return {
+        base64: snapshotPayloadCache.base64,
+        size: snapshotPayloadCache.size,
+        at: new Date().toISOString(),
+        seq: seqNow,
+      };
+    }
+    // Slow path: build the sanitized replica in the database Worker so the
+    // Host cashier UI never freezes on a multi-megabyte export; fall back to
+    // the main thread if the worker is unavailable or fails.
+    let bytes: Uint8Array;
+    let seq: number;
+    try {
+      ({ bytes, seq } = await exportReplicaSnapshotAsync());
+    } catch (error) {
+      console.warn('[lan-host] Worker replica export failed; falling back to main thread:', error);
+      bytes = DatabaseManager.getInstance().exportReplicaSnapshot();
+      seq = getHostStatementSeq();
+    }
+    // `seq` is the replication join point: the client marks every statement
+    // up to it as already included in this snapshot.
+    if (!snapshotPayloadCache || snapshotPayloadCache.seq !== seq || snapshotPayloadCache.size !== bytes.length) {
+      snapshotPayloadCache = { seq, base64: bytesToBase64(bytes), size: bytes.length };
+    }
+    return {
+      base64: snapshotPayloadCache.base64,
+      size: bytes.length,
+      at: new Date().toISOString(),
+      seq,
+    };
+  });
+}
+
+/**
+ * Lightweight read operations for live screens (KDS, floor map) on LAN
+ * clients. Unlike mutations these never write: no idempotency record, no
+ * transaction, no change broadcast — just the few kilobytes the screen needs,
+ * executed as the cashier so branch scope and permissions still apply. A
+ * client without a Host session cannot use them and falls back to its local
+ * replica.
+ */
+export function registerRestaurantReadOperations(): void {
+  const getKdsSnapshot = () => {
+    const menuSvc = new RestaurantMenuService();
+    const prepByMenuItem = Object.fromEntries(
+      menuSvc.getMenuItems({ includeHidden: true })
+        .filter((m) => m.prepMinutes && m.prepMinutes > 0)
+        .map((m) => [m.id, m.prepMinutes as number]),
+    );
+    return {
+      orders: new RestaurantService().getOpenOrders(),
+      stations: menuSvc.getStations().filter((s) => s.isActive),
+      prepByMenuItem,
+    };
+  };
+  query('restaurantRead.getOpenOrders', () => new RestaurantService().getOpenOrders());
+  query('restaurant.getOpenOrders', () => new RestaurantService().getOpenOrders());
+  // One grouped trip for the KDS (orders + active stations + prep times).
+  query('restaurantRead.getKitchenState', getKdsSnapshot);
+  query('restaurant.getKdsSnapshot', getKdsSnapshot);
+  query<{ date?: string }, {
+    tables: ReturnType<RestaurantService['getTables']>;
+    sections: ReturnType<RestaurantService['getSections']>;
+    orders: ReturnType<RestaurantService['getOpenOrders']>;
+    reservations: ReturnType<RestaurantService['getReservations']>;
+  }>('restaurantRead.getFloorState', (args) => {
+    const svc = new RestaurantService();
+    const date = typeof args?.date === 'string' && args.date ? args.date : localDateString();
+    return {
+      tables: svc.getTables().filter((t) => t.isActive),
+      sections: svc.getSections().filter((s) => s.isActive),
+      orders: svc.getOpenOrders(),
+      reservations: svc.getReservations(date).filter((r) => r.tableId && (r.status === 'PENDING' || r.status === 'CONFIRMED')),
+    };
   });
 }
 

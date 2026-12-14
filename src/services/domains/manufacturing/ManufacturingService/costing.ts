@@ -213,11 +213,11 @@ export class CostingModule {
    * Create purchase requests (one per warehouse) covering the aggregated
    * production shortages. Requires `ui.purchases.requests.create`.
    */
-  public createPurchaseRequestsFromShortages(input?: {
+  public async createPurchaseRequestsFromShortages(input?: {
     warehouseId?: string;
     priority?: RequestPriority;
     neededBy?: string;
-  }): Array<{ warehouseId: string; requestId: string; requestNumber: string; itemsCount: number }> {
+  }): Promise<Array<{ warehouseId: string; requestId: string; requestNumber: string; itemsCount: number }>> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
     const suggestions = this.getPurchaseSuggestions()
@@ -234,7 +234,7 @@ export class CostingModule {
     const purchaseRequests = new PurchaseRequestService();
     const created: Array<{ warehouseId: string; requestId: string; requestNumber: string; itemsCount: number }> = [];
     for (const [warehouseId, items] of byWarehouse) {
-      const request = purchaseRequests.createRequest({
+      const request = await purchaseRequests.createRequest({
         warehouseId,
         neededBy: input?.neededBy,
         priority: input?.priority || 'HIGH',

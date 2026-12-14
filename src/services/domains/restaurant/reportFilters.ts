@@ -3,7 +3,7 @@
  * widget aggregates the same set of orders and the numbers stay reconcilable.
  */
 export interface RestaurantReportFilters {
-  /** Order channel: POS, QR or EXTERNAL. */
+  /** Order channel: POS or QR. */
   channel?: string;
   /** Service mode: DINE_IN, TAKEAWAY, DELIVERY or COUNTER. */
   serviceMode?: string;
@@ -11,7 +11,7 @@ export interface RestaurantReportFilters {
   paymentStatus?: string;
 }
 
-export const REPORT_CHANNELS = ['POS', 'QR', 'EXTERNAL'] as const;
+export const REPORT_CHANNELS = ['POS', 'QR'] as const;
 export const REPORT_SERVICE_MODES = ['DINE_IN', 'TAKEAWAY', 'DELIVERY', 'COUNTER'] as const;
 export const REPORT_PAYMENT_STATUSES = ['PAID', 'PARTIAL', 'UNPAID'] as const;
 
@@ -28,7 +28,11 @@ export function reportFilterClauses(
   const channel = pick(REPORT_CHANNELS, filters?.channel);
   const mode = pick(REPORT_SERVICE_MODES, filters?.serviceMode);
   const pay = pick(REPORT_PAYMENT_STATUSES, filters?.paymentStatus);
-  if (channel) { clauses.push(`${orderAlias}.channel = ?`); params.push(channel); }
+  if (channel) {
+    // Legacy external-platform orders are counted as QR online orders.
+    if (channel === 'QR') clauses.push(`(${orderAlias}.channel = 'QR' OR ${orderAlias}.channel = 'EXTERNAL')`);
+    else { clauses.push(`${orderAlias}.channel = ?`); params.push(channel); }
+  }
   if (mode) { clauses.push(`${orderAlias}.service_mode = ?`); params.push(mode); }
   if (pay) {
     clauses.push(

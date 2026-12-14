@@ -19,22 +19,22 @@ function q(sql: string, params: any[] = []): any[] {
   return DatabaseManager.getInstance().query(sql, params);
 }
 
-function loginAdmin() {
+async function loginAdmin() {
   const user = AuthService.login('admin', 'admin123');
   // الاختبارات تمارس خدمات الأعمال مباشرة؛ نتجاوز بوابة تغيير كلمة المرور الافتراضية.
   user.mustChangePassword = false;
   user.securityKeySetupRequired = false;
-  ensureCashShift();
+  await ensureCashShift();
   return user;
 }
 
 // حركات الكاش تتطلب وردية كاشير مفتوحة على فرع العملية (CashShiftPolicyService).
-function ensureCashShift(): void {
+async function ensureCashShift(): Promise<void> {
   const db = DatabaseManager.getInstance();
   const open = db.query<{ id: string }>(
     `SELECT id FROM cash_shifts WHERE user_id = 'usr_admin' AND status = 'OPEN' LIMIT 1`
   )[0];
-  if (!open) new CashierService().openShift('cr_main', 'usr_admin', 0);
+  if (!open) await new CashierService().openShift('cr_main', 'usr_admin', 0);
 }
 
 function seedProduct(db: any, id: string, opts: { cost?: number; minPrice?: number } = {}): void {
@@ -83,7 +83,7 @@ test('sales: create, insufficient stock, partial payment, return and void', asyn
   const db = DatabaseManager.getInstance();
   await db.initialize();
   PermissionService.seed();
-  loginAdmin();
+  await loginAdmin();
   const svc = new SalesService();
   const customer = new CustomerService().createCustomer({
     name: 'عميل اختبار المبيعات', phone: '0122222222', customerType: 'RETAIL', creditLimit: 0,
@@ -94,14 +94,14 @@ test('sales: create, insufficient stock, partial payment, return and void', asyn
   const minorityPartner = partnerService.createPartner({ name: 'شريك حصة 40%', ownershipPercent: 40, capitalAmount: 0 });
 
   // empty cart is rejected
-  assert.throws(
-    () => svc.createSale({ customerId: customer.id, warehouseId: 'wh_main', items: [], paidAmount: 0, paymentType: 'CASH' } as any),
+  await assert.rejects(
+    svc.createSale({ customerId: customer.id, warehouseId: 'wh_main', items: [], paidAmount: 0, paymentType: 'CASH' } as any),
     /بدون أصناف/
   );
 
   // exceeding available stock is rejected
-  assert.throws(
-    () => svc.createSale({
+  await assert.rejects(
+    svc.createSale({
       customerId: customer.id, warehouseId: 'wh_main',
       items: [{ productId: 'prod_sale_1', soldBy: 'M2', quantityM2: 500, boxesCount: 125, piecesCount: 0, unitPrice: 300 }],
       paidAmount: 0, paymentType: 'CASH',
@@ -110,7 +110,7 @@ test('sales: create, insufficient stock, partial payment, return and void', asyn
   );
 
   // successful sale: 10 m2 at 300 = 3000, fully paid
-  const invoice = svc.createSale({
+  const invoice = await svc.createSale({
     customerId: customer.id, warehouseId: 'wh_main',
     items: [{ productId: 'prod_sale_1', soldBy: 'M2', quantityM2: 10, boxesCount: 7, piecesCount: 0, unitPrice: 300 }],
     paidAmount: 2000, paymentType: 'CASH',
@@ -157,18 +157,18 @@ test('sales: create, insufficient stock, partial payment, return and void', asyn
   assert.equal(stock.q, 90);
 
   // partial payment completes the invoice
-  assert.throws(
-    () => svc.recordInvoicePayment(invoice.id, 1, 'CASH', undefined, undefined, '', undefined, '2026-99-99'),
+  await assert.rejects(
+    svc.recordInvoicePayment(invoice.id, 1, 'CASH', undefined, undefined, '', undefined, '2026-99-99'),
     /تاريخ التحصيل غير صحيح/
   );
-  assert.throws(() => svc.recordInvoicePayment(invoice.id, 1001), /يتجاوز المتبقي/);
+  await assert.rejects(svc.recordInvoicePayment(invoice.id, 1001), /يتجاوز المتبقي/);
   assert.equal(svc.getInvoiceById(invoice.id)!.remainingAmount, 1000);
-  svc.recordInvoicePayment(invoice.id, 1000);
+  await svc.recordInvoicePayment(invoice.id, 1000);
   const paid = svc.getInvoiceById(invoice.id)!;
   assert.equal(paid.remainingAmount, 0);
 
   // payment on a fully-paid invoice is rejected
-  assert.throws(() => svc.recordInvoicePayment(invoice.id, 100), /مسددة بالكامل/);
+  await assert.rejects(svc.recordInvoicePayment(invoice.id, 100), /مسددة بالكامل/);
 
   // Partial return followed by the final remaining quantity restores the sold amount once.
   const returnCostBefore = Number(q(`SELECT COALESCE(SUM(total_cost) / 100.0,0) AS total FROM inventory_transactions
@@ -176,7 +176,7 @@ test('sales: create, insufficient stock, partial payment, return and void', asyn
       (SELECT id FROM sales_returns WHERE original_invoice_id=?)`, [invoice.id])[0].total);
   const returnIdempotencyKey = `sales-test-return-replay-${Date.now()}-${Math.random()}`;
   const saleItemId = q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? LIMIT 1', [invoice.id])[0].id;
-  const _partialReturn = svc.returnSale(invoice.id, [{
+  const _partialReturn = await svc.returnSale(invoice.id, [{
     productId: 'prod_sale_1', invoiceItemId: saleItemId, quantityM2: 4, boxesCount: 3, unitPrice: 300, unitCost: 100, reason: 'اختبار',
   }], false, 'usr_admin', { idempotencyKey: returnIdempotencyKey });
   assert.equal(Number(q(`SELECT COALESCE(SUM(total_cost) / 100.0,0) AS total FROM inventory_transactions
@@ -187,14 +187,14 @@ test('sales: create, insufficient stock, partial payment, return and void', asyn
   const afterReturn = q(`SELECT quantity_m2 AS q FROM warehouse_stock WHERE product_id = 'prod_sale_1' AND warehouse_id = 'wh_main'`)[0];
   assert.equal(afterReturn.q, 94);
 
-  const damagedInvoice = svc.createSale({
+  const damagedInvoice = await svc.createSale({
     customerId: customer.id, warehouseId: 'wh_main',
     items: [{ productId: 'prod_sale_1', soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 0, unitPrice: 300 }],
     paidAmount: 0, paymentType: 'CREDIT',
   });
   const damagedItemId = q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? LIMIT 1', [damagedInvoice.id])[0].id;
   const beforeDamagedReturn = Number(q(`SELECT quantity_m2 AS q FROM warehouse_stock WHERE product_id='prod_sale_1' AND warehouse_id='wh_main'`)[0].q);
-  const damagedReturn = svc.returnSale(damagedInvoice.id, [{
+  const damagedReturn = await svc.returnSale(damagedInvoice.id, [{
     productId: 'prod_sale_1', invoiceItemId: damagedItemId, quantityM2: 1, boxesCount: 1, unitPrice: 300, unitCost: 100,
     reason: 'damaged test', disposition: 'DAMAGED',
   }], false);
@@ -204,18 +204,18 @@ test('sales: create, insufficient stock, partial payment, return and void', asyn
       (SELECT id FROM sales_return_items WHERE return_id=?)`, [damagedReturn.id])[0];
   assert.deepEqual(heldReturn, { category: 'DAMAGED', quantity: 1 });
 
-  const goodInvoice = svc.createSale({
+  const goodInvoice = await svc.createSale({
     customerId: customer.id, warehouseId: 'wh_main',
     items: [{ productId: 'prod_sale_1', soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 0, unitPrice: 300 }],
     paidAmount: 0, paymentType: 'CREDIT',
   });
-  svc.returnSale(goodInvoice.id, [{
+  await svc.returnSale(goodInvoice.id, [{
     productId: 'prod_sale_1', invoiceItemId: q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? LIMIT 1', [goodInvoice.id])[0].id, quantityM2: 1, boxesCount: 1, unitPrice: 300, unitCost: 100,
     reason: 'good restock', disposition: 'RESTOCK',
   }], false);
   assert.equal(Number(q(`SELECT quantity_m2 AS q FROM warehouse_stock WHERE product_id='prod_sale_1' AND warehouse_id='wh_main'`)[0].q), beforeDamagedReturn);
 
-  svc.returnSale(invoice.id, [{
+  await svc.returnSale(invoice.id, [{
     productId: 'prod_sale_1', invoiceItemId: saleItemId, quantityM2: 2, boxesCount: 1, unitPrice: 300, unitCost: 100, reason: 'استكمال',
   }], false);
   assert.equal(q(`SELECT quantity_m2 AS q FROM warehouse_stock WHERE product_id = 'prod_sale_1' AND warehouse_id = 'wh_main'`)[0].q, 95);
@@ -225,31 +225,31 @@ test('sales: create, insufficient stock, partial payment, return and void', asyn
   void 0;
 
   // an invoice with returns cannot be voided
-  assert.throws(() => svc.voidInvoice(invoice.id, 'اختبار'), /مرتجعات/);
+  await assert.rejects(svc.voidInvoice(invoice.id, 'اختبار'), /مرتجعات/);
 
   // a clean invoice can be voided with a reason, and payments on it are then rejected
-  const invoice2 = svc.createSale({
+  const invoice2 = await svc.createSale({
     customerId: customer.id, warehouseId: 'wh_main',
     items: [{ productId: 'prod_sale_1', soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 0, unitPrice: 300 }],
     paidAmount: 300, paymentType: 'CASH',
   });
-  assert.throws(() => svc.voidInvoice(invoice2.id, ''), /سبب إلغاء/);
-  svc.voidInvoice(invoice2.id, 'خطأ في الإدخال');
+  await assert.rejects(svc.voidInvoice(invoice2.id, ''), /سبب إلغاء/);
+  await svc.voidInvoice(invoice2.id, 'خطأ في الإدخال');
   assert.equal(svc.getInvoiceById(invoice2.id)!.invoiceStatus, 'VOID');
   assert.equal(partnerService.getPartnerStatement(majorityPartner.id).partner.profitsDue, round2(invoice.grossProfit * 0.6 * 0.4));
   assert.equal(partnerService.getPartnerStatement(minorityPartner.id).partner.profitsDue, round2(invoice.grossProfit * 0.4 * 0.4));
-  assert.throws(() => svc.recordInvoicePayment(invoice2.id, 50), /ملغاة/);
+  await assert.rejects(svc.recordInvoicePayment(invoice2.id, 50), /ملغاة/);
 
   // Voiding after a separate receipt would otherwise leave its cash/register
   // and receipt record unreversed. Reject it without changing the invoice.
-  const invoice3 = svc.createSale({
+  const invoice3 = await svc.createSale({
     customerId: customer.id, warehouseId: 'wh_main',
     items: [{ productId: 'prod_sale_1', soldBy: 'M2', quantityM2: 2, boxesCount: 2, piecesCount: 0, unitPrice: 300 }],
     paidAmount: 0, paymentType: 'CREDIT',
   });
-  svc.recordInvoicePayment(invoice3.id, 100);
+  await svc.recordInvoicePayment(invoice3.id, 100);
   const stockBeforeRejectedVoid = q(`SELECT quantity_m2 AS q FROM warehouse_stock WHERE product_id = 'prod_sale_1' AND warehouse_id = 'wh_main'`)[0].q;
-  assert.throws(() => svc.voidInvoice(invoice3.id, 'خطأ في الإدخال'), /سندات قبض/);
+  await assert.rejects(svc.voidInvoice(invoice3.id, 'خطأ في الإدخال'), /سندات قبض/);
   assert.equal(svc.getInvoiceById(invoice3.id)!.invoiceStatus, 'COMPLETED');
   assert.equal(q(`SELECT quantity_m2 AS q FROM warehouse_stock WHERE product_id = 'prod_sale_1' AND warehouse_id = 'wh_main'`)[0].q, stockBeforeRejectedVoid);
 });
@@ -258,7 +258,7 @@ test('FIFO invoice void restores allocations for duplicate product lines', async
   const db = DatabaseManager.getInstance();
   await db.initialize();
   PermissionService.seed();
-  loginAdmin();
+  await loginAdmin();
   const customer = new CustomerService().createCustomer({
     name: 'FIFO duplicate lines', phone: '01070000001', customerType: 'RETAIL', creditLimit: 0,
   });
@@ -273,7 +273,7 @@ test('FIFO invoice void restores allocations for duplicate product lines', async
   db.run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('costingMethod', 'FIFO')`);
   try {
     const sales = new SalesService();
-    const invoice = sales.createSale({
+    const invoice = await sales.createSale({
       customerId: customer.id,
       warehouseId: 'wh_main',
       items: [10, 5, 7].map((quantityM2) => ({
@@ -286,7 +286,7 @@ test('FIFO invoice void restores allocations for duplicate product lines', async
       WHERE reference_type = 'INVOICE' AND reference_id = ? AND product_id = ? AND type = 'SALE'`, [invoice.id, productId])[0].count;
     assert.equal(issueCount, 3);
 
-    sales.voidInvoice(invoice.id, 'FIFO duplicate line regression');
+    await sales.voidInvoice(invoice.id, 'FIFO duplicate line regression');
 
     const layer = q(`SELECT quantity_remaining AS quantity FROM inventory_cost_layers WHERE id = 'icl_fifo_duplicate_void'`)[0];
     const stock = q(`SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE product_id = ? AND warehouse_id = 'wh_main'`, [productId])[0];
@@ -358,7 +358,7 @@ test('discount above policy requires an approved, single-use discount request', 
     paymentType: 'CASH',
   } as any;
 
-  assert.throws(() => sales.createSale(dto), /اعتماد خصم|الخصم يتجاوز/);
+  await assert.rejects(sales.createSale(dto), /اعتماد خصم|الخصم يتجاوز/);
 
   const request = new ApprovalService().createRequest({
     requestType: 'DISCOUNT',
@@ -373,7 +373,7 @@ test('discount above policy requires an approved, single-use discount request', 
   new ApprovalService().decide(request.id, true);
 
   AuthService.setCurrentUser(manager);
-  const invoice = sales.createSale({ ...dto, discountApprovalId: request.id });
+  const invoice = await sales.createSale({ ...dto, discountApprovalId: request.id });
   assert.equal(invoice.totalAmount, 2400);
   const approval = q(
     'SELECT reference_type AS referenceType, reference_id AS referenceId FROM approval_requests WHERE id = ?',
@@ -382,8 +382,8 @@ test('discount above policy requires an approved, single-use discount request', 
   assert.equal(approval.referenceType, 'SALES_INVOICE');
   assert.equal(approval.referenceId, invoice.id);
 
-  assert.throws(
-    () => sales.createSale({ ...dto, discountApprovalId: request.id }),
+  await assert.rejects(
+    sales.createSale({ ...dto, discountApprovalId: request.id }),
     /اعتماد خصم|الخصم يتجاوز/
   );
 });
@@ -392,7 +392,7 @@ test('average cost ignores caller supplied sale item cost', async () => {
   const db = DatabaseManager.getInstance();
   await db.initialize();
   PermissionService.seed();
-  loginAdmin();
+  await loginAdmin();
   const customer = new CustomerService().createCustomer({
     name: 'Average cost source', phone: '01070000002', customerType: 'RETAIL', creditLimit: 0,
   });
@@ -401,7 +401,7 @@ test('average cost ignores caller supplied sale item cost', async () => {
   const previousMethod = q(`SELECT value FROM system_settings WHERE key = 'costingMethod'`)[0]?.value;
   db.run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('costingMethod', 'AVERAGE_COST')`);
   try {
-    const invoice = new SalesService().createSale({
+    const invoice = await new SalesService().createSale({
       customerId: customer.id,
       warehouseId: 'wh_main',
       items: [{
@@ -424,7 +424,7 @@ test('sales returns allocate line and invoice discounts before applying invoice 
   const db = DatabaseManager.getInstance();
   await db.initialize();
   PermissionService.seed();
-  loginAdmin();
+  await loginAdmin();
   const svc = new SalesService();
   const customer = new CustomerService().createCustomer({
     name: 'عميل مرتجع بخصم اختبار', phone: '0122222233', customerType: 'RETAIL', creditLimit: 0,
@@ -434,7 +434,7 @@ test('sales returns allocate line and invoice discounts before applying invoice 
 
   seedProduct(db, 'prod_sale_return_discount');
 
-  const invoice = svc.createSale({
+  const invoice = await svc.createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [
@@ -455,13 +455,13 @@ test('sales returns allocate line and invoice discounts before applying invoice 
   });
   const returnShift = q(
     `SELECT id FROM cash_shifts WHERE user_id = 'usr_admin' AND status = 'OPEN' LIMIT 1`
-  )[0] ?? { id: new CashierService().openShift('cr_main', 'usr_admin', 0).id };
+  )[0] ?? { id: await new CashierService().openShift('cr_main', 'usr_admin', 0).id };
   const discountedLineId = q(
     `SELECT id FROM sales_invoice_items WHERE invoice_id = ? AND discount_amount > 0 LIMIT 1`,
     [invoice.id]
   )[0].id;
 
-  const salesReturn = svc.returnSale(invoice.id, [{
+  const salesReturn = await svc.returnSale(invoice.id, [{
     productId: 'prod_sale_return_discount',
     invoiceItemId: discountedLineId,
     quantityM2: 10,
@@ -506,7 +506,7 @@ test('sales returns allocate line and invoice discounts before applying invoice 
   assert.equal(taxSummaryAfter.outputTax - taxSummaryBefore.outputTax, 142.11);
   assert.equal(round2(taxSummaryAfter.salesTotal - taxSummaryBefore.salesTotal), 1089.48);
 
-  const invoice4 = svc.createSale({
+  const invoice4 = await svc.createSale({
     customerId: customer.id, warehouseId: 'wh_main',
     items: [{ productId: 'prod_sale_1', soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 0, unitPrice: 300 }],
     paidAmount: 0, paymentType: 'CREDIT',
@@ -514,7 +514,7 @@ test('sales returns allocate line and invoice discounts before applying invoice 
   const stockBeforeExchange = q(
     `SELECT quantity_m2 AS q FROM warehouse_stock WHERE product_id = 'prod_sale_1' AND warehouse_id = 'wh_main'`
   )[0].q;
-  assert.throws(() => svc.exchangeSale(invoice4.id, [{
+  await assert.rejects(svc.exchangeSale(invoice4.id, [{
     productId: 'prod_sale_1', invoiceItemId: q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? LIMIT 1', [invoice4.id])[0].id, quantityM2: 1, boxesCount: 1, unitPrice: 300, unitCost: 100, reason: 'استبدال',
   }], [{
     productId: 'prod_sale_1', soldBy: 'M2', quantityM2: 500, boxesCount: 0, piecesCount: 0, unitPrice: 300,
@@ -524,7 +524,7 @@ test('sales returns allocate line and invoice discounts before applying invoice 
     `SELECT quantity_m2 AS q FROM warehouse_stock WHERE product_id = 'prod_sale_1' AND warehouse_id = 'wh_main'`
   )[0].q, stockBeforeExchange);
 
-  const exchange = svc.exchangeSale(invoice4.id, [{
+  const exchange = await svc.exchangeSale(invoice4.id, [{
     productId: 'prod_sale_1', invoiceItemId: q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? LIMIT 1', [invoice4.id])[0].id, quantityM2: 1, boxesCount: 1, unitPrice: 300, unitCost: 100, reason: 'استبدال',
   }], [{
     productId: 'prod_sale_1', soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 0, unitPrice: 300,
@@ -533,26 +533,26 @@ test('sales returns allocate line and invoice discounts before applying invoice 
   assert.equal(exchange.invoice.customerId, customer.id);
   assert.equal(exchange.invoice.totalAmount, 300, 'equal-value exchange settles with no difference');
 
-  const highExchangeSource = svc.createSale({
+  const highExchangeSource = await svc.createSale({
     customerId: customer.id, warehouseId: 'wh_main',
     items: [{ productId: 'prod_sale_1', soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 0, unitPrice: 300 }],
     paidAmount: 0, paymentType: 'CREDIT',
   });
   const balanceBeforeHighExchange = Number(q('SELECT current_balance / 100.0 AS balance FROM customers WHERE id=?', [customer.id])[0].balance);
-  const highExchange = svc.exchangeSale(highExchangeSource.id, [{
+  const highExchange = await svc.exchangeSale(highExchangeSource.id, [{
     productId: 'prod_sale_1', invoiceItemId: q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? LIMIT 1', [highExchangeSource.id])[0].id, quantityM2: 1, boxesCount: 1, unitPrice: 300, unitCost: 100, reason: 'exchange',
   }], [{ productId: 'prod_sale_1', soldBy: 'M2', quantityM2: 2, boxesCount: 2, piecesCount: 0, unitPrice: 300 }]);
   assert.equal(highExchange.invoice.totalAmount, 600);
   assert.equal(Number(q('SELECT current_balance / 100.0 AS balance FROM customers WHERE id=?', [customer.id])[0].balance), balanceBeforeHighExchange + 300);
 
   seedProduct(db, 'prod_sale_exchange_low');
-  const lowExchangeSource = svc.createSale({
+  const lowExchangeSource = await svc.createSale({
     customerId: customer.id, warehouseId: 'wh_main',
     items: [{ productId: 'prod_sale_exchange_low', soldBy: 'M2', quantityM2: 2, boxesCount: 2, piecesCount: 0, unitPrice: 300 }],
     paidAmount: 0, paymentType: 'CREDIT',
   });
   const balanceBeforeLowExchange = Number(q('SELECT current_balance / 100.0 AS balance FROM customers WHERE id=?', [customer.id])[0].balance);
-  const lowExchange = svc.exchangeSale(lowExchangeSource.id, [{
+  const lowExchange = await svc.exchangeSale(lowExchangeSource.id, [{
     productId: 'prod_sale_exchange_low', invoiceItemId: q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? LIMIT 1', [lowExchangeSource.id])[0].id, quantityM2: 1, boxesCount: 1, unitPrice: 300, unitCost: 100, reason: 'exchange',
   }], [{ productId: 'prod_sale_exchange_low', soldBy: 'M2', quantityM2: 0.5, boxesCount: 1, piecesCount: 0, unitPrice: 300 }]);
   assert.equal(lowExchange.return.totalAmount, 300);
@@ -564,13 +564,13 @@ test('sales return credit memo includes VAT for unpaid customer balances', async
   const db = DatabaseManager.getInstance();
   await db.initialize();
   PermissionService.seed();
-  loginAdmin();
+  await loginAdmin();
   const customer = new CustomerService().createCustomer({
     name: 'عميل مرتجع ضريبي آجل', phone: '0122222244', customerType: 'RETAIL', creditLimit: 0,
   });
   seedProduct(db, 'prod_sale_return_tax_credit');
   const sales = new SalesService();
-  const invoice = sales.createSale({
+  const invoice = await sales.createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{
@@ -584,7 +584,7 @@ test('sales return credit memo includes VAT for unpaid customer balances', async
   });
 
   const returnedLineId = q('SELECT id FROM sales_invoice_items WHERE invoice_id = ?', [invoice.id])[0].id;
-  const returned = sales.returnSale(invoice.id, [{
+  const returned = await sales.returnSale(invoice.id, [{
     productId: 'prod_sale_return_tax_credit',
     invoiceItemId: returnedLineId,
     quantityM2: 4,
@@ -617,7 +617,7 @@ test('sales return credit memo includes VAT for unpaid customer balances', async
   const returnTransaction = statement.transactions.find((transaction: any) => transaction.docNumber === returned.returnNumber);
   assert.equal(returnTransaction?.credit, 456);
 
-  const finalReturn = sales.returnSale(invoice.id, [{
+  const finalReturn = await sales.returnSale(invoice.id, [{
     productId: 'prod_sale_return_tax_credit',
     invoiceItemId: returnedLineId,
     quantityM2: 6,
@@ -640,7 +640,7 @@ test('overpayment: paidAmount greater than totalAmount is capped as change', asy
   const db = DatabaseManager.getInstance();
   await db.initialize();
   PermissionService.seed();
-  loginAdmin();
+  await loginAdmin();
   const svc = new SalesService();
   const customer = new CustomerService().createCustomer({
     name: 'عميل اختبار زيادة الدفع', phone: '0122222255', customerType: 'RETAIL', creditLimit: 0,
@@ -668,7 +668,7 @@ test('overpayment: paidAmount greater than totalAmount is capped as change', asy
 
   // Total = 0.2 * 300 = 60, paidAmount = 100 > 60.
   // Tender payments are capped at the invoice total; the excess is physical change.
-  const invoice = svc.createSale({
+  const invoice = await svc.createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId: smallProductId, soldBy: 'M2', quantityM2: 0.2, boxesCount: 0, piecesCount: 0, unitPrice: 300 }],

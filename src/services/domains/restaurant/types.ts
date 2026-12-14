@@ -22,7 +22,7 @@ export type RestaurantWaitlistStatus = 'WAITING' | 'NOTIFIED' | 'SEATED' | 'CANC
 export type RestaurantDeliveryStatus = 'NEW' | 'ACCEPTED' | 'PREPARING' | 'READY' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'FAILED' | 'CANCELLED';
 export type RestaurantOnlineOrderStatus = 'NEW' | 'ACCEPTED' | 'REJECTED' | 'PREPARING' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED';
 export type RestaurantTableShape = 'SQUARE' | 'ROUND' | 'RECTANGLE';
-export type RestaurantOrderChannel = 'POS' | 'QR' | 'EXTERNAL';
+export type RestaurantOrderChannel = 'POS' | 'QR';
 
 export interface RestaurantSection {
   id: string;

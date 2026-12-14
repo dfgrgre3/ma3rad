@@ -106,7 +106,7 @@ test('POS totals match persisted invoice for stacked discounts, tax, and shippin
   { const __u = AuthService.getCurrentUser(); if (__u) {
     __u.mustChangePassword = false;
     const __open = db.query<{ id: string }>(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id])[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } }
   const customer = new CustomerService().createCustomer({
     name: 'POS totals parity customer', phone: '01088776655', customerType: 'RETAIL', creditLimit: 0,
@@ -141,11 +141,11 @@ test('POS totals match persisted invoice for stacked discounts, tax, and shippin
     promotionUsage: { promotionId: 'promo_pos_totals_parity', discountAmount: 10 },
     loyaltyRedemption: { points: 5, discountAmount: 5 },
   };
-  assert.throws(
-    () => new SalesService().createSale({ ...saleDto, promotionUsage: { ...saleDto.promotionUsage, discountAmount: 9 } }),
+  await assert.rejects(
+    new SalesService().createSale({ ...saleDto, promotionUsage: { ...saleDto.promotionUsage, discountAmount: 9 } }),
     /قيمة الخصم لا تطابق شروط العرض/
   );
-  const invoice = new SalesService().createSale(saleDto);
+  const invoice = await new SalesService().createSale(saleDto);
   assert.equal(posTotals.taxableBase, 155);
   assert.equal(posTotals.taxAmount, 15.5);
   assert.equal(posTotals.totalAmount, 177.5);
@@ -156,7 +156,7 @@ test('POS totals match persisted invoice for stacked discounts, tax, and shippin
     customerId: customer.id, points: 10, referenceType: 'TEST_SPEND', referenceId: 'points-spent-after-sale',
   });
 
-  new SalesService().voidInvoice(invoice.id, 'void promotion and loyalty usage');
+  await new SalesService().voidInvoice(invoice.id, 'void promotion and loyalty usage');
 
   assert.equal(loyalty.getCustomerLoyalty(customer.id)?.currentPoints, 5, 'void restores redeemed points and removes unspent earned points');
   assert.equal(loyalty.getCustomerLoyalty(customer.id)?.totalPointsEarned, 5);
@@ -273,8 +273,8 @@ test('sales reject POS discounts that exceed the net item subtotal', async () =>
      VALUES ('stk_pos_discount_limit', 'wh_main', 'prod_pos_discount_limit', 10, 0)`
   );
 
-  assert.throws(
-    () => new SalesService().createSale({
+  await assert.rejects(
+    new SalesService().createSale({
       customerId: customer.id,
       warehouseId: 'wh_main',
       items: [{
@@ -311,7 +311,7 @@ test('sale creation validates numeric inputs and matches promotion and loyalty d
   { const __u = AuthService.getCurrentUser(); if (__u) {
     __u.mustChangePassword = false;
     const __open = db.query<{ id: string }>(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id])[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } }
   const customer = new CustomerService().createCustomer({
     name: 'Sale integrity customer', phone: '01099887766', customerType: 'RETAIL', creditLimit: 0,
@@ -329,13 +329,13 @@ test('sale creation validates numeric inputs and matches promotion and loyalty d
       piecesCount: 0, unitPrice: 100, discountAmount: 10 }],
     paidAmount: 0, paymentType: 'CASH' as const,
   };
-  assert.throws(() => sales.createSale({ ...baseDto, taxAmount: Number.NaN }), /مبلغ الضريبة غير صحيح/);
-  assert.throws(() => sales.createSale({ ...baseDto, shippingCost: Number.POSITIVE_INFINITY }), /تكلفة الشحن غير صحيح/);
-  assert.throws(() => sales.createSale({ ...baseDto, payments: [{ method: 'CASH', amount: -1 }] }), /مبلغ إحدى وسائل الدفع غير صحيح/);
-  assert.throws(() => sales.createSale({ ...baseDto, items: [{ ...baseDto.items[0], discountAmount: 201 }] }), /خصم الصنف/);
+  await assert.rejects(sales.createSale({ ...baseDto, taxAmount: Number.NaN }), /مبلغ الضريبة غير صحيح/);
+  await assert.rejects(sales.createSale({ ...baseDto, shippingCost: Number.POSITIVE_INFINITY }), /تكلفة الشحن غير صحيح/);
+  await assert.rejects(sales.createSale({ ...baseDto, payments: [{ method: 'CASH', amount: -1 }] }), /مبلغ إحدى وسائل الدفع غير صحيح/);
+  await assert.rejects(sales.createSale({ ...baseDto, items: [{ ...baseDto.items[0], discountAmount: 201 }] }), /خصم الصنف/);
   // Promotion eligibility is validated before loyalty, so this assertion omits
   // promotionUsage to reach the insufficient-points check.
-  assert.throws(() => sales.createSale({
+  await assert.rejects(sales.createSale({
     ...baseDto, discountAmount: 35,
     loyaltyRedemption: { points: 5, discountAmount: 5 },
   }), /رصيد نقاط الولاء غير كافٍ/);
@@ -347,7 +347,7 @@ test('sale creation validates numeric inputs and matches promotion and loyalty d
   loyalty.initializeCustomerLoyalty(customer.id);
   loyalty.earnPoints({ customerId: customer.id, points: 20, referenceType: 'TEST_SEED', referenceId: 'integrity-seed' });
   loyalty.earnPoints({ customerId: customer.id, points: 20, referenceType: 'TEST_SEED', referenceId: 'integrity-seed-2' });
-  const invoice = sales.createSale({
+  const invoice = await sales.createSale({
     ...baseDto,
     discountAmount: 35,
     taxPercentage: 10,

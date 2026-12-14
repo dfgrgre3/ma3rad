@@ -7,7 +7,7 @@ import { PermissionService } from '../src/services/domains/auth/PermissionServic
 import { CustomerService } from '../src/services/domains/customers/CustomerService.ts';
 import { CashierService } from '../src/services/domains/finance/CashierService.ts';
 import { SalesService } from '../src/services/domains/sales/SalesService.ts';
-import { invokeLanOperation } from '../src/services/domains/lan/LanHostBridge.ts';
+import { invokeLanOperation, STATEMENT_BYTES_MARKER } from '../src/services/domains/lan/LanHostBridge.ts';
 import { registerSalesLanOperations } from '../src/services/domains/lan/lanOperations.ts';
 import * as lan from '../src/services/domains/lan/LanClientService.ts';
 
@@ -21,7 +21,7 @@ test('LAN offline mode: sell with device numbers while the Host is down, replay 
   const admin = AuthService.login('admin', 'admin123');
   admin.mustChangePassword = false;
   admin.securityKeySetupRequired = false;
-  if (!q(`SELECT id FROM cash_shifts WHERE user_id='usr_admin' AND status='OPEN' LIMIT 1`)[0]) new CashierService().openShift('cr_main', 'usr_admin', 0);
+  if (!q(`SELECT id FROM cash_shifts WHERE user_id='usr_admin' AND status='OPEN' LIMIT 1`)[0]) await new CashierService().openShift('cr_main', 'usr_admin', 0);
   const customer = new CustomerService().createCustomer({ name: 'عميل أوفلاين', phone: '0100000001', customerType: 'RETAIL', creditLimit: 0 });
   db.run(`INSERT INTO products (id, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, wholesale_price_m2, min_selling_price_m2, min_stock_level, is_active)
           VALUES ('prod_off','SKU-OFF','BAR-OFF','بلاط أوفلاين','cat_floor','br_cleo','GRADE_1','60x60','M2','M2',4,1.44,10000,30000,25000,0,10,1)`);
@@ -70,7 +70,7 @@ test('LAN offline mode: sell with device numbers while the Host is down, replay 
   });
 
   // Guard is on: a plain local write is blocked...
-  assert.throws(() => svc.createSale(sale(1)), /الجهاز الفرعي/);
+  await assert.rejects(svc.createSale(sale(1)), /الجهاز الفرعي/);
 
   // Host down: a routed sale is REFUSED at the execution layer, nothing is recorded locally.
   const invoicesBefore = q(`SELECT COUNT(*) AS c FROM sales_invoices`)[0].c;
@@ -140,4 +140,47 @@ test('LAN host: replayed offline numbers are accepted only for their own device 
   const ok = await call('D2', 'k-ok', 'INV-D2-2026-000777');
   assert.equal(ok.invoiceNumber, 'INV-D2-2026-000777');
   await assert.rejects(() => call('D2', 'k-dup', 'INV-D2-2026-000777'), /مستخدم مسبقاً/);
+});
+
+test('LAN statement replication: batches apply in order, duplicates skip, gaps are rejected', async () => {
+  const manager = DatabaseManager.getInstance();
+  await manager.initialize();
+  const value = () => q(`SELECT value FROM system_settings WHERE key = 'stmt_repl_sentinel'`)[0]?.value;
+  const batch = (from: number, to: number, sql: string, params: unknown[]) => ({
+    type: 'stmts' as const, from, to,
+    items: [{ seq: to, kind: 'exec' as const, sql, params }],
+  });
+  const upsert = `INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)`;
+
+  assert.equal(lan.applyHostStatementBatch(batch(1, 1, upsert, ['stmt_repl_sentinel', 'one'])), true);
+  assert.equal(value(), 'one');
+  // Duplicate delivery of an already-applied batch is a harmless no-op.
+  assert.equal(lan.applyHostStatementBatch(batch(1, 1, upsert, ['stmt_repl_sentinel', 'dup'])), true);
+  assert.equal(value(), 'one');
+  // Next in-order batch applies.
+  assert.equal(lan.applyHostStatementBatch(batch(2, 2, upsert, ['stmt_repl_sentinel', 'two'])), true);
+  assert.equal(value(), 'two');
+  // A gap (lost batch) is rejected wholesale — caller must snapshot-resync.
+  assert.equal(lan.applyHostStatementBatch(batch(9, 9, upsert, ['stmt_repl_sentinel', 'nine'])), false);
+  assert.equal(value(), 'two');
+  // The missing in-order batch still applies afterwards.
+  assert.equal(lan.applyHostStatementBatch(batch(3, 3, upsert, ['stmt_repl_sentinel', 'three'])), true);
+  assert.equal(value(), 'three');
+});
+
+test('LAN statement replication: base64-marked binary params revive to bytes on apply', async () => {
+  const manager = DatabaseManager.getInstance();
+  await manager.initialize();
+  // Continues the sequence from the previous test in this file (applied = 3).
+  const ok = lan.applyHostStatementBatch({
+    type: 'stmts', from: 4, to: 4,
+    items: [{
+      seq: 4, kind: 'exec',
+      sql: `INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)`,
+      params: ['stmt_blob_sentinel', { [STATEMENT_BYTES_MARKER]: 'aGk=' }],
+    }],
+  });
+  assert.equal(ok, true);
+  const stored = q(`SELECT value FROM system_settings WHERE key = 'stmt_blob_sentinel'`)[0]?.value;
+  assert.deepEqual(Array.from(stored as Uint8Array), [104, 105], 'binary param stored as bytes, not as the marker object');
 });

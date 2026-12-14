@@ -501,8 +501,6 @@ const PAGES: PageSpec[] = [
     actions: [...FINANCE, 'manage', 'approve', 'print', 'export_excel'] },
   { key: 'cash_forecast', label: 'توقع التدفقات النقدية', module: 'FINANCE', route: '/finance/cash-forecast', legacyView: 'finance.cash_forecast.view',
     actions: [...ANALYTICS, 'manage', 'kpi'] },
-  { key: 'epayments', label: 'الدفع الإلكتروني والتسويات', module: 'FINANCE', route: '/finance/epayment-settlements', legacyView: 'finance.epayments.view',
-    actions: [...FINANCE, 'settle', 'reconcile', 'print', 'export_excel'] },
   { key: 'assets', label: 'الأصول الثابتة', module: 'FINANCE', route: '/finance/assets', legacyView: 'finance.assets.view',
     actions: [...FINANCE, 'manage', 'depreciate', 'dispose', 'print', 'timeline'] },
   { key: 'consolidation', label: 'التقارير الموحدة والتجميع', module: 'FINANCE', route: '/finance/consolidation', legacyView: 'finance.view',
@@ -943,7 +941,10 @@ const PAGES: PageSpec[] = [
   { key: 'restaurant_intelligence', label: 'الذكاء المالي للمطعم', module: 'RESTAURANT', route: '/restaurant/intelligence', legacyView: 'restaurant.reports.view',
     actions: [...READ],
     sections: [section('profit', 'الربحية'), section('pricing', 'الأسعار'), section('stock', 'توقع النفاد'), section('staff', 'الأداء')] },
+  // الصفحة محكومة في routePermissions.ts بـ restaurant.staff.* أو cashier.shift، لذا
+  // يجب أن تقبل أكواد الصفحة نفس البدائل وإلا حُجب عنها الكاشير/المحاسب.
   { key: 'shifts', label: 'ورديات كاشير المطعم', module: 'RESTAURANT', route: '/restaurant/shifts', legacyView: 'restaurant.view',
+    legacyAliases: ['restaurant.staff.view', 'restaurant.staff.manage', 'cashier.shift'],
     actions: [...READ, 'open', 'close', 'count_cash', 'print'],
     sections: [section('shifts', 'الورديات'), section('movements', 'حركات الصندوق')] },
   { key: 'tables_admin', label: 'إدارة طاولات وأقسام المطعم', module: 'RESTAURANT', route: '/restaurant/tables', legacyView: 'restaurant.manage',

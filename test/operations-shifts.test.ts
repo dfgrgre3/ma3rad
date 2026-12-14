@@ -129,8 +129,8 @@ test('24/7 operations shift lifecycle, multi-drawer cash, handover, attendance a
   assert.equal(opened.attendancePeriods.length, 2);
 
   // Two independent cashier drawers can live inside one operations shift.
-  const drawerOne = cashier.openShift(registerId, admin.id, 100, instance!.id);
-  const drawerTwo = cashier.openShift(registerId, cashierTwo.id, 250, instance!.id);
+  const drawerOne = await cashier.openShift(registerId, admin.id, 100, instance!.id);
+  const drawerTwo = await cashier.openShift(registerId, cashierTwo.id, 250, instance!.id);
   assert.equal(drawerOne.operationShiftId, instance!.id);
   assert.equal(drawerTwo.operationShiftId, instance!.id);
   const linked = cashier.getCashShiftsForOperationShift(instance!.id);
@@ -145,8 +145,8 @@ test('24/7 operations shift lifecycle, multi-drawer cash, handover, attendance a
     /كاشير/
   );
 
-  cashier.closeShift(drawerOne.id, 100);
-  cashier.closeShift(drawerTwo.id, 250);
+  await cashier.closeShift(drawerOne.id, 100);
+  await cashier.closeShift(drawerTwo.id, 250);
   assert.equal(
     cashier.getCashShiftSummaryForOperationShift(instance!.id).openShifts,
     0
@@ -211,8 +211,8 @@ test('24/7 operations shift lifecycle, multi-drawer cash, handover, attendance a
   )[0];
   assert.ok(generated);
   service.openShift(generated!.id, { employeeIds: [employeeTwo] });
-  const firstDrawer = cashier.openShift(registerId, admin.id, 50, generated!.id);
-  const replacement = cashier.openReplacementShift(firstDrawer.id, cashierTwo.id, 50);
+  const firstDrawer = await cashier.openShift(registerId, admin.id, 50, generated!.id);
+  const replacement = await cashier.openReplacementShift(firstDrawer.id, cashierTwo.id, 50);
   assert.equal(replacement.operationShiftId, generated!.id);
   assert.equal(replacement.userId, cashierTwo.id);
   assert.equal(cashier.getCashShiftsForOperationShift(generated!.id).length, 2);

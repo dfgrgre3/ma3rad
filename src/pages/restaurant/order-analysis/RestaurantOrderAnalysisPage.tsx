@@ -18,7 +18,7 @@ const PERIOD_LABEL: Record<PeriodKey, string> = {
 };
 const WEEKDAY = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const MODE_LABEL: Record<string, string> = { DINE_IN: 'صالة', TAKEAWAY: 'سفري', DELIVERY: 'توصيل', COUNTER: 'كاونتر' };
-const CHANNEL_LABEL: Record<string, string> = { POS: 'الكاشير', QR: 'طلب ذاتي QR', EXTERNAL: 'تطبيقات خارجية' };
+const CHANNEL_LABEL: Record<string, string> = { POS: 'الكاشير', QR: 'طلب ذاتي QR' };
 
 const fmt = (n: number | null | undefined) => (n ?? 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 });
 

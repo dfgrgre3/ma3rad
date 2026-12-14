@@ -26,7 +26,7 @@ async function setup(mode: 'BILLING' | 'MANUFACTURING' = 'BILLING') {
     `restaurant ${mode.toLowerCase()} stock flow test`
   );
   if (!db.query(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [user.id]).length) {
-    new CashierService().openShift('cr_main', user.id, 0);
+    await new CashierService().openShift('cr_main', user.id, 0);
   }
   return db;
 }
@@ -98,8 +98,8 @@ test('large size and modifier consume the exact planned recipe once, and repeat 
 
   const beforeBase = db.query<{ quantity: number }>(`SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE product_id = ?`, [baseIngredient])[0].quantity;
   const beforeCheese = db.query<{ quantity: number }>(`SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE product_id = ?`, [cheeseIngredient])[0].quantity;
-  restaurant.billOrder(order.id, 'CASH');
-  restaurant.billOrder(order.id, 'CASH');
+  await restaurant.billOrder(order.id, 'CASH');
+  await restaurant.billOrder(order.id, 'CASH');
   const afterBase = db.query<{ quantity: number }>(`SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE product_id = ?`, [baseIngredient])[0].quantity;
   const afterCheese = db.query<{ quantity: number }>(`SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE product_id = ?`, [cheeseIngredient])[0].quantity;
   assert.equal(Number((beforeBase - afterBase).toFixed(3)), 0.25);
@@ -151,7 +151,7 @@ test('manufacturing mode consumes recipe ingredients in the production order and
   restaurant.updateKitchenStatus(itemId, 'PREPARING');
   restaurant.updateKitchenStatus(itemId, 'READY');
   restaurant.updateKitchenStatus(itemId, 'SERVED');
-  restaurant.billOrder(order.id, 'CASH');
+  await restaurant.billOrder(order.id, 'CASH');
   const after = db.query<{ quantity: number }>(`SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE product_id = ?`, [ingredientId])[0].quantity;
   assert.equal(Number((before - after).toFixed(3)), 0.25);
   assert.equal(db.query(`SELECT id FROM restaurant_recipe_consumptions WHERE order_id = ?`, [order.id]).length, 0);
@@ -215,7 +215,7 @@ test('billing consumes a reservation that uses the entire on-hand balance', asyn
   assert.equal(held.quantity, 0.4);
   assert.equal(Number(held.reserved.toFixed(3)), 0.4);
   serve(restaurant, order.items[0].id);
-  restaurant.billOrder(order.id, 'CASH');
+  await restaurant.billOrder(order.id, 'CASH');
   const after = balances(db, ingredientId);
   assert.equal(after.quantity, 0);
   assert.equal(after.reserved, 0);
@@ -279,7 +279,7 @@ test('line reservations stay independent across add, quantity, remove, replace, 
   assert.ok(holds.some((row) => row.orderItemId === kept.id && Number(row.quantity.toFixed(3)) === Number(keptHold?.quantity.toFixed(3))));
   assert.equal(Number(balances(db, ingredientId).reserved.toFixed(3)), 1.5);
   for (const item of order.items) serve(restaurant, item.id);
-  restaurant.billOrder(order.id, 'CASH', { itemIds: [replaced.id] });
+  await restaurant.billOrder(order.id, 'CASH', { itemIds: [replaced.id] });
   const remaining = activeHolds(db, order.id);
   assert.equal(remaining.length, 1);
   assert.equal(remaining[0].orderItemId, kept.id);
@@ -329,7 +329,7 @@ test('billing multiple lines consumes each line reservation once without cross-l
   assert.equal(Number(balances(db, ingredientId).reserved.toFixed(3)), 0.3);
   for (const item of order.items) serve(restaurant, item.id);
 
-  restaurant.billOrder(order.id, 'CASH');
+  await restaurant.billOrder(order.id, 'CASH');
   const after = balances(db, ingredientId);
   assert.equal(Number((10 - after.quantity).toFixed(3)), 0.3);
   assert.equal(after.reserved, 0);

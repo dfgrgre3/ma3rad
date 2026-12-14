@@ -59,7 +59,7 @@ test('facility work orders link branch expenses and generate due preventive work
     const __open = DatabaseManager.getInstance().query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } }
   const service = new FacilityManagementService();
   const branch = service.getBranches()[0];
@@ -184,7 +184,7 @@ test('FIFO sales post layer cost and a sales return restores the original lot', 
     const __open = DatabaseManager.getInstance().query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } }
   const db = manager;
   const productId = 'prod_fifo_sale_test';
@@ -203,7 +203,7 @@ test('FIFO sales post layer cost and a sales return restores the original lot', 
   const cashBefore = q(`SELECT current_balance AS balance FROM cash_registers WHERE id='cr_main'`)[0].balance;
   const customer = new CustomerService().createCustomer({code:'',name:'FIFO test customer',phone:'0199000001',customerType:'RETAIL',creditLimit:0});
   const sales = new SalesService();
-  const invoice = sales.createSale({customerId:customer.id,warehouseId:'wh_main',items:[{
+  const invoice = await sales.createSale({customerId:customer.id,warehouseId:'wh_main',items:[{
     productId,soldBy:'M2',quantityM2:7,boxesCount:5,piecesCount:20,unitPrice:100,
   }],paidAmount:700,paymentType:'CASH'});
   assert.deepEqual(q(`SELECT batch_id AS batchId, quantity_m2 AS quantity FROM sales_invoice_batch_allocations WHERE invoice_item_id IN (SELECT id FROM sales_invoice_items WHERE invoice_id=?) ORDER BY batch_id`, [invoice.id]), [
@@ -212,7 +212,7 @@ test('FIFO sales post layer cost and a sales return restores the original lot', 
   ]);
   assert.equal(invoice.totalCost,90);
   const issue = q(`SELECT id FROM inventory_transactions WHERE reference_type='INVOICE' AND reference_id=? AND type='SALE'`,[invoice.id])[0];
-  sales.returnSale(invoice.id,[{productId,invoiceItemId:q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? AND product_id = ? LIMIT 1',[invoice.id,productId])[0].id,quantityM2:2,boxesCount:1,unitPrice:100,unitCost:15,reason:'FIFO test'}],false);
+  await sales.returnSale(invoice.id,[{productId,invoiceItemId:q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? AND product_id = ? LIMIT 1',[invoice.id,productId])[0].id,quantityM2:2,boxesCount:1,unitPrice:100,unitCost:15,reason:'FIFO test'}],false);
   assert.deepEqual(q(`SELECT id, quantity_remaining_m2 AS remaining FROM product_batches WHERE id IN ('pb_fifo_first','pb_fifo_second') ORDER BY id`), [
     { id: 'pb_fifo_first', remaining: 2 },
     { id: 'pb_fifo_second', remaining: 3 },
@@ -238,7 +238,7 @@ test('end-to-end: weighted-average costing, sale, and return accounting', async 
     const __open = DatabaseManager.getInstance().query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } }
 
   const pid = 'prod_test_1';
@@ -276,7 +276,7 @@ test('end-to-end: weighted-average costing, sale, and return accounting', async 
   const piece = (m2: number) => box(m2) * pPerBox;
 
   // --- Weighted-average costing (brief §33): 200@100 + 100@200 => 133.33 ---
-  new PurchaseService().createPurchase({
+  await new PurchaseService().createPurchase({
     supplierId: 'sup_test',
     warehouseId: 'wh_main',
     items: [{ productId: pid, quantityM2: 100, boxesCount: box(100), unitCost: 200 }],
@@ -292,7 +292,7 @@ test('end-to-end: weighted-average costing, sale, and return accounting', async 
   assert.equal(avgCost, 133.33, 'weighted average cost should be 133.33');
 
   // --- Credit sale (paid 0) then full return ---
-  const sale1 = new SalesService().createSale({
+  const sale1 = await new SalesService().createSale({
     customerId: created.id,
     warehouseId: 'wh_main',
     items: [{ productId: pid, soldBy: 'M2', quantityM2: 50, boxesCount: box(50), piecesCount: piece(50), unitPrice: 300 }],
@@ -302,7 +302,7 @@ test('end-to-end: weighted-average costing, sale, and return accounting', async 
   assert.equal(q('SELECT quantity_m2 FROM warehouse_stock WHERE product_id=? AND warehouse_id=?', [pid, 'wh_main'])[0].quantityM2, 250, 'stock after sale = 250');
   assert.equal(q('SELECT current_balance / 100.0 AS currentBalance FROM customers WHERE id=?', [created.id])[0].currentBalance, 15000, 'credit balance = 15000');
 
-  const return1 = new SalesService().returnSale(
+  const return1 = await new SalesService().returnSale(
     sale1.id,
     [{ productId: pid, invoiceItemId: q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? AND product_id = ? LIMIT 1', [sale1.id, pid])[0].id, quantityM2: 50, boxesCount: box(50), unitPrice: 300, unitCost: avgCost, reason: 'إرجاع' }],
     true
@@ -351,7 +351,7 @@ test('end-to-end: weighted-average costing, sale, and return accounting', async 
   );
 
   // --- Cash sale (paid in full) then full return ---
-  const sale2 = new SalesService().createSale({
+  const sale2 = await new SalesService().createSale({
     customerId: created.id,
     warehouseId: 'wh_main',
     items: [{ productId: pid, soldBy: 'M2', quantityM2: 50, boxesCount: box(50), piecesCount: piece(50), unitPrice: 300 }],
@@ -361,7 +361,7 @@ test('end-to-end: weighted-average costing, sale, and return accounting', async 
   assert.equal(q('SELECT current_balance FROM customers WHERE id=?', [created.id])[0].currentBalance, 0, 'fully-paid sale does not increase balance');
   assert.equal(q('SELECT current_balance / 100.0 AS currentBalance FROM cash_registers WHERE id=?', ['cr_main'])[0].currentBalance, 15000, 'cash register received 15000');
 
-  new SalesService().returnSale(sale2.id, [{ productId: pid, invoiceItemId: q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? AND product_id = ? LIMIT 1', [sale2.id, pid])[0].id, quantityM2: 50, boxesCount: box(50), unitPrice: 300, unitCost: avgCost, reason: 'إرجاع' }], true);
+  await new SalesService().returnSale(sale2.id, [{ productId: pid, invoiceItemId: q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? AND product_id = ? LIMIT 1', [sale2.id, pid])[0].id, quantityM2: 50, boxesCount: box(50), unitPrice: 300, unitCost: avgCost, reason: 'إرجاع' }], true);
   assert.equal(q('SELECT current_balance FROM customers WHERE id=?', [created.id])[0].currentBalance, 0, 'balance unchanged after paid return');
   assert.equal(q('SELECT current_balance FROM cash_registers WHERE id=?', ['cr_main'])[0].currentBalance, 0, 'cash register refunded to 0');
   assert.equal(q('SELECT quantity_m2 FROM warehouse_stock WHERE product_id=? AND warehouse_id=?', [pid, 'wh_main'])[0].quantityM2, 300, 'stock restored to 300 after paid return');
@@ -403,7 +403,7 @@ test('end-to-end: weighted-average costing, sale, and return accounting', async 
   assert.equal(orderSvc.getOrder(order.id)!.deliveryStatus, 'DELIVERED');
   assert.equal(orderSvc.getStatusHistory(order.id).length, 6, 'create + 2 status changes + deposit + 2 deliveries');
 
-  const orderInvoice = orderSvc.convertToInvoice(order.id, { paymentType: 'CASH' });
+  const orderInvoice = await orderSvc.convertToInvoice(order.id, { paymentType: 'CASH' });
   assert.equal(orderInvoice.totalAmount, 6000);
   assert.equal(orderInvoice.paidAmount, 6000, 'invoice includes the deposit and the newly collected balance');
   assert.equal(orderInvoice.remainingAmount, 0);
@@ -420,9 +420,9 @@ test('end-to-end: weighted-average costing, sale, and return accounting', async 
   });
   orderSvc.updateStatus(voidOrder.id, 'CONFIRMED');
   orderSvc.recordDeposit(voidOrder.id, 100, 'CASH', 'Deposit before invoice void');
-  const depositSettledInvoice = orderSvc.convertToInvoice(voidOrder.id, { paymentType: 'CREDIT' });
+  const depositSettledInvoice = await orderSvc.convertToInvoice(voidOrder.id, { paymentType: 'CREDIT' });
   assert.equal(depositSettledInvoice.paidAmount, 100);
-  new SalesService().voidInvoice(depositSettledInvoice.id, 'Void deposit-settled invoice');
+  await new SalesService().voidInvoice(depositSettledInvoice.id, 'Void deposit-settled invoice');
   const voidDepositLedger = q(`
     SELECT coa.code AS code, SUM(jel.debit) / 100.0 AS debit, SUM(jel.credit) / 100.0 AS credit
     FROM journal_entries je JOIN journal_entry_lines jel ON jel.entry_id = je.id
@@ -437,7 +437,7 @@ test('end-to-end: weighted-average costing, sale, and return accounting', async 
   assert.equal(Number(depositLiabilityVoid?.credit || 0), 100);
 
   // --- Refund to customer balance instead of cash ---
-  const balanceReturn = new SalesService().returnSale(
+  const balanceReturn = await new SalesService().returnSale(
     orderInvoice.id,
     [{ productId: pid, invoiceItemId: q('SELECT id FROM sales_invoice_items WHERE invoice_id = ? AND product_id = ? LIMIT 1', [orderInvoice.id, pid])[0].id, quantityM2: 20, boxesCount: box(20), unitPrice: 300, unitCost: avgCost, reason: 'إرجاع كامل' }],
     true,

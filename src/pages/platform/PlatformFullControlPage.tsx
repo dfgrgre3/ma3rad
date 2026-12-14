@@ -9,6 +9,7 @@ import { FullControlTemplatesTab } from './components/fullControl/FullControlTem
 import { FullControlChangelogTab } from './components/fullControl/FullControlChangelogTab';
 import { FullControlUpdatesTab } from './components/fullControl/FullControlUpdatesTab';
 import { FullControlCommandsTab } from './components/fullControl/FullControlCommandsTab';
+import { FullControlCloudOrdersTab } from './components/fullControl/FullControlCloudOrdersTab';
 import { useScopedPageConfigs } from './components/fullControl/hooks/useScopedPageConfigs';
 import { useFullCatalogScan } from './components/fullControl/hooks/useFullCatalogScan';
 import { usePageTemplates } from './components/fullControl/hooks/usePageTemplates';
@@ -77,6 +78,10 @@ export const PlatformFullControlPage: React.FC = () => {
 
       {activeTab === 'COMMANDS' && (
         <FullControlCommandsTab tenants={policies.tenants} {...commands} refreshControls={refreshControls} toast={toast} />
+      )}
+
+      {activeTab === 'CLOUD_ORDERS' && (
+        <FullControlCloudOrdersTab tenants={policies.tenants} toast={toast} />
       )}
     </div>
   );

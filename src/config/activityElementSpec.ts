@@ -1070,11 +1070,6 @@ export const PAGE_ELEMENT_RULES: Record<string, ActivityPageElementRules> = {
     'new-cost-center': { labels: { construction: 'مركز تكلفة موقع', hospitality: 'مركز تكلفة فندقي', education: 'مركز تكلفة أكاديمي' } },
     'variance': {},
   },
-  '/finance/epayment-settlements': {
-    'new-gateway': {},
-    'settle': {},
-    'export': {},
-  },
   '/finance/assets': {
     'new-asset': { labels: { construction: 'أصل موقع', hospitality: 'أصل فندقي', healthcare: 'جهاز عيادة', education: 'أصل مؤسسة', workshop: 'معدات ورشة', manufacturing: 'آلة إنتاج' } },
     'depreciate': {},

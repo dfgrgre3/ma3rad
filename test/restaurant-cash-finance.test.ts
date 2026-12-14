@@ -29,26 +29,26 @@ test('restaurant expense posts to its category account with a cost centre; bank 
   db.run(`INSERT OR REPLACE INTO users_branches (user_id, branch_id) SELECT ?, id FROM branches WHERE is_main = 1`, [admin.id]);
   as(admin);
   const cashier = new CashierService();
-  const shift = cashier.openShift('cr_main', admin.id, 0);
+  const shift = await cashier.openShift('cr_main', admin.id, 0);
 
-  const exp = cashier.addExpense('كهرباء', 120, 'فاتورة الكهرباء', 'cr_main', shift.id, 'CASH', 'الشركة', admin.id);
+  const exp = await cashier.addExpense('كهرباء', 120, 'فاتورة الكهرباء', 'cr_main', shift.id, 'CASH', 'الشركة', admin.id);
   const row = db.query<{ account_code: string; cost_center_id: string | null }>('SELECT account_code, cost_center_id FROM expenses WHERE id = ?', [exp.id])[0];
   assert.equal(row.account_code, '5209');
   const lines = entry(db, 'EXPENSE', exp.id);
   assert.equal(lines[0].code, '5209');
   assert.equal(lines[0].debit, 12000);
 
-  assert.throws(() => cashier.addExpense('إيجار', 500, 'إيجار', 'cr_main', shift.id, 'CASH', '', admin.id, { enforceReceipt: true }), /مستند إثبات/);
+  await assert.rejects(cashier.addExpense('إيجار', 500, 'إيجار', 'cr_main', shift.id, 'CASH', '', admin.id, { enforceReceipt: true }), /مستند إثبات/);
 
-  assert.throws(() => cashier.recordCashMovement(shift.id, 'OUT', 50, ''), /سبب السحب/);
-  const mv = cashier.recordCashMovement(shift.id, 'OUT', 50, 'توريد للبنك', 'BANK');
+  await assert.rejects(cashier.recordCashMovement(shift.id, 'OUT', 50, ''), /سبب السحب/);
+  const mv = await cashier.recordCashMovement(shift.id, 'OUT', 50, 'توريد للبنك', 'BANK');
   const bank = entry(db, 'CASH_MOVEMENT', mv.id);
   assert.deepEqual(bank.map((l) => l.code).sort(), ['1101', '1102']);
   assert.equal(bank.find((l) => l.code === '1102')!.debit, 5000);
 
   const count = cashier.recordCashCount(shift.id, 0, 'جرد اختبار');
   assert.equal(typeof count.difference, 'number');
-  cashier.closeShift(shift.id, null, 'إغلاق');
+  await cashier.closeShift(shift.id, null, 'إغلاق');
 });
 
 test('cash variance: needs independent permission or another user\'s approval, and is posted to 5292', async () => {
@@ -65,21 +65,21 @@ test('cash variance: needs independent permission or another user\'s approval, a
   db.run(`INSERT OR REPLACE INTO users_branches (user_id, branch_id) SELECT ?, id FROM branches WHERE is_main = 1`, [admin.id]);
   as(admin);
   const cashier = new CashierService();
-  const shift = cashier.openShift(`cr_rcf_${sfx}`, mgr.id, 100);
+  const shift = await cashier.openShift(`cr_rcf_${sfx}`, mgr.id, 100);
   for (const perm of ['ui.cashier.cashier.close_shift', 'approvals.create']) {
     db.run(`INSERT OR IGNORE INTO role_permissions (role_code, permission_code) VALUES ('MANAGER', ?)`, [perm]);
   }
   PermissionService.invalidate(mgr);
   as(mgr);
-  assert.throws(() => cashier.closeShift(shift.id, 80, 'x', mgr.id, null, undefined, undefined), /سبب فرق/);
-  assert.throws(() => cashier.closeShift(shift.id, 80, 'x', mgr.id, null, undefined, 'عجز', 'free-text-approval'), /طلب الموافقة غير موجود/);
-  assert.throws(() => cashier.closeShift(shift.id, 80, 'x', mgr.id, null, undefined, 'عجز'), /تتطلب موافقة/);
+  await assert.rejects(cashier.closeShift(shift.id, 80, 'x', mgr.id, null, undefined, undefined), /سبب فرق/);
+  await assert.rejects(cashier.closeShift(shift.id, 80, 'x', mgr.id, null, undefined, 'عجز', 'free-text-approval'), /طلب الموافقة غير موجود/);
+  await assert.rejects(cashier.closeShift(shift.id, 80, 'x', mgr.id, null, undefined, 'عجز'), /تتطلب موافقة/);
   assert.equal(db.query<{ c: number }>(`SELECT COUNT(*) AS c FROM approval_requests WHERE payload LIKE ?`, [`%${shift.id}%`])[0].c, 1);
   assert.equal(db.query<{ status: string }>('SELECT status FROM cash_shifts WHERE id = ?', [shift.id])[0].status, 'OPEN');
 
   // Admin holds the independent permission → can settle directly; the shortage is posted.
   as(admin);
-  const closed = cashier.closeShift(shift.id, 80, 'x', admin.id, null, undefined, 'عجز في العدّ');
+  const closed = await cashier.closeShift(shift.id, 80, 'x', admin.id, null, undefined, 'عجز في العدّ');
   assert.equal(closed.status, 'CLOSED');
   assert.equal(String(closed.approvalId ?? (closed as any).approval_id).startsWith('direct:'), true);
   const lines = entry(db, 'CASH_VARIANCE', shift.id);
@@ -135,7 +135,7 @@ test('reservation deposit is a liability on receipt, then forfeited to revenue o
   // A cash deposit needs an open shift of the signed-in user.
   assert.throws(() => svc.saveReservation({ customerName: 'بدون وردية', reservationDate: '2031-06-01', depositMinor: 1000 }), /افتح وردية/);
   const cashier = new CashierService();
-  const shift = cashier.openShift('cr_main', admin.id, 0);
+  const shift = await cashier.openShift('cr_main', admin.id, 0);
   const shiftRow = () => db.query<{ i: number; o: number }>('SELECT cash_in_total AS i, cash_out_total AS o FROM cash_shifts WHERE id = ?', [shift.id])[0];
 
   // Receipt: DR 1101 / CR 2109.
@@ -175,5 +175,5 @@ test('reservation deposit is a liability on receipt, then forfeited to revenue o
   svc.refundReservationDeposit(c.id);
   assert.equal(lines(`${c.id}:refund`).find((l) => l.code === '1102')!.credit, 3000);
   assert.equal(shiftRow().i, 25000); // card deposit never touches the drawer (20000 + 5000 cash)
-  cashier.closeShift(shift.id, null, 'إغلاق');
+  await cashier.closeShift(shift.id, null, 'إغلاق');
 });

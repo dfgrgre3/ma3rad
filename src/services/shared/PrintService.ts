@@ -14,6 +14,7 @@ import { getDetailedInvoiceHtml } from './PrintService/templates/detailed';
 import { getThermalInvoiceHtml } from './PrintService/templates/thermal';
 import { printThermalReceipt as printThermalReceiptDocument } from './PrintService/thermalReceipt';
 import type { ThermalReceiptOptions } from './PrintService/receiptOptions';
+import { EscPosService } from './EscPosService';
 import {
   printAreaTakeoffDocument,
   printOrderDocument,
@@ -174,6 +175,34 @@ export class PrintService {
    */
   public async printThermalReceipt(invoice: SalesInvoice & { items: any[] }, options?: ThermalReceiptOptions): Promise<void> {
     return printThermalReceiptDocument(invoice, options);
+  }
+
+  /**
+   * Prints the raw ESC/POS Arabic sample so the operator can tell whether this
+   * printer shapes Arabic itself. In 'driver' mode the raw sample would be
+   * meaningless (output goes through Windows), so the HTML thermal test page
+   * is printed instead. Returns false only when raw printing was attempted
+   * and failed without a fallback.
+   */
+  public async printThermalArabicTest(): Promise<boolean> {
+    const settings = this.getSettings();
+    if (EscPosService.usesWindowsDriver(settings) || !settings.thermalPrinterName || !window.ceramisys?.printing?.raw) {
+      this.printTestPage('thermal');
+      return true;
+    }
+    try {
+      const bytes = EscPosService.buildArabicTestBytes(settings);
+      const isNetwork = settings.thermalTransport === 'network';
+      const res = await window.ceramisys.printing.raw(bytes, settings.thermalPrinterName, isNetwork
+        ? { transport: 'network', host: settings.thermalHost, port: 9100 }
+        : { transport: 'system' });
+      if (res?.ok) return true;
+      console.warn('Arabic ESC/POS test print failed, falling back to HTML test page:', res?.error);
+    } catch (error) {
+      console.warn('Arabic ESC/POS test print failed, falling back to HTML test page:', error);
+    }
+    this.printTestPage('thermal');
+    return false;
   }
 
   // ─── Quotations / Orders / Returns ──────────────────────────────────────────

@@ -6,6 +6,11 @@ contextBridge.exposeInMainWorld('ceramisys', {
     load: () => ipcRenderer.invoke('db:load'),
     save: (bytes) => ipcRenderer.invoke('db:save', bytes),
     saveSync: (bytes) => ipcRenderer.sendSync('db:save-sync', bytes),
+    journalAppendSync: (recordJson) => ipcRenderer.sendSync('db:journal-append-sync', recordJson),
+    journalLoad: () => ipcRenderer.invoke('db:journal-load'),
+    journalTruncate: (watermark) => ipcRenderer.invoke('db:journal-truncate', watermark),
+    journalClear: () => ipcRenderer.invoke('db:journal-clear'),
+    saveArchive: (bytes, kind) => ipcRenderer.invoke('db:save-archive', bytes, kind),
     decryptLocalBackup: (bytes) => ipcRenderer.invoke('db:decrypt-local-backup', bytes),
     exportRecoveryKey: (password) => ipcRenderer.invoke('db:export-recovery-key', password),
     decryptBackupWithRecoveryKey: (backupBytes, recoveryFileBytes, password) =>

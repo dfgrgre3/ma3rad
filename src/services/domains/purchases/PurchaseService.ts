@@ -463,7 +463,7 @@ export class PurchaseService {
     }
   }
 
-  public createPurchase(dto: CreatePurchaseDTO): PurchaseInvoice {
+  public async createPurchase(dto: CreatePurchaseDTO): Promise<PurchaseInvoice> {
     if (!dto.items || dto.items.length === 0) {
       throw new Error('لا يمكن إنشاء فاتورة توريد بدون أصناف.');
     }
@@ -506,7 +506,7 @@ export class PurchaseService {
     dueDate.setDate(dueDate.getDate() + paymentTermsDays);
     const dueDateString = localDateString(dueDate);
 
-    const invoice = this.db.executeFinancialTransaction((sqliteDb) => {
+    const invoice = await this.db.executeDurableTransaction(async (sqliteDb) => {
       const trackInventory = ModuleRegistryService.isInventoryTracked();
       const invoiceNumber = sqliteDb.nextNumber('PUR');
       const { subtotal, preparedItems } = this.preparePurchaseItems(sqliteDb, purchaseId, dto.items);
@@ -661,14 +661,14 @@ export class PurchaseService {
     return invoice;
   }
 
-  public recordPayment(
+  public async recordPayment(
     purchaseId: string,
     amount: number,
     paymentType: PaymentType = 'CASH',
     registerId = 'cr_main',
     notes = '',
     idempotencyKey?: string
-  ): { id: string; receiptNumber: string; amount: number } {
+  ): Promise<{ id: string; receiptNumber: string; amount: number }> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.suppliers.supplier_detail.payment');
     ModuleRegistryService.assertModuleEnabled('purchasing');
@@ -684,7 +684,7 @@ export class PurchaseService {
     const today = localDateString();
     const paymentId = `spay_${uuidv4().substring(0, 8)}`;
 
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       if (idempotencyKey) {
         const prior = db.query<any>(
           `SELECT * FROM supplier_payments WHERE idempotency_key = ?`,
@@ -755,7 +755,7 @@ export class PurchaseService {
     });
   }
 
-  public deletePurchase(purchaseId: string, reason: string): void {
+  public async deletePurchase(purchaseId: string, reason: string): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.invoices.delete');
     ModuleRegistryService.assertModuleEnabled('purchasing');
@@ -766,7 +766,7 @@ export class PurchaseService {
 
     this.ensurePurchaseHasNoReturns(purchaseId);
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const trackInventory = ModuleRegistryService.isInventoryTracked();
       if (trackInventory) {
         this.validatePurchaseInventoryDeletion(db, purchaseId, invoice);

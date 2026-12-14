@@ -95,7 +95,6 @@ export const RestaurantDashboardPage: React.FC = () => {
           <option value="">كل القنوات</option>
           <option value="POS">الكاشير (POS)</option>
           <option value="QR">طلب ذاتي QR</option>
-          <option value="EXTERNAL">تطبيقات خارجية</option>
         </select>
         <select className="rounded-lg border px-2 py-1.5 text-xs" value={modeFilter} onChange={(e) => setModeFilter(e.target.value)} aria-label="نوع الخدمة">
           <option value="">كل أنواع الخدمة</option>

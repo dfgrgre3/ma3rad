@@ -20,23 +20,23 @@ test('purchase order partial and full receipts post only received stock and pres
   db.run(`INSERT INTO suppliers (id,code,name,phone,current_balance,total_purchases) VALUES (?,?,?,?,0,0)`, [sid,'SUP-RCV','مورد اختبار','01000000000']);
   const before = Number(db.query<any>(`SELECT quantity_m2 FROM warehouse_stock WHERE product_id=? AND warehouse_id='wh_main'`,[pid])[0]?.quantityM2 || 0);
   const service = new PurchaseOrderService();
-  const order = service.createOrder({ supplierId:sid, warehouseId:'wh_main', items:[{productId:pid,quantityM2:10,unitCost:20}] });
-  service.updateStatus(order.id,'SENT');
+  const order = await service.createOrder({ supplierId:sid, warehouseId:'wh_main', items:[{productId:pid,quantityM2:10,unitCost:20}] });
+  await service.updateStatus(order.id,'SENT');
   const detail = service.getOrderById(order.id)!;
   assert.equal(detail.items[0].receivedM2,0);
   assert.equal(Number(db.query<any>(`SELECT quantity_m2 FROM warehouse_stock WHERE product_id=? AND warehouse_id='wh_main'`,[pid])[0]?.quantityM2 || 0), before);
-  service.receiveQuantities(order.id,{[detail.items[0].id]:4});
+  await service.receiveQuantities(order.id,{[detail.items[0].id]:4});
   assert.equal(service.getOrderById(order.id)!.items[0].receivedM2,DATA_INTEGRITY_BASELINE.purchaseReceipt.partialQuantityM2);
   assert.equal(service.getOrderById(order.id)!.status,'PARTIAL');
   assert.equal(Number(db.query<any>(`SELECT quantity_m2 FROM warehouse_stock WHERE product_id=? AND warehouse_id='wh_main'`,[pid])[0].quantityM2), before+4);
   assert.equal(service.getReceiptHistory(order.id).length,1);
-  assert.throws(() => service.receiveQuantities(order.id,{[detail.items[0].id]:7}));
-  service.receiveQuantities(order.id,{[detail.items[0].id]:6});
+  await assert.rejects(service.receiveQuantities(order.id,{[detail.items[0].id]:7}));
+  await service.receiveQuantities(order.id,{[detail.items[0].id]:6});
   assert.equal(service.getOrderById(order.id)!.items[0].receivedM2,DATA_INTEGRITY_BASELINE.purchaseReceipt.finalQuantityM2);
   assert.equal(service.getOrderById(order.id)!.status,'RECEIVED');
   assert.equal(Number(db.query<any>(`SELECT quantity_m2 FROM warehouse_stock WHERE product_id=? AND warehouse_id='wh_main'`,[pid])[0].quantityM2), before+10);
   assert.equal(service.getReceiptHistory(order.id).length,DATA_INTEGRITY_BASELINE.purchaseReceipt.receiptCount);
-  assert.throws(() => service.receiveOrder(order.id));
+  await assert.rejects(service.receiveOrder(order.id));
 });
 
 test('one customer receipt allocates across several invoices atomically', async () => {
@@ -44,7 +44,7 @@ test('one customer receipt allocates across several invoices atomically', async 
   { const __u = AuthService.getCurrentUser(); if (__u) {
     __u.mustChangePassword = false;
     const __open = db.query<{ id: string }>(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id])[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } }
   const bankAccountId = 'bank_receivable_test';
   const bankGlId = db.query<any>(`SELECT id FROM chart_of_accounts WHERE code='1102'`)[0].id;
@@ -55,28 +55,28 @@ test('one customer receipt allocates across several invoices atomically', async 
     [pid,'SKU-ALLOC','BAR-ALLOC','صنف توزيع','cat_floor','br_cleo','GRADE_1','60x60','M2','M2',4,1.44,500,1000,900,0,0]);
   db.run(`INSERT INTO warehouse_stock (id,warehouse_id,product_id,quantity_m2,reserved_m2) VALUES (?,?,?,?,0)`, ['stk_alloc','wh_main',pid,10]);
   const sales = new SalesService();
-  const makeInvoice = () => sales.createSale({ customerId:customer.id, warehouseId:'wh_main', items:[{productId:pid,soldBy:'M2',quantityM2:2,boxesCount:0,piecesCount:0,unitPrice:10}], paidAmount:0, paymentType:'CREDIT' });
-  const first = makeInvoice(); const second = makeInvoice();
+  const makeInvoice = async () => sales.createSale({ customerId:customer.id, warehouseId:'wh_main', items:[{productId:pid,soldBy:'M2',quantityM2:2,boxesCount:0,piecesCount:0,unitPrice:10}], paidAmount:0, paymentType:'CREDIT' });
+  const first = await makeInvoice(); const second = await makeInvoice();
   assert.ok(db.query<any>(`SELECT due_date FROM sales_invoices WHERE id=?`,[first.id])[0].dueDate,'invoice due date follows the customer terms');
-  assert.throws(
-    () => sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:1}],'CASH','cr_main','2026-99-99'),
+  await assert.rejects(
+    sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:1}],'CASH','cr_main','2026-99-99'),
     /تاريخ الدفعة غير صحيح/
   );
   const receiptKey='receipt-key-alloc-test';
-  const result = sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:5},{invoiceId:second.id,amount:10}],'BANK_TRANSFER','cr_main','2026-10-24','TR-42','',undefined,receiptKey,bankAccountId);
+  const result = await sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:5},{invoiceId:second.id,amount:10}],'BANK_TRANSFER','cr_main','2026-10-24','TR-42','',undefined,receiptKey,bankAccountId);
   assert.equal(result.total,DATA_INTEGRITY_BASELINE.customerAllocation.totalReceipt); assert.equal(result.receipts.length,DATA_INTEGRITY_BASELINE.customerAllocation.paymentRows);
-  const replay = sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:second.id,amount:10},{invoiceId:first.id,amount:5}],'BANK_TRANSFER','cr_main','2026-10-24','TR-42','',undefined,receiptKey,bankAccountId);
+  const replay = await sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:second.id,amount:10},{invoiceId:first.id,amount:5}],'BANK_TRANSFER','cr_main','2026-10-24','TR-42','',undefined,receiptKey,bankAccountId);
   assert.deepEqual(replay,result,'replaying the same receipt key cannot post duplicate allocations');
-  assert.throws(() => sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:15}],'BANK_TRANSFER','cr_main','2026-10-24','TR-42','',undefined,receiptKey,bankAccountId), /different customer payment request/);
-  assert.throws(() => sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:5},{invoiceId:second.id,amount:10}],'CASH','cr_main','2026-10-24','TR-42','',undefined,receiptKey), /different customer payment request/);
+  await assert.rejects(sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:15}],'BANK_TRANSFER','cr_main','2026-10-24','TR-42','',undefined,receiptKey,bankAccountId), /different customer payment request/);
+  await assert.rejects(sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:5},{invoiceId:second.id,amount:10}],'CASH','cr_main','2026-10-24','TR-42','',undefined,receiptKey), /different customer payment request/);
   const otherCustomer = new CustomerService().createCustomer({ name:'Ø¹Ù…ÙŠÙ„ Ø¢Ø®Ø±', phone:'01000000003', customerType:'RETAIL', creditLimit:0, paymentTermsDays:15 });
-  assert.throws(() => sales.recordCustomerPaymentAllocations(otherCustomer.id,[{invoiceId:first.id,amount:5},{invoiceId:second.id,amount:10}],'BANK_TRANSFER','cr_main','2026-10-24','TR-42','',undefined,receiptKey), /different customer payment request/);
+  await assert.rejects(sales.recordCustomerPaymentAllocations(otherCustomer.id,[{invoiceId:first.id,amount:5},{invoiceId:second.id,amount:10}],'BANK_TRANSFER','cr_main','2026-10-24','TR-42','',undefined,receiptKey), /different customer payment request/);
   assert.equal(db.query<any>(`SELECT remaining_amount / 100.0 AS remainingAmount FROM sales_invoices WHERE id=?`,[first.id])[0].remainingAmount,DATA_INTEGRITY_BASELINE.customerAllocation.invoiceRemainingM2[0]);
   assert.equal(db.query<any>(`SELECT remaining_amount / 100.0 AS remainingAmount FROM sales_invoices WHERE id=?`,[second.id])[0].remainingAmount,DATA_INTEGRITY_BASELINE.customerAllocation.invoiceRemainingM2[1]);
   assert.equal(db.query<any>(`SELECT COUNT(*) AS n FROM customer_payments WHERE payment_group_id=?`,[result.groupId])[0].n,DATA_INTEGRITY_BASELINE.customerAllocation.paymentRows);
   const firstPayment=db.query<any>(`SELECT id FROM customer_payments WHERE payment_group_id=? LIMIT 1`,[result.groupId])[0];
   assert.ok(firstPayment,'payment group has a linked invoice receipt');
-  sales.deleteInvoicePayment(firstPayment.id);
+  await sales.deleteInvoicePayment(firstPayment.id);
   assert.equal(db.query<any>(`SELECT remaining_amount / 100.0 AS remainingAmount FROM sales_invoices WHERE id=?`,[first.id])[0].remainingAmount,20);
   assert.equal(db.query<any>(`SELECT remaining_amount / 100.0 AS remainingAmount FROM sales_invoices WHERE id=?`,[second.id])[0].remainingAmount,20);
   assert.equal(db.query<any>(`SELECT COUNT(*) AS n FROM customer_payments WHERE payment_group_id=?`,[result.groupId])[0].n,0);
@@ -86,7 +86,7 @@ test('one customer receipt allocates across several invoices atomically', async 
   assert.equal(genericReplay.id,generalPayment.id);
   assert.throws(() => customerService.recordPayment(customer.id,6,'BANK_TRANSFER',undefined,undefined,'رصيد مرحل','usr_admin','2026-10-24','generic-payment-key',bankAccountId), /already used for a different request/);
   customerService.deletePayment(generalPayment.id);
-  assert.throws(() => sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:999}],'CASH','cr_main'));
+  await assert.rejects(sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:999}],'CASH','cr_main'));
 });
 
 test('supplier payment retry with the same idempotency key posts once and rejects key reuse', async () => {

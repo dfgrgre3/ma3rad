@@ -104,7 +104,7 @@ export class RestaurantPurchasingService {
   }
 
   /** Raise one purchase request per warehouse for the given suggestions (those already covered by an open request are skipped). */
-  public createAutoRequests(items: Array<{ productId: string; warehouseId: string; quantity: number }>): PurchaseRequest[] {
+  public async createAutoRequests(items: Array<{ productId: string; warehouseId: string; quantity: number }>): Promise<PurchaseRequest[]> {
     const actor = this.requirePermission('restaurant.view');
     const suggestions = new Map(this.getReorderSuggestions().map((s) => [`${s.warehouseId}|${s.productId}`, s]));
     const byWarehouse = new Map<string, Array<{ productId: string; quantityM2: number; estimatedUnitCost: number; notes: string; suggestedSupplierId?: string }>>();
@@ -124,7 +124,7 @@ export class RestaurantPurchasingService {
     const service = new PurchaseRequestService();
     for (const [warehouseId, list] of byWarehouse) {
       const urgent = list.some((l) => (suggestions.get(`${warehouseId}|${l.productId}`)?.reason) === 'STOCKOUT_FORECAST');
-      const request = service.createRequest({
+      const request = await service.createRequest({
         warehouseId, priority: urgent ? 'URGENT' : 'HIGH', items: list,
         notes: 'طلب شراء تلقائي — وصول المخزون للحد الأدنى أو توقع نفاد المواد',
       });

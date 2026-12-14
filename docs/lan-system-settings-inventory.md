@@ -31,7 +31,7 @@ client-side settings write is silently reverted by the next sync.
 
 | Key(s) | Why local | Written by |
 |---|---|---|
-| thermalPrinterName, thermalCodepage, thermalPaperWidth, thermalTransport, thermalHost, thermalPort, barcodePrinterName | each till has its own printer | `SettingsService.save` (same call that writes group A!) |
+| thermalPrinterName, thermalCodepage, thermalArabicMode, thermalPaperWidth, thermalTransport, thermalHost, thermalPort, barcodePrinterName | each till has its own printer | `SettingsService.save` (same call that writes group A!) |
 | `integration.devices`, `integration.scanner` (and scale config) | per-device hardware (scanner, scale, drawers) | `IntegrationHubService` |
 | `lastBackupOffsite`, `backupRetentionDays`, `backupMaxCount` | per-device backup outcome/policy | `BackupService` |
 | `restaurant.pos_held_orders`, `restaurant.kds_postponed`, `restaurant.kds_help_alert` | in-progress POS/KDS state (like `held_orders`) | `saveJsonDoc` from POS/KDS pages — **shared KDS state is arguably Host data**; decide per key |

@@ -7,8 +7,9 @@ import { PermissionService } from '../src/services/domains/auth/PermissionServic
 import { CustomerService } from '../src/services/domains/customers/CustomerService.ts';
 import { CashierService } from '../src/services/domains/finance/CashierService.ts';
 import { authSession } from '../src/services/domains/auth/session.ts';
-import { invokeLanOperation } from '../src/services/domains/lan/LanHostBridge.ts';
+import { encodeStatementParams, invokeLanOperation, isSensitiveStatement, STATEMENT_BYTES_MARKER } from '../src/services/domains/lan/LanHostBridge.ts';
 import { registerSalesLanOperations } from '../src/services/domains/lan/lanOperations.ts';
+import { ModuleRegistryService } from '../src/services/domains/config/ModuleRegistryService.ts';
 
 const ctx = (code: string) => ({ device: { id: `dev_${code}`, name: code, deviceCode: code } });
 let SESSION = '';
@@ -24,7 +25,7 @@ test('LAN host: two cashiers selling the same stock never oversell or reuse a nu
   admin.mustChangePassword = false;
   admin.securityKeySetupRequired = false;
   if (!q(`SELECT id FROM cash_shifts WHERE user_id='usr_admin' AND status='OPEN' LIMIT 1`)[0]) {
-    new CashierService().openShift('cr_main', 'usr_admin', 0);
+    await new CashierService().openShift('cr_main', 'usr_admin', 0);
   }
   const customer = new CustomerService().createCustomer({
     name: 'عميل LAN', phone: '0100000000', customerType: 'RETAIL', creditLimit: 0,
@@ -119,6 +120,56 @@ test('LAN host: document conversion and billing operations are wired and run as 
   assert.equal(Number(q(`SELECT COUNT(*) AS c FROM lan_idempotency WHERE key LIKE '%wire-%'`)[0].c), 0);
 });
 
+test('LAN replica snapshot cache: unchanged database reuses bytes, a mutation refreshes them', () => {
+  const db = DatabaseManager.getInstance();
+  const first = db.exportReplicaSnapshot();
+  const second = db.exportReplicaSnapshot();
+  assert.strictEqual(first, second, 'no export work while the database is unchanged');
+  db.run(`UPDATE users SET full_name = full_name WHERE username = 'admin'`);
+  const third = db.exportReplicaSnapshot();
+  assert.notStrictEqual(first, third, 'a mutation must invalidate the cached snapshot');
+});
+
+test('LAN restaurant read ops: session-bound, return data, and write no idempotency record', async () => {
+  const actor = authSession.getCurrentUser() ?? AuthService.login('admin', 'admin123');
+  if (!ModuleRegistryService.isModuleEnabled('restaurant')) ModuleRegistryService.activate('restaurant', actor);
+  const orders = await invokeLanOperation('restaurantRead.getOpenOrders', { sessionToken: SESSION }, ctx('D2')) as unknown[];
+  assert.ok(Array.isArray(orders));
+  await assert.rejects(() => invokeLanOperation('restaurantRead.getOpenOrders', { sessionToken: 'bogus' }, ctx('D2')) as Promise<unknown>, /انتهت الجلسة/);
+  const kitchen = await invokeLanOperation('restaurantRead.getKitchenState', { sessionToken: SESSION }, ctx('D2')) as any;
+  assert.ok(Array.isArray(kitchen.orders) && Array.isArray(kitchen.stations) && typeof kitchen.prepByMenuItem === 'object');
+  const floor = await invokeLanOperation('restaurantRead.getFloorState', { sessionToken: SESSION, args: {} }, ctx('D2')) as any;
+  assert.ok(Array.isArray(floor.tables) && Array.isArray(floor.sections) && Array.isArray(floor.orders) && Array.isArray(floor.reservations));
+  // KDS aliases served by the same lightweight query path (no idempotency record).
+  const snapshot = await invokeLanOperation('restaurant.getKdsSnapshot', { sessionToken: SESSION }, ctx('D2')) as any;
+  assert.ok(Array.isArray(snapshot.orders) && Array.isArray(snapshot.stations) && typeof snapshot.prepByMenuItem === 'object');
+  const openOrders = await invokeLanOperation('restaurant.getOpenOrders', { sessionToken: SESSION }, ctx('D2')) as unknown[];
+  assert.ok(Array.isArray(openOrders));
+  assert.equal(Number(q(`SELECT COUNT(*) AS c FROM lan_idempotency WHERE operation LIKE 'restaurantRead%'`)[0].c), 0);
+});
+
+test('LAN statement relay filter: credential writes never replicate, ordinary writes do', () => {
+  assert.equal(isSensitiveStatement(`UPDATE users SET password_hash = ? WHERE id = ?`), true);
+  assert.equal(isSensitiveStatement(`INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)`), true);
+  assert.equal(isSensitiveStatement(`UPDATE users SET pin_code = NULL WHERE id = ?`), true);
+  assert.equal(isSensitiveStatement(`DELETE FROM user_2fa WHERE user_id = ?`), true);
+  assert.equal(isSensitiveStatement(`INSERT INTO integration_secrets (id, secret_ciphertext) VALUES (?, ?)`), true);
+  assert.equal(isSensitiveStatement(`INSERT INTO lan_idempotency (key, operation, device_id, result_json, created_at) VALUES (?, ?, ?, ?, ?)`), true);
+  assert.equal(isSensitiveStatement(`UPDATE users SET full_name = ? WHERE id = ?`), false);
+  assert.equal(isSensitiveStatement(`INSERT INTO sales_invoices (id, invoice_number, total_amount) VALUES (?, ?, ?)`), false);
+  assert.equal(isSensitiveStatement(`UPDATE restaurant_orders SET status = ? WHERE id = ?`), false);
+});
+
+test('LAN statement param encoding: binary params survive JSON, exotic values reject the statement', () => {
+  const encoded = encodeStatementParams([new Uint8Array([1, 2, 255]), 'x', 42, null, ['nested'], { named: new Uint8Array([9]) }]);
+  assert.ok(encoded, 'encodable params produce output');
+  assert.deepEqual(JSON.parse(JSON.stringify(encoded)), encoded, 'encoded params are pure JSON');
+  assert.equal((encoded[0] as Record<string, unknown>)[STATEMENT_BYTES_MARKER], 'AQL/');
+  assert.equal(((encoded[5] as Record<string, unknown>).named as Record<string, unknown>)[STATEMENT_BYTES_MARKER], 'CQ==');
+  assert.equal(encodeStatementParams([new Date()]), null, 'class instances cannot be encoded');
+  assert.equal(encodeStatementParams([() => 1]), null, 'functions cannot be encoded');
+});
+
 test('LAN snapshot never carries credentials and leaves the live database intact', async () => {
   const db = DatabaseManager.getInstance();
   const live = () => q(`SELECT password_hash AS h FROM users WHERE username='admin'`)[0].h as string;
@@ -126,8 +177,12 @@ test('LAN snapshot never carries credentials and leaves the live database intact
   assert.notEqual(before, '!');
   const bytes = db.exportReplicaSnapshot();
   assert.equal(live(), before, 'live hash untouched');
-  const snapOp = await invokeLanOperation('db.snapshot', {}, ctx('D2')) as { base64: string };
+  const snapOp = await invokeLanOperation('db.snapshot', {}, ctx('D2')) as { base64: string; seq: number };
   assert.ok(snapOp.base64.length > 100);
+  assert.equal(typeof snapOp.seq, 'number', 'snapshot carries the statement-replication join seq');
+  const snapOpAgain = await invokeLanOperation('db.snapshot', {}, ctx('D2')) as { base64: string; seq: number };
+  assert.equal(snapOpAgain.seq, snapOp.seq, 'unchanged database keeps the same join seq (cache fast path)');
+  assert.equal(snapOpAgain.base64, snapOp.base64);
 
   db.importDatabaseBytes(new Uint8Array(bytes));
   try {

@@ -83,6 +83,53 @@ export class EscPosService {
   }
 
   /**
+   * True when Arabic must go through the Windows driver (HTML) instead of raw
+   * ESC/POS bytes. CP1256 has no Arabic presentation forms, so raw bytes can
+   * only be shaped by the printer firmware itself; cheap printers without an
+   * Arabic processor print disconnected or reversed letters. The browser
+   * driver path shapes correctly, so 'driver' mode routes receipts there.
+   */
+  public static usesWindowsDriver(settings: Pick<SystemSettings, 'thermalArabicMode'>): boolean {
+    return settings.thermalArabicMode === 'driver';
+  }
+
+  /**
+   * Small raw sample used to verify Arabic handling on a specific printer:
+   * connected words, a mixed Arabic/number row and plain Latin/digits.
+   * If the connected words print isolated or reversed, the printer has no
+   * Arabic shaping — switch `thermalArabicMode` to 'driver'.
+   */
+  public static buildArabicTestBytes(
+    settings: SystemSettings,
+    width = EscPosService.lineWidthFor(settings),
+  ): Uint8Array {
+    const bytes: number[] = [];
+    const push = (...b: number[]) => bytes.push(...b);
+    const text = (s: string) => bytes.push(...EscPosService.encodeCp1256(s));
+    const line = (s: string) => { text(s + '\n'); };
+    const centered = (s: string) => { text(EscPosService.pad(s, width) + '\n'); };
+
+    push(ESC, 0x40);
+    push(ESC, 0x74, Math.min(255, Math.max(0, Math.floor(settings.thermalCodepage ?? 54))));
+    push(ESC, 0x61, 0x01);
+    push(ESC, 0x45, 0x01);
+    centered(settings.showroomName || 'تجربة الطباعة العربية');
+    push(ESC, 0x45, 0x00);
+    line('-'.repeat(width));
+    centered('بورسلين أرضيات ومطبخ كبير');
+    centered('الشكلية المتصلة بالحروف العربية');
+    line(EscPosService.row('الإجمالي', '975.00', width));
+    line(EscPosService.row('العميل', 'محمد أحمد', width));
+    line('INV-TEST-123 0123456789');
+    line('-'.repeat(width));
+    centered('إن ظهرت الحروف متقطعة أو معكوسة');
+    centered('بدّل وضع العربية إلى تعريف ويندوز');
+    push(0x0a, 0x0a, 0x0a);
+    push(GS, 0x56, 0x42, 0x00);
+    return new Uint8Array(bytes);
+  }
+
+  /**
    * Builds the complete receipt for a sales invoice, ending with a partial
    * paper cut. `width` is the printer line width in characters (32 for the
    * standard 12-dot font on 80mm paper).

@@ -62,6 +62,23 @@ test('escpos: cp1256 encoding maps Arabic letters to their official bytes', () =
   assert.deepEqual(Array.from(EscPosService.encodeCp1256('🙂')), [0x3f]);
 });
 
+test('escpos: driver Arabic mode is opt-in and the Arabic test sample is a well-formed receipt', () => {
+  assert.equal(EscPosService.usesWindowsDriver(settings), false, 'default/imported settings keep raw printer mode');
+  assert.equal(EscPosService.usesWindowsDriver({ ...settings, thermalArabicMode: 'driver' }), true);
+  assert.equal(EscPosService.usesWindowsDriver({ ...settings, thermalArabicMode: 'printer' }), false);
+
+  const bytes = EscPosService.buildArabicTestBytes(settings);
+  assert.equal(bytes[0], 0x1b);
+  assert.equal(bytes[1], 0x40); // ESC @
+  assert.equal(bytes[3], 0x74); // ESC t
+  assert.equal(bytes[4], 54);
+  assert.deepEqual(Array.from(bytes.slice(-4)), [0x1d, 0x56, 0x42, 0x00]);
+  // The connected-words sample is present in logical CP1256 order (firmware shapes it).
+  const haystack = Array.from(bytes).join(',');
+  const sample = EscPosService.encodeCp1256('بورسلين أرضيات ومطبخ كبير').join(',');
+  assert.ok(haystack.includes(sample), 'test sample contains the connected Arabic line');
+});
+
 test('escpos: long lines are truncated to the printer width', () => {
   // layout helpers are width-safe regardless of input
   assert.ok([...EscPosService.pad('ص'.repeat(60), 32)].length === 32);

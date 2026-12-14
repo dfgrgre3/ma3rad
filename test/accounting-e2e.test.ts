@@ -32,7 +32,7 @@ async function boot(): Promise<DatabaseManager> {
   const openShift = DatabaseManager.getInstance().query<{ id: string }>(
     `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [adminId]
   )[0];
-  if (!openShift) new CashierService().openShift('cr_main', adminId, 0);
+  if (!openShift) await new CashierService().openShift('cr_main', adminId, 0);
   return manager;
 }
 
@@ -146,7 +146,7 @@ test('e2e cash sale posts stock, cash, revenue and COGS', async () => {
   const customer = new CustomerService().createCustomer({
     name: 'عميل نقدي E2E', phone: '01000000001', customerType: 'RETAIL', creditLimit: 0,
   });
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id, warehouseId: 'wh_main',
     items: [{ productId, soldBy: 'M2', quantityM2: 10, boxesCount: 7, piecesCount: 28, unitPrice: 300 }],
     paidAmount: 3000, paymentType: 'CASH',
@@ -172,7 +172,7 @@ test('e2e credit sale posts receivable and customer balance', async () => {
   const customer = new CustomerService().createCustomer({
     name: 'عميل آجل E2E', phone: '01000000002', customerType: 'RETAIL', creditLimit: 100000,
   });
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id, warehouseId: 'wh_main',
     items: [{ productId, soldBy: 'M2', quantityM2: 5, boxesCount: 4, piecesCount: 20, unitPrice: 300 }],
     paidAmount: 0, paymentType: 'CREDIT',
@@ -197,7 +197,7 @@ test('e2e sales return restores stock and posts reversal', async () => {
     name: 'عميل مرتجع E2E', phone: '01000000003', customerType: 'RETAIL', creditLimit: 0,
   });
   const sales = new SalesService();
-  const invoice = sales.createSale({
+  const invoice = await sales.createSale({
     customerId: customer.id, warehouseId: 'wh_main',
     items: [{ productId, soldBy: 'M2', quantityM2: 10, boxesCount: 7, piecesCount: 28, unitPrice: 300 }],
     paidAmount: 3000, paymentType: 'CASH',
@@ -208,7 +208,7 @@ test('e2e sales return restores stock and posts reversal', async () => {
     `SELECT id FROM sales_invoice_items WHERE invoice_id = ? AND product_id = ? LIMIT 1`,
     [invoice.id, productId]
   ).id;
-  const saleReturn = sales.returnSale(invoice.id, [{
+  const saleReturn = await sales.returnSale(invoice.id, [{
     productId, invoiceItemId, quantityM2: 4, boxesCount: 3, unitPrice: 300, unitCost: 100, reason: 'E2E مرتجع',
   }], true);
 
@@ -230,7 +230,7 @@ test('e2e purchase invoice posts supplier payable, stock and cost layer', async 
   const supplier = new SupplierService().createSupplier({
     name: 'مورد E2E', phone: '01000000004', paymentTermsDays: 30,
   } as any);
-  const purchase = new PurchaseService().createPurchase({
+  const purchase = await new PurchaseService().createPurchase({
     supplierId: supplier.id, warehouseId: 'wh_main',
     items: [{ productId, quantityM2: 20, boxesCount: 14, unitCost: 90 }],
     paidAmount: 0, paymentType: 'CREDIT',
@@ -255,7 +255,7 @@ test('e2e supplier payment relieves payable and posts balanced entry', async () 
   const supplier = suppliers.createSupplier({
     name: 'مورد سداد E2E', phone: '01000000005', paymentTermsDays: 0,
   } as any);
-  const purchase = new PurchaseService().createPurchase({
+  const purchase = await new PurchaseService().createPurchase({
     supplierId: supplier.id, warehouseId: 'wh_main',
     items: [{ productId, quantityM2: 10, boxesCount: 7, unitCost: 100 }],
     paidAmount: 0, paymentType: 'CREDIT',

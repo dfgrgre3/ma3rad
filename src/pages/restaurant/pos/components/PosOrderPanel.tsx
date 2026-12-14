@@ -130,7 +130,7 @@ export const PosOrderPanel: React.FC<PosOrderPanelProps> = (props) => {
             {p.order ? `طلب ${p.order.orderNumber}` : 'طلب جديد'}
             {p.order && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary">{MODE_LABELS[p.order.serviceMode]}</span>}
             {p.order && <span className="rounded-full bg-surface-sunken px-2 py-0.5 text-[10px] font-bold text-ink-secondary" title="وقت إنشاء الطلب">{new Date(p.order.createdAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>}
-            {p.order && <span className="rounded-full bg-surface-sunken px-2 py-0.5 text-[10px] font-bold text-ink-secondary" title="مصدر الطلب">{p.order.channel === 'QR' ? 'QR' : p.order.channel === 'EXTERNAL' ? 'خارجي' : 'كاشير'}</span>}
+            {p.order && <span className="rounded-full bg-surface-sunken px-2 py-0.5 text-[10px] font-bold text-ink-secondary" title="مصدر الطلب">{p.order.channel === 'QR' ? 'QR' : 'كاشير'}</span>}
             {p.order && <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${p.paidAmount > 0 ? 'bg-warning-soft text-warning' : 'bg-danger-soft text-danger'}`}>{p.paidAmount > 0 ? `مدفوع جزئياً ${fmt(p.paidAmount)}` : 'غير مدفوع'}</span>}
             {p.pendingServeCount > 0 && (
               <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[10px] font-bold text-warning">{p.pendingServeCount} قيد التحضير</span>

@@ -537,12 +537,12 @@ export class WarrantyClaimService {
     return this.scopedClaim(id)!;
   }
 
-  public transition(
+  public async transition(
     id: string,
     action: WarrantyClaimAction,
     notes?: string,
     resolutionType?: WarrantyResolutionType
-  ): WarrantyClaim {
+  ): Promise<WarrantyClaim> {
     const config = TRANSITIONS[action];
     if (!config) throw new Error('إجراء المطالبة غير صحيح.');
     const actor = this.require(config.permission);
@@ -588,12 +588,12 @@ export class WarrantyClaimService {
     }
     params.push(id);
 
-    this.db.executeTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const current = this.scopedClaim(id);
       if (!current || current.status !== claim.status || !config.from.includes(current.status)) {
         throw new Error('تغيرت المطالبة منذ آخر قراءة؛ أعد تحميلها قبل المتابعة.');
       }
-      if (action === 'resolve') this.executeResolution(db, current, actor.id, resolutionType as Exclude<WarrantyResolutionType, 'REJECTED'>, cleanNotes);
+      if (action === 'resolve') await this.executeResolution(db, current, actor.id, resolutionType as Exclude<WarrantyResolutionType, 'REJECTED'>, cleanNotes);
       db.run(`UPDATE customer_warranty_claims SET ${fields.join(', ')} WHERE id = ?`, params);
       db.run(
         `INSERT INTO customer_warranty_claim_events
@@ -601,18 +601,18 @@ export class WarrantyClaimService {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [`wce_${uuidv4()}`, id, action.toUpperCase(), claim.status, config.to, cleanNotes || null, actor.id, now]
       );
-    }, { immediatePersist: true, durableSync: true });
+    });
 
     return this.scopedClaim(id)!;
   }
 
-  private executeResolution(
+  private async executeResolution(
     db: DatabaseManager,
     claim: WarrantyClaim,
     actorId: string,
     resolutionType: Exclude<WarrantyResolutionType, 'REJECTED'>,
     notes: string,
-  ): void {
+  ): Promise<void> {
     if (db.query('SELECT id FROM warranty_claim_executions WHERE claim_id = ?', [claim.id]).length) {
       throw new Error('تم تنفيذ حل هذه المطالبة مسبقًا.');
     }
@@ -652,7 +652,7 @@ export class WarrantyClaimService {
       }];
 
       if (resolutionType === 'REFUND') {
-        const returned = sales.returnSale(claim.invoiceId, returnItems, false, actorId, {
+        const returned = await sales.returnSale(claim.invoiceId, returnItems, false, actorId, {
           refundMethod: 'BALANCE',
           idempotencyKey: `WARRANTY-${claim.id}`,
         });
@@ -677,7 +677,7 @@ export class WarrantyClaimService {
           unitCost: round2(weighted('unitCost')),
           discountAmount: round2(sourceLines.reduce((sum, line) => sum + Number(line.discountAmount || 0), 0) * ratio),
         };
-        const exchange = sales.exchangeSale(claim.invoiceId, returnItems, [newItem], actorId, {
+        const exchange = await sales.exchangeSale(claim.invoiceId, returnItems, [newItem], actorId, {
           discountPercentage: Number(invoice.discountPercentage || 0),
           taxPercentage: Number(invoice.taxPercentage || 0),
           notes: `Warranty replacement ${claim.claimNumber}`,

@@ -162,6 +162,15 @@ export interface SystemSettings {
   thermalPrinterName?: string;
   /** Printer firmware codepage selected via ESC t n — 54 = Windows-1256 (Arabic) on most ESC/POS devices. */
   thermalCodepage?: number;
+  /**
+   * How Arabic reaches a thermal printer:
+   * - 'printer' (default): raw ESC/POS CP1256 bytes, silent. Correct only when the
+   *   printer firmware itself shapes/joins Arabic (most branded devices do).
+   * - 'driver': skip raw bytes and print through the Windows driver (HTML). The
+   *   browser shapes Arabic and applies BiDi, so this is guaranteed readable on
+   *   cheap printers without an Arabic processor — at the cost of the driver path.
+   */
+  thermalArabicMode?: 'printer' | 'driver';
   /** Receipt paper width — determines the ESC/POS line width (58mm=32 chars, 80mm=48 chars). */
   thermalPaperWidth?: '58' | '80';
   /** How raw bytes reach the printer: OS spooler (winspool/CUPS) or direct TCP 9100. */

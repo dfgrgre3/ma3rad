@@ -37,7 +37,7 @@ async function boot(): Promise<DatabaseManager> {
   const openShift = DatabaseManager.getInstance().query<{ id: string }>(
     `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [user.id]
   )[0];
-  if (!openShift) new CashierService().openShift('cr_main', user.id, 0);
+  if (!openShift) await new CashierService().openShift('cr_main', user.id, 0);
   return manager;
 }
 
@@ -147,7 +147,7 @@ test('sales cycle audit: numbers, stock, ledger, receipts and returns agree', as
   });
   const sales = new SalesService();
 
-  const invoice = sales.createSale({
+  const invoice = await sales.createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{
@@ -196,7 +196,7 @@ test('sales cycle audit: numbers, stock, ledger, receipts and returns agree', as
   assert.equal(customerAfterSale.balance, 2000);
 
   // ── Receipt: numbered, allocated, balanced, balance re-derived ────────────
-  sales.recordInvoicePayment(invoice.id, 500);
+  await sales.recordInvoicePayment(invoice.id, 500);
   const paidInvoice = sales.getInvoiceById(invoice.id)!;
   assert.equal(paidInvoice.paidAmount, 1500);
   assert.equal(paidInvoice.remainingAmount, 1500);
@@ -219,8 +219,8 @@ test('sales cycle audit: numbers, stock, ledger, receipts and returns agree', as
   const beforeOverpay = q<{ paid: number; remaining: number }>(
     `SELECT paid_amount AS paid, remaining_amount AS remaining FROM sales_invoices WHERE id = ?`, [invoice.id]
   )[0];
-  assert.throws(
-    () => sales.recordCustomerPaymentAllocations(customer.id, [{ invoiceId: invoice.id, amount: 5000 }]),
+  await assert.rejects(
+    sales.recordCustomerPaymentAllocations(customer.id, [{ invoiceId: invoice.id, amount: 5000 }]),
     /أكبر من المتبقي|يتجاوز/
   );
   const afterOverpay = q<{ paid: number; remaining: number }>(
@@ -234,7 +234,7 @@ test('sales cycle audit: numbers, stock, ledger, receipts and returns agree', as
   );
 
   // ── Return: numbered, restores stock, reverses revenue, reduces debt ──────
-  const saleReturn = sales.returnSale(invoice.id, [{
+  const saleReturn = await sales.returnSale(invoice.id, [{
     productId,
     invoiceItemId: one<{ id: string }>(
       `SELECT id FROM sales_invoice_items WHERE invoice_id = ? AND product_id = ? LIMIT 1`,
@@ -267,7 +267,7 @@ test('sales cycle audit: numbers, stock, ledger, receipts and returns agree', as
 
   // ── Returning more than remains sold is rejected and writes nothing ──────
   const stockBeforeRejectedReturn = stockOf(productId);
-  assert.throws(() => sales.returnSale(invoice.id, [{
+  await assert.rejects(sales.returnSale(invoice.id, [{
     productId,
     invoiceItemId: one<{ id: string }>(
       `SELECT id FROM sales_invoice_items WHERE invoice_id = ? AND product_id = ? LIMIT 1`,
@@ -283,7 +283,7 @@ test('sales cycle audit: numbers, stock, ledger, receipts and returns agree', as
   assert.equal(q(`SELECT COUNT(*) AS n FROM sales_returns WHERE original_invoice_id = ?`, [invoice.id])[0].n, 1);
 
   // ── Numbers are unique and monotonic across documents ────────────────────
-  const second = sales.createSale({
+  const second = await sales.createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId, soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 4, unitPrice: 300 }],
@@ -300,15 +300,15 @@ test('sales cycle audit: numbers, stock, ledger, receipts and returns agree', as
   // A direct invoice payment is capped at the outstanding amount: a receipt can
   // never take more money than the invoice still owes. Over-collection is
   // rejected outright rather than silently capped.
-  const creditInvoice = sales.createSale({
+  const creditInvoice = await sales.createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId, soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 4, unitPrice: 300 }],
     paidAmount: 0,
     paymentType: 'CREDIT',
   });
-  assert.throws(() => sales.recordInvoicePayment(creditInvoice.id, 5000), /يتجاوز المتبقي/);
-  sales.recordInvoicePayment(creditInvoice.id, 300);
+  await assert.rejects(sales.recordInvoicePayment(creditInvoice.id, 5000), /يتجاوز المتبقي/);
+  await sales.recordInvoicePayment(creditInvoice.id, 300);
   const capped = sales.getInvoiceById(creditInvoice.id)!;
   assert.equal(capped.paidAmount, 300);
   assert.equal(capped.remainingAmount, 0);
@@ -331,7 +331,7 @@ test('purchase cycle audit: PO, GRN, invoice and three-way matching agree', asyn
 
   // ── Ordered 100 @ 10 ─────────────────────────────────────────────────────
   const orders = new PurchaseOrderService();
-  const order = orders.createOrder({
+  const order = await orders.createOrder({
     supplierId: supplier.id,
     warehouseId: 'wh_main',
     items: [{ productId, quantityM2: 100, boxesCount: 70, unitCost: 10 }],
@@ -382,7 +382,7 @@ test('purchase cycle audit: PO, GRN, invoice and three-way matching agree', asyn
   assert.equal(one<{ received: number }>(`SELECT received_m2 AS received FROM purchase_order_items WHERE id = ?`, [order.items[0].id]).received, 90);
 
   // ── Supplier invoice for exactly the accepted quantity at the PO price ────
-  const purchase = new PurchaseService().createPurchase({
+  const purchase = await new PurchaseService().createPurchase({
     supplierId: supplier.id,
     supplierInvoiceNumber: 'SUP-INV-9001',
     warehouseId: 'wh_main',
@@ -461,15 +461,15 @@ test('purchase cycle audit: PO, GRN, invoice and three-way matching agree', asyn
 
   // ── Receiving more than ordered is rejected without stock changes ────────
   const beforeOverReceipt = stockOf(productId);
-  assert.throws(
-    () => orders.receiveQuantities(order.id, { [order.items[0].id]: 20 }),
+  await assert.rejects(
+    orders.receiveQuantities(order.id, { [order.items[0].id]: 20 }),
     /أكبر من المتبقي/
   );
   assert.equal(stockOf(productId), beforeOverReceipt);
   assert.equal(one<{ status: string }>(`SELECT status FROM purchase_orders WHERE id = ?`, [order.id]).status, 'PARTIAL');
 
   // ── Receiving the remainder closes the order and moves stock ─────────────
-  const remainder = orders.receiveQuantities(order.id, { [order.items[0].id]: 10 });
+  const remainder = await orders.receiveQuantities(order.id, { [order.items[0].id]: 10 });
   assertDocumentNumber('PUR', remainder.invoiceNumber);
   assert.equal(remainder.totalAmount, 100);
   assert.equal(stockOf(productId), 100);
@@ -477,7 +477,7 @@ test('purchase cycle audit: PO, GRN, invoice and three-way matching agree', asyn
   assert.equal(one<{ received: number }>(`SELECT received_m2 AS received FROM purchase_order_items WHERE id = ?`, [order.items[0].id]).received, 100);
   assertLedgerDocument('PURCHASE_INVOICE', remainder.id);
 
-  const purchaseReturn = new PurchaseReturnService().createReturn({
+  const purchaseReturn = await new PurchaseReturnService().createReturn({
     purchaseId: purchase.id,
     reason: 'إرجاع من طبقة استلام GRN الأصلية',
     refundMethod: 'BALANCE',
@@ -514,7 +514,7 @@ test('legacy GRN FIFO backfill restores only provably unconsumed receipt layers'
     `SELECT id FROM inventory_transactions WHERE reference_type = 'GRN' AND reference_id = ?`,
     [receipt.grn.id],
   );
-  const purchase = new PurchaseService().createPurchase({
+  const purchase = await new PurchaseService().createPurchase({
     supplierId: supplier.id,
     warehouseId: 'wh_main',
     grnId: receipt.grn.id,
@@ -699,7 +699,7 @@ test('inventory and accounting audit: movements, reservations, transfers and led
     customerType: 'RETAIL',
     creditLimit: 100000,
   });
-  assert.throws(() => new SalesService().createSale({
+  await assert.rejects(new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId, soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 4, unitPrice: 300 }],

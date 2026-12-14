@@ -33,7 +33,7 @@ export interface DemandForecast { weekday: number; weeksUsed: number; hours: Dem
 export interface StationRow { stationId: string; name: string; items: number; avgPrepMinutes: number; }
 
 const CHANNEL_LABELS: Record<string, string> = {
-  POS: 'نقطة البيع (صالة)', QR: 'طلب ذاتي QR', EXTERNAL: 'منصات توصيل خارجية',
+  POS: 'نقطة البيع (صالة)', QR: 'طلب ذاتي QR',
 };
 const MODE_LABELS: Record<string, string> = {
   DINE_IN: 'صالة', TAKEAWAY: 'سفري', DELIVERY: 'توصيل', COUNTER: 'كاونتر',
@@ -94,7 +94,7 @@ export class RestaurantIntelligenceService {
               COALESCE(o.discount_minor, 0) AS orderDiscMinor,
               o.table_id AS tableId,
               COALESCE(t.label, 'طاولة ' || t.table_number) AS tableName,
-              COALESCE(o.channel, 'POS') AS channel, o.service_mode AS mode,
+              CASE WHEN o.channel = 'EXTERNAL' THEN 'QR' ELSE COALESCE(o.channel, 'POS') END AS channel, o.service_mode AS mode,
               (i.quantity * i.unit_price_minor - COALESCE(i.discount_minor, 0)) AS revMinor,
               (i.quantity * ${RestaurantIntelligenceService.UNIT_COST_SQL}) AS baseCostMinor,
               c.lines_json AS consumption

@@ -3,6 +3,7 @@ import type { DatabaseManager } from '../databaseManager';
 import { AppError, toAppError } from '../../../errors/appError';
 import { logger } from '../../../utils/logger';
 import type { DatabaseManagerInternals } from './internals';
+import { journalCollector } from './journal';
 import { markDirty } from './mutationSync';
 import { persistSnapshotSynchronously } from './persistence';
 import { clearQueryCache } from './queries';
@@ -34,10 +35,17 @@ export function executeTransaction<T>(
   const db = host.getDatabase();
   const depth = h.transactionDepth;
   const isOuterTransaction = depth === 0;
+  // The facade bumps mutationSeq for every mutating statement, so comparing
+  // seq across the callback tells us whether anything actually changed.
+  // Read-only transactions must not manufacture a phantom mutation: it would
+  // force a full-DB export on the next financial commit and a full snapshot
+  // push to the worker replica on the next async query.
+  const seqAtStart = h.mutationSeq;
   const savepoint = `db_nested_${depth}`;
   if (isOuterTransaction) db.exec('BEGIN TRANSACTION;');
   else db.exec(`SAVEPOINT ${savepoint};`);
   h.transactionDepth++;
+  if (isOuterTransaction) journalCollector.begin(host);
   let depthReleased = false;
   let committed = false;
   try {
@@ -47,8 +55,9 @@ export function executeTransaction<T>(
     if (isOuterTransaction) {
       db.exec('COMMIT;');
       committed = true;
+      const journalStatements = journalCollector.take();
       clearQueryCache(host);
-      markDirty(host);
+      if (h.mutationSeq !== seqAtStart) markDirty(host);
       const persistImmediately = h.immediatePersistRequested;
       const durableSync = h.durableSyncRequested;
       h.immediatePersistRequested = false;
@@ -58,7 +67,7 @@ export function executeTransaction<T>(
         // Electron file backend this blocks until the encrypted file write
         // completes (or throws). Throws propagate through the catch below
         // with committed=true so callers see an honest failure.
-        persistSnapshotSynchronously(host);
+        persistSnapshotSynchronously(host, journalStatements);
       } else if (persistImmediately) {
         // Financial writes skip the debounce/idle delay so the snapshot
         // reaches durable storage within ~one frame instead of seconds.
@@ -76,6 +85,7 @@ export function executeTransaction<T>(
     if (isOuterTransaction) {
       h.immediatePersistRequested = false;
       h.durableSyncRequested = false;
+      journalCollector.discard();
     }
     if (!committed) rollbackTransaction(db, isOuterTransaction, savepoint);
     logger.error(
@@ -124,10 +134,12 @@ export async function executeDurableTransaction<T>(
   const db = host.getDatabase();
   const depth = h.transactionDepth;
   const isOuterTransaction = depth === 0;
+  const seqAtStart = h.mutationSeq; // see executeTransaction: read-only txs must not bump the seq
   const savepoint = `db_nested_${depth}`;
   if (isOuterTransaction) db.exec('BEGIN TRANSACTION;');
   else db.exec(`SAVEPOINT ${savepoint};`);
   h.transactionDepth++;
+  if (isOuterTransaction) journalCollector.begin(host);
   let depthReleased = false;
   let committed = false;
   try {
@@ -137,8 +149,14 @@ export async function executeDurableTransaction<T>(
     if (isOuterTransaction) {
       db.exec('COMMIT;');
       committed = true;
+      journalCollector.take(); // durable path snapshots via flush; journal truncate follows the snapshot
       clearQueryCache(host);
-      markDirty(host);
+      if (h.mutationSeq !== seqAtStart) markDirty(host);
+      // Nested financial transactions may have raised these flags; the flush
+      // below supersedes both, so clear them instead of leaking a stale
+      // "durable sync" request into the next unrelated transaction.
+      h.immediatePersistRequested = false;
+      h.durableSyncRequested = false;
       host.saveToStorage(true);
       await host.flush();
     } else {
@@ -147,6 +165,11 @@ export async function executeDurableTransaction<T>(
     return result;
   } catch (error) {
     if (!depthReleased) h.transactionDepth--;
+    if (isOuterTransaction) {
+      h.immediatePersistRequested = false;
+      h.durableSyncRequested = false;
+      journalCollector.discard();
+    }
     if (!committed) rollbackTransaction(db, isOuterTransaction, savepoint);
     logger.error(
       committed

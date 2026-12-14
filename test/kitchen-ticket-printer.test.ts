@@ -5,6 +5,8 @@ import {
   printKitchenTicketsByStation,
   printKitchenModificationTicket,
   resolveKotPrinterOptions,
+  isNetworkPrinterTarget,
+  usesDriverForTarget,
 } from '../src/services/domains/restaurant/kitchenTicketPrinter.ts';
 
 const g = globalThis as any;
@@ -21,6 +23,15 @@ const input = {
 };
 
 afterEach(() => { delete g.window; });
+
+test('driver Arabic mode applies to system printers only, never TCP9100 targets', () => {
+  assert.equal(isNetworkPrinterTarget('192.168.1.50'), true);
+  assert.equal(isNetworkPrinterTarget('tcp://10.0.0.7:9100'), true);
+  assert.equal(isNetworkPrinterTarget('USB-Printer'), false);
+  assert.equal(usesDriverForTarget('USB-Printer', 'driver'), true, 'spooler printer takes the HTML driver path');
+  assert.equal(usesDriverForTarget('192.168.1.50', 'driver'), false, 'network printer has no driver path and stays raw');
+  assert.equal(usesDriverForTarget('USB-Printer', 'printer'), false, 'printer mode stays raw everywhere');
+});
 
 test('resolveKotPrinterOptions builds the preload options object', () => {
   assert.deepEqual(resolveKotPrinterOptions('192.168.1.50').options, { transport: 'network', host: '192.168.1.50', port: 9100 });

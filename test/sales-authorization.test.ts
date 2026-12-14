@@ -77,8 +77,8 @@ test('sales mutations are blocked when the sales module is deactivated', async (
   assert.equal(ModuleRegistryService.isModuleEnabled('sales'), false);
 
   const sales = new SalesService();
-  assert.throws(
-    () => sales.createSale({
+  await assert.rejects(
+    sales.createSale({
       customerId: 'c',
       warehouseId: 'w',
       items: [{ productId: 'p', quantityM2: 1, unitPrice: 1 } as any],
@@ -86,12 +86,12 @@ test('sales mutations are blocked when the sales module is deactivated', async (
     } as any),
     /غير مفعّلة/
   );
-  assert.throws(
-    () => sales.recordInvoicePayment('inv', 1),
+  await assert.rejects(
+    sales.recordInvoicePayment('inv', 1),
     /غير مفعّلة/
   );
-  assert.throws(
-    () => sales.returnSale('inv', [], true, admin.id),
+  await assert.rejects(
+    sales.returnSale('inv', [], true, admin.id),
     /غير مفعّلة/
   );
 });

@@ -81,7 +81,6 @@ const FAMILY_HIDDEN_PATHS: Record<string, string[]> = {
     '/finance/debts',
     '/finance/other-receivables',
     '/finance/installments',
-    '/finance/epayment-settlements',
   ],
   // Construction: sites & contracts — no service-vertical pages.
   construction: [
@@ -207,7 +206,6 @@ const FAMILY_HIDDEN_PATHS: Record<string, string[]> = {
     '/finance/debts',
     '/finance/other-receivables',
     '/finance/installments',
-    '/finance/epayment-settlements',
     '/employees/commissions',
   ],
 };

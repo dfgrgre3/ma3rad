@@ -27,7 +27,7 @@ type DbWorkerRequest =
   | { type: 'query'; sql: string; params: unknown[]; id: number }
   | { type: 'run'; sql: string; params: unknown[]; id: number }
   | { type: 'exec'; sql: string; id: number }
-  | { type: 'export'; id: number }
+  | { type: 'export'; id: number; replica?: boolean }
   | { type: 'import'; bytes: Uint8Array; id: number }
   | { type: 'close'; id: number };
 
@@ -111,8 +111,9 @@ self.addEventListener('message', async (event: MessageEvent<DbWorkerRequest>) =>
           postResponse({ type: 'error', id, error: 'Database not initialized' });
           break;
         }
-        // تصدير قاعدة البيانات كـ Uint8Array ونقلها بدون نسخ (Transferable)
-        const bytes = db.exportDatabaseBytes();
+        // تصدير قاعدة البيانات كـ Uint8Array ونقلها بدون نسخ (Transferable).
+        // replica: نسخة LAN معقّمة من بيانات الاعتماد (نفس builder الرئيسي).
+        const bytes = event.data.replica ? db.exportReplicaSnapshot() : db.exportDatabaseBytes();
         postResponse({ type: 'ok', id, payload: bytes }, [bytes.buffer as ArrayBuffer]);
         break;
       }

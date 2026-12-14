@@ -36,6 +36,18 @@ export interface RestaurantSettingsValues {
   onlineBranchId: string;
   qrPort: number;
   qrPublicUrl: string;
+  /**
+   * Shared secret a trusted reverse proxy/tunnel must present in the
+   * `x-qr-proxy-secret` header before public guests are let through the
+   * local-only gate. Empty (default) = LAN-only, no public forwarding.
+   */
+  qrProxySecret: string;
+  /**
+   * Public slug of this branch on the central cloud-order relay
+   * (central-server/routes/cloudOrders.js). Empty (default) = relay off,
+   * ordering stays on the local/proxy QR paths only.
+   */
+  cloudOrderSlug: string;
   // Working hours
   openTime: string;
   closeTime: string;
@@ -242,6 +254,8 @@ export const RESTAURANT_SETTINGS_DEFAULTS: RestaurantSettingsValues = {
   onlineBranchId: '',
   qrPort: 47823,
   qrPublicUrl: '',
+  qrProxySecret: '',
+  cloudOrderSlug: '',
   openTime: '09:00',
   closeTime: '23:00',
   closedDays: '',
@@ -285,6 +299,8 @@ const SETTINGS_KEYS: Record<keyof RestaurantSettingsValues, string> = {
   onlineBranchId: 'restaurant.online_branch_id',
   qrPort: 'restaurant.qr_port',
   qrPublicUrl: 'restaurant.qr_public_url',
+  qrProxySecret: 'restaurant.qr_proxy_secret',
+  cloudOrderSlug: 'restaurant.cloud_order_slug',
   openTime: 'restaurant.open_time',
   closeTime: 'restaurant.close_time',
   closedDays: 'restaurant.closed_days',
@@ -313,7 +329,7 @@ const BOOL_KEYS = new Set<keyof RestaurantSettingsValues>([
   'receiptShowTax', 'receiptShowServiceCharge', 'tipsEnabled',
 ]);
 const STRING_KEYS = new Set<keyof RestaurantSettingsValues>([
-  'openTime', 'closeTime', 'closedDays', 'packingPrinter', 'deliveryPrinter', 'receiptHeader', 'receiptFooter', 'tipPresets', 'roundingMode', 'qrPublicUrl', 'onlineBranchId',
+  'openTime', 'closeTime', 'closedDays', 'packingPrinter', 'deliveryPrinter', 'receiptHeader', 'receiptFooter', 'tipPresets', 'roundingMode', 'qrPublicUrl', 'qrProxySecret', 'cloudOrderSlug', 'onlineBranchId',
 ]);
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -446,11 +462,18 @@ export class RestaurantSettingsService {
     if (values.loyaltyGoldAt < values.loyaltySilverAt) {
       throw new Error('حد المستوى الذهبي يجب ألا يقل عن حد المستوى الفضي.');
     }
+    if (values.cloudOrderSlug && !/^[a-z0-9][a-z0-9-]{2,63}$/.test(values.cloudOrderSlug.trim().toLowerCase())) {
+      throw new Error('معرّف رابط الطلب السحابي يجب أن يكون 3-64 خانة من a-z و0-9 و- فقط.');
+    }
+    if (values.qrProxySecret && values.qrProxySecret.trim().length < 16) {
+      throw new Error('سر بروكسي QR يجب أن يكون 16 حرفاً على الأقل، أو اتركه فارغاً لإبقاء الوصول محلياً فقط.');
+    }
     if (values.tipPresets.trim() && parseTipPresets(values.tipPresets).length === 0) {
       throw new Error('نسب الإكرامية غير صحيحة — استخدم أرقامًا مفصولة بفاصلة مثل 5,10,15.');
     }
     const normalized: RestaurantSettingsValues = {
       ...values,
+      cloudOrderSlug: values.cloudOrderSlug.trim().toLowerCase(),
       qrPort: port,
       closedDays: parseClosedDays(values.closedDays).join(','),
       tipPresets: parseTipPresets(values.tipPresets).join(','),

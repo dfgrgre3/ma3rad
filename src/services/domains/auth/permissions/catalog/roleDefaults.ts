@@ -443,8 +443,6 @@ export const PERMISSION_BACKFILL_SOURCES: Record<string, string[]> = {
   'finance.budgets.manage': ['finance.approve'],
   'finance.cash_forecast.view': ['finance.view'],
   'finance.cash_forecast.manage': ['finance.approve'],
-  'finance.epayments.view': ['finance.view'],
-  'finance.epayments.settle': ['finance.approve'],
   'finance.assets.view': ['finance.view'],
   'finance.assets.manage': ['finance.approve'],
   'finance.receivables.collect': ['finance.receivables.update'],

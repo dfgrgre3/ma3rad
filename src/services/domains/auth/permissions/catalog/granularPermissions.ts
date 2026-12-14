@@ -122,8 +122,6 @@ export const GRANULAR_PAGE_PERMISSIONS: PermissionDef[] = [
   { code: 'finance.budgets.manage', name: 'إدارة الموازنات ومراكز التكلفة', module: 'FINANCE' },
   { code: 'finance.cash_forecast.view', name: 'عرض توقع التدفقات النقدية', module: 'FINANCE' },
   { code: 'finance.cash_forecast.manage', name: 'إدارة سيناريوهات التدفقات النقدية', module: 'FINANCE' },
-  { code: 'finance.epayments.view', name: 'عرض الدفع الإلكتروني والتسويات', module: 'FINANCE' },
-  { code: 'finance.epayments.settle', name: 'تسوية الدفع الإلكتروني', module: 'FINANCE' },
   { code: 'finance.assets.view', name: 'عرض الأصول الثابتة', module: 'FINANCE' },
   { code: 'finance.assets.manage', name: 'إدارة الأصول الثابتة', module: 'FINANCE' },
   { code: 'finance.receivables.collect', name: 'تحصيل ذمة عميل', module: 'FINANCE' },

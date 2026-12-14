@@ -352,7 +352,7 @@ export class FinancialCalendarEventsService {
     return id;
   }
 
-  public recordPayment(input: {
+  public async recordPayment(input: {
     eventId: string;
     amount: number;
     paymentDate: string;
@@ -360,13 +360,13 @@ export class FinancialCalendarEventsService {
     notes?: string;
     paymentType?: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE';
     registerId?: string;
-  }): void {
+  }): Promise<void> {
     const actor = AuthService.requireAuth();
     if (!Number.isFinite(input.amount) || round2(input.amount) <= 0) throw new Error('يجب إدخال مبلغ أكبر من صفر.');
     if (!isValidDate(input.paymentDate)) throw new Error('تاريخ الدفعة غير صحيح.');
     const source = this.parseSourceId(input.eventId);
     if (source) {
-      this.recordSourcePayment(source, input, actor.id, actor.fullName);
+      await this.recordSourcePayment(source, input, actor.id, actor.fullName);
       return;
     }
     const { branchId, companyId } = this.context(true);
@@ -659,12 +659,12 @@ export class FinancialCalendarEventsService {
       : undefined;
   }
 
-  private recordSourcePayment(
+  private async recordSourcePayment(
     source: { type: FinancialSourceType; id: string },
     input: { amount: number; paymentDate: string; reference?: string; notes?: string; paymentType?: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE'; registerId?: string },
     actorId: string,
     actorName: string
-  ): void {
+  ): Promise<void> {
     const registerId = input.registerId || 'cr_main';
     const paymentType = input.paymentType || 'CASH';
     const reference = input.reference?.trim() || `FINCAL-${uuidv4()}`;
@@ -691,7 +691,7 @@ export class FinancialCalendarEventsService {
       `, [source.id, this.branchAccess.getCurrentBranchId()])[0];
       if (!invoice) throw new Error('فاتورة العميل غير موجودة أو خارج نطاق صلاحيتك.');
       if (round2(input.amount) > round2(Number(invoice.remainingAmount))) throw new Error('مبلغ التحصيل يتجاوز الرصيد المستحق على الفاتورة.');
-      new SalesService().recordInvoicePayment(
+      await new SalesService().recordInvoicePayment(
         source.id, input.amount, paymentType, registerId, undefined,
         [input.notes?.trim(), `تقويم مالي ${reference}`, `بواسطة ${actorName}`].filter(Boolean).join(' · '),
         `financial-calendar:${reference}`,

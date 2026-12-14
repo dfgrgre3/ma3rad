@@ -11,7 +11,7 @@ export interface OrderRow {
   tableLabel: string | null;
   sectionName: string | null;
   serviceMode: RestaurantServiceMode;
-  channel: RestaurantOrder['channel'];
+  channel: string;
   guestName: string | null;
   guestPhone: string | null;
   customerId: string;
@@ -97,7 +97,8 @@ export function mapOrderRow(row: OrderRow, items: RestaurantOrderItem[]): Restau
     tableLabel: row.tableLabel,
     sectionName: row.sectionName,
     serviceMode: row.serviceMode,
-    channel: row.channel ?? 'POS',
+    // Legacy external-platform orders are read as QR online orders.
+    channel: row.channel === 'QR' || row.channel === 'EXTERNAL' ? 'QR' : 'POS',
     guestName: row.guestName ?? null,
     guestPhone: row.guestPhone ?? null,
     customerId: row.customerId,

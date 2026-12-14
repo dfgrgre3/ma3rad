@@ -384,6 +384,9 @@ test/restaurant.test.ts          ← اختبارات
 | `restaurant.enable_counter` | تفعيل الكاونتر | 1 |
 | `restaurant.qr_enabled` | تفعيل سيرفر QR للطلب الذاتي | 0 |
 | `restaurant.qr_port` | منفذ سيرفر QR المحلي | 47823 |
+| `restaurant.qr_public_url` | الرابط العام عبر Tunnel/Reverse Proxy (عرض الرابط فقط) | — |
+| `restaurant.qr_proxy_secret` | سر البروكسي الموثوق (≥16 حرفاً) — بدونه يبقى QR محلياً فقط | — |
+| `restaurant.cloud_order_slug` | معرّف الفرع على بوابة الطلب السحابية المركزية (فارغ = relay مغلق) | — |
 
 وفي `moduleRegistry.ts` إعدادات الموديول: `serviceChargePercent`، `defaultTaxPercent`، `defaultDeliveryFee`.
 
@@ -399,6 +402,8 @@ test/restaurant.test.ts          ← اختبارات
 - `electron/preload.js` — يعرض `window.ceramisys.qrMenu` (`configure`/`getInfo`/`onRequest`/`respond`).
 - `src/services/domains/restaurant/QrMenuBridge.ts` — يجسر طلبات الـ HTTP إلى الـ renderer عبر IPC (`qr-menu:request`/`qr-menu:response`) لأن قاعدة البيانات SQL.js تعمل في الـ renderer.
 - `src/services/domains/restaurant/QrMenuService.ts` — منطق المنيو العام وتقديم الطلب؛ يعيد استخدام `RestaurantService.createOrder`/`addItemsToOrder` بعد المصادقة، فيمرّ الطلب بنفس الصلاحيات والتدقيق.
+
+**الطلب السحابي العام (Cloud Relay):** عند تعيين `restaurant.cloud_order_slug` يعمل `CloudOrderRelayService` باتصال **صادر فقط** إلى central-server (`central-server/routes/cloudOrders.js`): يرفع لقطة المنيو (`getOnlineMenu`) كل دقيقتين، ويستطلع الطلبات المعلّقة كل 15 ثانية فينشئها عبر `createOnlineOrder` (التي تعيد حساب الأسعار والمخزون محلياً — لا يُوثق بأسعار قادمة من الشبكة) ثم يبلّغ النتيجة. الضيف يفتح `GET /api/v1/public/cloud-orders/<slug>` على central (صفحة `central-server/public/cloudOrders/`) ويتتبع حالته بالمرجع `WEB-XXXXXXXX`. الرابط (slug → tenant+device) يُنشأ من لوحة المنصة `POST /api/v1/admin/cloud-orders/links`. بدون slug يبقى الـ relay مغلقاً تماماً.
 
 **التدفق:**
 

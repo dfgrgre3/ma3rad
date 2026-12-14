@@ -3,7 +3,7 @@
  * Source: central-server/routeManifest.js
  * Regenerate with: node central-server/scripts/generate-routes.mjs
  *
- * 291 allowlisted endpoint pattern(s).
+ * 302 allowlisted endpoint pattern(s).
  */
 
 const ROUTE_DEFINITIONS = [
@@ -1816,6 +1816,73 @@ const ROUTE_DEFINITIONS = [
     "pattern": "/api/v1/client/live-controls/commands/:commandId/result",
     "methods": [
       "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/cloud-orders/links",
+    "methods": [
+      "GET",
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/cloud-orders/links/:id",
+    "methods": [
+      "DELETE"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/cloud-orders/orders",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/device/cloud-orders/menu",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/device/cloud-orders/pending",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/device/cloud-orders/:ref/result",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/public/cloud-orders/:slug/menu",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/public/cloud-orders/:slug/orders",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/public/cloud-orders/:slug/orders/:ref",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/public/cloud-orders/:slug",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "pattern": "/api/v1/public/cloud-orders-assets/app.js",
+    "methods": [
+      "GET"
     ]
   },
   {

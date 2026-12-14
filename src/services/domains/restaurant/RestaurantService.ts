@@ -1181,7 +1181,7 @@ export class RestaurantService {
       eventGuests: !!td.eventGuests, delivery: !!input.deliveryAddress?.trim(),
     });
     const channel = input.channel ?? 'POS';
-    if (channel !== 'POS' && channel !== 'QR' && channel !== 'EXTERNAL') {
+    if (channel !== 'POS' && channel !== 'QR') {
       throw new Error('قناة الطلب غير صالحة.');
     }
     const id = `ro_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
@@ -1363,7 +1363,7 @@ export class RestaurantService {
 
     const order = this.createOrder({
       serviceMode,
-      channel: 'EXTERNAL',
+      channel: 'QR',
       customerId,
       warehouseId,
       guestName: row.customerName ?? undefined,
@@ -2346,14 +2346,14 @@ export class RestaurantService {
    * Bills an order (full or split). Loyalty points redeemed for this bill are given back when the bill
    * fails before the invoice is created, so a failed payment never burns the customer's points.
    */
-  public billOrder(
+  public async billOrder(
     orderId: string,
     paymentType: PaymentType = 'CASH',
     options: Parameters<RestaurantService['billOrderCore']>[2] = {},
-  ): SalesInvoice {
+  ): Promise<SalesInvoice> {
     const state: { redeemed: { customerId: string; points: number } | null; saleCreated: boolean; giftTxnId?: string; giftBranchId?: string; giftActorId?: string } = { redeemed: null, saleCreated: false };
     try {
-      return this.billOrderCore(orderId, paymentType, options, state);
+      return await this.billOrderCore(orderId, paymentType, options, state);
     } catch (error) {
       if (state.redeemed && !state.saleCreated) {
         try { this.engagement.refundRedemption(state.redeemed.customerId, state.redeemed.points, orderId); }
@@ -2367,7 +2367,7 @@ export class RestaurantService {
     }
   }
 
-  private billOrderCore(
+  private async billOrderCore(
     orderId: string,
     paymentType: PaymentType = 'CASH',
     options: {
@@ -2390,7 +2390,7 @@ export class RestaurantService {
       discountReason?: string;
     } = {},
     state: { redeemed: { customerId: string; points: number } | null; saleCreated: boolean; giftTxnId?: string; giftBranchId?: string; giftActorId?: string } = { redeemed: null, saleCreated: false },
-  ): SalesInvoice {
+  ): Promise<SalesInvoice> {
     const actor = this.requirePermission('sales.create');
     PermissionService.require(actor, 'restaurant.invoices.create');
     PermissionService.require(actor, 'restaurant.orders.update');
@@ -2488,7 +2488,7 @@ export class RestaurantService {
     let couponDiscountMinor = 0;
     if (couponCode) {
       const validated = this.engagement.validateCoupon(couponCode, itemsTotal, order.branchId, {
-        channel: order.channel === 'EXTERNAL' ? 'DELIVERY' : order.channel,
+        channel: order.serviceMode === 'DELIVERY' ? 'DELIVERY' : order.channel,
         customerId: order.customerId,
         items: billableItems.map((item) => ({
           productId: item.productId,
@@ -2570,9 +2570,17 @@ export class RestaurantService {
       state.giftBranchId = order.branchId;
       state.giftActorId = actor.id;
     }
-    let invoice: SalesInvoice;
-    try {
-      invoice = this.sales.createSale({
+    // The sale + order/invoice link commit atomically through the durable
+    // transaction: flush() exports the snapshot in the database Worker and
+    // awaits the disk write, instead of freezing the cashier UI on a
+    // synchronous full-database export after every bill. Everything before
+    // (validations, loyalty/gift redemption) and after (linking gift card,
+    // waiter pay, coupon consume, recipe consumption) keeps its current
+    // semantics and compensation behaviour.
+    const invoice = await this.db.executeDurableTransaction(async () => {
+      let created: SalesInvoice;
+      try {
+        created = await this.sales.createSale({
         customerId: order.customerId,
         warehouseId: order.warehouseId,
         shiftId: options.shiftId,
@@ -2602,9 +2610,9 @@ export class RestaurantService {
         payments: paymentsDto,
         notes: `طلب مطعم ${order.orderNumber}${order.tableNumber ? ` — طاولة ${order.tableNumber}` : ''}${tip > 0 ? ` — إكرامية ${tip}` : ''}${packagingFee > 0 ? ` — رسوم تغليف ${packagingFee}` : ''}${rounding > 0 ? ` — تقريب ${rounding}` : ''}`,
         performedBy: actor.id,
-      });
-      state.saleCreated = true;
-    } catch (error) {
+        });
+        state.saleCreated = true;
+      } catch (error) {
       const committed = this.db.query<{ invoiceId: string }>(
         `SELECT invoice_id AS invoiceId FROM restaurant_orders WHERE id = ? AND invoice_id IS NOT NULL`,
         [orderId]
@@ -2614,7 +2622,7 @@ export class RestaurantService {
       return this.sales.getInvoiceById(committed.invoiceId)!;
     }
 
-    const invoiceTaxMinor = minor(invoice.taxAmount);
+      const invoiceTaxMinor = minor(created.taxAmount);
     this.db.executeTransaction((db) => {
       if (isFullBill) {
         db.run(
@@ -2622,7 +2630,7 @@ export class RestaurantService {
              discount_minor = ?, service_charge_minor = ?, tax_minor = ?,
              coupon_code = ?, updated_at = CURRENT_TIMESTAMP
            WHERE id = ?`,
-          [invoice.id, discountMinor, serviceChargeMinor, invoiceTaxMinor,
+          [created.id, discountMinor, serviceChargeMinor, invoiceTaxMinor,
             couponCode || order.couponCode, orderId]
         );
         if (order.tableId) {
@@ -2639,29 +2647,31 @@ export class RestaurantService {
         db.run(
           `UPDATE restaurant_order_items SET billed_invoice_id = ?, updated_at = CURRENT_TIMESTAMP
            WHERE id = ? AND billed_invoice_id IS NULL`,
-          [invoice.id, item.id]
+          [created.id, item.id]
         );
       }
       db.run(
         `UPDATE sales_invoices SET restaurant_order_id = ? WHERE id = ?`,
-        [orderId, invoice.id]
+        [orderId, created.id]
       );
       taxResult.lines.forEach((line, index) => {
         db.run(
           `INSERT INTO restaurant_invoice_taxes (id, invoice_id, sort_order, tax_code, name, pct, base_minor, amount_minor)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [`rit_${uuidv4().replace(/-/g, '').slice(0, 12)}`, invoice.id, index, line.id, line.name, line.pct, minor(line.base), minor(line.amount)]
+          [`rit_${uuidv4().replace(/-/g, '').slice(0, 12)}`, created.id, index, line.id, line.name, line.pct, minor(line.base), minor(line.amount)]
         );
       });
       if (discountApprovalId) {
-        new OperationApprovalGate(db).consume(discountApprovalId, 'RESTAURANT_INVOICE', invoice.id, db);
+        new OperationApprovalGate(db).consume(discountApprovalId, 'RESTAURANT_INVOICE', created.id, db);
       }
       this.auditIn(db, actor.id, actor.fullName, 'تحصيل طلب مطعم', orderId, {
-        orderNumber: order.orderNumber, invoiceNumber: invoice.invoiceNumber, total,
+        orderNumber: order.orderNumber, invoiceNumber: created.invoiceNumber, total,
         partial: !isFullBill, itemCount: billableItems.length,
         discountMinor, couponCode: couponCode || null, couponDiscountMinor, loyaltyDiscountMinor,
         discountApprovalId: discountApprovalId ?? null,
       });
+      });
+      return created;
     });
     if (giftCard && state.giftTxnId) {
       this.giftCards.linkInvoice(state.giftTxnId, invoice.id);

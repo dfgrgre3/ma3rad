@@ -14,6 +14,10 @@ async function printThermalReceiptDirect(
 ): Promise<boolean> {
   // Direct ESC/POS route: raw bytes to the OS spooler (winspool/CUPS) or
   // straight over TCP 9100 for network printers — silent, no dialog.
+  // 'driver' Arabic mode deliberately skips raw bytes: garbled-but-successfully
+  // spooled output would never trigger the HTML fallback below, so the caller
+  // must fall through to the browser-shaped HTML receipt instead.
+  if (EscPosService.usesWindowsDriver(settings)) return false;
   if (!settings.thermalPrinterName || !window.ceramisys?.printing?.raw) return false;
 
   try {

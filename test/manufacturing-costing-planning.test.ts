@@ -604,7 +604,7 @@ test('purchase suggestions aggregate shortages and create purchase requests', as
   assert.equal(suggestion.estimatedValue, 56);
   assert.equal(suggestion.affectedOrders, 2);
 
-  const created = service.createPurchaseRequestsFromShortages();
+  const created = await service.createPurchaseRequestsFromShortages();
   assert.ok(created.length >= 1);
 
   // The request for our component exists with the aggregated deficit quantity.

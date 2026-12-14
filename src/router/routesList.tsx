@@ -143,7 +143,6 @@ export const appRoutes: RouteDef[] = [
   { path: 'finance/consistency-audit', element: <P.ConsistencyAuditPage /> },
   { path: 'finance/budgets-cost-centers', element: <P.BudgetsCostCentersPage /> },
   { path: 'finance/cash-forecast', element: <P.CashFlowForecastPage /> },
-  { path: 'finance/epayment-settlements', element: <P.EPaymentSettlementPage /> },
   { path: 'finance/assets', element: <P.FixedAssetsPage /> },
   { path: 'finance/payables', element: <P.PayablesPage /> },
   { path: 'finance/treasury', element: <P.TreasuryPage /> },

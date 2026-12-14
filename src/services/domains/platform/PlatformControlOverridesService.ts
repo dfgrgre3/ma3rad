@@ -279,6 +279,29 @@ export interface LiveControlCommand {
   results?: Array<{ deviceId: string; deviceName: string | null; ok: boolean; message: string | null; reportedAt: string }>;
 }
 
+export interface CloudOrderLink {
+  id: string;
+  tenantId: string;
+  deviceId: string;
+  slug: string;
+  enabled: boolean;
+  hasMenu: boolean;
+  menuUpdatedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CloudOrderSummary {
+  ref: string;
+  tenantId: string;
+  deviceId: string;
+  status: 'QUEUED' | 'CLAIMED' | 'DELIVERED' | 'FAILED' | string;
+  payload: Record<string, unknown> | null;
+  result: { branchRef?: string | null; error?: string | null } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface LiveControlsPayload {
   tenantId: string;
   activityId?: string | null;
@@ -1123,6 +1146,41 @@ export const PlatformControlOverridesService = {
         : '';
       const res = await sendAdminRequest(`/api/v1/admin/full-control/commands${query}`, 'GET');
       return Array.isArray(res.data?.commands) ? res.data.commands : [];
+    } catch {
+      return [];
+    }
+  },
+
+  // ─── Cloud order relay links (central-server/routes/cloudOrders.js) ─────────
+
+  async fetchCloudOrderLinks(tenantId?: string): Promise<CloudOrderLink[]> {
+    try {
+      const query = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
+      const res = await sendAdminRequest(`/api/v1/admin/cloud-orders/links${query}`, 'GET');
+      return Array.isArray(res.data?.links) ? res.data.links : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async createCloudOrderLink(input: { tenantId: string; deviceId: string; slug: string }): Promise<{ ok: boolean; status: number; error?: string }> {
+    const res = await sendAdminRequest('/api/v1/admin/cloud-orders/links', 'POST', input);
+    return { ok: res.ok, status: res.status, error: res.ok ? undefined : (res.data?.error || `HTTP ${res.status}`) };
+  },
+
+  async deleteCloudOrderLink(id: string): Promise<boolean> {
+    const res = await sendAdminRequest(`/api/v1/admin/cloud-orders/links/${encodeURIComponent(id)}`, 'DELETE');
+    return res.ok;
+  },
+
+  async fetchCloudOrders(tenantId?: string, status?: string): Promise<CloudOrderSummary[]> {
+    try {
+      const params = new URLSearchParams();
+      if (tenantId) params.set('tenantId', tenantId);
+      if (status) params.set('status', status);
+      const query = params.toString() ? `?${params.toString()}` : '';
+      const res = await sendAdminRequest(`/api/v1/admin/cloud-orders/orders${query}`, 'GET');
+      return Array.isArray(res.data?.orders) ? res.data.orders : [];
     } catch {
       return [];
     }

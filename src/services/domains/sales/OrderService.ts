@@ -150,7 +150,7 @@ export class OrderService {
     return addOrderNote(this.db, this.branchAccess, id, note);
   }
 
-  public convertToInvoice(id: string, options: ConvertOrderOptions = {}): SalesInvoice {
+  public async convertToInvoice(id: string, options: ConvertOrderOptions = {}): Promise<SalesInvoice> {
     return convertToInvoice(this.db, this.branchAccess, this.sales, id, options);
   }
 

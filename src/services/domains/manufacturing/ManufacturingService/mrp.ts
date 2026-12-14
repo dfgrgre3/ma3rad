@@ -251,10 +251,10 @@ export class MrpModule {
    * Convert MRP material needs into purchase requests — one per warehouse —
    * with neededBy set to the lead-time-aware order-by date.
    */
-  public createPurchaseRequestsFromMrp(input?: {
+  public async createPurchaseRequestsFromMrp(input?: {
     priority?: RequestPriority;
     warehouseId?: string;
-  }): Array<{ warehouseId: string; requestId: string; requestNumber: string; itemsCount: number }> {
+  }): Promise<Array<{ warehouseId: string; requestId: string; requestNumber: string; itemsCount: number }>> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
     const needs = this.getMrpPlan().materialNeeds
@@ -271,7 +271,7 @@ export class MrpModule {
     const created: Array<{ warehouseId: string; requestId: string; requestNumber: string; itemsCount: number }> = [];
     for (const [warehouseId, items] of byWarehouse) {
       const earliest = items.map((item) => item.orderByDate).filter((d): d is string => !!d).sort()[0];
-      const request = purchaseRequests.createRequest({
+      const request = await purchaseRequests.createRequest({
         warehouseId,
         neededBy: earliest,
         priority: input?.priority || 'HIGH',
@@ -299,10 +299,10 @@ export class MrpModule {
    * can fall back to purchase requests. PurchaseOrderService.createOrder
    * enforces `ui.purchases.orders.create` per call.
    */
-  public createPurchaseOrdersFromMrp(input?: { warehouseId?: string }): {
+  public async createPurchaseOrdersFromMrp(input?: { warehouseId?: string }): Promise<{
     orders: Array<{ supplierId: string; supplierName: string; orderId: string; orderNumber: string; itemsCount: number }>;
     skipped: MrpMaterialNeed[];
-  } {
+  }> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
     const needs = this.getMrpPlan().materialNeeds
@@ -399,7 +399,7 @@ export class MrpModule {
     for (const group of byGroup.values()) {
       try {
         const earliest = group.items.map((i) => i.orderByDate).filter((d): d is string => !!d).sort()[0];
-        const order = purchaseOrders.createOrder({
+        const order = await purchaseOrders.createOrder({
           supplierId: group.supplierId,
           warehouseId: group.warehouseId,
           expectedDate: earliest || undefined,

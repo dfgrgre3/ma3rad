@@ -58,7 +58,7 @@
 - **الأعضاء الرئيسية:**
   - `FinanceEnterpriseContract01` — كلاس مجرد مع `db` (DatabaseManager) و`branchAccess`.
   - `ledgerScope(alias)` — يبني شرط SQL يجمع نطاق الفرع ونطاق الشركة لقيود اليومية.
-  - دوال مجردة: `requireView`, `requireManage`, `getFiscalYears`, `getFiscalPeriods`, `getUnpostedJournalEntryCount`, `createFiscalYear`, `closePeriod`, `reopenPeriod`, `closeFiscalYear`, `getBankAccounts`, `saveBankAccount`, `getUnreconciledBankTransactions`, `createBankReconciliation`, `getBankReconciliations`, `getBankReconciliationById`, `transitionChequeStatus`, `getChequeHistory`, `getCostCenters`, `saveCostCenter`, `getBudgets`, `getBudgetWithItems`, `saveBudget`, `getCashFlowForecast`, `getPaymentGateways`, `savePaymentGateway`, `getPaymentGatewaySettlements`, `recordGatewaySettlement`, `getMultiDimensionalPnL`.
+  - دوال مجردة: `requireView`, `requireManage`, `getFiscalYears`, `getFiscalPeriods`, `getUnpostedJournalEntryCount`, `createFiscalYear`, `closePeriod`, `reopenPeriod`, `closeFiscalYear`, `getBankAccounts`, `saveBankAccount`, `getUnreconciledBankTransactions`, `createBankReconciliation`, `getBankReconciliations`, `getBankReconciliationById`, `transitionChequeStatus`, `getChequeHistory`, `getCostCenters`, `saveCostCenter`, `getBudgets`, `getBudgetWithItems`, `saveBudget`, `getCashFlowForecast`, `getMultiDimensionalPnL`.
 - **ملاحظات:** قاعدة كل سلسلة الوراثة FinanceEnterprisePart01..10؛ يستورد الأنواع من `types/finance`.
 
 ### `src/services/domains/finance/FinanceEnterprisePart01.ts`
@@ -108,13 +108,6 @@
 - **الغرض:** توقع التدفق النقدي المستقبلي.
 - **الأعضاء الرئيسية:** `getCashFlowForecast(daysAhead)` — رصيد نقدي حالي، متوقعات دخول/خروج يومية.
 - **ملاحظات:** يستخدم `localDateString` ونوع `CashForecastDaySummary`.
-
-### `src/services/domains/finance/FinanceEnterprisePart09.ts`
-- **الغرض:** بوابات الدفع وتسوياتها (Payment Gateways).
-- **الأعضاء الرئيسية:**
-  - `getPaymentGateways()` / `savePaymentGateway(input)` — إدارة بوابات الدفع وربطها بحساب GL.
-  - `getPaymentGatewaySettlements()` / `recordGatewaySettlement(input)` — تسجيل تسويات البوابات (إجمالي، عمولة، خصم ضريبة).
-- **ملاحظات:** يستخدم `postLedgerEntry` وأنواع `PaymentGateway`, `PaymentGatewaySettlement`.
 
 ### `src/services/domains/finance/FinanceEnterprisePart10.ts`
 - **الغرض:** تقرير الربح/الخسارة متعدد الأبعاد (حسب مركز تكلفة/فرع/فترة).

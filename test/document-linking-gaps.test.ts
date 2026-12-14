@@ -106,10 +106,10 @@ test('deliveries: DELIVERED order converts to a linked sales invoice once', asyn
   ops.addDeliveryItem(delivery.id, { productId, quantityM2: 2, boxesCount: 1 });
 
   // Not deliverable yet → invoice blocked.
-  assert.throws(() => ops.convertDeliveryToInvoice(delivery.id), /تسليم/);
+  await assert.rejects(ops.convertDeliveryToInvoice(delivery.id), /تسليم/);
 
   ops.updateDeliveryStatus(delivery.id, 'DELIVERED');
-  const invoice = ops.convertDeliveryToInvoice(delivery.id, { paymentType: 'CREDIT' });
+  const invoice = await ops.convertDeliveryToInvoice(delivery.id, { paymentType: 'CREDIT' });
   assert.ok(invoice.id);
   assert.ok(invoice.invoiceNumber);
 
@@ -125,7 +125,7 @@ test('deliveries: DELIVERED order converts to a linked sales invoice once', asyn
   assert.equal(item?.unitPrice / 100, 300); // stored in minor units
 
   // One invoice per delivery.
-  assert.throws(() => ops.convertDeliveryToInvoice(delivery.id), /فاتورة/);
+  await assert.rejects(ops.convertDeliveryToInvoice(delivery.id), /فاتورة/);
 });
 
 // ── Gap 1: material return posts WIP reversal; close settles residual WIP ───

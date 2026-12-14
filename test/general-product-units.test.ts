@@ -10,14 +10,14 @@ import { InventoryValuationService } from '../src/services/domains/inventory/Inv
 import { PermissionService } from '../src/services/domains/auth/PermissionService.ts';
 import { SalesService } from '../src/services/domains/sales/SalesService.ts';
 
-function ensureCashShift() {
+async function ensureCashShift() {
   const user = AuthService.getCurrentUser();
   if (!user) return;
   const open = DatabaseManager.getInstance().query<{ id: string }>(
     "SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1",
     [user.id]
   )[0];
-  if (!open) new CashierService().openShift('cr_main', user.id, 0);
+  if (!open) await new CashierService().openShift('cr_main', user.id, 0);
 }
 
 
@@ -28,7 +28,7 @@ test('general product sales decrement stock using the selected unit', async () =
   AuthService.login('admin', 'admin123');
   { const __u = AuthService.getCurrentUser(); if (__u) __u.mustChangePassword = false; }
   const db = manager.getDatabase();
-  ensureCashShift();
+  await ensureCashShift();
 
   const productId = 'prod_unit_box_test';
   db.run(
@@ -51,7 +51,7 @@ test('general product sales decrement stock using the selected unit', async () =
     creditLimit: 0,
   });
 
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{
@@ -81,7 +81,7 @@ test('general product sales preserve non-box base units on invoice rows', async 
   AuthService.login('admin', 'admin123');
   { const __u = AuthService.getCurrentUser(); if (__u) __u.mustChangePassword = false; }
   const db = manager.getDatabase();
-  ensureCashShift();
+  await ensureCashShift();
 
   const productId = 'prod_unit_kg_test';
   db.run(
@@ -105,7 +105,7 @@ test('general product sales preserve non-box base units on invoice rows', async 
     creditLimit: 0,
   });
 
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{
@@ -134,7 +134,7 @@ test('inactive products with remaining stock stay visible in inventory and valua
   AuthService.login('admin', 'admin123');
   { const __u = AuthService.getCurrentUser(); if (__u) __u.mustChangePassword = false; }
   const db = manager.getDatabase();
-  ensureCashShift();
+  await ensureCashShift();
   const productId = 'prod_inactive_stock_visibility_test';
   const stockId = 'stk_inactive_stock_visibility_test';
   const costLayerId = 'icl_inactive_stock_visibility_test';

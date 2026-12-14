@@ -151,13 +151,22 @@ export const InvoicePrintersSection: React.FC<InvoicePrintersSectionProps> = ({
             <Printer className="w-3.5 h-3.5 text-warning" />
             طابعة الإيصالات الحرارية (كاشير ونقاط البيع POS Thermal)
           </label>
-          <button
-            type="button"
-            onClick={() => printService.printTestPage('thermal')}
-            className="text-[11px] font-bold text-warning hover:underline"
-          >
-            تجربة طباعة إيصال حراري
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => printService.printTestPage('thermal')}
+              className="text-[11px] font-bold text-warning hover:underline"
+            >
+              تجربة طباعة إيصال حراري
+            </button>
+            <button
+              type="button"
+              onClick={() => void printService.printThermalArabicTest()}
+              className="text-[11px] font-bold text-warning hover:underline"
+            >
+              تجربة العربية الحرارية
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -218,6 +227,18 @@ export const InvoicePrintersSection: React.FC<InvoicePrintersSectionProps> = ({
           </div>
 
           <div>
+            <label className={labelCls}>وضع العربية في الطباعة الحرارية</label>
+            <select
+              value={settings.thermalArabicMode || 'printer'}
+              onChange={(e) => set('thermalArabicMode', e.target.value as 'printer' | 'driver')}
+              className={inputCls}
+            >
+              <option value="printer">طابعة مباشرة ESC/POS (صامت — يتطلب معالج عربي بالطابعة)</option>
+              <option value="driver">تعريف ويندوز (HTML — تشكيل عربي مضمون)</option>
+            </select>
+          </div>
+
+          <div>
             <label className={labelCls}>طريقة التوصيل</label>
             <select
               value={settings.thermalTransport || 'system'}
@@ -247,6 +268,9 @@ export const InvoicePrintersSection: React.FC<InvoicePrintersSectionProps> = ({
             </>
           )}
         </div>
+        <p className="text-[10px] text-muted">
+          جرّب زر «تجربة العربية الحرارية»: إن ظهرت الحروف العربية متقطعة أو معكوسة فالطابعة لا تشكّل العربية بنفسها — بدّل الوضع أعلاه إلى «تعريف ويندوز». الوضع المباشر صامت وبلا حوار، ووضع التعريف قد يُظهر حوار الطباعة.
+        </p>
       </div>
 
       {/* Barcode / Labels Printer */}

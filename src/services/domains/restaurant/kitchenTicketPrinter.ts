@@ -20,6 +20,36 @@ export interface KotPrintResult {
 type RawPrintResult = { ok?: boolean; error?: string } | undefined | void;
 type RawPrintFn = (bytes: number[], printerName: string, options: { transport: 'network' | 'system'; host?: string; port?: number }) => Promise<RawPrintResult>;
 
+const escHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+/** True for TCP9100 targets (no Windows driver involved, raw bytes stay correct there). */
+export function isNetworkPrinterTarget(target: string): boolean {
+  return /^(?:tcp:\/\/)?(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?\/?$/i.test(target.trim());
+}
+
+/**
+ * In 'driver' Arabic mode, system (spooler) printers must receive the ticket
+ * through a browser-shaped HTML window; network printers keep raw ESC/POS.
+ */
+export function usesDriverForTarget(target: string, mode?: 'printer' | 'driver'): boolean {
+  if (isNetworkPrinterTarget(target)) return false;
+  if (mode) return mode === 'driver';
+  try { return SettingsService.getSettings().thermalArabicMode === 'driver'; } catch { return false; }
+}
+
+/** Prints plain ticket lines through a small RTL print window. Returns false when no window could open. */
+export function printLinesViaWindow(title: string, lines: string[]): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window.open('', '_blank', 'width=380,height=560');
+  if (!w) return false;
+  w.document.write(`<html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${escHtml(title)}</title><style>body{font-family:sans-serif;font-size:14px;line-height:1.6;padding:12px}pre{font-family:inherit;white-space:pre-wrap}</style></head><body><h3>${escHtml(title)}</h3><pre>${escHtml(lines.map((l) => l.trim()).join('\n'))}</pre></body></html>`);
+  w.document.close();
+  w.focus();
+  w.print();
+  w.close();
+  return true;
+}
+
 /** Resolves a station printerTarget into the options object expected by preload `printing.raw`. */
 export function resolveKotPrinterOptions(target: string): { printerName: string; options: { transport: 'network' | 'system'; host?: string; port?: number } } {
   const m = /^(?:tcp:\/\/)?(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?\/?$/i.exec(target.trim());
@@ -165,6 +195,10 @@ export async function printKitchenTicketsByStation(input: KotPrintInput): Promis
     ].filter(Boolean);
 
     const bytes = buildKotBytes(lines.join('\n'));
+    if (usesDriverForTarget(target) && printLinesViaWindow(`تذكرة مطبخ — ${group.title}`, lines)) {
+      result.printed += 1;
+      continue;
+    }
     const error = await sendKot(rawPrint, bytes, target);
     if (error === null) {
       result.printed += 1;
@@ -174,7 +208,9 @@ export async function printKitchenTicketsByStation(input: KotPrintInput): Promis
         stationId: group.stationId,
         stationName: group.title,
         error,
-        retry: async () => (await sendKot(rawPrint, bytes, target)) === null,
+        retry: async () => (usesDriverForTarget(target)
+          ? printLinesViaWindow(`تذكرة مطبخ — ${group.title}`, lines)
+          : (await sendKot(rawPrint, bytes, target)) === null),
       });
     }
   }
@@ -217,7 +253,7 @@ export async function printKitchenModificationTicket(input: KotModificationInput
     '--------------------------------\n\n\n',
   ].filter(Boolean);
 
-  if (rawPrint && target) {
+  if (rawPrint && target && !usesDriverForTarget(target)) {
     const error = await sendKot(rawPrint, buildKotBytes(itemLines.join('\n')), target);
     if (error === null) return 1;
     console.error(`[KOT] modification print failed (${target}):`, error);

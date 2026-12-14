@@ -47,7 +47,7 @@ const product = () => {
   const n = ++seq;
   return new ProductService().createProduct({ sku: `SOD-${n}`, barcode: `SOD-BAR-${n}`, name: `SoD Product ${n}`, categoryId: 'cat_floor', brandId: 'br_cleo' } as any).id;
 };
-const newPr = (svc: PurchaseRequestService, pid: string, qty: number, cost: number) =>
+const newPr = async (svc: PurchaseRequestService, pid: string, qty: number, cost: number) =>
   svc.createRequest({ branchId: 'br_main', items: [{ productId: pid, quantityM2: qty, estimatedUnitCost: cost }] });
 
 test('SoD rules: shipped defaults, validation and audit trail', async () => {
@@ -84,12 +84,12 @@ test('SoD: purchase request creator cannot approve (BLOCK), thresholds, OVERRIDE
   db.run(`DELETE FROM sod_events`);
 
   // Rule OFF: legacy behavior is untouched — the creator can approve.
-  const legacy = newPr(pr, pid, 10, 100);
+  const legacy = await newPr(pr, pid, 10, 100);
   pr.decide(legacy.id, 'APPROVED');
 
   // BLOCK: creator refused, someone else is fine; the refusal is logged.
   setMode(sod, 'PR_CREATE_APPROVE', 'BLOCK', null);
-  const r1 = newPr(pr, pid, 10, 100);
+  const r1 = await newPr(pr, pid, 10, 100);
   assert.throws(() => pr.decide(r1.id, 'APPROVED'), (e: unknown) => isSodViolation(e) && !e.overridable && e.ruleCode === 'PR_CREATE_APPROVE');
   assert.equal(db.query<any>(`SELECT status FROM purchase_requests WHERE id = ?`, [r1.id])[0].status, 'PENDING', 'nothing was approved');
   as(bob);
@@ -98,13 +98,13 @@ test('SoD: purchase request creator cannot approve (BLOCK), thresholds, OVERRIDE
   as(alice);
   assert.equal(sod.getEvents({ outcome: 'BLOCKED' }).filter((e) => e.recordId === r1.id).length, 1);
   // Rejecting / cancelling your own request is not a conflict.
-  const r2 = newPr(pr, pid, 1, 10);
+  const r2 = await newPr(pr, pid, 1, 10);
   pr.decide(r2.id, 'CANCELLED');
 
   // Threshold: only requests worth >= 1000 are restricted.
   setMode(sod, 'PR_CREATE_APPROVE', 'BLOCK', 1000);
-  const small = newPr(pr, pid, 5, 100);   // 500
-  const big = newPr(pr, pid, 20, 100);    // 2000
+  const small = await newPr(pr, pid, 5, 100);   // 500
+  const big = await newPr(pr, pid, 20, 100);    // 2000
   pr.decide(small.id, 'APPROVED');
   assert.throws(() => pr.decide(big.id, 'APPROVED'), isSodViolation);
 

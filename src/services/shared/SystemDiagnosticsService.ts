@@ -332,14 +332,28 @@ export class SystemDiagnosticsService {
     const persistenceStatus: DiagnosticStatus = persistence.status === 'saved' ? 'PASS'
       : persistence.status === 'error' || persistence.status === 'unavailable' ? 'FAIL'
         : 'WARN';
+    const snapshotMb = persistence.snapshotBytes
+      ? Math.round((persistence.snapshotBytes / (1024 * 1024)) * 10) / 10
+      : null;
     const persistenceDetails: Record<typeof persistence.status, string> = {
-      saved: `التخزين مستقر عبر ${persistenceBackend}.`,
+      saved: `التخزين مستقر عبر ${persistenceBackend}.${snapshotMb != null ? ` آخر لقطة ${snapshotMb}MB.` : ''}`,
       saving: 'هناك تغييرات لم يكتمل حفظها بعد.',
       error: persistence.error || 'فشل حفظ قاعدة البيانات.',
       unencrypted: 'يُستخدم localStorage دون تشفير على مستوى ملف التخزين.',
       unavailable: 'لا توجد واجهة تخزين متاحة.',
     };
     add('database_persistence', 'حفظ قاعدة البيانات', persistenceStatus, persistenceDetails[persistence.status]);
+    if (snapshotMb != null && snapshotMb >= 20) {
+      add('database_snapshot_size', 'حجم لقطة قاعدة البيانات', 'WARN',
+        `آخر لقطة ${snapshotMb}MB — التصدير الكامل عند كل فاتورة/مزامنة يبطئ مع هذا الحجم؛ راجع أرشفة السجلات القديمة (التقليم التلقائي يعالج الجداول العابرة وسجلات التدقيق الأقدم من سنتين).`);
+    }
+
+    const slowQueries = this.db.getSlowQueryStats();
+    if (slowQueries.slowestQueryMs >= 1000 || slowQueries.count >= 50) {
+      const slowest = slowQueries.recent[0];
+      add('slow_queries', 'استعلامات بطيئة', 'WARN',
+        `${slowQueries.count} استعلاماً تجاوز ${slowQueries.thresholdMs}ms منذ بدء التشغيل (الأبطأ ${Math.round(slowQueries.slowestQueryMs)}ms)${slowest ? ` — الأحدث: ${slowest.statement.slice(0, 80)}` : ''}. على الجهاز الرئيسي المزدحم راجع هذا مع عمق طابور الأجهزة في إعدادات «تعدد الأجهزة».`);
+    }
 
     if (!backupInfo) {
       add('backup_health', 'النسخ الاحتياطية المحلية', 'WARN', 'تعذر قراءة قائمة ملفات النسخ الاحتياطية على هذا الجهاز.');

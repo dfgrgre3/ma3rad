@@ -19,7 +19,7 @@ test('legacy warranty and return allocations use the same invoice-line order', a
     const __open = DatabaseManager.getInstance().query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } };
 
   const customer = new CustomerService().createCustomer({
@@ -34,7 +34,7 @@ test('legacy warranty and return allocations use the same invoice-line order', a
   db.run(`INSERT INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2)
     VALUES ('stk_warranty_legacy_order', 'wh_main', 'prod_warranty_legacy_order', 100, 0)`);
 
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [

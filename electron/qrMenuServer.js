@@ -15,6 +15,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 
 const DEFAULT_PORT = 47823;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -28,7 +29,7 @@ const ONLINE_PAGE_PATH = path.join(__dirname, 'onlineOrderPage.html');
 
 let server = null;
 let serverError = null;
-let config = { enabled: false, port: DEFAULT_PORT };
+let config = { enabled: false, port: DEFAULT_PORT, proxySecret: '' };
 let getWebContents = () => null;
 let requestSeq = 0;
 const pending = new Map();
@@ -81,6 +82,37 @@ function isLocalNetworkAddress(addr) {
     || (o1 === 169 && o2 === 254) || (o1 === 100 && o2 >= 64 && o2 <= 127)
     // The machine itself, reached through any of its own addresses.
     || lanAddresses().includes(a);
+}
+
+function safeEqualSecret(a, b) {
+  const left = Buffer.from(String(a || ''), 'utf8');
+  const right = Buffer.from(String(b || ''), 'utf8');
+  return left.length > 0 && left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+/** First hop from X-Forwarded-For, or '' when absent/malformed. Only ever trusted behind a verified proxy. */
+function forwardedClientIp(req) {
+  const raw = req && req.headers ? req.headers['x-forwarded-for'] : '';
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (!value) return '';
+  const first = String(value).split(',')[0].trim();
+  return first.length <= 64 && /^[0-9a-fA-F:.]+$/.test(first) ? first : '';
+}
+
+/**
+ * Resolves the effective client IP + whether the request came through the
+ * configured trusted reverse proxy/tunnel. The proxy must prove knowledge of
+ * `restaurant.qr_proxy_secret` via the `x-qr-proxy-secret` header; only then
+ * may X-Forwarded-For override the socket address (otherwise any LAN client
+ * could spoof a public IP to bypass the local-only gate or the rate limits).
+ * Pure and exported for tests.
+ */
+function resolveClientIp(req, remoteIp, proxySecret) {
+  const secret = String(proxySecret || '');
+  const presented = req && req.headers ? req.headers['x-qr-proxy-secret'] : '';
+  const trusted = secret.length >= 16 && safeEqualSecret(presented, secret);
+  if (!trusted) return { ip: remoteIp || 'unknown', trusted: false };
+  return { ip: forwardedClientIp(req) || remoteIp || 'unknown', trusted: true };
 }
 
 function sendJson(res, status, payload) {
@@ -316,10 +348,14 @@ async function handleOnlineApi(req, res, urlPath, ip) {
 }
 
 async function handleRequest(req, res) {
-  const ip = req.socket.remoteAddress || 'unknown';
+  const remoteIp = req.socket.remoteAddress || 'unknown';
+  const { ip, trusted } = resolveClientIp(req, remoteIp, config.proxySecret);
   const urlPath = (req.url || '/').split('?')[0];
 
-  if (!isLocalNetworkAddress(ip)) {
+  // Local-only by default; a verified trusted proxy (tunnel/reverse proxy
+  // sharing restaurant.qr_proxy_secret) may forward public guests, with the
+  // real client IP taken from X-Forwarded-For for rate limiting.
+  if (!trusted && !isLocalNetworkAddress(remoteIp)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('متاح داخل شبكة المطعم فقط.');
   }
@@ -418,6 +454,8 @@ function register({ ipcMain, getWebContents: getWebContentsFn, validateIpcSender
       config = {
         enabled,
         port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : DEFAULT_PORT,
+        // Held in memory only (pushed from the restaurant setting); never written to disk here.
+        proxySecret: typeof payload?.proxySecret === 'string' ? payload.proxySecret.trim().slice(0, 256) : '',
       };
       stop();
       if (enabled) start();
@@ -431,4 +469,4 @@ function register({ ipcMain, getWebContents: getWebContentsFn, validateIpcSender
   }
 }
 
-module.exports = { register, getStatus, DEFAULT_PORT };
+module.exports = { register, getStatus, DEFAULT_PORT, resolveClientIp, isLocalNetworkAddress, forwardedClientIp };

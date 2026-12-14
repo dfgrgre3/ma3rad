@@ -99,7 +99,7 @@ async function boot(businessType = 'services'): Promise<DatabaseManager> {
     const __open = DatabaseManager.getInstance().query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } }
 
   db.run(
@@ -115,7 +115,7 @@ async function boot(businessType = 'services'): Promise<DatabaseManager> {
   return db;
 }
 
-function sellService(): { invoiceId: string; customerId: string } {
+async function sellService(): Promise<{ invoiceId: string; customerId: string }> {
   // اسم/هاتف فريد لكل استدعاء: قاعدة البيانات تبقى مشتركة بين اختبارات الملف،
   // وخدمة العملاء ترفض تكرار الاسم نفسه.
   const unique = `${Date.now()}${Math.floor(Math.random() * 1000)}`.slice(-9);
@@ -125,7 +125,7 @@ function sellService(): { invoiceId: string; customerId: string } {
     customerType: 'RETAIL',
     creditLimit: 0,
   });
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{
@@ -147,7 +147,7 @@ test('a services business can sell without any stock and without inventory accou
   assert.equal(ModuleRegistryService.isInventoryTracked(), false);
   const txBefore = inventoryTransactionCount(db);
 
-  const { invoiceId } = sellService();
+  const { invoiceId } = await sellService();
   const invoice = new SalesService().getInvoiceById(invoiceId)!;
 
   assert.equal(invoice.totalAmount, 300);
@@ -167,7 +167,7 @@ test('a services business can sell without any stock and without inventory accou
 
   // Returning a service must not restore stock or reverse inventory value.
   const sales = new SalesService();
-  const returned = sales.returnSale(invoiceId, [{
+  const returned = await sales.returnSale(invoiceId, [{
     productId: serviceProductId,
     invoiceItemId: db.query<{ id: string }>(
       'SELECT id FROM sales_invoice_items WHERE invoice_id = ? AND product_id = ? LIMIT 1',
@@ -192,9 +192,9 @@ test('a services business can sell without any stock and without inventory accou
 test('voiding a services invoice reverses money only, and goods still need stock once tracking is on', async () => {
   const db = await boot();
   const txBefore = inventoryTransactionCount(db);
-  const { invoiceId } = sellService();
+  const { invoiceId } = await sellService();
 
-  const voided = new SalesService().voidInvoice(invoiceId, 'اختبار إلغاء خدمة');
+  const voided = await new SalesService().voidInvoice(invoiceId, 'اختبار إلغاء خدمة');
   assert.equal(voided.invoiceStatus, 'VOID');
   assert.equal(stockRows(db), 0);
   assert.equal(inventoryTransactionCount(db), txBefore);
@@ -209,7 +209,7 @@ test('voiding a services invoice reverses money only, and goods still need stock
   applyCeramicsProfile(db);
   assert.equal(ModuleRegistryService.isInventoryTracked(), true);
   assert.equal(stockRows(db), 0);
-  const serviceSale = sellService();
+  const serviceSale = await sellService();
   assert.ok(serviceSale.invoiceId);
   assert.equal(stockRows(db), 0);
 
@@ -227,7 +227,7 @@ test('voiding a services invoice reverses money only, and goods still need stock
     customerType: 'RETAIL',
     creditLimit: 0,
   });
-  assert.throws(() => new SalesService().createSale({
+  await assert.rejects(new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{
@@ -250,7 +250,7 @@ test('void reverses service accrual cost for a mixed goods and service invoice w
   db.run(`INSERT INTO products (id, product_type, custom_unit, sku, barcode, name, category_id, brand_id, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, min_selling_price_m2, is_active) VALUES ('prod_void_service_mix', 'CERAMIC', '', 'SKU-VOID-MIX', 'BAR-VOID-MIX', 'بلاط مختلط', 'cat_floor', 'br_cleo', '60x60', 'M2', 'M2', 4, 1.44, 50, 80, 0, 1)`);
   db.run(`INSERT INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2) VALUES ('stk_void_service_mix', 'wh_main', 'prod_void_service_mix', 10, 0)`);
   const customer = new CustomerService().createCustomer({ name: `عميل خليط خدمة وبضاعة ${Date.now()}`, phone: `016${String(Date.now()).slice(-8)}`, customerType: 'RETAIL', creditLimit: 0 });
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id, warehouseId: 'wh_main', paidAmount: 230, paymentType: 'CASH',
     items: [
       { productId: 'prod_void_service_mix', soldBy: 'M2', quantityM2: 1, boxesCount: 0, piecesCount: 0, unitPrice: 80 },
@@ -259,7 +259,7 @@ test('void reverses service accrual cost for a mixed goods and service invoice w
   });
   assert.equal(ledgerAmount(db, 'SALES_INVOICE', invoice.id, '5102').debit, 100);
   assert.equal(ledgerAmount(db, 'SALES_INVOICE', invoice.id, '2105').credit, 100);
-  new SalesService().voidInvoice(invoice.id, 'اختبار عكس تكلفة الخدمة المختلطة');
+  await new SalesService().voidInvoice(invoice.id, 'اختبار عكس تكلفة الخدمة المختلطة');
   assert.equal(ledgerAmount(db, 'SALES_VOID', invoice.id, '5102').credit, 100);
   assert.equal(ledgerAmount(db, 'SALES_VOID', invoice.id, '2105').debit, 100);
   assert.equal(Number(db.query<{ quantityM2: number }>("SELECT quantity_m2 AS quantityM2 FROM warehouse_stock WHERE product_id = 'prod_void_service_mix' AND warehouse_id = 'wh_main'")[0].quantityM2), 10);
@@ -364,7 +364,7 @@ for (const businessType of ['logistics', 'professional_services', 'education', '
     assert.equal(ModuleRegistryService.isModuleEnabled('sales'), true);
 
     const txBefore = inventoryTransactionCount(db);
-    const { invoiceId } = sellService();
+    const { invoiceId } = await sellService();
     const invoice = new SalesService().getInvoiceById(invoiceId)!;
     assert.equal(invoice.totalAmount, 300);
     assert.equal(invoice.totalCost, 0);
@@ -379,7 +379,7 @@ test('a mixed business sells service lines without stock while product lines sti
 
   // Service line: no stock row exists, yet the sale must succeed.
   const txBefore = inventoryTransactionCount(db);
-  const { invoiceId } = sellService();
+  const { invoiceId } = await sellService();
   assert.equal(stockRows(db), 0);
   assert.equal(inventoryTransactionCount(db), txBefore);
   const saleCodes = ledgerCodes(db, 'SALES_INVOICE', invoiceId);
@@ -391,7 +391,7 @@ test('a mixed business sells service lines without stock while product lines sti
   assert.equal(ledgerAmount(db, 'SALES_INVOICE', invoiceId, '2105').credit, 200);
   assert.equal(Number(new SalesService().getInvoiceById(invoiceId)!.totalCost), 200);
 
-  const returned = new SalesService().returnSale(invoiceId, [{
+  const returned = await new SalesService().returnSale(invoiceId, [{
     productId: serviceProductId,
     invoiceItemId: db.query<{ id: string }>(
       'SELECT id FROM sales_invoice_items WHERE invoice_id = ? AND product_id = ? LIMIT 1',
@@ -425,7 +425,7 @@ test('a mixed business sells service lines without stock while product lines sti
     customerType: 'RETAIL',
     creditLimit: 0,
   });
-  assert.throws(() => new SalesService().createSale({
+  await assert.rejects(new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{

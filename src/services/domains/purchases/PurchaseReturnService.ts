@@ -317,7 +317,7 @@ export class PurchaseReturnService {
     return { items: prepared, total };
   }
 
-  public createReturn(dto: CreatePurchaseReturnDTO): PurchaseReturnRow {
+  public async createReturn(dto: CreatePurchaseReturnDTO): Promise<PurchaseReturnRow> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.returns.return');
     if (!dto.items || dto.items.length === 0) throw new Error('يجب تحديد أصناف للمرتجع.');
@@ -399,7 +399,7 @@ export class PurchaseReturnService {
     const today = localDateString();
     const isCash = dto.refundMethod === 'CASH';
 
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       const returnNumber = db.nextNumber('PRET');
       db.run(`
         INSERT INTO purchase_returns (

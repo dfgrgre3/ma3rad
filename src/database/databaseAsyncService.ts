@@ -24,6 +24,8 @@
  */
 
 import { DatabaseManager } from './repositories/databaseManager';
+import { stampSnapshotSeq } from './repositories/databaseManager/journal';
+import { getHostStatementSeq } from './repositories/databaseManager/mutationSync';
 
 type DbWorkerRequest =
   | { type: 'init' }
@@ -31,7 +33,7 @@ type DbWorkerRequest =
   | { type: 'run'; sql: string; params: unknown[] }
   | { type: 'exec'; sql: string }
   | { type: 'close' }
-  | { type: 'export' }
+  | { type: 'export'; replica?: boolean }
   | { type: 'import'; bytes: Uint8Array };
 
 type DbWorkerResponse =
@@ -167,6 +169,9 @@ async function ensureWorkerInitialized(): Promise<void> {
  */
 async function pushMainToWorker(retainBytes = false): Promise<Uint8Array | null> {
   const db = DatabaseManager.getInstance();
+  // Stamp first (synchronously, same tick as the export below) so the pushed
+  // snapshot carries the exact sequence its journal replay must skip past.
+  stampSnapshotSeq(db);
   // Snapshot the seq synchronously with the export: a mutation landing during
   // the postMessage await must NOT be marked as synced — the worker never saw it.
   const seq = db.getMutationSeq();
@@ -333,6 +338,29 @@ export async function exportDatabaseAsync(): Promise<Uint8Array> {
     const pushed = await ensureWorkerInSync(true);
     if (pushed) return pushed;
     return post<Uint8Array>({ type: 'export' });
+  });
+}
+
+/**
+ * Credential-free replica snapshot built INSIDE the worker (the double
+ * export + sanitize never touches the UI thread). Returns the host
+ * statement seq the snapshot is guaranteed to include: captured inside the
+ * serial queue, where every statement applied before this operation has
+ * already been forwarded ahead of the export and statements applied later
+ * queue behind it. (On the rare resync-push path the pushed bytes may
+ * include a few statements past the barrier; the client's replay then
+ * fails safe into one heal snapshot.)
+ */
+export async function exportReplicaSnapshotAsync(): Promise<{ bytes: Uint8Array; seq: number }> {
+  if (typeof Worker === 'undefined') {
+    const bytes = DatabaseManager.getInstance().exportReplicaSnapshot();
+    return { bytes, seq: getHostStatementSeq() };
+  }
+  return enqueue(async () => {
+    const seq = getHostStatementSeq();
+    await ensureWorkerInSync(true);
+    const bytes = await post<Uint8Array>({ type: 'export', replica: true });
+    return { bytes, seq };
   });
 }
 

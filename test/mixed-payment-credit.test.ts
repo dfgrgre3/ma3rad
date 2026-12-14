@@ -49,7 +49,7 @@ test('mixed payment: نقدي + بطاقة + آجل (مثال 1000 + 2000 + 1000
     const __open = DatabaseManager.getInstance().query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } };
   const salesService = new SalesService();
   const customer = new CustomerService().createCustomer({
@@ -58,7 +58,7 @@ test('mixed payment: نقدي + بطاقة + آجل (مثال 1000 + 2000 + 1000
   seedProduct(db, 'prod_mixed_1');
 
   // 20 متر × 300 = 6000؛ 2000 نقدي + 3000 بطاقة + 1000 آجل
-  const invoice = salesService.createSale({
+  const invoice = await salesService.createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [
@@ -100,7 +100,7 @@ test('mixed payment: نقدي + بطاقة + آجل (مثال 1000 + 2000 + 1000
   assert.equal(Number(byCode.get('1103')?.debit ?? 0), 1000);
 
   // الإلغاء عبر مستند عكسي: الخصم والتمييز يعودان بالكامل
-  salesService.voidInvoice(invoice.id, 'اختبار إلغاء فاتورة مختلطة');
+  await salesService.voidInvoice(invoice.id, 'اختبار إلغاء فاتورة مختلطة');
   const voidLines = ledgerLinesFor('SALES_VOID', invoice.id);
   const voidByCode = new Map(voidLines.map((l) => [l.code, l]));
   assert.equal(Number(voidByCode.get('1101')?.credit ?? 0), 2000);
@@ -122,7 +122,7 @@ test('void reverses split tender totals on the invoice shift and cash from its n
     const __open = DatabaseManager.getInstance().query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } };
   const registerId = 'cr_void_nondefault';
   db.run(`INSERT OR REPLACE INTO cash_registers (id, name, current_balance, is_default, is_active, branch_id) VALUES (?, ?, 10000, 0, 1, 'br_main')`, [registerId, 'Register Void Nondefault']);
@@ -133,13 +133,13 @@ test('void reverses split tender totals on the invoice shift and cash from its n
   // usr_admin already has an OPEN shift on cr_main from the bootstrap — a user
   // can hold only one open shift, so close it before opening the register's.
   const priorShift = q(`SELECT id, expected_ending_cash / 100.0 AS expected FROM cash_shifts WHERE user_id = 'usr_admin' AND status = 'OPEN'`)[0];
-  if (priorShift) new CashierService().closeShift(priorShift.id, Number(priorShift.expected), 'إغلاق تمهيدي للاختبار');
-  const shift = new CashierService().openShift(registerId, 'usr_admin', 100);
+  if (priorShift) await new CashierService().closeShift(priorShift.id, Number(priorShift.expected), 'إغلاق تمهيدي للاختبار');
+  const shift = await new CashierService().openShift(registerId, 'usr_admin', 100);
   const customer = new CustomerService().createCustomer({
     name: `عميل إلغاء وردية ${Date.now()}`, phone: `015${String(Date.now()).slice(-8)}`, customerType: 'RETAIL', creditLimit: 50000,
   });
   seedProduct(db, 'prod_void_shift_multi');
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id, warehouseId: 'wh_main', shiftId: shift.id,
     items: [{ productId: 'prod_void_shift_multi', soldBy: 'M2', quantityM2: 20, boxesCount: 14, piecesCount: 0, unitPrice: 300 }],
     paidAmount: 4000, paymentType: 'MIXED',
@@ -149,7 +149,7 @@ test('void reverses split tender totals on the invoice shift and cash from its n
   assert.equal(Number(q('SELECT current_balance / 100.0 AS balance FROM cash_registers WHERE id = ?', ['cr_main'])[0].balance), 0);
   assert.deepEqual(Object.values(q('SELECT total_sales_cash / 100.0 AS cash, total_sales_card / 100.0 AS card, total_sales_transfer / 100.0 AS transfer FROM cash_shifts WHERE id = ?', [shift.id])[0]).map(Number), [1000, 1500, 1500]);
 
-  new SalesService().voidInvoice(invoice.id, 'اختبار عكس وردية وخزينة');
+  await new SalesService().voidInvoice(invoice.id, 'اختبار عكس وردية وخزينة');
   assert.equal(Number(q('SELECT current_balance / 100.0 AS balance FROM cash_registers WHERE id = ?', [registerId])[0].balance), 100);
   assert.equal(Number(q('SELECT current_balance / 100.0 AS balance FROM cash_registers WHERE id = ?', ['cr_main'])[0].balance), 0);
   assert.deepEqual(Object.values(q('SELECT total_sales_cash / 100.0 AS cash, total_sales_card / 100.0 AS card, total_sales_transfer / 100.0 AS transfer FROM cash_shifts WHERE id = ?', [shift.id])[0]).map(Number), [0, 0, 0]);
@@ -170,7 +170,7 @@ test('mixed payment: إطار آجل يصل في payments لا يُسجَّل ك
     const __open = DatabaseManager.getInstance().query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } };
   const salesService = new SalesService();
   const customer = new CustomerService().createCustomer({
@@ -178,7 +178,7 @@ test('mixed payment: إطار آجل يصل في payments لا يُسجَّل ك
   });
   seedProduct(db, 'prod_mixed_2');
 
-  const invoice = salesService.createSale({
+  const invoice = await salesService.createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [

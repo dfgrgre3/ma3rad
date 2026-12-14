@@ -146,7 +146,7 @@ export class RestaurantOrderAnalysisService {
         avgPrepMinutes: prep == null || !Number.isFinite(prep) ? null : round2(prep),
       },
       byServiceMode: group((r) => r.serviceMode),
-      byChannel: group((r) => r.channel),
+      byChannel: group((r) => (r.channel === 'EXTERNAL' ? 'QR' : r.channel)),
       byWeekday: weekdays.map((w, weekday) => ({
         weekday, orders: w.orders, sales: round2(major(w.minor)), avgTicket: w.orders ? round2(major(w.minor) / w.orders) : 0,
       })),

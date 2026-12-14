@@ -199,7 +199,7 @@ test('branch access enforces assigned and explicit central scopes in service que
   )[0]?.value;
   db.run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('costingMethod', 'AVERAGE_COST')`);
   try {
-    purchaseReturns.createReturn({
+    await purchaseReturns.createReturn({
       purchaseId: 'pi_scope_a',
       reason: 'Branch-scoped cash refund',
       refundMethod: 'CASH',
@@ -256,10 +256,10 @@ test('branch access enforces assigned and explicit central scopes in service que
   );
   assert.deepEqual(new CashierService().getAllExpenses().map(expense => expense.id), ['exp_scope_a']);
   assert.deepEqual(new DailyOperationsService().getExpenses('2026-01-01').rows.map(expense => expense.id), ['exp_scope_a']);
-  const createdExpense = new CashierService().addExpense('Test', 5, 'Scoped expense', 'cr_scope_a');
+  const createdExpense = await new CashierService().addExpense('Test', 5, 'Scoped expense', 'cr_scope_a');
   assert.equal(createdExpense.branchId, 'br_scope_a');
-  assert.throws(
-    () => new CashierService().addExpense('Test', 5, 'Out-of-scope expense', 'cr_scope_b'),
+  await assert.rejects(
+    new CashierService().addExpense('Test', 5, 'Out-of-scope expense', 'cr_scope_b'),
     /ليس لديك صلاحية الوصول/
   );
 

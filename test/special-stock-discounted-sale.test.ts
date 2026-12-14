@@ -19,7 +19,7 @@ test('discounted special stock is inspected, priced, sold, and linked to its sou
     const __open = DatabaseManager.getInstance().query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } }
 
   const suffix = randomUUID().replace(/-/g, '').slice(0, 10);
@@ -69,7 +69,7 @@ test('discounted special stock is inspected, priced, sold, and linked to its sou
   const customerId = db.query<{ id: string }>('SELECT id FROM customers ORDER BY id LIMIT 1')[0]?.id;
   assert.ok(customerId);
   const sales = new SalesService();
-  const invoice = sales.createSale({
+  const invoice = await sales.createSale({
     customerId: customerId!,
     warehouseId,
     items: [{
@@ -112,7 +112,7 @@ test('discounted special stock is inspected, priced, sold, and linked to its sou
     [productId, warehouseId]
   )[0]?.quantityM2, ordinaryStockBeforeSale, 'Discounted sale does not consume regular warehouse stock');
 
-  assert.throws(() => sales.createSale({
+  await assert.rejects(sales.createSale({
     customerId: customerId!,
     warehouseId,
     items: [{
@@ -130,7 +130,7 @@ test('discounted special stock is inspected, priced, sold, and linked to its sou
     paymentType: 'CASH',
   }), /الكمية المتاحة من سجل البيع المخفض/);
 
-  sales.voidInvoice(invoice.id, 'Test discounted-stock sale reversal');
+  await sales.voidInvoice(invoice.id, 'Test discounted-stock sale reversal');
   assert.equal(db.query<{ remaining: number }>(
     'SELECT remaining_quantity_m2 AS remaining FROM inventory_special_stocks WHERE id = ?',
     [source.id]
@@ -140,14 +140,14 @@ test('discounted special stock is inspected, priced, sold, and linked to its sou
     WHERE reference_type = 'SPECIAL_STOCK_SALE_VOID' AND reference_id = ?
   `, [invoiceItem.id])[0]?.count, 1, 'Invoice reversal is linked to the original discounted sale line');
 
-  const returnedSale = sales.createSale({
+  const returnedSale = await sales.createSale({
     customerId: customerId!, warehouseId,
     items: [{ productId, specialStockId: source.id, soldBy: 'M2', uom: 'M2', quantity: 1,
       quantityM2: 1, boxesCount: 0, piecesCount: 0, unitPrice: 15 }],
     paidAmount: 15, paymentType: 'CASH',
   });
   const returnedSaleItem = db.query<any>('SELECT id FROM sales_invoice_items WHERE invoice_id=?', [returnedSale.id])[0];
-  const returned = sales.returnSale(returnedSale.id, [{
+  const returned = await sales.returnSale(returnedSale.id, [{
     productId, invoiceItemId: returnedSaleItem.id, quantityM2: 1, boxesCount: 1, unitPrice: 15, unitCost: 10,
     reason: 'Return to discounted source', specialStockId: source.id, disposition: 'SPECIAL_STOCK',
   }], false);
@@ -164,7 +164,7 @@ test('discounted special stock is inspected, priced, sold, and linked to its sou
   assert.equal(db.query<{ count: number }>(`SELECT COUNT(*) AS count FROM inventory_transactions
     WHERE reference_type='SPECIAL_STOCK_RETURN_HOLD' AND reference_id=?`, [returnedSaleItem.id])[0]?.count, 0);
 
-  const mixedSourceInvoice = sales.createSale({
+  const mixedSourceInvoice = await sales.createSale({
     customerId: customerId!, warehouseId,
     items: [
       { productId, soldBy: 'M2', uom: 'M2', quantity: 1, quantityM2: 1, boxesCount: 0, piecesCount: 0, unitPrice: 30 },
@@ -179,7 +179,7 @@ test('discounted special stock is inspected, priced, sold, and linked to its sou
   assert.ok(pricedRegularLine?.invoiceItemId);
   assert.equal(returnable.find((item) => item.sourceType === 'INVOICE')?.specialStockId, null);
   assert.equal(returnable.find((item) => item.sourceType === 'SPECIAL_STOCK_SALE')?.specialStockId, source.id);
-  const regularReturn = sales.returnSale(mixedSourceInvoice.id, [{
+  const regularReturn = await sales.returnSale(mixedSourceInvoice.id, [{
     productId, invoiceItemId: pricedRegularLine!.invoiceItemId, quantityM2: 1, boxesCount: 0, unitPrice: 35, unitCost: 10,
     reason: 'Return specific regular stock line', sourceType: 'REGULAR', disposition: 'RESTOCK',
   }], false);
@@ -187,7 +187,7 @@ test('discounted special stock is inspected, priced, sold, and linked to its sou
   const returnedItem = sales.getReturnItems(regularReturn.id)[0];
   assert.equal(returnedItem.invoiceItemId, pricedRegularLine!.invoiceItemId);
   const otherRegularLine = returnable.find((item) => item.sourceType === 'INVOICE' && item.invoiceItemId !== pricedRegularLine!.invoiceItemId)!;
-  assert.throws(() => sales.returnSale(mixedSourceInvoice.id, [
+  await assert.rejects(sales.returnSale(mixedSourceInvoice.id, [
     { productId, invoiceItemId: pricedRegularLine!.invoiceItemId, quantityM2: 0.5, boxesCount: 0, unitPrice: 35, unitCost: 10, reason: 'Exceed this line', sourceType: 'REGULAR' },
     { productId, invoiceItemId: otherRegularLine.invoiceItemId, quantityM2: 0.5, boxesCount: 0, unitPrice: 30, unitCost: 10, reason: 'Use remaining allowance', sourceType: 'REGULAR' },
   ], false), /سطر الفاتورة المحدد/);

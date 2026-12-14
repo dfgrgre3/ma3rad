@@ -24,11 +24,11 @@ function invoiceLineId(db: DatabaseManager, invoiceId: string, productId: string
   )[0].id;
 }
 
-function ensureOpenShift(db: DatabaseManager, userId: string): void {
+async function ensureOpenShift(db: DatabaseManager, userId: string): Promise<void> {
   const open = db.query<{ id: string }>(
     `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [userId],
   )[0];
-  if (!open) new CashierService().openShift('cr_main', userId, 0);
+  if (!open) await new CashierService().openShift('cr_main', userId, 0);
 }
 
 test('sales reports net sales, profit and daily revenue against returns by return date', async () => {
@@ -53,7 +53,7 @@ test('sales reports net sales, profit and daily revenue against returns by retur
     customerType: 'RETAIL',
     creditLimit: 0,
   });
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{
@@ -66,7 +66,7 @@ test('sales reports net sales, profit and daily revenue against returns by retur
   });
   const analyticsService = new AnalyticsService();
   const dashboardBefore = await analyticsService.getDashboardMetrics();
-  const salesReturn = new SalesService().returnSale(invoice.id, [{
+  const salesReturn = await new SalesService().returnSale(invoice.id, [{
     productId, invoiceItemId: invoiceLineId(db, invoice.id, productId),
     quantityM2: 4, boxesCount: 3, unitPrice: 300, unitCost: 100, reason: 'report test',
   }]);
@@ -187,7 +187,7 @@ test('product reports subtract the stored pre-tax return amounts by item', async
     customerType: 'RETAIL',
     creditLimit: 0,
   });
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [
@@ -199,7 +199,7 @@ test('product reports subtract the stored pre-tax return amounts by item', async
     taxAmount: 150,
     shippingCost: 50,
   });
-  new SalesService().returnSale(invoice.id, [
+  await new SalesService().returnSale(invoice.id, [
     { productId: productIds[0], invoiceItemId: invoiceLineId(db, invoice.id, productIds[0]), quantityM2: 1, boxesCount: 1, unitPrice: 300, unitCost: 100, reason: 'tax allocation test' },
     { productId: productIds[1], invoiceItemId: invoiceLineId(db, invoice.id, productIds[1]), quantityM2: 1, boxesCount: 1, unitPrice: 300, unitCost: 100, reason: 'tax allocation test' },
   ]);
@@ -250,14 +250,14 @@ test('branch performance subtracts returns and restores returned inventory cost 
     customerType: 'RETAIL',
     creditLimit: 0,
   });
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId, soldBy: 'M2', quantityM2: 10, boxesCount: 7, piecesCount: 0, unitPrice: 300 }],
     paidAmount: 0,
     paymentType: 'CREDIT',
   });
-  const salesReturn = new SalesService().returnSale(invoice.id, [{
+  const salesReturn = await new SalesService().returnSale(invoice.id, [{
     productId, invoiceItemId: invoiceLineId(db, invoice.id, productId),
     quantityM2: 4, boxesCount: 3, unitPrice: 300, unitCost: 100, reason: 'branch performance report test',
   }]);
@@ -301,7 +301,7 @@ test('historical return reconciliation requires verified values and leaves histo
     customerType: 'RETAIL',
     creditLimit: 10000,
   });
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId, soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 0, unitPrice: 100 }],
@@ -450,7 +450,7 @@ test('report-center operation reports open without SQL branch scope errors', asy
   PermissionService.seed();
   const __opsUser = AuthService.login('admin', 'admin123');
   { const __u = AuthService.getCurrentUser(); if (__u) __u.mustChangePassword = false; }
-  ensureOpenShift(db, __opsUser.id);
+  await ensureOpenShift(db, __opsUser.id);
   const productId = 'report_center_ops_product';
   db.run(`INSERT INTO products (id,sku,barcode,name,category_id,brand_id,grade,size,base_unit,sell_unit,
     pieces_per_box,meters_per_box,cost_price,selling_price_m2,wholesale_price_m2,min_selling_price_m2,
@@ -465,7 +465,7 @@ test('report-center operation reports open without SQL branch scope errors', asy
     customerType: 'RETAIL',
     creditLimit: 0,
   });
-  new SalesService().createSale({
+  await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId, soldBy: 'M2', quantityM2: 5, boxesCount: 2, piecesCount: 0, unitPrice: 300 }],
@@ -486,7 +486,7 @@ test('report-center cash and sales-rep reports use current tables and check perm
   PermissionService.seed();
   const admin = AuthService.login('admin', 'admin123');
   { const __u = AuthService.getCurrentUser(); if (__u) __u.mustChangePassword = false; }
-  ensureOpenShift(db, admin.id);
+  await ensureOpenShift(db, admin.id);
   const service = new ReportCenterService();
   ReportCenterService.clearCache();
   const params = { from: '2000-01-01', to: '2099-12-31' };

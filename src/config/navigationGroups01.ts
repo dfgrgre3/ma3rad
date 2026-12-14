@@ -165,7 +165,6 @@ export const NAV_GROUPS_01: NavGroupDef[] = [
       { label: 'الخزائن والورديات', to: '/cashboxes', icon: Wallet, perm: 'cashier.view' },
       { label: 'المصروفات', to: '/finance/expenses', icon: TrendingDown, perm: 'cashier.expense' },
       { label: 'الشيكات', to: '/finance/cheques', icon: Banknote, perm: 'finance.view' },
-      { label: 'الدفع الإلكتروني والتسويات', to: '/finance/epayment-settlements', icon: CreditCard, perm: 'finance.view' },
       { label: 'ذمم الموردين', to: '/finance/payables', icon: Wallet, anyPerms: ['finance.view', 'suppliers.view'] },
       { label: 'الخزينة والتحويلات', to: '/finance/treasury', icon: CreditCard, perm: 'finance.view' },
       { label: 'مركز الذمم والتحصيل', to: '/finance/receivables', icon: ClipboardList, anyPerms: ['finance.view', 'finance.debts.view', 'finance.receivables.view', 'finance.installments.view', 'finance.installments.manage'] },

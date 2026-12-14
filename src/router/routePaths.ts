@@ -120,7 +120,6 @@ export const APP_ROUTE_PATHS = [
 "finance/consistency-audit",
 "finance/budgets-cost-centers",
 "finance/cash-forecast",
-"finance/epayment-settlements",
 "finance/assets",
 "finance/payables",
 "finance/treasury",

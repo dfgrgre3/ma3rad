@@ -56,7 +56,7 @@ async function boot() {
   const openShift = q<{ id: string }>(
     `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [user.id]
   )[0];
-  if (!openShift) new CashierService().openShift('cr_main', user.id, 0);
+  if (!openShift) await new CashierService().openShift('cr_main', user.id, 0);
   return manager;
 }
 
@@ -214,7 +214,7 @@ test('restaurant lifecycle: section → table → order → kitchen → bill →
   const category = menu.saveCategory({ name: 'أطباق رئيسية', sortOrder: 1 });
   const station = menu.saveStation({ name: 'مطبخ ساخن', printerTarget: 'kitchen-printer', sortOrder: 1 });
   const group = menu.saveModifierGroup({ name: 'إضافات', isRequired: false, minSelect: 0, maxSelect: 2 });
-  menu.saveModifier({ groupId: group.id, name: 'جبنة إضافية', price: 15, sortOrder: 1 });
+  const extraCheese = menu.saveModifier({ groupId: group.id, name: 'جبنة إضافية', price: 15, sortOrder: 1 });
   const meal = menu.saveMenuItem({
     productId: 'prod_rst_meal', menuCategoryId: category.id, unitPrice: 120,
     stationId: station.id, modifierGroupIds: [group.id],
@@ -240,7 +240,7 @@ test('restaurant lifecycle: section → table → order → kitchen → bill →
     guestCount: 2,
     items: [{
       productId: 'prod_rst_meal', menuItemId: meal.id, quantity: 2,
-      modifiers: [{ name: 'جبنة إضافية', priceMinor: 1500 }],
+      modifiers: [{ modifierId: extraCheese.id, name: 'جبنة إضافية', priceMinor: 1500 }],
       notes: 'بدون بصل',
     }],
   });
@@ -280,7 +280,7 @@ test('restaurant lifecycle: section → table → order → kitchen → bill →
   restaurant.requestBill(order.id);
   assert.equal(restaurant.getTables().find((t) => t.id === table.id)?.billRequested, true);
 
-  const invoice = restaurant.billOrder(order.id, 'CASH');
+  const invoice = await restaurant.billOrder(order.id, 'CASH');
   assert.ok(invoice.id);
   const billed = restaurant.getOrder(order.id)!;
   assert.equal(billed.status, 'BILLED');
@@ -339,14 +339,25 @@ test('restaurant sales reports use posted invoices for modifiers and split bills
 
   seedProduct('prod_rst_split_report');
   seedCustomer('cus_rst_split_report');
+  // Trusted pricing: the menu item (100) and modifier (10) come from the DB,
+  // exactly like the POS sends them — caller-supplied prices without a
+  // price-change reason are rejected by design.
+  const menu = new RestaurantMenuService();
+  const splitCategory = menu.saveCategory({ name: 'تقارير الفوترة', sortOrder: 1 });
+  const splitGroup = menu.saveModifierGroup({ name: 'إضافات التقرير', isRequired: false, minSelect: 0, maxSelect: 2 });
+  const splitModifier = menu.saveModifier({ groupId: splitGroup.id, name: 'إضافة', price: 10, sortOrder: 1 });
+  const splitMeal = menu.saveMenuItem({
+    productId: 'prod_rst_split_report', menuCategoryId: splitCategory.id, unitPrice: 100,
+    modifierGroupIds: [splitGroup.id],
+  });
   const beforeKpis = restaurant.getDashboardKpis();
   const order = restaurant.createOrder({
     serviceMode: 'COUNTER',
     customerId: 'cus_rst_split_report',
     warehouseId: 'wh_main',
     items: [
-      { productId: 'prod_rst_split_report', quantity: 1, unitPrice: 100, modifiers: [{ name: 'إضافة', priceMinor: 1000 }] },
-      { productId: 'prod_rst_split_report', quantity: 1, unitPrice: 100 },
+      { productId: 'prod_rst_split_report', menuItemId: splitMeal.id, quantity: 1, modifiers: [{ modifierId: splitModifier.id, name: 'إضافة', priceMinor: 1000 }] },
+      { productId: 'prod_rst_split_report', menuItemId: splitMeal.id, quantity: 1 },
     ],
   });
   const modifierItem = order.items.find((item) => item.modifiers.length > 0)!;
@@ -357,7 +368,7 @@ test('restaurant sales reports use posted invoices for modifiers and split bills
     restaurant.updateKitchenStatus(item.id, 'SERVED');
   }
 
-  const firstInvoice = restaurant.billOrder(order.id, 'CASH', {
+  const firstInvoice = await restaurant.billOrder(order.id, 'CASH', {
     itemIds: [modifierItem.id], discountMinor: 1000, taxPercentage: 5,
   });
   assert.equal(firstInvoice.discountAmount, 10);
@@ -372,7 +383,7 @@ test('restaurant sales reports use posted invoices for modifiers and split bills
     [modifierItem.id]
   )[0].count, 3);
   assert.throws(() => restaurant.updateKitchenStatus(modifierItem.id, 'PREPARING'), /تمت فوترة هذا الصنف/);
-  restaurant.billOrder(order.id, 'CASH', { itemIds: [regularItem.id] });
+  await restaurant.billOrder(order.id, 'CASH', { itemIds: [regularItem.id] });
 
   const afterKpis = restaurant.getDashboardKpis();
   const reportDate = '2098-04-03';
@@ -552,7 +563,7 @@ test('online ordering: public order lands in inbox, staff accept creates real or
   // قبول الموظف يحوّله لطلب سفري حقيقي بالسعر المحسوب من الخادم.
   const order = restaurant.acceptOnlineOrder(ext.id);
   assert.equal(order.serviceMode, 'TAKEAWAY');
-  assert.equal(order.channel, 'EXTERNAL');
+  assert.equal(order.channel, 'QR');
   assert.equal(order.guestName, 'سارة');
   assert.equal(order.items.length, 1);
   assert.equal(order.items[0].quantity, 2);
@@ -875,12 +886,12 @@ test('restaurant billing works for a user holding the profile cashier role', asy
 
   const cashier = installProfileRole('RESTAURANT_CASHIER');
   // Opening a shift requires the cashier UI permission; the bill itself only needs an open shift.
-  new CashierService().openShift('cr_main', cashier.id, 0);
+  await new CashierService().openShift('cr_main', cashier.id, 0);
   AuthService.setCurrentUser(cashier);
   try {
     assert.equal(PermissionService.can(cashier, 'sales.view'), true);
     assert.equal(PermissionService.can(cashier, 'restaurant.orders.update'), true);
-    const invoice = restaurant.billOrder(order.id);
+    const invoice = await restaurant.billOrder(order.id);
     assert.equal(invoice.totalAmount, 100);
     assert.equal(restaurant.getOrder(order.id)!.status, 'BILLED');
   } finally {
@@ -922,11 +933,11 @@ test('coupon is validated, discounted, and redeemed through billOrder', async ()
 
   // An unknown code must block billing and leave the order OPEN.
   const rejected = createServedOrder();
-  assert.throws(() => restaurant.billOrder(rejected.id, 'CASH', { couponCode: 'NOPE' }), /الكوبون غير صالح/);
+  await assert.rejects(restaurant.billOrder(rejected.id, 'CASH', { couponCode: 'NOPE' }), /الكوبون غير صالح/);
   assert.equal(restaurant.getOrder(rejected.id)!.status, 'OPEN');
 
   const order = createServedOrder();
-  const invoice = restaurant.billOrder(order.id, 'CASH', { couponCode: 'rst10' });
+  const invoice = await restaurant.billOrder(order.id, 'CASH', { couponCode: 'rst10' });
   // 10% of the 200 order total.
   assert.equal(invoice.discountAmount, 20);
   assert.equal(invoice.totalAmount, 180);
@@ -975,7 +986,7 @@ test('coupon is validated, discounted, and redeemed through billOrder', async ()
   }), /مرتبط بحساب عميل آخر/);
 
   const personalizedOrder = createServedOrder();
-  const personalizedInvoice = restaurant.billOrder(personalizedOrder.id, 'CASH', { couponCode: personalOffer.code });
+  const personalizedInvoice = await restaurant.billOrder(personalizedOrder.id, 'CASH', { couponCode: personalOffer.code });
   assert.equal(personalizedInvoice.discountAmount, 30);
   assert.equal(personalizedInvoice.totalAmount, 170);
   assert.equal(engagement.getPersonalizedOffers('cus_rst_coupon').find((offer) => offer.id === personalOffer.id)?.status, 'REDEEMED');
@@ -1003,7 +1014,7 @@ test('menu engineering does not invent margins or price suggestions without an a
   for (const status of ['PREPARING', 'READY', 'SERVED'] as const) {
     restaurant.updateKitchenStatus(order.items[0].id, status);
   }
-  restaurant.billOrder(order.id);
+  await restaurant.billOrder(order.id);
 
   const report = new MenuEngineeringService().analyze('2020-01-01', '2099-12-31');
   const item = report.items.find((row) => row.productId === 'prod_rst_cost_unknown');
@@ -1103,7 +1114,7 @@ test('stock control: expired lot is disposed only through approved waste; count 
   q(`INSERT OR REPLACE INTO product_warehouse_planning (product_id, warehouse_id, min_stock_level, max_stock_level) VALUES ('prod_rst_ctl', 'wh_main', 100, 200)`);
   const suggestion = purchasing.getReorderSuggestions().find((s) => s.productId === 'prod_rst_ctl');
   assert.ok(suggestion && suggestion.reason === 'BELOW_MIN' && suggestion.suggestedQty > 0);
-  const [request] = purchasing.createAutoRequests([{ productId: 'prod_rst_ctl', warehouseId: 'wh_main', quantity: suggestion!.suggestedQty }]);
+  const [request] = await purchasing.createAutoRequests([{ productId: 'prod_rst_ctl', warehouseId: 'wh_main', quantity: suggestion!.suggestedQty }]);
   assert.ok(request.requestNumber);
   assert.equal(q(`SELECT COUNT(*) AS n FROM purchase_request_items WHERE request_id = ?`, [request.id])[0].n, 1);
   assert.equal(purchasing.getReorderSuggestions().find((x) => x.productId === 'prod_rst_ctl')?.openRequestNumber, request.requestNumber);

@@ -25,7 +25,7 @@ async function bootAdmin(): Promise<void> {
     const __open = DatabaseManager.getInstance().query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } };
 }
 
@@ -119,8 +119,8 @@ test('a manual discount above threshold needs an approved DISCOUNT request and c
   new BranchAccessService().setCurrentBranchId('br_main', cashier);
 
   // 1. No approval yet → rejected.
-  assert.throws(
-    () => new SalesService().createSale({
+  await assert.rejects(
+    new SalesService().createSale({
       customerId,
       warehouseId: 'wh_main',
       items: [{ productId, soldBy: 'M2', quantityM2: 10, boxesCount: 7, piecesCount: 28, unitPrice: 100 }],
@@ -151,7 +151,7 @@ test('a manual discount above threshold needs an approved DISCOUNT request and c
     const __open = DatabaseManager.getInstance().query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } };
   PermissionService.invalidate(AuthService.getCurrentUser()!);
   approvalService.decide(request.id, true);
@@ -160,7 +160,7 @@ test('a manual discount above threshold needs an approved DISCOUNT request and c
   AuthService.setCurrentUser(cashier);
   PermissionService.invalidate(cashier);
   new BranchAccessService().setCurrentBranchId('br_main', cashier);
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId,
     warehouseId: 'wh_main',
     items: [{ productId, soldBy: 'M2', quantityM2: 10, boxesCount: 7, piecesCount: 28, unitPrice: 100 }],
@@ -176,8 +176,8 @@ test('a manual discount above threshold needs an approved DISCOUNT request and c
   assert.equal(consumed.referenceId, invoice.id);
 
   // 5. Reuse must fail.
-  assert.throws(
-    () => new SalesService().createSale({
+  await assert.rejects(
+    new SalesService().createSale({
       customerId,
       warehouseId: 'wh_main',
       items: [{ productId, soldBy: 'M2', quantityM2: 1, boxesCount: 1, piecesCount: 4, unitPrice: 100 }],
@@ -202,7 +202,7 @@ test('FIFO return restores the cost layer of the returned invoice line only', as
   db.run(`INSERT INTO inventory_cost_layers (id, product_id, warehouse_id, source_type, received_at, quantity_received, quantity_remaining, unit_cost)
           VALUES ('l2', ?, 'wh_main', 'OPENING', '2026-01-02', 10, 10, 70)`, [productId]);
 
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId,
     warehouseId: 'wh_main',
     items: [
@@ -223,7 +223,7 @@ test('FIFO return restores the cost layer of the returned invoice line only', as
   assert.equal(alloc2.layerId, 'l2');
 
   // return 10 m² of the second line only
-  const ret = new SalesService().returnSale(invoice.id, [{
+  const ret = await new SalesService().returnSale(invoice.id, [{
     productId,
     invoiceItemId: line2.id,
     quantityM2: 10,

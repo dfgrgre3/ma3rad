@@ -32,14 +32,14 @@ test('customer warranty claims: eligibility, lifecycle, quantity accounting and 
   const __user = AuthService.login('admin', 'admin123');
   { const __u = AuthService.getCurrentUser(); if (__u) { __u.mustChangePassword = false; __u.securityKeySetupRequired = false; } }
   const __openShift = db.query<{ id: string }>(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__user.id])[0];
-  if (!__openShift) new CashierService().openShift('cr_main', __user.id, 0);
+  if (!__openShift) await new CashierService().openShift('cr_main', __user.id, 0);
 
   const customer = new CustomerService().createCustomer({
     name: 'عميل اختبار الضمان', phone: '0123333333', customerType: 'RETAIL', creditLimit: 0,
   });
   seedProduct(db, 'prod_warranty_1');
 
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId: 'prod_warranty_1', soldBy: 'M2', quantityM2: 10, boxesCount: 7, piecesCount: 0, unitPrice: 300 }],
@@ -92,16 +92,16 @@ test('customer warranty claims: eligibility, lifecycle, quantity accounting and 
   assert.equal(detail?.events?.[0].action, 'CREATE');
 
   // Invalid jump is rejected: a new claim cannot be resolved before approval.
-  assert.throws(() => service.transition(first.id, 'resolve'), /لا يمكن تنفيذ/);
+  await assert.rejects(service.transition(first.id, 'resolve'), /لا يمكن تنفيذ/);
 
-  const reviewed = service.transition(first.id, 'review');
+  const reviewed = await service.transition(first.id, 'review');
   assert.equal(reviewed.status, 'UNDER_REVIEW');
 
-  const approved = service.transition(first.id, 'approve', 'تم اعتماد الاستبدال');
+  const approved = await service.transition(first.id, 'approve', 'تم اعتماد الاستبدال');
   assert.equal(approved.status, 'APPROVED');
   assert.ok(approved.decidedAt);
 
-  const resolved = service.transition(first.id, 'resolve', 'تم استبدال الكمية', 'REPLACEMENT');
+  const resolved = await service.transition(first.id, 'resolve', 'تم استبدال الكمية', 'REPLACEMENT');
   assert.equal(resolved.status, 'RESOLVED');
   assert.equal(resolved.resolutionType, 'REPLACEMENT');
   assert.ok(resolved.closedAt);
@@ -115,8 +115,8 @@ test('customer warranty claims: eligibility, lifecycle, quantity accounting and 
     issueDescription: 'شكوى اختلاف درجة اللون',
   });
   assert.equal(service.getEligibleItems(invoice.id, 12)[0].availableQuantity, 3);
-  assert.throws(() => service.transition(second.id, 'reject'), /سبب الرفض/);
-  const rejected = service.transition(second.id, 'reject', 'لا يوجد عيب صناعة');
+  await assert.rejects(service.transition(second.id, 'reject'), /سبب الرفض/);
+  const rejected = await service.transition(second.id, 'reject', 'لا يوجد عيب صناعة');
   assert.equal(rejected.status, 'REJECTED');
   assert.equal(service.getEligibleItems(invoice.id, 12)[0].availableQuantity, 7);
 
@@ -130,14 +130,14 @@ test('customer warranty claims: eligibility, lifecycle, quantity accounting and 
   assert.equal(list[0].id, first.id);
 
   // A voided invoice must not accept new claims through a direct service call.
-  const voidedInvoice = new SalesService().createSale({
+  const voidedInvoice = await new SalesService().createSale({
     customerId: customer.id,
     warehouseId: 'wh_main',
     items: [{ productId: 'prod_warranty_1', soldBy: 'M2', quantityM2: 2, boxesCount: 2, piecesCount: 0, unitPrice: 300 }],
     paidAmount: 600,
     paymentType: 'CASH',
   } as any);
-  new SalesService().voidInvoice(voidedInvoice.id, 'اختبار منع المطالبات على فاتورة ملغاة');
+  await new SalesService().voidInvoice(voidedInvoice.id, 'اختبار منع المطالبات على فاتورة ملغاة');
   assert.throws(
     () => service.createClaim({
       invoiceId: voidedInvoice.id,

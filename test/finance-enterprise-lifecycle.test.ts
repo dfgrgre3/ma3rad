@@ -480,42 +480,6 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   assert.ok(typeof forecast.currentCashBalance === 'number', 'Current cash balance must be numeric');
   assert.ok(typeof forecast.projectedEndBalance === 'number', 'Projected end balance must be numeric');
 
-  // ──────────────────────────────────────────────────────────
-  // 7. E-Payment Gateway Settlements
-  // ──────────────────────────────────────────────────────────
-  const gwId = financeService.savePaymentGateway({
-    name: 'ماكينة نقاط بيع بنك مصر التجريبية',
-    providerCode: 'POS_BM_TEST',
-    glAccountId: 'acc_1106',
-    commissionRate: 2.0, // 2%
-    fixedFee: 1.0,
-    settlementPeriodDays: 1,
-  });
-
-  const settleId = financeService.recordGatewaySettlement({
-    gatewayId: gwId,
-    settlementDate: '2026-03-20',
-    grossAmount: 10000,
-    commissionAmount: 201, // 2% + 1 EGP
-    taxDeduction: 0,
-    bankAccountId: bankAccId,
-    notes: 'تسوية مبيعات عطلة نهاية الأسبوع',
-  });
-  assert.ok(settleId, 'Settlement record must be saved');
-
-  const settleRecord = queryOne<any>(`SELECT net_amount / 100.0 AS netAmount, journal_entry_id AS journalEntryId FROM payment_gateway_settlements WHERE id = ?`, [settleId]);
-  assert.equal(settleRecord?.netAmount, 9799, 'Net deposited amount must be 10,000 - 201 = 9,799');
-  assert.ok(settleRecord?.journalEntryId, 'Must create balanced ledger entry');
-
-  const settleJvLines = db.query<any>(`
-    SELECT a.code, l.debit / 100.0 AS debit, l.credit / 100.0 AS credit
-    FROM journal_entry_lines l
-    JOIN chart_of_accounts a ON a.id = l.account_id
-    WHERE l.entry_id = ?
-  `, [settleRecord.journalEntryId]);
-  assert.equal(settleJvLines.find((l: any) => l.code === '1102')?.debit, 9799, 'Dr Bank 9,799');
-  assert.equal(settleJvLines.find((l: any) => l.code === '5207')?.debit, 201, 'Dr Gateway fees 201');
-  assert.equal(settleJvLines.find((l: any) => l.code === '1106')?.credit, 10000, 'Cr Gateway clearing 10,000');
 });
 
 test('removes only unchanged, unused example records', async () => {

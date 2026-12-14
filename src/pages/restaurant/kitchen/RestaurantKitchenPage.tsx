@@ -22,6 +22,7 @@ import type { RestaurantKitchenStatus, RestaurantOrder, RestaurantOrderItem, Res
 import { SERVICE_MODE_LABELS, ALL_SERVICE_MODES, type OrderReadyStatus } from '../../../services/domains/restaurant/restaurantConstants';
 import { OrderReadinessStrip } from './OrderReadinessStrip';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
+import { hasLanSession, isLanClient, remoteQuery, subscribeLanChanged } from '../../../services/domains/lan/LanClientService';
 
 const MODE_LABEL: Record<string, string> = SERVICE_MODE_LABELS;
 const NEXT_ACTION: Record<RestaurantKitchenStatus, { label: string; to: RestaurantKitchenStatus; icon: React.ReactNode } | null> = {
@@ -33,6 +34,8 @@ const NEXT_ACTION: Record<RestaurantKitchenStatus, { label: string; to: Restaura
 };
 const WARN_MINUTES = 10;
 const LATE_MINUTES = 20;
+/** 30-day station metrics are a slow-moving display: recompute at most every 2 minutes, not on every board refresh. */
+const STATION_METRICS_REFRESH_MS = 2 * 60 * 1000;
 
 type ColumnKey = 'NEW' | 'PREPARING' | 'READY' | 'LATE' | 'DONE';
 const COLUMNS: Array<{ key: ColumnKey; label: string; tone: string }> = [
@@ -52,6 +55,12 @@ const minutesSince = (iso: string) => Math.max(0, Math.floor((Date.now() - toMs(
 const timeOf = (iso: string) => new Date(toMs(iso)).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
 
 interface Group { order: RestaurantOrder; items: RestaurantOrderItem[] }
+
+interface KdsSnapshot {
+  orders: RestaurantOrder[];
+  stations: RestaurantStation[];
+  prepByMenuItem: Record<string, number>;
+}
 
 export const RestaurantKitchenPage: React.FC = () => {
   const toast = useToast();
@@ -94,23 +103,77 @@ export const RestaurantKitchenPage: React.FC = () => {
   };
   const [postponed, setPostponed] = useState<Set<string>>(loadPostponed);
   const lastCount = useRef(0);
+  const staticLoadedRef = useRef(false);
+  const lastMetricsAtRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const loadInFlightRef = useRef(false);
+  const queuedLoadRef = useRef<{ silent: boolean; forceStatic: boolean; forceMetrics: boolean } | null>(null);
 
-  const load = (silent = false) => {
+  /** Grouped snapshot (orders + stations + prep times) in one trip; null when the Host cannot serve it. */
+  const fetchKdsSnapshot = async (): Promise<KdsSnapshot | null> => {
+    if (!isLanClient() || !hasLanSession()) return null;
+    try {
+      return await remoteQuery<KdsSnapshot>('restaurant.getKdsSnapshot');
+    } catch {
+      return null; // fall back to the local replica below
+    }
+  };
+
+  /** Orders only — the hot path refreshed on every LAN/local change event. */
+  const fetchOpenOrders = async (): Promise<RestaurantOrder[]> => {
+    if (isLanClient() && hasLanSession()) {
+      try {
+        return await remoteQuery<RestaurantOrder[]>('restaurant.getOpenOrders');
+      } catch { /* fall back to the local replica */ }
+    }
+    return restaurant.getOpenOrders();
+  };
+
+  const loadMetrics = (force = false) => {
+    const now = Date.now();
+    if (!force && lastMetricsAtRef.current > 0 && now - lastMetricsAtRef.current < STATION_METRICS_REFRESH_MS) return;
+    lastMetricsAtRef.current = now;
+    try {
+      const from = new Date(now - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      setStationMetrics(metricsService.getStationMetrics(from));
+      setMetricsError(null);
+    } catch (error) {
+      setMetricsError(error instanceof Error ? error.message : 'تعذر تحميل مؤشرات المحطات.');
+    }
+  };
+
+  const loadOnce = async (silent = false, opts: { forceStatic?: boolean; forceMetrics?: boolean } = {}) => {
+    const seq = ++loadSeqRef.current;
+    const stale = () => seq !== loadSeqRef.current;
     if (!silent) setLoading(true);
     try {
-      const open = restaurant.getOpenOrders();
-      setOrders(open);
-      setStations(menuService.getStations().filter((s) => s.isActive));
-      try {
-        setPrepByMenuItem(Object.fromEntries(menuService.getMenuItems({ includeHidden: true }).filter((m) => m.prepMinutes && m.prepMinutes > 0).map((m) => [m.id, m.prepMinutes as number])));
-      } catch { /* expected times are optional */ }
-      try {
-        const from = new Date(Date.now() - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-        setStationMetrics(metricsService.getStationMetrics(from));
-        setMetricsError(null);
-      } catch (error) {
-        setMetricsError(error instanceof Error ? error.message : 'تعذر تحميل مؤشرات المحطات.');
+      let open: RestaurantOrder[] | null = null;
+      // Stations/prep times change rarely: load once at open (or on a
+      // restaurant_menu change / manual refresh), not on every board refresh.
+      if (opts.forceStatic || !staticLoadedRef.current) {
+        const snapshot = await fetchKdsSnapshot();
+        if (stale()) return;
+        if (snapshot) {
+          open = snapshot.orders;
+          setStations(snapshot.stations);
+          setPrepByMenuItem(snapshot.prepByMenuItem);
+        } else {
+          setStations(menuService.getStations().filter((s) => s.isActive));
+          try {
+            setPrepByMenuItem(Object.fromEntries(menuService.getMenuItems({ includeHidden: true }).filter((m) => m.prepMinutes && m.prepMinutes > 0).map((m) => [m.id, m.prepMinutes as number])));
+          } catch { /* expected times are optional */ }
+        }
+        staticLoadedRef.current = true;
       }
+      if (!open) {
+        // On a LAN client the queue is read from the Host over a lightweight
+        // JSON query (kilobytes) instead of waiting for the replica to land;
+        // any failure falls back to the local replica read.
+        open = await fetchOpenOrders();
+        if (stale()) return;
+      }
+      setOrders(open);
+      loadMetrics(Boolean(opts.forceMetrics || !silent));
       try { setPostponed(loadPostponed()); } catch { /* postponed flags are best-effort */ }
       const actionable = open.reduce((s, o) => s + o.items.filter((i) => i.kitchenStatus === 'NEW').length, 0);
       if (soundOnRef.current && actionable > lastCount.current && lastCount.current > 0) {
@@ -118,27 +181,63 @@ export const RestaurantKitchenPage: React.FC = () => {
       }
       lastCount.current = actionable;
     } catch (e: any) {
-      if (!silent) toast.error('تعذر تحميل شاشة المطبخ', e?.message);
+      if (!silent && !stale()) toast.error('تعذر تحميل شاشة المطبخ', e?.message);
     } finally {
-      setLoading(false);
+      if (!stale()) setLoading(false);
+    }
+  };
+
+  /** Coalesces overlapping triggers (statement batches + changed events + poll) into one trailing load. */
+  const load = async (silent = false, opts: { forceStatic?: boolean; forceMetrics?: boolean } = {}) => {
+    if (loadInFlightRef.current) {
+      const queued = queuedLoadRef.current ?? { silent, forceStatic: false, forceMetrics: false };
+      queued.silent = queued.silent && silent;
+      queued.forceStatic = queued.forceStatic || Boolean(opts.forceStatic);
+      queued.forceMetrics = queued.forceMetrics || Boolean(opts.forceMetrics);
+      queuedLoadRef.current = queued;
+      return;
+    }
+    loadInFlightRef.current = true;
+    try {
+      await loadOnce(silent, opts);
+    } finally {
+      loadInFlightRef.current = false;
+      const queued = queuedLoadRef.current;
+      queuedLoadRef.current = null;
+      if (queued) {
+        void load(queued.silent, { forceStatic: queued.forceStatic, forceMetrics: queued.forceMetrics });
+      }
     }
   };
 
   useEffect(() => {
-    load();
-    const id = setInterval(() => load(true), 15000);
-    const unsub = subscribeRestaurantKdsUpdates(() => load(true));
+    void load();
+    // The 15 s interval is only a safety net now: same-device KDS events and
+    // LAN change events refresh the board immediately with an orders-only read.
+    const id = setInterval(() => { void load(true); }, 15000);
+    const unsubLocal = subscribeRestaurantKdsUpdates(() => { void load(true); });
+    const unsubLan = subscribeLanChanged((ev) => {
+      if (ev.entity === 'restaurant_menu') {
+        void load(true, { forceStatic: true });
+      } else if (ev.type === 'stmts' || ev.entity === 'restaurant_order' || ev.entity === 'sales_invoice' || ev.type === 'connected') {
+        // 'stmts' = a statement batch applied to the replica (host-local writes
+        // broadcast only these); the orders read below goes to the Host anyway.
+        void load(true, ev.type === 'connected' ? { forceStatic: true, forceMetrics: true } : {});
+      }
+    });
     return () => {
       clearInterval(id);
-      unsub();
+      unsubLocal();
+      unsubLan();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const setReadyStatus = async (order: RestaurantOrder, status: OrderReadyStatus) => {
     try {
       await routeRestaurant(restaurant, 'setOrderReadyStatus', order.id, status);
       toast.success(status === 'READY' ? `الطلب ${order.orderNumber} جاهز للاستلام` : status === 'HANDED_OVER' ? `تم تسليم الطلب ${order.orderNumber}` : 'تمت إعادة الطلب للتحضير');
-      load(true);
+      void load(true);
     } catch (e: any) { toast.error(e?.message); }
   };
 
@@ -173,7 +272,7 @@ export const RestaurantKitchenPage: React.FC = () => {
   }, [orders, stationFilter, modeFilter, postponed]);
 
   const act = async (itemId: string, to: RestaurantKitchenStatus, success: string) => {
-    try { await routeRestaurant(restaurant, 'updateKitchenStatus', itemId, to); toast.success(success); load(true); }
+    try { await routeRestaurant(restaurant, 'updateKitchenStatus', itemId, to); toast.success(success); void load(true); }
     catch (e: any) { toast.error('تعذر تحديث الحالة', e?.message); }
   };
 
@@ -186,7 +285,7 @@ export const RestaurantKitchenPage: React.FC = () => {
       }
       toast.success(`${label} — ${g.order.orderNumber}`);
     } catch (e: any) { toast.error('تعذر تنفيذ العملية', e?.message); }
-    load(true);
+    void load(true);
   };
 
   const logEvent = async (order: RestaurantOrder, event: 'HELP' | 'POSTPONE' | 'PRINT') => {
@@ -243,7 +342,7 @@ export const RestaurantKitchenPage: React.FC = () => {
     if (!id) return;
     await routeRestaurant(restaurant, 'voidOrderItem', id, v.reason || undefined, { reasonCode: v.reasonCode, approvalId: v.approvalId });
     toast.success('تم إلغاء البند');
-    load(true);
+    void load(true);
   };
 
   if (loading) return <LoadingState />;
@@ -254,7 +353,7 @@ export const RestaurantKitchenPage: React.FC = () => {
     <div className="space-y-4 p-4" dir="rtl">
       <PageHeader
         title="شاشة المطبخ"
-        description="الطلبات مجمّعة برقم الطلب وموزعة حسب المحطة — بدون أسعار. يتحدث تلقائياً كل 15 ثانية"
+        description="الطلبات مجمّعة برقم الطلب وموزعة حسب المحطة — بدون أسعار. يتحدث فور وصول طلبات جديدة (وكل 15 ثانية كاحتياطي)"
         actions={
           <div className="flex items-center gap-2">
             {!standalone && (
@@ -266,7 +365,7 @@ export const RestaurantKitchenPage: React.FC = () => {
             <Button variant="ghost" size="sm" iconOnly title="ملء الشاشة" leadingIcon={<Maximize2 size={16} />}
               onClick={() => { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()); }} />
             <Button variant="ghost" size="sm" iconOnly leadingIcon={soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />} onClick={() => setSoundOn((s) => !s)} />
-            <Button variant="secondary" size="sm" onClick={() => load()}>تحديث</Button>
+            <Button variant="secondary" size="sm" onClick={() => { void load(false, { forceStatic: true, forceMetrics: true }); }}>تحديث</Button>
           </div>
         }
       />
@@ -398,7 +497,7 @@ export const RestaurantKitchenPage: React.FC = () => {
                       onClick={async () => {
                         for (const i of activeItems.filter((x) => x.kitchenStatus === 'READY')) await routeRestaurant(restaurant, 'updateKitchenStatus', i.id, 'SERVED');
                         toast.success(`تم تسليم الطلب ${order.orderNumber} بالكامل`);
-                        load(true);
+                        void load(true);
                       }}
                     >
                       تسليم الطلب بالكامل (Bump)

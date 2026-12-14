@@ -16,7 +16,8 @@ import { localDateString } from '../../../utils/shared/date';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
-import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
+import { fetchRestaurantRead, routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
+import { getLanClientSnapshot, subscribeLanClient } from '../../../services/domains/lan/LanClientService';
 import {
   FLOOR_DECOR_DEFAULTS, FLOOR_DECOR_LABEL, loadFloorLayout, saveFloorLayout, loadTableRules, mergeViolation,
   type FloorDecor, type FloorDecorKind, type FloorLayoutDoc,
@@ -61,6 +62,7 @@ export const RestaurantFloorPage: React.FC = () => {
     id: string; pointerId: number; startX: number; startY: number;
     originX: number; originY: number; started: boolean; lastX: number; lastY: number;
   } | null>(null);
+  const lastLanSyncAt = useRef<string | null>(null);
 
   // ── Layout editor (aisles / service zones / walls / labels) ──
   const [editMode, setEditMode] = useState(false);
@@ -180,14 +182,30 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
   return diffMin >= -15 && diffMin <= RESERVATION_LEAD_MINUTES;
 };
 
-  const load = () => {
+  const load = async () => {
     try {
-      setTables(service.getTables().filter((t) => t.isActive));
-      setSections(service.getSections().filter((s) => s.isActive));
-      setOrders(service.getOpenOrders());
-      setReservations(
-        service.getReservations(localDateString()).filter((r) => r.tableId && (r.status === 'PENDING' || r.status === 'CONFIRMED')),
-      );
+      // On a LAN client the floor state is read from the Host over a
+      // lightweight RPC (kilobytes) instead of waiting for the next
+      // whole-database snapshot; any failure falls back to the replica.
+      const remote = await fetchRestaurantRead<{
+        tables: RestaurantTable[];
+        sections: RestaurantSection[];
+        orders: RestaurantOrder[];
+        reservations: RestaurantReservation[];
+      }>('restaurantRead.getFloorState', { date: localDateString() });
+      if (remote) {
+        setTables(remote.tables);
+        setSections(remote.sections);
+        setOrders(remote.orders);
+        setReservations(remote.reservations);
+      } else {
+        setTables(service.getTables().filter((t) => t.isActive));
+        setSections(service.getSections().filter((s) => s.isActive));
+        setOrders(service.getOpenOrders());
+        setReservations(
+          service.getReservations(localDateString()).filter((r) => r.tableId && (r.status === 'PENDING' || r.status === 'CONFIRMED')),
+        );
+      }
       setNow(Date.now());
     } catch (e: any) {
       toast.error('تعذر تحميل خريطة الصالة', e?.message);
@@ -196,8 +214,18 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
     }
   };
 
-  useEffect(() => { load(); }, [service]);
-  const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => { if (!decorDrag.current && !dragRef.current) load(); }, 15000, true);
+  useEffect(() => { void load(); }, [service]);
+  // Refresh immediately when a LAN sync lands a fresh replica (the 15 s
+  // auto-refresh below remains only as a safety net).
+  useEffect(() => subscribeLanClient(() => {
+    const snap = getLanClientSnapshot();
+    if (snap.state === 'idle' && snap.lastSyncAt && snap.lastSyncAt !== lastLanSyncAt.current) {
+      lastLanSyncAt.current = snap.lastSyncAt;
+      if (!decorDrag.current && !dragRef.current) void load();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [service]);
+  const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => { if (!decorDrag.current && !dragRef.current) void load(); }, 15000, true);
 
   const orderByTable = useMemo(() => {
     const map = new Map<string, RestaurantOrder>();
@@ -429,7 +457,7 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
               ? 'عرض الخريطة — تعديل المواقع يحتاج صلاحية إدارة المطعم.'
               : editMode
                 ? 'وضع التحرير: اسحب الطاولات والعناصر لضبطها (تُحفظ مواقع الطاولات تلقائيًا، أما الممرات والمناطق فاضغط «حفظ التخطيط»).'
-                : 'عرض حي — يتحدّث تلقائيًا كل 15 ثانية. فعّل «تحرير التخطيط» لتحريك الطاولات وإضافة ممرات ومناطق خدمة.'}
+                : 'عرض حي — يتحدّث فور تغيّر حالة الطاولات (وكل 15 ثانية كاحتياطي). فعّل «تحرير التخطيط» لتحريك الطاولات وإضافة ممرات ومناطق خدمة.'}
           </span>
           {canManageLayout && (
             <>

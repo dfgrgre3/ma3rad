@@ -95,7 +95,7 @@ export const RESTAURANT_KPI_LABELS: Record<string, string> = {
   restaurant_vs_cafe_sales: 'مطعم مقابل كافيه',
   delivery_time: 'زمن التوصيل',
   delivery_cost: 'تكلفة التوصيل',
-  platform_mix: 'مزيج المنصات',
+  platform_mix: 'مزيج قنوات الطلب',
   driver_settlement: 'تسويات السائقين',
   driver_utilization: 'استغلال السائقين',
   branch_comparison: 'مقارنة الفروع',
@@ -263,7 +263,7 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
   model({
     id: 'CLOUD_KITCHEN',
     name: { ar: 'مطبخ سحابي', en: 'Cloud kitchen' },
-    description: 'بدون صالة: طلبات توصيل ومنصات خارجية ومطبخ مركزي وتوزيع سائقين.',
+    description: 'بدون صالة: طلبات توصيل ومطبخ مركزي وتوزيع سائقين.',
     modules: ['restaurant', 'restaurant_delivery', 'restaurant_delivery_dispatch', 'restaurant_crm', 'sales', 'inventory', 'customers'],
     serviceModes: ['DELIVERY', 'TAKEAWAY'],
     capabilities: ['DELIVERY', 'DRIVER_DISPATCH', 'KITCHEN_STATIONS', 'WASTE'],
@@ -293,7 +293,7 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
   model({
     id: 'DELIVERY_FIRST',
     name: { ar: 'مطعم يعتمد على التوصيل', en: 'Delivery-first restaurant' },
-    description: 'التوصيل هو القلب: مناطق، سائقون، منصات خارجية، تسويات، وتجربة تغليف.',
+    description: 'التوصيل هو القلب: مناطق، سائقون، تسويات، وتجربة تغليف.',
     modules: ['restaurant', 'restaurant_delivery', 'restaurant_delivery_dispatch', 'restaurant_crm', 'restaurant_loyalty', 'restaurant_coupons', 'sales', 'inventory', 'customers'],
     serviceModes: ['DELIVERY', 'TAKEAWAY', 'DINE_IN'],
     capabilities: ['DELIVERY', 'DRIVER_DISPATCH', 'LOYALTY', 'COUPONS', 'KITCHEN_STATIONS', 'SHIFTS'],

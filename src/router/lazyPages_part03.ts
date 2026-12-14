@@ -66,8 +66,6 @@ export const BudgetsCostCentersPage = moduleLazy('finance', () => import('../pag
 
 export const CashFlowForecastPage = moduleLazy('finance', () => import('../pages/finance/cash-flow-forecast/CashFlowForecastPage').then(m => ({ default: m.CashFlowForecastPage })));
 
-export const EPaymentSettlementPage = moduleLazy('finance', () => import('../pages/finance/e-payment-settlement/EPaymentSettlementPage').then(m => ({ default: m.EPaymentSettlementPage })));
-
 export const FixedAssetsPage = moduleLazy('finance', () => import('../pages/finance/fixed-assets/FixedAssetsPage').then(m => ({ default: m.FixedAssetsPage })));
 
 export const PayablesPage = moduleLazy('finance', () => import('../pages/finance/payables/PayablesPage').then(m => ({ default: m.PayablesPage })));

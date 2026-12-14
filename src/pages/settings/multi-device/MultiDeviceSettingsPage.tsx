@@ -132,6 +132,15 @@ export function MultiDeviceSettingsPage() {
               بصمة الشهادة (للتحقق عند الاقتران): <span className="font-mono" dir="ltr">{host.fingerprint.slice(0, 16).toUpperCase()}…</span>
             </div>
           )}
+          {host?.queueStats && (
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+              <span>طابور التنفيذ الآن: <b className={host.queueStats.depth >= 150 ? 'text-warning' : ''}>{host.queueStats.depth}/{host.queueStats.maxQueueLength}</b></span>
+              <span>ذروة الضغط: <b>{host.queueStats.peakDepth}</b></span>
+              <span>أطول انتظار: <b>{Math.round(host.queueStats.maxWaitMs / 100) / 10} ث</b></span>
+              <span>عمليات منجزة: <b>{host.queueStats.completed}</b></span>
+              <span>مرفوضة (ازدحام): <b className={host.queueStats.rejected > 0 ? 'text-warning' : ''}>{host.queueStats.rejected}</b></span>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <button className={btnCls} disabled={busy || !host?.running} onClick={() => void makeCode()}>إنشاء رمز اقتران</button>
             {pairingCode && (

@@ -3,7 +3,6 @@ import React, { useState, useCallback, useEffect } from 'react';
 import { DataTable } from '../../components/ui/DataTable';
 import {
   Webhook,
-  CreditCard,
   MessageSquare,
   Plus,
   Trash2,
@@ -38,12 +37,6 @@ interface WebhookEndpoint {
   updatedAt: string;
 }
 
-interface ProviderConfig {
-  fawryMerchantCode: string;
-  fawrySecurityKey: string;
-  autoCapture: boolean;
-}
-
 interface SmsConfig {
   provider: string;
   senderId: string;
@@ -54,7 +47,7 @@ interface SmsConfig {
 
 export const PlatformIntegrationsPage: React.FC = () => {
   const toast = useToast();
-  const [tab, setTab] = useState<'WEBHOOKS' | 'PAYMENTS' | 'SMS'>('WEBHOOKS');
+  const [tab, setTab] = useState<'WEBHOOKS' | 'SMS'>('WEBHOOKS');
   const canManageIntegrations = canPlatform('integrations', 'platform.integrations.update');
   // Reactive snapshot of the central data-source flag (polled — the flag lives
   // in platform settings and has no change event).
@@ -193,31 +186,17 @@ export const PlatformIntegrationsPage: React.FC = () => {
     }
   };
 
-  // ── Payment Providers State ────────────────────────────────────────────────
-  const [paymentConfig, setPaymentConfig] = useState<ProviderConfig>({
-    fawryMerchantCode: '',
-    fawrySecurityKey: '',
-    autoCapture: true,
-  });
-  const [paymentsLoading, setPaymentsLoading] = useState(false);
-  const [paymentsError, setPaymentsError] = useState<string | null>(null);
+  // ── SMS Provider State ─────────────────────────────────────────────────────
+  const [providersLoading, setProvidersLoading] = useState(false);
+  const [providersError, setProvidersError] = useState<string | null>(null);
 
-  const loadPaymentConfig = useCallback(async () => {
-    setPaymentsLoading(true);
-    setPaymentsError(null);
+  const loadProviderConfig = useCallback(async () => {
+    setProvidersLoading(true);
+    setProvidersError(null);
     try {
       if (centralActive) {
         const providers = await centralPlatformClient.listIntegrationProviders();
-        const fawry = providers.payments.find((p) => p.provider_code === 'FAWRY');
         const sms = providers.sms[0];
-        if (fawry?.config) {
-          const cfg = typeof fawry.config === 'string' ? JSON.parse(fawry.config) : fawry.config;
-          setPaymentConfig(prev => ({
-            ...prev,
-            fawryMerchantCode: cfg.merchantCode || '',
-            fawrySecurityKey: cfg.securityKey ? '••••••••' + String(cfg.securityKey).slice(-4) : '',
-          }));
-        }
         if (sms) {
           setSmsConfig(prev => ({
             ...prev,
@@ -229,22 +208,17 @@ export const PlatformIntegrationsPage: React.FC = () => {
         }
       }
     } catch (err) {
-      setPaymentsError(err instanceof Error ? err.message : 'تعذر تحميل إعدادات التكاملات');
+      setProvidersError(err instanceof Error ? err.message : 'تعذر تحميل إعدادات التكاملات');
     } finally {
-      setPaymentsLoading(false);
+      setProvidersLoading(false);
     }
   }, [centralActive]);
 
   useEffect(() => {
-    if (tab === 'PAYMENTS' || tab === 'SMS') {
-      void loadPaymentConfig();
+    if (tab === 'SMS') {
+      void loadProviderConfig();
     }
-  }, [tab, loadPaymentConfig]);
-
-  // Note: full payment provider credentials are managed on the central server
-  // (platform_settings) and are never returned in full to the renderer. The UI
-  // shows only masked placeholders; actual values are set via secure backend
-  // configuration and used only at payment time.
+  }, [tab, loadProviderConfig]);
 
   const handleSaveProviders = async () => {
     if (!canManageIntegrations) {
@@ -258,19 +232,8 @@ export const PlatformIntegrationsPage: React.FC = () => {
       );
       return;
     }
-    setPaymentsLoading(true);
+    setProvidersLoading(true);
     try {
-      // Save Fawry
-      await centralPlatformClient.updateIntegrationProvider({
-        type: 'payment',
-        providerCode: 'FAWRY',
-        providerName: 'Fawry',
-        isEnabled: true,
-        config: {
-          merchantCode: paymentConfig.fawryMerchantCode,
-          securityKey: paymentConfig.fawrySecurityKey.startsWith('••••') ? undefined : paymentConfig.fawrySecurityKey,
-        },
-      });
       // Save SMS
       await centralPlatformClient.updateIntegrationProvider({
         type: 'sms',
@@ -284,11 +247,11 @@ export const PlatformIntegrationsPage: React.FC = () => {
         },
       });
       toast.success('تم حفظ إعدادات التكاملات');
-      void loadPaymentConfig();
+      void loadProviderConfig();
     } catch (err) {
       toast.error('تعذر حفظ إعدادات التكاملات', err instanceof Error ? err.message : undefined);
     } finally {
-      setPaymentsLoading(false);
+      setProvidersLoading(false);
     }
   };
 
@@ -311,7 +274,7 @@ export const PlatformIntegrationsPage: React.FC = () => {
     <div className="space-y-4 text-right">
       <PageHeader
         title="إدارة التكاملات المركزية (Integrations & Webhooks)"
-        description="إدارة نقاط Webhooks للأحداث الخارجية، بوابات الدفع الإلكتروني، ومزودي الرسائل النصية القصيرة. جميع الأسرار تُخزّن على السيرفر المركزي ولا تُعرض كاملة في واجهة المتصفح."
+        description="إدارة نقاط Webhooks للأحداث الخارجية ومزودي الرسائل النصية القصيرة. جميع الأسرار تُخزّن على السيرفر المركزي ولا تُعرض كاملة في واجهة المتصفح."
         icon={<Webhook className="h-5 w-5" />}
       />
 
@@ -327,18 +290,6 @@ export const PlatformIntegrationsPage: React.FC = () => {
         >
           <Webhook className="h-4 w-4" />
           نقاط الـ Webhooks ({webhooks.length})
-        </button>
-
-        <button
-          onClick={() => setTab('PAYMENTS')}
-          className={`flex items-center gap-2 px-4 py-2.5 border-b-2 transition-colors ${
-            tab === 'PAYMENTS'
-              ? 'border-success text-success bg-success/10'
-              : 'border-transparent hover:text-muted'
-          }`}
-        >
-          <CreditCard className="h-4 w-4" />
-          بوابات الدفع الإلكتروني
         </button>
 
         <button
@@ -493,62 +444,17 @@ export const PlatformIntegrationsPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: PAYMENTS */}
-      {tab === 'PAYMENTS' && (
-        <div className="space-y-4 max-w-3xl">
-          {!centralActive && (
-            <div role="note" className="rounded-lg border border-warning-border bg-warning-soft px-4 py-2.5 text-xs font-semibold text-warning">
-              إعدادات بوابات الدفع متاحة فقط في الوضع المركزي — لا توجد بيانات محلية لعرضها.
-            </div>
-          )}
-          <div className="p-4 bg-primary/70 border border-line-strong rounded-xl space-y-4">
-            <div className="text-xs font-bold text-muted flex items-center gap-2">
-              <CreditCard className="h-4 w-4 text-success" />
-              تكوين بوابة فوري (Fawry Pay)
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-muted mb-1">كود التاجر (Merchant Code)</label>
-                <input
-                  type="text"
-                  value={paymentConfig.fawryMerchantCode}
-                  onChange={(e) => setPaymentConfig({ ...paymentConfig, fawryMerchantCode: e.target.value })}
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-muted mb-1">المفتاح الأمني (Security Key)</label>
-                <input
-                  type="password"
-                  value={maskSecret(paymentConfig.fawrySecurityKey)}
-                  readOnly
-                  onChange={(e) => setPaymentConfig({ ...paymentConfig, fawrySecurityKey: e.target.value })}
-                  className={inputClass}
-                />
-                <p className="text-[10px] text-muted mt-1">يتم تخزين المفتاح على السيرفر المركزي فقط. يُعرض جزء أخير للتأكيد.</p>
-              </div>
-            </div>
-
-            <div className="pt-3 border-t border-line-strong flex justify-end">
-              <Button size="sm" onClick={handleSaveProviders} disabled={paymentsLoading || !canManageIntegrations}>
-                {paymentsLoading ? 'جارٍ الحفظ…' : ' حفظ إعدادات الدفع'}
-              </Button>
-            </div>
-          </div>
-          {paymentsError && (
-            <div role="alert" className="rounded-lg border border-danger-border bg-danger-soft px-4 py-2.5 text-xs font-semibold text-danger">
-              {paymentsError}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 3: SMS */}
+      {/* TAB 2: SMS */}
       {tab === 'SMS' && (
         <div className="space-y-4 max-w-2xl">
           {!centralActive && (
             <div role="note" className="rounded-lg border border-warning-border bg-warning-soft px-4 py-2.5 text-xs font-semibold text-warning">
               إعدادات مزود الرسائل متاحة فقط في الوضع المركزي — لا توجد بيانات محلية لعرضها.
+            </div>
+          )}
+          {providersError && (
+            <div role="alert" className="rounded-lg border border-danger-border bg-danger-soft px-4 py-2.5 text-xs font-semibold text-danger">
+              {providersError}
             </div>
           )}
           <div className="p-4 bg-primary/70 border border-line-strong rounded-xl space-y-4">
@@ -598,8 +504,8 @@ export const PlatformIntegrationsPage: React.FC = () => {
             </div>
 
             <div className="pt-3 border-t border-line-strong flex justify-end">
-              <Button size="sm" onClick={handleSaveProviders} disabled={!canManageIntegrations}>
-                حفظ إعدادات الرسائل
+              <Button size="sm" onClick={handleSaveProviders} disabled={providersLoading || !canManageIntegrations}>
+                {providersLoading ? 'جارٍ الحفظ…' : 'حفظ إعدادات الرسائل'}
               </Button>
             </div>
           </div>

@@ -15,13 +15,13 @@ import type { ConvertOrderOptions } from './types';
 import { isWorkflowActionAllowed } from '../../../../config/activityDocumentSpec';
 import { getEffectiveBusinessType } from '../../config/BusinessTypeService';
 
-export function convertToInvoice(
+export async function convertToInvoice(
   db: DatabaseManager,
   access: BranchAccessService,
   sales: SalesService,
   id: string,
   options: ConvertOrderOptions = {},
-): SalesInvoice {
+): Promise<SalesInvoice> {
   const actor = AuthService.requireAuth();
   PermissionService.require(actor, 'sales.create');
   const order = getOrder(db, access, id);
@@ -52,12 +52,12 @@ export function convertToInvoice(
   const newPaymentAmount = round2(paidAmount - existingDeposits);
   const invoicePaymentType = newPaymentAmount > 0 ? paymentType : 'CREDIT';
 
-  return db.executeTransaction(() => {
+  return db.executeDurableTransaction(async () => {
     // The sale itself consumes stock; release the reservation first so the
     // availability check sees the units the order was holding.
     releaseReservations(db, order.warehouseId, order.items || []);
 
-    const invoice = sales.createSale({
+    const invoice = await sales.createSale({
       customerId: order.customerId,
       warehouseId,
       orderId: order.id,
@@ -118,5 +118,5 @@ export function convertToInvoice(
     });
     new BusinessRecordSyncService(db).capture(db, 'sales_order', id, 'UPDATE');
     return sales.getInvoiceById(invoice.id)!;
-  }, { immediatePersist: true, durableSync: true });
+  });
 }

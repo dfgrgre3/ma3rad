@@ -277,6 +277,12 @@ export const RestaurantSettingsPage: React.FC = () => {
               <FormField label="الرابط العام (اختياري)" hint="عنوان الإنترنت إن كان السيرفر مكشوفاً عبر Cloudflare Tunnel / Ngrok / Reverse Proxy — مثال https://order.example.com">
                 <input dir="ltr" className="w-full rounded-lg border px-2 py-1.5" placeholder="https://" value={settings.qrPublicUrl} onChange={(e) => setSettings({ ...settings, qrPublicUrl: e.target.value.trim() })} />
               </FormField>
+              <FormField label="سر البروكسي الموثوق (اختياري)" hint="16 حرفاً على الأقل. البروكسي/النفق يجب أن يرسله في ترويسة x-qr-proxy-secret وإلا بقي الوصول داخل شبكة المطعم فقط">
+                <input type="password" dir="ltr" className="w-full rounded-lg border px-2 py-1.5" placeholder="••••••••••••••••" value={settings.qrProxySecret || ''} onChange={(e) => setSettings({ ...settings, qrProxySecret: e.target.value.trim() })} />
+              </FormField>
+              <FormField label="رابط الطلب السحابي (اختياري)" hint="معرّف الفرع على بوابة الطلب المركزية (يُنشأ الرابط من لوحة المنصة). عند تعيينه يرفع التطبيق المنيو ويستقبل الطلبات العامة عبر اتصال صادر — دون فتح أي منفذ وارد">
+                <input dir="ltr" className="w-full rounded-lg border px-2 py-1.5" placeholder="my-restaurant" value={settings.cloudOrderSlug || ''} onChange={(e) => setSettings({ ...settings, cloudOrderSlug: e.target.value.trim().toLowerCase() })} />
+              </FormField>
               <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm">
                 <input type="checkbox" checked={settings.onlineEnabled} onChange={(e) => setSettings({ ...settings, onlineEnabled: e.target.checked })} />
                 تفعيل صفحة الطلب الأونلاين العامة (استلام / توصيل بدون طاولة)

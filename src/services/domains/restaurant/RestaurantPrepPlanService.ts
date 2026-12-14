@@ -184,11 +184,11 @@ export class RestaurantPrepPlanService {
   }
 
   /** Creates a purchase request for the plan's shortfall; it still needs the normal purchasing approval. */
-  public createPurchaseRequest(planDate: string): { requestId: string; items: number } {
+  public async createPurchaseRequest(planDate: string): Promise<{ requestId: string; items: number }> {
     const actor = this.requirePermission('restaurant.kitchen.manage');
     const shortfalls = this.getShortfalls(planDate);
     if (shortfalls.length === 0) throw new Error('المخزون يغطي احتياج الخطة؛ لا حاجة لطلب شراء.');
-    const request = new PurchaseRequestService().createRequest({
+    const request = await new PurchaseRequestService().createRequest({
       neededBy: planDate,
       notes: `احتياج خطة التحضير ${planDate}`,
       items: shortfalls.map((s) => ({ productId: s.productId, quantityM2: s.shortfall, notes: 'من خطة التحضير' })),

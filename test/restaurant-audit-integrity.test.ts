@@ -111,6 +111,52 @@ test('integrity service verifies a healthy chain and detects a tampered row', as
   assert.ok(result.issues.some((i) => i.kind === 'HASH_MISMATCH' || i.kind === 'BROKEN_LINK'));
 });
 
+test('chain verification resumes at a retention archive checkpoint', async () => {
+  const { manager } = await boot();
+  const service = new RestaurantAuditIntegrityService();
+  const tailHash = q<{ recordHash: string }>(
+    `SELECT record_hash AS recordHash FROM audit_logs ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+  )[0]?.recordHash;
+  assert.ok(tailHash, 'chain tail exists');
+  const hashOf = (prevHash: string, id: string, createdAt: string) => computeAuditRecordHash({
+    prevHash, id, userId: 'u_test', userName: 'مختبر', action: 'صف أرشفة', module: 'TEST',
+    recordId: id, oldValues: null, newValues: '{}', createdAt, branchId: null, deviceCode: null,
+  });
+  const r1Hash = hashOf(tailHash, 'aud_arch_r1', '2999-01-01 00:00:01');
+  const r2Hash = hashOf(r1Hash, 'aud_arch_r2', '2999-01-01 00:00:02');
+  manager.run(`INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values, prev_hash, record_hash, created_at)
+    VALUES ('aud_arch_r1', 'u_test', 'مختبر', 'صف أرشفة', 'TEST', 'aud_arch_r1', '{}', ?, ?, '2999-01-01 00:00:01')`, [tailHash, r1Hash]);
+  manager.run(`INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values, prev_hash, record_hash, created_at)
+    VALUES ('aud_arch_r2', 'u_test', 'مختبر', 'صف أرشفة', 'TEST', 'aud_arch_r2', '{}', ?, ?, '2999-01-01 00:00:02')`, [r1Hash, r2Hash]);
+
+  // Simulate retention: archive+delete every row before r2 (trigger dropped
+  // and recreated inside one transaction, exactly like retention.ts does).
+  manager.executeTransaction((db) => {
+    db.run(`DROP TRIGGER IF EXISTS trg_audit_logs_prevent_delete`);
+    try {
+      db.run(`DELETE FROM audit_logs WHERE id != 'aud_arch_r2'`);
+    } finally {
+      db.run(`CREATE TRIGGER trg_audit_logs_prevent_delete
+        BEFORE DELETE ON audit_logs
+        BEGIN
+          SELECT RAISE(ABORT, 'سجل التدقيق للقراءة فقط ولا يمكن حذفه.');
+        END`);
+    }
+  });
+
+  const withoutCheckpoint = service.verifyChain();
+  assert.equal(withoutCheckpoint.healthy, false);
+  assert.equal(withoutCheckpoint.issues[0]?.kind, 'BROKEN_LINK', 'prefix deletion is reported without a checkpoint');
+
+  manager.run(`INSERT INTO platform_audit_retention_archives
+    (id, archive_name, record_count, date_from, date_to, chain_checkpoint_hash, status)
+    VALUES ('arch_test_boundary', 'audit-logs_test.sqlite.enc', 999, '2020-01-01', '2020-12-31', ?, 'COMPLETED')`, [r1Hash]);
+  const withCheckpoint = service.verifyChain();
+  assert.equal(withCheckpoint.checked, 1);
+  assert.equal(withCheckpoint.healthy, true, `checkpoint must legitimise the boundary: ${JSON.stringify(withCheckpoint.issues)}`);
+  assert.equal(service.isAppendOnlyEnforced(), true, 'delete guard restored after retention');
+});
+
 test('audit_logs rejects direct updates and deletes', async () => {
   const { manager } = await boot();
   const db = manager.getDatabase();

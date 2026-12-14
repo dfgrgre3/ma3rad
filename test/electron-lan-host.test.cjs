@@ -31,7 +31,7 @@ const fakeWc = {
       active -= 1;
       if (req.op === 'boom') ipcOn['lan-host:response'](null, { id: req.id, ok: false, error: 'خطأ' });
       else ipcOn['lan-host:response'](null, { id: req.id, ok: true, data: { echo: req.payload, code: req.device.deviceCode } });
-    }, 15);
+    }, req.op === 'slow' ? 80 : 15);
   },
 };
 
@@ -110,6 +110,20 @@ test('commands from two devices never overlap (serial queue)', async () => {
   assert.ok(results.every((r) => r.status === 200 && r.json.ok));
   assert.equal(maxActive, 1, 'renderer must run one command at a time');
   assert.equal(order.length, 6);
+
+  // Priority lane (reuses these paired devices — pairing is rate-limited):
+  // a restaurantRead issued while a write is queued must run before it,
+  // still strictly one at a time.
+  order.length = 0; maxActive = 0;
+  const slow = signed(a, 'POST', '/lan/rpc', { op: 'slow', payload: { n: 1 } });
+  await new Promise((r) => setTimeout(r, 10));
+  const write = signed(b, 'POST', '/lan/rpc', { op: 'sell', payload: { n: 2 } });
+  await new Promise((r) => setTimeout(r, 10));
+  const read = signed(a, 'POST', '/lan/rpc', { op: 'restaurantRead.getOpenOrders', payload: { n: 3 } });
+  const priorityResults = await Promise.all([slow, write, read]);
+  assert.ok(priorityResults.every((r) => r.status === 200 && r.json.ok));
+  assert.deepEqual(order, [1, 3, 2], 'read executes before the queued write');
+  assert.equal(maxActive, 1, 'priority lane is still strictly serial');
 });
 
 test('renderer errors surface and revoked devices are refused', async () => {
@@ -144,4 +158,16 @@ test('device is online only while its event stream is open', async () => {
   stream.req.destroy();
   await new Promise((r) => setTimeout(r, 150));
   assert.equal((await find()).online, false, 'offline after the stream closes');
+});
+
+test('queue telemetry reports enqueued/completed work and peak depth', async () => {
+  const info = await ipcHandlers['lanHost:info']();
+  assert.ok(info.queueStats, 'getStatus exposes queueStats');
+  assert.ok(info.queueStats.enqueued >= 9, `expected earlier RPCs to be counted, got ${info.queueStats.enqueued}`);
+  assert.ok(info.queueStats.completed >= 9);
+  assert.ok(info.queueStats.peakDepth >= 1);
+  assert.equal(info.queueStats.maxQueueLength, 200);
+  assert.equal(info.queueStats.rejected, 0, 'nothing was shed by the 200-deep queue in this suite');
+  assert.equal(info.queueLength, info.queueStats.depth);
+  assert.deepEqual(lan.getQueueStats(), info.queueStats);
 });

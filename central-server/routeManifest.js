@@ -930,6 +930,26 @@ const ROUTE_MANIFEST = [
   }),
   route('/api/v1/client/live-controls', ['GET'], null),
   route('/api/v1/client/live-controls/commands/:commandId/result', ['POST'], null),
+  // Cloud order relay: admin link management, device menu/pending/result
+  // (device-authenticated), and the unauthenticated guest surface.
+  route('/api/v1/admin/cloud-orders/links', ['GET', 'POST'], {
+    GET: ['platform.operations.view'],
+    POST: ['platform.operations.update'],
+  }),
+  route('/api/v1/admin/cloud-orders/links/:id', ['DELETE'], {
+    DELETE: ['platform.operations.update'],
+  }),
+  route('/api/v1/admin/cloud-orders/orders', ['GET'], {
+    GET: ['platform.operations.view'],
+  }),
+  route('/api/v1/device/cloud-orders/menu', ['POST'], null),
+  route('/api/v1/device/cloud-orders/pending', ['GET'], null),
+  route('/api/v1/device/cloud-orders/:ref/result', ['POST'], null),
+  route('/api/v1/public/cloud-orders/:slug/menu', ['GET'], null),
+  route('/api/v1/public/cloud-orders/:slug/orders', ['POST'], null),
+  route('/api/v1/public/cloud-orders/:slug/orders/:ref', ['GET'], null),
+  route('/api/v1/public/cloud-orders/:slug', ['GET'], null),
+  route('/api/v1/public/cloud-orders-assets/app.js', ['GET'], null),
   // Authenticated WebSocket upgrade channel for instant platform→device pushes.
   // It is handled by lib/liveChannel.js on the HTTP server, not by Express.
   route('/api/v1/live', [], null, ['UPGRADE']),

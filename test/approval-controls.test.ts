@@ -224,8 +224,8 @@ test('expense approval gate blocks, approves and consumes exactly once', async (
   AuthService.setCurrentUser(cashier);
   PermissionService.invalidate(cashier);
   const cashierService = new CashierService();
-  assert.throws(
-    () => cashierService.addExpense('إيجار', 500, 'إيجار فرع', 'cr_main'),
+  await assert.rejects(
+    cashierService.addExpense('إيجار', 500, 'إيجار فرع', 'cr_main'),
     /تتطلب موافقة/
   );
   const pending = db.query<{ id: string; payload: string }>(
@@ -248,7 +248,7 @@ test('expense approval gate blocks, approves and consumes exactly once', async (
   PermissionService.invalidate(cashier);
   // Retrying the identical operation auto-resolves the approved request —
   // no approvalId needs to be threaded through the UI.
-  const expense = cashierService.addExpense('إيجار', 500, 'إيجار فرع', 'cr_main');
+  const expense = await cashierService.addExpense('إيجار', 500, 'إيجار فرع', 'cr_main');
   assert.ok(expense.id);
   assert.equal(db.query<{ count: number }>(`SELECT COUNT(*) AS count FROM expenses WHERE id = ?`, [expense.id])[0].count, 1);
   const consumed = db.query<{ referenceType: string; referenceId: string }>(
@@ -257,8 +257,8 @@ test('expense approval gate blocks, approves and consumes exactly once', async (
   assert.equal(consumed.referenceType, 'EXPENSE');
   assert.equal(consumed.referenceId, expense.id);
   // The approval is single-use.
-  assert.throws(
-    () => cashierService.addExpense('إيجار', 500, 'إيجار فرع ثانٍ', 'cr_main', undefined, 'CASH', '', 'usr_x', { approvalId: pending.id }),
+  await assert.rejects(
+    cashierService.addExpense('إيجار', 500, 'إيجار فرع ثانٍ', 'cr_main', undefined, 'CASH', '', 'usr_x', { approvalId: pending.id }),
     /استهلاك|استُهلك|لا يخص|غير معتمد|تفاصيل/
   );
 });

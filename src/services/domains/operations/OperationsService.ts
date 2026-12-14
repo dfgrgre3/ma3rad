@@ -738,12 +738,12 @@ export class OperationsService {
    * negotiated order prices (line discount prorated by delivered fraction);
    * standalone deliveries fall back to the product list price.
    */
-  public convertDeliveryToInvoice(deliveryId: string, options: {
+  public async convertDeliveryToInvoice(deliveryId: string, options: {
     paymentType?: PaymentType;
     paidAmount?: number;
     shiftId?: string;
     notes?: string;
-  } = {}): SalesInvoice {
+  } = {}): Promise<SalesInvoice> {
     ModuleRegistryService.assertModuleEnabled('operations');
     this.requireManage('deliveries.manage');
     const delivery = this.db.query<Record<string, any>>(
@@ -813,7 +813,7 @@ export class OperationsService {
       throw new Error('أدخل مبلغاً مدفوعاً للتحصيل النقدي، أو اختر الدفع الآجل.');
     }
 
-    const invoice = new SalesService().createSale({
+    const invoice = await new SalesService().createSale({
       customerId: delivery.customer_id,
       warehouseId: delivery.warehouse_id,
       orderId: delivery.order_id || undefined,

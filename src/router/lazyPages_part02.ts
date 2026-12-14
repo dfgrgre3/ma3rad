@@ -15,7 +15,7 @@ export const DamageQuarantinePage = moduleLazy('inventory', () => import('../pag
 export const InventoryReconciliationPage = moduleLazy('inventory', () => import('../pages/inventory/inventory-reconciliation/InventoryReconciliationPage').then(m => ({ default: m.InventoryReconciliationPage })));
 
 // Operations, Branches & Warehouses
-export const BranchesPage = moduleLazy('operations', () => import('../pages/operations/branches/BranchesPage').then(m => ({ default: m.BranchesPage })));
+export const BranchesPage = moduleLazy('branches', () => import('../pages/operations/branches/BranchesPage').then(m => ({ default: m.BranchesPage })));
 
 export const FactoriesPage = moduleLazy('operations', () => import('../pages/operations/factories/FactoriesPage').then(m => ({ default: m.FactoriesPage })));
 
@@ -23,7 +23,7 @@ export const FactoryCommandCenterPage = moduleLazy('operations', () => import('.
 
 export const PlantProfilePage = moduleLazy('operations', () => import('../pages/operations/factories/PlantProfilePage').then(m => ({ default: m.PlantProfilePage })));
 
-export const WarehousesPage = moduleLazy('operations', () => import('../pages/operations/warehouses/WarehousesPage').then(m => ({ default: m.WarehousesPage })));
+export const WarehousesPage = moduleLazy('warehouses', () => import('../pages/operations/warehouses/WarehousesPage').then(m => ({ default: m.WarehousesPage })));
 
 export const FleetDashboardPage = moduleLazy('operations', () => import('../pages/operations/fleet-dashboard/FleetDashboardPage').then(m => ({ default: m.FleetDashboardPage })));
 

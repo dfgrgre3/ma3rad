@@ -22,6 +22,7 @@ test('device settings use a prefix that a replica snapshot import preserves', ()
   assert.ok(REPLICA_LOCAL_SETTING_PREFIXES.some((p) => deviceSettingKey('thermalHost').startsWith(p)));
   assert.equal(deviceSettingKey('device.x'), 'device.x');
   assert.ok(DEVICE_LOCAL_SETTING_KEYS.has('thermalPrinterName'));
+  assert.ok(DEVICE_LOCAL_SETTING_KEYS.has('thermalArabicMode'), 'each till picks its own Arabic print mode');
 });
 
 test('device settings fall back to the legacy global key and prefer the device key once written', async () => {

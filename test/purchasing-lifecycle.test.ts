@@ -173,7 +173,7 @@ test('5.3: Procurement Lifecycle - Reorder, RFQ, GRN, Landed Cost, 3-Way Matchin
   assert.equal(matchingResult.qtyVarianceTotal, 0);
 
   // Create Purchase Invoice with Landed Cost
-  const inv = purchaseService.createPurchase({
+  const inv = await purchaseService.createPurchase({
     supplierId: supAId,
     supplierInvoiceNumber: 'INV-SUP-1001',
     warehouseId: 'wh_main',
@@ -212,7 +212,7 @@ test('5.3: Procurement Lifecycle - Reorder, RFQ, GRN, Landed Cost, 3-Way Matchin
   assert.equal(costAfterGrnInvoice, 106.63, 'Weighted-average cost must include the GRN quantity only once');
 
   // Duplicate invoice check: Attempting to create another invoice with same number throws
-  assert.throws(() => {
+  await assert.rejects(
     purchaseService.createPurchase({
       supplierId: supAId,
       supplierInvoiceNumber: 'INV-SUP-1001',
@@ -221,11 +221,10 @@ test('5.3: Procurement Lifecycle - Reorder, RFQ, GRN, Landed Cost, 3-Way Matchin
       paidAmount: 0,
       paymentType: 'CREDIT',
       isNoNumberSupplier: false,
-    });
-  }, /مكرر ومسجل بالفعل/);
+    }), /مكرر ومسجل بالفعل/);
 
   // But with isNoNumberSupplier: true, it is allowed
-  const invNoNum = purchaseService.createPurchase({
+  const invNoNum = await purchaseService.createPurchase({
     supplierId: supAId,
     supplierInvoiceNumber: 'INV-SUP-1001',
     warehouseId: 'wh_main',
@@ -281,7 +280,7 @@ test('5.3: Procurement Lifecycle - Reorder, RFQ, GRN, Landed Cost, 3-Way Matchin
   const taxReportBefore = taxReportService.getTaxSummary('2000-01-01', '2999-12-31');
   const taxByMonthBefore = taxReportService.getTaxByMonth('2000-01-01', '2999-12-31')
     .reduce((sum, month) => sum + Number(month.inputTax || 0), 0);
-  const taxableInvoice = purchaseService.createPurchase({
+  const taxableInvoice = await purchaseService.createPurchase({
     supplierId: supAId,
     warehouseId: 'wh_main',
     items: [{ productId: prodId, quantityM2: 2, unitCost: 100, boxesCount: 2 }],
@@ -289,7 +288,7 @@ test('5.3: Procurement Lifecycle - Reorder, RFQ, GRN, Landed Cost, 3-Way Matchin
     paymentType: 'CREDIT',
     taxAmount: 14,
   });
-  const purchaseReturn = new PurchaseReturnService().createReturn({
+  const purchaseReturn = await new PurchaseReturnService().createReturn({
     purchaseId: taxableInvoice.id,
     reason: 'إرجاع صنف خاضع للضريبة',
     refundMethod: 'BALANCE',

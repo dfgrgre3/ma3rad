@@ -88,6 +88,7 @@ export class SettingsService {
       costingMethod: map.costingMethod === 'FIFO' ? 'FIFO' : 'AVERAGE_COST',
       thermalPrinterName: map.thermalPrinterName || '',
       thermalCodepage: map.thermalCodepage ? Number(map.thermalCodepage) : 54,
+      thermalArabicMode: map.thermalArabicMode === 'driver' ? 'driver' : 'printer',
       thermalPaperWidth: map.thermalPaperWidth === '58' ? '58' : '80',
       thermalTransport: map.thermalTransport === 'network' ? 'network' : 'system',
       thermalHost: map.thermalHost || '',

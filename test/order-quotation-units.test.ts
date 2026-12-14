@@ -21,7 +21,7 @@ async function boot(): Promise<DatabaseManager> {
     `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`,
     [AuthService.getCurrentUser()!.id]
   )[0];
-  if (!__open) new CashierService().openShift('cr_main', AuthService.getCurrentUser()!.id, 0);
+  if (!__open) await new CashierService().openShift('cr_main', AuthService.getCurrentUser()!.id, 0);
   return manager;
 }
 
@@ -165,8 +165,8 @@ test('a quotation priced per box is stored and invoiced in base units without ch
     assert.equal(updated.serviceItems?.[0].description, 'محارة ودهانات بعد التعديل');
     assert.equal(updated.serviceItems?.[0].productId, productId);
     assert.equal(quotationService.getQuotations().find((row) => row.id === quotation.id)?.itemsCount, 1);
-    assert.throws(
-      () => quotationService.convertToInvoice(quotation.id, { warehouseId: 'wh_main' }),
+    await assert.rejects(
+      quotationService.convertToInvoice(quotation.id, { warehouseId: 'wh_main' }),
       /بنود خدمات أو عمالة/
     );
     assert.equal(manager.query<{ count: number }>(
@@ -198,7 +198,7 @@ test('a quotation priced per box is stored and invoiced in base units without ch
   assert.equal(stored.totalPrice, 288, 'the line total is computed in the entered unit');
   assert.equal(quotation.totalAmount, 288);
 
-  const invoice = new QuotationService().convertToInvoice(quotation.id, {
+  const invoice = await new QuotationService().convertToInvoice(quotation.id, {
     paymentType: 'CASH',
     paidAmount: 288,
   });
@@ -269,7 +269,7 @@ test('an order entered in tons stores kilograms but keeps the ton price total', 
   assert.equal(order.totalAmount, 10000);
   assert.equal(stockOf(productId), 800, 'the order reserves 500 kg without moving stock');
 
-  const invoice = new OrderService().convertToInvoice(order.id, {
+  const invoice = await new OrderService().convertToInvoice(order.id, {
     paymentType: 'CASH',
     paidAmount: 10000,
   });
@@ -331,7 +331,7 @@ test('a service quotation keeps its single base unit and invoices without stock 
   assert.equal(quotation.items![0].unitPrice, 500);
   assert.equal(quotation.totalAmount, 500);
 
-  const invoice = new QuotationService().convertToInvoice(quotation.id, {
+  const invoice = await new QuotationService().convertToInvoice(quotation.id, {
     paymentType: 'CASH',
     paidAmount: 500,
   });

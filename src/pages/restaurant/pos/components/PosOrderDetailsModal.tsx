@@ -47,7 +47,7 @@ export const PosOrderDetailsModal: React.FC<PosOrderDetailsModalProps> = ({ open
         <div><span className="text-[var(--cerami-muted)]">العميل: </span>{order.customerName || order.guestName || '—'}</div>
         <div><span className="text-[var(--cerami-muted)]">الضيوف: </span>{order.guestCount}</div>
         <div><span className="text-[var(--cerami-muted)]">النادل: </span>{order.waiterName || '—'}</div>
-        <div><span className="text-[var(--cerami-muted)]">المصدر: </span>{order.channel === 'QR' ? 'QR' : order.channel === 'EXTERNAL' ? 'خارجي' : 'كاشير'}</div>
+        <div><span className="text-[var(--cerami-muted)]">المصدر: </span>{order.channel === 'QR' ? 'QR' : 'كاشير'}</div>
         <div><span className="text-[var(--cerami-muted)]">الإنشاء: </span>{when(order.createdAt)}</div>
         <div><span className="text-[var(--cerami-muted)]">آخر تحديث: </span>{when(order.updatedAt)}</div>
         <div><span className="text-[var(--cerami-muted)]">الدفع: </span>{paidAmount > 0 ? `جزئي (${fmt(paidAmount)})` : 'غير مدفوع'}</div>

@@ -23,7 +23,7 @@ async function setup() {
   AuthService.setCurrentUser(user);
   if (!ModuleRegistryService.isModuleEnabled('restaurant')) ModuleRegistryService.activate('restaurant', user);
   if (!db.query(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [user.id]).length) {
-    new CashierService().openShift('cr_main', user.id, 0);
+    await new CashierService().openShift('cr_main', user.id, 0);
   }
   db.run(`INSERT OR IGNORE INTO categories (id, name) VALUES ('cat_builder_test', 'تصنيف اختبار منشئ المطعم')`);
   db.run(`INSERT OR IGNORE INTO brands (id, name) VALUES ('br_builder_test', 'ماركة اختبار منشئ المطعم')`);
@@ -261,7 +261,7 @@ test('restaurant product builder saves product, sized recipe and modifier recipe
     `SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = ?`,
     [ingredientId]
   )[0].quantity;
-  restaurant.billOrder(order.id, 'CASH');
+  await restaurant.billOrder(order.id, 'CASH');
   const stockAfter = db.query<{ quantity: number }>(
     `SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = ?`,
     [ingredientId]

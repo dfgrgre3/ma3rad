@@ -24,7 +24,7 @@ async function boot(): Promise<DatabaseManager> {
     const __open = DatabaseManager.getInstance().query<{ id: string }>(
       `SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id]
     )[0];
-    if (!__open) new CashierService().openShift('cr_main', __u.id, 0);
+    if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } }
   return manager;
 }
@@ -90,7 +90,7 @@ test('selling a piece-based product by box converts quantity and price to the ba
   });
   const customerId = seedCustomer('عميل بيع بالكرتونة', '01000000771');
 
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId,
     warehouseId: 'wh_main',
     items: [{
@@ -134,7 +134,7 @@ test('selling a kilogram-based product by ton converts to kilograms', async () =
   });
   const customerId = seedCustomer('عميل بيع بالطن', '01000000772');
 
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId,
     warehouseId: 'wh_main',
     items: [{
@@ -175,7 +175,7 @@ test('ceramic area sold by box keeps square meters as the stock unit', async () 
   });
   const customerId = seedCustomer('عميل سيراميك بالكرتونة', '01000000773');
 
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId,
     warehouseId: 'wh_main',
     items: [{
@@ -217,7 +217,7 @@ test('a unit that cannot be converted is rejected instead of silently pricing wr
   });
   const customerId = seedCustomer('عميل وحدة مستحيلة', '01000000774');
 
-  assert.throws(() => new SalesService().createSale({
+  await assert.rejects(new SalesService().createSale({
     customerId,
     warehouseId: 'wh_main',
     items: [{
@@ -253,7 +253,7 @@ test('legacy lines that send only quantityM2 keep their base-unit meaning', asyn
   });
   const customerId = seedCustomer('عميل مسار قديم', '01000000775');
 
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId,
     warehouseId: 'wh_main',
     items: [{
@@ -289,7 +289,7 @@ test('returning a quantity in a selling unit converts to base units and refunds 
   });
   const customerId = seedCustomer('عميل مرتجع بالكرتونة', '01000000776');
 
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId,
     warehouseId: 'wh_main',
     items: [{
@@ -307,7 +307,7 @@ test('returning a quantity in a selling unit converts to base units and refunds 
   });
   assert.equal(stockOf(productId), 36);
 
-  const saleReturn = new SalesService().returnSale(
+  const saleReturn = await new SalesService().returnSale(
     invoice.id,
     [{
       productId,
@@ -352,7 +352,7 @@ test('returning an impossible unit is rejected and changes nothing', async () =>
   });
   const customerId = seedCustomer('عميل مرتجع وحدة مستحيلة', '01000000777');
 
-  const invoice = new SalesService().createSale({
+  const invoice = await new SalesService().createSale({
     customerId,
     warehouseId: 'wh_main',
     items: [{
@@ -370,7 +370,7 @@ test('returning an impossible unit is rejected and changes nothing', async () =>
   });
   assert.equal(stockOf(productId), 25);
 
-  assert.throws(() => new SalesService().returnSale(
+  await assert.rejects(new SalesService().returnSale(
     invoice.id,
     [{
       productId,

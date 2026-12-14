@@ -28,7 +28,7 @@ async function setup(mode: 'BILLING' | 'MANUFACTURING' = 'BILLING') {
     `restaurant bom policy test (${mode})`
   );
   if (!db.query(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [user.id]).length) {
-    new CashierService().openShift('cr_main', user.id, 0);
+    await new CashierService().openShift('cr_main', user.id, 0);
   }
   return { db, user };
 }
@@ -114,7 +114,7 @@ test('a service dish keeps its ingredients on the recipe path and never gets a p
   // This used to throw: the incompatible BOM made the kitchen refuse to start the dish.
   runKitchen(restaurant, order.id);
   const before = stockOf(db, 'wh_main', ingredientId);
-  restaurant.billOrder(order.id, 'CASH');
+  await restaurant.billOrder(order.id, 'CASH');
 
   assert.equal(Number((before - stockOf(db, 'wh_main', ingredientId)).toFixed(3)), 0.25);
   assert.equal(db.query(`SELECT id FROM restaurant_recipe_consumptions WHERE order_id = ?`, [order.id]).length, 1);

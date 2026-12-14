@@ -1,6 +1,7 @@
 import type { Database } from 'sql.js';
 import type { DatabaseManager } from '../databaseManager';
 import { applyPerformancePragmas } from './engine';
+import { clearJournal } from './journal';
 import type { DatabaseManagerInternals } from './internals';
 import { markDirty, notifyDatabaseReplaced } from './mutationSync';
 import { exportSnapshot, saveToStorage } from './persistence';
@@ -36,9 +37,24 @@ const REPLICA_SANITIZE_SQL = [
   "UPDATE payment_gateways SET config_json = '{}'",
 ];
 
+/**
+ * Cached sanitized replica snapshot keyed by mutationSeq + database identity.
+ * Building a replica costs TWO full exports (live db -> copy -> sanitized
+ * export) on the main thread, and every paired client pulling a snapshot used
+ * to pay that cost. While the database has not mutated since the last build,
+ * the same bytes are reused for every client. Callers must treat the returned
+ * bytes as read-only. A database replacement (import/restore) changes both
+ * the identity and the sequence, so a stale snapshot can never be served.
+ */
+let replicaSnapshotCache: { seq: number; db: unknown; bytes: Uint8Array } | null = null;
+
 export function exportReplicaSnapshotBytes(host: DatabaseManager): Uint8Array {
   const h = host as unknown as DatabaseManagerInternals;
   if (!h.SQL) throw new Error('SQL engine not loaded');
+  if (replicaSnapshotCache && replicaSnapshotCache.seq === h.mutationSeq && replicaSnapshotCache.db === h.db) {
+    return replicaSnapshotCache.bytes;
+  }
+  const seqAtExport = h.mutationSeq;
   const copy = new h.SQL.Database(exportDatabaseBytes(host));
   try {
     for (const statement of REPLICA_SANITIZE_SQL) {
@@ -48,7 +64,9 @@ export function exportReplicaSnapshotBytes(host: DatabaseManager): Uint8Array {
         if (!/no such (table|column)/i.test(String((error as Error)?.message))) throw error;
       }
     }
-    return copy.export();
+    const bytes = copy.export();
+    replicaSnapshotCache = { seq: seqAtExport, db: h.db, bytes };
+    return bytes;
   } finally {
     copy.close();
   }
@@ -151,6 +169,7 @@ export function importDatabaseBytes(host: DatabaseManager, bytes: Uint8Array, op
   clearQueryCache(host);
   markDirty(host);
   notifyDatabaseReplaced(host);
+  clearJournal(); // imported timeline supersedes any journaled records
   host.scheduleDebouncedSave();
 }
 
@@ -261,6 +280,7 @@ export async function importDatabaseBinary(host: DatabaseManager, bytes: Uint8Ar
   clearQueryCache(host);
   markDirty(host);
   notifyDatabaseReplaced(host);
+  clearJournal(); // restored timeline supersedes any journaled records
   saveToStorage(host);
 }
 

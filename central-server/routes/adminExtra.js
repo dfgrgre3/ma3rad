@@ -1483,11 +1483,8 @@ router.get(
   async (req, res, next) => {
     try {
       const db = getDb();
-      const [payments, sms] = await Promise.all([
-        db.all('SELECT id, provider_code, provider_name, is_enabled, config, updated_at FROM platform_payment_providers ORDER BY provider_name'),
-        db.all('SELECT id, provider_code, provider_name, is_enabled, sender_id, daily_quota, updated_at FROM platform_sms_providers ORDER BY provider_name'),
-      ]);
-      res.json({ data: { payments, sms }, requestId: req.requestId });
+      const sms = await db.all('SELECT id, provider_code, provider_name, is_enabled, sender_id, daily_quota, updated_at FROM platform_sms_providers ORDER BY provider_name');
+      res.json({ data: { sms }, requestId: req.requestId });
     } catch (err) {
       next(err);
     }
@@ -1503,23 +1500,14 @@ router.put(
       const db = getDb();
       const { type, providerCode, providerName, isEnabled, config, senderId, dailyQuota } = req.body || {};
       if (!type || !providerCode) return res.status(400).json({ error: 'type and providerCode are required' });
-      const table = type === 'payment' ? 'platform_payment_providers' : 'platform_sms_providers';
-      const id = `${type === 'payment' ? 'pay' : 'sms'}_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-      if (type === 'payment') {
-        await db.run(
-          `INSERT INTO platform_payment_providers (id, provider_code, provider_name, is_enabled, config, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(provider_code) DO UPDATE SET provider_name = excluded.provider_name, is_enabled = excluded.is_enabled, config = excluded.config, updated_at = excluded.updated_at`,
-          [id, providerCode, providerName || providerCode, isEnabled ? 1 : 0, config ? JSON.stringify(config) : null, nowIso()]
-        );
-      } else {
-        await db.run(
-          `INSERT INTO platform_sms_providers (id, provider_code, provider_name, is_enabled, sender_id, config, daily_quota, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(provider_code) DO UPDATE SET provider_name = excluded.provider_name, is_enabled = excluded.is_enabled, sender_id = excluded.sender_id, config = excluded.config, daily_quota = excluded.daily_quota, updated_at = excluded.updated_at`,
-          [id, providerCode, providerName || providerCode, isEnabled ? 1 : 0, senderId || null, config ? JSON.stringify(config) : null, dailyQuota || 5000, nowIso()]
-        );
-      }
+      if (type !== 'sms') return res.status(400).json({ error: 'Only sms providers are supported' });
+      const id = `sms_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+      await db.run(
+        `INSERT INTO platform_sms_providers (id, provider_code, provider_name, is_enabled, sender_id, config, daily_quota, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(provider_code) DO UPDATE SET provider_name = excluded.provider_name, is_enabled = excluded.is_enabled, sender_id = excluded.sender_id, config = excluded.config, daily_quota = excluded.daily_quota, updated_at = excluded.updated_at`,
+        [id, providerCode, providerName || providerCode, isEnabled ? 1 : 0, senderId || null, config ? JSON.stringify(config) : null, dailyQuota || 5000, nowIso()]
+      );
       res.json({ data: { updated: true }, requestId: req.requestId });
     } catch (err) {
       next(err);

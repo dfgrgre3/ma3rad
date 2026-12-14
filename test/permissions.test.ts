@@ -273,15 +273,15 @@ test('permissions: reverse, expense mutation, and shift closing require their de
   try {
     AuthService.login(limited.username, 'test-password');
     assert.throws(() => new CustomerService().deletePayment('missing'), /customers\.payment\.reverse/);
-    assert.throws(() => new SalesService().deleteInvoicePayment('missing'), /customers\.payment\.reverse/);
-    assert.throws(() => new CashierService().updateExpense('missing', {
+    await assert.rejects(new SalesService().deleteInvoicePayment('missing'), /customers\.payment\.reverse/);
+    await assert.rejects(new CashierService().updateExpense('missing', {
       category: 'OTHER',
       amount: 1,
       description: 'Expense',
       paymentType: 'CASH',
     }), /cashier\.expense\.update/);
-    assert.throws(() => new CashierService().deleteExpense('missing'), /cashier\.expense\.delete/);
-    assert.throws(() => new CashierService().closeShift('missing', 0), /ui\.cashier\.cashier\.close_shift/);
+    await assert.rejects(new CashierService().deleteExpense('missing'), /cashier\.expense\.delete/);
+    await assert.rejects(new CashierService().closeShift('missing', 0), /ui\.cashier\.cashier\.close_shift/);
   } finally {
     AuthService.logout();
     loginAdmin();

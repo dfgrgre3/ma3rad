@@ -814,7 +814,7 @@ test('MRP material needs carry lead-time-aware order-by dates and create purchas
   assert.equal(need.neededBy, '2026-03-10');
   assert.equal(need.orderByDate, '2026-02-28');
 
-  const created = service.createPurchaseRequestsFromMrp({ priority: 'HIGH' });
+  const created = await service.createPurchaseRequestsFromMrp({ priority: 'HIGH' });
   assert.equal(created.length, 1);
   assert.ok(created[0].requestNumber);
   const pr = db.query<{ neededBy: string | null }>(

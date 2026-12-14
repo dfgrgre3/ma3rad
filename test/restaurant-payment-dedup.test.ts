@@ -35,8 +35,8 @@ test('duplicate electronic payment reference is rejected before any invoice is c
   );
 
   const service = new RestaurantService();
-  assert.throws(
-    () => service.billOrder('order_does_not_exist', 'CARD', {
+  await assert.rejects(
+    service.billOrder('order_does_not_exist', 'CARD', {
       payments: [{ method: 'CARD', amount: 100, reference: ref }],
     }),
     /مكرر|استُخدم بالفعل/

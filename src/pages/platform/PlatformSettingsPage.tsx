@@ -33,10 +33,10 @@ interface PlatformSettingsPageProps {
   currentUser: User;
 }
 
-type SettingsTab = 'identity' | 'legal' | 'communications' | 'payments' | 'network' | 'security' | 'backup' | 'password';
+type SettingsTab = 'identity' | 'legal' | 'communications' | 'billing' | 'network' | 'security' | 'backup' | 'password';
 
 /** Secrets are write-only: never round-trip stored values back to the server. */
-const SECRET_SETTING_KEYS = ['smtpPassword', 'smsApiKey', 'paymentApiKey'] as const;
+const SECRET_SETTING_KEYS = ['smtpPassword', 'smsApiKey'] as const;
 
 const toSettingsMap = (data: Record<string, string>): PlatformSettingsMap => {
   const map: PlatformSettingsMap = { ...data };
@@ -249,7 +249,7 @@ export const PlatformSettingsPage: React.FC<PlatformSettingsPageProps> = ({ curr
     { id: 'identity', label: 'الهوية والعام', icon: <Settings className="h-4 w-4" /> },
     { id: 'legal', label: 'البيانات القانونية والضريبية', icon: <Building2 className="h-4 w-4" /> },
     { id: 'communications', label: 'البريد وخوادم الرسائل', icon: <Mail className="h-4 w-4" /> },
-    { id: 'payments', label: 'الدفع والفوترة', icon: <CreditCard className="h-4 w-4" /> },
+    { id: 'billing', label: 'الفوترة', icon: <CreditCard className="h-4 w-4" /> },
     { id: 'network', label: 'النطاقات والـ API', icon: <Globe className="h-4 w-4" /> },
     { id: 'security', label: 'الأمان والتشفير و MFA', icon: <Lock className="h-4 w-4" /> },
     { id: 'backup', label: 'النسخ الاحتياطي والاستبقاء', icon: <Database className="h-4 w-4" /> },
@@ -260,7 +260,7 @@ export const PlatformSettingsPage: React.FC<PlatformSettingsPageProps> = ({ curr
     <div className="space-y-6">
       <PageHeader
         title="إعدادات المنصة المركزية"
-        description="إدارة الهوية القانونية، بوابات الدفع، خوادم الاتصالات، سياسات الأمان والتشفير من بيئة آمنة."
+        description="إدارة الهوية القانونية، خوادم الاتصالات، سياسات الأمان والتشفير من بيئة آمنة."
         icon={<Settings className="h-5 w-5 text-primary" />}
         actions={
           <div className="flex items-center gap-2">
@@ -533,52 +533,13 @@ export const PlatformSettingsPage: React.FC<PlatformSettingsPageProps> = ({ curr
         )}
 
         {/* 4. Payments & Billing */}
-        {activeTab === 'payments' && (
+        {activeTab === 'billing' && (
           <div className="space-y-6">
             <div>
-              <h3 className="text-sm font-bold text-ink">بوابات الدفع الإلكتروني وسياسات الفوترة</h3>
-              <p className="text-xs text-muted">إعداد التحصيل الآلي لاشتراكات وتجديدات تراخيص العملاء.</p>
+              <h3 className="text-sm font-bold text-ink">سياسات الفوترة</h3>
+              <p className="text-xs text-muted">إعدادات فوترة اشتراكات وتجديدات تراخيص العملاء.</p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <Field label="بوابة الدفع النشطة">
-                <select
-                  value={settings.paymentGateway || 'MANUAL'}
-                  onChange={(e) => setSettings({ ...settings, paymentGateway: e.target.value })}
-                  className={inputClass}
-                >
-                  <option value="FAWRY">Fawry Pay</option>
-                  <option value="STRIPE">Stripe Global</option>
-                  <option value="MOYASAR">Moyasar (مدى وفيزا)</option>
-                  <option value="MANUAL">تحويل بنكي ودفع يدوي فقط</option>
-                </select>
-              </Field>
-              <Field label="بيئة التشغيل (Payment Mode)">
-                <select
-                  value={settings.paymentMode || 'TEST'}
-                  onChange={(e) => setSettings({ ...settings, paymentMode: e.target.value })}
-                  className={inputClass}
-                >
-                  <option value="TEST">بيئة تجريبية (Sandbox / Test)</option>
-                  <option value="LIVE">بيئة إنتاجية حية (Live Production)</option>
-                </select>
-              </Field>
-              <Field label="معرف التاجر (Merchant ID)">
-                <input
-                  type="text"
-                  value={settings.paymentMerchantId || ''}
-                  onChange={(e) => setSettings({ ...settings, paymentMerchantId: e.target.value })}
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="المفتاح السري للبوابة (API Secret)">
-                <input
-                  type="password"
-                  value={settings.paymentApiKey || ''}
-                  onChange={(e) => setSettings({ ...settings, paymentApiKey: e.target.value })}
-                  className={inputClass}
-                  placeholder="اتركه فارغاً للإبقاء على الحالي"
-                />
-              </Field>
               <Field label="نسبة ضريبة القيمة المضافة الافتراضية (%)">
                 <input
                   type="number"

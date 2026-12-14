@@ -2389,7 +2389,7 @@ export function useRestaurantPos() {
     if (!receipt) return;
     setProcessing(true);
     try {
-      const invoice = salesService.voidInvoice(receipt.id, reason);
+      const invoice = await salesService.voidInvoice(receipt.id, reason);
       setReceipt(invoice as SalesInvoice & { items: any[] });
       toast.success(`تم إلغاء الفاتورة ${invoice.invoiceNumber}`);
       if (order) {

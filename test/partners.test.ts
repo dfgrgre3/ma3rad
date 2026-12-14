@@ -48,7 +48,7 @@ test('partner accounts preserve financial history, post balanced entries and rec
     capitalAmount: 800,
   });
   const cashier = new CashierService();
-  const shift = cashier.openShift('cr_main', admin.id, 0);
+  const shift = await cashier.openShift('cr_main', admin.id, 0);
 
   service.postTransaction({
     partnerId: primary.id,
@@ -117,7 +117,7 @@ test('partner accounts preserve financial history, post balanced entries and rec
   assert.equal(db.query<{ currentBalance: number }>(
     "SELECT current_balance / 100.0 AS currentBalance FROM cash_registers WHERE id = 'cr_main'"
   )[0].currentBalance, 725);
-  const closedShift = cashier.closeShift(shift.id, 725, 'partner transactions');
+  const closedShift = await cashier.closeShift(shift.id, 725, 'partner transactions');
   assert.equal(closedShift.expectedEndingCash, 725);
   assert.equal(closedShift.totalPartnerInflows, 1000);
   assert.equal(closedShift.totalPartnerOutflows, 275);

@@ -1,8 +1,8 @@
 import { round2 } from './financials';
 import type { MultiDimensionalReportFilters } from '../../../types/finance';
-import { FinanceEnterprisePart09 } from './FinanceEnterprisePart09';
+import { FinanceEnterprisePart08 } from './FinanceEnterprisePart08';
 
-export abstract class FinanceEnterprisePart10 extends FinanceEnterprisePart09 {
+export abstract class FinanceEnterprisePart10 extends FinanceEnterprisePart08 {
 public getMultiDimensionalPnL(filters: MultiDimensionalReportFilters = {}): {
     revenue: number;
     cogs: number;

@@ -356,8 +356,8 @@ test('discount policy: reason and one-discount-type rules are enforced when bill
   try {
     assert.equal(restaurantSettingsService.getDiscountPolicy().requireReason, true);
     const o = make();
-    assert.throws(() => restaurant.billOrder(o.id, 'CASH', { discountMinor: 100 }), /سبب الخصم/);
-    assert.throws(() => restaurant.billOrder(o.id, 'CASH', { discountMinor: 100, discountReason: 'ضيافة', couponCode: 'ANY' }), /الجمع بين الخصم/);
+    await assert.rejects(restaurant.billOrder(o.id, 'CASH', { discountMinor: 100 }), /سبب الخصم/);
+    await assert.rejects(restaurant.billOrder(o.id, 'CASH', { discountMinor: 100, discountReason: 'ضيافة', couponCode: 'ANY' }), /الجمع بين الخصم/);
   } finally {
     restaurantSettingsService.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.discountPolicy, null, ['restaurant.settings.manage', 'restaurant.manage']);
   }
@@ -412,7 +412,7 @@ test('billOrder applies ordered tax rules and stores the per-tax breakdown', asy
   user.securityKeySetupRequired = false;
   AuthService.setCurrentUser(user);
   const open = q(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [user.id])[0];
-  if (!open) new CashierService().openShift('cr_main', user.id, 0);
+  if (!open) await new CashierService().openShift('cr_main', user.id, 0);
   q(`INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2) VALUES ('stk_prod_ot_tax', 'wh_main', 'prod_ot', 100, 0)`);
   const restaurant = new RestaurantService();
   const item = new RestaurantMenuService().getMenuItems().find((m) => m.productId === 'prod_ot')!;
@@ -426,7 +426,7 @@ test('billOrder applies ordered tax rules and stores the per-tax breakdown', asy
     for (const i of o.items) { restaurant.updateKitchenStatus(i.id, 'PREPARING'); restaurant.updateKitchenStatus(i.id, 'READY'); restaurant.updateKitchenStatus(i.id, 'SERVED'); }
     const net = o.items.reduce((s, i) => s + i.lineTotal, 0);
     const service = Math.round(net * 10) / 100; // 10% service charge
-    const invoice = restaurant.billOrder(o.id, 'CASH', { taxPercentage: 14, serviceChargeMinor: Math.round(service * 100) });
+    const invoice = await restaurant.billOrder(o.id, 'CASH', { taxPercentage: 14, serviceChargeMinor: Math.round(service * 100) });
     const lines = restaurant.getInvoiceTaxLines(invoice.id);
     assert.deepEqual(lines.map((l) => l.id), ['vat', 'muni']);
     const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -451,7 +451,7 @@ test('loyalty points redeemed on a bill that fails before the invoice exists are
   const o = restaurant.createOrder({ serviceMode: 'COUNTER', customerId: 'cus_ot', warehouseId: 'wh_main', items: [{ productId: 'prod_ot', menuItemId: item.id, quantity: 1 }] });
   for (const i of o.items) { restaurant.updateKitchenStatus(i.id, 'PREPARING'); restaurant.updateKitchenStatus(i.id, 'READY'); restaurant.updateKitchenStatus(i.id, 'SERVED'); }
   // Tips are disabled by default → the bill fails after the points were redeemed.
-  assert.throws(() => restaurant.billOrder(o.id, 'CASH', { loyaltyRedemption: { points: 100 }, tipAmount: 5 }), /الإكرامية/);
+  await assert.rejects(restaurant.billOrder(o.id, 'CASH', { loyaltyRedemption: { points: 100 }, tipAmount: 5 }), /الإكرامية/);
   assert.equal(engagement.getLoyaltyBalance('cus_ot'), before);
 });
 
@@ -461,7 +461,7 @@ test('gift card redemption is part of the bill: balance drops with the invoice, 
   user.mustChangePassword = false;
   user.securityKeySetupRequired = false;
   AuthService.setCurrentUser(user);
-  if (!q(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [user.id])[0]) new CashierService().openShift('cr_main', user.id, 0);
+  if (!q(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [user.id])[0]) await new CashierService().openShift('cr_main', user.id, 0);
   q(`INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2) VALUES ('stk_prod_ot_gc', 'wh_main', 'prod_ot', 100, 0)`);
   const restaurant = new RestaurantService();
   const item = new RestaurantMenuService().getMenuItems().find((m) => m.productId === 'prod_ot')!;
@@ -476,11 +476,11 @@ test('gift card redemption is part of the bill: balance drops with the invoice, 
 
   // A failing bill (tips disabled) must not consume the card.
   const bad = make();
-  assert.throws(() => restaurant.billOrder(bad.id, 'MIXED', { giftCard: gift, payments: legs, tipAmount: 5 }), /الإكرامية/);
+  await assert.rejects(restaurant.billOrder(bad.id, 'MIXED', { giftCard: gift, payments: legs, tipAmount: 5 }), /الإكرامية/);
   assert.equal(restaurant.lookupGiftCard(card.code)!.balance, 40);
 
   const ok = make();
-  const invoice = restaurant.billOrder(ok.id, 'MIXED', { giftCard: gift, payments: legs });
+  const invoice = await restaurant.billOrder(ok.id, 'MIXED', { giftCard: gift, payments: legs });
   assert.ok(invoice.id);
   assert.equal(restaurant.lookupGiftCard(card.code)!.balance, 10);
   const txn = restaurant.getGiftCardTransactions(card.id).find((t: any) => t.type === 'REDEEM');

@@ -399,16 +399,35 @@ export class CentralAuditService {
     );
 
     let lastKnownHash = 'GENESIS_ZERO_HASH_00000000000000000000000000000000';
+    // Retention archives the chain prefix; when the ledger holds checkpoints
+    // the first surviving link must match one exactly. Without any recorded
+    // archive the historical first-row exemption is preserved (legacy rows
+    // may predate hash chaining altogether).
+    const archiveCheckpoints = new Set<string>();
+    try {
+      for (const row of this.db.query<{ h: string }>(
+        `SELECT chain_checkpoint_hash AS h FROM platform_audit_retention_archives
+         WHERE chain_checkpoint_hash IS NOT NULL`,
+      )) archiveCheckpoints.add(row.h);
+    } catch { /* ledger predates migration 428 — no checkpoints recorded */ }
 
+    let isFirstRow = true;
     for (const row of rows) {
       const prevHash = row.prevHash ?? row.prev_hash;
       const recordHash = row.recordHash ?? row.record_hash;
-      if (prevHash && prevHash !== lastKnownHash && lastKnownHash !== 'GENESIS_ZERO_HASH_00000000000000000000000000000000') {
-        return { isValid: false, checkedCount: rows.length, brokenAtId: String(row.id) };
+      if (prevHash && prevHash !== lastKnownHash) {
+        const atArchiveBoundary = isFirstRow && archiveCheckpoints.has(prevHash);
+        const legacyGenesisExemption = isFirstRow
+          && lastKnownHash === 'GENESIS_ZERO_HASH_00000000000000000000000000000000'
+          && archiveCheckpoints.size === 0;
+        if (!atArchiveBoundary && !legacyGenesisExemption) {
+          return { isValid: false, checkedCount: rows.length, brokenAtId: String(row.id) };
+        }
       }
       if (recordHash) {
         lastKnownHash = recordHash;
       }
+      isFirstRow = false;
     }
 
     return { isValid: true, checkedCount: rows.length };

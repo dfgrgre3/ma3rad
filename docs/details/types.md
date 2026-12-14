@@ -131,7 +131,7 @@
 - **المحتوى:** `BudgetItem` بند الموازنة بحساباته، `CashForecastItem` عنصر التدفق النقدي المتوقع.
 
 ### `src/types/finance/banking.ts`
-- **المحتوى:** `CashForecastDaySummary` ملخص يومي للتنبؤ النقدي، `PaymentGateway`/`PaymentGatewaySettlement` بوابات الدفع والتسويات، `Currency` عملة متعددة الأبعاد، `MultiDimensionalReportFilters` فلاتر التقارير متعددة الأبعاد.
+- **المحتوى:** `CashForecastDaySummary` ملخص يومي للتنبؤ النقدي، `Currency` عملة متعددة الأبعاد، `MultiDimensionalReportFilters` فلاتر التقارير متعددة الأبعاد.
 
 ---
 

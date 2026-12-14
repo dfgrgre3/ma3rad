@@ -191,10 +191,6 @@ export const BUSINESS_TERMINOLOGY = {
     label: 'حساب بنكي جديد',
     description: 'نص زر إضافة حساب بنكي أو خزينة جديدة.',
   },
-  'actions.newPaymentGateway': {
-    label: 'بوابة دفع جديدة',
-    description: 'نص زر إضافة بوابة أو ماكينة دفع إلكتروني.',
-  },
   'actions.newCostCenter': {
     label: 'مركز تكلفة جديد',
     description: 'نص زر إضافة مركز تكلفة جديد.',

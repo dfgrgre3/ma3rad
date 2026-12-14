@@ -1,4 +1,4 @@
-// Integration endpoints: outbound webhooks and payment/SMS provider config.
+// Integration endpoints: outbound webhooks and SMS provider config.
 import type { PlatformAdminApiCore } from './core';
 import { CentralApiError, safeJsonArray } from './core';
 import type {
@@ -19,7 +19,7 @@ export interface IntegrationApi {
   testWebhook(this: PlatformAdminApiCore, id: string): Promise<{ webhookId: string; url: string; status: string; httpStatus?: number | null; error?: string | null; sentAt: string }>;
   listIntegrationProviders(this: PlatformAdminApiCore): Promise<CentralIntegrationProviders>;
   updateIntegrationProvider(this: PlatformAdminApiCore, input: {
-    type: 'payment' | 'sms';
+    type: 'sms';
     providerCode: string;
     providerName?: string;
     isEnabled?: boolean;
@@ -115,11 +115,11 @@ export function createIntegrationApi(): IntegrationApi {
         method: 'GET',
       });
       if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
-      return envelope.data || { payments: [], sms: [] };
+      return envelope.data || { sms: [] };
     },
 
     async updateIntegrationProvider(this: PlatformAdminApiCore, input: {
-      type: 'payment' | 'sms';
+      type: 'sms';
       providerCode: string;
       providerName?: string;
       isEnabled?: boolean;

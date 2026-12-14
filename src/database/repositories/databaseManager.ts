@@ -32,6 +32,7 @@ import {
   saveToStorage,
   scheduleDebouncedSave,
 } from './databaseManager/persistence';
+import { runRetentionPrune, type RetentionResult } from './databaseManager/retention';
 import {
   getQueryCacheStats,
   getQueryStats,
@@ -246,6 +247,7 @@ export class DatabaseManager {
     encryption?: 'encrypted-at-rest' | 'plaintext' | 'file-encrypted' | 'unknown';
     error?: string;
     code?: string;
+    snapshotBytes?: number;
   } {
     return getPersistenceStatus(this);
   }
@@ -269,6 +271,16 @@ export class DatabaseManager {
   /** Credential-free copy for LAN client replicas. */
   public exportReplicaSnapshot(): Uint8Array {
     return exportReplicaSnapshotBytes(this);
+  }
+
+  /**
+   * Prunes expired operational rows (ended sessions, old login history,
+   * acknowledged sync events) and VACUUMs when free pages warrant it, so
+   * full-database snapshots shrink. Also runs automatically, throttled to
+   * daily, from the idle save path. No-op on LAN replicas and in the worker.
+   */
+  public runRetentionPrune(): Promise<RetentionResult> {
+    return runRetentionPrune(this);
   }
 
   /**

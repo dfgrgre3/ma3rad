@@ -26,7 +26,7 @@ async function boot() {
   AuthService.setCurrentUser(user);
   ModuleRegistryService.setEnabledModules([...MODULE_IDS], user, 'restaurant kitchen operations test');
   if (!q(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [user.id]).length) {
-    new CashierService().openShift('cr_main', user.id, 0);
+    await new CashierService().openShift('cr_main', user.id, 0);
   }
   return manager;
 }
@@ -271,7 +271,7 @@ test('the missing-consumption leak flags billing-deductible dishes and never the
   runKitchen(restaurant, billedService.id, 'PREPARING');
   runKitchen(restaurant, billedService.id, 'READY');
   runKitchen(restaurant, billedService.id, 'SERVED');
-  restaurant.billOrder(billedService.id, 'CASH');
+  await restaurant.billOrder(billedService.id, 'CASH');
 
   // A billed manufactured dish: it consumes through its production order, not the
   // billing-time recipe deduction, so it must never be flagged as missing.
@@ -279,7 +279,7 @@ test('the missing-consumption leak flags billing-deductible dishes and never the
   runKitchen(restaurant, billedMade.id, 'PREPARING');
   runKitchen(restaurant, billedMade.id, 'READY');
   runKitchen(restaurant, billedMade.id, 'SERVED');
-  restaurant.billOrder(billedMade.id, 'CASH');
+  await restaurant.billOrder(billedMade.id, 'CASH');
   assert.equal(
     q(`SELECT id FROM restaurant_recipe_consumptions WHERE order_id = ?`, [billedMade.id]).length, 0,
     'a produced dish has no billing-time consumption row by design'

@@ -9,8 +9,6 @@ import type {
   CostCenter,
   Budget,
   CashForecastDaySummary,
-  PaymentGateway,
-  PaymentGatewaySettlement,
   MultiDimensionalReportFilters,
 } from '../../../types/finance';
 import { BranchAccessService } from '../auth/BranchAccessService';
@@ -111,22 +109,6 @@ export abstract class FinanceEnterpriseContract01 {
       totalExpectedOutflow: number;
       days: CashForecastDaySummary[];
     };
-
-  public abstract getPaymentGateways(): PaymentGateway[];
-
-  public abstract savePaymentGateway(input: Partial<PaymentGateway> & { name: string; providerCode: string; glAccountId: string }): string;
-
-  public abstract getPaymentGatewaySettlements(): PaymentGatewaySettlement[];
-
-  public abstract recordGatewaySettlement(input: {
-      gatewayId: string;
-      settlementDate: string;
-      grossAmount: number;
-      commissionAmount: number;
-      taxDeduction?: number;
-      bankAccountId: string;
-      notes?: string;
-    }): string;
 
   public abstract getMultiDimensionalPnL(filters: MultiDimensionalReportFilters): {
       revenue: number;
