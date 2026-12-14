@@ -64,7 +64,7 @@ import { ManufacturingService } from '../manufacturing/ManufacturingService';
 import { QmsService } from '../operations/QmsService';
 import { QmsLabService, QmsAuditService } from '../operations/QmsLabAuditService';
 import { QualityHubService } from '../operations/QualityHubService';
-import { QMS_LAN_OPS, QMS_LAB_LAN_OPS, QMS_AUDIT_LAN_OPS, QUALITY_HUB_LAN_OPS } from '../operations/qmsLanOps';
+import { QMS_LAN_OPS, QMS_ASYNC_OPS, QMS_LAB_LAN_OPS, QMS_AUDIT_LAN_OPS, QUALITY_HUB_LAN_OPS } from '../operations/qmsLanOps';
 import { FacilityManagementService } from '../operations/FacilityManagementService';
 import { FacilityCleaningService } from '../operations/FacilityCleaningService';
 import { FacilityPredictiveMaintenanceService } from '../operations/FacilityPredictiveMaintenanceService';
@@ -77,9 +77,9 @@ import { LogisticsService } from '../operations/LogisticsService';
 import { MaintenanceHubService } from '../operations/MaintenanceHubService';
 import { OPERATIONS_SHIFT_LAN_OPS, LOGISTICS_LAN_OPS, OPERATIONS_CORE_LAN_OPS, MAINTENANCE_HUB_LAN_OPS } from '../operations/operationsLanOps';
 import { CmmsService } from '../operations/CmmsService';
-import { CMMS_LAN_OPS } from '../operations/cmmsLanOps';
+import { CMMS_LAN_OPS, CMMS_ASYNC_OPS } from '../operations/cmmsLanOps';
 import { MANUFACTURING_ASYNC_OPS, MANUFACTURING_LAN_OPS, FORECAST_LAN_OPS, WORK_INSTRUCTION_LAN_OPS } from '../manufacturing/manufacturingLanOps';
-import { CASHIER_LAN_OPS, FINANCE_EXTRAS_LAN_OPS, INSTALLMENT_LAN_OPS, FINANCE_ENTERPRISE_LAN_OPS, CALENDAR_LAN_OPS, INTERCOMPANY_LAN_OPS } from '../finance/financeLanOps';
+import { CASHIER_LAN_OPS, FINANCE_EXTRAS_LAN_OPS, FINANCE_EXTRAS_ASYNC_OPS, INSTALLMENT_LAN_OPS, FINANCE_ENTERPRISE_LAN_OPS, FINANCE_ENTERPRISE_ASYNC_OPS, CALENDAR_LAN_OPS, INTERCOMPANY_LAN_OPS } from '../finance/financeLanOps';
 import { FinancialCalendarEventsService } from '../finance/FinancialCalendarEventsService';
 import { IntercompanyService } from '../finance/IntercompanyService';
 import { EmployeeService } from '../hr/EmployeeService';
@@ -255,7 +255,15 @@ function asyncMutation<A, R>(name: string, entity: string, run: (args: A, ctx: L
     const key = `${ctx.device.id}:${name}:${env.idempotencyKey}`;
     const replay = readReplay(key);
     if (replay.found) return replay.value;
-    const result = await runAsActorAsync(actorUserId, () => run(env.args as A, ctx));
+    let result: R;
+    try {
+      result = await runAsActorAsync(actorUserId, () => run(env.args as A, ctx));
+    } catch (error) {
+      // sql.js throws raw strings; normalise so callers always receive an
+      // Error with a message (the sync mutation path gets this via
+      // executeTransaction's toAppError wrapping).
+      throw error instanceof Error ? error : new Error(String(error));
+    }
     DatabaseManager.getInstance().run(
       'INSERT INTO lan_idempotency (key, operation, device_id, result_json, created_at) VALUES (?,?,?,?,?)',
       [key, name, ctx.device.id, JSON.stringify(result ?? null), new Date().toISOString()],
@@ -320,8 +328,8 @@ export function registerSalesLanOperations(): void {
     return new RestaurantService().billOrder(orderId as string, paymentType as never, options as never);
   });
   for (const method of RESTAURANT_LAN_OPS) {
-    // updateKitchenStatus awaits the recipe-production link (durable manufacturing calls).
-    if (method === 'updateKitchenStatus') {
+    // updateKitchenStatus/voidOrderItem await the recipe-production link (durable manufacturing calls).
+    if (method === 'updateKitchenStatus' || method === 'voidOrderItem') {
       asyncForward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
     } else {
       forward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
@@ -352,25 +360,25 @@ export function registerSalesLanOperations(): void {
   asyncForward('sales.deleteInvoicePayment', 'sales_invoice', () => new SalesService(), 'deleteInvoicePayment');
   asyncForward('sales.recordCustomerPaymentAllocations', 'sales_invoice', () => new SalesService(), 'recordCustomerPaymentAllocations');
   asyncForward('sales.exchangeSale', 'sales_return', () => new SalesService(), 'exchangeSale');
-  forward('inventory.createAdjustment', 'inventory', () => new InventoryService(), 'createAdjustment');
-  forward('inventory.createTransferRequest', 'inventory', () => new InventoryService(), 'createTransferRequest');
-  forward('inventory.submitTransferDraft', 'inventory', () => new InventoryService(), 'submitTransferDraft');
-  forward('inventory.approveTransfer', 'inventory', () => new InventoryService(), 'approveTransfer');
-  forward('inventory.prepareTransfer', 'inventory', () => new InventoryService(), 'prepareTransfer');
-  forward('inventory.dispatchTransfer', 'inventory', () => new InventoryService(), 'dispatchTransfer');
-  forward('inventory.receiveTransfer', 'inventory', () => new InventoryService(), 'receiveTransfer');
-  forward('inventory.rejectTransfer', 'inventory', () => new InventoryService(), 'rejectTransfer');
+  asyncForward('inventory.createAdjustment', 'inventory', () => new InventoryService(), 'createAdjustment');
+  asyncForward('inventory.createTransferRequest', 'inventory', () => new InventoryService(), 'createTransferRequest');
+  asyncForward('inventory.submitTransferDraft', 'inventory', () => new InventoryService(), 'submitTransferDraft');
+  asyncForward('inventory.approveTransfer', 'inventory', () => new InventoryService(), 'approveTransfer');
+  asyncForward('inventory.prepareTransfer', 'inventory', () => new InventoryService(), 'prepareTransfer');
+  asyncForward('inventory.dispatchTransfer', 'inventory', () => new InventoryService(), 'dispatchTransfer');
+  asyncForward('inventory.receiveTransfer', 'inventory', () => new InventoryService(), 'receiveTransfer');
+  asyncForward('inventory.rejectTransfer', 'inventory', () => new InventoryService(), 'rejectTransfer');
   asyncForward('purchases.createPurchase', 'purchase', () => new PurchaseService(), 'createPurchase');
   asyncForward('purchases.recordPayment', 'purchase', () => new PurchaseService(), 'recordPayment');
   asyncForward('purchases.deletePurchase', 'purchase', () => new PurchaseService(), 'deletePurchase');
   asyncForward('customers.recordPayment', 'customer', () => new CustomerService(), 'recordPayment');
   asyncForward('suppliers.recordPayment', 'supplier', () => new SupplierService(), 'recordPayment');
-  forward('customers.createCustomer', 'customer', () => new CustomerService(), 'createCustomer');
-  forward('customers.updateCustomer', 'customer', () => new CustomerService(), 'updateCustomer');
-  forward('suppliers.createSupplier', 'supplier', () => new SupplierService(), 'createSupplier');
-  forward('suppliers.updateSupplier', 'supplier', () => new SupplierService(), 'updateSupplier');
+  asyncForward('customers.createCustomer', 'customer', () => new CustomerService(), 'createCustomer');
+  asyncForward('customers.updateCustomer', 'customer', () => new CustomerService(), 'updateCustomer');
+  asyncForward('suppliers.createSupplier', 'supplier', () => new SupplierService(), 'createSupplier');
+  asyncForward('suppliers.updateSupplier', 'supplier', () => new SupplierService(), 'updateSupplier');
   asyncForward('procurement.createGoodsReceipt', 'goods_receipt', () => new ProcurementService(), 'createGoodsReceipt');
-  forward('customers.deleteCustomer', 'customer', () => new CustomerService(), 'deleteCustomer');
+  asyncForward('customers.deleteCustomer', 'customer', () => new CustomerService(), 'deleteCustomer');
 
   // Product catalogue (products table is Host-owned).
   forward('products.createProduct', 'product', () => new ProductService(), 'createProduct');
@@ -449,9 +457,19 @@ export function registerSalesLanOperations(): void {
     }
   }
   for (const method of CMMS_LAN_OPS) {
-    forward(`cmms.${method}`, 'cmms', () => new CmmsService(), method);
+    if ((CMMS_ASYNC_OPS as readonly string[]).includes(method)) {
+      asyncForward(`cmms.${method}`, 'cmms', () => new CmmsService(), method);
+    } else {
+      forward(`cmms.${method}`, 'cmms', () => new CmmsService(), method);
+    }
   }
-  for (const method of QMS_LAN_OPS) forward(`qms.${method}`, 'qms', () => new QmsService(), method);
+  for (const method of QMS_LAN_OPS) {
+    if ((QMS_ASYNC_OPS as readonly string[]).includes(method)) {
+      asyncForward(`qms.${method}`, 'qms', () => new QmsService(), method);
+    } else {
+      forward(`qms.${method}`, 'qms', () => new QmsService(), method);
+    }
+  }
   for (const method of QMS_LAB_LAN_OPS) forward(`qmsLab.${method}`, 'qms', () => new QmsLabService(), method);
   for (const method of QMS_AUDIT_LAN_OPS) forward(`qmsAudit.${method}`, 'qms', () => new QmsAuditService(), method);
   for (const method of QUALITY_HUB_LAN_OPS) forward(`qualityHub.${method}`, 'quality_hub', () => new QualityHubService(), method);
@@ -483,12 +501,30 @@ export function registerSalesLanOperations(): void {
   for (const method of RESTAURANT_HACCP_LAN_OPS) forward(`restaurantHaccp.${method}`, 'restaurant_haccp', () => new RestaurantHaccpService(), method);
   for (const method of RESTAURANT_FOOD_SAFETY_LAN_OPS) forward(`restaurantFoodSafety.${method}`, 'restaurant_haccp', () => new RestaurantFoodSafetyService(), method);
   for (const method of RESTAURANT_EQUIPMENT_LAN_OPS) forward(`restaurantEquipment.${method}`, 'restaurant_haccp', () => new RestaurantEquipmentService(), method);
-  for (const method of RESTAURANT_STOCK_CONTROL_LAN_OPS) forward(`restaurantStockControl.${method}`, 'restaurant_stock_control', () => new RestaurantStockControlService(), method);
+  for (const method of RESTAURANT_STOCK_CONTROL_LAN_OPS) {
+    if (method === 'approveCount') {
+      asyncForward(`restaurantStockControl.${method}`, 'restaurant_stock_control', () => new RestaurantStockControlService(), method);
+    } else {
+      forward(`restaurantStockControl.${method}`, 'restaurant_stock_control', () => new RestaurantStockControlService(), method);
+    }
+  }
   for (const method of RESTAURANT_PURCHASING_LAN_OPS) asyncForward(`restaurantPurchasing.${method}`, 'restaurant_purchasing', () => new RestaurantPurchasingService(), method);
   for (const method of RESTAURANT_WASTE_LAN_OPS) asyncForward(`restaurantWaste.${method}`, 'restaurant_waste', () => new RestaurantWasteService(), method);
-  for (const method of RESTAURANT_CRM_LAN_OPS) forward(`restaurantCrm.${method}`, 'restaurant_customer', () => new RestaurantCrmService(), method);
+  for (const method of RESTAURANT_CRM_LAN_OPS) {
+    if (method === 'createCustomer' || method === 'updateCustomer' || method === 'setCustomerActive') {
+      asyncForward(`restaurantCrm.${method}`, 'restaurant_customer', () => new RestaurantCrmService(), method);
+    } else {
+      forward(`restaurantCrm.${method}`, 'restaurant_customer', () => new RestaurantCrmService(), method);
+    }
+  }
   for (const method of RESTAURANT_ENGAGEMENT_LAN_OPS) forward(`restaurantEngagement.${method}`, 'restaurant_loyalty', () => new RestaurantEngagementService(), method);
-  for (const method of RESTAURANT_DELIVERY_LAN_OPS) forward(`restaurantDelivery.${method}`, 'restaurant_delivery', () => new RestaurantDeliveryService(), method);
+  for (const method of RESTAURANT_DELIVERY_LAN_OPS) {
+    if (method === 'updateDeliveryStatus') {
+      asyncForward(`restaurantDelivery.${method}`, 'restaurant_delivery', () => new RestaurantDeliveryService(), method);
+    } else {
+      forward(`restaurantDelivery.${method}`, 'restaurant_delivery', () => new RestaurantDeliveryService(), method);
+    }
+  }
   for (const method of RESTAURANT_SUPPLIER_CONTRACT_LAN_OPS) forward(`restaurantSupplierContract.${method}`, 'restaurantSupplierContract', () => new RestaurantSupplierContractService(), method);
   for (const method of RESTAURANT_TASK_LAN_OPS) forward(`restaurantTask.${method}`, 'restaurantTask', () => new RestaurantTaskService(), method);
   for (const method of RESTAURANT_PRINT_FAILURE_LAN_OPS) forward(`restaurantPrintFailure.${method}`, 'restaurantPrintFailure', () => new RestaurantPrintFailureService(), method);
@@ -502,12 +538,8 @@ export function registerSalesLanOperations(): void {
     asyncForward(`cashier.${method}`, 'cash_shift', () => new CashierService(), method);
   }
   for (const method of CALENDAR_LAN_OPS) {
-    // recordPayment awaits the durable sales-payment path.
-    if (method === 'recordPayment') {
-      asyncForward(`financialCalendar.${method}`, 'financial_calendar', () => new FinancialCalendarEventsService(), method);
-    } else {
-      forward(`financialCalendar.${method}`, 'financial_calendar', () => new FinancialCalendarEventsService(), method);
-    }
+    // All calendar writes run their own durable transaction now.
+    asyncForward(`financialCalendar.${method}`, 'financial_calendar', () => new FinancialCalendarEventsService(), method);
   }
   for (const method of INTERCOMPANY_LAN_OPS) {
     forward(`intercompany.${method}`, 'intercompany', () => new IntercompanyService(), method);
@@ -519,7 +551,7 @@ export function registerSalesLanOperations(): void {
     forward(`attendance.${method}`, 'attendance', () => AttendanceService, method);
   }
   for (const method of LEAVE_LAN_OPS) {
-    forward(`leave.${method}`, 'leave', () => new LeaveService(), method);
+    asyncForward(`leave.${method}`, 'leave', () => new LeaveService(), method);
   }
   for (const method of HR_DISCIPLINE_LAN_OPS) {
     forward(`hrDiscipline.${method}`, 'hr_discipline', () => HrDisciplineService, method);
@@ -546,7 +578,11 @@ export function registerSalesLanOperations(): void {
     forward(`recruitment.${method}`, 'recruitment', () => new RecruitmentService(), method);
   }
   for (const method of HR_CLEARANCE_LAN_OPS) {
-    forward(`hrClearance.${method}`, 'hr_clearance', () => EmployeeClearanceService, method);
+    if (method === 'createEmployeeClearance') {
+      asyncForward(`hrClearance.${method}`, 'hr_clearance', () => EmployeeClearanceService, method);
+    } else {
+      forward(`hrClearance.${method}`, 'hr_clearance', () => EmployeeClearanceService, method);
+    }
   }
   for (const method of HR_MOVEMENTS_LAN_OPS) {
     forward(`hrMovements.${method}`, 'hr_movement', () => HrMovementsService, method);
@@ -555,7 +591,7 @@ export function registerSalesLanOperations(): void {
     forward(`hrHse.${method}`, 'hr_hse', () => HrHseService, method);
   }
   for (const method of HR_SOCIAL_INSURANCE_LAN_OPS) {
-    forward(`hrSocialInsurance.${method}`, 'hr_social_insurance', () => PayrollSocialInsuranceService, method);
+    asyncForward(`hrSocialInsurance.${method}`, 'hr_social_insurance', () => PayrollSocialInsuranceService, method);
   }
   for (const method of HR_REPORTS_LAN_OPS) {
     forward(`hrReports.${method}`, 'hr_report', () => HrReportsService, method);
@@ -589,10 +625,18 @@ export function registerSalesLanOperations(): void {
     asyncForward(`installments.${method}`, 'installment', () => new InstallmentService(), method);
   }
   for (const method of FINANCE_EXTRAS_LAN_OPS) {
-    forward(`financeExtras.${method}`, 'finance_extras', () => new FinanceExtrasService(), method);
+    if ((FINANCE_EXTRAS_ASYNC_OPS as readonly string[]).includes(method)) {
+      asyncForward(`financeExtras.${method}`, 'finance_extras', () => new FinanceExtrasService(), method);
+    } else {
+      forward(`financeExtras.${method}`, 'finance_extras', () => new FinanceExtrasService(), method);
+    }
   }
   for (const method of FINANCE_ENTERPRISE_LAN_OPS) {
-    forward(`financeEnterprise.${method}`, 'cheque', () => new FinanceEnterpriseService(), method);
+    if ((FINANCE_ENTERPRISE_ASYNC_OPS as readonly string[]).includes(method)) {
+      asyncForward(`financeEnterprise.${method}`, 'cheque', () => new FinanceEnterpriseService(), method);
+    } else {
+      forward(`financeEnterprise.${method}`, 'cheque', () => new FinanceEnterpriseService(), method);
+    }
   }
   for (const method of FORECAST_LAN_OPS) {
     forward(`manufacturingForecast.${method}`, 'manufacturing', () => new DemandForecastService(), method);

@@ -366,8 +366,9 @@ export const ProductsView: React.FC = React.memo(() => {
     }));
   };
 
-  const handleSaveStock = () => {
+  const handleSaveStock = async () => {
     if (!stockProduct) return;
+    const product = stockProduct;
     const rows = stockRows.filter((r) => r.addBoxes > 0);
     if (rows.length === 0) {
       toast.warning(pc.stockQtyWarning);
@@ -375,19 +376,20 @@ export const ProductsView: React.FC = React.memo(() => {
     }
     setStockSaving(true);
     try {
-      const metersPerBox = stockProduct.metersPerBox || 0;
-      const adjustmentIds = rows.map((row) => {
-        const quantity = stockProduct.productType === 'GENERAL'
+      const metersPerBox = product.metersPerBox || 0;
+      const adjustmentIds: string[] = [];
+      for (const row of rows) {
+        const quantity = product.productType === 'GENERAL'
           ? row.addBoxes
           : metersPerBox > 0 ? row.addBoxes * metersPerBox : row.addBoxes;
-        return inventoryService.createAdjustment({
-          productId: stockProduct.id,
+        adjustmentIds.push(await inventoryService.createAdjustment({
+          productId: product.id,
           warehouseId: row.warehouseId,
           type: 'ADD',
           quantity: round(quantity, 3),
           reason: stockReason || pc.stockAddReason,
-        });
-      });
+        }));
+      }
       setStockProduct(null);
       loadProducts();
       loadStats();

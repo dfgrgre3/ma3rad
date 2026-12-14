@@ -300,7 +300,7 @@ export class FinancialCalendarEventsService {
     };
   }
 
-  public saveEvent(input: FinancialCalendarEventInput, eventId?: string): string {
+  public async saveEvent(input: FinancialCalendarEventInput, eventId?: string): Promise<string> {
     const { actor, branchId, companyId } = this.context(true);
     this.validateInput(input);
     const id = eventId || `fce_${uuidv4()}`;
@@ -317,7 +317,7 @@ export class FinancialCalendarEventsService {
       throw new Error('لا يمكن تخفيض مبلغ الحدث إلى أقل من المبلغ المدفوع أو المحصل.');
     }
 
-    this.db.executeFinancialTransaction((tx) => {
+    return this.db.executeDurableTransaction(async (tx) => {
       if (existing) {
         tx.run(`
           UPDATE financial_calendar_events
@@ -348,8 +348,8 @@ export class FinancialCalendarEventsService {
         ]);
       }
       this.writeAudit(tx, id, existing ? 'UPDATE' : 'CREATE', JSON.stringify(input), actor.id);
+      return id;
     });
-    return id;
   }
 
   public async recordPayment(input: {
@@ -371,19 +371,19 @@ export class FinancialCalendarEventsService {
     }
     const { branchId, companyId } = this.context(true);
     const reference = input.reference?.trim() || null;
-    const event = this.db.query<any>(`
+    const event = (await this.db.queryAsync<any>(`
       SELECT id, event_type AS eventType, amount / 100.0 AS amount, paid_amount / 100.0 AS paidAmount, status
       FROM financial_calendar_events
       WHERE id = ? AND branch_id = ? AND company_id = ?
-    `, [input.eventId, branchId, companyId])[0];
+    `, [input.eventId, branchId, companyId]))[0];
     if (!event) throw new Error('الحدث المالي غير موجود أو خارج نطاق الفرع الحالي.');
     if (event.status === 'CANCELLED') throw new Error('لا يمكن تسجيل دفعة لحدث ملغي.');
     const paidAmount = round2(Number(event.paidAmount) + input.amount);
     if (paidAmount > round2(Number(event.amount))) throw new Error('مبلغ الدفعة يتجاوز الرصيد المستحق.');
-    if (reference && this.db.query(
+    if (reference && (await this.db.queryAsync(
       'SELECT id FROM financial_calendar_payments WHERE company_id = ? AND reference = ?',
       [companyId, reference]
-    ).length) {
+    )).length) {
       throw new Error('رقم المرجع مستخدم في عملية مالية أخرى.');
     }
 
@@ -391,7 +391,7 @@ export class FinancialCalendarEventsService {
     const eventStatus = paidAmount >= Number(event.amount)
       ? (INCOME_TYPES.includes(event.eventType) ? 'COLLECTED' : 'PAID')
       : (INCOME_TYPES.includes(event.eventType) ? 'PARTIALLY_COLLECTED' : 'PARTIALLY_PAID');
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(`
         INSERT INTO financial_calendar_payments
           (id, event_id, company_id, amount, payment_date, reference, notes, created_by)
@@ -410,10 +410,10 @@ export class FinancialCalendarEventsService {
     });
   }
 
-  public reschedule(eventId: string, dueDate: string): void {
+  public async reschedule(eventId: string, dueDate: string): Promise<void> {
     const { actor, branchId, companyId } = this.context(true);
     if (!isValidDate(dueDate)) throw new Error('تاريخ الاستحقاق غير صحيح.');
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       const event = tx.query<any>(
         'SELECT id, status, due_date AS dueDate FROM financial_calendar_events WHERE id = ? AND branch_id = ? AND company_id = ?',
         [eventId, branchId, companyId]
@@ -426,9 +426,9 @@ export class FinancialCalendarEventsService {
     });
   }
 
-  public cancelEvent(eventId: string): void {
+  public async cancelEvent(eventId: string): Promise<void> {
     const { actor, branchId, companyId } = this.context(true);
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       const event = tx.query<any>(
         'SELECT id, status FROM financial_calendar_events WHERE id = ? AND branch_id = ? AND company_id = ?',
         [eventId, branchId, companyId]
@@ -441,14 +441,14 @@ export class FinancialCalendarEventsService {
     });
   }
 
-  public addAttachment(eventId: string, input: { fileName: string; mimeType: string; dataUrl: string }): void {
+  public async addAttachment(eventId: string, input: { fileName: string; mimeType: string; dataUrl: string }): Promise<void> {
     const { actor, branchId } = this.context(true);
     if (!input.fileName.trim() || !input.dataUrl.startsWith('data:')) throw new Error('الملف المرفق غير صالح.');
     if (input.dataUrl.length > 7_000_000) throw new Error('حجم الملف يتجاوز الحد المسموح (5 ميجابايت).');
     const allowedMime = /^image\/(jpeg|png|gif|webp)$|^application\/pdf$|^application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet)$/;
     if (!allowedMime.test(input.mimeType)) throw new Error('نوع الملف غير مدعوم. أرفق صورة أو ملف PDF أو Excel أو Word.');
     const id = `fca_${uuidv4()}`;
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       const event = tx.query<{ id: string; status: string }>(
         'SELECT id, status FROM financial_calendar_events WHERE id = ? AND branch_id = ?',
         [eventId, branchId]
@@ -670,11 +670,11 @@ export class FinancialCalendarEventsService {
     const reference = input.reference?.trim() || `FINCAL-${uuidv4()}`;
     if (source.type === 'INSTALLMENT') {
       PermissionService.require(AuthService.getCurrentUser(), 'ui.finance.installments.manage');
-      const row = this.db.query<{ remainingAmount: number; branchId: string }>(`
+      const row = (await this.db.queryAsync<{ remainingAmount: number; branchId: string }>(`
         SELECT i.remaining_amount / 100.0 AS remainingAmount, ip.branch_id AS branchId
         FROM installments i JOIN installment_plans ip ON ip.id = i.plan_id
         WHERE i.id = ? AND ip.status IN ('ACTIVE', 'DEFAULTED')
-      `, [source.id])[0];
+      `, [source.id]))[0];
       if (!row || row.branchId !== this.branchAccess.getCurrentBranchId()) throw new Error('القسط غير موجود أو خارج نطاق الفرع الحالي.');
       if (round2(input.amount) > round2(Number(row.remainingAmount))) throw new Error('مبلغ التحصيل يتجاوز الرصيد المستحق على القسط.');
       if (paymentType !== 'CASH') throw new Error('تسجيل الأقساط من التقويم يدعم السداد النقدي فقط؛ استخدم صفحة الأقساط لطرق الدفع الأخرى.');
@@ -683,12 +683,12 @@ export class FinancialCalendarEventsService {
     }
     if (source.type === 'SALES_INVOICE') {
       PermissionService.require(AuthService.getCurrentUser(), 'ui.customers.detail.payment');
-      const invoice = this.db.query<{ remainingAmount: number }>(`
+      const invoice = (await this.db.queryAsync<{ remainingAmount: number }>(`
         SELECT si.remaining_amount / 100.0 AS remainingAmount
         FROM sales_invoices si JOIN warehouses w ON w.id = si.warehouse_id
         WHERE si.id = ? AND COALESCE(si.branch_id, w.branch_id) = ?
           AND si.invoice_status <> 'VOID'
-      `, [source.id, this.branchAccess.getCurrentBranchId()])[0];
+      `, [source.id, this.branchAccess.getCurrentBranchId()]))[0];
       if (!invoice) throw new Error('فاتورة العميل غير موجودة أو خارج نطاق صلاحيتك.');
       if (round2(input.amount) > round2(Number(invoice.remainingAmount))) throw new Error('مبلغ التحصيل يتجاوز الرصيد المستحق على الفاتورة.');
       await new SalesService().recordInvoicePayment(
@@ -700,11 +700,11 @@ export class FinancialCalendarEventsService {
       return;
     }
     PermissionService.require(AuthService.getCurrentUser(), 'ui.suppliers.suppliers.payment');
-    const invoice = this.db.query<any>(`
+    const invoice = (await this.db.queryAsync<any>(`
       SELECT pi.id, pi.supplier_id AS supplierId, pi.remaining_amount / 100.0 AS remainingAmount
       FROM purchase_invoices pi JOIN warehouses w ON w.id = pi.warehouse_id
       WHERE pi.id = ? AND COALESCE(pi.branch_id, w.branch_id) = ?
-    `, [source.id, this.branchAccess.getCurrentBranchId()])[0];
+    `, [source.id, this.branchAccess.getCurrentBranchId()]))[0];
     if (!invoice) throw new Error('فاتورة المورد غير موجودة أو خارج نطاق صلاحيتك.');
     if (round2(input.amount) > round2(Number(invoice.remainingAmount))) throw new Error('مبلغ السداد يتجاوز الرصيد المستحق على الفاتورة.');
     await new SupplierService().recordPayment(

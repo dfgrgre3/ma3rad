@@ -328,7 +328,7 @@ test('customer supply demand accumulates quantity and total value across added q
   PermissionService.seed();
   AuthService.login('admin', 'admin123');
   { const __u = AuthService.getCurrentUser(); if (__u) __u.mustChangePassword = false; }
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'Customer supply total test',
     phone: '0199000042',
     customerType: 'RETAIL',
@@ -371,7 +371,7 @@ test('customer codes skip existing values when generated during creation', async
   )[0]?.value ?? 0) + 1;
   const occupiedCode = `CUST-${new Date().getFullYear()}-${String(nextNumber).padStart(6, '0')}`;
   const service = new CustomerService();
-  const occupied = service.createCustomer({
+  const occupied = await service.createCustomer({
     code: occupiedCode,
     name: 'Customer occupied code test',
     phone: '0199000043',
@@ -380,7 +380,7 @@ test('customer codes skip existing values when generated during creation', async
   });
 
   try {
-    const generated = service.createCustomer({
+    const generated = await service.createCustomer({
       name: 'Customer generated code test',
       phone: '0199000044',
       customerType: 'RETAIL',
@@ -582,7 +582,7 @@ test('pricing and financial statements: overrides, aging and balance sheet', asy
     ['stk_stmt_1', 'wh_main', pid, 100]
   );
 
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل قوائم مالية', phone: '0111111111', customerType: 'RETAIL', creditLimit: 0,
   });
 
@@ -689,13 +689,13 @@ test('commissions and stock reservations lifecycle', async () => {
 
   const month = new Date().toISOString().slice(0, 7);
   const commissions = new CommissionService();
-  const generated = commissions.generateForMonth(month);
+  const generated = await commissions.generateForMonth(month);
   assert.ok(generated.created >= 1, 'at least one commission should be generated');
   const rows = commissions.getCommissions({ month });
   assert.ok(rows.some((row) => row.employeeName === '????? ??????' && row.percentage === 5));
   const commission = rows.find((row) => row.employeeId === 'emp_test_1' && row.commissionAmount > 0);
   assert.ok(commission, 'the test sales representative should have a positive commission');
-  commissions.setStatus(commission!.id, 'APPROVED');
+  await commissions.setStatus(commission!.id, 'APPROVED');
   const commissionRegister = q(
     `SELECT cr.id, cr.current_balance AS balance
      FROM cash_registers cr
@@ -713,7 +713,7 @@ test('commissions and stock reservations lifecycle', async () => {
        SELECT RAISE(ABORT, 'forced commission status failure');
      END`
   );
-  assert.throws(() => commissions.setStatus(commission!.id, 'PAID'), /forced commission status failure/);
+  await assert.rejects(commissions.setStatus(commission!.id, 'PAID'), /forced commission status failure/);
   assert.equal(q(
     `SELECT COUNT(*) AS count FROM journal_entries
      WHERE reference_type = 'COMMISSION_PAYMENT' AND reference_id = ?`,
@@ -723,13 +723,13 @@ test('commissions and stock reservations lifecycle', async () => {
     commissionRegister.balance, 'failed state update must roll back the cash movement');
   db.run('DROP TRIGGER fail_commission_status_update');
 
-  commissions.setStatus(commission!.id, 'PAID');
+  await commissions.setStatus(commission!.id, 'PAID');
   const balanceAfterPayment = q(
     'SELECT current_balance AS balance FROM cash_registers WHERE id = ?',
     [commissionRegister.id]
   )[0].balance;
   assert.equal(Number(commissionRegister.balance) - Number(balanceAfterPayment), commission!.commissionAmount * 100);
-  assert.throws(() => commissions.setStatus(commission!.id, 'PAID'), /مدفوعة بالفعل/);
+  await assert.rejects(commissions.setStatus(commission!.id, 'PAID'), /مدفوعة بالفعل/);
   assert.equal(
     q('SELECT current_balance AS balance FROM cash_registers WHERE id = ?', [commissionRegister.id])[0].balance,
     balanceAfterPayment,
@@ -814,7 +814,7 @@ test('supplier lifecycle supports edit, archive, reactivation, payments and stat
   { const __u = AuthService.getCurrentUser(); if (__u) __u.mustChangePassword = false; }
 
   const service = new SupplierService();
-  const supplier = service.createSupplier({
+  const supplier = await service.createSupplier({
     code: 'SUP-LIFECYCLE',
     name: 'مورد دورة الحياة',
     phone: '01000000077',
@@ -825,15 +825,15 @@ test('supplier lifecycle supports edit, archive, reactivation, payments and stat
   assert.equal(supplier.currentBalance, 100);
   assert.ok(service.getAllSuppliers().some((row) => row.id === supplier.id));
 
-  const edited = service.updateSupplier(supplier.id, { email: 'supplier@example.test', paymentTermsDays: 45 });
+  const edited = await service.updateSupplier(supplier.id, { email: 'supplier@example.test', paymentTermsDays: 45 });
   assert.equal(edited.email, 'supplier@example.test');
   assert.equal(edited.paymentTermsDays, 45);
 
-  service.updateSupplier(supplier.id, { isActive: 0 });
+  await service.updateSupplier(supplier.id, { isActive: 0 });
   assert.ok(!service.getAllSuppliers().some((row) => row.id === supplier.id));
   assert.ok(service.getAllSuppliers(undefined, true).some((row) => row.id === supplier.id));
 
-  service.updateSupplier(supplier.id, { isActive: 1 });
+  await service.updateSupplier(supplier.id, { isActive: 1 });
   const registerBefore = q('SELECT current_balance FROM cash_registers WHERE id = ?', ['cr_main'])[0].currentBalance;
   const payment = await service.recordPayment(supplier.id, 30, 'CASH', undefined, 'دفعة اختبار');
   const registerAfter = q('SELECT current_balance FROM cash_registers WHERE id = ?', ['cr_main'])[0].currentBalance;
@@ -991,7 +991,7 @@ test('payroll run snapshots period attendance, contract pay and policy deduction
        VALUES (?, ?, ?, 'MANUAL', ?, 25000, 'PENDING', ?)`,
       ['commission_payroll_run_test', employee.id, employee.branchId, '2020-06', 'usr_admin']
     );
-    new CommissionService().setStatus('commission_payroll_run_test', 'APPROVED');
+    await new CommissionService().setStatus('commission_payroll_run_test', 'APPROVED');
 
     const draft = EmployeeService.calculatePayrollRun('2020-06');
     const item = draft.items.find((row) => row.employeeId === employee.id);
@@ -1019,12 +1019,12 @@ test('payroll run snapshots period attendance, contract pay and policy deduction
     assert.equal(refreshedDraft.items.find((row) => row.employeeId === employee.id)?.bonusAmount, 101);
     const approved = EmployeeService.approvePayrollRun(refreshedDraft.id);
     assert.equal(approved.status, 'APPROVED');
-    assert.throws(
-      () => new CommissionService().setStatus('commission_payroll_run_test', 'CANCELLED'),
+    await assert.rejects(
+      new CommissionService().setStatus('commission_payroll_run_test', 'CANCELLED'),
       /دورة رواتب معتمدة/
     );
-    assert.throws(
-      () => new LeaveService().cancel('leave_payroll_run_test'),
+    await assert.rejects(
+      new LeaveService().cancel('leave_payroll_run_test'),
       /فترة رواتب معتمدة/
     );
     const paid = EmployeeService.payPayrollRun(draft.id);
@@ -1201,7 +1201,7 @@ test('fixed asset acquisition uses the approved clearing liability by default', 
   { const __u = AuthService.getCurrentUser(); if (__u) __u.mustChangePassword = false; }
   const registerBefore = q('SELECT current_balance FROM cash_registers WHERE id=?', ['cr_main'])[0].currentBalance;
   const service = new FinanceExtrasService();
-  service.saveFixedAsset({
+  await service.saveFixedAsset({
     name: 'أصل اختبار المقاصة',
     purchaseDate: localDateString(),
     purchaseCost: 4500,

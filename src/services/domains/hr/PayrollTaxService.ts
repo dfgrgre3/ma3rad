@@ -250,7 +250,7 @@ export class PayrollTaxService {
     }
   }
 
-  static saveRule(input: PayrollTaxRuleInput, id?: string): PayrollTaxRule {
+  static async saveRule(input: PayrollTaxRuleInput, id?: string): Promise<PayrollTaxRule> {
     const actor = this.requireManage();
     const companyId = this.currentCompanyId(actor);
     const name = input.name?.trim();
@@ -277,7 +277,7 @@ export class PayrollTaxService {
       companyId, id || '', input.effectiveFrom, input.effectiveTo || null, isActive
     );
     const ruleId = id || `ptr_${uuidv4().replace(/-/g, '').slice(0, 16)}`;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       if (id) {
         db.run(
           `UPDATE payroll_tax_rules SET name = ?, jurisdiction = ?, taxable_basis = ?,
@@ -332,7 +332,7 @@ export class PayrollTaxService {
     return row ? this.mapRule(row, this.getBrackets(row.id)) : null;
   }
 
-  static deleteRule(id: string): void {
+  static async deleteRule(id: string): Promise<void> {
     const actor = this.requireManage();
     const companyId = this.currentCompanyId(actor);
     const rule = this.db.query<{ name: string }>(
@@ -340,7 +340,7 @@ export class PayrollTaxService {
       [id, companyId]
     )[0];
     if (!rule) throw new Error('قاعدة الضريبة غير موجودة.');
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run('DELETE FROM payroll_tax_brackets WHERE rule_id = ?', [id]);
       db.run('DELETE FROM payroll_tax_rules WHERE id = ? AND company_id = ?', [id, companyId]);
       db.run(

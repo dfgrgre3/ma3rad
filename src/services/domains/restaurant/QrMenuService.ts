@@ -106,6 +106,13 @@ export interface OnlineOrderInput {
   notes?: string;
 }
 
+export interface CloudOrderStatusUpdate {
+  ref: string;
+  branchRef: string;
+  status: 'AWAITING_ACCEPTANCE' | 'ACCEPTED' | 'REJECTED' | 'PREPARING' | 'READY' | 'COMPLETED' | 'CANCELLED';
+  claimToken?: string;
+}
+
 export interface OnlineOrderResult {
   ref: string;
   status: 'PENDING';
@@ -491,7 +498,61 @@ export class QrMenuService {
   }
 
   public createOnlineOrder(input: OnlineOrderInput): OnlineOrderResult {
+    return this.createOnlineOrderInternal(input);
+  }
+
+  public createCloudOnlineOrder(
+    input: OnlineOrderInput,
+    cloudOrderRef: string,
+    claimToken: string
+  ): OnlineOrderResult {
+    if (!/^WEB-[A-F0-9]{8}$/.test(cloudOrderRef) || !/^[a-f0-9]{48}$/.test(claimToken)) {
+      throw new Error('مرجع أو رمز حجز الطلب السحابي غير صالح.');
+    }
+    return this.createOnlineOrderInternal(input, { ref: cloudOrderRef, claimToken });
+  }
+
+  private createOnlineOrderInternal(
+    input: OnlineOrderInput,
+    cloudOrder?: { ref: string; claimToken: string }
+  ): OnlineOrderResult {
     this.guard();
+    const cloudOrderRef = cloudOrder?.ref ?? null;
+    if (cloudOrderRef) {
+      const candidates = this.db.query<{
+        branchRef: string;
+        branchId: string;
+        subtotalMinor: number;
+        totalMinor: number;
+        rawJson: string | null;
+      }>(
+        `SELECT external_ref AS branchRef, branch_id AS branchId,
+                subtotal_minor AS subtotalMinor, total_minor AS totalMinor, raw_json AS rawJson
+         FROM restaurant_external_delivery_orders
+         WHERE platform = 'ONLINE' AND raw_json LIKE ?`,
+        [`%"cloudOrderRef":"${cloudOrderRef}"%`]
+      );
+      for (const existing of candidates) {
+        let raw: Record<string, unknown>;
+        try { raw = JSON.parse(existing.rawJson || '{}'); } catch { continue; }
+        if (raw.cloudOrderRef !== cloudOrderRef) continue;
+        if (cloudOrder) {
+          raw.cloudOrderClaimToken = cloudOrder.claimToken;
+          this.db.run(
+            `UPDATE restaurant_external_delivery_orders SET raw_json = ? WHERE platform = 'ONLINE' AND external_ref = ?`,
+            [JSON.stringify(raw), existing.branchRef]
+          );
+        }
+        return {
+          ref: existing.branchRef,
+          status: 'PENDING',
+          subtotal: major(existing.subtotalMinor),
+          deliveryFee: major(existing.totalMinor - existing.subtotalMinor),
+          total: major(existing.totalMinor),
+          etaMinutes: Number(raw.etaMinutes) || 30,
+        };
+      }
+    }
     this.assertOnlineEnabled();
     const branchId = this.onlineBranchId();
     const modes = this.onlineModes();
@@ -602,7 +663,20 @@ export class QrMenuService {
         `rex_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
         ref, branchId, customerName, phone, address,
         JSON.stringify(lines),
-        JSON.stringify({ source: 'online-site', serviceMode: mode, zone: zone?.name ?? null, deliveryFeeMinor, notes: notes || null }),
+        JSON.stringify({
+          source: cloudOrderRef ? 'cloud-order-relay' : 'online-site',
+          serviceMode: mode,
+          zone: zone?.name ?? null,
+          deliveryFeeMinor,
+          etaMinutes: eta,
+          notes: notes || null,
+          ...(cloudOrderRef
+            ? {
+                cloudOrderRef,
+                cloudOrderClaimToken: cloudOrder!.claimToken,
+              }
+            : {}),
+        }),
         subtotalMinor, subtotalMinor + deliveryFeeMinor,
       ]
     );
@@ -614,6 +688,90 @@ export class QrMenuService {
       total: (subtotalMinor + deliveryFeeMinor) / 100,
       etaMinutes: eta,
     };
+  }
+
+  public getCloudOrderStatusUpdates(): CloudOrderStatusUpdate[] {
+    const rows = this.db.query<{
+      id: string;
+      branchRef: string;
+      status: string;
+      rawJson: string | null;
+      restaurantOrderId: string | null;
+    }>(
+      `SELECT id, external_ref AS branchRef, status, raw_json AS rawJson,
+              restaurant_order_id AS restaurantOrderId
+       FROM restaurant_external_delivery_orders
+       WHERE platform = 'ONLINE' AND raw_json LIKE '%"cloudOrderRef"%'`
+    );
+    const updates: CloudOrderStatusUpdate[] = [];
+    for (const row of rows) {
+      let raw: Record<string, unknown>;
+      try { raw = JSON.parse(row.rawJson || '{}'); } catch { continue; }
+      const ref = typeof raw.cloudOrderRef === 'string' ? raw.cloudOrderRef : '';
+      if (!/^WEB-[A-F0-9]{8}$/.test(ref)) continue;
+      const claimToken = typeof raw.cloudOrderClaimToken === 'string' ? raw.cloudOrderClaimToken : undefined;
+
+      let status: CloudOrderStatusUpdate['status'];
+      if (row.status === 'NEW') status = 'AWAITING_ACCEPTANCE';
+      else if (row.status === 'REJECTED') status = 'REJECTED';
+      else if (row.status === 'CANCELLED') status = 'CANCELLED';
+      else if (row.status === 'DELIVERED') status = 'COMPLETED';
+      else if (row.status === 'ACCEPTED') {
+        status = this.getAcceptedCloudOrderStatus(row.restaurantOrderId);
+      } else {
+        continue;
+      }
+      if (raw.cloudOrderStatusSynced !== status) {
+        updates.push({ ref, branchRef: row.branchRef, status, claimToken });
+      }
+    }
+    return updates;
+  }
+
+  public markCloudOrderStatusSynced(update: CloudOrderStatusUpdate): void {
+    const row = this.db.query<{ id: string; rawJson: string | null }>(
+      `SELECT id, raw_json AS rawJson FROM restaurant_external_delivery_orders
+       WHERE platform = 'ONLINE' AND external_ref = ?`,
+      [update.branchRef]
+    )[0];
+    if (!row) return;
+    let raw: Record<string, unknown>;
+    try { raw = JSON.parse(row.rawJson || '{}'); } catch { return; }
+    if (raw.cloudOrderRef !== update.ref) return;
+    delete raw.cloudOrderClaimToken;
+    this.db.run(
+      `UPDATE restaurant_external_delivery_orders SET raw_json = ? WHERE id = ?`,
+      [JSON.stringify({ ...raw, cloudOrderStatusSynced: update.status }), row.id]
+    );
+  }
+
+  private getAcceptedCloudOrderStatus(orderId: string | null): CloudOrderStatusUpdate['status'] {
+    if (!orderId) return 'ACCEPTED';
+    const order = this.db.query<{ status: string; readyStatus: string | null }>(
+      `SELECT status, ready_status AS readyStatus FROM restaurant_orders WHERE id = ?`,
+      [orderId]
+    )[0];
+    if (order?.status === 'CANCELLED') return 'CANCELLED';
+    if (order?.status === 'BILLED') return 'COMPLETED';
+
+    const delivery = this.db.query<{ status: string }>(
+      `SELECT status FROM restaurant_delivery_orders WHERE order_id = ?`,
+      [orderId]
+    )[0];
+    if (delivery?.status === 'DELIVERED') return 'COMPLETED';
+    if (delivery?.status === 'CANCELLED') return 'CANCELLED';
+    if (delivery?.status === 'READY' || delivery?.status === 'OUT_FOR_DELIVERY') return 'READY';
+    if (delivery?.status === 'PREPARING') return 'PREPARING';
+    if (order?.readyStatus === 'READY') return 'READY';
+
+    const kitchen = this.db.query<{ kitchenStatus: string }>(
+      `SELECT kitchen_status AS kitchenStatus FROM restaurant_order_items
+       WHERE order_id = ? AND kitchen_status != 'VOID'`,
+      [orderId]
+    );
+    if (kitchen.length && kitchen.every((item) => ['READY', 'SERVED'].includes(item.kitchenStatus))) return 'READY';
+    if (kitchen.some((item) => item.kitchenStatus === 'PREPARING')) return 'PREPARING';
+    return 'ACCEPTED';
   }
 
   public getOnlineOrderStatus(ref: string): OnlineOrderStatus {

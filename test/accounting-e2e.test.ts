@@ -143,7 +143,7 @@ test('e2e cash sale posts stock, cash, revenue and COGS', async () => {
   await boot();
   const productId = 'prod_e2e_cash';
   seedProduct({ id: productId, stock: 50, cost: 100, price: 300 });
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل نقدي E2E', phone: '01000000001', customerType: 'RETAIL', creditLimit: 0,
   });
   const invoice = await new SalesService().createSale({
@@ -169,7 +169,7 @@ test('e2e credit sale posts receivable and customer balance', async () => {
   await boot();
   const productId = 'prod_e2e_credit';
   seedProduct({ id: productId, stock: 30, cost: 100, price: 300 });
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل آجل E2E', phone: '01000000002', customerType: 'RETAIL', creditLimit: 100000,
   });
   const invoice = await new SalesService().createSale({
@@ -193,7 +193,7 @@ test('e2e sales return restores stock and posts reversal', async () => {
   await boot();
   const productId = 'prod_e2e_return';
   seedProduct({ id: productId, stock: 20, cost: 100, price: 300 });
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل مرتجع E2E', phone: '01000000003', customerType: 'RETAIL', creditLimit: 0,
   });
   const sales = new SalesService();
@@ -227,7 +227,7 @@ test('e2e purchase invoice posts supplier payable, stock and cost layer', async 
   await boot();
   const productId = 'prod_e2e_purchase';
   seedProduct({ id: productId, stock: 0, cost: 80, price: 200 });
-  const supplier = new SupplierService().createSupplier({
+  const supplier = await new SupplierService().createSupplier({
     name: 'مورد E2E', phone: '01000000004', paymentTermsDays: 30,
   } as any);
   const purchase = await new PurchaseService().createPurchase({
@@ -252,7 +252,7 @@ test('e2e supplier payment relieves payable and posts balanced entry', async () 
   const productId = 'prod_e2e_pay';
   seedProduct({ id: productId, stock: 0, cost: 80, price: 200 });
   const suppliers = new SupplierService();
-  const supplier = suppliers.createSupplier({
+  const supplier = await suppliers.createSupplier({
     name: 'مورد سداد E2E', phone: '01000000005', paymentTermsDays: 0,
   } as any);
   const purchase = await new PurchaseService().createPurchase({
@@ -281,7 +281,7 @@ test('e2e warehouse transfer moves stock with cost layers intact', async () => {
   seedProduct({ id: productId, stock: 30, cost: 100, price: 300, warehouseId: srcId });
 
   const inventory = new InventoryService();
-  const transferId = inventory.createTransferRequest({
+  const transferId = await inventory.createTransferRequest({
     fromWarehouseId: srcId, toWarehouseId: dstId,
     items: [{ productId, quantityM2: 12 }],
   });
@@ -294,9 +294,9 @@ test('e2e warehouse transfer moves stock with cost layers intact', async () => {
      VALUES (?, ?, 'test', ?, 'ADMIN', 1)`, [approver.id, approver.username, approver.fullName]);
   AuthService.setCurrentUser(approver);
   PermissionService.invalidate(approver);
-  inventory.approveTransfer(transferId);
-  inventory.prepareTransfer(transferId);
-  inventory.dispatchTransfer(transferId, `e2e-dispatch-${productId}`);
+  await inventory.approveTransfer(transferId);
+  await inventory.prepareTransfer(transferId);
+  await inventory.dispatchTransfer(transferId, `e2e-dispatch-${productId}`);
   const transitId = one<{ transitWarehouseId: string }>(
     `SELECT transit_warehouse_id AS transitWarehouseId FROM stock_transfers WHERE id = ?`, [transferId]
   ).transitWarehouseId;
@@ -306,7 +306,7 @@ test('e2e warehouse transfer moves stock with cost layers intact', async () => {
   assert.equal(stockOf(productId, dstId), 0);
 
   const itemId = inventory.getTransferItems(transferId)[0].id;
-  inventory.receiveTransfer(transferId, [{ itemId, receivedM2: 12 }], { idempotencyKey: `e2e-recv-${productId}` });
+  await inventory.receiveTransfer(transferId, [{ itemId, receivedM2: 12 }], { idempotencyKey: `e2e-recv-${productId}` });
 
   assert.equal(stockOf(productId, transitId), 0);
   assert.equal(stockOf(productId, dstId), 12);
@@ -325,7 +325,7 @@ test('e2e inventory adjustment posts ADJUSTMENT_ADD and balanced ledger', async 
   seedProduct({ id: productId, stock: 10, cost: 100, price: 300 });
   const inventory = new InventoryService();
 
-  inventory.adjustStock(productId, 'wh_main', 15, 'زيادة جرد E2E');
+  await inventory.adjustStock(productId, 'wh_main', 15, 'زيادة جرد E2E');
 
   assert.equal(stockOf(productId), 15);
   const tx = one<{ id: string; type: string; quantity: number; referenceType: string }>(

@@ -13,6 +13,8 @@ import {
   type SyncConflict,
   type ResolvedConflict,
   type SyncBootstrapProgress,
+  type SyncBootstrapSchedule,
+  type SyncPublicationRun,
 } from '../../../sync/MasterDataSyncService';
 import { useToast } from '../../../components/ui/Toast';
 import { SyncClientSettings } from './SyncClientSettings';
@@ -37,11 +39,44 @@ const entityLabels: Record<string, string> = {
   product: 'منتج',
   customer: 'عميل',
   supplier: 'مورد',
+  sales_invoice: 'فاتورة بيع',
+  sales_return: 'مرتجع بيع',
+  sales_order: 'طلب بيع',
+  sales_quotation: 'عرض سعر',
+  held_order: 'طلب معلّق',
+  purchase_invoice: 'فاتورة شراء',
+  purchase_order: 'طلب شراء',
+  purchase_return: 'مرتجع شراء',
+  customer_payment: 'دفعة عميل',
+  supplier_payment: 'دفعة مورد',
   stock_transfer: 'تحويل مخزني',
+  inventory_transaction: 'حركة مخزون',
+  stock_adjustment: 'تسوية مخزون',
+  expense: 'مصروف',
+  hr_employee: 'موظف',
+  hr_attendance: 'سجل حضور يومي',
+  hr_attendance_period: 'فترة حضور',
+  hr_payroll_run: 'دورة رواتب',
   operational_field: 'حقل تشغيلي',
   operational_field_option: 'خيار حقل تشغيلي',
   operational_field_value: 'قيمة حقل تشغيلي',
   product_grade_option: 'خيار درجة منتج',
+};
+
+const bootstrapScheduleStatusLabels: Record<SyncBootstrapSchedule['status'], string> = {
+  SCHEDULED: 'مجدول',
+  RUNNING: 'جارٍ التنفيذ',
+  COMPLETED: 'مكتمل',
+  FAILED: 'فشل',
+  CANCELLED: 'ملغي',
+};
+
+const bootstrapPublicationStatusLabels: Record<SyncPublicationRun['status'], string> = {
+  PUBLISHING: 'جارٍ النشر',
+  READY: 'جاهز',
+  ROLLBACK_REQUESTED: 'تم طلب التراجع',
+  ROLLED_BACK: 'تم التراجع',
+  FAILED: 'فشل النشر',
 };
 
 function formatTimestamp(value?: string | null): string {
@@ -51,6 +86,11 @@ function formatTimestamp(value?: string | null): string {
   } catch {
     return value;
   }
+}
+
+function toLocalDateTimeInput(date: Date): string {
+  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return localDate.toISOString().slice(0, 16);
 }
 
 function parseLocalPayload(raw: string | null): Record<string, unknown> | null {
@@ -203,6 +243,11 @@ export const SyncConflictsPage: React.FC = () => {
     mergedPayload: Record<string, unknown>;
   } | null>(null);
   const [bootstrap, setBootstrap] = useState<SyncBootstrapProgress | null>(null);
+  const [bootstrapPublication, setBootstrapPublication] = useState<SyncPublicationRun | null>(null);
+  const [bootstrapSchedule, setBootstrapSchedule] = useState<SyncBootstrapSchedule | null>(null);
+  const [bootstrapScheduleAt, setBootstrapScheduleAt] = useState(
+    () => toLocalDateTimeInput(new Date(Date.now() + 5 * 60_000))
+  );
   const [bootstrapping, setBootstrapping] = useState(false);
   const prevConflictCount = useRef(0);
 
@@ -216,9 +261,15 @@ export const SyncConflictsPage: React.FC = () => {
       setConflicts(openConflicts);
       setResolvedConflicts(service.listResolvedConflicts());
       if (MasterDataSyncService.isConfigured()) {
-        try { setBootstrap(service.getBootstrapProgress()); } catch { /* sync not ready */ }
+        try {
+          setBootstrap(service.getBootstrapProgress());
+          setBootstrapSchedule(service.getBootstrapSchedule());
+          setBootstrapPublication(service.refreshBootstrapPublicationStatus());
+        } catch { /* sync not ready */ }
       } else {
         setBootstrap(null);
+        setBootstrapSchedule(null);
+        setBootstrapPublication(null);
       }
 
       if (openConflicts.length > prevConflictCount.current && prevConflictCount.current > 0) {
@@ -343,19 +394,24 @@ export const SyncConflictsPage: React.FC = () => {
       toast.error('يجب تفعيل المزامنة وربط هذا الجهاز أولاً.');
       return;
     }
+    if (bootstrapSchedule?.status === 'SCHEDULED' || bootstrapSchedule?.status === 'RUNNING') {
+      toast.error('ألغِ النشر المجدول قبل تشغيل الرفع اليدوي.');
+      return;
+    }
     setBootstrapping(true);
     try {
       PermissionService.require(AuthService.requireAuth(), 'admin.view');
       // Process in bounded batches with a yield between iterations so the UI
       // stays responsive on devices with large master-data sets.
       for (let i = 0; i < 200; i++) {
-        const progress = service.publishExistingDataBatch(200);
+        const progress = await service.publishExistingDataBatch(200);
         setBootstrap(progress);
         if (progress.completed || progress.processedThisBatch === 0) break;
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
       const finalProgress = service.getBootstrapProgress();
       setBootstrap(finalProgress);
+      setBootstrapPublication(service.refreshBootstrapPublicationStatus());
       toast.success(finalProgress.completed
         ? 'تم رفع جميع البيانات الموجودة إلى المزامنة.'
         : 'تم رفع دفعة من البيانات — أعد المحاولة لإكمال الرفع.');
@@ -363,6 +419,52 @@ export const SyncConflictsPage: React.FC = () => {
       toast.error(error instanceof Error ? error.message : 'تعذر رفع البيانات الموجودة للمزامنة.');
     } finally {
       setBootstrapping(false);
+    }
+  };
+
+  const scheduleBootstrap = () => {
+    try {
+      PermissionService.require(AuthService.requireAuth(), 'admin.view');
+      if (!bootstrapScheduleAt) {
+        toast.error('حدد موعد نشر البيانات الموجودة.');
+        return;
+      }
+      const scheduled = service.scheduleExistingDataPublish(new Date(bootstrapScheduleAt).toISOString());
+      setBootstrapSchedule(scheduled);
+      toast.success('تمت جدولة نشر البيانات المفعّلة؛ سيبدأ بعد الموعد عند تشغيل المزامنة.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'تعذرت جدولة نشر البيانات.');
+    }
+  };
+
+  const cancelBootstrapSchedule = () => {
+    try {
+      PermissionService.require(AuthService.requireAuth(), 'admin.view');
+      service.cancelScheduledDataPublish();
+      setBootstrapSchedule(service.getBootstrapSchedule());
+      toast.success('تم إلغاء النشر المجدول.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'تعذر إلغاء النشر المجدول.');
+    }
+  };
+
+  const requestBootstrapRollback = () => {
+    if (bootstrapPublication?.status !== 'READY') {
+      toast.error('التراجع متاح فقط بعد اكتمال نشر البيانات وجاهزية النسخة المحلية.');
+      return;
+    }
+    const confirmed = window.confirm(
+      'هل تريد التراجع عن نشر البيانات الموجودة؟ سيُستعاد المسار المتأثر للسجلات لكل فرع، وسيتم تعليق التعديلات اللاحقة للمراجعة بدلاً من تطبيقها مباشرة.'
+    );
+    if (!confirmed) return;
+    try {
+      PermissionService.require(AuthService.requireAuth(), 'admin.view');
+      service.requestBootstrapRollback();
+      setBootstrapPublication(service.getBootstrapPublication());
+      toast.success('تم إرسال طلب التراجع عن نشر البيانات.');
+      load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'تعذر طلب التراجع عن النشر.');
     }
   };
 
@@ -702,13 +804,14 @@ export const SyncConflictsPage: React.FC = () => {
               </h2>
               <p className="mt-1 text-xs text-muted max-w-xl">
                 عند تفعيل المزامنة لأول مرة، البيانات التي أُدخلت قبل الربط لا تُرسل تلقائياً.
-                استخدم هذا القسم لرفع التصنيفات والماركات والمنتجات والعملاء والموردين والحقول التشغيلية على دفعات.
+                استخدم هذا القسم لرفع كل أنواع السجلات المفعّلة في سياسات المزامنة على دفعات، بما فيها الماستر داتا والمستندات التشغيلية المسموح بها.
               </p>
             </div>
             <button
               type="button"
               onClick={runBootstrap}
-              disabled={bootstrapping || !bootstrap || bootstrap.completed}
+              disabled={bootstrapping || !bootstrap || bootstrap.completed
+                || bootstrapSchedule?.status === 'SCHEDULED' || bootstrapSchedule?.status === 'RUNNING'}
               className="flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white hover:bg-primary transition shadow-sm disabled:opacity-50"
             >
               <Upload className={`h-4 w-4 ${bootstrapping ? 'animate-pulse' : ''}`} />
@@ -727,6 +830,44 @@ export const SyncConflictsPage: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-2">
+              {bootstrapPublication && (
+                <div className={`mb-3 rounded-xl border p-3 ${
+                  bootstrapPublication.status === 'READY'
+                    ? 'border-success-border bg-success-soft/50'
+                    : bootstrapPublication.status === 'FAILED'
+                      ? 'border-danger-border bg-danger-soft/50'
+                      : 'border-warning-border bg-warning-soft/40'
+                }`}>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-black text-ink">حالة النشر:</span>
+                        <span className="rounded-md border border-line-strong bg-surface px-2 py-0.5 font-bold text-ink">
+                          {bootstrapPublicationStatusLabels[bootstrapPublication.status]}
+                        </span>
+                      </div>
+                      {bootstrapPublication.localBackupPath && (
+                        <p className="mt-2 break-all text-[11px] text-muted">
+                          النسخة المحلية التلقائية قبل النشر: <code className="font-mono text-ink">{bootstrapPublication.localBackupPath}</code>
+                        </p>
+                      )}
+                      <p className="mt-1 text-[10px] text-muted">
+                        أُنشئ النشر: {formatTimestamp(bootstrapPublication.createdAt)}
+                        {bootstrapPublication.completedAt ? ` · اكتمل: ${formatTimestamp(bootstrapPublication.completedAt)}` : ''}
+                      </p>
+                    </div>
+                    {bootstrapPublication.status === 'READY' && (
+                      <button
+                        type="button"
+                        onClick={requestBootstrapRollback}
+                        className="rounded-lg border border-danger-border bg-surface px-3 py-2 text-xs font-bold text-danger hover:bg-danger-soft"
+                      >
+                        طلب التراجع عن النشر
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
               {bootstrap.entities.map((entity) => {
                 const pct = entity.total > 0 ? Math.round((entity.processed / entity.total) * 100) : 100;
                 return (
@@ -752,6 +893,55 @@ export const SyncConflictsPage: React.FC = () => {
                   ? 'تم رفع جميع البيانات بنجاح — ستصل إلى الفروع الأخرى مع دورة المزامنة التالية.'
                   : `متبقي ${bootstrap.entities.filter((e) => !e.completed).length} نوع بيانات للرفع.`}
               </div>
+            </div>
+          )}
+
+          {MasterDataSyncService.isConfigured() && bootstrap && !bootstrap.completed && (
+            <div className="mt-5 rounded-xl border border-accent-border bg-accent-soft/40 p-4">
+              <h3 className="text-xs font-black text-ink">جدولة نشر البيانات الموجودة</h3>
+              <p className="mt-1 text-[11px] text-muted">
+                تُرسل كل أنواع السجلات المفعّلة على دفعات بعد الموعد. إذا كان التطبيق مغلقًا أو غير متصل، يبدأ النشر عند عودة المزامنة.
+              </p>
+              <div className="mt-3 flex flex-wrap items-end gap-2">
+                <label className="flex flex-col gap-1 text-[11px] font-bold text-ink">
+                  موعد البدء
+                  <input
+                    type="datetime-local"
+                    min={toLocalDateTimeInput(new Date())}
+                    value={bootstrapScheduleAt}
+                    onChange={(event) => setBootstrapScheduleAt(event.target.value)}
+                    className="rounded-lg border border-line bg-surface px-3 py-2 text-xs font-normal text-ink"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={scheduleBootstrap}
+                  disabled={bootstrapSchedule?.status === 'RUNNING'}
+                  className="rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  {bootstrapSchedule?.status === 'SCHEDULED' ? 'تحديث الموعد' : 'جدولة النشر'}
+                </button>
+                {(bootstrapSchedule?.status === 'SCHEDULED' || bootstrapSchedule?.status === 'RUNNING') && (
+                  <button
+                    type="button"
+                    onClick={cancelBootstrapSchedule}
+                    className="rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs font-bold text-ink"
+                  >
+                    إلغاء الجدولة
+                  </button>
+                )}
+              </div>
+              {bootstrapSchedule && (
+                <div className="mt-3 rounded-lg border border-line bg-surface px-3 py-2 text-[11px] text-ink">
+                  <span className="font-bold">الحالة: </span>{bootstrapScheduleStatusLabels[bootstrapSchedule.status]}
+                  {bootstrapSchedule.status === 'SCHEDULED' && (
+                    <span> — موعد البدء {formatTimestamp(bootstrapSchedule.scheduledAt)}</span>
+                  )}
+                  {bootstrapSchedule.status === 'FAILED' && bootstrapSchedule.lastError && (
+                    <p className="mt-1 break-words text-danger">{bootstrapSchedule.lastError}</p>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

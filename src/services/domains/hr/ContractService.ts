@@ -9,6 +9,7 @@ import { LeaveService } from './LeaveService';
 import { ApprovalService } from '../approvals/ApprovalService';
 import type { ApprovalRequest } from '../approvals/approvalTypes';
 import { localDateString } from '../../../utils/shared/date';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 import { unscaleMoneyRow } from '../../../utils/money';
 const CONTRACT_MONEY_FIELDS = ['salary'] as const;
 const SETTLEMENT_MONEY_FIELDS = ['base_salary', 'earned_wages', 'leave_payout', 'total_amount'] as const;
@@ -444,6 +445,7 @@ export class ContractService {
           ]
         );
       }
+      new BusinessRecordSyncService(db).capture(db, 'hr_employee', existing.employeeId, 'UPDATE');
       db.run(
         `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
          VALUES (?, ?, ?, 'تفعيل عقد موظف', 'HR', ?, ?)`,
@@ -598,6 +600,7 @@ export class ContractService {
          WHERE id = ?`,
         [input.employeeStatus, input.terminationDate, reason, now, existing.employeeId]
       );
+      new BusinessRecordSyncService(db).capture(db, 'hr_employee', existing.employeeId, 'UPDATE');
       db.run(
         `INSERT INTO employee_status_history (
            id, employee_id, previous_status, next_status, effective_date, reason, actor_id

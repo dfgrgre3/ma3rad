@@ -91,7 +91,7 @@ export class AuthServiceSupportAccess extends AuthServiceAccountSecurity {
     const claims = await AuthServiceSupportAccess.verifySupportToken(token);
 
     const db = DatabaseManager.getInstance();
-    const rows = db.query<any>(
+    const rows = await db.queryAsync<any>(
       `SELECT id, username, full_name AS fullName, role, phone, is_active AS isActive,
               created_at AS createdAt, updated_at AS updatedAt
        FROM users

@@ -307,7 +307,7 @@ export class RestaurantStockControlService {
   }
 
   /** Approve differences: each non-zero difference is posted as a stock adjustment (subject to the adjustment policy). */
-  public approveCount(countId: string): StockCount {
+  public async approveCount(countId: string): Promise<StockCount> {
     const actor = this.requirePermission('restaurant.waste.approve');
     const count = this.getCount(countId);
     if (count.status !== 'SUBMITTED') throw new Error('الجرد ليس بانتظار الاعتماد.');
@@ -315,7 +315,7 @@ export class RestaurantStockControlService {
     const posted: string[] = [];
     for (const l of count.lines!) {
       if (!l.differenceQty || l.adjustmentId) continue;
-      const adjustmentId = inventory.createAdjustment({
+      const adjustmentId = await inventory.createAdjustment({
         warehouseId: count.warehouseId, productId: l.productId, type: l.differenceQty > 0 ? 'ADD' : 'SUBTRACT',
         quantity: Math.abs(l.differenceQty), reason: `فرق جرد ${count.countNumber}`, notes: COUNT_TYPE_LABEL[count.countType],
       });

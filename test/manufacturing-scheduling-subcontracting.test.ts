@@ -139,7 +139,7 @@ test('412: manufacturing schedule plans lifecycle (APS snapshot, approval, publi
   const finished = createProduct(rows, 'FIN', 'منتج جدولة اختبار');
   const component = createProduct(rows, 'CMP', 'مكوّن جدولة اختبار');
 
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: finished,
     name: 'BOM جدولة اختبار',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -155,7 +155,7 @@ test('412: manufacturing schedule plans lifecycle (APS snapshot, approval, publi
   } as any);
   rows.workCenterIds.push(workCenter.id);
 
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: finished,
     bomId: bom.id,
     quantity: 5,
@@ -172,7 +172,7 @@ test('412: manufacturing schedule plans lifecycle (APS snapshot, approval, publi
 
   try {
     // ── createSchedulePlan: APS snapshot persisted as DRAFT ──────────────────
-    const planA = service.createSchedulePlan({
+    const planA = await service.createSchedulePlan({
       name: 'خطة جدولة اختبار A',
       horizonFrom,
       horizonTo,
@@ -244,8 +244,8 @@ test('412: manufacturing schedule plans lifecycle (APS snapshot, approval, publi
       /منشورة أو مؤرشفة/,
       'entries of a published plan cannot be edited',
     );
-    assert.throws(
-      () => service.deleteScheduleEntry(publishedEntry.id),
+    await assert.rejects(
+      service.deleteScheduleEntry(publishedEntry.id),
       /منشورة أو مؤرشفة/,
       'entries of a published plan cannot be deleted',
     );
@@ -268,7 +268,7 @@ test('412: manufacturing schedule plans lifecycle (APS snapshot, approval, publi
     assert.throws(() => service.getSchedulePlanVariance('scp_missing_plan'), /غير موجودة/);
 
     // ── a second DRAFT plan is editable ─────────────────────────────────────
-    const planB = service.createSchedulePlan({ name: 'خطة جدولة اختبار B', horizonFrom, horizonTo });
+    const planB = await service.createSchedulePlan({ name: 'خطة جدولة اختبار B', horizonFrom, horizonTo });
     rows.planIds.push(planB.id);
     assert.equal(planB.status, 'DRAFT');
 
@@ -300,7 +300,7 @@ test('412: manufacturing schedule plans lifecycle (APS snapshot, approval, publi
     const deleteTarget = planB.entries.find((entry) => entry.operationId === operationIds[1]);
     assert.ok(deleteTarget, 'the draft plan carries the second operation');
     const beforeDelete = planB.entries.length;
-    service.deleteScheduleEntry(deleteTarget.id);
+    await service.deleteScheduleEntry(deleteTarget.id);
     const afterDelete = service.getSchedulePlan(planB.id)!;
     assert.equal(afterDelete.entries.length, beforeDelete - 1);
     assert.ok(!afterDelete.entries.some((entry) => entry.id === deleteTarget.id), 'the entry is gone');
@@ -352,7 +352,7 @@ test('413: subcontracting lifecycle (draft → sent → partial/full receipt →
 
   try {
     // ── createSubcontract ───────────────────────────────────────────────────
-    const contract = service.createSubcontract({
+    const contract = await service.createSubcontract({
       productId: product,
       supplierId,
       quantitySent: 100,
@@ -384,26 +384,26 @@ test('413: subcontracting lifecycle (draft → sent → partial/full receipt →
     );
 
     // Validation guards
-    assert.throws(
-      () => service.createSubcontract({ productId: product, supplierId, quantitySent: 0, unitCost: 100 }),
+    await assert.rejects(
+      service.createSubcontract({ productId: product, supplierId, quantitySent: 0, unitCost: 100 }),
       /أكبر من صفر/,
       'a zero sent quantity is rejected',
     );
-    assert.throws(
-      () => service.createSubcontract({ productId: product, supplierId, quantitySent: 10, unitCost: -1 }),
+    await assert.rejects(
+      service.createSubcontract({ productId: product, supplierId, quantitySent: 10, unitCost: -1 }),
       /غير سالب/,
       'a negative unit cost is rejected',
     );
-    assert.throws(
-      () => service.createSubcontract({ productId: 'prd_missing', supplierId, quantitySent: 10, unitCost: 100 }),
+    await assert.rejects(
+      service.createSubcontract({ productId: 'prd_missing', supplierId, quantitySent: 10, unitCost: 100 }),
       /المنتج المحدد غير موجود/,
     );
-    assert.throws(
-      () => service.createSubcontract({ productId: product, supplierId: 'sup_missing', quantitySent: 10, unitCost: 100 }),
+    await assert.rejects(
+      service.createSubcontract({ productId: product, supplierId: 'sup_missing', quantitySent: 10, unitCost: 100 }),
       /المورّد المحدد غير موجود/,
     );
-    assert.throws(
-      () => service.createSubcontract({
+    await assert.rejects(
+      service.createSubcontract({
         productId: product, supplierId, quantitySent: 10, unitCost: 100,
         materials: [{ productId: material, quantitySent: 0 }],
       }),
@@ -412,7 +412,7 @@ test('413: subcontracting lifecycle (draft → sent → partial/full receipt →
     );
 
     // ── updateSubcontract (DRAFT only) ──────────────────────────────────────
-    const updated = service.updateSubcontract(contract.id, {
+    const updated = await service.updateSubcontract(contract.id, {
       expectedVersion: contract.version,
       notes: 'ملاحظة معدّلة',
       expectedReturnDate: addDays(today, 9),
@@ -420,8 +420,8 @@ test('413: subcontracting lifecycle (draft → sent → partial/full receipt →
     assert.equal(updated.notes, 'ملاحظة معدّلة');
     assert.equal(updated.expectedReturnDate, addDays(today, 9));
     assert.equal(updated.version, contract.version + 1, 'the version counter advances');
-    assert.throws(
-      () => service.updateSubcontract(contract.id, { expectedVersion: contract.version, notes: 'قديم' }),
+    await assert.rejects(
+      service.updateSubcontract(contract.id, { expectedVersion: contract.version, notes: 'قديم' }),
       /./,
       'a stale expected version is refused',
     );
@@ -431,8 +431,8 @@ test('413: subcontracting lifecycle (draft → sent → partial/full receipt →
     assert.equal(sent.status, 'SENT');
     assert.equal(sent.sentDate, today, 'the sent date defaults to today');
     assert.throws(() => service.sendSubcontract(contract.id), /انتقال غير صحيح/, 'an already sent contract cannot be sent again');
-    assert.throws(
-      () => service.updateSubcontract(contract.id, { notes: 'بعد الإرسال' }),
+    await assert.rejects(
+      service.updateSubcontract(contract.id, { notes: 'بعد الإرسال' }),
       /مسودة/,
       'a sent contract can no longer be edited',
     );
@@ -477,7 +477,7 @@ test('413: subcontracting lifecycle (draft → sent → partial/full receipt →
     assert.throws(() => service.closeSubcontract(contract.id), /انتقال غير صحيح/, 'a closed contract cannot be closed twice');
 
     // ── illegal transition DRAFT → RECEIVED ─────────────────────────────────
-    const draft = service.createSubcontract({ productId: product, supplierId, quantitySent: 50, unitCost: 1000 });
+    const draft = await service.createSubcontract({ productId: product, supplierId, quantitySent: 50, unitCost: 1000 });
     rows.subcontractIds.push(draft.id);
     assert.equal(draft.status, 'DRAFT');
     assert.throws(

@@ -66,11 +66,11 @@ const stockOf = (db: Db, warehouseId: string, productId: string) =>
   )[0]?.quantity ?? 0);
 
 /** Walks the single order line through the kitchen so the production side-effects run. */
-function runKitchen(restaurant: RestaurantService, orderId: string) {
+async function runKitchen(restaurant: RestaurantService, orderId: string) {
   const itemId = restaurant.getOrder(orderId)!.items[0].id;
-  restaurant.updateKitchenStatus(itemId, 'PREPARING');
-  restaurant.updateKitchenStatus(itemId, 'READY');
-  restaurant.updateKitchenStatus(itemId, 'SERVED');
+  await restaurant.updateKitchenStatus(itemId, 'PREPARING');
+  await restaurant.updateKitchenStatus(itemId, 'READY');
+  await restaurant.updateKitchenStatus(itemId, 'SERVED');
 }
 
 test('a service dish keeps its ingredients on the recipe path and never gets a production BOM', async () => {
@@ -112,7 +112,7 @@ test('a service dish keeps its ingredients on the recipe path and never gets a p
     items: [{ productId: soldId, menuItemId: menuItem.id, quantity: 1 }],
   });
   // This used to throw: the incompatible BOM made the kitchen refuse to start the dish.
-  runKitchen(restaurant, order.id);
+  await runKitchen(restaurant, order.id);
   const before = stockOf(db, 'wh_main', ingredientId);
   await restaurant.billOrder(order.id, 'CASH');
 
@@ -181,7 +181,7 @@ test('production consumes the branch recipe mirror instead of the standard quant
     items: [{ productId: soldId, menuItemId: menuItem.id, quantity: 1 }],
   });
   const beforeStandard = stockOf(db, 'wh_main', ingredientId);
-  runKitchen(restaurant, standardOrder.id);
+  await runKitchen(restaurant, standardOrder.id);
   assert.equal(
     Number((beforeStandard - stockOf(db, 'wh_main', ingredientId)).toFixed(3)),
     0.25,
@@ -196,7 +196,7 @@ test('production consumes the branch recipe mirror instead of the standard quant
     items: [{ productId: soldId, menuItemId: menuItem.id, quantity: 1 }],
   });
   const beforeBranch = stockOf(db, otherWarehouse, ingredientId);
-  runKitchen(restaurant, branchOrder.id);
+  await runKitchen(restaurant, branchOrder.id);
   assert.equal(
     Number((beforeBranch - stockOf(db, otherWarehouse, ingredientId)).toFixed(3)),
     0.5,

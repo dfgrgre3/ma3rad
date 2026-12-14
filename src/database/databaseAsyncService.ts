@@ -25,7 +25,19 @@
 
 import { DatabaseManager } from './repositories/databaseManager';
 import { stampSnapshotSeq } from './repositories/databaseManager/journal';
-import { getHostStatementSeq } from './repositories/databaseManager/mutationSync';
+import {
+  getSystemMainDbTransport,
+  isMainDbBackendEnabled,
+  type MainDbTransport,
+} from './mainDbFacade';
+import { assertReplicaWriteAllowed } from './repositories/databaseManager/constants';
+import type { DatabaseManagerInternals } from './repositories/databaseManager/internals';
+import {
+  forwardMutation,
+  getHostStatementSeq,
+  markDirty,
+} from './repositories/databaseManager/mutationSync';
+import { clearQueryCache, isMutatingSql, snakeToCamelKeys } from './repositories/databaseManager/queries';
 
 type DbWorkerRequest =
   | { type: 'init' }
@@ -61,6 +73,23 @@ let workerNeedsInit = true;
 // True when the worker may have missed mutations (failed forward or dead
 // worker). Forwards are skipped and a full snapshot push is required.
 let workerDirty = false;
+
+/**
+ * Main-process backend (electron/mainDatabase.js): when active, async reads
+ * and exports go straight to the engine in the Electron main process and no
+ * Web Worker replica is created at all — the duplicate full copy in worker
+ * memory disappears. Writes still go through DatabaseManager's synchronous
+ * facade (which the main engine executes), so dirty/cache/journal
+ * bookkeeping is unchanged. Decided once per session: flipping the kill
+ * switch takes effect on next launch, matching DatabaseManager init.
+ */
+let cachedMainTransport: MainDbTransport | null | undefined;
+function mainDbTransport(): MainDbTransport | null {
+  if (cachedMainTransport === undefined) {
+    cachedMainTransport = isMainDbBackendEnabled() ? getSystemMainDbTransport() : null;
+  }
+  return cachedMainTransport;
+}
 
 function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   const result = opQueue.then(operation, operation);
@@ -221,6 +250,9 @@ function markWorkerUnsynced(): void {
  * الرئيسي — دون أي تصدير/استيراد للقاعدة كاملة.
  */
 function handleMainMutation(kind: 'run' | 'exec' | 'reset', sql: string, params: unknown[]): void {
+  // Main-process backend: statements already executed inside the main
+  // engine via the facade — there is no worker replica to mirror into.
+  if (mainDbTransport()) return;
   if (kind === 'reset') {
     // استبدال القاعدة بالكامل (استيراد/استعادة) — العامل يحتاج لقطة جديدة.
     markWorkerUnsynced();
@@ -251,6 +283,7 @@ function handleMainMutation(kind: 'run' | 'exec' | 'reset', sql: string, params:
  */
 export async function initDatabaseAsync(): Promise<void> {
   registerMutationForwarder();
+  if (mainDbTransport()) return; // main engine owns the live database; no worker
   // Node/test environments have no Web Worker — every async operation falls
   // back to the main-thread DatabaseManager, so there is nothing to initialize.
   if (typeof Worker === 'undefined') return;
@@ -274,6 +307,7 @@ export async function initDatabaseAsync(): Promise<void> {
  */
 export function prewarmDatabaseWorker(): void {
   registerMutationForwarder();
+  if (mainDbTransport()) return;
   if (typeof Worker === 'undefined') return;
   void enqueue(async () => {
     await ensureWorkerInitialized();
@@ -288,6 +322,11 @@ export function prewarmDatabaseWorker(): void {
  * لا يسحب أي لقطة من العامل لأن القراءة لا تغيّر حالة قاعدة البيانات.
  */
 export async function queryAsync<T = unknown>(sql: string, params: unknown[] = []): Promise<T[]> {
+  const mainTransport = mainDbTransport();
+  if (mainTransport) {
+    const rows = await mainTransport.call<Array<Record<string, unknown>>>({ op: 'queryAll', sql, params });
+    return rows.map((row) => snakeToCamelKeys(row)) as T[];
+  }
   // بيئات بلا Web Worker (اختبارات Node، عمليات غير متصفح) تنفّذ على الخيط
   // الرئيسي بنفس الدلالات — القراءة لا تتغير، فقط لا تُنقل إلى عامل.
   if (typeof Worker === 'undefined') {
@@ -306,6 +345,32 @@ export async function queryAsync<T = unknown>(sql: string, params: unknown[] = [
  * export/import كاملة للقاعدة بعد كل كتابة.
  */
 export async function runAsync(sql: string, params: unknown[] = []): Promise<void> {
+  const mainTransport = mainDbTransport();
+  if (mainTransport) {
+    // True async path: execution happens in the main engine while the
+    // renderer awaits — no sendSync. Bookkeeping mirrors
+    // DatabaseManager.run exactly (replica guard, cache clear, dirty,
+    // mutation-stream forward with the engine-assigned seq, debounced
+    // save) so journal capture, LAN delta relay and persistence behave
+    // identically to the synchronous facade path.
+    return enqueue(async () => {
+      assertReplicaWriteAllowed(sql, params);
+      const host = DatabaseManager.getInstance();
+      // Inside a synchronous transaction: execute on the same path so the
+      // open BEGIN/COMMIT cannot be interleaved by the async queue.
+      if ((host as unknown as DatabaseManagerInternals).transactionDepth > 0) {
+        host.run(sql, params);
+        return;
+      }
+      clearQueryCache(host);
+      const data = await mainTransport.call<{ seq?: number }>({ op: 'run', sql, params });
+      markDirty(host);
+      forwardMutation(host, 'run', sql, params, typeof data?.seq === 'number' ? data.seq : undefined);
+      if ((host as unknown as DatabaseManagerInternals).transactionDepth === 0) {
+        host.scheduleDebouncedSave();
+      }
+    });
+  }
   return enqueue(async () => {
     DatabaseManager.getInstance().run(sql, params);
   });
@@ -317,9 +382,66 @@ export async function runAsync(sql: string, params: unknown[] = []): Promise<voi
  * نفسه، فيبقى نسخ العامل مطابقًا (بما في ذلك BEGIN/COMMIT/ROLLBACK).
  */
 export async function execAsync(sql: string): Promise<void> {
+  const mainTransport = mainDbTransport();
+  if (mainTransport) {
+    // Async twin of the facade exec proxy (see databaseAccess.ts): mutating
+    // SQL clears the query cache and marks dirty before execution; failed
+    // execs are forwarded too (partial application must mirror replicas).
+    return enqueue(async () => {
+      const host = DatabaseManager.getInstance();
+      // Inside a synchronous transaction the facade path must stay on the
+      // same thread/orchestration — jumping the queue would break atomicity.
+      if ((host as unknown as DatabaseManagerInternals).transactionDepth > 0) {
+        host.getDatabase().exec(sql);
+        return;
+      }
+      if (isMutatingSql(sql)) {
+        clearQueryCache(host);
+        markDirty(host);
+      }
+      try {
+        const data = await mainTransport.call<{ seq?: number }>({ op: 'exec', sql });
+        forwardMutation(host, 'exec', sql, [], typeof data?.seq === 'number' ? data.seq : undefined);
+      } catch (error) {
+        const failedSeq = (error as { statementSeq?: unknown })?.statementSeq;
+        forwardMutation(host, 'exec', sql, [], typeof failedSeq === 'number' ? failedSeq : undefined);
+        throw error;
+      }
+    });
+  }
   return enqueue(async () => {
     DatabaseManager.getInstance().getDatabase().exec(sql);
   });
+}
+
+/**
+ * Read-only raw SQL executed asynchronously (result sets with columns/values,
+ * same shape as sql.js `exec`). On the main-process backend this goes through
+ * the async IPC channel and is NOT counted as a mutation — heavy dashboard
+ * and report reads stop blocking the renderer on `sendSync`.
+ */
+export async function execRawAsync(
+  sql: string,
+  params: unknown[] = [],
+): Promise<Array<{ columns: string[]; values: unknown[][] }>> {
+  const mainTransport = mainDbTransport();
+  if (mainTransport) {
+    return enqueue(async () => {
+      const data = await mainTransport.call<{ results: Array<{ columns: string[]; values: unknown[][] }> }>({
+        op: 'querySets',
+        sql,
+        params,
+      });
+      return data?.results ?? [];
+    });
+  }
+  // Worker / sql.js path: the renderer owns the authoritative database and a
+  // read never mutates it, so the synchronous call here is the existing
+  // behaviour (this method only exists to bypass sendSync when available).
+  return DatabaseManager.getInstance().getDatabase().exec(sql, params as never[]) as unknown as Array<{
+    columns: string[];
+    values: unknown[][];
+  }>;
 }
 
 /**
@@ -328,6 +450,11 @@ export async function execAsync(sql: string): Promise<void> {
  * db.export() المتزامنة متعددة الميغابايتات.
  */
 export async function exportDatabaseAsync(): Promise<Uint8Array> {
+  const mainTransport = mainDbTransport();
+  if (mainTransport) {
+    const { bytes } = await mainTransport.call<{ bytes: Uint8Array }>({ op: 'export' });
+    return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes as ArrayLike<number>);
+  }
   if (typeof Worker === 'undefined') {
     return DatabaseManager.getInstance().exportDatabaseBytes();
   }
@@ -352,6 +479,12 @@ export async function exportDatabaseAsync(): Promise<Uint8Array> {
  * fails safe into one heal snapshot.)
  */
 export async function exportReplicaSnapshotAsync(): Promise<{ bytes: Uint8Array; seq: number }> {
+  if (mainDbTransport()) {
+    // Sanitized replica is built on a scratch connection in the main engine
+    // (binaryIO); no copy is materialized in the renderer.
+    const bytes = DatabaseManager.getInstance().exportReplicaSnapshot();
+    return { bytes, seq: getHostStatementSeq() };
+  }
   if (typeof Worker === 'undefined') {
     const bytes = DatabaseManager.getInstance().exportReplicaSnapshot();
     return { bytes, seq: getHostStatementSeq() };
@@ -375,6 +508,11 @@ async function importDatabaseToWorkerAsync(bytes: Uint8Array): Promise<void> {
  * استيراد قاعدة بيانات ثنائية إلى الخيط الرئيسي والعامل معًا.
  */
 export async function importDatabaseAsync(bytes: Uint8Array): Promise<void> {
+  if (mainDbTransport()) {
+    // Synchronous import path reopens the verified bytes in the main engine.
+    DatabaseManager.getInstance().importDatabaseBytes(bytes);
+    return;
+  }
   if (typeof Worker === 'undefined') {
     DatabaseManager.getInstance().importDatabaseBytes(bytes);
     return;
@@ -403,6 +541,7 @@ export function registerMutationForwarder(): void {
  */
 export async function closeDatabaseAsync(): Promise<void> {
   if (typeof Worker === 'undefined') return;
+  if (mainDbTransport()) return; // no worker was ever created
   try {
     await enqueue(async () => {
       await post<void>({ type: 'close' });
@@ -422,6 +561,7 @@ export async function closeDatabaseAsync(): Promise<void> {
  * إعادة true إذا كان العامل قد تم تهيئته ويحتفظ بنسخة صالحة من القاعدة.
  */
 export function isDatabaseReady(): boolean {
+  if (mainDbTransport()) return true;
   return !!worker && !workerNeedsInit && initPromise !== null;
 }
 

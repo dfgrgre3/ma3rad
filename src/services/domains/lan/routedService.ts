@@ -3,7 +3,7 @@ import { queueSafeOffline, SAFE_OFFLINE_OPS } from './safeOfflineQueue';
 
 /** Service type whose listed write methods become async (routed to the Host on a LAN client). */
 export type Routed<S, Ops extends keyof S> = {
-  [K in keyof S]: K extends Ops ? (S[K] extends (...a: infer A) => infer R ? (...a: A) => Promise<R> : never) : S[K];
+  [K in keyof S]: K extends Ops ? (S[K] extends (...a: infer A) => infer R ? (...a: A) => Promise<Awaited<R>> : never) : S[K];
 };
 
 /** Wraps `base` so calls to `ops` go through routeCall as `<prefix>.<method>`; other members pass through. */

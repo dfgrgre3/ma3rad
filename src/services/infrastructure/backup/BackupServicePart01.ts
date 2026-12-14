@@ -75,7 +75,7 @@ public async exportBackupFile(password?: string): Promise<void> {
     a.click();
     URL.revokeObjectURL(url);
 
-    this.db.run(
+    await this.db.runAsync(
       `INSERT INTO backup_history (id, file_name, file_path, file_size_bytes, backup_type, status)
        VALUES (?, ?, ?, ?, 'MANUAL_DOWNLOAD_ENCRYPTED_XLSX', 'SUCCESS')`,
       [`bak_${uuidv4().substring(0, 8)}`, fileName, 'Browser / User Download', encrypted.length]
@@ -380,7 +380,7 @@ public async restoreBackupFromFile(
       offsite?: { status: 'COMPLETE' | 'FAILED' | 'NOT_CONFIGURED'; warning?: string };
     };
     if (result?.ok) {
-      this.db.run(
+      await this.db.runAsync(
         `INSERT INTO backup_history (id, file_name, file_path, file_size_bytes, backup_type, status)
          VALUES (?, ?, ?, ?, ?, 'SUCCESS')`,
         [
@@ -400,7 +400,7 @@ public async restoreBackupFromFile(
         newValues: JSON.stringify({ path: result.path, bytes: result.bytes, offsite: result.offsite?.status }),
       });
     } else {
-      this.db.run(
+      await this.db.runAsync(
         `INSERT INTO backup_history (id, file_name, file_path, file_size_bytes, backup_type, status)
          VALUES (?, ?, ?, 0, ?, 'FAILED')`,
         [`bak_${uuidv4().substring(0, 8)}`, label, 'N/A', label.toUpperCase()]

@@ -166,7 +166,7 @@ export class ProductSerialService {
    * تسجيل أرقام تسلسلية لوحدة منتج. الأرقام يجب أن تكون فريدة داخل المنتج —
    * أي تكرار (مسجّل أو ضمن الإدخال نفسه) يُرفض برسالة توضح الرقم.
    */
-  public registerSerials(input: {
+  public async registerSerials(input: {
     productId: string;
     warehouseId: string;
     serialNumbers: string[];
@@ -174,7 +174,7 @@ export class ProductSerialService {
     /** رقم فاتورة الشراء (invoice_number) — يُحوَّل داخلياً إلى المعرف. */
     purchaseInvoiceNumber?: string;
     notes?: string;
-  }): ProductSerial[] {
+  }): Promise<ProductSerial[]> {
     const actor = this.requireManage();
     let purchaseInvoiceId = input.purchaseInvoiceId || null;
     if (!purchaseInvoiceId && input.purchaseInvoiceNumber?.trim()) {
@@ -202,7 +202,7 @@ export class ProductSerialService {
     if (!warehouse) throw new Error('المخزن غير موجود.');
 
     const created: ProductSerial[] = [];
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       for (const serialNumber of numbers) {
         const existing = db.query<{ id: string; status: string }>(
           `SELECT id, status FROM product_serials WHERE product_id = ? AND serial_number = ?`,

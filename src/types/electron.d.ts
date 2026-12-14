@@ -129,6 +129,14 @@ declare global {
           };
         }>;
       };
+      // Main-process SQLite engine (electron/mainDatabase.js): the live
+      // database executes in the Electron main process, not the renderer.
+      // Requests are { op, sql?, params?, bytes?, id? }; responses are
+      // { ok, data?, error?, code? }.
+      dbMain?: {
+        call?: (request: Record<string, unknown>) => Promise<{ ok: boolean; data?: any; error?: string; code?: string }>;
+        sendSync?: (request: Record<string, unknown>) => { ok: boolean; data?: any; error?: string; code?: string };
+      };
       credentials?: {
         get?: () => Promise<{ username: string; password: string; consented: true } | null>;
         set?: (username: string, password: string) => Promise<{ ok: boolean }>;
@@ -170,7 +178,10 @@ declare global {
       sync?: {
         status?: () => Promise<{
           clientConfigured: boolean;
-          clientIdentity: { tenantId: string; branchId: string; deviceId: string; canManagePolicies?: boolean } | null;
+          clientIdentity: {
+            tenantId: string; branchId: string; deviceId: string; canManagePolicies?: boolean;
+            canPublishHrData?: boolean; canReadHrData?: boolean;
+          } | null;
           server: {
             serverEnabled: boolean;
             serverListening: boolean;
@@ -184,6 +195,8 @@ declare global {
             branchId: string;
             deviceId: string;
             canManagePolicies: boolean;
+            canPublishHrData: boolean;
+            canReadHrData: boolean;
             tokenConfigured: boolean;
           } | null;
           clientConfigSource: 'secure-storage' | 'environment' | 'none';
@@ -195,6 +208,8 @@ declare global {
           branchId: string;
           deviceId: string;
           canManagePolicies: boolean;
+          canPublishHrData: boolean;
+          canReadHrData: boolean;
           tokenConfigured: boolean;
         } | null>;
         saveClientConfig?: (config: {
@@ -204,12 +219,16 @@ declare global {
           branchId: string;
           deviceId: string;
           canManagePolicies: boolean;
+          canPublishHrData: boolean;
+          canReadHrData: boolean;
         }) => Promise<{
           url: string;
           tenantId: string;
           branchId: string;
           deviceId: string;
           canManagePolicies: boolean;
+          canPublishHrData: boolean;
+          canReadHrData: boolean;
           tokenConfigured: boolean;
         }>;
         clearClientConfig?: () => Promise<{ ok: boolean }>;

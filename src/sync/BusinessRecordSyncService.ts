@@ -1,12 +1,12 @@
 import { DatabaseManager } from '../database/repositories/databaseManager.ts';
 import { InboxRepository } from './InboxRepository.ts';
 import { OutboxRepository } from './OutboxRepository.ts';
-import { SyncPolicyService } from './SyncPolicyService.ts';
+import { CENTRAL_ONLY_HR_ENTITY_TYPES, SyncPolicyService } from './SyncPolicyService.ts';
 import { PendingChangeService } from './PendingChangeService.ts';
 import type { SyncEvent, SyncOperation } from '../types/sync/index.ts';
 import type { EventDispatcher } from './PullChangesService.ts';
 
-type BusinessRecordType =
+export type BusinessRecordType =
   | 'sales_invoice'
   | 'sales_return'
   | 'sales_order'
@@ -20,7 +20,11 @@ type BusinessRecordType =
   | 'stock_transfer'
   | 'inventory_transaction'
   | 'stock_adjustment'
-  | 'expense';
+  | 'expense'
+  | 'hr_employee'
+  | 'hr_attendance'
+  | 'hr_attendance_period'
+  | 'hr_payroll_run';
 
 type RecordSpec = {
   table: string;
@@ -53,7 +57,7 @@ const RECORD_SPECS: Record<BusinessRecordType, RecordSpec> = {
     table: 'sales_returns',
     headerColumns: [
       'id', 'return_number', 'original_invoice_id', 'original_invoice_number',
-      'customer_id', 'warehouse_id', 'date', 'total_amount', 'refunded_amount',
+      'customer_id', 'warehouse_id', 'date', 'total_amount', 'return_tax_amount', 'refunded_amount',
       'remaining_to_balance', 'reason', 'created_at', 'refund_method',
     ],
     lineTable: 'sales_return_items',
@@ -227,7 +231,79 @@ const RECORD_SPECS: Record<BusinessRecordType, RecordSpec> = {
     lineForeignKey: 'id',
     lineColumns: [],
   },
+  hr_employee: {
+    table: 'employees',
+    headerColumns: [
+      'id', 'code', 'employee_code', 'name', 'full_name', 'phone', 'email', 'job_title', 'role',
+      'location', 'branch_id', 'employment_type', 'hired_at', 'joined_date',
+      'base_salary', 'basic_salary', 'salary_type', 'status', 'is_active', 'company_id',
+      'national_id', 'phone2', 'address', 'birth_date', 'gender',
+      'emergency_contact_name', 'emergency_contact_phone', 'department_id',
+      'manager_employee_id', 'direct_manager', 'shift_id', 'job_grade_id',
+      'probation_start_date', 'probation_end_date',
+      'bank_account_number', 'bank_name', 'wallet_provider', 'wallet_number',
+      'salary_payment_method', 'social_insurance_number', 'tax_file_number',
+      'tax_exempt', 'tax_exemption_amount', 'tax_dependents', 'education',
+      'previous_experience', 'termination_reason', 'is_sales_rep',
+      'commission_percentage', 'monthly_target', 'terminated_at', 'created_at', 'updated_at',
+    ],
+    lineTable: 'employees',
+    lineForeignKey: 'id',
+    lineColumns: [],
+  },
+  hr_attendance: {
+    table: 'attendance',
+    headerColumns: [
+      'id', 'employee_id', 'date', 'status', 'check_in_at', 'check_out_at',
+      'worked_minutes', 'late_minutes', 'early_leave_minutes', 'overtime_minutes',
+      'break_minutes', 'overtime_approved', 'overtime_approved_by',
+      'overtime_approved_at', 'source', 'notes', 'recorded_by', 'created_at',
+      'updated_at',
+    ],
+    lineTable: 'attendance_breaks',
+    lineForeignKey: 'attendance_id',
+    lineColumns: ['id', 'attendance_id', 'started_at', 'ended_at', 'created_by', 'created_at'],
+  },
+  hr_attendance_period: {
+    table: 'employee_attendance_periods',
+    headerColumns: [
+      'id', 'employee_id', 'operation_shift_id', 'attendance_date', 'check_in_at',
+      'check_out_at', 'worked_minutes', 'late_minutes', 'overtime_minutes',
+      'status', 'source', 'recorded_by', 'created_at', 'updated_at',
+    ],
+    lineTable: 'employee_attendance_periods',
+    lineForeignKey: 'id',
+    lineColumns: [],
+  },
+  hr_payroll_run: {
+    table: 'payroll_runs',
+    headerColumns: [
+      'id', 'period', 'branch_id', 'status', 'source_fingerprint', 'created_by',
+      'created_at', 'approved_by', 'approved_at', 'paid_by', 'paid_at',
+      'closed_by', 'closed_at',
+    ],
+    lineTable: 'payroll_run_items',
+    lineForeignKey: 'payroll_run_id',
+    lineColumns: [
+      'id', 'payroll_run_id', 'employee_id', 'branch_id', 'employee_name',
+      'salary_type', 'base_salary', 'expected_workdays', 'absent_days',
+      'unpaid_leave_days', 'late_minutes', 'overtime_minutes', 'base_amount',
+      'overtime_amount', 'bonus_amount', 'commission_amount', 'advance_amount',
+      'manual_deduction_amount', 'attendance_deduction_amount', 'tax_amount',
+      'gross_amount', 'net_amount', 'payout_transaction_id', 'allowance_amount',
+      'loan_deduction_amount', 'social_insurance_base', 'social_insurance_employee_share',
+      'social_insurance_employer_share', 'social_insurance_total', 'end_of_service_benefit',
+      'payment_method', 'bank_account_id', 'wallet_provider', 'wallet_number',
+      'payment_reference', 'paid_amount', 'payout_status',
+    ],
+  },
 };
+
+export const BUSINESS_RECORD_SYNC_TYPES = Object.keys(RECORD_SPECS) as BusinessRecordType[];
+
+export function getBusinessRecordTable(entityType: BusinessRecordType): string {
+  return RECORD_SPECS[entityType].table;
+}
 
 export function isBusinessRecordType(value: string): value is BusinessRecordType {
   return Object.prototype.hasOwnProperty.call(RECORD_SPECS, value);
@@ -260,22 +336,35 @@ export class BusinessRecordSyncService {
     entityType: BusinessRecordType,
     entityId: string,
     operationType: SyncOperation = 'UPSERT',
-    options: { bypassApproval?: boolean } = {}
+    options: { bypassApproval?: boolean; publicationId?: string } = {}
   ): string | null {
     const identity = SyncPolicyService.currentIdentity();
     if (!identity || !this.policies.canSend(entityType)) return null;
+    const policy = this.policies.get(entityType);
+    if (CENTRAL_ONLY_HR_ENTITY_TYPES.has(entityType) && policy.dataScope !== 'TENANT') {
+      throw new Error('HR operational data must use tenant scope and the central-only reader channel.');
+    }
     if (operationType !== 'CREATE' && operationType !== 'UPDATE' &&
         operationType !== 'UPSERT' && operationType !== 'DELETE') {
       throw new Error('Business record synchronization operation is invalid');
     }
 
-    let payload: { deleted: true } | { record: Record<string, unknown> };
+    let payload: (
+      | { deleted: true }
+      | { record: Record<string, unknown> }
+    ) & { __syncPublicationId?: string };
     if (operationType === 'DELETE') {
-      payload = { deleted: true };
+      payload = {
+        deleted: true,
+        ...(options.publicationId ? { __syncPublicationId: options.publicationId } : {}),
+      };
     } else {
       const record = this.readSnapshot(transaction, entityType, entityId);
       if (!record) throw new Error(`Cannot synchronize missing ${entityType}: ${entityId}`);
-      payload = { record };
+      payload = {
+        record,
+        ...(options.publicationId ? { __syncPublicationId: options.publicationId } : {}),
+      };
     }
     const version = transaction.query<{ entityVersion: number }>(
       `SELECT entity_version AS entityVersion FROM sync_entity_versions
@@ -293,7 +382,7 @@ export class BusinessRecordSyncService {
         entityId,
         operationType,
         entityVersion,
-        dataScope: this.policies.get(entityType).dataScope,
+        dataScope: policy.dataScope,
         payload,
       });
     }
@@ -317,7 +406,7 @@ export class BusinessRecordSyncService {
       operationType,
       entityVersion,
       schemaVersion: 1,
-      dataScope: this.policies.get(entityType).dataScope,
+      dataScope: policy.dataScope,
       payload,
     });
   }
@@ -330,10 +419,14 @@ export class BusinessRecordSyncService {
     transaction: DatabaseManager,
     entityType: string,
     entityId: string,
-    operationType: SyncOperation = 'UPSERT'
+    operationType: SyncOperation = 'UPSERT',
+    options: { publicationId?: string } = {}
   ): string | null {
     if (!isRecordType(entityType)) return null;
-    return this.capture(transaction, entityType, entityId, operationType, { bypassApproval: true });
+    return this.capture(transaction, entityType, entityId, operationType, {
+      bypassApproval: true,
+      publicationId: options.publicationId,
+    });
   }
 
   registerHandler(dispatcher: EventDispatcher): void {
@@ -356,11 +449,14 @@ export class BusinessRecordSyncService {
     }
     const identity = SyncPolicyService.currentIdentity();
     if (!identity) return [];
+    const hrFilter = identity.canReadHrData
+      ? ''
+      : ` AND entity_type NOT IN ('hr_employee','hr_attendance','hr_attendance_period','hr_payroll_run')`;
     return this.db.query(
       `SELECT tenant_id AS tenantId, source_branch_id AS sourceBranchId,
               entity_type AS entityType, entity_id AS entityId,
               entity_version AS entityVersion, payload, updated_at AS updatedAt
-       FROM sync_remote_entities WHERE tenant_id=?
+       FROM sync_remote_entities WHERE tenant_id=?${hrFilter}
        ORDER BY updated_at DESC, source_branch_id, entity_type LIMIT ?`,
       [identity.tenantId, limit]
     );
@@ -372,13 +468,21 @@ export class BusinessRecordSyncService {
       throw new Error('Incoming business document is not authorized by the active sync policy');
     }
     if (!this.policies.canReceive(event.entityType)) return 'DEFERRED';
+    if (CENTRAL_ONLY_HR_ENTITY_TYPES.has(event.entityType) && event.dataScope !== 'TENANT') {
+      throw new Error('Incoming HR operational data must use tenant scope.');
+    }
     if (event.dataScope !== this.policies.get(event.entityType).dataScope) {
       throw new Error('Incoming business document is not authorized by the active sync policy');
     }
     if (event.operationType === 'DELETE') {
       const payload = event.payload;
+      const payloadKeys = payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? Object.keys(payload)
+        : [];
+      const dataKeys = payloadKeys.filter((key) => key !== '__syncPublicationId');
       if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
-          Object.keys(payload).length !== 1 || (payload as Record<string, unknown>).deleted !== true) {
+          dataKeys.length !== 1 || dataKeys[0] !== 'deleted' ||
+          (payload as Record<string, unknown>).deleted !== true) {
         throw new Error('Incoming business document deletion marker is invalid');
       }
       this.db.executeTransaction((transaction) => {
@@ -389,10 +493,13 @@ export class BusinessRecordSyncService {
     if (event.operationType !== 'CREATE' && event.operationType !== 'UPDATE' && event.operationType !== 'UPSERT') {
       throw new Error('Incoming business document operation is invalid');
     }
-    const envelope = event.payload as { record?: unknown };
+    const envelope = event.payload as Record<string, unknown> | null;
+    const publicationId = envelope?.__syncPublicationId;
     if (!envelope || typeof envelope !== 'object' || !envelope.record ||
         typeof envelope.record !== 'object' || Array.isArray(envelope.record) ||
-        Object.keys(envelope).some((key) => key !== 'record')) {
+        Object.keys(envelope).some((key) => key !== 'record' && key !== '__syncPublicationId') ||
+        (publicationId !== undefined &&
+          (typeof publicationId !== 'string' || publicationId.length > 128))) {
       throw new Error('Incoming business document snapshot is invalid');
     }
     const record = envelope.record as Record<string, unknown>;

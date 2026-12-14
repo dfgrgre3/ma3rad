@@ -5,6 +5,10 @@
   var slug = decodeURIComponent((location.pathname.split('/public/cloud-orders/')[1] || '').split('/')[0]);
   var cart = {}; // menuItemId -> {item, quantity, modifierIds:Set}
   var menuData = null;
+  var checkoutPayload = null;
+  var checkoutIdempotencyKey = null;
+  var submissionInFlight = false;
+  var orderSubmitted = false;
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -13,6 +17,22 @@
   }
   function money(n) { return Number(n || 0).toFixed(2); }
   function unwrap(body) { return body && body.data ? body.data : body; }
+  function makeIdempotencyKey() {
+    if (!window.crypto || !window.crypto.getRandomValues) throw new Error('Secure randomness is unavailable');
+    var bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    var hex = '';
+    for (var i = 0; i < bytes.length; i += 1) hex += bytes[i].toString(16).padStart(2, '0');
+    return 'checkout-' + hex;
+  }
+
+  function resetSubmissionState() {
+    checkoutPayload = null;
+    checkoutIdempotencyKey = null;
+    submissionInFlight = false;
+    orderSubmitted = false;
+    document.querySelector('#form button[type="submit"]').disabled = false;
+  }
 
   function renderMenu(menu) {
     menuData = menu;
@@ -118,6 +138,7 @@
 
   document.getElementById('form').addEventListener('submit', function (ev) {
     ev.preventDefault();
+    if (submissionInFlight || orderSubmitted) return;
     var msg = document.getElementById('msg');
     var items = Object.keys(cart).map(function (id) {
       return { menuItemId: id, quantity: cart[id].quantity, modifierIds: Object.keys(cart[id].modifierIds) };
@@ -132,15 +153,42 @@
       zone: document.getElementById('zone').value || null,
       notes: document.getElementById('notes').value,
     };
+    var serializedPayload = JSON.stringify(payload);
+    try {
+      if (checkoutPayload !== serializedPayload || !checkoutIdempotencyKey) {
+        checkoutPayload = serializedPayload;
+        checkoutIdempotencyKey = makeIdempotencyKey();
+      }
+    } catch (error) {
+      msg.className = 'err';
+      msg.textContent = 'تعذر تأمين الطلب على هذا الجهاز. يرجى تحديث الصفحة والمحاولة مجدداً.';
+      return;
+    }
+    submissionInFlight = true;
+    document.querySelector('#form button[type="submit"]').disabled = true;
     fetch('/api/v1/public/cloud-orders/' + encodeURIComponent(slug) + '/orders', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': checkoutIdempotencyKey },
+      body: serializedPayload,
     }).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: unwrap(b) }; }); })
       .then(function (res) {
-        if (!res.ok) { msg.className = 'err'; msg.textContent = (res.body && res.body.error) || 'تعذر إرسال الطلب.'; return; }
+        submissionInFlight = false;
+        if (!res.ok) {
+          document.querySelector('#form button[type="submit"]').disabled = false;
+          msg.className = 'err';
+          msg.textContent = (res.body && res.body.error) || 'تعذر إرسال الطلب.';
+          return;
+        }
+        orderSubmitted = true;
         msg.className = 'ok';
-        msg.textContent = 'تم استلام طلبك (' + res.body.ref + ') — جارٍ تأكيد المطعم…';
+        msg.textContent = 'تم استلام طلبك (' + res.body.ref + ') — جارٍ إرساله إلى الفرع…';
         pollStatus(res.body.ref);
-      }).catch(function () { msg.className = 'err'; msg.textContent = 'تعذر الاتصال بالمطعم الآن.'; });
+      }).catch(function () {
+        submissionInFlight = false;
+        document.querySelector('#form button[type="submit"]').disabled = false;
+        msg.className = 'err';
+        msg.textContent = 'تعذر الاتصال بالمطعم الآن.';
+      });
   });
 
   function pollStatus(ref) {
@@ -149,13 +197,29 @@
         var d = unwrap(b);
         var msg = document.getElementById('msg');
         if (!d || !d.status) return;
-        if (d.status === 'DELIVERED') {
-          msg.className = 'ok';
-          msg.textContent = 'تم تأكيد الطلب في المطعم برقم ' + ((d.result && d.result.branchRef) || ref) + ' — شكراً لك.';
-        } else if (d.status === 'FAILED') {
+        if (d.status === 'REJECTED') {
           msg.className = 'err';
-          msg.textContent = 'اعتذر المطعم عن الطلب: ' + ((d.result && d.result.error) || 'سبب غير معروف');
+          msg.textContent = 'لم يتم قبول الطلب: ' + ((d.result && d.result.error) || 'يرجى التواصل مع المطعم.');
+          resetSubmissionState();
+        } else if (d.status === 'CANCELLED') {
+          msg.className = 'err';
+          msg.textContent = 'تم إلغاء الطلب. يرجى التواصل مع المطعم إذا كنت بحاجة إلى مساعدة.';
+          resetSubmissionState();
+        } else if (d.status === 'COMPLETED') {
+          msg.className = 'ok';
+          msg.textContent = 'اكتمل طلبك برقم ' + ((d.result && d.result.branchRef) || ref) + ' — شكراً لك.';
+          resetSubmissionState();
         } else {
+          var messages = {
+            RECEIVED: 'استلمنا طلبك، وجارٍ إرساله إلى الفرع…',
+            SENT_TO_BRANCH: 'وصل طلبك إلى جهاز الفرع، وجارٍ مراجعته…',
+            AWAITING_ACCEPTANCE: 'وصل طلبك للمطعم وينتظر قرار الموظف.',
+            ACCEPTED: 'قبل المطعم طلبك.',
+            PREPARING: 'المطعم يعمل على تجهيز طلبك.',
+            READY: 'أصبح طلبك جاهزاً للاستلام أو التوصيل.',
+          };
+          msg.className = 'ok';
+          msg.textContent = messages[d.status] || 'جارٍ تحديث حالة طلبك…';
           setTimeout(function () { pollStatus(ref); }, 5000);
         }
       }).catch(function () { setTimeout(function () { pollStatus(ref); }, 5000); });

@@ -23,7 +23,7 @@ export abstract class PeriodAdjustmentsBase extends PeriodCloseWorkflowBase {
     `, [periodId]);
   }
 
-  public createPeriodAdjustment(input: AdjustmentInput): string {
+  public async createPeriodAdjustment(input: AdjustmentInput): Promise<string> {
     const actor = this.requireManage();
     this.getPeriodRow(input.fiscalPeriodId);
     if (!input.description?.trim()) throw new Error('وصف التسوية إلزامي.');
@@ -34,7 +34,7 @@ export abstract class PeriodAdjustmentsBase extends PeriodCloseWorkflowBase {
       if (!account) throw new Error(`حساب التسوية ${code} غير موجود أو غير نشط.`);
     }
     const id = `padj_${uuidv4().slice(0, 8)}`;
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(`
         INSERT INTO period_adjustments
           (id, fiscal_period_id, adjustment_type, description, amount,
@@ -52,11 +52,11 @@ export abstract class PeriodAdjustmentsBase extends PeriodCloseWorkflowBase {
     return id;
   }
 
-  public submitPeriodAdjustment(adjustmentId: string): void {
+  public async submitPeriodAdjustment(adjustmentId: string): Promise<void> {
     const actor = this.requireManage();
     const adjustment = this.requireAdjustment(adjustmentId);
     if (adjustment.status !== 'DRAFT') throw new Error('لا يمكن إرسال تسوية إلا من حالة المسودة.');
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(`
         UPDATE period_adjustments
         SET status = 'PENDING_APPROVAL', submitted_by = ?, submitted_at = ?
@@ -66,14 +66,14 @@ export abstract class PeriodAdjustmentsBase extends PeriodCloseWorkflowBase {
     });
   }
 
-  public approvePeriodAdjustment(adjustmentId: string): void {
+  public async approvePeriodAdjustment(adjustmentId: string): Promise<void> {
     const actor = this.requireManage();
     const adjustment = this.requireAdjustment(adjustmentId);
     if (adjustment.status !== 'PENDING_APPROVAL') throw new Error('لا يمكن اعتماد تسوية قبل إرسالها للاعتماد.');
     if (adjustment.createdBy === actor.id) {
       throw new Error('يجب أن يعتمد التسوية مستخدم آخر غير مُنشئها (فصل المهام).');
     }
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       const now = new Date().toISOString();
       tx.run(`
         UPDATE period_adjustments
@@ -88,12 +88,12 @@ export abstract class PeriodAdjustmentsBase extends PeriodCloseWorkflowBase {
     });
   }
 
-  public rejectPeriodAdjustment(adjustmentId: string, reason: string): void {
+  public async rejectPeriodAdjustment(adjustmentId: string, reason: string): Promise<void> {
     const actor = this.requireManage();
     if (!reason.trim()) throw new Error('سبب رفض التسوية إلزامي.');
     const adjustment = this.requireAdjustment(adjustmentId);
     if (adjustment.status === 'POSTED') throw new Error('لا يمكن رفض تسوية مرحّلة؛ استخدم قيد عكسي.');
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(`
         UPDATE period_adjustments
         SET status = 'REJECTED', approved_by = ?, approved_at = ?, rejection_reason = ?
@@ -103,7 +103,7 @@ export abstract class PeriodAdjustmentsBase extends PeriodCloseWorkflowBase {
     });
   }
 
-  public postPeriodAdjustment(adjustmentId: string): string {
+  public async postPeriodAdjustment(adjustmentId: string): Promise<string> {
     const actor = this.requireCloseControl();
     const adjustment = this.requireAdjustment(adjustmentId);
     if (adjustment.status !== 'APPROVED') throw new Error('لا يمكن ترحيل تسوية قبل اعتمادها.');
@@ -112,7 +112,7 @@ export abstract class PeriodAdjustmentsBase extends PeriodCloseWorkflowBase {
       throw new Error('لا يمكن ترحيل تسوية داخل فترة مقفلة؛ أعد فتح الفترة أولًا.');
     }
     let entryId = '';
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       entryId = postLedgerEntry(tx.getDatabase(), {
         date: period.endDate,
         description: `تسوية شهرية (${adjustment.adjustmentType}): ${adjustment.description}`,

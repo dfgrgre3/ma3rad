@@ -107,17 +107,17 @@ export class LeaveService {
     return getBalanceTransactions(this.deps, actor, employeeId, year);
   }
 
-  public adjustAnnualBalance(input: {
+  public async adjustAnnualBalance(input: {
     employeeId: string;
     year: number;
     daysDelta: number;
     transactionType: 'ALLOCATION' | 'CARRYOVER' | 'ADJUSTMENT';
     effectiveDate: string;
     reason: string;
-  }): LeaveBalanceTransaction {
+  }): Promise<LeaveBalanceTransaction> {
     this.guardWrites();
     const actor = this.require('hr.leave.approve');
-    return adjustAnnualBalance(this.deps, actor, input);
+    return await adjustAnnualBalance(this.deps, actor, input);
   }
 
   public getAnnualAccrualPolicyState(
@@ -129,17 +129,17 @@ export class LeaveService {
     return getAnnualAccrualPolicyState(this.deps, actor, employeeId, asOfDate);
   }
 
-  public saveAnnualAccrualPolicy(input: {
+  public async saveAnnualAccrualPolicy(input: {
     employeeId?: string;
     effectiveFrom: string;
     annualEntitlementDays?: number;
     carryoverLimitDays?: number;
     prorateOnService?: boolean;
     inheritBranchPolicy?: boolean;
-  }): void {
+  }): Promise<void> {
     this.guardWrites();
     const actor = this.require('hr.leave.approve');
-    saveAnnualAccrualPolicy(this.deps, actor, input);
+    await saveAnnualAccrualPolicy(this.deps, actor, input);
   }
 
   public getTypePolicies(): LeaveTypePolicy[] {
@@ -148,10 +148,10 @@ export class LeaveService {
     return getTypePolicies(this.db, branchId);
   }
 
-  public saveTypePolicy(leaveType: LeaveType, maxDaysPerYear: number | null): void {
+  public async saveTypePolicy(leaveType: LeaveType, maxDaysPerYear: number | null): Promise<void> {
     this.guardWrites();
     const actor = this.require('hr.leave.approve');
-    saveTypePolicy(this.deps, actor, leaveType, maxDaysPerYear);
+    await saveTypePolicy(this.deps, actor, leaveType, maxDaysPerYear);
   }
 
   public getCalendar(period: string): LeaveCalendarEntry[] {
@@ -174,22 +174,22 @@ export class LeaveService {
     return requireRequestExists(this.deps, actor, id);
   }
 
-  public requestLeave(input: CreateLeaveRequestDTO): EmployeeLeaveRequest {
+  public async requestLeave(input: CreateLeaveRequestDTO): Promise<EmployeeLeaveRequest> {
     this.guardWrites();
     const actor = this.require('hr.leave.request');
-    return requestLeave(this.deps, actor, input);
+    return await requestLeave(this.deps, actor, input);
   }
 
-  public saveDraft(id: string, input: CreateLeaveRequestDTO): EmployeeLeaveRequest {
+  public async saveDraft(id: string, input: CreateLeaveRequestDTO): Promise<EmployeeLeaveRequest> {
     this.guardWrites();
     const actor = this.require('hr.leave.request');
-    return saveDraft(this.deps, actor, id, input);
+    return await saveDraft(this.deps, actor, id, input);
   }
 
-  public resubmitRequest(id: string, input: CreateLeaveRequestDTO): EmployeeLeaveRequest {
+  public async resubmitRequest(id: string, input: CreateLeaveRequestDTO): Promise<EmployeeLeaveRequest> {
     this.guardWrites();
     const actor = this.require('hr.leave.request');
-    return resubmitRequest(this.deps, actor, id, input);
+    return await resubmitRequest(this.deps, actor, id, input);
   }
 
   public getRequestAttachment(id: string): { fileName: string; mimeType: string; dataUrl: string } | null {
@@ -197,28 +197,28 @@ export class LeaveService {
     return getRequestAttachment(this.deps, actor, id);
   }
 
-  public requestDocuments(id: string, note: string): EmployeeLeaveRequest {
+  public async requestDocuments(id: string, note: string): Promise<EmployeeLeaveRequest> {
     this.guardWrites();
     const actor = this.require('hr.leave.approve');
-    return requestDocuments(this.deps, actor, id, note);
+    return await requestDocuments(this.deps, actor, id, note);
   }
 
-  public returnForEdit(id: string, note: string): EmployeeLeaveRequest {
+  public async returnForEdit(id: string, note: string): Promise<EmployeeLeaveRequest> {
     this.guardWrites();
     const actor = this.require('hr.leave.approve');
-    return returnForEdit(this.deps, actor, id, note);
+    return await returnForEdit(this.deps, actor, id, note);
   }
 
-  public decide(id: string, decision: 'APPROVED' | 'REJECTED', note?: string): EmployeeLeaveRequest {
+  public async decide(id: string, decision: 'APPROVED' | 'REJECTED', note?: string): Promise<EmployeeLeaveRequest> {
     this.guardWrites();
     const actor = this.require('hr.leave.approve');
-    return decide(this.deps, actor, id, decision, note);
+    return await decide(this.deps, actor, id, decision, note);
   }
 
-  public cancel(id: string, note?: string): EmployeeLeaveRequest {
+  public async cancel(id: string, note?: string): Promise<EmployeeLeaveRequest> {
     this.guardWrites();
     const actor = AuthService.requireAuth();
-    return cancel(this.deps, actor, id, note);
+    return await cancel(this.deps, actor, id, note);
   }
 
   public getSummary(year?: number): LeaveSummary {

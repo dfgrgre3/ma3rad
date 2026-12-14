@@ -12,8 +12,8 @@ import type {
 } from './types';
 
 export abstract class ExtrasDepreciationBase extends ExtrasFixedAssetsBase {
-  postMonthlyDepreciation(id: string): void {
-    this.requestFixedAssetDepreciation(id, localDateString().slice(0, 7));
+  async postMonthlyDepreciation(id: string): Promise<void> {
+    await this.requestFixedAssetDepreciation(id, localDateString().slice(0, 7));
   }
 
   getDepreciationSchedule(assetId: string, throughPeriod: string, usageQuantity?: number): Array<{
@@ -81,7 +81,7 @@ export abstract class ExtrasDepreciationBase extends ExtrasFixedAssetsBase {
     return schedule;
   }
 
-  requestFixedAssetDepreciation(id: string, period: string, usageQuantity?: number): string {
+  async requestFixedAssetDepreciation(id: string, period: string, usageQuantity?: number): Promise<string> {
     const actor = this.requireManage();
     const asset = unscaleMoneyRow(this.db.query<FixedAsset>('SELECT * FROM fixed_assets WHERE id = ?', [id])[0], FA_MONEY_FIELDS);
     if (!asset) throw new Error('الأصل غير موجود.');
@@ -120,7 +120,7 @@ export abstract class ExtrasDepreciationBase extends ExtrasFixedAssetsBase {
     const amount = Number(currentPeriod?.amount || 0);
     if (amount <= 0) throw new Error('لا توجد قيمة قابلة للإهلاك.');
     const requestId = `fadr_${uuidv4().substring(0, 12)}`;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO fixed_asset_depreciation_requests
          (id, asset_id, period, posting_date, amount, usage_quantity, requested_by)
@@ -137,8 +137,8 @@ export abstract class ExtrasDepreciationBase extends ExtrasFixedAssetsBase {
     return requestId;
   }
 
-  postDepreciationPeriod(id: string, period: string, usageQuantity?: number): void {
-    this.requestFixedAssetDepreciation(id, period, usageQuantity);
+  async postDepreciationPeriod(id: string, period: string, usageQuantity?: number): Promise<void> {
+    await this.requestFixedAssetDepreciation(id, period, usageQuantity);
   }
 
   getFixedAssetDepreciationRequests(assetId: string): FixedAssetDepreciationRequest[] {
@@ -156,7 +156,7 @@ export abstract class ExtrasDepreciationBase extends ExtrasFixedAssetsBase {
     ).map((row) => unscaleMoneyRow(row, FA_DEPR_MONEY_FIELDS));
   }
 
-  approveFixedAssetDepreciationRequest(requestId: string): FixedAssetDepreciationPeriod {
+  async approveFixedAssetDepreciationRequest(requestId: string): Promise<FixedAssetDepreciationPeriod> {
     const actor = this.requireManage();
     const request = unscaleMoneyRow(this.db.query<FixedAssetDepreciationRequest>(
       'SELECT * FROM fixed_asset_depreciation_requests WHERE id = ?',
@@ -189,7 +189,7 @@ export abstract class ExtrasDepreciationBase extends ExtrasFixedAssetsBase {
     }
     const periodId = `fad_${uuidv4().substring(0, 8)}`;
     let result: FixedAssetDepreciationPeriod | undefined;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const current = db.query<{ status: string; requestedBy: string }>(
         'SELECT status, requested_by AS requestedBy FROM fixed_asset_depreciation_requests WHERE id = ?',
         [requestId]

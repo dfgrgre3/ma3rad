@@ -71,11 +71,11 @@ function createProduct(suffix: string, name: string): string {
 }
 
 /** منتج تام + مكوّن + BOM مفعّل. */
-function productWithBom(suffix: string): { finished: string; component: string; bomId: string } {
+async function productWithBom(suffix: string): Promise<{ finished: string; component: string; bomId: string }> {
   const service = new ManufacturingService();
   const finished = createProduct(suffix + '-FIN', 'منتج هندسة ' + suffix);
   const component = createProduct(suffix + '-CMP', 'مكوّن هندسة ' + suffix);
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: finished,
     name: 'BOM هندسة ' + suffix,
     items: [{ componentProductId: component, quantity: 1 }],
@@ -112,9 +112,9 @@ test('ECN: draft → submit → approve (second actor) → implement, with guard
   const db = await boot();
   const service = new ManufacturingService();
   try {
-    const { finished, bomId } = productWithBom('A');
+    const { finished, bomId } = await productWithBom('A');
 
-    const ecn = service.createEcn({
+    const ecn = await service.createEcn({
       title: 'تغيير كمية مكوّن',
       reason: 'تحسين المتانة',
       productId: finished,
@@ -125,8 +125,8 @@ test('ECN: draft → submit → approve (second actor) → implement, with guard
     assert.equal(ecn.status, 'DRAFT');
     assert.equal(ecn.lines.length, 1, 'change lines are persisted with the file');
 
-    assert.throws(
-      () => service.createEcn({ title: '', reason: 'سبب' }),
+    await assert.rejects(
+      service.createEcn({ title: '', reason: 'سبب' }),
       /العنوان|عنوان/,
       'a title is required',
     );
@@ -137,8 +137,8 @@ test('ECN: draft → submit → approve (second actor) → implement, with guard
     assert.throws(() => service.approveEcn(ecn.id), /اعتماد|المستخدم|آخر/, 'self approval is refused');
 
     // التعديل بعد التقديم ممنوع.
-    assert.throws(
-      () => service.updateEcn(ecn.id, { title: 'تعديل متأخر' }),
+    await assert.rejects(
+      service.updateEcn(ecn.id, { title: 'تعديل متأخر' }),
       /مسودة|تقديم/,
       'the file cannot be edited once submitted',
     );
@@ -163,7 +163,7 @@ test('ECN: draft → submit → approve (second actor) → implement, with guard
     assert.throws(() => service.cancelEcn(ecn.id, 'إلغاء'), /منفَّذ/, 'implemented files cannot be cancelled');
 
     // مسار الرفض.
-    const second = service.createEcn({
+    const second = await service.createEcn({
       title: 'تغيير مرفوض',
       reason: 'تجربة رفض',
       productId: finished,
@@ -177,7 +177,7 @@ test('ECN: draft → submit → approve (second actor) → implement, with guard
 
     // مسار الإلغاء من المسودة.
     asUser(ADMIN);
-    const third = service.createEcn({
+    const third = await service.createEcn({
       title: 'تغيير ملغى',
       reason: 'تجربة إلغاء',
       lines: [{ changeType: 'REMOVE', componentProductId: finished }],
@@ -199,8 +199,8 @@ test('FAI: measurements are evaluated against tolerance and a failing sample can
   const db = await boot();
   const service = new ManufacturingService();
   try {
-    const { finished, bomId } = productWithBom('F');
-    const order = service.createProductionOrder({ productId: finished, bomId, quantity: 3 });
+    const { finished, bomId } = await productWithBom('F');
+    const order = await service.createProductionOrder({ productId: finished, bomId, quantity: 3 });
     created.orders.push(order.id);
 
     assert.throws(

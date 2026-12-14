@@ -11,10 +11,15 @@ const inputCls = 'w-full rounded-lg border border-line bg-surface-sunken px-3 py
 const labelCls = 'mb-1 block text-[11px] font-bold text-muted';
 
 const STATUS_LABELS: Record<string, string> = {
-  QUEUED: 'بانتظار الفرع',
-  CLAIMED: 'استلمه الفرع',
-  DELIVERED: 'تم إنشاؤه في الفرع',
-  FAILED: 'رفضه الفرع',
+  RECEIVED: 'وصل للخادم',
+  SENT_TO_BRANCH: 'وصل لجهاز الفرع',
+  AWAITING_ACCEPTANCE: 'بانتظار قبول المطعم',
+  ACCEPTED: 'قبله المطعم',
+  REJECTED: 'رفضه المطعم',
+  PREPARING: 'قيد التحضير',
+  READY: 'جاهز',
+  COMPLETED: 'مكتمل',
+  CANCELLED: 'ملغي',
 };
 
 interface Props {

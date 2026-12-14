@@ -260,15 +260,15 @@ test('restaurant lifecycle: section → table → order → kitchen → bill →
   const ingredientStockBefore = q<{ quantity: number }>(
     `SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = 'prod_rst_ingredient'`
   )[0].quantity;
-  let current = restaurant.updateKitchenStatus(itemId, 'PREPARING');
+  let current = await await restaurant.updateKitchenStatus(itemId, 'PREPARING');
   assert.equal(current.items[0].kitchenStatus, 'PREPARING');
-  current = restaurant.updateKitchenStatus(itemId, 'READY');
+  current = await await restaurant.updateKitchenStatus(itemId, 'READY');
   assert.equal(current.items[0].kitchenStatus, 'READY');
   const ingredientStockAfter = q<{ quantity: number }>(
     `SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = 'prod_rst_ingredient'`
   )[0].quantity;
   assert.equal(Number((ingredientStockBefore - ingredientStockAfter).toFixed(2)), 0.4);
-  current = restaurant.updateKitchenStatus(itemId, 'SERVED');
+  current = await await restaurant.updateKitchenStatus(itemId, 'SERVED');
   assert.equal(current.items[0].kitchenStatus, 'SERVED');
   assert.equal(q<{ count: number }>(
     `SELECT COUNT(*) AS count FROM restaurant_kitchen_events WHERE item_id = ?`, [itemId]
@@ -363,9 +363,9 @@ test('restaurant sales reports use posted invoices for modifiers and split bills
   const modifierItem = order.items.find((item) => item.modifiers.length > 0)!;
   const regularItem = order.items.find((item) => item.id !== modifierItem.id)!;
   for (const item of order.items) {
-    restaurant.updateKitchenStatus(item.id, 'PREPARING');
-    restaurant.updateKitchenStatus(item.id, 'READY');
-    restaurant.updateKitchenStatus(item.id, 'SERVED');
+    await restaurant.updateKitchenStatus(item.id, 'PREPARING');
+    await restaurant.updateKitchenStatus(item.id, 'READY');
+    await restaurant.updateKitchenStatus(item.id, 'SERVED');
   }
 
   const firstInvoice = await restaurant.billOrder(order.id, 'CASH', {
@@ -382,7 +382,7 @@ test('restaurant sales reports use posted invoices for modifiers and split bills
     `SELECT COUNT(*) AS count FROM restaurant_kitchen_events WHERE item_id = ?`,
     [modifierItem.id]
   )[0].count, 3);
-  assert.throws(() => restaurant.updateKitchenStatus(modifierItem.id, 'PREPARING'), /تمت فوترة هذا الصنف/);
+  await assert.rejects(restaurant.updateKitchenStatus(modifierItem.id, 'PREPARING'), /تمت فوترة هذا الصنف/);
   await restaurant.billOrder(order.id, 'CASH', { itemIds: [regularItem.id] });
 
   const afterKpis = restaurant.getDashboardKpis();
@@ -431,9 +431,9 @@ test('restaurant preparation reports measure PREPARING to READY from kitchen eve
     items: [{ productId: 'prod_rst_prep_report', menuItemId: meal.id, quantity: 1 }],
   });
   const itemId = order.items[0].id;
-  restaurant.updateKitchenStatus(itemId, 'PREPARING');
-  restaurant.updateKitchenStatus(itemId, 'READY');
-  restaurant.updateKitchenStatus(itemId, 'SERVED');
+  await await restaurant.updateKitchenStatus(itemId, 'PREPARING');
+  await await restaurant.updateKitchenStatus(itemId, 'READY');
+  await await restaurant.updateKitchenStatus(itemId, 'SERVED');
 
   const reportDate = '2098-04-04';
   q(`UPDATE restaurant_orders SET created_at = ? WHERE id = ?`, [`${reportDate} 10:00:00`, order.id]);
@@ -546,13 +546,31 @@ test('online ordering: public order lands in inbox, staff accept creates real or
   assert.throws(() => qr.createOnlineOrder({ mode: 'TAKEAWAY', customerName: 'سارة', phone: '01012345678', items: [{ menuItemId: 'nope', quantity: 1 }] }));
   assert.throws(() => qr.createOnlineOrder({ mode: 'DELIVERY', customerName: 'سارة', phone: '01012345678', items: [{ menuItemId: meal.id, quantity: 1 }] }), /عنوان/);
 
-  const placed = qr.createOnlineOrder({
+  const cloudOrderInput = {
     mode: 'TAKEAWAY', customerName: 'سارة', phone: '01012345678',
     items: [{ menuItemId: meal.id, quantity: 2, notes: 'بدون بصل' }],
-  });
+  };
+  const placed = qr.createCloudOnlineOrder(cloudOrderInput, 'WEB-ABCD1234', 'a'.repeat(48));
+  const retried = qr.createCloudOnlineOrder(cloudOrderInput, 'WEB-ABCD1234', 'b'.repeat(48));
+  assert.equal(retried.ref, placed.ref, 'retrying an expired cloud claim reuses its local order');
+  assert.equal(
+    q<{ n: number }>(`SELECT COUNT(*) AS n FROM restaurant_external_delivery_orders WHERE raw_json LIKE ?`, ['%"cloudOrderRef":"WEB-ABCD1234"%'])[0].n,
+    1,
+    'a retried claim does not create a duplicate local order'
+  );
   assert.match(placed.ref, /^WEB-[A-Z0-9]{8}$/);
   assert.equal(placed.subtotal, 80);
   assert.equal(placed.deliveryFee, 0);
+
+  const cloudPending = qr.getCloudOrderStatusUpdates();
+  assert.deepEqual(cloudPending, [{
+    ref: 'WEB-ABCD1234',
+    branchRef: placed.ref,
+    status: 'AWAITING_ACCEPTANCE',
+    claimToken: 'b'.repeat(48),
+  }]);
+  qr.markCloudOrderStatusSynced(cloudPending[0]);
+  assert.deepEqual(qr.getCloudOrderStatusUpdates(), []);
 
   // لا يدخل المطبخ قبل القبول.
   assert.equal(qr.getOnlineOrderStatus(placed.ref).stage, 'PENDING');
@@ -571,6 +589,21 @@ test('online ordering: public order lands in inbox, staff accept creates real or
   const after = qr.getOnlineOrderStatus(placed.ref);
   assert.equal(after.stage, 'PREPARING');
   assert.equal(after.mode, 'TAKEAWAY');
+
+  const cloudAccepted = qr.getCloudOrderStatusUpdates();
+  assert.deepEqual(cloudAccepted.map(({ status }) => status), ['ACCEPTED']);
+  qr.markCloudOrderStatusSynced(cloudAccepted[0]);
+  DatabaseManager.getInstance().run(
+    `UPDATE restaurant_order_items SET kitchen_status = 'PREPARING' WHERE order_id = ?`, [order.id]
+  );
+  const cloudPreparing = qr.getCloudOrderStatusUpdates();
+  assert.deepEqual(cloudPreparing.map(({ status }) => status), ['PREPARING']);
+  qr.markCloudOrderStatusSynced(cloudPreparing[0]);
+  DatabaseManager.getInstance().run(
+    `UPDATE restaurant_order_items SET kitchen_status = 'READY' WHERE order_id = ?`, [order.id]
+  );
+  const cloudReady = qr.getCloudOrderStatusUpdates();
+  assert.deepEqual(cloudReady.map(({ status }) => status), ['READY']);
 
   // الإضافات تُنقل كإضافات حقيقية لا كملاحظة.
   const grp = menu.saveModifierGroup({ name: 'إضافات أونلاين', isRequired: false, minSelect: 0, maxSelect: 2 });
@@ -880,9 +913,9 @@ test('restaurant billing works for a user holding the profile cashier role', asy
     items: [{ productId: 'prod_rst_cashier', menuItemId: meal.id, quantity: 1 }],
   });
   const itemId = order.items[0].id;
-  restaurant.updateKitchenStatus(itemId, 'PREPARING');
-  restaurant.updateKitchenStatus(itemId, 'READY');
-  restaurant.updateKitchenStatus(itemId, 'SERVED');
+  await await restaurant.updateKitchenStatus(itemId, 'PREPARING');
+  await await restaurant.updateKitchenStatus(itemId, 'READY');
+  await await restaurant.updateKitchenStatus(itemId, 'SERVED');
 
   const cashier = installProfileRole('RESTAURANT_CASHIER');
   // Opening a shift requires the cashier UI permission; the bill itself only needs an open shift.
@@ -917,7 +950,7 @@ test('coupon is validated, discounted, and redeemed through billOrder', async ()
   });
   assert.equal(coupon.usedCount, 0);
 
-  const createServedOrder = () => {
+  const createServedOrder = async () => {
     const order = restaurant.createOrder({
       serviceMode: 'COUNTER',
       customerId: 'cus_rst_coupon',
@@ -925,18 +958,18 @@ test('coupon is validated, discounted, and redeemed through billOrder', async ()
       items: [{ productId: 'prod_rst_coupon', menuItemId: meal.id, quantity: 1 }],
     });
     const itemId = order.items[0].id;
-    restaurant.updateKitchenStatus(itemId, 'PREPARING');
-    restaurant.updateKitchenStatus(itemId, 'READY');
-    restaurant.updateKitchenStatus(itemId, 'SERVED');
+    await restaurant.updateKitchenStatus(itemId, 'PREPARING');
+    await restaurant.updateKitchenStatus(itemId, 'READY');
+    await restaurant.updateKitchenStatus(itemId, 'SERVED');
     return order;
   };
 
   // An unknown code must block billing and leave the order OPEN.
-  const rejected = createServedOrder();
+  const rejected = await createServedOrder();
   await assert.rejects(restaurant.billOrder(rejected.id, 'CASH', { couponCode: 'NOPE' }), /الكوبون غير صالح/);
   assert.equal(restaurant.getOrder(rejected.id)!.status, 'OPEN');
 
-  const order = createServedOrder();
+  const order = await createServedOrder();
   const invoice = await restaurant.billOrder(order.id, 'CASH', { couponCode: 'rst10' });
   // 10% of the 200 order total.
   assert.equal(invoice.discountAmount, 20);
@@ -985,7 +1018,7 @@ test('coupon is validated, discounted, and redeemed through billOrder', async ()
     items: [{ productId: 'prod_rst_coupon', menuItemId: meal.id, unitPrice: 200, quantity: 1 }],
   }), /مرتبط بحساب عميل آخر/);
 
-  const personalizedOrder = createServedOrder();
+  const personalizedOrder = await createServedOrder();
   const personalizedInvoice = await restaurant.billOrder(personalizedOrder.id, 'CASH', { couponCode: personalOffer.code });
   assert.equal(personalizedInvoice.discountAmount, 30);
   assert.equal(personalizedInvoice.totalAmount, 170);
@@ -1012,7 +1045,7 @@ test('menu engineering does not invent margins or price suggestions without an a
     items: [{ productId: 'prod_rst_cost_unknown', menuItemId: menuItem.id, quantity: 1 }],
   });
   for (const status of ['PREPARING', 'READY', 'SERVED'] as const) {
-    restaurant.updateKitchenStatus(order.items[0].id, status);
+    await restaurant.updateKitchenStatus(order.items[0].id, status);
   }
   await restaurant.billOrder(order.id);
 
@@ -1048,7 +1081,7 @@ test('restaurant manager role completes the waste cycle (manage + approve)', asy
     const submitted = waste.submitForApproval(draft.id);
     assert.equal(submitted.status, 'PENDING');
 
-    const approved = waste.approve(draft.id);
+    const approved = await waste.approve(draft.id);
     assert.equal(approved.status, 'APPROVED');
     assert.ok(approved.issueId, 'approval must post a material issue');
     assert.equal(approved.totalValue, 100, 'value is frozen from the issue cost');
@@ -1092,7 +1125,7 @@ test('stock control: expired lot is disposed only through approved waste; count 
 
   const disposal = control.disposeLot('lot_ctl_old');
   assert.equal(q(`SELECT quantity_remaining AS r FROM product_expiry_lots WHERE id = 'lot_ctl_old'`)[0].r, 5, 'no write-off before approval');
-  waste.approve(disposal.wasteId);
+  await waste.approve(disposal.wasteId);
   assert.equal(q(`SELECT quantity_remaining AS r FROM product_expiry_lots WHERE id = 'lot_ctl_old'`)[0].r, 0);
   assert.equal(q(`SELECT quantity_remaining AS r FROM product_expiry_lots WHERE id = 'lot_ctl_new'`)[0].r, 15, 'other lots untouched');
   assert.equal(q(`SELECT status FROM restaurant_lot_quarantine WHERE waste_id = ?`, [disposal.wasteId])[0].status, 'DISPOSED');
@@ -1102,7 +1135,7 @@ test('stock control: expired lot is disposed only through approved waste; count 
   assert.throws(() => control.submitCount(count.id), /الكمية الفعلية/);
   control.saveCountLines(count.id, control.getCount(count.id).lines!.map((l) => ({ lineId: l.id, countedQty: l.id === line.id ? l.bookQty - 1 : l.bookQty })));
   control.submitCount(count.id);
-  const approved = control.approveCount(count.id);
+  const approved = await control.approveCount(count.id);
   assert.equal(approved.status, 'APPROVED');
   assert.ok(approved.lines!.find((l) => l.id === line.id)!.adjustmentId, 'difference posted as an adjustment');
 

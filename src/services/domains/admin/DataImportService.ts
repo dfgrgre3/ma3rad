@@ -53,10 +53,10 @@ export class DataImportService {
     return validateImport(data);
   }
 
-  import(
+  async import(
     data: ParsedImport,
     options: ImportOptions,
-  ): { created: number; skipped: number; errors: ImportIssue[]; batchId?: string } {
+  ): Promise<{ created: number; skipped: number; errors: ImportIssue[]; batchId?: string }> {
     if (data.entity === 'dynamic') throw new Error('استخدم مسار استيراد البيانات المرنة لهذا الملف.');
     const entity = data.entity;
     const actor = AuthService.requireAuth();
@@ -70,25 +70,26 @@ export class DataImportService {
       : undefined;
     const context = this.writer.createContext(options);
 
-    data.rows.forEach((row, index) => {
+    for (let index = 0; index < data.rows.length; index += 1) {
+      const row = data.rows[index];
       const rowNumber = index + 2;
       const rowIssues = issueMap.get(rowNumber);
       if (rowIssues?.length) {
         result.skipped++;
         result.errors.push({ row: rowNumber, messages: rowIssues });
-        return;
+        continue;
       }
 
       try {
         const values = this.createRowValues(row, data.mapping);
-        const createdId = this.writer.importRow(entity, values, context);
+        const createdId = await this.writer.importRow(entity, values, context);
         if (batchId && createdId) this.batches.recordImportedEntity(batchId, createdId);
         result.created++;
       } catch (error) {
         result.skipped++;
         result.errors.push({ row: rowNumber, messages: [this.writer.getErrorMessage(error)] });
       }
-    });
+    }
 
     if (batchId) this.batches.completeBatch(batchId, result.created, result.skipped);
     return { ...result, batchId };
@@ -98,8 +99,8 @@ export class DataImportService {
     return this.batches.getImportBatches(entity);
   }
 
-  rollbackImportBatch(batchId: string): number {
-    return this.batches.rollbackImportBatch(batchId);
+  async rollbackImportBatch(batchId: string): Promise<number> {
+    return await this.batches.rollbackImportBatch(batchId);
   }
 
   private createRowValues(row: Record<string, unknown>, mapping: Record<string, string>): ImportRowValues {

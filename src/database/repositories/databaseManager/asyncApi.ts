@@ -37,6 +37,18 @@ export async function execAsync(_host: DatabaseManager, sql: string): Promise<vo
 }
 
 /**
+ * قراءة خام غير متزامنة (نتائج بنفس شكل sql.js `exec`) — لا تُحتسب كطفرة.
+ */
+export async function execRawAsync(
+  _host: DatabaseManager,
+  sql: string,
+  params: unknown[] = [],
+): Promise<Array<{ columns: string[]; values: unknown[][] }>> {
+  const service = await importAsyncService();
+  return service.execRawAsync(sql, params);
+}
+
+/**
  * تصدير قاعدة البيانات بشكل غير متزامن من Web Worker.
  * يعيد Uint8Array يمكن حفظه في indexedDB أو ملف.
  */

@@ -84,7 +84,7 @@ export const InventoryCountPage: React.FC = () => {
     }
   };
 
-  const handleStartSession = (e: React.FormEvent) => {
+  const handleStartSession = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
@@ -113,7 +113,7 @@ export const InventoryCountPage: React.FC = () => {
     }
 
     try {
-      startCountSession({
+      await startCountSession({
         warehouseId: selectedWarehouseId,
         countType,
         selectedProductIds,
@@ -176,10 +176,10 @@ export const InventoryCountPage: React.FC = () => {
     setSessionItems(next);
   };
 
-  const handleSaveDraft = () => {
+  const handleSaveDraft = async () => {
     if (!activeSession) return;
     try {
-      saveCountDraft(activeSession, sessionItems);
+      await saveCountDraft(activeSession, sessionItems);
       toast.success(pc.cntToastDraftSaved);
     } catch (e) {
       console.error(e);
@@ -187,10 +187,10 @@ export const InventoryCountPage: React.FC = () => {
     }
   };
 
-  const handlePostSession = () => {
+  const handlePostSession = async () => {
     if (!activeSession) return;
     try {
-      submitCountSession(activeSession, sessionItems);
+      await submitCountSession(activeSession, sessionItems);
       setShowSessionModal(false);
       loadSessions();
     } catch (e: any) {
@@ -199,30 +199,30 @@ export const InventoryCountPage: React.FC = () => {
     }
   };
 
-  const handleApproveSession = () => {
+  const handleApproveSession = async () => {
     if (!activeSession) return;
     try {
-      approveCountSession(activeSession);
+      await approveCountSession(activeSession);
       setShowSessionModal(false);
       loadSessions();
     } catch (error: any) { toast.error(error?.message || pc.cntToastApproveFail); }
   };
 
-  const handleRejectSession = () => {
+  const handleRejectSession = async () => {
     if (!activeSession) return;
     const reason = prompt(pc.cntRejectPrompt);
     if (!reason) return;
     try {
-      rejectCountSession(activeSession, reason);
+      await rejectCountSession(activeSession, reason);
       setShowSessionModal(false);
       loadSessions();
     } catch (error: any) { toast.error(error?.message || pc.cntToastRejectFail); }
   };
 
-  const handleCancelSession = () => {
+  const handleCancelSession = async () => {
     if (!activeSession || !confirm(pc.cntCancelConfirm)) return;
     try {
-      cancelCountSession(activeSession);
+      await cancelCountSession(activeSession);
       setShowSessionModal(false);
       loadSessions();
     } catch (error: any) {

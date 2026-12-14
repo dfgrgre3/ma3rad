@@ -2165,11 +2165,11 @@ export class RestaurantService {
     }
   }
 
-  public voidOrderItem(
+  public async voidOrderItem(
     itemId: string,
     reason?: string,
     options: { reasonCode?: RestaurantVoidReasonCode; approvalId?: string } = {},
-  ): RestaurantOrder {
+  ): Promise<RestaurantOrder> {
     const actor = this.requirePermission('restaurant.kitchen.manage');
     const item = this.getItemForUpdate(itemId, actor);
     if (item.kitchenStatus === 'SERVED' || item.kitchenStatus === 'VOID') {
@@ -2206,7 +2206,7 @@ export class RestaurantService {
         from: item.kitchenStatus, reasonCode: options.reasonCode ?? null, reason: fullReason, approvalId: approvalId ?? null,
       });
     });
-    this.closeVoidedProduction(item, fullReason);
+    await this.closeVoidedProduction(item, fullReason);
     return this.getOrder(item.orderId)!;
   }
 
@@ -2220,16 +2220,16 @@ export class RestaurantService {
    * draft* (reason «إلغاء طلب بعد التحضير») that the kitchen disposes of through the
    * normal approval flow; the deduction never happens silently.
    */
-  private closeVoidedProduction(
+  private async closeVoidedProduction(
     item: { id: string; productId: string; quantity: number; productName: string; productionOrderId: string | null },
     reason: string,
-  ): void {
+  ): Promise<void> {
     if (!item.productionOrderId) return;
     if (!ModuleRegistryService.isModuleEnabled('manufacturing')) return;
-    this.manufacturing.runKitchenLink(() => {
+    await this.manufacturing.runKitchenLinkAsync(async () => {
       const production = this.manufacturing.getProductionOrder(item.productionOrderId!);
       if (production.status === 'PLANNED' || production.status === 'RELEASED' || production.status === 'IN_PROGRESS') {
-        this.manufacturing.cancelOrder(item.productionOrderId!, reason);
+        await this.manufacturing.cancelOrder(item.productionOrderId!, reason);
         return;
       }
       if (production.status !== 'COMPLETED' || !production.warehouseId) return;
@@ -2281,13 +2281,13 @@ export class RestaurantService {
   ): Promise<void> {
     // A recipe customised per branch has its own mirror BOM; prefer it over the
     // company-wide one so the kitchen consumes what this branch actually serves.
-    const bom = this.db.query<{ id: string }>(
+    const bom = (await this.db.queryAsync<{ id: string }>(
       `SELECT id FROM bills_of_materials
        WHERE product_id = ? AND status = 'ACTIVE' AND (branch_id = ? OR branch_id IS NULL)
        ORDER BY CASE WHEN branch_id = ? THEN 0 ELSE 1 END, created_at DESC
        LIMIT 1`,
       [item.productId, item.branchId, item.branchId]
-    )[0];
+    ))[0];
     if (!bom) return;
     // A service item has no stock movement, so it can never be produced: its
     // ingredients are deducted from the recipe at billing instead. (A BOM left on a
@@ -2309,15 +2309,15 @@ export class RestaurantService {
           branchId: item.branchId,
         });
         productionOrderId = production.id;
-        this.db.run(
+        await this.db.runAsync(
           `UPDATE restaurant_order_items SET production_order_id = ?, updated_at = CURRENT_TIMESTAMP
            WHERE id = ? AND production_order_id IS NULL`,
           [productionOrderId, item.id]
         );
-        const linked = this.db.query<{ productionOrderId: string }>(
+        const linked = (await this.db.queryAsync<{ productionOrderId: string }>(
           `SELECT production_order_id AS productionOrderId FROM restaurant_order_items WHERE id = ?`,
           [item.id]
-        )[0]?.productionOrderId;
+        ))[0]?.productionOrderId;
         if (linked !== productionOrderId) {
           await this.manufacturing.cancelOrder(productionOrderId);
           productionOrderId = linked;

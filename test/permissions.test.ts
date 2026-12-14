@@ -218,7 +218,7 @@ test('permissions: supplier financial statements require finance debt access', a
     assert.throws(() => suppliers.getSupplierStatement('supplier_missing'), /غير مصرح/);
     assert.throws(() => suppliers.getInvoicesWithAllocations('supplier_missing'), /غير مصرح/);
     assert.throws(() => suppliers.getPaymentsWithAllocations('supplier_missing'), /غير مصرح/);
-    assert.throws(() => suppliers.updateSupplier('supplier_missing', { isActive: 0 }), /غير مصرح/);
+    await assert.rejects(suppliers.updateSupplier('supplier_missing', { isActive: 0 }), /غير مصرح/);
   } finally {
     loginAdmin();
     db.run('DELETE FROM users WHERE id = ?', [limited.id]);

@@ -85,13 +85,13 @@ test('sales: create, insufficient stock, partial payment, return and void', asyn
   PermissionService.seed();
   await loginAdmin();
   const svc = new SalesService();
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل اختبار المبيعات', phone: '0122222222', customerType: 'RETAIL', creditLimit: 0,
   });
   seedProduct(db, 'prod_sale_1');
   const partnerService = new PartnerService();
-  const majorityPartner = partnerService.createPartner({ name: 'شريك حصة 60%', ownershipPercent: 60, capitalAmount: 0 });
-  const minorityPartner = partnerService.createPartner({ name: 'شريك حصة 40%', ownershipPercent: 40, capitalAmount: 0 });
+  const majorityPartner = await partnerService.createPartner({ name: 'شريك حصة 60%', ownershipPercent: 60, capitalAmount: 0 });
+  const minorityPartner = await partnerService.createPartner({ name: 'شريك حصة 40%', ownershipPercent: 40, capitalAmount: 0 });
 
   // empty cart is rejected
   await assert.rejects(
@@ -259,7 +259,7 @@ test('FIFO invoice void restores allocations for duplicate product lines', async
   await db.initialize();
   PermissionService.seed();
   await loginAdmin();
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'FIFO duplicate lines', phone: '01070000001', customerType: 'RETAIL', creditLimit: 0,
   });
   const productId = 'prod_fifo_duplicate_void';
@@ -341,7 +341,7 @@ test('discount above policy requires an approved, single-use discount request', 
     [manager.id]
   );
 
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل اعتماد خصم', phone: '01070000003', customerType: 'RETAIL', creditLimit: 0,
   });
   const productId = 'prod_discount_approval';
@@ -393,7 +393,7 @@ test('average cost ignores caller supplied sale item cost', async () => {
   await db.initialize();
   PermissionService.seed();
   await loginAdmin();
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'Average cost source', phone: '01070000002', customerType: 'RETAIL', creditLimit: 0,
   });
   const productId = 'prod_average_cost_source';
@@ -426,7 +426,7 @@ test('sales returns allocate line and invoice discounts before applying invoice 
   PermissionService.seed();
   await loginAdmin();
   const svc = new SalesService();
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل مرتجع بخصم اختبار', phone: '0122222233', customerType: 'RETAIL', creditLimit: 0,
   });
   const taxReports = new FinanceExtrasService();
@@ -565,7 +565,7 @@ test('sales return credit memo includes VAT for unpaid customer balances', async
   await db.initialize();
   PermissionService.seed();
   await loginAdmin();
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل مرتجع ضريبي آجل', phone: '0122222244', customerType: 'RETAIL', creditLimit: 0,
   });
   seedProduct(db, 'prod_sale_return_tax_credit');
@@ -642,7 +642,7 @@ test('overpayment: paidAmount greater than totalAmount is capped as change', asy
   PermissionService.seed();
   await loginAdmin();
   const svc = new SalesService();
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل اختبار زيادة الدفع', phone: '0122222255', customerType: 'RETAIL', creditLimit: 0,
   });
   seedProduct(db, 'prod_overpay_1');

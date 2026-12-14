@@ -42,12 +42,12 @@ export class DataImportEntityWriter {
     };
   }
 
-  importRow(entity: ExistingImportEntity, values: ImportRowValues, context: ImportContext): string | undefined {
+  async importRow(entity: ExistingImportEntity, values: ImportRowValues, context: ImportContext): Promise<string | undefined> {
     switch (entity) {
       case 'customers':
-        return this.importCustomer(values, context);
+        return await this.importCustomer(values, context);
       case 'suppliers':
-        this.importSupplier(values, context);
+        await this.importSupplier(values, context);
         return undefined;
       case 'categories':
         this.importCategory(values, context.categories, context.categorySet);
@@ -73,7 +73,7 @@ export class DataImportEntityWriter {
     return 'تعذر استيراد الصف';
   }
 
-  private importCustomer(values: ImportRowValues, context: ImportContext): string {
+  private async importCustomer(values: ImportRowValues, context: ImportContext): Promise<string> {
     const code = values.opt('code');
     const phone = values.val('phone');
     if ((code && context.db.query('SELECT id FROM customers WHERE code=?', [code]).length)
@@ -81,7 +81,7 @@ export class DataImportEntityWriter {
       throw new Error('العميل موجود بالفعل حسب الكود أو الهاتف');
     }
 
-    const customer = context.customers.createCustomer({
+    const customer = await context.customers.createCustomer({
       code: code || '',
       name: values.val('name'),
       phone,
@@ -120,7 +120,7 @@ export class DataImportEntityWriter {
     }
   }
 
-  private importSupplier(values: ImportRowValues, context: ImportContext): void {
+  private async importSupplier(values: ImportRowValues, context: ImportContext): Promise<void> {
     const code = values.opt('code');
     const phone = values.val('phone');
     if ((code && context.db.query('SELECT id FROM suppliers WHERE code=?', [code]).length)
@@ -128,7 +128,7 @@ export class DataImportEntityWriter {
       throw new Error('المورد موجود بالفعل حسب الكود أو الهاتف');
     }
 
-    context.suppliers.createSupplier({
+    await context.suppliers.createSupplier({
       code: code || '',
       name: values.val('name'),
       companyName: values.opt('companyName'),

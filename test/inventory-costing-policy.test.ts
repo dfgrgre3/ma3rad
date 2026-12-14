@@ -73,7 +73,7 @@ test('warehouse movements keep bin-level stock in sync', async () => {
   const location = inventory.createWarehouseLocation({
     warehouseId, zone: 'A', aisle: '01', shelf: 'S1', bin: 'B1',
   });
-  inventory.assignProductLocation(location.id, productId, 50);
+  await inventory.assignProductLocation(location.id, productId, 50);
 
   const assigned = queryOne<{ quantity: number }>(
     `SELECT quantity_m2 AS quantity FROM product_location_stock WHERE location_id = ? AND product_id = ?`,
@@ -82,7 +82,7 @@ test('warehouse movements keep bin-level stock in sync', async () => {
   assert.equal(assigned?.quantity, 50);
 
   // Moving 20 units out of the warehouse must reduce the bin proportionally.
-  inventory.recordSpecialStock({
+  await inventory.recordSpecialStock({
     warehouseId,
     productId,
     category: 'DAMAGED',

@@ -2,6 +2,7 @@ import { SodEngine, SEVERITY_RANK } from '../security/SodEngine';
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../auth/AuthService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 // ── Shared types ─────────────────────────────────────────────────────────────
 
@@ -503,14 +504,14 @@ export class QmsService {
   }
 
   /** Issue a new version: retires the current plan and clones it as DRAFT v+1. */
-  public newPlanVersion(planId: string): InspectionPlan {
+  public async newPlanVersion(planId: string): Promise<InspectionPlan> {
     this.actor();
     const plan = this.getPlan(planId);
     if (!plan) throw new Error('خطة الفحص غير موجودة.');
     if (plan.status === 'RETIRED') throw new Error('الخطة متقاعدة بالفعل.');
     const newId = `qip_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const code = this.nextCode('QIP', 'qms_inspection_plans');
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE qms_inspection_plans SET status = 'RETIRED', updated_at = datetime('now') WHERE id = ?`,
         [planId]
@@ -740,7 +741,7 @@ export class QmsService {
   }
 
   /** Start an inspection for a GRN: copies its items into pending qms items. */
-  public startIncomingInspection(grnId: string): IncomingInspection {
+  public async startIncomingInspection(grnId: string): Promise<IncomingInspection> {
     this.actor();
     const grn = this.db.query<any>(`
       SELECT g.*, COALESCE(s.name,'') AS supplierName, po.order_number AS poNumber
@@ -757,7 +758,7 @@ export class QmsService {
     const code = this.nextCode('IQC', 'qms_incoming_inspections');
     const items = this.db.query<any>(
       `SELECT * FROM goods_receipt_note_items WHERE grn_id = ?`, [grnId]);
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO qms_incoming_inspections
           (id, code, grn_id, purchase_order_id, supplier_id, warehouse_id, status, decision)
@@ -839,10 +840,10 @@ export class QmsService {
    * updates item verdicts, header status, removes rejected stock and opens
    * batch holds for rejected quantities.
    */
-  public completeIncomingInspection(id: string, decision: IncomingDecision, opts?: {
+  public async completeIncomingInspection(id: string, decision: IncomingDecision, opts?: {
     certificateRef?: string; conditionalExpiry?: string; conditionalApprovedBy?: string;
     notes?: string; createNc?: boolean;
-  }): IncomingInspection {
+  }): Promise<IncomingInspection> {
     this.actor();
     const insp = this.getIncomingInspection(id);
     if (!insp) throw new Error('الفحص غير موجود.');
@@ -860,7 +861,7 @@ export class QmsService {
 
     const actor = this.actor();
     const now = new Date().toISOString();
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE qms_incoming_inspections SET status = 'COMPLETED', decision = ?,
            certificate_ref = COALESCE(?, certificate_ref),
@@ -909,6 +910,7 @@ export class QmsService {
                unitCost, acceptedQty * unitCost, id,
                `رفض جودة وارد — ${insp.code} (${qi.productName})`, actor.id, now]
             );
+            new BusinessRecordSyncService(db).capture(db, 'inventory_transaction', txId, 'CREATE');
             // Hold the batch so it cannot be issued to production/sales.
             const batchNumber = qi.batchNumber || grnItem.batch_number || grnItem.batchNumber;
             const batch = batchNumber
@@ -970,7 +972,7 @@ export class QmsService {
   }
 
   /** Start a resample round: clones items as PENDING under a new inspection. */
-  public resampleIncomingInspection(inspectionId: string): IncomingInspection {
+  public async resampleIncomingInspection(inspectionId: string): Promise<IncomingInspection> {
     this.actor();
     const insp = this.getIncomingInspection(inspectionId);
     if (!insp) throw new Error('الفحص غير موجود.');
@@ -979,7 +981,7 @@ export class QmsService {
       [insp.grnId])[0];
     const newId = `qii_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const code = this.nextCode('IQC', 'qms_incoming_inspections');
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO qms_incoming_inspections
           (id, code, grn_id, purchase_order_id, supplier_id, warehouse_id, status, decision, resample_of, notes)

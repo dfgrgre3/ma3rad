@@ -30,13 +30,13 @@ export class CustomerRelationsService {
     ).map((r) => ({ ...r, isPrimary: !!r.isPrimary }));
   }
 
-  public addContact(customerId: string, input: { name: string; jobTitle?: string; phone?: string; email?: string; isPrimary?: boolean; notes?: string }): void {
+  public async addContact(customerId: string, input: { name: string; jobTitle?: string; phone?: string; email?: string; isPrimary?: boolean; notes?: string }): Promise<void> {
     const actor = this.requireEdit();
     const name = input.name?.trim();
     if (!name) throw new Error('اسم جهة الاتصال مطلوب.');
     if (!input.phone?.trim() && !input.email?.trim()) throw new Error('أدخل هاتفًا أو بريدًا إلكترونيًا.');
     const id = `cc_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-    this.db.executeFinancialTransaction((d) => {
+    await this.db.executeDurableTransaction(async (d) => {
       if (input.isPrimary) d.run(`UPDATE customer_contacts SET is_primary = 0 WHERE customer_id = ?`, [customerId]);
       d.run(
         `INSERT INTO customer_contacts (id, customer_id, name, job_title, phone, email, is_primary, notes) VALUES (?,?,?,?,?,?,?,?)`,
@@ -85,9 +85,9 @@ export class CustomerRelationsService {
     return { salesRepId: r?.salesRepId ?? null, priceListId: r?.priceListId ?? null };
   }
 
-  public setAssignment(customerId: string, input: { salesRepId: string | null; priceListId: string | null }): void {
+  public async setAssignment(customerId: string, input: { salesRepId: string | null; priceListId: string | null }): Promise<void> {
     const actor = this.requireEdit();
-    this.db.executeFinancialTransaction((d) => {
+    await this.db.executeDurableTransaction(async (d) => {
       d.run(`UPDATE customers SET sales_rep_id = ?, price_list_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [input.salesRepId || null, input.priceListId || null, customerId]);
       d.run(`INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values) VALUES (?,?,?,?,?,?,?)`,

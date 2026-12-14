@@ -93,13 +93,13 @@ export class BomsModule {
    * work center + run minutes per finished unit (+ optional setup/crew/skill/
    * tools/safety/QC detail). Empty array clears the routing.
    */
-  public setBomOperations(bomId: string, operations: BomOperationInput[]): BomOperation[] {
+  public async setBomOperations(bomId: string, operations: BomOperationInput[]): Promise<BomOperation[]> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
     const bom = this.getBom(bomId);
     if (bom.status !== 'DRAFT') throw new Error('لا يمكن تعديل التوجيه إلا على BOM مسودة.');
     const now = new Date().toISOString();
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(`DELETE FROM bom_operations WHERE bom_id = ?`, [bomId]);
       operations.forEach((op, index) => this.insertBomOperation(db, bomId, op, index, now));
     });
@@ -348,7 +348,7 @@ export class BomsModule {
     return withCost;
   }
 
-  public createBom(input: CreateBomDTO): BillOfMaterials {
+  public async createBom(input: CreateBomDTO): Promise<BillOfMaterials> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
     if (!input.productId) throw new Error('يجب اختيار المنتج المصنّع.');
@@ -372,7 +372,7 @@ export class BomsModule {
 
     const id = `bom_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO bills_of_materials (id, product_id, name, version, status, notes, valid_from, valid_to, requires_final_qc, created_by, created_at, updated_at)
          VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?)`,
@@ -412,7 +412,7 @@ export class BomsModule {
    * BOMs are immutable — create a new revision instead so historical orders
    * keep their material basis.
    */
-  public updateBom(id: string, input: UpdateBomDTO): BillOfMaterials {
+  public async updateBom(id: string, input: UpdateBomDTO): Promise<BillOfMaterials> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
     const bom = this.getBom(id);
@@ -465,7 +465,7 @@ export class BomsModule {
     }
 
     const now = new Date().toISOString();
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       if (updates.length > 0) {
         updates.push('updated_at = ?'); headerParams.push(now);
         headerParams.push(id);

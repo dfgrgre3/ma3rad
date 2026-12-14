@@ -4,13 +4,13 @@ import type { BankReconciliation } from '../../../types/finance';
 import { FinanceEnterprisePart03 } from './FinanceEnterprisePart03';
 
 export abstract class FinanceEnterprisePart04 extends FinanceEnterprisePart03 {
-public createBankReconciliation(input: {
+public async createBankReconciliation(input: {
     bankAccountId: string;
     statementDate: string;
     statementBalance: number;
     clearedTransactions: Array<{ journalLineId?: string; chequeId?: string; date: string; reference: string; description: string; type: 'DEPOSIT' | 'WITHDRAWAL'; amount: number }>;
     notes?: string;
-  }): BankReconciliation {
+  }): Promise<BankReconciliation> {
     const actor = this.requireManage();
     const bank = this.db.query<any>('SELECT * FROM bank_accounts WHERE id = ?', [input.bankAccountId])[0];
     if (!bank) throw new Error('الحساب البنكي غير موجود.');
@@ -33,7 +33,7 @@ public createBankReconciliation(input: {
     const recId = `brec_${uuidv4().substring(0, 8)}`;
     const recNumber = `BR-${input.statementDate.slice(0, 7)}-${uuidv4().substring(0, 4).toUpperCase()}`;
 
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(`
         INSERT INTO bank_reconciliations (
           id, reconciliation_number, bank_account_id, statement_date,

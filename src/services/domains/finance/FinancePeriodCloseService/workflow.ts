@@ -45,35 +45,35 @@ export abstract class PeriodCloseWorkflowBase extends PeriodCloseTasksBase {
     return 'OPEN';
   }
 
-  public startPeriodReview(periodId: string): void {
+  public async startPeriodReview(periodId: string): Promise<void> {
     const actor = this.requireCloseControl();
-    this.transitionPeriod(periodId, ['OPEN'], 'IN_REVIEW', 'START_REVIEW', actor, () => ({
+    await this.transitionPeriod(periodId, ['OPEN'], 'IN_REVIEW', 'START_REVIEW', actor, () => ({
       review_started_by: actor.id,
       review_started_at: new Date().toISOString(),
     }));
   }
 
-  public submitPeriodForApproval(periodId: string): void {
+  public async submitPeriodForApproval(periodId: string): Promise<void> {
     const actor = this.requireCloseControl();
     const checks = this.getPeriodCloseChecks(periodId);
     const blocking = checks.filter((check) => check.status === 'FAIL');
     if (blocking.length) {
       throw new Error(`لا يمكن إرسال الفترة للاعتماد قبل معالجة ${blocking.length} فحصًا حاجبًا: ${blocking.map((check) => check.label).join('، ')}`);
     }
-    this.transitionPeriod(periodId, ['OPEN', 'IN_REVIEW'], 'PENDING_APPROVAL', 'SUBMIT_FOR_APPROVAL', actor, () => ({
+    await this.transitionPeriod(periodId, ['OPEN', 'IN_REVIEW'], 'PENDING_APPROVAL', 'SUBMIT_FOR_APPROVAL', actor, () => ({
       submitted_by: actor.id,
       submitted_at: new Date().toISOString(),
     }));
   }
 
-  public approveAndClosePeriod(periodId: string, notes?: string): void {
+  public async approveAndClosePeriod(periodId: string, notes?: string): Promise<void> {
     const actor = this.requireCloseControl();
     const initialChecks = this.getPeriodCloseChecks(periodId);
     const initialBlocking = initialChecks.filter((check) => check.status === 'FAIL');
     if (initialBlocking.length) {
       throw new Error(`تعذر اعتماد الإقفال: ${initialBlocking.length} فحصًا حاجبًا لم يُستوفَ (${initialBlocking.map((check) => check.label).join('، ')}).`);
     }
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       const period = this.getPeriodRow(periodId, (sql, params = []) => tx.query(sql, params));
       const workflow = this.resolveWorkflowState(period.status, period.workflowState);
       if (workflow === 'CLOSED' || workflow === 'LOCKED') throw new Error('الفترة مقفلة بالفعل.');
@@ -105,9 +105,9 @@ export abstract class PeriodCloseWorkflowBase extends PeriodCloseTasksBase {
     });
   }
 
-  public lockPeriod(periodId: string): void {
+  public async lockPeriod(periodId: string): Promise<void> {
     const actor = this.requireCloseControl();
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       const period = this.getPeriodRow(periodId, (sql, params = []) => tx.query(sql, params));
       const workflow = this.resolveWorkflowState(period.status, period.workflowState);
       if (workflow !== 'CLOSED') throw new Error('لا يمكن تأمين الفترة نهائيًا قبل إقفالها واعتمادها.');
@@ -124,15 +124,15 @@ export abstract class PeriodCloseWorkflowBase extends PeriodCloseTasksBase {
     });
   }
 
-  private transitionPeriod(
+  private async transitionPeriod(
     periodId: string,
     from: PeriodWorkflowState[],
     to: PeriodWorkflowState,
     action: string,
     actor: { id: string; fullName: string },
     extra: () => Record<string, any>,
-  ): void {
-    this.db.executeFinancialTransaction((tx) => {
+  ): Promise<void> {
+    await this.db.executeDurableTransaction(async (tx) => {
       const period = this.getPeriodRow(periodId, (sql, params = []) => tx.query(sql, params));
       const workflow = this.resolveWorkflowState(period.status, period.workflowState);
       if (!from.includes(workflow)) {

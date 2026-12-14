@@ -4,14 +4,29 @@ import { InboxRepository } from './InboxRepository.ts';
 import { OutboxRepository } from './OutboxRepository.ts';
 import { SyncPolicyService } from './SyncPolicyService.ts';
 import { PendingChangeService } from './PendingChangeService.ts';
-import { BusinessRecordSyncService } from './BusinessRecordSyncService.ts';
+import { BackupService } from '../services/infrastructure/backup/BackupService.ts';
+import {
+  BUSINESS_RECORD_SYNC_TYPES,
+  BusinessRecordSyncService,
+  getBusinessRecordTable,
+  isBusinessRecordType,
+  type BusinessRecordType,
+} from './BusinessRecordSyncService.ts';
 import type { SyncEvent, SyncOperation } from '../types/sync/index.ts';
 import type { EventDispatcher } from './PullChangesService.ts';
 
 type MasterEntityType =
   | 'category' | 'brand' | 'product' | 'customer' | 'supplier'
   | 'operational_field' | 'operational_field_option' | 'operational_field_value' | 'product_grade_option';
-type SyncIdentity = { tenantId: string; branchId: string; deviceId: string; canManagePolicies?: boolean };
+type BootstrapEntityType = MasterEntityType | BusinessRecordType;
+type SyncIdentity = {
+  tenantId: string;
+  branchId: string;
+  deviceId: string;
+  canManagePolicies?: boolean;
+  canPublishHrData?: boolean;
+  canReadHrData?: boolean;
+};
 type EntitySpec = { table: string; columns: string[] };
 
 export interface SyncConflict {
@@ -30,7 +45,7 @@ export interface SyncConflict {
 }
 
 export interface SyncBootstrapEntityProgress {
-  entityType: MasterEntityType;
+  entityType: BootstrapEntityType;
   processed: number;
   total: number;
   completed: boolean;
@@ -55,6 +70,27 @@ export interface SyncBootstrapProgress {
   processedThisBatch: number;
   entities: SyncBootstrapEntityProgress[];
   completed: boolean;
+}
+
+export interface SyncBootstrapSchedule {
+  tenantId: string;
+  branchId: string;
+  scheduledAt: string;
+  status: 'SCHEDULED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+  lastError: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface SyncPublicationRun {
+  publicationId: string;
+  tenantId: string;
+  branchId: string;
+  status: 'PUBLISHING' | 'READY' | 'ROLLBACK_REQUESTED' | 'ROLLED_BACK' | 'FAILED';
+  localBackupPath: string | null;
+  createdAt: string;
+  completedAt: string | null;
+  rolledBackAt: string | null;
 }
 
 const ENTITY_SPECS: Record<MasterEntityType, EntitySpec> = {
@@ -105,9 +141,10 @@ const ENTITY_SPECS: Record<MasterEntityType, EntitySpec> = {
   },
 };
 
-const BOOTSTRAP_ORDER: MasterEntityType[] = [
+const BOOTSTRAP_ORDER: BootstrapEntityType[] = [
   'category', 'brand', 'customer', 'supplier', 'operational_field',
   'operational_field_option', 'operational_field_value', 'product_grade_option', 'product',
+  ...BUSINESS_RECORD_SYNC_TYPES,
 ];
 
 function isMasterEntityType(value: string): value is MasterEntityType {
@@ -129,6 +166,7 @@ function stableJson(value: unknown): string {
 
 export class MasterDataSyncService {
   private static configuredIdentity: SyncIdentity | null = null;
+  private static snapshotProvider: ((label: string) => Promise<{ ok: boolean; path?: string; error?: string }>) | null = null;
   private readonly outbox: OutboxRepository;
   private readonly inbox: InboxRepository;
   private readonly policies: SyncPolicyService;
@@ -156,7 +194,7 @@ export class MasterDataSyncService {
       return;
     }
     for (const [field, value] of Object.entries(identity)) {
-      if (field === 'canManagePolicies') continue;
+      if (field === 'canManagePolicies' || field === 'canPublishHrData' || field === 'canReadHrData') continue;
       if (typeof value !== 'string' || value.trim().length === 0) {
         throw new TypeError(`Sync ${field} must be a non-empty string`);
       }
@@ -165,6 +203,8 @@ export class MasterDataSyncService {
     SyncPolicyService.configureIdentity({
       ...identity,
       canManagePolicies: identity.canManagePolicies === true,
+      canPublishHrData: identity.canPublishHrData === true,
+      canReadHrData: identity.canReadHrData === true,
     });
   }
 
@@ -178,12 +218,120 @@ export class MasterDataSyncService {
     return identity ? { ...identity } : null;
   }
 
+  static configureSnapshotProvider(
+    provider: ((label: string) => Promise<{ ok: boolean; path?: string; error?: string }>) | null
+  ): void {
+    MasterDataSyncService.snapshotProvider = provider;
+  }
+
+  getBootstrapPublication(): SyncPublicationRun | null {
+    const identity = MasterDataSyncService.configuredIdentity;
+    if (!identity) return null;
+    return this.dbManager.query<SyncPublicationRun>(
+      `SELECT publication_id AS publicationId, tenant_id AS tenantId, branch_id AS branchId,
+              status, local_backup_path AS localBackupPath, created_at AS createdAt,
+              completed_at AS completedAt, rolled_back_at AS rolledBackAt
+       FROM sync_publication_runs
+       WHERE tenant_id=? AND branch_id=?
+       ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      [identity.tenantId, identity.branchId]
+    )[0] ?? null;
+  }
+
+  private async createPublicationRun(): Promise<SyncPublicationRun> {
+    const identity = MasterDataSyncService.configuredIdentity;
+    if (!identity) throw new Error('Synchronization identity is not configured');
+    const existing = this.getBootstrapPublication();
+    if (existing && existing.status !== 'FAILED' && existing.status !== 'ROLLED_BACK') return existing;
+
+    const publicationId = `pub_${uuidv4()}`;
+    const label = `sync-publish-${publicationId}`;
+    const backup = MasterDataSyncService.snapshotProvider
+      ? await MasterDataSyncService.snapshotProvider(label)
+      : await new BackupService().createLocalSnapshot(label);
+    if (!backup.ok || !backup.path) {
+      throw new Error(`لم يبدأ النشر لأن إنشاء النسخة المحلية السابقة له فشل: ${backup.error || 'مسار النسخة غير متاح'}`);
+    }
+
+    this.dbManager.run(
+      `INSERT INTO sync_publication_runs
+        (publication_id, tenant_id, branch_id, status, local_backup_path)
+       VALUES (?, ?, ?, 'PUBLISHING', ?)`,
+      [publicationId, identity.tenantId, identity.branchId, backup.path]
+    );
+    return this.getBootstrapPublication()!;
+  }
+
+  refreshBootstrapPublicationStatus(): SyncPublicationRun | null {
+    const identity = MasterDataSyncService.configuredIdentity;
+    const publication = this.getBootstrapPublication();
+    if (!identity || !publication || publication.status !== 'PUBLISHING' ||
+        !identity.canManagePolicies || !this.getBootstrapProgress().completed) return publication;
+
+    const marker = `%"__syncPublicationId":"${publication.publicationId}"%`;
+    const outstandingOutbox = Number(this.dbManager.query<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM sync_outbox
+       WHERE tenant_id=? AND payload LIKE ? AND delivery_status!='ACKNOWLEDGED'`,
+      [identity.tenantId, marker]
+    )[0]?.count ?? 0);
+    const pendingApprovals = Number(this.dbManager.query<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM sync_pending_changes
+       WHERE tenant_id=? AND payload LIKE ? AND status='PENDING'`,
+      [identity.tenantId, marker]
+    )[0]?.count ?? 0);
+    if (outstandingOutbox > 0 || pendingApprovals > 0) return publication;
+
+    this.dbManager.run(
+      `UPDATE sync_publication_runs
+       SET status='READY', completed_at=CURRENT_TIMESTAMP
+       WHERE publication_id=? AND tenant_id=? AND status='PUBLISHING'`,
+      [publication.publicationId, identity.tenantId]
+    );
+    return this.getBootstrapPublication();
+  }
+
+  requestBootstrapRollback(): void {
+    const identity = MasterDataSyncService.configuredIdentity;
+    if (!identity) throw new Error('Synchronization identity is not configured');
+    if (!identity.canManagePolicies) throw new Error('Only head office can request a publication rollback');
+    const publication = this.refreshBootstrapPublicationStatus();
+    if (!publication || publication.status !== 'READY') {
+      throw new Error('لا يمكن التراجع قبل اكتمال إرسال النشر إلى خادم المزامنة.');
+    }
+    const entityId = `rollback:${publication.publicationId}`;
+    const currentVersion = this.dbManager.query<{ entityVersion: number }>(
+      `SELECT entity_version AS entityVersion FROM sync_entity_versions
+       WHERE tenant_id=? AND entity_type='sync_policy' AND entity_id=?`,
+      [identity.tenantId, entityId]
+    )[0]?.entityVersion ?? 0;
+    this.outbox.enqueue({
+      tenantId: identity.tenantId,
+      branchId: identity.branchId,
+      deviceId: identity.deviceId,
+      entityType: 'sync_policy',
+      entityId,
+      operationType: 'UPSERT',
+      entityVersion: currentVersion + 1,
+      dataScope: 'TENANT',
+      payload: { publicationRollback: { publicationId: publication.publicationId } },
+    });
+    this.dbManager.run(
+      `UPDATE sync_publication_runs SET status='ROLLBACK_REQUESTED'
+       WHERE tenant_id=? AND publication_id=? AND status='READY'`,
+      [identity.tenantId, publication.publicationId]
+    );
+  }
+
   getBootstrapProgress(): SyncBootstrapProgress {
     const identity = MasterDataSyncService.configuredIdentity;
     if (!identity) throw new Error('Synchronization identity is not configured');
 
-    const entities = BOOTSTRAP_ORDER.map((entityType) => {
-      const { table } = ENTITY_SPECS[entityType];
+    const entities = BOOTSTRAP_ORDER
+      .filter((entityType) => this.policies.canSend(entityType))
+      .map((entityType) => {
+      const table = isMasterEntityType(entityType)
+        ? ENTITY_SPECS[entityType].table
+        : getBusinessRecordTable(entityType);
       const progress = this.dbManager.query<{ cursorId: string | null; completed: number }>(
         `SELECT cursor_id AS cursorId, completed
          FROM sync_bootstrap_progress WHERE tenant_id=? AND entity_type=?`,
@@ -213,17 +361,113 @@ export class MasterDataSyncService {
     };
   }
 
-  publishExistingDataBatch(batchSize = 100): SyncBootstrapProgress {
+  getBootstrapSchedule(): SyncBootstrapSchedule | null {
+    const identity = MasterDataSyncService.configuredIdentity;
+    if (!identity) return null;
+    return this.dbManager.query<SyncBootstrapSchedule>(
+      `SELECT tenant_id AS tenantId, branch_id AS branchId, scheduled_at AS scheduledAt,
+              status, last_error AS lastError, started_at AS startedAt, completed_at AS completedAt
+       FROM sync_bootstrap_schedule WHERE tenant_id=?`,
+      [identity.tenantId]
+    )[0] ?? null;
+  }
+
+  scheduleExistingDataPublish(scheduledAt: string): SyncBootstrapSchedule {
     const identity = MasterDataSyncService.configuredIdentity;
     if (!identity) throw new Error('Synchronization identity is not configured');
+    if (!identity.canManagePolicies) throw new Error('Only head office can schedule a data bootstrap');
+    const timestamp = Date.parse(scheduledAt);
+    if (!Number.isFinite(timestamp) || timestamp <= Date.now()) {
+      throw new RangeError('Bootstrap schedule must be a valid future date and time');
+    }
+    if (this.getBootstrapProgress().completed) {
+      throw new Error('Existing synchronized data has already been published');
+    }
+    if (this.getBootstrapSchedule()?.status === 'RUNNING') {
+      throw new Error('A bootstrap is already running');
+    }
+
+    this.dbManager.run(
+      `INSERT INTO sync_bootstrap_schedule
+        (tenant_id, branch_id, scheduled_at, status, last_error, started_at, completed_at, updated_at)
+       VALUES (?, ?, ?, 'SCHEDULED', NULL, NULL, NULL, CURRENT_TIMESTAMP)
+       ON CONFLICT(tenant_id) DO UPDATE SET
+         branch_id=excluded.branch_id, scheduled_at=excluded.scheduled_at, status='SCHEDULED',
+         last_error=NULL, started_at=NULL, completed_at=NULL, updated_at=CURRENT_TIMESTAMP`,
+      [identity.tenantId, identity.branchId, new Date(timestamp).toISOString()]
+    );
+    return this.getBootstrapSchedule()!;
+  }
+
+  cancelScheduledDataPublish(): void {
+    const identity = MasterDataSyncService.configuredIdentity;
+    if (!identity) throw new Error('Synchronization identity is not configured');
+    if (!identity.canManagePolicies) throw new Error('Only head office can cancel a data bootstrap');
+    this.dbManager.run(
+      `UPDATE sync_bootstrap_schedule
+       SET status='CANCELLED', updated_at=CURRENT_TIMESTAMP
+       WHERE tenant_id=? AND status IN ('SCHEDULED','RUNNING')`,
+      [identity.tenantId]
+    );
+  }
+
+  async runScheduledBootstrapBatch(batchSize = 100, now = new Date()): Promise<SyncBootstrapProgress | null> {
+    const identity = MasterDataSyncService.configuredIdentity;
+    if (!identity?.canManagePolicies) return null;
+    const schedule = this.getBootstrapSchedule();
+    if (!schedule) return null;
+    if (schedule.status === 'SCHEDULED') {
+      if (Date.parse(schedule.scheduledAt) > now.getTime()) return null;
+      this.dbManager.run(
+        `UPDATE sync_bootstrap_schedule
+         SET status='RUNNING', started_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
+         WHERE tenant_id=? AND status='SCHEDULED'`,
+        [identity.tenantId]
+      );
+    } else if (schedule.status !== 'RUNNING') {
+      return null;
+    }
+
+    try {
+      const progress = await this.publishExistingDataBatch(batchSize);
+      if (progress.completed) {
+        this.dbManager.run(
+          `UPDATE sync_bootstrap_schedule
+           SET status='COMPLETED', last_error=NULL, completed_at=CURRENT_TIMESTAMP,
+               updated_at=CURRENT_TIMESTAMP
+           WHERE tenant_id=? AND status='RUNNING'`,
+          [identity.tenantId]
+        );
+      }
+      return progress;
+    } catch (error) {
+      this.dbManager.run(
+        `UPDATE sync_bootstrap_schedule
+         SET status='FAILED', last_error=?, updated_at=CURRENT_TIMESTAMP
+         WHERE tenant_id=? AND status='RUNNING'`,
+        [error instanceof Error ? error.message.slice(0, 1000) : String(error).slice(0, 1000), identity.tenantId]
+      );
+      throw error;
+    }
+  }
+
+  async publishExistingDataBatch(batchSize = 100): Promise<SyncBootstrapProgress> {
+    const identity = MasterDataSyncService.configuredIdentity;
+    if (!identity) throw new Error('Synchronization identity is not configured');
+    if (!identity.canManagePolicies) throw new Error('Only head office can publish existing synchronized records');
     if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 500) {
       throw new RangeError('Bootstrap batch size must be an integer between 1 and 500');
     }
+    const currentProgress = this.getBootstrapProgress();
+    if (currentProgress.completed) return currentProgress;
+    const publication = await this.createPublicationRun();
 
     let processedThisBatch = 0;
     this.dbManager.executeTransaction((transaction) => {
-      for (const entityType of BOOTSTRAP_ORDER) {
-        const { table } = ENTITY_SPECS[entityType];
+      for (const entityType of BOOTSTRAP_ORDER.filter((type) => this.policies.canSend(type))) {
+        const table = isMasterEntityType(entityType)
+          ? ENTITY_SPECS[entityType].table
+          : getBusinessRecordTable(entityType);
         let progress = transaction.query<{ cursorId: string | null; completed: number }>(
           `SELECT cursor_id AS cursorId, completed
            FROM sync_bootstrap_progress WHERE tenant_id=? AND entity_type=?`,
@@ -252,7 +496,13 @@ export class MasterDataSyncService {
         }
 
         for (const row of rows) {
-          this.capture(transaction, entityType, row.id, 'UPSERT');
+          if (isMasterEntityType(entityType)) {
+            this.capture(transaction, entityType, row.id, 'UPSERT', { publicationId: publication.publicationId });
+          } else if (isBusinessRecordType(entityType)) {
+            this.businessRecords.capture(transaction, entityType, row.id, 'UPSERT', {
+              publicationId: publication.publicationId,
+            });
+          }
           processedThisBatch++;
         }
         progress = { cursorId: rows[rows.length - 1].id, completed: 0 };
@@ -274,10 +524,12 @@ export class MasterDataSyncService {
       }
     });
 
-    return {
+    const progress = {
       ...this.getBootstrapProgress(),
       processedThisBatch,
     };
+    if (progress.completed) this.refreshBootstrapPublicationStatus();
+    return progress;
   }
 
   capture(
@@ -285,7 +537,7 @@ export class MasterDataSyncService {
     entityType: MasterEntityType,
     entityId: string,
     operationType: SyncOperation,
-    options: { bypassApproval?: boolean } = {}
+    options: { bypassApproval?: boolean; publicationId?: string } = {}
   ): string | null {
     const identity = MasterDataSyncService.configuredIdentity;
     if (!identity) return null;
@@ -298,7 +550,10 @@ export class MasterDataSyncService {
     const spec = ENTITY_SPECS[entityType];
     if (operationType === 'DELETE') {
       const entityVersion = this.nextLocalVersion(transaction, identity, entityType, entityId);
-      const payload = { deleted: true };
+      const payload = {
+        deleted: true,
+        ...(options.publicationId ? { __syncPublicationId: options.publicationId } : {}),
+      };
       if (!options.bypassApproval && this.pending.isApprovalRequired()) {
         return this.pending.stage({
           transaction, entityType, entityId, operationType, entityVersion,
@@ -325,7 +580,10 @@ export class MasterDataSyncService {
     }
 
     const entityVersion = this.nextLocalVersion(transaction, identity, entityType, entityId);
-    const payload = { row };
+    const payload = {
+      row,
+      ...(options.publicationId ? { __syncPublicationId: options.publicationId } : {}),
+    };
     if (!options.bypassApproval && this.pending.isApprovalRequired()) {
       return this.pending.stage({
         transaction, entityType, entityId, operationType, entityVersion,
@@ -350,14 +608,18 @@ export class MasterDataSyncService {
     transaction: DatabaseManager,
     entityType: string,
     entityId: string,
-    operationType: SyncOperation = 'UPSERT'
+    operationType: SyncOperation = 'UPSERT',
+    options: { publicationId?: string } = {}
   ): string | null {
     if (!isMasterEntityType(entityType)) return null;
-    return this.capture(transaction, entityType, entityId, operationType, { bypassApproval: true });
+    return this.capture(transaction, entityType, entityId, operationType, {
+      bypassApproval: true,
+      publicationId: options.publicationId,
+    });
   }
 
   registerHandlers(dispatcher: EventDispatcher): void {
-    this.policies.registerHandler(dispatcher);
+    this.policies.registerHandler(dispatcher, (event) => this.rollbackPublication(event));
     this.businessRecords.registerHandler(dispatcher);
     for (const entityType of Object.keys(ENTITY_SPECS) as MasterEntityType[]) {
       dispatcher.register(entityType, (event) => this.applyIncoming(event));
@@ -544,17 +806,22 @@ export class MasterDataSyncService {
     if (!event.payload || typeof event.payload !== 'object' || Array.isArray(event.payload)) {
       throw new Error('Master-data event payload must be an object');
     }
-    const payload = event.payload as { row?: unknown; deleted?: unknown };
+    const payload = event.payload as { row?: unknown; deleted?: unknown; __syncPublicationId?: unknown };
     const payloadKeys = Object.keys(event.payload as Record<string, unknown>);
+    const dataKeys = payloadKeys.filter((key) => key !== '__syncPublicationId');
+    if (payload.__syncPublicationId !== undefined &&
+        (typeof payload.__syncPublicationId !== 'string' || payload.__syncPublicationId.length > 128)) {
+      throw new Error('Invalid bootstrap publication identifier');
+    }
     if (payload.deleted === true) {
-      if (event.operationType !== 'DELETE' || payloadKeys.length !== 1 || payloadKeys[0] !== 'deleted') {
+      if (event.operationType !== 'DELETE' || dataKeys.length !== 1 || dataKeys[0] !== 'deleted') {
         throw new Error('Master-data deletion marker must match a DELETE event');
       }
     } else if (
       event.operationType === 'DELETE' ||
       payload.deleted !== undefined ||
-      payloadKeys.length !== 1 ||
-      payloadKeys[0] !== 'row'
+      dataKeys.length !== 1 ||
+      dataKeys[0] !== 'row'
     ) {
       throw new Error('Master-data row snapshot must match a non-DELETE event');
     }
@@ -617,6 +884,24 @@ export class MasterDataSyncService {
         return;
       }
 
+      const publicationId = typeof payload.__syncPublicationId === 'string'
+        ? payload.__syncPublicationId
+        : null;
+      if (publicationId) {
+        transaction.run(
+          `INSERT INTO sync_publication_preimages
+            (tenant_id, branch_id, source_branch_id, publication_id, entity_type, entity_id,
+             published_version, previous_version, previous_event_id, previous_payload, record_kind)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MASTER')
+           ON CONFLICT(tenant_id, branch_id, publication_id, entity_type, entity_id, record_kind)
+           DO UPDATE SET published_version=excluded.published_version`,
+          [
+            identity.tenantId, identity.branchId, event.branchId, publicationId,
+            event.entityType, event.entityId, event.entityVersion,
+            version?.entityVersion ?? null, null, localRow ? JSON.stringify(localRow) : null,
+          ]
+        );
+      }
       this.saveVersion(
         transaction,
         identity.tenantId,
@@ -627,6 +912,171 @@ export class MasterDataSyncService {
       );
       this.inbox.markApplied(event.eventId);
     });
+  }
+
+  rollbackPublication(event: SyncEvent): void {
+    const identity = MasterDataSyncService.configuredIdentity;
+    const envelope = event.payload as { publicationRollback?: { publicationId?: unknown } };
+    const publicationId = envelope?.publicationRollback?.publicationId;
+    if (!identity || event.tenantId !== identity.tenantId ||
+        typeof publicationId !== 'string' || publicationId.length > 128 ||
+        event.entityType !== 'sync_policy' || event.dataScope !== 'TENANT') {
+      throw new Error('Incoming publication rollback is invalid or unauthorized');
+    }
+
+    this.dbManager.executeTransaction((transaction) => {
+      const alreadyRolledBack = transaction.query<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM sync_publication_runs
+         WHERE tenant_id=? AND branch_id=? AND publication_id=? AND status='ROLLED_BACK'`,
+        [identity.tenantId, identity.branchId, publicationId]
+      )[0]?.count ?? 0;
+      if (Number(alreadyRolledBack) > 0) return;
+
+      const preimages = transaction.query<{
+        sourceBranchId: string;
+        entityType: string;
+        entityId: string;
+        publishedVersion: number;
+        previousVersion: number | null;
+        previousEventId: string | null;
+        previousPayload: string | null;
+        recordKind: 'MASTER' | 'PROJECTION';
+      }>(
+        `SELECT source_branch_id AS sourceBranchId, entity_type AS entityType,
+                entity_id AS entityId, published_version AS publishedVersion,
+                previous_version AS previousVersion, previous_event_id AS previousEventId,
+                previous_payload AS previousPayload, record_kind AS recordKind
+         FROM sync_publication_preimages
+         WHERE tenant_id=? AND branch_id=? AND publication_id=?`,
+        [identity.tenantId, identity.branchId, publicationId]
+      );
+      if (preimages.some((preimage) => preimage.sourceBranchId !== event.branchId)) {
+        throw new Error('Publication rollback must come from the branch that initiated the publication');
+      }
+
+      for (const preimage of preimages) {
+        if (preimage.recordKind === 'MASTER' && isMasterEntityType(preimage.entityType)) {
+          this.rollbackMasterPreimage(transaction, identity, event, preimage);
+        } else if (preimage.recordKind === 'PROJECTION') {
+          this.rollbackProjectionPreimage(transaction, identity, event, publicationId, preimage);
+        }
+      }
+
+      transaction.run(
+        `INSERT INTO sync_publication_runs
+          (publication_id, tenant_id, branch_id, status, completed_at, rolled_back_at)
+         VALUES (?, ?, ?, 'ROLLED_BACK', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+         ON CONFLICT(publication_id) DO UPDATE SET
+           status='ROLLED_BACK', rolled_back_at=CURRENT_TIMESTAMP`,
+        [publicationId, identity.tenantId, identity.branchId]
+      );
+    });
+  }
+
+  private rollbackMasterPreimage(
+    transaction: DatabaseManager,
+    identity: SyncIdentity,
+    command: SyncEvent,
+    preimage: {
+      entityType: string;
+      entityId: string;
+      publishedVersion: number;
+      previousPayload: string | null;
+    }
+  ): void {
+    if (!isMasterEntityType(preimage.entityType)) return;
+    const entityType = preimage.entityType;
+    const spec = ENTITY_SPECS[entityType];
+    const columns = this.availableColumns(transaction, spec);
+    const currentVersion = this.getVersion(
+      transaction, identity.tenantId, entityType, preimage.entityId
+    );
+    const localRow = this.readEntity(transaction, spec, columns, preimage.entityId);
+    const previousRow = preimage.previousPayload
+      ? JSON.parse(preimage.previousPayload) as Record<string, unknown>
+      : null;
+    const rollbackEvent: SyncEvent = {
+      ...command,
+      eventId: `${command.eventId}:${preimage.entityType}:${preimage.entityId}`,
+      entityType,
+      entityId: preimage.entityId,
+      operationType: previousRow ? 'UPSERT' : 'DELETE',
+      entityVersion: (currentVersion?.entityVersion ?? preimage.publishedVersion) + 1,
+      payload: previousRow ? { row: previousRow } : { deleted: true },
+    };
+
+    if (currentVersion?.entityVersion !== preimage.publishedVersion) {
+      this.recordConflict(
+        transaction, identity, rollbackEvent, currentVersion?.entityVersion ?? null, localRow,
+        'Publication rollback was held because this branch changed the record after publication'
+      );
+      return;
+    }
+    try {
+      this.writeIncomingRow(transaction, spec, columns, rollbackEvent);
+    } catch (error) {
+      this.recordConflict(
+        transaction, identity, rollbackEvent, currentVersion.entityVersion, localRow,
+        `Publication rollback could not restore the record: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return;
+    }
+    this.saveVersion(
+      transaction, identity.tenantId, entityType, preimage.entityId,
+      rollbackEvent.entityVersion, identity.branchId
+    );
+  }
+
+  private rollbackProjectionPreimage(
+    transaction: DatabaseManager,
+    identity: SyncIdentity,
+    command: SyncEvent,
+    publicationId: string,
+    preimage: {
+      sourceBranchId: string;
+      entityType: string;
+      entityId: string;
+      publishedVersion: number;
+      previousVersion: number | null;
+      previousEventId: string | null;
+      previousPayload: string | null;
+    }
+  ): void {
+    const current = transaction.query<{ entityVersion: number }>(
+      `SELECT entity_version AS entityVersion FROM sync_remote_entities
+       WHERE tenant_id=? AND source_branch_id=? AND entity_type=? AND entity_id=?`,
+      [identity.tenantId, preimage.sourceBranchId, preimage.entityType, preimage.entityId]
+    )[0];
+    if (current?.entityVersion !== preimage.publishedVersion) {
+      transaction.run(
+        `INSERT INTO sync_publication_rollback_conflicts
+          (id, tenant_id, branch_id, source_branch_id, publication_id, entity_type, entity_id, reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `sprc_${uuidv4()}`, identity.tenantId, identity.branchId, preimage.sourceBranchId,
+          publicationId, preimage.entityType, preimage.entityId,
+          'Projection changed after publication; rollback requires review',
+        ]
+      );
+      return;
+    }
+    if (preimage.previousPayload === null) {
+      transaction.run(
+        `DELETE FROM sync_remote_entities
+         WHERE tenant_id=? AND source_branch_id=? AND entity_type=? AND entity_id=?`,
+        [identity.tenantId, preimage.sourceBranchId, preimage.entityType, preimage.entityId]
+      );
+      return;
+    }
+    transaction.run(
+      `UPDATE sync_remote_entities
+       SET entity_version=?, latest_event_id=?, payload=?, updated_at=CURRENT_TIMESTAMP
+       WHERE tenant_id=? AND source_branch_id=? AND entity_type=? AND entity_id=?`,
+      [
+        preimage.publishedVersion, command.eventId, preimage.previousPayload,
+        identity.tenantId, preimage.sourceBranchId, preimage.entityType, preimage.entityId,
+      ]
+    );
   }
 
   private writeIncomingRow(

@@ -46,13 +46,13 @@ function seedProduct(id: string, baseUnit: string, piecesPerBox: number, metersP
     [`stk_${id}`, warehouseId, id, stock]);
 }
 
-function seedCustomer(name: string, phone: string): string {
-  return new CustomerService().createCustomer({
+async function seedCustomer(name: string, phone: string): Promise<string> {
+  return (await new CustomerService().createCustomer({
     name,
     phone,
     customerType: 'RETAIL',
     creditLimit: 100000,
-  }).id;
+  })).id;
 }
 
 test('discount policy uses a single gross-subtotal basis across all entry points', async () => {
@@ -96,7 +96,7 @@ test('a manual discount above threshold needs an approved DISCOUNT request and c
   await bootAdmin();
   const productId = 'prod_disc_test';
   seedProduct(productId, 'M2', 4, 1.44, 50, 100, 100);
-  const customerId = seedCustomer('عميل خصم', '0100001001');
+  const customerId = await seedCustomer('عميل خصم', '0100001001');
 
   const cashier: User = {
     id: 'usr_cashier_disc',
@@ -193,7 +193,7 @@ test('FIFO return restores the cost layer of the returned invoice line only', as
   await bootAdmin();
   const productId = 'prod_fifo_line';
   seedProduct(productId, 'M2', 4, 1.44, 50, 100, 20);
-  const customerId = seedCustomer('عميل fifo', '0100001002');
+  const customerId = await seedCustomer('عميل fifo', '0100001002');
   db.run(`UPDATE system_settings SET value = 'FIFO' WHERE key = 'costingMethod'`);
   // two cost layers with different unit costs
   db.run(`DELETE FROM inventory_cost_layers WHERE product_id = ?`, [productId]);
@@ -252,7 +252,7 @@ test('ORDER_DEPOSIT_REFUND ledger entry is scoped to the order branch', async ()
 
   const productId = 'prod_dep';
   seedProduct(productId, 'M2', 4, 1.44, 50, 100, 100, 'wh_dep');
-  const customerId = seedCustomer('عميل Arabs', '0100001003');
+  const customerId = await seedCustomer('عميل Arabs', '0100001003');
 
   // switch current branch to br_dep
   new BranchAccessService().setCurrentBranchId('br_dep', AuthService.getCurrentUser()!);

@@ -253,7 +253,7 @@ export class RestaurantDeliveryService {
     );
   }
 
-  public updateDeliveryStatus(deliveryId: string, status: RestaurantDeliveryStatus, proofNote?: string): void {
+  public async updateDeliveryStatus(deliveryId: string, status: RestaurantDeliveryStatus, proofNote?: string): Promise<void> {
     ModuleRegistryService.assertModuleEnabled('restaurant');
     const actor = AuthService.requireAuth();
     const isManager = PermissionService.can(actor, 'restaurant.delivery.manage');
@@ -261,18 +261,18 @@ export class RestaurantDeliveryService {
     if (!isManager && !isDriver) {
       PermissionService.require(actor, 'restaurant.delivery.manage');
     }
-    const row = this.db.query<{ id: string; status: string; branchId: string; driverId: string | null; driverName: string | null }>(
+    const row = (await this.db.queryAsync<{ id: string; status: string; branchId: string; driverId: string | null; driverName: string | null }>(
       `SELECT d.id, d.status, o.branch_id AS branchId, d.driver_id AS driverId, d.driver_name AS driverName
        FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id
        WHERE d.id = ?`, [deliveryId]
-    )[0];
+    ))[0];
     if (!row) throw new Error('طلب التوصيل غير موجود.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
     if (isDriver) {
-      const driver = this.db.query<{ id: string; name: string }>(
+      const driver = (await this.db.queryAsync<{ id: string; name: string }>(
         `SELECT id, name FROM restaurant_drivers WHERE branch_id = ? AND user_id = ?`,
         [row.branchId, actor.id]
-      )[0];
+      ))[0];
       if (!driver || row.driverId !== driver.id) {
         throw new Error('يمكن للسائق تحديث حالة طلباته المسندة إليه فقط.');
       }
@@ -284,14 +284,14 @@ export class RestaurantDeliveryService {
     if (!allowed.includes(status)) {
       throw new Error(`لا يمكن نقل حالة التوصيل من ${row.status} إلى ${status}.`);
     }
-    const cur = this.db.query<{ driverId: string | null; driverName: string | null }>(
-      `SELECT driver_id AS driverId, driver_name AS driverName FROM restaurant_delivery_orders WHERE id = ?`, [deliveryId])[0];
+    const cur = (await this.db.queryAsync<{ driverId: string | null; driverName: string | null }>(
+      `SELECT driver_id AS driverId, driver_name AS driverName FROM restaurant_delivery_orders WHERE id = ?`, [deliveryId]))[0];
     if (status === 'OUT_FOR_DELIVERY' && !cur?.driverName) throw new Error('عيّن مندوبًا قبل تسليم الطلب للمندوب.');
     if ((status === 'FAILED' || status === 'CANCELLED') && !proofNote?.trim()) {
       throw new Error(status === 'FAILED' ? 'سبب فشل التسليم مطلوب.' : 'سبب الإلغاء مطلوب.');
     }
     const returning = row.status === 'FAILED' && status === 'NEW'; // إعادة الطلب للمطعم
-    this.db.run(
+    await this.db.runAsync(
       `UPDATE restaurant_delivery_orders SET status = ?,
          proof_note = CASE WHEN ? IN ('FAILED','CANCELLED') THEN proof_note ELSE COALESCE(?, proof_note) END,
          failure_reason = CASE WHEN ? IN ('FAILED','CANCELLED') THEN ? WHEN ? THEN NULL ELSE failure_reason END,
@@ -309,11 +309,11 @@ export class RestaurantDeliveryService {
     // transition, its history and the recipe/production link run inside
     // startDeliveryOrderPreparation instead of a raw status write.
     if (status === 'PREPARING') {
-      const orderId = this.db.query<{ orderId: string }>(
+      const orderId = (await this.db.queryAsync<{ orderId: string }>(
         `SELECT order_id AS orderId FROM restaurant_delivery_orders WHERE id = ?`, [deliveryId]
-      )[0]?.orderId;
+      ))[0]?.orderId;
       if (orderId && (isManager || PermissionService.can(actor, 'restaurant.kitchen.manage'))) {
-        new RestaurantService().startDeliveryOrderPreparation(orderId);
+        await new RestaurantService().startDeliveryOrderPreparation(orderId);
       }
     }
   }

@@ -7,6 +7,7 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { CentralUsageLimitService } from '../licensing/CentralUsageLimitService';
 import { localDateString } from '../../../utils/shared/date';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 import { AttendanceService } from './AttendanceService';
 import { EmployeeDepartmentAccessService } from '../auth/EmployeeDepartmentAccessService';
 import { unscaleMoneyRow } from '../../../utils/money';
@@ -250,6 +251,7 @@ export class EmployeeService {
     const id = `emp_${uuidv4().substring(0, 8)}`;
     return this.db.executeTransaction((db) => {
       insertEmployeeRecord(db, { data, id, branchId, additionalBranchIds, actor });
+      new BusinessRecordSyncService(db).capture(db, 'hr_employee', id, 'CREATE');
       return this.getScopedById(id, actor)!;
     });
   }
@@ -275,6 +277,7 @@ export class EmployeeService {
     const nextStatus = data.status ?? existing.status;
     this.db.executeTransaction((db) => {
       updateEmployeeRecord(db, { id, data, stored, nextStatus, additionalBranchIds, actor });
+      new BusinessRecordSyncService(db).capture(db, 'hr_employee', id, 'UPDATE');
     });
     return this.getById(id)!;
   }
@@ -540,6 +543,7 @@ export class EmployeeService {
         actor,
         calculated,
       });
+      new BusinessRecordSyncService(db).capture(db, 'hr_payroll_run', existingRunId, 'UPSERT');
     });
     return this.getPayrollRun(period)!;
   }
@@ -563,6 +567,7 @@ export class EmployeeService {
     const now = new Date().toISOString();
     this.db.executeTransaction((db) => {
       approvePayrollRunInTransaction(db, run, actor, id, now);
+      new BusinessRecordSyncService(db).capture(db, 'hr_payroll_run', id, 'UPDATE');
     });
     return this.getPayrollRunById(id);
   }
@@ -579,6 +584,7 @@ export class EmployeeService {
     this.db.executeTransaction((db) => {
       persistPayrollPayouts(db, this.branchAccess, resolved, run, actor, batchReference, id, today,
         (employeeId) => this.getById(employeeId)?.name);
+      new BusinessRecordSyncService(db).capture(db, 'hr_payroll_run', id, 'UPDATE');
     });
     return this.getPayrollRunById(id);
   }
@@ -627,6 +633,7 @@ export class EmployeeService {
          VALUES (?, ?, ?, 'Close payroll run', 'HR', ?, ?)`,
         [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify({ period: run.period })]
       );
+      new BusinessRecordSyncService(db).capture(db, 'hr_payroll_run', id, 'UPDATE');
     });
     return this.getPayrollRunById(id);
   }

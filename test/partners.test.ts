@@ -37,12 +37,12 @@ test('partner accounts preserve financial history, post balanced entries and rec
   db.run("UPDATE cash_registers SET current_balance = 0 WHERE id = 'cr_main'");
   db.run("UPDATE chart_of_accounts SET balance = -100000 WHERE code = '3102'");
   const service = new PartnerService();
-  const primary = service.createPartner({
+  const primary = await service.createPartner({
     name: 'Partner Alpha',
     ownershipPercent: 60,
     capitalAmount: 1200,
   });
-  const secondary = service.createPartner({
+  const secondary = await service.createPartner({
     name: 'Partner Beta',
     ownershipPercent: 40,
     capitalAmount: 800,
@@ -72,7 +72,7 @@ test('partner accounts preserve financial history, post balanced entries and rec
     amount: 75,
     description: 'Paid business supplies',
   });
-  service.distributeProfits(500, [
+  await service.distributeProfits(500, [
     { partnerId: primary.id, amount: 300 },
     { partnerId: secondary.id, amount: 200 },
   ]);
@@ -183,7 +183,7 @@ test('partner accounts preserve financial history, post balanced entries and rec
     registerId: 'cr_main',
     description: 'Overdraw',
   }), /رأس المال المتاح/);
-  assert.throws(() => service.distributeProfits(10, [
+  await assert.rejects(service.distributeProfits(10, [
     { partnerId: primary.id, amount: 10 },
   ]), /كل الشركاء النشطين/);
 });
@@ -193,7 +193,7 @@ test('partner accounts support loans, drawings, adjustments, filtered statements
   db.run("UPDATE cash_registers SET current_balance = 500000 WHERE id = 'cr_main'");
   db.run("UPDATE chart_of_accounts SET balance = -100000 WHERE code = '3102'");
   const service = new PartnerService();
-  const partner = service.createPartner({ name: 'Partner Gamma', ownershipPercent: 0, capitalAmount: 0 });
+  const partner = await service.createPartner({ name: 'Partner Gamma', ownershipPercent: 0, capitalAmount: 0 });
 
   await service.postTransaction({
     partnerId: partner.id, transactionType: 'PARTNER_LOAN', amount: 1000,
@@ -267,7 +267,7 @@ test('partner accounts support loans, drawings, adjustments, filtered statements
   // Isolate the new partner so the profit allocation batch can be verified end-to-end.
   db.run('UPDATE business_partners SET is_active = 0 WHERE id <> ?', [partner.id]);
   db.run('UPDATE business_partners SET ownership_percent = 100 WHERE id = ?', [partner.id]);
-  service.distributeProfits(100, [{ partnerId: partner.id, amount: 100 }], '2026-01-10', 'أرباح اختبار');
+  await service.distributeProfits(100, [{ partnerId: partner.id, amount: 100 }], '2026-01-10', 'أرباح اختبار');
   const history = service.getProfitDistributionHistory();
   const createdBatchId = db.query<{ batchId: string }>(`
     SELECT allocation_batch_id AS batchId
@@ -284,12 +284,12 @@ test('partner accounts support loans, drawings, adjustments, filtered statements
   assert.equal(batchLines[0].amount, 100);
   assert.equal(service.getPartnerStatement(partner.id).partner.profitsDue, 100);
 
-  const withdrawalPartner = service.createPartner({ name: 'Partner Delta', ownershipPercent: 0, capitalAmount: 0 });
+  const withdrawalPartner = await service.createPartner({ name: 'Partner Delta', ownershipPercent: 0, capitalAmount: 0 });
   await service.postTransaction({
     partnerId: withdrawalPartner.id, transactionType: 'PARTNER_LOAN', amount: 25,
     paymentType: 'CASH', registerId: 'cr_main', description: 'قرض صغير',
   });
-  assert.throws(() => service.updatePartner(withdrawalPartner.id, {
+  await assert.rejects(service.updatePartner(withdrawalPartner.id, {
     name: withdrawalPartner.name,
     ownershipPercent: 0,
     capitalAmount: 0,
@@ -312,7 +312,7 @@ test('partner capital payments update paid-basis ownership and preserve payment 
       1000000, ?, (SELECT branch_id FROM cash_registers WHERE id = 'cr_main'), 1)
   `, [bankGlAccount.id]);
   const service = new PartnerService();
-  const first = service.createPartner({
+  const first = await service.createPartner({
     name: 'Paid-basis Partner One',
     ownershipPercent: 0,
     capitalAmount: 1000,
@@ -322,7 +322,7 @@ test('partner capital payments update paid-basis ownership and preserve payment 
     initialPaymentType: 'BANK_TRANSFER',
     initialBankAccountId: 'bank_partner_test',
   });
-  const second = service.createPartner({
+  const second = await service.createPartner({
     name: 'Paid-basis Partner Two',
     ownershipPercent: 0,
     capitalAmount: 1000,

@@ -38,11 +38,17 @@ export const CMMS_LAN_OPS = [
   'setFailureActionStatus',
 ] as const satisfies readonly (keyof CmmsService)[];
 
+/** Ops that run their own durable transaction: served through the serialised async path. */
+export const CMMS_ASYNC_OPS = [
+  'createPmPlan', 'generateWorkOrderFromPlan', 'convertBreakdownToWorkOrder', 'createWorkOrder',
+  'reserveWoPart', 'releaseWoPart', 'issueWoPart', 'adjustSparePartStock',
+] as const satisfies readonly (typeof CMMS_LAN_OPS)[number][];
+
 export type CmmsLanOp = typeof CMMS_LAN_OPS[number];
 
 export type RoutedCmmsService = {
   [K in keyof CmmsService]: K extends CmmsLanOp
-    ? (...args: Parameters<CmmsService[K]>) => Promise<ReturnType<CmmsService[K]>>
+    ? (...args: Parameters<CmmsService[K]>) => Promise<Awaited<ReturnType<CmmsService[K]>>>
     : CmmsService[K];
 };
 

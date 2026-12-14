@@ -108,7 +108,7 @@ test('POS totals match persisted invoice for stacked discounts, tax, and shippin
     const __open = db.query<{ id: string }>(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id])[0];
     if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } }
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'POS totals parity customer', phone: '01088776655', customerType: 'RETAIL', creditLimit: 0,
   });
   db.run(`INSERT INTO products (id,sku,barcode,name,category_id,brand_id,grade,size,base_unit,sell_unit,
@@ -213,13 +213,13 @@ test('POS customer pages search and filter real customers by type and active sta
 
   const customerService = new CustomerService();
   const suffix = Date.now().toString();
-  const active = customerService.createCustomer({
+  const active = await customerService.createCustomer({
     name: `POS active ${suffix}`,
     phone: `010${suffix.slice(-8)}`,
     customerType: 'WHOLESALE',
     creditLimit: 0,
   });
-  const inactive = customerService.createCustomer({
+  const inactive = await customerService.createCustomer({
     name: `POS inactive ${suffix}`,
     phone: `011${suffix.slice(-8)}`,
     customerType: 'RETAIL',
@@ -227,7 +227,7 @@ test('POS customer pages search and filter real customers by type and active sta
   });
 
   try {
-    customerService.updateCustomer(inactive.id, { isActive: 0 });
+    await customerService.updateCustomer(inactive.id, { isActive: 0 });
 
     const activePage = customerService.getCustomersPage(active.code, 1, 25, {}, {
       customerType: 'WHOLESALE',
@@ -243,8 +243,8 @@ test('POS customer pages search and filter real customers by type and active sta
     assert.ok(!customerService.getCustomersPage('', 1, 25, {}, { status: 'ACTIVE' }).items.some((customer) => customer.id === 'cust_cash'));
     assert.equal(customerService.getCustomerByPhone(` ${active.phone} `)?.id, active.id);
   } finally {
-    customerService.deleteCustomer(active.id);
-    customerService.deleteCustomer(inactive.id);
+    await customerService.deleteCustomer(active.id);
+    await customerService.deleteCustomer(inactive.id);
   }
 });
 
@@ -255,7 +255,7 @@ test('sales reject POS discounts that exceed the net item subtotal', async () =>
   AuthService.login('admin', 'admin123');
   { const __u = AuthService.getCurrentUser(); if (__u) __u.mustChangePassword = false; }
 
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل حد خصم نقطة البيع',
     phone: '0122222399',
     customerType: 'RETAIL',
@@ -313,7 +313,7 @@ test('sale creation validates numeric inputs and matches promotion and loyalty d
     const __open = db.query<{ id: string }>(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__u.id])[0];
     if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } }
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'Sale integrity customer', phone: '01099887766', customerType: 'RETAIL', creditLimit: 0,
   });
   db.run(`INSERT INTO products (id,sku,barcode,name,category_id,brand_id,grade,size,base_unit,sell_unit,

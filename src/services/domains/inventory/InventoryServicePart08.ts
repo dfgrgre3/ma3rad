@@ -122,7 +122,7 @@ protected requireTransferWarehouseAuthorization(
     return accessible === null || branchIds.some((branchId) => accessible.includes(branchId));
   }
 
-public createTransferRequest(input: {
+public async createTransferRequest(input: {
     fromWarehouseId: string;
     toWarehouseId: string;
     items: Array<{ productId: string; quantityM2: number; notes?: string }>;
@@ -131,7 +131,7 @@ public createTransferRequest(input: {
     date?: string;
     /** حفظ كمسودة بدون إرسال للاعتماد. */
     asDraft?: boolean;
-  }, options: { approvalId?: string } = {}): string {
+  }, options: { approvalId?: string } = {}): Promise<string> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'inventory.transfer', undefined, {
@@ -198,7 +198,7 @@ public createTransferRequest(input: {
       }
     }
 
-    return this.db.executeFinancialTransaction((txDb) => {
+    return await this.db.executeDurableTransaction(async (txDb) => {
       let totalQty = 0;
       let totalCost = 0;
       const transferId = `trf_${uuidv4().substring(0, 8)}`;
@@ -281,7 +281,7 @@ public createTransferRequest(input: {
     });
   }
 
-public submitTransferDraft(transferId: string): void {
+public async submitTransferDraft(transferId: string): Promise<void> {
   this.assertInventoryModuleEnabled();
   const actor = AuthService.requireAuth();
   PermissionService.require(actor, 'inventory.transfer');
@@ -324,14 +324,15 @@ public submitTransferDraft(transferId: string): void {
       gate.throwRequested(id);
     }
   }
-  this.db.executeFinancialTransaction((txDb) => {
+  await this.db.executeDurableTransaction(async (txDb) => {
     txDb.run(`UPDATE stock_transfers SET status = 'REQUESTED' WHERE id = ? AND status = 'DRAFT'`, [transferId]);
     if (InventoryTransferTrackingService.changedRows(txDb) !== 1) throw new Error('تم تحديث حالة التحويل؛ أعد تحميله.');
+    new BusinessRecordSyncService(txDb).capture(txDb, 'stock_transfer', transferId, 'UPDATE');
     if (approvalId) gate.consume(approvalId, 'STOCK_TRANSFER', transferId, txDb);
   });
 }
 
-public approveTransfer(transferId: string): void {
+public async approveTransfer(transferId: string): Promise<void> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
   PermissionService.require(actor, 'inventory.transfer.workflow.approve');
@@ -345,7 +346,7 @@ public approveTransfer(transferId: string): void {
   if (transfer.status !== 'REQUESTED') throw new Error('لا يمكن اعتماد تحويل ليس في حالة الطلب.');
   if (transfer.createdBy === actor.id) throw new Error('لا يمكن لمنشئ طلب التحويل اعتماده.');
 
-  this.db.executeFinancialTransaction((txDb) => {
+  await this.db.executeDurableTransaction(async (txDb) => {
     const current = txDb.query<{ status: string; createdBy: string }>(
       `SELECT status, created_by AS createdBy FROM stock_transfers WHERE id = ?`,
       [transferId]
@@ -357,10 +358,12 @@ public approveTransfer(transferId: string): void {
       SET status = 'APPROVED', approved_by = ?, approved_at = CURRENT_TIMESTAMP
       WHERE id = ? AND status = 'REQUESTED'
     `, [actor.id, transferId]);
+    if (InventoryTransferTrackingService.changedRows(txDb) !== 1) throw new Error('تم تحديث حالة التحويل؛ أعد تحميله.');
+    new BusinessRecordSyncService(txDb).capture(txDb, 'stock_transfer', transferId, 'UPDATE');
   });
 }
 
-public prepareTransfer(transferId: string): void {
+public async prepareTransfer(transferId: string): Promise<void> {
   this.assertInventoryModuleEnabled();
   const actor = AuthService.requireAuth();
   PermissionService.require(actor, 'inventory.transfer.execute');
@@ -370,6 +373,10 @@ public prepareTransfer(transferId: string): void {
     this.requireTransferWarehouseAuthorization(transferId, actor);
     if (transfer.status !== 'APPROVED') throw new Error('يجب اعتماد التحويل أولاً قبل بدء التجهيز.');
 
-    this.db.run(`UPDATE stock_transfers SET status = 'PREPARING' WHERE id = ?`, [transferId]);
+    await this.db.executeDurableTransaction(async (txDb) => {
+      txDb.run(`UPDATE stock_transfers SET status = 'PREPARING' WHERE id = ? AND status = 'APPROVED'`, [transferId]);
+      if (InventoryTransferTrackingService.changedRows(txDb) !== 1) throw new Error('تم تحديث حالة التحويل؛ أعد تحميله.');
+      new BusinessRecordSyncService(txDb).capture(txDb, 'stock_transfer', transferId, 'UPDATE');
+    });
   }
 }

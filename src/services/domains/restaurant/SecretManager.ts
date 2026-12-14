@@ -141,16 +141,16 @@ export class SecretManager {
     const encrypted = await encryptSecret(input.value);
 
     // Check if secret already exists
-    const existing = this.db.query<{ value: string }>(
+    const existing = (await this.db.queryAsync<{ value: string }>(
       `SELECT value FROM integration_secrets WHERE id = ?`,
       [input.id]
-    )[0];
+    ))[0];
 
     if (existing) {
       if (input.rotate) {
         const oldSecret = await decryptSecret(existing.value);
         const archivedSecret = await encryptSecret(oldSecret);
-        this.db.run(
+        await this.db.runAsync(
           `INSERT INTO integration_secrets_archive
             (id, secret_id, secret_type, value, rotated_at, rotated_by)
            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?)`,
@@ -186,7 +186,7 @@ export class SecretManager {
     }
 
     // Store or update the secret
-    this.db.run(
+    await this.db.runAsync(
       `INSERT OR REPLACE INTO integration_secrets (id, type, value, updated_at, updated_by)
        VALUES (?, ?, ?, CURRENT_TIMESTAMP, ?)`,
       [input.id, input.type, encrypted, user.id]
@@ -199,10 +199,10 @@ export class SecretManager {
   public async retrieveSecret(id: string): Promise<string | null> {
     const user = this.actor();
 
-    const row = this.db.query<{ value: string; type: string }>(
+    const row = (await this.db.queryAsync<{ value: string; type: string }>(
       `SELECT value, type FROM integration_secrets WHERE id = ?`,
       [id]
-    )[0];
+    ))[0];
 
     if (!row) return null;
 
@@ -217,7 +217,7 @@ export class SecretManager {
     const secret = await decryptSecret(row.value);
     if (secret && !isSecureEncryptedSecret(row.value)) {
       const encrypted = await encryptSecret(secret);
-      this.db.run(
+      await this.db.runAsync(
         'UPDATE integration_secrets SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
         [encrypted, id]
       );

@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export interface UnifiedAttendanceDay {
   employeeId: string;
@@ -43,7 +44,7 @@ interface StaffRow {
 }
 
 interface DailyRow {
-  id?: string;
+  id: string;
   employeeId: string;
   date: string;
   status: string;
@@ -349,6 +350,7 @@ export class AttendanceTimeService {
           merged.overtimeMinutes, merged.breakMinutes, approved ? 1 : 0, approved ? 1 : 0, approved ? 1 : 0,
           recordedBy || null, existing.id]
       );
+      new BusinessRecordSyncService(this.db).capture(this.db, 'hr_attendance', existing.id, 'UPDATE');
       return;
     }
     const id = `att_${uuidv4().replace(/-/g, '').slice(0, 16)}`;
@@ -360,5 +362,6 @@ export class AttendanceTimeService {
       [id, employeeId, date, merged.status, merged.checkInAt, merged.checkOutAt, merged.workedMinutes,
         merged.lateMinutes, merged.overtimeMinutes, merged.breakMinutes, approved ? 1 : 0, recordedBy || null]
     );
+    new BusinessRecordSyncService(this.db).capture(this.db, 'hr_attendance', id, 'CREATE');
   }
 }

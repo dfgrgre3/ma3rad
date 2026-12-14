@@ -131,7 +131,7 @@ test('automatic backup warning includes every failed secondary destination', asy
 test('migration 118 recalculates legacy sales return credits including VAT', async () => {
   const manager = await boot();
   seedProduct('prod_return_vat_migration', 5);
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل ترحيل ضريبة المرتجعات',
     phone: '01000009502',
     customerType: 'RETAIL',
@@ -196,7 +196,7 @@ test('restoring a production backup replaces live data only after a verified sna
   const manager = await boot();
   seedProduct('prod_restore_a', 40);
   seedProduct('prod_restore_b', 25);
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل استعادة النسخة',
     phone: '01000009501',
     customerType: 'RETAIL',

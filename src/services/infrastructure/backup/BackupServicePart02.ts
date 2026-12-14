@@ -23,7 +23,7 @@ export class BackupServicePart02 extends BackupServicePart01 {
     const cutoffDate = new Date();
     cutoffDate.setDate(cutoffDate.getDate() - retentionDays);
     const cutoffDateStr = localDateString(cutoffDate);
-    const backups = this.db.query<{
+    const backups = await this.db.queryAsync<{
       id: string;
       fileName: string;
       createdAt: string;
@@ -42,7 +42,7 @@ export class BackupServicePart02 extends BackupServicePart01 {
           errors.push(`${backup.fileName}: ${result.error || 'File deletion failed'}`);
           continue;
         }
-        this.db.run(
+        await this.db.runAsync(
           `DELETE FROM backup_history WHERE id = ? AND backup_type = 'AUTO'`,
           [backup.id]
         );

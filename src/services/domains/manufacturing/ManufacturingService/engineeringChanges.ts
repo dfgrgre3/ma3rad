@@ -436,7 +436,7 @@ export class EngineeringChangesModule {
 
   // ── كتابة ─────────────────────────────────────────────────────────────────
 
-  public createEcn(input: CreateEcnDTO): Ecn {
+  public async createEcn(input: CreateEcnDTO): Promise<Ecn> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(WRITE_PERMS);
 
@@ -477,7 +477,7 @@ export class EngineeringChangesModule {
     const id = `ecn_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
 
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       const ecnNumber = this.nextEcnNumber(db);
       db.run(
         `INSERT INTO manufacturing_engineering_changes
@@ -503,7 +503,7 @@ export class EngineeringChangesModule {
     return this.requireEcn(id);
   }
 
-  public updateEcn(id: string, input: UpdateEcnDTO, expectedVersion?: number): Ecn {
+  public async updateEcn(id: string, input: UpdateEcnDTO, expectedVersion?: number): Promise<Ecn> {
     this.ctx.guardWrites();
     this.ctx.requireAny(WRITE_PERMS);
     const current = this.requireEcn(id);
@@ -555,7 +555,7 @@ export class EngineeringChangesModule {
     const lines = input.lines !== undefined ? this.normalizeLines(input.lines) : null;
     const now = new Date().toISOString();
 
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       updates.push('version = version + 1');
       updates.push('updated_at = ?');
       params.push(now);

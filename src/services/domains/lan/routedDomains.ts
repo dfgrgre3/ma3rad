@@ -44,20 +44,20 @@ import { OperationalFieldService } from '../products/OperationalFieldService';
 export const crmDomain = defineRoutedDomain('crm', 'crm', () => new CrmService(), [
   'createLead', 'updateLead', 'deleteLead', 'convertLeadToCustomer',
   'createActivity', 'completeActivity', 'cancelActivity', 'deleteActivity',
-] as const);
+] as const, ['convertLeadToCustomer']);
 
 export const customerRelationsDomain = defineRoutedDomain('customerRelations', 'customer', () => new CustomerRelationsService(), [
   'addContact', 'deleteContact', 'addComplaint', 'updateComplaintStatus', 'setAssignment',
-] as const);
+] as const, ['addContact', 'setAssignment']);
 
 export const partnersDomain = defineRoutedDomain('partners', 'partner', () => new PartnerService(), [
   'createPartner', 'updatePartner', 'postTransaction', 'reverseTransaction', 'distributeProfits',
-] as const, ['postTransaction', 'reverseTransaction']);
+] as const, ['postTransaction', 'reverseTransaction', 'distributeProfits', 'createPartner', 'updatePartner']);
 
 export const supplierExtrasDomain = defineRoutedDomain('suppliers', 'supplier', () => new SupplierService(), [
   'addSupplierDocument', 'deleteSupplierDocument', 'addSupplierItem', 'updateSupplierItem', 'deleteSupplierItem',
   'recordSupplierRating', 'reallocateSupplierPayment',
-] as const, ['reallocateSupplierPayment']);
+] as const, ['reallocateSupplierPayment', 'recordSupplierRating']);
 
 /** Vertical modules. */
 export const educationDomain = defineRoutedDomain('education', 'education', () => new EducationService(), [
@@ -86,7 +86,7 @@ export const showroomDisplayDomain = defineRoutedDomain('showroomDisplay', 'show
 /** Inventory extras (stock-affecting core ops are forwarded individually in lanOperations). */
 export const intercompanySupplyDomain = defineRoutedDomain('intercompanySupply', 'inventory', () => new IntercompanySupplyService(), [
   'createRequest', 'approveRequest', 'rejectRequest', 'executeRequest', 'settleRequest',
-] as const);
+] as const, ['createRequest', 'approveRequest', 'rejectRequest', 'executeRequest', 'settleRequest']);
 export const warehouseOpsDomain = defineRoutedDomain('warehouseOps', 'inventory', () => new WarehouseOpsService(), [
   'createPutawayRule', 'deletePutawayRule', 'createCycleCountPlan', 'markCycleCountExecuted',
   'setCycleCountPlanStatus', 'deleteCycleCountPlan',
@@ -103,16 +103,16 @@ export const pickingDomain = defineRoutedDomain('picking', 'inventory', () => ne
 ] as const);
 export const productSerialDomain = defineRoutedDomain('productSerial', 'inventory', () => new ProductSerialService(), [
   'setTracking', 'registerSerials', 'setStatus',
-] as const);
+] as const, ['registerSerials']);
 export const expiryDomain = defineRoutedDomain('expiry', 'inventory', () => new ExpiryService(), [
   'createLot', 'consumeLot', 'deleteLot', 'setExpiryTracking',
 ] as const);
 export const batchDomain = defineRoutedDomain('batches', 'inventory', () => new BatchService(), [
   'createBatch', 'updateBatch', 'deleteBatch',
-] as const);
+] as const, ['createBatch']);
 export const dataImportDomain = defineRoutedDomain('dataImport', 'data_import', () => new DataImportService(), [
   'import', 'rollbackImportBatch',
-] as const);
+] as const, ['import', 'rollbackImportBatch']);
 export const dynamicDataDomain = defineRoutedDomain('dynamicData', 'dynamic_data', () => new DynamicDataService(), [
   'createRecord', 'updateRecord', 'deleteRecord', 'addField', 'updateEntityRelations', 'rollbackBatch',
 ] as const);
@@ -165,7 +165,7 @@ export const availabilityDomain = defineRoutedDomain('availability', 'availabili
 /** Manufacturing order close/reopen (the rest of manufacturing is routed via manufacturingLanOps). */
 export const productionCloseDomain = defineRoutedDomain('productionClose', 'production_order', () => new ProductionCloseService(), [
   'closeOrder', 'reopenOrder',
-] as const);
+] as const, ['closeOrder']);
 
 /** Approvals, documents and contracts. */
 export const approvalsDomain = defineRoutedDomain('approvals', 'approval', () => new ApprovalService(), [

@@ -215,12 +215,12 @@ test('leave: returned-for-edit request can be edited and resubmitted by the mana
   const sfx = `${Date.now()}`;
   const emp = addEmployee(db, branchId, `lv${sfx}`, 'موظف إجازة');
   const leaves = new LeaveService();
-  const created = leaves.requestLeave({ employeeId: emp, leaveType: 'UNPAID', startDate: '2031-07-01', endDate: '2031-07-02', reason: 'أول' });
+  const created = await leaves.requestLeave({ employeeId: emp, leaveType: 'UNPAID', startDate: '2031-07-01', endDate: '2031-07-02', reason: 'أول' });
   assert.equal(created.status, 'PENDING');
   assert.ok(leaves.getRequests({ from: '2031-07-01', to: '2031-07-31' }).some((l) => l.id === created.id));
-  leaves.returnForEdit(created.id, 'غيّر التاريخ');
+  await leaves.returnForEdit(created.id, 'غيّر التاريخ');
   assert.equal(leaves.getRequest(created.id).status, 'RETURNED_FOR_EDIT');
-  const again = leaves.resubmitRequest(created.id, { employeeId: emp, leaveType: 'UNPAID', startDate: '2031-07-03', endDate: '2031-07-04', reason: 'معدل' });
+  const again = await leaves.resubmitRequest(created.id, { employeeId: emp, leaveType: 'UNPAID', startDate: '2031-07-03', endDate: '2031-07-04', reason: 'معدل' });
   assert.equal(again.status, 'PENDING');
   assert.equal(again.startDate, '2031-07-03');
 });

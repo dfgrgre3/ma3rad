@@ -319,7 +319,7 @@ export class PurchaseRequestService {
         unitCost: Number(i.estimated_unit_cost) || 0,
       })),
     });
-    this.db.run(
+    await this.db.runAsync(
       `UPDATE purchase_requests SET status = 'ORDERED' WHERE id = ? AND status = 'APPROVED'`,
       [id]
     );

@@ -230,7 +230,7 @@ export class ManufacturingService {
     return this.boms.getBom(id);
   }
 
-  public createBom(input: CreateBomDTO): BillOfMaterials {
+  public async createBom(input: CreateBomDTO): Promise<BillOfMaterials> {
     return this.boms.createBom(input);
   }
 
@@ -268,7 +268,7 @@ export class ManufacturingService {
   }
 
   /** Edit a DRAFT BOM header and/or replace its components. */
-  public updateBom(id: string, input: UpdateBomDTO): BillOfMaterials {
+  public async updateBom(id: string, input: UpdateBomDTO): Promise<BillOfMaterials> {
     return this.boms.updateBom(id, input);
   }
 
@@ -278,7 +278,7 @@ export class ManufacturingService {
   }
 
   /** Replace the routing template of a DRAFT BOM. */
-  public setBomOperations(bomId: string, operations: BomOperationInput[]): BomOperation[] {
+  public async setBomOperations(bomId: string, operations: BomOperationInput[]): Promise<BomOperation[]> {
     return this.boms.setBomOperations(bomId, operations);
   }
 
@@ -304,11 +304,11 @@ export class ManufacturingService {
     return this.routes.createManufacturingRoute(input);
   }
 
-  public createManufacturingRouteRevision(id: string): ManufacturingRoute {
+  public async createManufacturingRouteRevision(id: string): Promise<ManufacturingRoute> {
     return this.routes.createManufacturingRouteRevision(id);
   }
 
-  public setManufacturingRouteOperations(id: string, operations: BomOperationInput[]): ManufacturingRouteOperation[] {
+  public async setManufacturingRouteOperations(id: string, operations: BomOperationInput[]): Promise<ManufacturingRouteOperation[]> {
     return this.routes.setManufacturingRouteOperations(id, operations);
   }
 
@@ -719,8 +719,8 @@ export class ManufacturingService {
 
   // ── Quality checks ────────────────────────────────────────────────────────
 
-  public createQualityCheck(input: CreateQualityCheckDTO): QualityCheck {
-    return this.quality.createQualityCheck(input);
+  public async createQualityCheck(input: CreateQualityCheckDTO): Promise<QualityCheck> {
+    return await this.quality.createQualityCheck(input);
   }
 
   public getQualityCheck(id: string): QualityCheck {
@@ -731,8 +731,8 @@ export class ManufacturingService {
     return this.quality.getQualityChecks(productionOrderId, siteId);
   }
 
-  public updateQualityCheck(id: string, input: UpdateQualityCheckDTO): QualityCheck {
-    return this.quality.updateQualityCheck(id, input);
+  public async updateQualityCheck(id: string, input: UpdateQualityCheckDTO): Promise<QualityCheck> {
+    return await this.quality.updateQualityCheck(id, input);
   }
 
   public async recordQualityDisposition(id: string, disposition: 'ACCEPT' | 'SCRAP' | 'REWORK' | 'RETURN', quantity: number, _notes?: string): Promise<QualityCheck> {
@@ -771,7 +771,7 @@ export class ManufacturingService {
     return this.maintenance.getMaintenanceRecords(filters);
   }
 
-  public updateMaintenance(id: string, input: UpdateMaintenanceDTO): MaintenanceRecord {
+  public async updateMaintenance(id: string, input: UpdateMaintenanceDTO): Promise<MaintenanceRecord> {
     return this.maintenance.updateMaintenance(id, input);
   }
 
@@ -886,7 +886,7 @@ export class ManufacturingService {
     return this.scheduling.getSchedulePlan(id);
   }
 
-  public createSchedulePlan(input: Parameters<ManufacturingSchedulingModule['createSchedulePlan']>[0]) {
+  public async createSchedulePlan(input: Parameters<ManufacturingSchedulingModule['createSchedulePlan']>[0]) {
     return this.scheduling.createSchedulePlan(input);
   }
 
@@ -906,8 +906,8 @@ export class ManufacturingService {
     return this.scheduling.updateScheduleEntry(entryId, input);
   }
 
-  public deleteScheduleEntry(entryId: string): void {
-    this.scheduling.deleteScheduleEntry(entryId);
+  public async deleteScheduleEntry(entryId: string): Promise<void> {
+    await this.scheduling.deleteScheduleEntry(entryId);
   }
 
   public getScheduleBoard(siteId?: string) {
@@ -984,11 +984,11 @@ export class ManufacturingService {
     return this.engineeringChanges.getEcn(id);
   }
 
-  public createEcn(input: Parameters<EngineeringChangesModule['createEcn']>[0]) {
+  public async createEcn(input: Parameters<EngineeringChangesModule['createEcn']>[0]) {
     return this.engineeringChanges.createEcn(input);
   }
 
-  public updateEcn(
+  public async updateEcn(
     id: string,
     input: Parameters<EngineeringChangesModule['updateEcn']>[1],
     expectedVersion?: number,

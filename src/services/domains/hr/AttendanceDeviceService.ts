@@ -5,6 +5,7 @@ import { PermissionService } from '../auth/PermissionService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { AttendanceTimeService } from './AttendanceTimeService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 import { localDateString } from '../../../utils/shared/date';
 
 export type AttendanceDeviceType = 'FINGERPRINT' | 'FACE_RECOGNITION' | 'CARD' | 'QR_CODE' | 'MOBILE_APP' | 'OTHER';
@@ -582,6 +583,7 @@ export class AttendanceDeviceService {
             [periodId, rec.employeeId, date, `${date}T${time}:00`, actor.id,
               rec.latitude || null, rec.longitude || null, rec.accuracyMeters || null]
           );
+          new BusinessRecordSyncService(this.db).capture(this.db, 'hr_attendance_period', periodId, 'CREATE');
           this.markRecordProcessed(rec.id, actor.id);
           processed += 1;
         } else if (rec.deviceEventType === 'CHECK_OUT') {
@@ -597,6 +599,7 @@ export class AttendanceDeviceService {
               [periodId, rec.employeeId, date, `${date}T08:00:00`, `${date}T${time}:00`,
                 actor.id, rec.latitude || null, rec.longitude || null, rec.accuracyMeters || null]
             );
+            new BusinessRecordSyncService(this.db).capture(this.db, 'hr_attendance_period', periodId, 'CREATE');
             this.markRecordProcessed(rec.id, actor.id);
             processed += 1;
           } else {
@@ -607,6 +610,7 @@ export class AttendanceDeviceService {
                WHERE id = ?`,
               [`${date}T${time}:00`, existingOpen.id]
             );
+            new BusinessRecordSyncService(this.db).capture(this.db, 'hr_attendance_period', existingOpen.id, 'UPDATE');
             this.markRecordProcessed(rec.id, actor.id);
             processed += 1;
           }
@@ -917,6 +921,7 @@ export class AttendanceDeviceService {
       `UPDATE employees SET employee_code = ?, updated_at = datetime('now') WHERE id = ? AND company_id = ?`,
       [code, employeeId, companyId]
     );
+    new BusinessRecordSyncService(this.db).capture(this.db, 'hr_employee', employeeId, 'UPDATE');
     this.auditActor(actor, 'MAP_EMPLOYEE_DEVICE_CODE', employeeId, { employeeCode: code });
   }
 

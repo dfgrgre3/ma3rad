@@ -6,6 +6,7 @@ import { AuthService } from '../auth/AuthService';
 import { AuditService } from '../security/AuditService';
 import { PermissionService } from '../auth/PermissionService';
 import { BranchAccessService } from '../auth/BranchAccessService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 import { localDateString } from '../../../utils/shared/date';
 
 export interface HistoricalReturnCandidate {
@@ -255,6 +256,9 @@ export class HistoricalReturnReconciliationService {
          WHERE id = ?`,
         [invoiceReturnDelta, balanceDelta, balanceDelta, freshCandidate.originalInvoiceId]
       );
+      const businessRecords = new BusinessRecordSyncService(tx);
+      businessRecords.capture(tx, 'sales_return', input.returnId, 'UPDATE');
+      businessRecords.capture(tx, 'sales_invoice', freshCandidate.originalInvoiceId, 'UPDATE');
       tx.run(
         `INSERT INTO sales_return_reconciliations (
            id, return_id, invoice_returned_amount_before, stored_cash_amount, stored_balance_amount,

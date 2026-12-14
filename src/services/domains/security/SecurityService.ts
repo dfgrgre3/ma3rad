@@ -318,9 +318,9 @@ export class SecurityService {
     // سيتم تطويره لاحقاً
     if (!username || !password) return false;
     try {
-      const row = DatabaseManager.getInstance().query<{ passwordHash: string }>(
+      const row = (await DatabaseManager.getInstance().queryAsync<{ passwordHash: string }>(
         'SELECT password_hash AS passwordHash FROM users WHERE username = ? AND is_active = 1', [username]
-      )[0];
+      ))[0];
       return Boolean(row?.passwordHash && await bcrypt.compare(password, row.passwordHash));
     } catch {
       return false;

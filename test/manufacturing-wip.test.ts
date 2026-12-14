@@ -35,10 +35,10 @@ test('WIP valuation lists in-progress orders with material cost', async () => {
   const service = new ManufacturingService();
   const finished = createProduct('Finished', 50);
   const component = createProduct('Component', 5);
-  const bom = service.createBom({ productId: finished, name: 'WIP BOM', items: [{ componentProductId: component, quantity: 2 }] });
+  const bom = await service.createBom({ productId: finished, name: 'WIP BOM', items: [{ componentProductId: component, quantity: 2 }] });
   service.activateBom(bom.id);
-  const order = service.createProductionOrder({ productId: finished, bomId: bom.id, quantity: 3, branchId: 'br_main' });
-  service.releaseOrder(order.id);
+  const order = await service.createProductionOrder({ productId: finished, bomId: bom.id, quantity: 3, branchId: 'br_main' });
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
 
   const wip = service.getWipValuation();

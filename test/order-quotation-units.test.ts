@@ -89,13 +89,13 @@ function seedProduct(manager: DatabaseManager, input: {
   return input.id;
 }
 
-function seedCustomer(name: string, phone: string): string {
-  return new CustomerService().createCustomer({
+async function seedCustomer(name: string, phone: string): Promise<string> {
+  return (await new CustomerService().createCustomer({
     name,
     phone,
     customerType: 'RETAIL',
     creditLimit: 0,
-  }).id;
+  })).id;
 }
 
 function stockOf(productId: string): number {
@@ -131,7 +131,7 @@ test('a quotation priced per box is stored and invoiced in base units without ch
       price: 20,
       stock: 100,
     });
-    const customerId = seedCustomer('عميل مقايسة خدمات', '01000000899');
+    const customerId = await seedCustomer('عميل مقايسة خدمات', '01000000899');
     const quotationService = new QuotationService();
 
     const quotation = quotationService.createQuotation({
@@ -174,7 +174,7 @@ test('a quotation priced per box is stored and invoiced in base units without ch
       [quotation.id]
     )[0].count, 1);
   });
-  const customerId = seedCustomer('عميل عرض سعر بالكرتونة', '01000000881');
+  const customerId = await seedCustomer('عميل عرض سعر بالكرتونة', '01000000881');
 
   const quotation = new QuotationService().createQuotation({
     customerId,
@@ -224,7 +224,7 @@ test('a quotation priced per box becomes an order with the same base-unit line',
     price: 100,
     stock: 100,
   });
-  const customerId = seedCustomer('عميل تحويل عرض إلى طلب', '01000000882');
+  const customerId = await seedCustomer('عميل تحويل عرض إلى طلب', '01000000882');
 
   const quotation = new QuotationService().createQuotation({
     customerId,
@@ -254,7 +254,7 @@ test('an order entered in tons stores kilograms but keeps the ton price total', 
     price: 20,
     stock: 800,
   });
-  const customerId = seedCustomer('عميل طلب بالطن', '01000000883');
+  const customerId = await seedCustomer('عميل طلب بالطن', '01000000883');
 
   const order = new OrderService().createOrder({
     customerId,
@@ -293,7 +293,7 @@ test('a quotation in an impossible unit is rejected and writes nothing', async (
     price: 10,
     stock: 50,
   });
-  const customerId = seedCustomer('عميل عرض سعر وحدة مستحيلة', '01000000884');
+  const customerId = await seedCustomer('عميل عرض سعر وحدة مستحيلة', '01000000884');
   const before = manager.query<{ count: number }>(`SELECT COUNT(*) AS count FROM quotations`)[0].count;
 
   assert.throws(() => new QuotationService().createQuotation({
@@ -320,7 +320,7 @@ test('a service quotation keeps its single base unit and invoices without stock 
     price: 500,
     stock: 0,
   });
-  const customerId = seedCustomer('عميل خدمة تركيب', '01000000885');
+  const customerId = await seedCustomer('عميل خدمة تركيب', '01000000885');
 
   const quotation = new QuotationService().createQuotation({
     customerId,

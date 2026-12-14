@@ -97,6 +97,10 @@ export class DashboardMetricsService {
   private get db() {
     return DatabaseManager.getInstance().getDatabase();
   }
+  /** Async access for heavy read-only queries (no sendSync on main backend). */
+  private get manager() {
+    return DatabaseManager.getInstance();
+  }
   private branchAccess = new BranchAccessService();
   private accountingService = new AccountingService();
   private partialErrors: PartialDataError[] = [];
@@ -140,13 +144,13 @@ export class DashboardMetricsService {
 
     // ===== UNIFIED NET SALES CALCULATION =====
     // Net Sales = subtotal - discount_amount - returns
-    const salesRow = this.db.exec(
+    const salesRow = await this.manager.execRawAsync(
       `SELECT COALESCE(SUM(si.subtotal - si.discount_amount),0) / 100.0 as total 
        FROM sales_invoices si 
        WHERE si.date BETWEEN ? AND ? AND si.invoice_status != 'VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause}`,
       [fromStr, periodTo, ...salesScope.params, ...salesCompanyScope.params]
     );
-    const returnsRow = this.db.exec(
+    const returnsRow = await this.manager.execRawAsync(
       `SELECT COALESCE(SUM(sr.total_amount),0) / 100.0 
        FROM sales_returns sr JOIN sales_invoices si ON si.id=sr.original_invoice_id 
        WHERE sr.date BETWEEN ? AND ? AND si.invoice_status != 'VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause}`,
@@ -166,7 +170,7 @@ export class DashboardMetricsService {
       this.addPartialError('profit', e as Error);
       // Try fallback: gross profit from invoices
       try {
-        const grossProfitRow = this.db.exec(
+        const grossProfitRow = await this.manager.execRawAsync(
           `SELECT COALESCE(SUM(si.gross_profit),0) / 100.0 
            FROM sales_invoices si 
            WHERE si.date BETWEEN ? AND ? AND si.invoice_status != 'VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause}`,
@@ -179,12 +183,12 @@ export class DashboardMetricsService {
     }
 
     // ===== SALES TREND (today vs yesterday) =====
-    const yesterdayRow = this.db.exec(
+    const yesterdayRow = await this.manager.execRawAsync(
       `SELECT (COALESCE((SELECT SUM(si.subtotal-si.discount_amount) FROM sales_invoices si WHERE si.date=? AND si.invoice_status!='VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause}),0) - 
               COALESCE((SELECT SUM(sr.total_amount) FROM sales_returns sr JOIN sales_invoices si ON si.id=sr.original_invoice_id WHERE sr.date=? AND si.invoice_status!='VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause}),0)) / 100.0`,
       [yesterday, ...salesScope.params, ...salesCompanyScope.params, yesterday, ...salesScope.params, ...salesCompanyScope.params]
     );
-    const todayRow = this.db.exec(
+    const todayRow = await this.manager.execRawAsync(
       `SELECT (COALESCE((SELECT SUM(si.subtotal-si.discount_amount) FROM sales_invoices si WHERE si.date=? AND si.invoice_status!='VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause}),0) - 
               COALESCE((SELECT SUM(sr.total_amount) FROM sales_returns sr JOIN sales_invoices si ON si.id=sr.original_invoice_id WHERE sr.date=? AND si.invoice_status!='VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause}),0)) / 100.0`,
       [today, ...salesScope.params, ...salesCompanyScope.params, today, ...salesScope.params, ...salesCompanyScope.params]
@@ -194,7 +198,7 @@ export class DashboardMetricsService {
     const salesTrend = yesterdaySales > 0 ? (((todaySales - yesterdaySales) / yesterdaySales) * 100).toFixed(1) : '0';
 
     // ===== TOTAL DEBT =====
-    const debtRow = this.db.exec(
+    const debtRow = await this.manager.execRawAsync(
       `SELECT COALESCE(SUM(si.remaining_amount),0) / 100.0 
        FROM sales_invoices si 
        WHERE si.remaining_amount > 0 AND si.invoice_status != 'VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause}`,
@@ -203,7 +207,7 @@ export class DashboardMetricsService {
     const totalDebt = (debtRow[0]?.values[0]?.[0] as number) ?? 0;
 
     // ===== TOTAL PURCHASES =====
-    const totalPurchasesRow = this.db.exec(
+    const totalPurchasesRow = await this.manager.execRawAsync(
       `SELECT COALESCE(SUM(pi.total_amount),0) / 100.0 
        FROM purchase_invoices pi 
        WHERE pi.date BETWEEN ? AND ? AND ${purchaseScope.clause} AND ${purchaseCompanyScope.clause}`,
@@ -212,7 +216,7 @@ export class DashboardMetricsService {
     const totalPurchases = (totalPurchasesRow[0]?.values[0]?.[0] as number) ?? 0;
 
     // ===== TOTAL RECEIVED =====
-    const receivedRow = this.db.exec(
+    const receivedRow = await this.manager.execRawAsync(
       `SELECT COALESCE(SUM(cp.amount),0) / 100.0 
        FROM customer_payments cp 
        WHERE cp.date BETWEEN ? AND ? AND ${paymentScope.clause}`,
@@ -221,7 +225,7 @@ export class DashboardMetricsService {
     const totalReceived = (receivedRow[0]?.values[0]?.[0] as number) ?? 0;
 
     // ===== INVOICE COUNT =====
-    const invoiceCountRow = this.db.exec(
+    const invoiceCountRow = await this.manager.execRawAsync(
       `SELECT COUNT(*) 
        FROM sales_invoices si 
        WHERE si.date BETWEEN ? AND ? AND si.invoice_status != 'VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause}`,
@@ -233,7 +237,7 @@ export class DashboardMetricsService {
     const margin = total > 0 ? ((profit / total) * 100).toFixed(1) : '0';
 
     // ===== DAILY SALES DATA =====
-    const salesByDayRow = this.db.exec(
+    const salesByDayRow = await this.manager.execRawAsync(
       `SELECT si.date as day, COALESCE(SUM(si.subtotal-si.discount_amount),0) / 100.0 as sales 
        FROM sales_invoices si 
        WHERE si.date BETWEEN ? AND ? AND si.invoice_status != 'VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause} 
@@ -243,7 +247,7 @@ export class DashboardMetricsService {
     const salesMap: Record<string, number> = {};
     salesByDayRow[0]?.values.forEach((row: any[]) => { salesMap[row[0] as string] = row[1] as number; });
 
-    const returnByDayRow = this.db.exec(
+    const returnByDayRow = await this.manager.execRawAsync(
       `SELECT sr.date, SUM(sr.total_amount) / 100.0 AS revenue 
        FROM sales_returns sr JOIN sales_invoices si ON si.id=sr.original_invoice_id 
        WHERE sr.date BETWEEN ? AND ? AND si.invoice_status != 'VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause} 
@@ -272,7 +276,7 @@ export class DashboardMetricsService {
 
     // ===== TOP PRODUCTS =====
     // Use net revenue (total_price - returns) for consistency
-    const topProductsRow = this.db.exec(
+    const topProductsRow = await this.manager.execRawAsync(
       `SELECT p.name, SUM(sii.quantity_m2) as qty, SUM(sii.total_price) / 100.0 as revenue, p.product_type, p.base_unit, p.custom_unit
        FROM sales_invoice_items sii 
        JOIN products p ON sii.product_id = p.id 
@@ -286,7 +290,7 @@ export class DashboardMetricsService {
     })) ?? [];
 
     // ===== RECENT INVOICES =====
-    const recentInvRow = this.db.exec(
+    const recentInvRow = await this.manager.execRawAsync(
       `SELECT si.id, c.name, si.total_amount / 100.0 AS total_amount, si.date, si.payment_status 
        FROM sales_invoices si JOIN customers c ON si.customer_id = c.id 
        WHERE si.invoice_status != 'VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause} 
@@ -298,7 +302,7 @@ export class DashboardMetricsService {
     })) ?? [];
 
     // ===== DEBT CUSTOMERS =====
-    const debtCustRow = this.db.exec(
+    const debtCustRow = await this.manager.execRawAsync(
       `SELECT c.name, SUM(si.remaining_amount) / 100.0 AS current_balance 
        FROM sales_invoices si JOIN customers c ON c.id = si.customer_id 
        WHERE si.remaining_amount > 0 AND si.invoice_status != 'VOID' AND ${salesScope.clause} AND ${salesCompanyScope.clause} 
@@ -309,7 +313,7 @@ export class DashboardMetricsService {
 
     // ===== BRANCH DATA =====
     const allAuthorizedBranchesScope = this.branchAccess.sqlScope('si.branch_id', undefined, actor, true);
-    const branchRow = this.db.exec(
+    const branchRow = await this.manager.execRawAsync(
       `SELECT b.name, COALESCE(SUM(si.total_amount), 0) / 100.0 
        FROM branches b JOIN sales_invoices si ON si.branch_id = b.id 
        WHERE si.date BETWEEN ? AND ? AND si.invoice_status != 'VOID' AND ${allAuthorizedBranchesScope.clause} AND ${salesCompanyScope.clause} 
@@ -320,7 +324,7 @@ export class DashboardMetricsService {
 
     // ===== UNIFIED LOW STOCK CALCULATION =====
     // Per product+warehouse, compared to product min_stock_level
-    const lowStockRow = this.db.exec(
+    const lowStockRow = await this.manager.execRawAsync(
       `SELECT p.name, w.name as warehouse, COALESCE(ws.quantity_m2, 0) as qty, p.min_stock_level, p.product_type, p.base_unit, p.custom_unit
        FROM warehouse_stock ws 
        JOIN products p ON ws.product_id = p.id 

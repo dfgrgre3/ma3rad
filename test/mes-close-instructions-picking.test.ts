@@ -57,17 +57,17 @@ test('MES-15: close is blocked until the order is completed and gates are clear;
 
   const product = createProduct();
   const component = createProduct();
-  const bom = mfg.createBom({ productId: product, name: 'MCIP BOM', items: [{ componentProductId: component, quantity: 2 }] });
+  const bom = await mfg.createBom({ productId: product, name: 'MCIP BOM', items: [{ componentProductId: component, quantity: 2 }] });
   mfg.activateBom(bom.id);
-  const order = mfg.createProductionOrder({ productId: product, bomId: bom.id, quantity: 5, branchId: 'br_main' });
-  mfg.releaseOrder(order.id);
+  const order = await mfg.createProductionOrder({ productId: product, bomId: bom.id, quantity: 5, branchId: 'br_main' });
+  await mfg.releaseOrder(order.id);
   mfg.startOrder(order.id);
 
   // In progress -> status gate (and open operations) block closing.
   let r = close.getCloseReadiness(order.id);
   assert.equal(r.canClose, false);
   assert.ok(r.checks.find((c) => c.key === 'status' && !c.ok));
-  assert.throws(() => close.closeOrder(order.id), /لا يمكن الإغلاق/);
+  await assert.rejects(close.closeOrder(order.id), /لا يمكن الإغلاق/);
   assert.equal(close.getCloseCandidates().some((c) => c.orderId === order.id), false);
 
   // Force the order to COMPLETED with consumption variance and a short output.
@@ -87,14 +87,14 @@ test('MES-15: close is blocked until the order is completed and gates are clear;
     `INSERT INTO manufacturing_quality_checks (id, production_order_id, inspection_type, result) VALUES ('mqc_mcip', ?, 'FINAL', 'PENDING')`,
     [order.id]);
   assert.equal(close.getCloseReadiness(order.id).canClose, false);
-  assert.throws(() => close.closeOrder(order.id, { varianceNote: 'x' }), /فحوص جودة/);
+  await assert.rejects(close.closeOrder(order.id, { varianceNote: 'x' }), /فحوص جودة/);
   db.run(`UPDATE manufacturing_quality_checks SET result = 'PASS' WHERE id = 'mqc_mcip'`);
 
-  assert.throws(() => close.closeOrder(order.id), /مبرر الفروقات/);
-  r = close.closeOrder(order.id, { varianceNote: 'هالك قص إضافي موثق' });
+  await assert.rejects(close.closeOrder(order.id), /مبرر الفروقات/);
+  r = await close.closeOrder(order.id, { varianceNote: 'هالك قص إضافي موثق' });
   assert.equal(r.isClosed, true);
   assert.equal(r.closure?.status, 'CLOSED');
-  assert.throws(() => close.closeOrder(order.id, { varianceNote: 'x' }), /مغلق بالفعل/);
+  await assert.rejects(close.closeOrder(order.id, { varianceNote: 'x' }), /مغلق بالفعل/);
 
   assert.throws(() => close.reopenOrder(order.id, ''), /سبب/);
   r = close.reopenOrder(order.id, 'تصحيح كمية');
@@ -102,7 +102,7 @@ test('MES-15: close is blocked until the order is completed and gates are clear;
   assert.equal(r.closure?.status, 'REOPENED');
   assert.throws(() => close.reopenOrder(order.id, 'again'), /غير مغلق/);
   // Can be closed again after reopening (new closure row).
-  assert.equal(close.closeOrder(order.id, { varianceNote: 'تمت المراجعة' }).isClosed, true);
+  assert.equal((await close.closeOrder(order.id, { varianceNote: 'تمت المراجعة' })).isClosed, true);
 });
 
 // ── MES-12 ───────────────────────────────────────────────────────────────────

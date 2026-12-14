@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
+import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
 import type { User } from '../../../../types/auth/identity';
 import type {
   EmployeeLifecycleEvent,
@@ -49,6 +50,7 @@ export function transferEmployee(
       [toBranchId, toDepartmentId, input.toJobTitle || null, input.toJobTitle || null,
        input.toGradeId || null, input.employeeId]
     );
+    new BusinessRecordSyncService(txnDb).capture(txnDb, 'hr_employee', input.employeeId, 'UPDATE');
     txnDb.run(
       `INSERT INTO employee_lifecycle_events
          (id, employee_id, event_type, event_date, from_value, to_value, notes, actor_id)

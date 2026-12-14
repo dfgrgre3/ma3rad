@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
+import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
 import type {
   AttendanceAuditEntry,
   AttendanceCorrection,
@@ -220,11 +221,18 @@ export function approveOvertime(deps: AttendanceDeps, attendanceId: string): voi
     [row.employeeId, row.date]
   ).length) throw new Error('يوجد تصحيح حضور معلق؛ اعتمده أو ارفضه قبل اعتماد الإضافي.');
   db.executeTransaction((txnDb) => {
+    const updatedPeriods = txnDb.query<{ id: string }>(
+      `SELECT id FROM employee_attendance_periods
+       WHERE employee_id = ? AND attendance_date = ? AND check_out_at IS NOT NULL
+         AND overtime_minutes > 0 AND overtime_approved = 0`,
+      [row.employeeId, row.date]
+    );
     txnDb.run(
       `UPDATE attendance SET overtime_approved = 1, overtime_approved_by = ?,
        overtime_approved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [actor.id, attendanceId]
     );
+    new BusinessRecordSyncService(txnDb).capture(txnDb, 'hr_attendance', attendanceId, 'UPDATE');
     txnDb.run(
       `UPDATE employee_attendance_periods SET overtime_approved = 1,
          overtime_approved_by = ?, overtime_approved_at = CURRENT_TIMESTAMP,
@@ -233,6 +241,10 @@ export function approveOvertime(deps: AttendanceDeps, attendanceId: string): voi
          AND overtime_minutes > 0 AND overtime_approved = 0`,
       [actor.id, row.employeeId, row.date]
     );
+    const businessRecords = new BusinessRecordSyncService(txnDb);
+    for (const period of updatedPeriods) {
+      businessRecords.capture(txnDb, 'hr_attendance_period', period.id, 'UPDATE');
+    }
     const after = getAttendanceRow(txnDb, row.employeeId, row.date)!;
     recordAudit(txnDb, attendanceId, row.employeeId, row.date, 'OVERTIME_APPROVED', row, after, actor.id);
   });

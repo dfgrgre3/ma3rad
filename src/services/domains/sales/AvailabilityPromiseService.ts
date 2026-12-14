@@ -263,7 +263,7 @@ export class AvailabilityPromiseService {
       reservationId = reservation.id;
       status = 'HOLD';
     }
-    this.db.run(
+    await this.db.runAsync(
       `INSERT INTO sales_availability_checks
         (id, product_id, quantity, warehouse_id, requested_date, promise_date, basis, result_json, status,
          reservation_id, customer_id, notes, created_by)
@@ -293,13 +293,13 @@ export class AvailabilityPromiseService {
   /** Release the tentative hold (frees the reservation). */
   public async releaseHold(checkId: string): Promise<AvailabilityCheck> {
     this.viewActor();
-    const row = this.db.query<any>(`SELECT id, status, reservation_id FROM sales_availability_checks WHERE id = ?`, [checkId])[0];
+    const row = (await this.db.queryAsync<any>(`SELECT id, status, reservation_id FROM sales_availability_checks WHERE id = ?`, [checkId]))[0];
     if (!row) throw new Error('الوعد غير موجود.');
     if (row.status !== 'HOLD' || !row.reservation_id) throw new Error('لا يوجد حجز مبدئي نشط.');
     try { await new ReservationService().releaseReservation(row.reservation_id); } catch (e: any) {
       if (!/غير نشط/.test(e?.message || '')) throw e;
     }
-    this.db.run(`UPDATE sales_availability_checks SET status = 'RELEASED' WHERE id = ?`, [checkId]);
+    await this.db.runAsync(`UPDATE sales_availability_checks SET status = 'RELEASED' WHERE id = ?`, [checkId]);
     return this.getChecks().find((c) => c.id === checkId)!;
   }
 

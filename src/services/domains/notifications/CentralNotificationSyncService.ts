@@ -142,10 +142,10 @@ export class CentralNotificationSyncService {
         if (row.status && row.status === 'CANCELLED') continue;
         if (seenIds.has(row.id)) continue;
 
-        const exists = db.query<{ id: string }>(
+        const exists = (await db.queryAsync<{ id: string }>(
           `SELECT id FROM notifications WHERE reference_type = 'CENTRAL_NOTIFICATION' AND reference_id = ? LIMIT 1`,
           [row.id]
-        )[0];
+        ))[0];
         if (exists) {
           seenIds.add(row.id);
           continue;

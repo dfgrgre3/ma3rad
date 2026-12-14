@@ -110,14 +110,14 @@ export abstract class ExtrasJournalBase extends ExtrasAccountsBase {
     );
   }
 
-  createJournalEntry(input: {
+  async createJournalEntry(input: {
     date: string;
     description: string;
     lines: JournalLineInput[];
     createdBy: string;
     referenceType?: string;
     referenceId?: string;
-  }): string {
+  }): Promise<string> {
     const actor = this.requireManage();
     if (!input.description.trim()) throw new Error('بيان القيد مطلوب.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || Number.isNaN(Date.parse(`${input.date}T00:00:00Z`)) ||
@@ -147,7 +147,7 @@ export abstract class ExtrasJournalBase extends ExtrasAccountsBase {
     const referenceType = input.referenceType?.trim() || 'MANUAL_JOURNAL';
     const referenceId = input.referenceId?.trim() || `manual-${uuidv4()}`;
     let entryId = '';
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       entryId = postLedgerEntry(db.getDb(), {
         date: input.date,
         description: input.description,
@@ -167,13 +167,13 @@ export abstract class ExtrasJournalBase extends ExtrasAccountsBase {
   }
 
   /** Posted entries are immutable: corrections must be made through a reversal. */
-  deleteJournalEntry(id: string): void {
+  async deleteJournalEntry(id: string): Promise<void> {
     const actor = this.requireManage();
     PermissionService.require(actor, 'finance.journal.delete_draft');
     const entry = this.getScopedJournalEntry(id);
     if (entry.isPosted) throw new Error('لا يمكن حذف قيد مرحّل؛ أنشئ قيدًا عكسيًا لتصحيحه.');
     const lines = this.getJournalLines(id);
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       for (const line of lines) {
         db.run('UPDATE chart_of_accounts SET balance = balance - ROUND(? * 100) WHERE id = ?', [line.debit - line.credit, line.accountId]);
       }
@@ -183,7 +183,7 @@ export abstract class ExtrasJournalBase extends ExtrasAccountsBase {
   }
 
   /** Create an auditable reversal for a manually-created posted journal entry. */
-  reverseJournalEntry(id: string, options: { date?: string; reason?: string } = {}): string {
+  async reverseJournalEntry(id: string, options: { date?: string; reason?: string } = {}): Promise<string> {
     const actor = this.requireManage();
     PermissionService.require(actor, 'finance.journal.reverse');
     const entry = this.getScopedJournalEntry(id);
@@ -200,7 +200,7 @@ export abstract class ExtrasJournalBase extends ExtrasAccountsBase {
     const date = options.date || localDateString();
     this.assertPostingDate(date);
     let reversalId = '';
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       reversalId = reverseLedgerEntry(db.getDb(), id, {
         date,
         description: `عكس القيد ${entry.entryNumber}${options.reason?.trim() ? ` — ${options.reason.trim()}` : ''}`,

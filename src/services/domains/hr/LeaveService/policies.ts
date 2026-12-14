@@ -59,7 +59,7 @@ export function getAnnualAccrualPolicyState(
   };
 }
 
-export function saveAnnualAccrualPolicy(
+export async function saveAnnualAccrualPolicy(
   deps: LeaveServiceDeps,
   actor: User,
   input: {
@@ -70,7 +70,7 @@ export function saveAnnualAccrualPolicy(
     prorateOnService?: boolean;
     inheritBranchPolicy?: boolean;
   }
-): void {
+): Promise<void> {
   const { db, branchAccess, departmentAccess } = deps;
   assertDate(input.effectiveFrom, 'تاريخ سريان السياسة');
   if (input.effectiveFrom !== monthStart(input.effectiveFrom)) {
@@ -139,7 +139,7 @@ export function saveAnnualAccrualPolicy(
     prorateOnService: input.prorateOnService ? 1 : 0,
   };
 
-  db.executeFinancialTransaction(() => {
+  await db.executeDurableTransaction(async () => {
     db.run(
       `INSERT INTO employee_leave_accrual_policies (
          id, branch_id, employee_id, scope_key, effective_from,
@@ -180,12 +180,12 @@ export function getTypePolicies(db: Db, branchId: string): LeaveTypePolicy[] {
   }));
 }
 
-export function saveTypePolicy(
+export async function saveTypePolicy(
   deps: LeaveServiceDeps,
   actor: User,
   leaveType: LeaveType,
   maxDaysPerYear: number | null
-): void {
+): Promise<void> {
   const { db, branchAccess } = deps;
   if (!LEAVE_TYPES.includes(leaveType)) throw new Error('نوع الإجازة غير صالح.');
   if (maxDaysPerYear !== null && (!Number.isFinite(maxDaysPerYear) || maxDaysPerYear < 0)) {
@@ -197,7 +197,7 @@ export function saveTypePolicy(
      FROM employee_leave_type_policies WHERE branch_id = ? AND leave_type = ?`,
     [branchId, leaveType]
   )[0]?.maxDaysPerYear ?? null;
-  db.executeFinancialTransaction(() => {
+  await db.executeDurableTransaction(async () => {
     db.run(
       `INSERT INTO employee_leave_type_policies (branch_id, leave_type, max_days_per_year, updated_by)
        VALUES (?, ?, ?, ?)

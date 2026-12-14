@@ -533,6 +533,21 @@
 - `117`–`121`: سلسلة تسوية مرتجعات المبيعات والضرائب وأرصدة الائتمان (شاملة VAT) وسير عمل تدقيق تاريخي — إعادة حساب الإشعارات التاريخية وضبطها بسجلات تدقيق.
 - **الجداول الجديدة (170–172):** `finance_subledger_control_baselines`, `finance_subledger_control_baselines_company`, `finance_subledger_coverage`, `finance_subledger_events`, `finance_subledger_manual_reconciliations`, `finance_subledger_party_baselines`, `finance_subledger_party_baselines_company`, `fiscal_period_subledger_snapshots`, `sales_return_reconciliations`, `sales_return_reconciliation_reviews` (دفتر أستاذ فرعي على مستوى الشريك + خط أساس تاريخي + حراسة فترات مقفلة + مطابقة فواتير الشراء المرتجعة).
 
+### `part429.ts` — الترحيل 429
+- **التغييرات:** توسيع قيود الإسقاطات البعيدة `sync_remote_records` و`sync_remote_entities` لقبول سجلات HR المركزية (الموظفون والحضور اليومي والفترات والرواتب)، مع إعادة بناء آمنة تحفظ السجلات والفهارس الحالية.
+
+### `part430.ts` — الترحيل 430
+- **التغييرات:** توسيع حالات حسم تعارضات المزامنة لقبول `RESOLVED_AUTO`، مع إعادة بناء آمنة تحفظ التعارضات المفتوحة وسجل القرارات.
+
+### `part431.ts` — الترحيل 431
+- **الجداول الجديدة:** `sync_bootstrap_schedule` لحفظ موعد نشر البيانات الموجودة وحالتها وأي خطأ حتى يستأنف عامل المزامنة النشر المجزأ بعد إعادة التشغيل.
+
+### `part432.ts` — الترحيل 432
+- **الجداول الجديدة:** `sync_publication_runs` لتتبع النسخة المحلية وحالة النشر/التراجع، و`sync_publication_preimages` لحفظ الحالة السابقة محليًا في كل فرع، و`sync_publication_rollback_conflicts` لتسجيل إسقاطات التقارير التي تغيّرت بعد النشر وتحتاج مراجعة.
+
+### `part433.ts` — الترحيل 433
+- **التغييرات:** يجعل سياسة مزامنة المنتجات مُدارة من المقرّ، لتتمكن الفروع من استقبال المنتجات التي تعتمد عليها بيانات سلسلة المطاعم.
+
 ### `steps/inline-178.ts` — الترحيلات 178–189 (المخزون المتقدم)
 - **الجداول الجديدة:** `warehouse_location_movements` (تدقيق كل تعيين/تحرير كمية في المواقع), `stock_transfer_operations`, `stock_transfer_batch_allocations`, `stock_transfer_receipts` (دفعات وتكلفة عبر مستودع العبور idempotent), `product_warehouse_planning` (تجاوزات إعادة الطلب لكل مستودع).
 - `178`: حفظ مصدر GRN/فاتورة الشراء/الدفعة/المورد على طبقات FIFO.

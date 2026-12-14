@@ -417,7 +417,7 @@ export class EmployeeSelfServiceService {
   // ============ الطلبات (تخصّ الموظف المرتبط فقط) ============
 
   /** طلب إجازة لنفسي عبر دورة الطلبات القائمة (نفس التحققات والأرصدة). */
-  static submitLeaveRequest(input: {
+  static async submitLeaveRequest(input: {
     leaveType?: LeaveType;
     startDate: string;
     endDate: string;
@@ -425,10 +425,10 @@ export class EmployeeSelfServiceService {
     attachmentName?: string | null;
     attachmentMimeType?: string | null;
     attachmentDataUrl?: string | null;
-  }): MyLeaveRequestRecord {
+  }): Promise<MyLeaveRequestRecord> {
     const ctx = this.requirePortalSubmit();
     PermissionService.require(ctx.actor, 'hr.leave.request');
-    const created = new LeaveService().requestLeave({
+    const created = await new LeaveService().requestLeave({
       employeeId: ctx.employeeId,
       leaveType: input.leaveType || 'ANNUAL',
       startDate: input.startDate,
@@ -452,7 +452,7 @@ export class EmployeeSelfServiceService {
   }
 
   /** إعادة إرسال طلب أعيد للتعديل أو طُلب استكمال مستنده. */
-  static resubmitMyLeaveRequest(id: string, input: {
+  static async resubmitMyLeaveRequest(id: string, input: {
     leaveType?: LeaveType;
     startDate: string;
     endDate: string;
@@ -460,10 +460,10 @@ export class EmployeeSelfServiceService {
     attachmentName?: string | null;
     attachmentMimeType?: string | null;
     attachmentDataUrl?: string | null;
-  }): MyLeaveRequestRecord {
+  }): Promise<MyLeaveRequestRecord> {
     const ctx = this.requirePortalSubmit();
     PermissionService.require(ctx.actor, 'hr.leave.request');
-    const updated = new LeaveService().resubmitRequest(id, {
+    const updated = await new LeaveService().resubmitRequest(id, {
       employeeId: ctx.employeeId,
       leaveType: input.leaveType || 'ANNUAL',
       startDate: input.startDate,

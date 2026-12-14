@@ -119,7 +119,7 @@ async function sellService(): Promise<{ invoiceId: string; customerId: string }>
   // اسم/هاتف فريد لكل استدعاء: قاعدة البيانات تبقى مشتركة بين اختبارات الملف،
   // وخدمة العملاء ترفض تكرار الاسم نفسه.
   const unique = `${Date.now()}${Math.floor(Math.random() * 1000)}`.slice(-9);
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: `عميل خدمات اختباري ${unique}`,
     phone: `010${unique.padStart(8, '0')}`,
     customerType: 'RETAIL',
@@ -221,7 +221,7 @@ test('voiding a services invoice reverses money only, and goods still need stock
      ) VALUES ('prod_void_ceramic', 'CERAMIC', '', 'SKU-VOID-CERAMIC', 'BAR-VOID-CERAMIC',
        'بلاط اختبار الإلغاء', 'cat_floor', 'br_cleo', '60x60', 'M2', 'M2', 4, 1.44, 5000, 8000, 0, 1)`
   );
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل بلاط اختباري',
     phone: '01000000997',
     customerType: 'RETAIL',
@@ -249,7 +249,7 @@ test('void reverses service accrual cost for a mixed goods and service invoice w
   applyCeramicsProfile(db);
   db.run(`INSERT INTO products (id, product_type, custom_unit, sku, barcode, name, category_id, brand_id, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, min_selling_price_m2, is_active) VALUES ('prod_void_service_mix', 'CERAMIC', '', 'SKU-VOID-MIX', 'BAR-VOID-MIX', 'بلاط مختلط', 'cat_floor', 'br_cleo', '60x60', 'M2', 'M2', 4, 1.44, 50, 80, 0, 1)`);
   db.run(`INSERT INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2) VALUES ('stk_void_service_mix', 'wh_main', 'prod_void_service_mix', 10, 0)`);
-  const customer = new CustomerService().createCustomer({ name: `عميل خليط خدمة وبضاعة ${Date.now()}`, phone: `016${String(Date.now()).slice(-8)}`, customerType: 'RETAIL', creditLimit: 0 });
+  const customer = await new CustomerService().createCustomer({ name: `عميل خليط خدمة وبضاعة ${Date.now()}`, phone: `016${String(Date.now()).slice(-8)}`, customerType: 'RETAIL', creditLimit: 0 });
   const invoice = await new SalesService().createSale({
     customerId: customer.id, warehouseId: 'wh_main', paidAmount: 230, paymentType: 'CASH',
     items: [
@@ -419,7 +419,7 @@ test('a mixed business sells service lines without stock while product lines sti
      ) VALUES ('prod_mixed_goods', 'GENERAL', '', 'SKU-MIXED-GOODS', 'BAR-MIXED-GOODS', 'منتج مخزني',
        'cat_floor', 'br_cleo', '', 'PIECE', 'PIECE', 1, 1, 10, 20, 0, 1)`
   );
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل مختلط اختباري',
     phone: '01000000996',
     customerType: 'RETAIL',

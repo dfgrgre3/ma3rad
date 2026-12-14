@@ -6,6 +6,7 @@ import { PermissionService } from '../auth/PermissionService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { localDateString } from '../../../utils/shared/date';
 import type { User } from '../../../types';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export type IntercompanyStatus =
   | 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED'
@@ -128,7 +129,7 @@ export class IntercompanySupplyService {
     return rows.map((row) => this.mapRequest(row));
   }
 
-  public getRequest(id: string): IntercompanyRequest {
+  public async getRequest(id: string): Promise<IntercompanyRequest> {
     const actor = this.requireView();
     const { clause, params } = this.requestScope(actor);
     const row = this.db.query<any>(
@@ -148,7 +149,7 @@ export class IntercompanySupplyService {
     if (!row) throw new Error('طلب التوريد الداخلي غير موجود أو خارج نطاق صلاحيتك.');
     const request = this.mapRequest(row);
     request.items = this.getRequestItems(id);
-    this.syncStatus(request);
+    await this.syncStatus(request);
     return request;
   }
 
@@ -251,7 +252,7 @@ export class IntercompanySupplyService {
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────
 
-  public createRequest(input: {
+  public async createRequest(input: {
     fromCompanyId: string;
     toCompanyId: string;
     fromWarehouseId: string;
@@ -260,7 +261,7 @@ export class IntercompanySupplyService {
     currency?: string;
     notes?: string;
     items: Array<{ productId: string; quantityM2: number; unitPrice?: number; notes?: string }>;
-  }): IntercompanyRequest {
+  }): Promise<IntercompanyRequest> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.companies.intercompany.create');
 
@@ -290,7 +291,7 @@ export class IntercompanySupplyService {
     const id = `icr_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const requestNumber = `ICR-${Date.now().toString(36).toUpperCase()}${id.slice(-4).toUpperCase()}`;
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       let totalCents = 0;
       const prepared: Array<{ productId: string; name: string; qty: number; unitCents: number; totalCents: number; notes: string | null }> = [];
 
@@ -350,18 +351,18 @@ export class IntercompanySupplyService {
       }
     });
 
-    return this.getRequest(id);
+    return await this.getRequest(id);
   }
 
-  public submitRequest(id: string): IntercompanyRequest {
+  public async submitRequest(id: string): Promise<IntercompanyRequest> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.companies.intercompany.submit');
     this.requireRequest(id);
     this.transition(id, ['DRAFT'], 'SUBMITTED');
-    return this.getRequest(id);
+    return await this.getRequest(id);
   }
 
-  public approveRequest(id: string): IntercompanyRequest {
+  public async approveRequest(id: string): Promise<IntercompanyRequest> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.companies.intercompany.approve');
     const request = this.requireRequest(id);
@@ -377,10 +378,10 @@ export class IntercompanySupplyService {
       [actor.id, id]
     );
     if (!this.changedRows()) throw new Error('تم تحديث حالة الطلب من مستخدم آخر؛ أعد تحميله.');
-    return this.getRequest(id);
+    return await this.getRequest(id);
   }
 
-  public rejectRequest(id: string, reason?: string): IntercompanyRequest {
+  public async rejectRequest(id: string, reason?: string): Promise<IntercompanyRequest> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.companies.intercompany.approve');
     const request = this.requireRequest(id);
@@ -392,10 +393,10 @@ export class IntercompanySupplyService {
       [reason?.trim() || null, id]
     );
     if (!this.changedRows()) throw new Error('لا يمكن رفض طلب ليس في حالة طلب/مسودة.');
-    return this.getRequest(id);
+    return await this.getRequest(id);
   }
 
-  public cancelRequest(id: string): IntercompanyRequest {
+  public async cancelRequest(id: string): Promise<IntercompanyRequest> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.companies.intercompany.update');
     const request = this.requireRequest(id);
@@ -403,7 +404,7 @@ export class IntercompanySupplyService {
       throw new Error('يوجد تحويل مخزني مرتبط بالطلب؛ ألغِ التحويل من شاشة التحويلات أولاً.');
     }
     this.transition(id, ['DRAFT', 'SUBMITTED', 'APPROVED'], 'CANCELLED');
-    return this.getRequest(id);
+    return await this.getRequest(id);
   }
 
   /**
@@ -411,7 +412,7 @@ export class IntercompanySupplyService {
    * follows the standard dispatch → transit → receive pipeline; warehouse
    * staff of each side then ship and receive through the transfers screen.
    */
-  public executeRequest(id: string): IntercompanyRequest {
+  public async executeRequest(id: string): Promise<IntercompanyRequest> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.companies.intercompany.execute');
     const request = this.requireRequest(id);
@@ -420,7 +421,7 @@ export class IntercompanySupplyService {
       throw new Error('لا يمكن تنفيذ طلب ليس معتمدًا.');
     }
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const current = db.query<{ status: string; transferId: string | null }>(
         'SELECT status, transfer_id AS transferId FROM intercompany_requests WHERE id = ?', [id]
       )[0];
@@ -486,9 +487,10 @@ export class IntercompanySupplyService {
          WHERE id = ?`,
         [transferId, id]
       );
+      new BusinessRecordSyncService(db).capture(db, 'stock_transfer', transferId, 'CREATE');
     });
 
-    return this.getRequest(id);
+    return await this.getRequest(id);
   }
 
   /**
@@ -496,7 +498,7 @@ export class IntercompanySupplyService {
    * Idempotent: postLedgerEntry يتجاهل تكرار reference_type+reference_id،
    * والأعمدة journal_entry_*_id تمنع الترحيل المزدوج حتى لو استُدعي مجددًا.
    */
-  public settleRequest(id: string): IntercompanyRequest {
+  public async settleRequest(id: string): Promise<IntercompanyRequest> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.companies.intercompany.execute');
     const request = this.requireRequest(id);
@@ -518,7 +520,7 @@ export class IntercompanySupplyService {
     let sellerEntryId = '';
     let buyerEntryId = '';
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       sellerEntryId = postLedgerEntry(db.getDatabase(), {
         date,
         description: `مبيعات داخلية ${description}`,
@@ -554,7 +556,7 @@ export class IntercompanySupplyService {
       );
     });
 
-    return this.getRequest(id);
+    return await this.getRequest(id);
   }
 
   // ─── Internals ────────────────────────────────────────────────────────────
@@ -628,11 +630,11 @@ export class IntercompanySupplyService {
   }
 
   /** يعكس حالة الطلب المخزّنة مع حالة التحويل الفعلية (دفاعيًا). */
-  private syncStatus(request: IntercompanyRequest): void {
+  private async syncStatus(request: IntercompanyRequest): Promise<void> {
     if (!request.transferId || request.status === 'COMPLETED' || request.status === 'CANCELLED') return;
     if (request.transferStatus === 'RECEIVED_FULL' || request.transferStatus === 'COMPLETED') {
       try {
-        this.settleRequest(request.id);
+        await this.settleRequest(request.id);
       } catch { /* tryAutoSettle semantics — surfaced on explicit settle */ }
       return;
     }

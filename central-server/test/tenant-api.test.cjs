@@ -221,6 +221,89 @@ test('tenant sync read API exposes pushed events, records projection and summary
   assert.equal(foreignRecordList.length, 0);
 });
 
+test('central HR sync requires separate writer and reader scopes and never appears in branch feeds', async () => {
+  const writerResult = await api(server.base, `/api/v1/admin/tenants/${tenantA}/api-keys`, {
+    method: 'POST', token,
+    body: { name: 'branch-hr-writer', scopes: ['read', 'hr_write'] },
+  });
+  assert.equal(writerResult.status, 201, writerResult.text);
+  const writerKey = (writerResult.body.data ?? writerResult.body).key;
+  const readerResult = await api(server.base, `/api/v1/admin/tenants/${tenantA}/api-keys`, {
+    method: 'POST', token,
+    body: { name: 'central-hr-reader', scopes: ['read', 'hr_read'] },
+  });
+  assert.equal(readerResult.status, 201, readerResult.text);
+  const readerKey = (readerResult.body.data ?? readerResult.body).key;
+
+  const employeeEvent = {
+    eventId: 'central-hr-employee-1',
+    tenantId: tenantA,
+    branchId: 'BR-HR',
+    deviceId: 'hr-device',
+    entityType: 'hr_employee',
+    entityId: 'employee-private-1',
+    operationType: 'UPSERT',
+    entityVersion: 1,
+    schemaVersion: 1,
+    dataScope: 'TENANT',
+    payload: { record: { id: 'employee-private-1', salary: 95000 } },
+    createdAt: new Date().toISOString(),
+  };
+  const attendanceEvent = {
+    ...employeeEvent,
+    eventId: 'central-hr-attendance-1',
+    entityType: 'hr_attendance',
+    entityId: 'attendance-private-1',
+    payload: { record: { id: 'attendance-private-1', notes: 'confidential attendance note' } },
+  };
+  const unauthorizedPush = await api(server.base, '/api/v1/tenant/v1/sync/push', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${keyA}` },
+    body: { events: [employeeEvent] },
+  });
+  assert.equal((unauthorizedPush.body.failed ?? unauthorizedPush.body.data?.failed)[0].eventId, employeeEvent.eventId);
+
+  const pushed = await api(server.base, '/api/v1/tenant/v1/sync/push', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${writerKey}` },
+    body: { events: [employeeEvent, attendanceEvent] },
+  });
+  assert.deepEqual(pushed.body.acknowledged ?? pushed.body.data?.acknowledged, [
+    employeeEvent.eventId,
+    attendanceEvent.eventId,
+  ]);
+
+  for (const path of [
+    '/api/v1/tenant/v1/sync/pull?limit=500',
+    '/api/v1/tenant/v1/sync/snapshot?limit=500',
+    '/api/v1/tenant/v1/sync/events',
+    '/api/v1/tenant/v1/sync/records',
+    '/api/v1/tenant/v1/erp/types',
+  ]) {
+    const response = await tenantApi(path, keyA);
+    assert.equal(response.status, 200, response.text);
+    assert.equal(JSON.stringify(response.body).includes('employee-private-1'), false, `${path} must not expose HR identifiers`);
+    assert.equal(JSON.stringify(response.body).includes('attendance-private-1'), false, `${path} must not expose attendance identifiers`);
+    assert.equal(JSON.stringify(response.body).includes('confidential attendance note'), false, `${path} must not expose attendance data`);
+    assert.equal(JSON.stringify(response.body).includes('95000'), false, `${path} must not expose payroll values`);
+  }
+  const deniedRead = await tenantApi('/api/v1/tenant/v1/erp/hr_employee', keyA);
+  assert.equal(deniedRead.status, 403, deniedRead.text);
+
+  const centralRead = await tenantApi('/api/v1/tenant/v1/erp/hr_employee', readerKey);
+  assert.equal(centralRead.status, 200, centralRead.text);
+  const records = centralRead.body.records ?? centralRead.body.data?.records;
+  assert.equal(records.length, 1);
+  assert.equal(records[0].entityId, employeeEvent.entityId);
+  assert.equal(records[0].payload.record.salary, 95000);
+
+  const centralAttendanceRead = await tenantApi('/api/v1/tenant/v1/erp/hr_attendance', readerKey);
+  assert.equal(centralAttendanceRead.status, 200, centralAttendanceRead.text);
+  const attendanceRecords = centralAttendanceRead.body.records ?? centralAttendanceRead.body.data?.records;
+  assert.equal(attendanceRecords.length, 1);
+  assert.equal(attendanceRecords[0].entityId, attendanceEvent.entityId);
+});
+
 test('sync push validates events, detects ID collisions and pull reports hasMore / skips own device', async () => {
   const base = { tenantId: tenantA, branchId: 'BR9', deviceId: 'dev-9', schemaVersion: 1, dataScope: 'TENANT', createdAt: '2025-02-01T00:00:00.000Z' };
   const good = { ...base, eventId: 'v-1', entityType: 'product', entityId: 'p-1', operationType: 'UPSERT', entityVersion: 1, payload: { row: { id: 'p-1', name: 'A' } } };

@@ -14,7 +14,7 @@ function snakeToCamel(s: string): string {
   return s.replace(/_([a-z0-9])/g, (_match, c: string) => c.toUpperCase());
 }
 
-function snakeToCamelKeys<T extends Record<string, unknown>>(row: T): T {
+export function snakeToCamelKeys<T extends Record<string, unknown>>(row: T): T {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(row)) {
     const camel = snakeToCamel(key);
@@ -66,6 +66,15 @@ export function query<T = any>(host: DatabaseManager, sql: string, params: any[]
     }
 
     const db = host.getDatabase();
+    // Main-process backend: one IPC round trip returns all rows instead of
+    // prepare/bind/step per row. Absent on the renderer sql.js facade.
+    const queryAll = (db as unknown as { queryAll?: unknown }).queryAll;
+    if (typeof queryAll === 'function') {
+      const rawRows = (queryAll as (s: string, p: unknown[]) => Array<Record<string, unknown>>).call(db, sql, params);
+      const results = rawRows.map((row) => snakeToCamelKeys(row));
+      if (cacheKey) setCachedQuery(host, `query:${cacheKey}`, results);
+      return results as T[];
+    }
     const stmt = db.prepare(sql);
     const results: Record<string, unknown>[] = [];
     try {
@@ -92,7 +101,8 @@ export function run(host: DatabaseManager, sql: string, params: any[] = []): voi
     }
     db.run(sql, params);
     markDirty(host);
-    forwardMutation(host, 'run', sql, params);
+    const engineSeq = (db as unknown as { getLastStatementSeq?: () => number }).getLastStatementSeq?.();
+    forwardMutation(host, 'run', sql, params, typeof engineSeq === 'number' && engineSeq > 0 ? engineSeq : undefined);
     // Debounce writes outside transactions so sequential queries don't export full snapshots repeatedly
     if (h.transactionDepth === 0) {
       host.scheduleDebouncedSave();

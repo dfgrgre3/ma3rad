@@ -1,6 +1,8 @@
+import type { Database } from 'sql.js';
 import type { DatabaseManager } from '../databaseManager';
 import { getDatabaseManagerState } from './constants';
 import type { DatabaseManagerInternals } from './internals';
+import { createMainDbFacade, getSystemMainDbTransport, openScratchDb } from '../../mainDbFacade';
 
 /**
  * Retention pruning for ephemeral, operational tables plus freelist reclaim.
@@ -81,24 +83,40 @@ export function shouldVacuum(pageCount: number, pageSize: number, freelistCount:
 /** Builds a standalone SQLite with the table's schema + the matching rows. */
 function buildArchiveBytes(host: DatabaseManager, table: string, where: string, modifier: string): Uint8Array {
   const h = host as unknown as DatabaseManagerInternals;
-  if (!h.SQL || !h.db) throw new Error('SQL engine not loaded');
+  if (!h.db) throw new Error('Database not initialized');
   const schemaSql = h.db.exec(
     `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`, [table],
   )[0]?.values[0]?.[0];
   if (typeof schemaSql !== 'string' || !schemaSql) throw new Error(`Cannot archive ${table}: schema not found`);
   const rowsRes = h.db.exec(`SELECT * FROM ${table} WHERE ${where}`, [modifier])[0];
-  const archive = new h.SQL.Database();
+  // Main backend: build the archive on a scratch connection in the main
+  // process instead of materializing a sql.js copy in the renderer.
+  const archive: Database = h.mainBackend
+    ? ((): Database => {
+        const transport = h.mainDbTransport ?? getSystemMainDbTransport();
+        if (!transport) throw new Error('Main-process database transport unavailable.');
+        return createMainDbFacade(transport, openScratchDb(transport));
+      })()
+    : ((): Database => {
+        if (!h.SQL) throw new Error('SQL engine not loaded');
+        return new h.SQL.Database();
+      })();
   try {
     archive.run(schemaSql);
     if (rowsRes) {
       const columns = rowsRes.columns as string[];
-      const stmt = archive.prepare(
-        `INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
-      );
-      try {
-        for (const row of rowsRes.values) stmt.run(row);
-      } finally {
-        stmt.free();
+      const insertSql = `INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`;
+      const runMany = (archive as unknown as { runMany?: (sql: string, rows: unknown[][]) => unknown }).runMany;
+      if (typeof runMany === 'function') {
+        // Main-process backend: one IPC round trip for the whole archive.
+        runMany.call(archive, insertSql, rowsRes.values as unknown[][]);
+      } else {
+        const stmt = archive.prepare(insertSql);
+        try {
+          for (const row of rowsRes.values) stmt.run(row);
+        } finally {
+          stmt.free();
+        }
       }
     }
     return archive.export();

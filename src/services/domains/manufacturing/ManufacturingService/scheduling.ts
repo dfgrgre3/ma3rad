@@ -347,7 +347,7 @@ export class ManufacturingSchedulingModule {
    * إنشاء خطة من لقطة APS الحالية: يُحسب الجدول عبر costing.getProductionSchedule
    * ثم يُحفظ ثابتاً (DRAFT) لتُعتمد لاحقاً.
    */
-  public createSchedulePlan(input: CreateSchedulePlanDTO): SchedulePlan {
+  public async createSchedulePlan(input: CreateSchedulePlanDTO): Promise<SchedulePlan> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(MANAGE_PERMISSIONS);
     const name = input.name?.trim();
@@ -414,7 +414,7 @@ export class ManufacturingSchedulingModule {
     const planNumber = this.nextPlanNumber(Number(input.horizonFrom.slice(0, 4)));
     const now = new Date().toISOString();
 
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO manufacturing_schedule_plans
           (id, plan_number, name, site_id, branch_id, company_id, horizon_from, horizon_to,
@@ -598,7 +598,7 @@ export class ManufacturingSchedulingModule {
   }
 
   /** حذف بند من خطة غير منشورة، مع تحديث عدادات الخطة. */
-  public deleteScheduleEntry(entryId: string): void {
+  public async deleteScheduleEntry(entryId: string): Promise<void> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(MANAGE_PERMISSIONS);
     const entry = this.loadEntryRow(entryId);
@@ -610,7 +610,7 @@ export class ManufacturingSchedulingModule {
       throw new Error('لا يمكن حذف بنود خطة منشورة أو مؤرشفة.');
     }
     const now = new Date().toISOString();
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run('DELETE FROM manufacturing_schedule_entries WHERE id = ?', [entryId]);
       db.run(
         `UPDATE manufacturing_schedule_plans

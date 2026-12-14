@@ -172,7 +172,7 @@ export class InventoryWarehouseLocationService extends InventoryServicePart04 {
     return Number(row?.occupied || 0);
   }
 
-  public transferStockBetweenLocations(input: {
+  public async transferStockBetweenLocations(input: {
     warehouseId: string;
     productId: string;
     fromLocationId: string;
@@ -180,7 +180,7 @@ export class InventoryWarehouseLocationService extends InventoryServicePart04 {
     quantityM2: number;
     reason?: string;
     notes?: string;
-  }): void {
+  }): Promise<void> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.inventory.hub.adjust');
@@ -216,7 +216,7 @@ export class InventoryWarehouseLocationService extends InventoryServicePart04 {
       throw new Error(`سعة الرف الوجهة غير كافية (المشغول ${round2(occupied)} m² من ${maxCapacity} m²).`);
     }
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       InventoryLocationStockService.transferBetweenBins(txDb, {
         warehouseId: input.warehouseId,
         productId: input.productId,

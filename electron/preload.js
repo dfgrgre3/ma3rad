@@ -25,6 +25,15 @@ contextBridge.exposeInMainWorld('ceramisys', {
     createFreshAfterRecovery: () => ipcRenderer.invoke('db:create-fresh-after-recovery'),
     info: () => ipcRenderer.invoke('db:info'),
   },
+  // Main-process SQLite engine (node:sqlite in electron/mainDatabase.js).
+  // `call` is the async channel (open/openFromFile/query/export for the async
+  // service); `sendSync` backs the renderer's synchronous sql.js-shaped
+  // facade and must never be used for openFromFile (loadPersistedBytes is
+  // async file IO in the main process).
+  dbMain: {
+    call: (request) => ipcRenderer.invoke('dbMain:call', request),
+    sendSync: (request) => ipcRenderer.sendSync('dbMain:sync', request),
+  },
   credentials: {
     get: () => ipcRenderer.invoke('credentials:get'),
     set: (username, password) => ipcRenderer.invoke('credentials:set', { username, password }),

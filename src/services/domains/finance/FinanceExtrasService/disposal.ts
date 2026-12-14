@@ -39,10 +39,10 @@ export abstract class ExtrasDisposalBase extends ExtrasAssetOpsBase {
     ];
   }
 
-  disposeFixedAsset(input: {
+  async disposeFixedAsset(input: {
     assetId: string; date: string; reason: string; proceeds: number; expenses?: number; buyer?: string;
     settlementType: 'CASH_REGISTER' | 'BANK_ACCOUNT'; settlementId: string;
-  }): FixedAssetDisposal {
+  }): Promise<FixedAssetDisposal> {
     const actor = this.requireManage();
     const asset = unscaleMoneyRow(this.db.query<FixedAsset>('SELECT * FROM fixed_assets WHERE id = ?', [input.assetId])[0], FA_MONEY_FIELDS);
     if (!asset) throw new Error('الأصل غير موجود.');
@@ -76,7 +76,7 @@ export abstract class ExtrasDisposalBase extends ExtrasAssetOpsBase {
     ];
     const disposalId = `fadsp_${uuidv4().substring(0, 8)}`;
     let result: FixedAssetDisposal | undefined;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       let settlementAccountCode = '1101';
       let currentBalance = 0;
       if (input.settlementType === 'CASH_REGISTER') {
@@ -148,7 +148,7 @@ export abstract class ExtrasDisposalBase extends ExtrasAssetOpsBase {
     return result;
   }
 
-  deleteFixedAsset(id: string): void {
+  async deleteFixedAsset(id: string): Promise<void> {
     const actor = this.requireManage();
     const asset = unscaleMoneyRow(this.db.query<FixedAsset>('SELECT * FROM fixed_assets WHERE id=?', [id])[0], FA_MONEY_FIELDS);
     if (!asset) return;
@@ -169,7 +169,7 @@ export abstract class ExtrasDisposalBase extends ExtrasAssetOpsBase {
       throw new Error('لا يمكن حذف أصل مرتبط بحركة محاسبية.');
     }
     const acquisition = this.db.query<any>(`SELECT id FROM journal_entries WHERE reference_type='ASSET_ACQUISITION' AND reference_id=?`, [id])[0];
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       if (acquisition) {
         const cashLine = db.query<any>(`SELECT 1 AS found FROM journal_entry_lines l JOIN chart_of_accounts a ON a.id=l.account_id WHERE l.entry_id=? AND a.code='1101' AND l.credit>0`, [acquisition.id])[0];
         reverseLedgerEntry(db.getDatabase(), acquisition.id, {

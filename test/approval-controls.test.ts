@@ -137,7 +137,7 @@ test('inventory approval posts stock and its movement atomically through the app
   AuthService.setCurrentUser(employee);
   PermissionService.invalidate(employee);
   const inventory = new InventoryService();
-  const adjustmentId = inventory.createAdjustment({
+  const adjustmentId = await inventory.createAdjustment({
     warehouseId, productId, type: 'ADD', quantity: 3, reason: 'Approval workflow test',
   });
   const request = db.query<{ id: string; status: string; payload: string }>(
@@ -177,7 +177,7 @@ test('inventory approval posts stock and its movement atomically through the app
 
   AuthService.setCurrentUser(employee);
   PermissionService.invalidate(employee);
-  const expiringAdjustment = inventory.createAdjustment({ warehouseId, productId, type: 'ADD', quantity: 5, reason: 'Expiry workflow test' });
+  const expiringAdjustment = await inventory.createAdjustment({ warehouseId, productId, type: 'ADD', quantity: 5, reason: 'Expiry workflow test' });
   const expiringRequest = db.query<{ id: string }>(`SELECT id FROM approval_requests WHERE reference_id = ?`, [expiringAdjustment])[0];
   db.run(`UPDATE approval_requests SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?`, [expiringRequest.id]);
   approvals.getRequests('ALL');
@@ -377,7 +377,7 @@ test('admin posts inventory directly without creating an unnecessary approval re
     operationCode: 'inventory.adjustment.create', mode: 'APPROVAL', executorRoles: [], approverRoles: [],
     minApprovals: 1, allowSelfApproval: false, maxValue: null, expiresAfterHours: null,
   });
-  const adjustmentId = new InventoryService().createAdjustment({ warehouseId, productId, type: 'ADD', quantity: 2, reason: 'Admin direct test' });
+  const adjustmentId = await new InventoryService().createAdjustment({ warehouseId, productId, type: 'ADD', quantity: 2, reason: 'Admin direct test' });
   assert.equal(db.query<{ status: string }>('SELECT status FROM stock_adjustments WHERE id = ?', [adjustmentId])[0].status, 'POSTED');
   assert.equal(db.query<{ count: number }>(`SELECT COUNT(*) AS count FROM approval_requests WHERE reference_id = ?`, [adjustmentId])[0].count, 0);
   assert.equal(db.query<{ quantity: number }>(

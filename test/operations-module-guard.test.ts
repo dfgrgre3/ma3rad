@@ -146,7 +146,7 @@ test('warehouse administration requires an approved stock transfer before deacti
   operations.setDefaultWarehouse(source.id);
   assert.throws(() => operations.setWarehouseActive(source.id, false), /نقل جميع الأرصدة/);
 
-  const transferId = new InventoryService().requestWarehouseStockTransfer(
+  const transferId = await new InventoryService().requestWarehouseStockTransfer(
     source.id,
     destination.id,
     'Warehouse lifecycle transfer'

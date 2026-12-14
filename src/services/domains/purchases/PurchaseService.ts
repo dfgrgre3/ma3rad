@@ -742,7 +742,9 @@ export class PurchaseService {
           { accountCode: paymentAccountCode(paymentType), debit: 0, credit: value },
         ],
       });
-      new BusinessRecordSyncService(db).capture(db, 'supplier_payment', paymentId, 'CREATE');
+      const businessRecords = new BusinessRecordSyncService(db);
+      businessRecords.capture(db, 'supplier_payment', paymentId, 'CREATE');
+      businessRecords.capture(db, 'purchase_invoice', purchaseId, 'UPDATE');
       db.run(
         `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
          VALUES (?, ?, ?, 'سداد دفعة لمورد', 'PURCHASES', ?, ?)`,
@@ -785,6 +787,7 @@ export class PurchaseService {
       this.postPurchaseVoidLedger(db, purchaseId, invoice, actor.id, trackInventory);
       db.run('DELETE FROM purchase_invoice_items WHERE purchase_id = ?', [purchaseId]);
       db.run('DELETE FROM purchase_invoices WHERE id = ?', [purchaseId]);
+      new BusinessRecordSyncService(db).capture(db, 'purchase_invoice', purchaseId, 'DELETE');
       this.logPurchaseDeletion(db, purchaseId, invoice, reason, actor.id, actor.fullName);
     });
   }
@@ -905,6 +908,7 @@ export class PurchaseService {
         db.run('UPDATE cash_registers SET current_balance = current_balance + ROUND(?*100) WHERE id = ?', [payment.amount, payment.register_id]);
       }
       db.run('DELETE FROM supplier_payments WHERE id = ?', [payment.id]);
+      new BusinessRecordSyncService(db).capture(db, 'supplier_payment', payment.id, 'DELETE');
     }
     if (relatedPayments.length === 0 && invoice.paidAmount > 0 && invoice.paymentType === 'CASH') {
       const registerId = this.branchAccess.getDefaultRegisterId(invoiceBranchId, actor);

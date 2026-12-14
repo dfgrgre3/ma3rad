@@ -140,7 +140,7 @@ test('batch records and serial assembly genealogy are recorded', async () => {
   assert.equal(recipe.status, 'DRAFT');
   const activeRecipe = service.activateRecipe(recipe.id);
   assert.equal(activeRecipe.status, 'ACTIVE');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Batch BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -202,8 +202,8 @@ test('BOM lifecycle requires components and activation', async () => {
   const product = createProduct('Finished chair');
   const component = createProduct('Wood panel');
 
-  assert.throws(() => service.createBom({ productId: product, name: 'Chair BOM', items: [] }), /مكوّن/);
-  const bom = service.createBom({
+  await assert.rejects(service.createBom({ productId: product, name: 'Chair BOM', items: [] }), /مكوّن/);
+  const bom = await service.createBom({
     productId: product,
     name: 'Chair BOM v1',
     items: [{ componentProductId: component, quantity: 4, unit: 'PIECE' }],
@@ -225,7 +225,7 @@ test('production orders follow release, execution, material consumption and comp
   const service = new ManufacturingService();
   const product = createProduct('Finished table');
   const component = createProduct('Table top');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Table BOM',
     items: [{ componentProductId: component, quantity: 2 }],
@@ -294,7 +294,7 @@ test('production order permissions and cancellation', async () => {
   const service = new ManufacturingService();
   const product = createProduct('Permission product');
   const component = createProduct('Permission component');
-  const bom = service.createBom({ productId: product, name: 'Permission BOM', items: [{ componentProductId: component, quantity: 1 }] });
+  const bom = await service.createBom({ productId: product, name: 'Permission BOM', items: [{ componentProductId: component, quantity: 1 }] });
   service.activateBom(bom.id);
 
   asSales();
@@ -323,7 +323,7 @@ test('partial production receipts keep the order open until fully produced', asy
   const service = new ManufacturingService();
   const product = createProduct('Partial good');
   const component = createProduct('Partial component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Partial BOM',
     items: [{ componentProductId: component, quantity: 2 }],
@@ -371,13 +371,13 @@ test('multi-level BOMs explode into leaf material requirements', async () => {
   const subAssembly = createProduct('Sub assembly');
   const finished = createProduct('Multi-level finished');
 
-  const subBom = service.createBom({
+  const subBom = await service.createBom({
     productId: subAssembly,
     name: 'Sub BOM',
     items: [{ componentProductId: raw, quantity: 2 }],
   });
   service.activateBom(subBom.id);
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: finished,
     name: 'Parent BOM',
     items: [{ componentProductId: subAssembly, quantity: 3 }],
@@ -406,9 +406,9 @@ test('only one ACTIVE BOM is allowed per product', async () => {
   const product = createProduct('Single-active product');
   const component = createProduct('Single-active component');
 
-  const first = service.createBom({ productId: product, name: 'BOM v1', items: [{ componentProductId: component, quantity: 1 }] });
+  const first = await service.createBom({ productId: product, name: 'BOM v1', items: [{ componentProductId: component, quantity: 1 }] });
   service.activateBom(first.id);
-  const second = service.createBom({ productId: product, name: 'BOM v2', items: [{ componentProductId: component, quantity: 2 }] });
+  const second = await service.createBom({ productId: product, name: 'BOM v2', items: [{ componentProductId: component, quantity: 2 }] });
   assert.throws(() => service.activateBom(second.id), /BOM نشط آخر/);
   service.archiveBom(first.id);
   const activated = service.activateBom(second.id);
@@ -421,7 +421,7 @@ test('material issuance fails when stock is insufficient', async () => {
   const service = new ManufacturingService();
   const product = createProduct('Guarded good');
   const component = createProduct('Guarded component');
-  const bom = service.createBom({ productId: product, name: 'Guarded BOM', items: [{ componentProductId: component, quantity: 5 }] });
+  const bom = await service.createBom({ productId: product, name: 'Guarded BOM', items: [{ componentProductId: component, quantity: 5 }] });
   service.activateBom(bom.id);
   const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
 
@@ -442,7 +442,7 @@ test('manufacturing writes are blocked when the module is disabled', async () =>
   const service = new ManufacturingService();
   const product = createProduct('Guard product');
   const component = createProduct('Guard component');
-  const bom = service.createBom({ productId: product, name: 'Guard BOM', items: [{ componentProductId: component, quantity: 1 }] });
+  const bom = await service.createBom({ productId: product, name: 'Guard BOM', items: [{ componentProductId: component, quantity: 1 }] });
   service.activateBom(bom.id);
   const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
 
@@ -465,7 +465,7 @@ test('BOM routing auto-generates production order operations', async () => {
   const component = createProduct('Routed component');
   const wcA = service.createWorkCenter({ code: 'WC-RA', name: 'Routing A' });
   const wcB = service.createWorkCenter({ code: 'WC-RB', name: 'Routing B' });
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Routed BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -498,13 +498,13 @@ test('standalone manufacturing route revisions can be assigned to draft BOMs', a
   const product = createProduct('Standalone route good');
   const component = createProduct('Standalone route component');
   const workCenter = service.createWorkCenter({ code: 'WC-STANDALONE', name: 'Standalone route center' });
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Standalone route BOM',
     items: [{ componentProductId: component, quantity: 1 }],
   });
   const route = service.createManufacturingRoute({ code: 'ROUTE-STANDALONE', name: 'Standalone route' });
-  service.setManufacturingRouteOperations(route.id, [{
+  await service.setManufacturingRouteOperations(route.id, [{
     workCenterId: workCenter.id,
     operationName: 'Form',
     setupMinutes: 7,
@@ -523,11 +523,11 @@ test('standalone manufacturing route revisions can be assigned to draft BOMs', a
   assert.equal(order.operations[0].plannedMinutes, 19);
   assert.ok(order.operations[0].manufacturingRouteOperationId);
 
-  const revision = service.createManufacturingRouteRevision(route.id);
+  const revision = await service.createManufacturingRouteRevision(route.id);
   assert.equal(revision.version, '1.1');
   assert.equal(revision.status, 'DRAFT');
   assert.equal(revision.operationsCount, 1);
-  assert.throws(() => service.setManufacturingRouteOperations(route.id, []), /لا يمكن تعديل/);
+  await assert.rejects(service.setManufacturingRouteOperations(route.id, []), /لا يمكن تعديل/);
 });
 
 test('operations run in sequence and auto-advance', async () => {
@@ -537,7 +537,7 @@ test('operations run in sequence and auto-advance', async () => {
   const component = createProduct('Sequential component');
   const wcA = service.createWorkCenter({ code: 'WC-SA', name: 'Seq A' });
   const wcB = service.createWorkCenter({ code: 'WC-SB', name: 'Seq B' });
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Seq BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -578,7 +578,7 @@ test('release reserves stock and cancel releases reservations', async () => {
   const service = new ManufacturingService();
   const product = createProduct('Reserved good');
   const component = createProduct('Reserved component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Reserved BOM',
     items: [{ componentProductId: component, quantity: 5 }],
@@ -638,7 +638,7 @@ test('MRP plan nets uncovered sales demand against available stock', async () =>
   const service = new ManufacturingService();
   const product = createProduct('MRP good');
   const component = createProduct('MRP component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'MRP BOM',
     items: [{ componentProductId: component, quantity: 2 }],
@@ -683,7 +683,7 @@ test('production order approval workflow gates release', async () => {
   const service = new ManufacturingService();
   const product = createProduct('Approval good');
   const component = createProduct('Approval component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Approval BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -713,7 +713,7 @@ test('rejected orders must be re-approved before release', async () => {
   const service = new ManufacturingService();
   const product = createProduct('Reject good');
   const component = createProduct('Reject component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Reject BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -744,7 +744,7 @@ test('operation operator assignment and production batch traceability', async ()
   const product = createProduct('Traceable good');
   const component = createProduct('Traceable component');
   const wc = service.createWorkCenter({ code: 'WC-TR', name: 'Trace line' });
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Trace BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -789,7 +789,7 @@ test('MRP material needs carry lead-time-aware order-by dates and create purchas
   const product = createProduct('MRP lead good');
   const component = createProduct('MRP lead component');
   db.run(`UPDATE products SET lead_time_days = 10 WHERE id = ?`, [component]);
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'MRP lead BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -830,7 +830,7 @@ test('REWORK disposition pulls stock back and spawns a linked rework order', asy
   const service = new ManufacturingService();
   const product = createProduct('Rework good');
   const component = createProduct('Rework component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Rework BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -853,7 +853,7 @@ test('REWORK disposition pulls stock back and spawns a linked rework order', asy
   )[0]?.qty || 0);
   assert.equal(stockOf(), 2);
 
-  const check = service.createQualityCheck({
+  const check = await service.createQualityCheck({
     productionOrderId: order.id,
     inspectionType: 'FINAL',
     result: 'FAIL',
@@ -888,7 +888,7 @@ test('quality AQL fields and defect codes are stored on checks', async () => {
   const service = new ManufacturingService();
   const product = createProduct('AQL good');
   const component = createProduct('AQL component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'AQL BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -899,7 +899,7 @@ test('quality AQL fields and defect codes are stored on checks', async () => {
   assert.ok(service.getDefectCodes().some((row) => row.id === defect.id));
 
   const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
-  const check = service.createQualityCheck({
+  const check = await service.createQualityCheck({
     productionOrderId: order.id,
     inspectionType: 'FINAL',
     result: 'CONDITIONAL',
@@ -929,7 +929,7 @@ test('completing maintenance with a cost posts a ledger entry', async () => {
     maintenanceType: 'CORRECTIVE',
     scheduledDate: '2026-02-01',
   });
-  service.updateMaintenance(record.id, { status: 'COMPLETED', cost: 750 });
+  await service.updateMaintenance(record.id, { status: 'COMPLETED', cost: 750 });
 
   const entry = db.query<{ id: string }>(
     `SELECT id FROM journal_entries WHERE reference_type = 'MAINTENANCE' AND reference_id = ?`,
@@ -954,7 +954,7 @@ test('OEE analytics and operator labor summary reflect recorded production', asy
   const product = createProduct('OEE good');
   const component = createProduct('OEE component');
   const wc = service.createWorkCenter({ code: 'WC-OEE', name: 'OEE line' });
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'OEE BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -975,7 +975,7 @@ test('OEE analytics and operator labor summary reflect recorded production', asy
   service.setOperationOperator(op.id, 'emp_oee');
   await service.completeOperation(op.id, 12);
   await service.completeOrder(order.id);
-  service.createQualityCheck({
+  await service.createQualityCheck({
     productionOrderId: order.id, inspectionType: 'FINAL', result: 'PASS',
     quantityInspected: 1, quantityAccepted: 1, quantityRejected: 0,
   });
@@ -1004,7 +1004,7 @@ test('production schedule respects operations shift calendar', async () => {
   const product = createProduct('Shift good');
   const component = createProduct('Shift component');
   const wc = service.createWorkCenter({ code: 'WC-SHIFT', name: 'Shift line', capacityPerDay: 8 });
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Shift BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -1039,7 +1039,7 @@ test('production schedule does not start before a planned order start date', asy
   const product = createProduct('Scheduled start good');
   const component = createProduct('Scheduled start component');
   const workCenter = service.createWorkCenter({ code: 'WC-START-DATE', name: 'Start date center' });
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Scheduled start BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -1072,7 +1072,7 @@ test('preventive maintenance completion auto-schedules the next occurrence', asy
     scheduledDate: '2026-03-01',
     recurrenceIntervalDays: 30,
   });
-  service.updateMaintenance(record.id, { status: 'COMPLETED', cost: 100 });
+  await service.updateMaintenance(record.id, { status: 'COMPLETED', cost: 100 });
 
   const next = db.query<{ scheduledDate: string; status: string; recurrenceIntervalDays: number }>(
     `SELECT scheduled_date AS scheduledDate, status, recurrence_interval_days AS recurrenceIntervalDays
@@ -1095,7 +1095,7 @@ test('operation completion logs per-operator labor minutes by work date', async 
   const product = createProduct('Labor good');
   const component = createProduct('Labor component');
   const wc = service.createWorkCenter({ code: 'WC-LAB', name: 'Labor line' });
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Labor BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -1148,7 +1148,7 @@ test('what-if schedule simulation excludes orders and scales minutes without per
   const product = createProduct('WhatIf good');
   const component = createProduct('WhatIf component');
   const wc = service.createWorkCenter({ code: 'WC-WIF', name: 'WhatIf line', capacityPerDay: 8 });
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'WhatIf BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -1190,7 +1190,7 @@ test('updateProductionOrder edits scheduling fields on planned orders only', asy
   const service = new ManufacturingService();
   const product = createProduct('Edit target');
   const component = createProduct('Edit component');
-  const bom = service.createBom({ productId: product, name: 'Edit BOM', items: [{ componentProductId: component, quantity: 1 }] });
+  const bom = await service.createBom({ productId: product, name: 'Edit BOM', items: [{ componentProductId: component, quantity: 1 }] });
   service.activateBom(bom.id);
   const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2, priority: 'LOW' });
 
@@ -1217,12 +1217,12 @@ test('updateBom replaces draft components but protects active revisions', async 
   const compA = createProduct('Component A');
   const compB = createProduct('Component B');
 
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Bom v1',
     items: [{ componentProductId: compA, quantity: 2 }],
   });
-  const edited = service.updateBom(bom.id, {
+  const edited = await service.updateBom(bom.id, {
     name: 'Bom v1.1',
     version: '1.1',
     items: [{ componentProductId: compB, quantity: 3, unit: 'PIECE' }],
@@ -1232,10 +1232,10 @@ test('updateBom replaces draft components but protects active revisions', async 
   assert.equal(edited.items[0].componentProductId, compB);
   assert.equal(Number(edited.items[0].quantity), 3);
 
-  assert.throws(() => service.updateBom(bom.id, { items: [] }), /مكوّن/);
+  await assert.rejects(service.updateBom(bom.id, { items: [] }), /مكوّن/);
 
   service.activateBom(bom.id);
-  assert.throws(() => service.updateBom(bom.id, { name: 'hack' }), /مسودة/);
+  await assert.rejects(service.updateBom(bom.id, { name: 'hack' }), /مسودة/);
 });
 
 test('updateWorkCenter updates rates and deactivates safely', async () => {

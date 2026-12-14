@@ -85,13 +85,12 @@ class PerformanceMonitorService {
 
   private async collectMetrics(): Promise<PerformanceMetrics> {
     const databaseManager = DatabaseManager.getInstance();
-    const database = databaseManager.getDb();
     const queryStartedAt = performance.now();
-    database.exec('SELECT random()');
+    await databaseManager.execRawAsync('SELECT random()');
     const dbAccessTime = Math.max(0, performance.now() - queryStartedAt);
 
-    const pageCount = Number(database.exec('PRAGMA page_count')[0]?.values[0]?.[0]);
-    const pageSize = Number(database.exec('PRAGMA page_size')[0]?.values[0]?.[0]);
+    const pageCount = Number((await databaseManager.execRawAsync('PRAGMA page_count'))[0]?.values[0]?.[0]);
+    const pageSize = Number((await databaseManager.execRawAsync('PRAGMA page_size'))[0]?.values[0]?.[0]);
     if (!Number.isFinite(pageCount) || !Number.isFinite(pageSize) || pageCount < 0 || pageSize < 0) {
       throw new Error('Could not read SQLite database size.');
     }

@@ -357,7 +357,7 @@ export class PlatformHealthService {
     const now = nowIso();
     const plannedName = `platform-central_${now.replace(/[:.]/g, '-')}.sqlite.enc`;
 
-    this.db.run(
+    await this.db.runAsync(
       `INSERT INTO platform_central_backups (id, filename, size_bytes, storage_location, status, integrity_check_passed, created_at)
        VALUES (?, ?, 0, 'local', 'IN_PROGRESS', 0, ?)`,
       [id, plannedName, now]
@@ -365,8 +365,8 @@ export class PlatformHealthService {
 
     this.audit('بدء نسخة احتياطية مركزية', 'CENTRAL_BACKUP', id, {});
 
-    const markFailed = (message: string): never => {
-      this.db.run(
+    const markFailed = async (message: string): Promise<never> => {
+      await this.db.runAsync(
         `UPDATE platform_central_backups SET status = 'FAILED', verified_at = ? WHERE id = ?`,
         [nowIso(), id]
       );
@@ -382,11 +382,11 @@ export class PlatformHealthService {
       }
       result = await createBackup('platform-central');
     } catch (error) {
-      markFailed(error instanceof Error ? error.message : String(error));
+      await markFailed(error instanceof Error ? error.message : String(error));
     }
 
     if (!result?.ok || !result.path) {
-      markFailed(result?.error || 'فشل إنشاء النسخة الاحتياطية.');
+      await markFailed(result?.error || 'فشل إنشاء النسخة الاحتياطية.');
     }
 
     const verifiedOffsite = (result!.strategy?.actions ?? []).some(
@@ -394,7 +394,7 @@ export class PlatformHealthService {
     );
     const actualName = String(result!.path).split(/[\\/]/).pop() || plannedName;
 
-    this.db.run(
+    await this.db.runAsync(
       `UPDATE platform_central_backups
        SET status = 'COMPLETED', filename = ?, size_bytes = ?, storage_location = ?, integrity_check_passed = ?, verified_at = ?
        WHERE id = ?`,
@@ -402,7 +402,8 @@ export class PlatformHealthService {
     );
     this.audit('اكتمال نسخة احتياطية مركزية', 'CENTRAL_BACKUP', id, { path: result!.path, bytes: result!.bytes });
 
-    const backup = this.getCentralBackup(id);
+    const backupRow = (await this.db.queryAsync<any>('SELECT * FROM platform_central_backups WHERE id = ?', [id]))[0];
+    const backup = backupRow ? this.mapBackup(backupRow) : null;
     if (!backup) throw new Error('فشل إنشاء النسخة الاحتياطية.')
     return backup;
   }

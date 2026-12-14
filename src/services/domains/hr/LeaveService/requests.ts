@@ -293,18 +293,18 @@ export function requireRequestExists(
   return request;
 }
 
-function createRequest(
+async function createRequest(
   deps: LeaveServiceDeps,
   actor: User,
   input: CreateLeaveRequestDTO,
   draft: boolean
-): EmployeeLeaveRequest {
+): Promise<EmployeeLeaveRequest> {
   const { db } = deps;
   const { branchId, leaveType, days } = validateRequest(deps, actor, input, draft);
   const id = `leave_${uuidv4().replace(/-/g, '').slice(0, 16)}`;
   const steps = approvalStepsFor(input, days);
   const timestamp = new Date().toISOString();
-  db.executeFinancialTransaction((txnDb) => {
+  await db.executeDurableTransaction(async (txnDb) => {
     txnDb.run(
       `INSERT INTO employee_leave_requests (
          id, employee_id, branch_id, leave_type, start_date, end_date, days, reason,
@@ -335,12 +335,12 @@ function createRequest(
   return requireRequestExists(deps, actor, id);
 }
 
-export function requestLeave(
+export async function requestLeave(
   deps: LeaveServiceDeps,
   actor: User,
   input: CreateLeaveRequestDTO
-): EmployeeLeaveRequest {
-  return createRequest(deps, actor, input, Boolean(input.isDraft));
+): Promise<EmployeeLeaveRequest> {
+  return await createRequest(deps, actor, input, Boolean(input.isDraft));
 }
 
 function assertCanEditRequest(actor: User, request: EmployeeLeaveRequest): void {
@@ -349,12 +349,12 @@ function assertCanEditRequest(actor: User, request: EmployeeLeaveRequest): void 
   }
 }
 
-export function saveDraft(
+export async function saveDraft(
   deps: LeaveServiceDeps,
   actor: User,
   id: string,
   input: CreateLeaveRequestDTO
-): EmployeeLeaveRequest {
+): Promise<EmployeeLeaveRequest> {
   const { db } = deps;
   const request = requireRequestExists(deps, actor, id);
   assertCanEditRequest(actor, request);
@@ -366,7 +366,7 @@ export function saveDraft(
   const { branchId, leaveType, days } = validateRequest(deps, actor, input, true);
   const steps = approvalStepsFor(input, days);
   const timestamp = new Date().toISOString();
-  db.executeFinancialTransaction((txnDb) => {
+  await db.executeDurableTransaction(async (txnDb) => {
     txnDb.run(
       `UPDATE employee_leave_requests
        SET branch_id = ?, leave_type = ?, start_date = ?, end_date = ?, days = ?,
@@ -386,12 +386,12 @@ export function saveDraft(
   return requireRequestExists(deps, actor, id);
 }
 
-export function resubmitRequest(
+export async function resubmitRequest(
   deps: LeaveServiceDeps,
   actor: User,
   id: string,
   input: CreateLeaveRequestDTO
-): EmployeeLeaveRequest {
+): Promise<EmployeeLeaveRequest> {
   const { db } = deps;
   const request = requireRequestExists(deps, actor, id);
   assertCanEditRequest(actor, request);
@@ -405,7 +405,7 @@ export function resubmitRequest(
   const { branchId, leaveType, days } = validateRequest(deps, actor, input, false, id);
   const steps = approvalStepsFor(input, days);
   const timestamp = new Date().toISOString();
-  db.executeFinancialTransaction((txnDb) => {
+  await db.executeDurableTransaction(async (txnDb) => {
     txnDb.run(
       `UPDATE employee_leave_requests
        SET branch_id = ?, leave_type = ?, start_date = ?, end_date = ?, days = ?,
@@ -440,20 +440,20 @@ export function getRequestAttachment(
   )[0] ?? null;
 }
 
-function transitionPendingRequest(
+async function transitionPendingRequest(
   deps: LeaveServiceDeps,
   actor: User,
   id: string,
   nextStatus: 'RETURNED_FOR_EDIT' | 'DOCUMENT_REQUESTED',
   note: string
-): EmployeeLeaveRequest {
+): Promise<EmployeeLeaveRequest> {
   const { db } = deps;
   const request = requireRequestExists(deps, actor, id);
   if (request.status !== 'PENDING') throw new Error('لا يمكن تغيير حالة طلب ليس قيد المراجعة.');
   if (!note.trim()) throw new Error('اكتب ملاحظة توضح الإجراء المطلوب من الموظف.');
   assertPayrollPeriodsEditable(db, request);
   const timestamp = new Date().toISOString();
-  db.executeFinancialTransaction((txnDb) => {
+  await db.executeDurableTransaction(async (txnDb) => {
     txnDb.run(
       `UPDATE employee_leave_requests
        SET workflow_status = ?, decided_by = ?, decided_at = ?, decision_note = ?, updated_at = ?
@@ -467,31 +467,31 @@ function transitionPendingRequest(
   return requireRequestExists(deps, actor, id);
 }
 
-export function requestDocuments(
+export async function requestDocuments(
   deps: LeaveServiceDeps,
   actor: User,
   id: string,
   note: string
-): EmployeeLeaveRequest {
-  return transitionPendingRequest(deps, actor, id, 'DOCUMENT_REQUESTED', note);
+): Promise<EmployeeLeaveRequest> {
+  return await transitionPendingRequest(deps, actor, id, 'DOCUMENT_REQUESTED', note);
 }
 
-export function returnForEdit(
+export async function returnForEdit(
   deps: LeaveServiceDeps,
   actor: User,
   id: string,
   note: string
-): EmployeeLeaveRequest {
-  return transitionPendingRequest(deps, actor, id, 'RETURNED_FOR_EDIT', note);
+): Promise<EmployeeLeaveRequest> {
+  return await transitionPendingRequest(deps, actor, id, 'RETURNED_FOR_EDIT', note);
 }
 
-export function decide(
+export async function decide(
   deps: LeaveServiceDeps,
   actor: User,
   id: string,
   decision: 'APPROVED' | 'REJECTED',
   note?: string
-): EmployeeLeaveRequest {
+): Promise<EmployeeLeaveRequest> {
   const { db } = deps;
   const request = requireRequestExists(deps, actor, id);
   if (request.status !== 'PENDING') throw new Error('لا يمكن البت في طلب ليس قيد الانتظار.');
@@ -535,7 +535,7 @@ export function decide(
     : finalApproval ? 'APPROVED' : 'PENDING';
   const days = getChargeableDays(db, request.employeeId, request.branchId, request.startDate, request.endDate);
 
-  db.executeFinancialTransaction((txnDb) => {
+  await db.executeDurableTransaction(async (txnDb) => {
     if (finalApproval) applyApprovedLeaveAttendance(txnDb, request, actor);
     txnDb.run(
       `UPDATE employee_leave_requests
@@ -573,12 +573,12 @@ export function decide(
   return requireRequestExists(deps, actor, id);
 }
 
-export function cancel(
+export async function cancel(
   deps: LeaveServiceDeps,
   actor: User,
   id: string,
   note?: string
-): EmployeeLeaveRequest {
+): Promise<EmployeeLeaveRequest> {
   const { db } = deps;
   const request = requireRequestExists(deps, actor, id);
   if (request.status !== 'DRAFT') assertPayrollPeriodsEditable(db, request);
@@ -591,7 +591,7 @@ export function cancel(
     throw new Error('ليس لديك صلاحية إلغاء هذا الطلب.');
   }
   const timestamp = new Date().toISOString();
-  db.executeFinancialTransaction((txnDb) => {
+  await db.executeDurableTransaction(async (txnDb) => {
     if (request.status === 'APPROVED') {
       restoreLeaveAttendance(txnDb, request.id, request.employeeId, actor);
     }

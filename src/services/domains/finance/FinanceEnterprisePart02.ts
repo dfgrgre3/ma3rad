@@ -6,7 +6,7 @@ import { postLedgerEntry } from '../../../database/repositories/ledger';
 import { FinanceEnterprisePart01 } from './FinanceEnterprisePart01';
 
 export abstract class FinanceEnterprisePart02 extends FinanceEnterprisePart01 {
-public reopenPeriod(periodId: string, reason: string): void {
+public async reopenPeriod(periodId: string, reason: string): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'finance.reopen');
     if (!reason.trim()) throw new Error('سبب إعادة فتح الفترة إلزامي للرقابة والتدقيق.');
@@ -14,7 +14,7 @@ public reopenPeriod(periodId: string, reason: string): void {
     if (!period) throw new Error('الفترة المالية غير موجودة.');
     if (period.status === 'LOCKED') throw new Error('الفترة مؤمنة نهائياً لا يمكن إعادة فتحها إلا بقرار إدارة عليا.');
 
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(`
         UPDATE fiscal_periods
         SET status = 'OPEN', workflow_state = 'OPEN', closed_at = NULL, closed_by = NULL,
@@ -43,11 +43,11 @@ public reopenPeriod(periodId: string, reason: string): void {
     });
   }
 
-public closeFiscalYear(fiscalYearId: string, retainedEarningsCode = '3102'): string {
+public async closeFiscalYear(fiscalYearId: string, retainedEarningsCode = '3102'): Promise<string> {
     const actor = this.requireClose();
     let closingEntryId: string | null = null;
     let netProfitOrLoss = 0;
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       const fy = tx.query<any>('SELECT * FROM fiscal_years WHERE id = ?', [fiscalYearId])[0];
       if (!fy) throw new Error('السنة المالية غير موجودة.');
       if (fy.status !== 'OPEN') throw new Error('السنة المالية مقفلة بالفعل.');

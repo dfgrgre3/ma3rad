@@ -14,7 +14,7 @@ export const RESTAURANT_STOCK_CONTROL_LAN_OPS = [
 ] as const satisfies readonly (keyof RestaurantStockControlService)[];
 export type RoutedRestaurantStockControlService = {
   [K in keyof RestaurantStockControlService]: K extends typeof RESTAURANT_STOCK_CONTROL_LAN_OPS[number]
-    ? (...args: Parameters<RestaurantStockControlService[K]>) => Promise<ReturnType<RestaurantStockControlService[K]>>
+    ? (...args: Parameters<RestaurantStockControlService[K]>) => Promise<Awaited<ReturnType<RestaurantStockControlService[K]>>>
     : RestaurantStockControlService[K];
 };
 export const createRoutedRestaurantStockControlService = () => createRoutedByOps(new RestaurantStockControlService(), 'restaurantStockControl', RESTAURANT_STOCK_CONTROL_LAN_OPS) as unknown as RoutedRestaurantStockControlService;

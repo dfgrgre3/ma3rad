@@ -23,7 +23,7 @@ async function bootstrap() {
 test('payroll tax engine calculates progressive brackets, exemptions and dependents', async () => {
   await bootstrap();
   const companyId = q('SELECT company_id AS companyId FROM branches WHERE id = ?', ['br_main'])[0].companyId;
-  const rule = PayrollTaxService.saveRule({
+  const rule = await PayrollTaxService.saveRule({
     name: 'ضريبة 2020',
     taxableBasis: 'GROSS',
     effectiveFrom: '2020-01-01',
@@ -76,8 +76,8 @@ test('payroll tax engine calculates progressive brackets, exemptions and depende
   assert.equal(exemptItem.taxAmount, 0);
   assert.equal(exemptItem.details.taxSource, 'EXEMPT');
 
-  assert.throws(
-    () => PayrollTaxService.saveRule({
+  await assert.rejects(
+    PayrollTaxService.saveRule({
       name: 'متداخلة',
       effectiveFrom: '2020-06-01',
       effectiveTo: '2020-09-30',

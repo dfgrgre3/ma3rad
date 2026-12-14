@@ -32,6 +32,7 @@ const { promisify } = require('util');
 const gzipAsync = promisify(zlib.gzip);
 const lanTls = require('./lanTls');
 const lanSecrets = require('./lanSecrets');
+const { REPLICA_SANITIZE_SQL } = require('./mainDatabase');
 
 const DEFAULT_PORT = 47900;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -51,6 +52,9 @@ let server = null;
 let serverError = null;
 let config = { enabled: false, port: DEFAULT_PORT };
 let getWebContents = () => null;
+/** Main-process DB engine (electron/mainDatabase.js) when wired by main.js:
+ *  enables answering trivial reads (ping) without a renderer round trip. */
+let directEngine = null;
 let registryPath = null;
 let identityDir = null;
 let identity = null;
@@ -414,9 +418,48 @@ async function handleRpc(req, res, ip) {
   if (!/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(op)) {
     return sendJson(res, 400, { error: 'عملية غير صالحة.' });
   }
+  // Direct main-process answers (no renderer round trip, no queue slot):
+  // 'ping' is pure diagnostics — shape mirrors the renderer handler in
+  // LanHostBridge.ts. 'db.snapshot' is handled directly below via the
+  // engine's atomic export+seq (only when the engine is the live backend).
+  // Everything else stateful still goes through the serial renderer queue.
+  if (op === 'ping' && directEngine) {
+    return sendJson(res, 200, {
+      ok: true,
+      data: { pong: true, deviceCode: device.deviceCode, serverTime: new Date().toISOString() },
+    });
+  }
   try {
     const isRead = op === 'ping' || op.startsWith('restaurantRead.');
-    let data = await enqueue(() => callRenderer(device, op, body.payload ?? {}), isRead);
+    let data;
+    // Only take the direct path when the main engine is actually the live
+    // backend. With the sql.js kill switch the engine stays closed and the
+    // renderer remains authoritative, so fall back to the round trip.
+    const directSnapshot = op === 'db.snapshot' && directEngine && (() => {
+      try {
+        return directEngine.handle({ op: 'status' }).data?.open === true;
+      } catch {
+        return false;
+      }
+    })();
+    if (directSnapshot) {
+      // Direct snapshot: the engine's exportReplica is atomic w.r.t. its
+      // statement-seq counter (serialize + seq capture in one synchronous
+      // execution), so the barrier always matches the bytes — the pairing
+      // the renderer round trip used to guarantee. Sanitize runs on a
+      // scratch copy inside the engine; failures throw (fail closed).
+      const exported = directEngine.handle({ op: 'exportReplica', statements: REPLICA_SANITIZE_SQL });
+      if (!exported.ok) throw new Error(exported.error || 'تعذر إنشاء لقطة قاعدة البيانات.');
+      const bytes = Buffer.from(exported.data.bytes);
+      data = {
+        base64: bytes.toString('base64'),
+        size: bytes.length,
+        at: new Date().toISOString(),
+        seq: exported.data.seq,
+      };
+    } else {
+      data = await enqueue(() => callRenderer(device, op, body.payload ?? {}), isRead);
+    }
     // Compress whole-database snapshots here (main process, off the renderer
     // thread) — joins/heals after an outage move the full DB to every device.
     if (op === 'db.snapshot' && data && typeof data.base64 === 'string') {
@@ -528,6 +571,7 @@ function getStatus() {
     devices: registry.devices.map(publicDevice),
     queueLength: queueDepth(),
     queueStats: getQueueStats(),
+    directEngine: Boolean(directEngine),
     fingerprint: getIdentity().fingerprint,
   };
 }
@@ -551,9 +595,10 @@ function revokeDevice(deviceId) {
   return true;
 }
 
-function register({ ipcMain, getWebContents: getWebContentsFn, userDataDir, safeStorage, validateIpcSender }) {
+function register({ ipcMain, getWebContents: getWebContentsFn, userDataDir, safeStorage, validateIpcSender, mainDatabaseEngine }) {
   if (safeStorage) lanSecrets.init(safeStorage);
   if (typeof getWebContentsFn === 'function') getWebContents = getWebContentsFn;
+  if (mainDatabaseEngine) directEngine = mainDatabaseEngine;
   if (userDataDir) {
     identityDir = userDataDir;
     registryPath = path.join(userDataDir, REGISTRY_FILE);

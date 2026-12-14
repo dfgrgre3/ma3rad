@@ -53,7 +53,7 @@ export class AuthServiceAccountSecurity extends AuthServiceUserAdmin {
     if (updatedFullName !== undefined && (updatedFullName.length < 2 || updatedFullName.length > 100)) {
       throw new Error('يجب أن يتكون الاسم المعروض من حرفين إلى 100 حرف.');
     }
-    const row = this.db.query<any>('SELECT password_hash FROM users WHERE id = ?', [currentUser.id])[0];
+    const row = (await this.db.queryAsync<any>('SELECT password_hash FROM users WHERE id = ?', [currentUser.id]))[0];
     if (!row) throw new Error('المستخدم غير موجود.');
     const isCurrentValid = await bcrypt.compare(currentPassword, row.passwordHash);
     if (!isCurrentValid) {
@@ -95,11 +95,11 @@ export class AuthServiceAccountSecurity extends AuthServiceUserAdmin {
       throw new Error('يجب أن يتكون مفتاح الأمان من 8 إلى 12 حرفًا.');
     }
 
-    const user = this.db.query<{ username: string; isActive: number; passwordHash: string }>(
+    const user = (await this.db.queryAsync<{ username: string; isActive: number; passwordHash: string }>(
       `SELECT username, is_active AS isActive, password_hash AS passwordHash
        FROM users WHERE id = ?`,
       [currentUser.id]
-    )[0];
+    ))[0];
     if (!user || !user.isActive) throw new Error('حساب المستخدم غير موجود أو غير نشط.');
     if (user.username === 'admin' && await bcrypt.compare('admin123', user.passwordHash)) {
       throw new Error('يجب تغيير كلمة المرور الافتراضية قبل إنشاء مفتاح الأمان.');

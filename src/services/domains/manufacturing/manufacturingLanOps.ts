@@ -58,6 +58,9 @@ export const MANUFACTURING_ASYNC_OPS = [
   'completeOrder', 'createReworkOrder', 'cancelOrder', 'createProductionOrderFromSalesItem',
   'createProductionOrdersFromRun', 'recordQualityDisposition',
   'createMaterialIssueForSubcontract', 'postSubcontractMaterialIssue', 'approveSubcontractMaterialIssue',
+  'createBom', 'updateBom', 'setBomOperations', 'createManufacturingRouteRevision', 'setManufacturingRouteOperations',
+  'createSchedulePlan', 'deleteScheduleEntry', 'createEcn', 'updateEcn', 'updateMaintenance',
+  'createQualityCheck', 'updateQualityCheck', 'createSubcontract', 'updateSubcontract',
 ] as const satisfies readonly (typeof MANUFACTURING_LAN_OPS)[number][];
 
 export type ManufacturingLanOp = typeof MANUFACTURING_LAN_OPS[number];
@@ -65,7 +68,7 @@ export type ManufacturingLanOp = typeof MANUFACTURING_LAN_OPS[number];
 /** ManufacturingService whose writes are async (routed to the Host on a LAN client). */
 export type RoutedManufacturingService = {
   [K in keyof ManufacturingService]: K extends ManufacturingLanOp
-    ? (...args: Parameters<ManufacturingService[K]>) => Promise<ReturnType<ManufacturingService[K]>>
+    ? (...args: Parameters<ManufacturingService[K]>) => Promise<Awaited<ReturnType<ManufacturingService[K]>>>
     : ManufacturingService[K];
 };
 

@@ -9,6 +9,7 @@ import { round2 } from '../finance/financials';
 import { localDateString } from '../../../utils/shared/date';
 import { paymentAccountCode, postLedgerEntry } from '../../../database/repositories/ledger';
 import { MasterDataSyncService } from '../../../sync/MasterDataSyncService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 import { getActiveBankAccount, updateBankBalance } from '../sales/paymentAccounts';
 import { unscaleMoneyRow } from '../../../utils/money';
 
@@ -248,7 +249,7 @@ export class CustomerService {
     return rows.length > 0 ? unscaleMoneyRow(rows[0], CUSTOMER_MONEY_FIELDS) : null;
   }
 
-  public createCustomer(customer: Omit<Customer, 'id' | 'code' | 'createdAt' | 'updatedAt' | 'totalPurchases' | 'currentBalance'> & { code?: string; initialBalance?: number }, _performedBy = 'usr_admin'): Customer {
+  public async createCustomer(customer: Omit<Customer, 'id' | 'code' | 'createdAt' | 'updatedAt' | 'totalPurchases' | 'currentBalance'> & { code?: string; initialBalance?: number }, _performedBy = 'usr_admin'): Promise<Customer> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.customers.list.create');
     const cleanName = String(customer.name || '').trim();
@@ -260,7 +261,7 @@ export class CustomerService {
     const id = `cust_${uuidv4().substring(0, 8)}`;
     const requestedCode = customer.code?.trim();
 
-    return this.db.executeFinancialTransaction((sqliteDb) => {
+    return await this.db.executeDurableTransaction(async (sqliteDb) => {
       let code = requestedCode;
       if (!code) {
         do {
@@ -296,7 +297,7 @@ export class CustomerService {
     });
   }
 
-  public deleteCustomer(id: string): void {
+  public async deleteCustomer(id: string): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.customers.list.delete');
     const existing = this.getCustomerById(id);
@@ -305,7 +306,7 @@ export class CustomerService {
     if (Math.abs(balance) > 1e-6) throw new Error('لا يمكن حذف عميل لديه رصيد.');
     const invoices = this.db.query<{ c: number }>('SELECT COUNT(*) AS c FROM sales_invoices WHERE customer_id = ?', [id])[0]?.c ?? 0;
     if (invoices > 0) throw new Error('لا يمكن حذف عميل لديه فواتير. يمكن إيقاف استخدامه بدلًا من الحذف.');
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run('DELETE FROM customers WHERE id = ?', [id]);
       db.run(
         `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, old_values, new_values)
@@ -315,7 +316,7 @@ export class CustomerService {
     });
   }
 
-  public updateCustomer(id: string, updates: Partial<Customer> & { expectedVersion?: number }): Customer {
+  public async updateCustomer(id: string, updates: Partial<Customer> & { expectedVersion?: number }): Promise<Customer> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.customers.list.update');
     const existing = this.findCustomerById(id);
@@ -355,7 +356,7 @@ export class CustomerService {
       WHERE id = ?
     `;
 
-    return this.db.executeFinancialTransaction((sqliteDb) => {
+    return await this.db.executeDurableTransaction(async (sqliteDb) => {
       sqliteDb.run(sql, [
         updates.name ?? null, updates.phone ?? null, updates.phone2 ?? null,
         updates.email ?? null, updates.contactPerson ?? null, updates.website ?? null,
@@ -427,6 +428,7 @@ export class CustomerService {
         ) VALUES (?, ?, ?, ROUND(?*100), ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [paymentId, receiptNumber, customerId, amount, idempotencyKey || null, paymentType, today, register, shiftId || null, branchId, notes, actor.id, bankAccountId || null]);
       let unapplied = round2(amount);
+      const affectedInvoiceIds: string[] = [];
       const openInvoices = sqliteDb.query<any>(`SELECT id,paid_amount / 100.0 AS paid_amount,remaining_amount / 100.0 AS remaining_amount,total_amount / 100.0 AS total_amount FROM sales_invoices WHERE customer_id=? AND branch_id=? AND invoice_status!='VOID' AND date<=? AND remaining_amount>1 ORDER BY date,created_at,id`, [customerId, branchId, today]);
       for (const invoice of openInvoices) {
         if (unapplied <= 0.009) break;
@@ -438,6 +440,7 @@ export class CustomerService {
         const remainingAmount = round2(Math.max(0, Number(invoice.remainingAmount) - allocated));
         sqliteDb.run(`UPDATE sales_invoices SET paid_amount=ROUND(?*100),remaining_amount=ROUND(?*100),payment_status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`,
           [paidAmount, remainingAmount, remainingAmount <= 0 ? 'PAID' : paidAmount > 0 ? 'PARTIAL' : 'UNPAID', invoice.id]);
+        affectedInvoiceIds.push(invoice.id);
         unapplied = round2(unapplied - allocated);
       }
       // 2. Reduce customer debt balance
@@ -470,6 +473,11 @@ export class CustomerService {
         sqliteDb.run(`
           UPDATE cash_shifts SET total_customer_payments = total_customer_payments + ROUND(?*100) WHERE id = ?
         `, [amount, shiftId]);
+      }
+      const businessRecords = new BusinessRecordSyncService(sqliteDb);
+      businessRecords.capture(sqliteDb, 'customer_payment', paymentId, 'CREATE');
+      for (const invoiceId of affectedInvoiceIds) {
+        businessRecords.capture(sqliteDb, 'sales_invoice', invoiceId, 'UPDATE');
       }
 
       return {
@@ -549,6 +557,7 @@ export class CustomerService {
         ],
       });
       const allocations = db.query<any>(`SELECT sales_invoice_id,amount / 100.0 AS amount FROM customer_payment_allocations WHERE payment_id=?`, [paymentId]);
+      const affectedInvoiceIds: string[] = [];
       for (const allocation of allocations) {
         const invoice = db.query<any>('SELECT id,paid_amount / 100.0 AS paid_amount,total_amount / 100.0 AS total_amount,remaining_amount / 100.0 AS remaining_amount FROM sales_invoices WHERE id=?', [allocation.salesInvoiceId])[0];
         if (!invoice) continue;
@@ -556,8 +565,14 @@ export class CustomerService {
         const remaining = round2(Math.min(Number(invoice.totalAmount), Number(invoice.remainingAmount) + Number(allocation.amount)));
         db.run(`UPDATE sales_invoices SET paid_amount=ROUND(?*100),remaining_amount=ROUND(?*100),payment_status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`,
           [paid, remaining, remaining <= 0 ? 'PAID' : paid > 0 ? 'PARTIAL' : 'UNPAID', invoice.id]);
+        affectedInvoiceIds.push(invoice.id);
       }
       db.run('DELETE FROM customer_payments WHERE id = ?', [paymentId]);
+      const businessRecords = new BusinessRecordSyncService(db);
+      businessRecords.capture(db, 'customer_payment', paymentId, 'DELETE');
+      for (const invoiceId of affectedInvoiceIds) {
+        businessRecords.capture(db, 'sales_invoice', invoiceId, 'UPDATE');
+      }
       db.run(
         `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, old_values)
          VALUES (?, ?, ?, 'حذف سند تحصيل', 'CUSTOMERS', ?, ?)`,

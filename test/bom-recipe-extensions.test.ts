@@ -56,7 +56,7 @@ test('BOM stores substitute material and validity dates, and follows submit/appr
   const material = createProduct('BOM ext material');
   const substitute = createProduct('BOM ext substitute');
 
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: finished,
     name: 'Extended recipe',
     version: '2.0',
@@ -75,7 +75,7 @@ test('BOM stores substitute material and validity dates, and follows submit/appr
   assert.equal(pending.status, 'DRAFT');
   assert.equal(pending.approvalStatus, 'PENDING');
 
-  assert.throws(() => service.updateBom(bom.id, { name: 'should fail' }), /اعتماد/);
+  await assert.rejects(service.updateBom(bom.id, { name: 'should fail' }), /اعتماد/);
 
   const approved = service.approveBom(bom.id);
   assert.equal(approved.status, 'ACTIVE');
@@ -88,7 +88,7 @@ test('BOM stores substitute material and validity dates, and follows submit/appr
   assert.ok(Math.abs(line.quantity - 510) < 1e-6, '5 × 1.02 × 100 = 510');
 
   // Reject flow: duplicate the recipe, submit it, then reject back to DRAFT.
-  const copy = service.createBom({
+  const copy = await service.createBom({
     productId: finished,
     name: 'Rejected recipe',
     items: [{ componentProductId: material, quantity: 1 }],

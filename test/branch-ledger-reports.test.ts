@@ -113,8 +113,8 @@ test('financial statements only include assigned-branch ledger entries', async (
     assert.deepEqual(new CommissionService().getCommissions().map(commission => commission.id), ['com_ledger_a']);
     assert.deepEqual(new CommissionService().getStats('2037-05').pending, 1);
     assert.deepEqual(new CommissionService().getSalesReps().map(rep => rep.id), ['emp_ledger_a']);
-    assert.throws(
-      () => new CommissionService().setStatus('com_ledger_b', 'APPROVED'),
+    await assert.rejects(
+      new CommissionService().setStatus('com_ledger_b', 'APPROVED'),
       /ليس لديك صلاحية الوصول/
     );
     assert.deepEqual(EmployeeService.getAll().map(employee => employee.id), ['emp_ledger_a']);

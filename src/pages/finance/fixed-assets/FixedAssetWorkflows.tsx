@@ -116,12 +116,18 @@ export const FixedAssetWorkflows: React.FC<Props> = ({
   }, [branchId, service]);
   useEffect(() => {
     if (!campaignId) { setObservations([]); return; }
-    try {
-      setObservations(service.getFixedAssetCountObservations(campaignId));
-      setSnapshots(service.getFixedAssetCountSnapshots(campaignId));
-      setCountAudit(service.getFixedAssetCountAudit(campaignId));
-    }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر تحميل سجل الجرد.'); }
+    let cancelled = false;
+    void (async () => {
+      try {
+        setObservations(service.getFixedAssetCountObservations(campaignId));
+        const snapshotRows = await service.getFixedAssetCountSnapshots(campaignId);
+        if (cancelled) return;
+        setSnapshots(snapshotRows);
+        setCountAudit(service.getFixedAssetCountAudit(campaignId));
+      }
+      catch (cause) { if (!cancelled) setError(cause instanceof Error ? cause.message : 'تعذر تحميل سجل الجرد.'); }
+    })();
+    return () => { cancelled = true; };
   }, [campaignId, service]);
 
   const run = async (action: () => unknown, success: string) => {

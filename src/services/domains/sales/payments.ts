@@ -181,6 +181,10 @@ export function recordInvoicePaymentEntry(
         type: 'sync.capture',
         payload: { aggregateType: 'customer_payment', aggregateId: paymentId, data: { operation: 'CREATE' } },
       },
+      {
+        type: 'sync.capture',
+        payload: { aggregateType: 'sales_invoice', aggregateId: invoiceId, data: { operation: 'UPDATE' } },
+      },
     ];
     defaultEffectEngine.run({ db, actorId: actor.id, actorName: actor.fullName }, effects);
 
@@ -338,6 +342,7 @@ export function recordCustomerPaymentAllocationsEntry(
       db.run(`UPDATE sales_invoices SET paid_amount=ROUND(?*100),remaining_amount=ROUND(?*100),payment_status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`,
         [newPaid, remaining, remaining <= 0 ? 'PAID' : 'PARTIAL', allocation.invoiceId]);
       new BusinessRecordSyncService(db).capture(db, 'customer_payment', paymentId, 'CREATE');
+      new BusinessRecordSyncService(db).capture(db, 'sales_invoice', allocation.invoiceId, 'UPDATE');
       receipts.push(receiptNumber); total = round2(total + amount);
     }
     db.run(`UPDATE customers SET current_balance=current_balance-ROUND(?*100),updated_at=CURRENT_TIMESTAMP WHERE id=?`, [total, customerId]);
@@ -416,6 +421,7 @@ function reversePaymentGroup(ctx: SalesContext, payment: any, group: any[], acto
         `UPDATE sales_invoices SET paid_amount=ROUND(?*100),remaining_amount=ROUND(?*100),payment_status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`,
         [paid, remaining, remaining <= 0 ? 'PAID' : paid > 0 ? 'PARTIAL' : 'UNPAID', invoice.id]
       );
+      new BusinessRecordSyncService(db).capture(db, 'sales_invoice', invoice.id, 'UPDATE');
       db.run(`UPDATE customers SET current_balance=current_balance+ROUND(?*100),updated_at=CURRENT_TIMESTAMP WHERE id=?`, [value, invoice.customerId]);
       if (row.paymentType === 'CASH') {
         db.run(`UPDATE cash_registers SET current_balance=current_balance-ROUND(?*100) WHERE id=?`, [value, row.registerId || 'cr_main']);
@@ -428,6 +434,8 @@ function reversePaymentGroup(ctx: SalesContext, payment: any, group: any[], acto
       }
     }
     db.run(`DELETE FROM customer_payments WHERE payment_group_id=?`, [payment.paymentGroupId]);
+    const businessRecords = new BusinessRecordSyncService(db);
+    for (const row of group) businessRecords.capture(db, 'customer_payment', row.id, 'DELETE');
     db.run(
       `INSERT INTO audit_logs (id,user_id,user_name,action,module,record_id,old_values) VALUES (?,?,?,?,?,?,?)`,
       [`aud_${uuidv4().slice(0, 8)}`, actor.id, actor.fullName, 'عكس دفعة موزعة على فواتير', 'SALES',
@@ -464,6 +472,8 @@ function reverseSingleInvoicePayment(
        updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [newPaid, newRemaining, status, invoice.id]
     );
+    const businessRecords = new BusinessRecordSyncService(db);
+    businessRecords.capture(db, 'sales_invoice', invoice.id, 'UPDATE');
     db.run(
       `UPDATE customers SET current_balance = current_balance + ROUND(?*100), updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [amount, invoice.customerId]
@@ -478,6 +488,7 @@ function reverseSingleInvoicePayment(
       db.run(`UPDATE cash_shifts SET total_customer_payments = total_customer_payments - ROUND(?*100) WHERE id = ?`, [amount, payment.shiftId]);
     }
     db.run('DELETE FROM customer_payments WHERE id = ?', [paymentId]);
+    businessRecords.capture(db, 'customer_payment', paymentId, 'DELETE');
     db.run(
       `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, old_values, new_values)
        VALUES (?, ?, ?, 'حذف سند تحصيل', 'SALES', ?, ?, ?)`,

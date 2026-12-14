@@ -17,6 +17,8 @@ function normalizeConfig(input) {
     branchId: input.branchId,
     deviceId: input.deviceId,
     canManagePolicies: input.canManagePolicies === true,
+    canPublishHrData: input.canPublishHrData === true,
+    canReadHrData: input.canReadHrData === true,
   };
   createHttpSyncClient(config);
   return config;
@@ -30,6 +32,8 @@ function publicConfig(config) {
     branchId: config.branchId,
     deviceId: config.deviceId,
     canManagePolicies: config.canManagePolicies === true,
+    canPublishHrData: config.canPublishHrData === true,
+    canReadHrData: config.canReadHrData === true,
     tokenConfigured: true,
   };
 }

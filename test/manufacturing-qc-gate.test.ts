@@ -75,7 +75,7 @@ function seedStock(productId: string, qty: number): void {
 async function createRunningOrder(service: ManufacturingService, requiresQc: boolean): Promise<{ orderId: string; productId: string; componentId: string }> {
   const product = createProduct();
   const component = createProduct();
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: `QCG BOM ${requiresQc ? 'QC' : 'plain'}`,
     requiresFinalQc: requiresQc,
@@ -117,7 +117,7 @@ test('QC-gated BOM holds produced output out of sellable stock until FINAL accep
   assert.equal(Number(holds[0].quantityM2), 4);
 
   // FINAL inspection accepts the full held quantity → stock released.
-  const check = service.createQualityCheck({
+  const check = await service.createQualityCheck({
     productionOrderId: orderId,
     inspectionType: 'FINAL',
     result: 'PASS',
@@ -144,7 +144,7 @@ test('QC SCRAP consumes the hold without touching sellable stock', async () => {
   await service.completeOrder(orderId, 4);
   assert.equal(stockOf(productId), 0);
 
-  const check = service.createQualityCheck({
+  const check = await service.createQualityCheck({
     productionOrderId: orderId,
     inspectionType: 'FINAL',
     result: 'FAIL',
@@ -209,7 +209,7 @@ test('work center from another branch is rejected for a production order', async
   const service = new ManufacturingService();
   const product = createProduct();
   const component = createProduct();
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Branch BOM',
     items: [{ componentProductId: component, quantity: 1 }],

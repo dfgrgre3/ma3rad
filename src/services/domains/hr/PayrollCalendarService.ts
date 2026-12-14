@@ -77,16 +77,16 @@ export class PayrollCalendarService {
   }
 
   /** إنشاء أو تحديث حدث مالي في التقويم عند اعتماد دورة رواتب */
-  public ensureEventForRun(runId: string): { eventId: string; created: boolean } {
+  public async ensureEventForRun(runId: string): Promise<{ eventId: string; created: boolean }> {
     const actor = this.requireManage();
     const run = EmployeeService.getPayrollRunById(runId);
     this.branchAccess.requireBranchAccess(run.branchId, actor);
 
     // التحقق من وجود حدث مالي مرتبط بهذه الدورة
-    const existing = this.db.query<any>(`
+    const existing = (await this.db.queryAsync<any>(`
       SELECT id FROM financial_calendar_events
       WHERE branch_id = ? AND reference = ? AND event_type = 'PAYROLL'
-    `, [run.branchId, `PAYROLL_RUN:${runId}`])[0];
+    `, [run.branchId, `PAYROLL_RUN:${runId}`]))[0];
 
     const dueDate = localDateString(addLocalDays(new Date(`${run.period}-01`), 5)); // استحقاق بعد 5 أيام من بداية الشهر
     const expectedAmount = round2(run.items.reduce((s: number, i: PayrollRunItem) => s + i.netAmount, 0));
@@ -97,7 +97,7 @@ export class PayrollCalendarService {
 
     if (existing) {
       eventId = existing.id;
-      this.financeCalendar.saveEvent({
+      await this.financeCalendar.saveEvent({
         title: PAYROLL_EVENT_TITLE(run.period),
         eventType: 'PAYROLL',
         amount: expectedAmount,
@@ -114,7 +114,7 @@ export class PayrollCalendarService {
       }, eventId);
     } else {
       created = true;
-      eventId = this.financeCalendar.saveEvent({
+      eventId = await this.financeCalendar.saveEvent({
         title: PAYROLL_EVENT_TITLE(run.period),
         eventType: 'PAYROLL',
         amount: expectedAmount,
@@ -374,15 +374,15 @@ export class PayrollCalendarService {
   }
 
   /** تسجيل دفعة لحدث رواتب */
-  public recordPayment(input: {
+  public async recordPayment(input: {
     eventId: string;
     amount: number;
     paymentDate: string;
     reference?: string;
     notes?: string;
-  }): void {
+  }): Promise<void> {
     const _actor = this.requireManage();
-    this.financeCalendar.recordPayment({
+    await this.financeCalendar.recordPayment({
       eventId: input.eventId,
       amount: input.amount,
       paymentDate: input.paymentDate,
@@ -392,9 +392,9 @@ export class PayrollCalendarService {
   }
 
   /** إعادة جدولة تاريخ الاستحقاق لحدث رواتب */
-  public reschedule(eventId: string, dueDate: string): void {
+  public async reschedule(eventId: string, dueDate: string): Promise<void> {
     const _actor = this.requireManage();
-    this.financeCalendar.reschedule(eventId, dueDate);
+    await this.financeCalendar.reschedule(eventId, dueDate);
   }
 
   /** جلب خيارات الصرف (خزينة، حسابات بنكية) */

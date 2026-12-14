@@ -336,7 +336,7 @@ export class AuthServiceLogin extends AuthServiceSession {
   public static async loginAsync(username: string, passwordAttempt: string, twoFactorCode?: string): Promise<User> {
     const normalizedUsername = String(username || '').trim();
     const db = DatabaseManager.getInstance();
-    const userRows = db.query<any>(`SELECT * FROM users WHERE username = ? AND is_active = 1`, [normalizedUsername]);
+    const userRows = await db.queryAsync<any>(`SELECT * FROM users WHERE username = ? AND is_active = 1`, [normalizedUsername]);
 
     if (userRows.length === 0) {
       const platformUser = await PlatformStaffAuthService.login(normalizedUsername, passwordAttempt, twoFactorCode);

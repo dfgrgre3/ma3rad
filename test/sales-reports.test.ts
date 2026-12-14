@@ -47,7 +47,7 @@ test('sales reports net sales, profit and daily revenue against returns by retur
     [productId, productId, productId, 'Sales report return product']);
   db.run(`INSERT INTO warehouse_stock (id,warehouse_id,product_id,quantity_m2,reserved_m2)
     VALUES (?, 'wh_main', ?, 20, 0)`, [`stock_${productId}`, productId]);
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'Sales report return customer',
     phone: '0199000033',
     customerType: 'RETAIL',
@@ -181,7 +181,7 @@ test('product reports subtract the stored pre-tax return amounts by item', async
       VALUES (?, 'wh_main', ?, 20, 0)`, [`stock_${productId}`, productId]);
   }
 
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'Sales report tax allocation customer',
     phone: '0199000034',
     customerType: 'RETAIL',
@@ -244,7 +244,7 @@ test('branch performance subtracts returns and restores returned inventory cost 
     [productId, productId, productId, 'Branch performance return product']);
   db.run(`INSERT INTO warehouse_stock (id,warehouse_id,product_id,quantity_m2,reserved_m2)
     VALUES (?, 'wh_main', ?, 20, 0)`, [`stock_${productId}`, productId]);
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'Branch performance return customer',
     phone: '0199000035',
     customerType: 'RETAIL',
@@ -295,7 +295,7 @@ test('historical return reconciliation requires verified values and leaves histo
     [productId, productId, productId, 'Historical return reconcile product']);
   db.run(`INSERT INTO warehouse_stock (id,warehouse_id,product_id,quantity_m2,reserved_m2)
     VALUES (?, 'wh_main', ?, 10, 0)`, [`stock_${productId}`, productId]);
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'Historical return reconciliation customer',
     phone: '0199000045',
     customerType: 'RETAIL',
@@ -459,7 +459,7 @@ test('report-center operation reports open without SQL branch scope errors', asy
     [productId, productId, productId, 'Operations report product']);
   db.run(`INSERT INTO warehouse_stock (id,warehouse_id,product_id,quantity_m2,reserved_m2)
     VALUES (?, 'wh_main', ?, 50, 0)`, [`stock_${productId}`, productId]);
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'Operations report customer',
     phone: '0199000099',
     customerType: 'RETAIL',
@@ -491,7 +491,7 @@ test('report-center cash and sales-rep reports use current tables and check perm
   ReportCenterService.clearCache();
   const params = { from: '2000-01-01', to: '2099-12-31' };
 
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'Historical aging report customer',
     phone: '0199000088',
     customerType: 'RETAIL',

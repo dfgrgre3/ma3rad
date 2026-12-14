@@ -5,6 +5,7 @@ import { createFreshAfterRecovery, initializeDatabase } from './databaseManager/
 import {
   exportDatabaseAsync,
   execAsync,
+  execRawAsync,
   importDatabaseAsync,
   queryAsync,
   runAsync,
@@ -128,6 +129,14 @@ export class DatabaseManager {
   // Serializes snapshot exports so a slow worker export can never be overtaken
   // by a newer one and write an older snapshot to disk last.
   private saveChain: Promise<void> = Promise.resolve();
+  // Main-process backend (electron/mainDatabase.js): when true the live
+  // database is owned by the Electron main process and `db` is a facade over
+  // IPC instead of a renderer sql.js Database; scratch/candidate copies run
+  // on scratch connections in the same engine, so sql.js is never loaded.
+  // Kill switch: localStorage `ceramisys:db-backend=sqljs`.
+  private mainBackend = false;
+  private mainDbLoadedFromFile = false;
+  private mainDbTransport: any = null;
 
   private constructor() {}
 
@@ -252,6 +261,11 @@ export class DatabaseManager {
     return getPersistenceStatus(this);
   }
 
+  /** Where the live database executes: main process or renderer sql.js. */
+  public getDatabaseBackend(): 'main-process' | 'renderer-sqljs' {
+    return (this as unknown as { mainBackend: boolean }).mainBackend ? 'main-process' : 'renderer-sqljs';
+  }
+
   public getDatabase(): Database {
     return getDatabase(this);
   }
@@ -316,6 +330,17 @@ export class DatabaseManager {
    */
   public async execAsync(sql: string): Promise<void> {
     return execAsync(this, sql);
+  }
+
+  /**
+   * قراءة خام غير متزامنة: مجموعات نتائج بنفس شكل sql.js `exec` دون احتسابها
+   * كطفرة. تُستخدم للقراءات الثقيلة (لوحات المعلومات/التقارير) بدلاً من `sendSync`.
+   */
+  public async execRawAsync(
+    sql: string,
+    params: unknown[] = [],
+  ): Promise<Array<{ columns: string[]; values: unknown[][] }>> {
+    return execRawAsync(this, sql, params);
   }
 
   /**

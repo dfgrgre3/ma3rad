@@ -38,6 +38,7 @@ export const TenantApiTab: React.FC<{
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [name, setName] = React.useState('');
   const [expiresInDays, setExpiresInDays] = React.useState('');
+  const [accessProfile, setAccessProfile] = React.useState<'read' | 'hr_write' | 'hr_read'>('read');
   const [creating, setCreating] = React.useState(false);
   const [created, setCreated] = React.useState<CreatedKey | null>(null);
   const [copied, setCopied] = React.useState<string | null>(null);
@@ -84,12 +85,13 @@ export const TenantApiTab: React.FC<{
     try {
       const result = (await centralPlatformClient.createTenantApiKey(tenant.id, {
         name: trimmed,
-        scopes: ['read'],
+        scopes: accessProfile === 'read' ? ['read'] : ['read', accessProfile],
         expiresInDays: days,
       })) as CreatedKey;
       setCreated(result);
       setName('');
       setExpiresInDays('');
+      setAccessProfile('read');
       toast.success('تم إنشاء مفتاح API', 'انسخ المفتاح الآن — لن يظهر مرة أخرى');
       await load();
     } catch (err) {
@@ -149,6 +151,17 @@ export const TenantApiTab: React.FC<{
               className={inputClass}
             />
           </Field>
+          <Field label="نطاق المفتاح" className="w-56">
+            <select
+              value={accessProfile}
+              onChange={(event) => setAccessProfile(event.target.value as 'read' | 'hr_write' | 'hr_read')}
+              className={inputClass}
+            >
+              <option value="read">قراءة عامة فقط</option>
+              <option value="hr_write">جهاز فرع: إرسال بيانات HR للمركز</option>
+              <option value="hr_read">مقرّ مخوّل: قراءة بيانات HR الحساسة</option>
+            </select>
+          </Field>
           <Field label="صلاحية بالأيام (اختياري)" className="w-40">
             <input
               value={expiresInDays}
@@ -161,6 +174,11 @@ export const TenantApiTab: React.FC<{
           <Button variant="primary" size="sm" onClick={create} loading={creating} disabled={!name.trim()} leadingIcon={<Plus className="h-3.5 w-3.5" />}>
             إنشاء مفتاح
           </Button>
+          {accessProfile !== 'read' && (
+            <p className="basis-full text-[10.5px] text-warning">
+              استخدم مفتاحاً منفصلاً لكل دور، ولا تشارك مفتاح قراءة HR مع أجهزة الفروع.
+            </p>
+          )}
         </div>
       )}
 

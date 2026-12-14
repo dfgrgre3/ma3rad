@@ -11,13 +11,13 @@ import { InventoryServicePart09 } from './InventoryServicePart09';
 import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export class InventoryServicePart10 extends InventoryServicePart09 {
-public receiveTransfer(transferId: string, receipts: Array<{
+public async receiveTransfer(transferId: string, receipts: Array<{
     itemId: string;
     receivedM2: number;
     lostM2?: number;
     damagedM2?: number;
     notes?: string;
-  }>, options: { idempotencyKey?: string; notes?: string } = {}): { receiptId: string; replayed: boolean } {
+  }>, options: { idempotencyKey?: string; notes?: string } = {}): Promise<{ receiptId: string; replayed: boolean }> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'inventory.transfer.receive');
@@ -28,7 +28,7 @@ public receiveTransfer(transferId: string, receipts: Array<{
     const idempotencyKey = options.idempotencyKey?.trim() || `RECEIVE:${uuidv4()}`;
     const payloadJson = JSON.stringify(receipts);
 
-    return this.db.executeFinancialTransaction((txDb) => {
+    return await this.db.executeDurableTransaction(async (txDb) => {
       const transfer = txDb.query<any>(`SELECT * FROM stock_transfers WHERE id = ?`, [transferId])[0];
       if (!transfer) throw new Error('طلب التحويل غير موجود.');
       this.requireTransferWarehouseAuthorization(transferId, actor, 'destination');

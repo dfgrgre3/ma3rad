@@ -120,7 +120,7 @@ public deleteLead(id: string): void {
     });
   }
 
-  public convertLeadToCustomer(id: string): { customerId: string } {
+  public async convertLeadToCustomer(id: string): Promise<{ customerId: string }> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.crm.leads.update');
     PermissionService.require(actor, 'customers.create');
@@ -129,7 +129,7 @@ public deleteLead(id: string): void {
     if (lead.convertedCustomerId) return { customerId: lead.convertedCustomerId };
 
     const customerService = new CustomerService();
-    const customer = customerService.createCustomer({
+    const customer = await customerService.createCustomer({
       code: `CUST-${Date.now().toString().slice(-6)}`,
       name: lead.name,
       phone: lead.phone,

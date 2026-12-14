@@ -73,7 +73,7 @@ test('production cost report values consumed materials and actual labor', async 
   setCostPrice(component, 10); // 10.00 per unit
   setCostPrice(product, 25);
 
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Costed BOM',
     items: [{ componentProductId: component, quantity: 2 }],
@@ -120,7 +120,7 @@ test('capacity plan reports planned load per work center', async () => {
 
   const product = createProduct('Capacity product');
   const component = createProduct('Capacity component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Capacity BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -163,7 +163,7 @@ test('sales order items become linked production orders once', async () => {
 
   const product = createProduct('Made-to-order good');
   const component = createProduct('MTO component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'MTO BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -190,7 +190,7 @@ test('sales order items become linked production orders once', async () => {
   assert.equal(candidate.customerName, 'MFG Customer');
   assert.equal(candidate.bomId, bom.id);
 
-  const order = service.createProductionOrderFromSalesItem('oi_mfgc', { priority: 'HIGH' });
+  const order = await service.createProductionOrderFromSalesItem('oi_mfgc', { priority: 'HIGH' });
   assert.equal(order.status, 'PLANNED');
   assert.equal(order.salesOrderId, 'ord_mfgc');
   assert.equal(order.orderItemId, 'oi_mfgc');
@@ -204,11 +204,11 @@ test('sales order items become linked production orders once', async () => {
   assert.ok(!after.some((row) => row.orderItemId === 'oi_mfgc'));
 
   // A second production order for the same item is rejected.
-  assert.throws(() => service.createProductionOrderFromSalesItem('oi_mfgc'), /مرتبط/);
+  await assert.rejects(service.createProductionOrderFromSalesItem('oi_mfgc'), /مرتبط/);
 
   // Cancelling the linked order frees the item for a new production order.
   await service.cancelOrder(order.id);
-  const replacement = service.createProductionOrderFromSalesItem('oi_mfgc');
+  const replacement = await service.createProductionOrderFromSalesItem('oi_mfgc');
   assert.equal(replacement.status, 'PLANNED');
   assert.notEqual(replacement.id, order.id);
 });
@@ -220,7 +220,7 @@ test('sales order status follows production progress', async () => {
 
   const product = createProduct('Synced good');
   const component = createProduct('Synced component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Sync BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -243,7 +243,7 @@ test('sales order status follows production progress', async () => {
   const readStatus = () => db.query<{ status: string }>(`SELECT status FROM orders WHERE id = 'ord_mfgs'`)[0].status;
 
   // Planning production moves the sales order to PROCESSING.
-  const order = service.createProductionOrderFromSalesItem('oi_mfgs');
+  const order = await service.createProductionOrderFromSalesItem('oi_mfgs');
   assert.equal(readStatus(), 'PROCESSING');
 
   let progress = service.getSalesOrderProductionProgress('ord_mfgs');
@@ -276,7 +276,7 @@ test('quality scrap posts a write-off ledger entry and reduces stock', async () 
   const product = createProduct('Scrap good');
   const component = createProduct('Scrap component');
   setCostPrice(product, 40);
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Scrap BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -299,7 +299,7 @@ test('quality scrap posts a write-off ledger entry and reduces stock', async () 
   )[0];
   assert.equal(Number(stockBefore.quantityM2), 4);
 
-  const check = service.createQualityCheck({
+  const check = await service.createQualityCheck({
     productionOrderId: order.id,
     inspectionType: 'FINAL',
     result: 'FAIL',
@@ -339,7 +339,7 @@ test('manufacturing analytics report efficiency, variance and monthly output', a
 
   const product = createProduct('Analytics good');
   const component = createProduct('Analytics component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Analytics BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -417,7 +417,7 @@ test('BOM estimated cost rolls up component prices', async () => {
   setCostPrice(componentA, 10);
   setCostPrice(componentB, 5);
 
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Estimated BOM',
     items: [
@@ -443,7 +443,7 @@ test('material shortages report remaining need vs available stock', async () => 
 
   const product = createProduct('Shortage good');
   const component = createProduct('Shortage component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Shortage BOM',
     items: [{ componentProductId: component, quantity: 3 }],
@@ -497,7 +497,7 @@ test('production floor reports live order progress', async () => {
   const product = createProduct('Floor good');
   const component = createProduct('Floor component');
   const wc = service.createWorkCenter({ code: 'WC-FLOOR', name: 'Floor WC', capacityPerDay: 8 });
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Floor BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -537,7 +537,7 @@ test('BOM stock alerts flag critical components of active BOMs', async () => {
   const healthy = createProduct('Alert healthy');
   db.run(`UPDATE products SET reorder_point = 10 WHERE id = ?`, [critical]);
 
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Alert BOM',
     items: [
@@ -578,7 +578,7 @@ test('purchase suggestions aggregate shortages and create purchase requests', as
   const product = createProduct('PR good');
   const component = createProduct('PR component');
   setCostPrice(component, 7);
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'PR BOM',
     items: [{ componentProductId: component, quantity: 2 }],
@@ -632,7 +632,7 @@ test('executive command centre exposes manufacturing KPIs and drilldown', async 
   const { executiveCommandService } = await import('../src/services/domains/dashboard/ExecutiveCommandService.ts');
 
   const product = createProduct('Exec good');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Exec BOM',
     items: [{ componentProductId: createProduct('Exec component'), quantity: 1 }],
@@ -657,7 +657,7 @@ test('production schedule queues operations per work center capacity', async () 
   const service = new ManufacturingService();
 
   const product = createProduct('Sched good');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Sched BOM',
     items: [{ componentProductId: createProduct('Sched component'), quantity: 1 }],
@@ -694,7 +694,7 @@ test('production issue and receipt post automatic WIP ledger transfers', async (
   const component = createProduct('Ledger component');
   setCostPrice(component, 10);
   setCostPrice(product, 30);
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Ledger BOM',
     items: [{ componentProductId: component, quantity: 2 }],
@@ -746,7 +746,7 @@ test('order cost exposes standard cost, labor split and variance', async () => {
   const product = createProduct('Variance good');
   const component = createProduct('Variance component');
   setCostPrice(component, 10);
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Variance BOM',
     items: [{ componentProductId: component, quantity: 2 }],
@@ -786,7 +786,7 @@ test('MPS entries feed the weekly time-phased MRP', async () => {
   const product = createProduct('MPS good');
   const component = createProduct('MPS component');
   setCostPrice(component, 5);
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'MPS BOM',
     items: [{ componentProductId: component, quantity: 4 }],
@@ -829,7 +829,7 @@ test('lot genealogy traces finished batches back to suppliers', async () => {
   const product = createProduct('Trace good');
   const component = createProduct('Trace component');
   setCostPrice(component, 10);
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Trace BOM',
     items: [{ componentProductId: component, quantity: 2 }],

@@ -102,9 +102,9 @@ test('order readiness follows the kitchen and can be handed over', async () => {
   assert.throws(() => restaurant.setOrderReadyStatus(o.id, 'READY'), /قبل انتهاء تحضير/);
 
   const id = o.items[0].id;
-  restaurant.updateKitchenStatus(id, 'PREPARING');
+  await await restaurant.updateKitchenStatus(id, 'PREPARING');
   assert.equal(restaurant.getOrder(o.id)!.typeDetails.readyStatus, 'PREPARING');
-  const ready = restaurant.updateKitchenStatus(id, 'READY');
+  const ready = await await restaurant.updateKitchenStatus(id, 'READY');
   assert.equal(ready.typeDetails.readyStatus, 'READY');
 
   // a new line sent after readiness puts the order back to preparing
@@ -112,8 +112,8 @@ test('order readiness follows the kitchen and can be handed over', async () => {
   assert.equal(more.typeDetails.readyStatus, 'PREPARING');
 
   const newId = more.items.find((i) => i.kitchenStatus === 'NEW')!.id;
-  restaurant.updateKitchenStatus(newId, 'PREPARING');
-  restaurant.updateKitchenStatus(newId, 'READY');
+  await await restaurant.updateKitchenStatus(newId, 'PREPARING');
+  await await restaurant.updateKitchenStatus(newId, 'READY');
   assert.equal(restaurant.getOrder(o.id)!.typeDetails.readyStatus, 'READY');
   assert.equal(restaurant.setOrderReadyStatus(o.id, 'HANDED_OVER').typeDetails.readyStatus, 'HANDED_OVER');
 });
@@ -346,16 +346,16 @@ test('discount policy: reason and one-discount-type rules are enforced when bill
   const restaurant = new RestaurantService();
   const menu = new RestaurantMenuService();
   const item = menu.getMenuItems().find((m) => m.productId === 'prod_ot')!;
-  const make = () => {
+  const make = async () => {
     const o = restaurant.createOrder({ serviceMode: 'COUNTER', customerId: 'cus_ot', warehouseId: 'wh_main', items: [{ productId: 'prod_ot', menuItemId: item.id, quantity: 1 }] });
-    for (const i of o.items) { restaurant.updateKitchenStatus(i.id, 'PREPARING'); restaurant.updateKitchenStatus(i.id, 'READY'); restaurant.updateKitchenStatus(i.id, 'SERVED'); }
+    for (const i of o.items) { await restaurant.updateKitchenStatus(i.id, 'PREPARING'); await restaurant.updateKitchenStatus(i.id, 'READY'); await restaurant.updateKitchenStatus(i.id, 'SERVED'); }
     return o;
   };
   assert.deepEqual(restaurantSettingsService.getDiscountPolicy(), { roleMaxPct: {}, allowStacking: false, requireReason: false, presets: [] });
   restaurantSettingsService.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.discountPolicy, { requireReason: true }, ['restaurant.settings.manage', 'restaurant.manage']);
   try {
     assert.equal(restaurantSettingsService.getDiscountPolicy().requireReason, true);
-    const o = make();
+    const o = await make();
     await assert.rejects(restaurant.billOrder(o.id, 'CASH', { discountMinor: 100 }), /سبب الخصم/);
     await assert.rejects(restaurant.billOrder(o.id, 'CASH', { discountMinor: 100, discountReason: 'ضيافة', couponCode: 'ANY' }), /الجمع بين الخصم/);
   } finally {
@@ -423,7 +423,7 @@ test('billOrder applies ordered tax rules and stores the per-tax breakdown', asy
   }, perms);
   try {
     const o = restaurant.createOrder({ serviceMode: 'DINE_IN', customerId: 'cus_ot', warehouseId: 'wh_main', items: [{ productId: 'prod_ot', menuItemId: item.id, quantity: 1 }] });
-    for (const i of o.items) { restaurant.updateKitchenStatus(i.id, 'PREPARING'); restaurant.updateKitchenStatus(i.id, 'READY'); restaurant.updateKitchenStatus(i.id, 'SERVED'); }
+    for (const i of o.items) { await restaurant.updateKitchenStatus(i.id, 'PREPARING'); await restaurant.updateKitchenStatus(i.id, 'READY'); await restaurant.updateKitchenStatus(i.id, 'SERVED'); }
     const net = o.items.reduce((s, i) => s + i.lineTotal, 0);
     const service = Math.round(net * 10) / 100; // 10% service charge
     const invoice = await restaurant.billOrder(o.id, 'CASH', { taxPercentage: 14, serviceChargeMinor: Math.round(service * 100) });
@@ -449,7 +449,7 @@ test('loyalty points redeemed on a bill that fails before the invoice exists are
   engagement.adjustPoints('cus_ot', 500, 'EARN', 'اختبار');
   const before = engagement.getLoyaltyBalance('cus_ot');
   const o = restaurant.createOrder({ serviceMode: 'COUNTER', customerId: 'cus_ot', warehouseId: 'wh_main', items: [{ productId: 'prod_ot', menuItemId: item.id, quantity: 1 }] });
-  for (const i of o.items) { restaurant.updateKitchenStatus(i.id, 'PREPARING'); restaurant.updateKitchenStatus(i.id, 'READY'); restaurant.updateKitchenStatus(i.id, 'SERVED'); }
+  for (const i of o.items) { await restaurant.updateKitchenStatus(i.id, 'PREPARING'); await restaurant.updateKitchenStatus(i.id, 'READY'); await restaurant.updateKitchenStatus(i.id, 'SERVED'); }
   // Tips are disabled by default → the bill fails after the points were redeemed.
   await assert.rejects(restaurant.billOrder(o.id, 'CASH', { loyaltyRedemption: { points: 100 }, tipAmount: 5 }), /الإكرامية/);
   assert.equal(engagement.getLoyaltyBalance('cus_ot'), before);
@@ -466,20 +466,20 @@ test('gift card redemption is part of the bill: balance drops with the invoice, 
   const restaurant = new RestaurantService();
   const item = new RestaurantMenuService().getMenuItems().find((m) => m.productId === 'prod_ot')!;
   const card = restaurant.issueGiftCard({ amount: 40, method: 'CARD' });
-  const make = () => {
+  const make = async () => {
     const o = restaurant.createOrder({ serviceMode: 'COUNTER', customerId: 'cus_ot', warehouseId: 'wh_main', items: [{ productId: 'prod_ot', menuItemId: item.id, quantity: 1 }] });
-    for (const i of o.items) { restaurant.updateKitchenStatus(i.id, 'PREPARING'); restaurant.updateKitchenStatus(i.id, 'READY'); restaurant.updateKitchenStatus(i.id, 'SERVED'); }
+    for (const i of o.items) { await restaurant.updateKitchenStatus(i.id, 'PREPARING'); await restaurant.updateKitchenStatus(i.id, 'READY'); await restaurant.updateKitchenStatus(i.id, 'SERVED'); }
     return o;
   };
   const gift = { code: card.code, amount: 30 };
   const legs = [{ method: 'WALLET' as const, amount: 30, reference: `GC:${card.code}` }, { method: 'CASH' as const, amount: 30 }];
 
   // A failing bill (tips disabled) must not consume the card.
-  const bad = make();
+  const bad = await make();
   await assert.rejects(restaurant.billOrder(bad.id, 'MIXED', { giftCard: gift, payments: legs, tipAmount: 5 }), /الإكرامية/);
   assert.equal(restaurant.lookupGiftCard(card.code)!.balance, 40);
 
-  const ok = make();
+  const ok = await make();
   const invoice = await restaurant.billOrder(ok.id, 'MIXED', { giftCard: gift, payments: legs });
   assert.ok(invoice.id);
   assert.equal(restaurant.lookupGiftCard(card.code)!.balance, 10);

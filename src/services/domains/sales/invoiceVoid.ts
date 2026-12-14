@@ -393,13 +393,21 @@ export function voidSalesInvoice(
     }
     if (inv.orderId) {
       const orderDeposits = sqliteDb.query<{ amount: number }>('SELECT COALESCE(SUM(amount) / 100.0, 0) AS amount FROM order_deposits WHERE order_id = ?', [inv.orderId])[0]?.amount ?? 0;
+      const depositPaymentIds = sqliteDb.query<{ id: string }>(
+        'SELECT receipt_id AS id FROM order_deposits WHERE order_id = ? AND invoice_id = ?',
+        [inv.orderId, invoiceId]
+      );
       sqliteDb.run('UPDATE order_deposits SET invoice_id = NULL WHERE invoice_id = ?', [invoiceId]);
       sqliteDb.run('UPDATE customer_payments SET invoice_id = NULL WHERE id IN (SELECT receipt_id FROM order_deposits WHERE order_id = ?)', [inv.orderId]);
       sqliteDb.run(`UPDATE orders SET status = CASE WHEN delivery_status = 'PENDING' THEN 'CONFIRMED' ELSE 'PARTIAL' END,
         billing_status = 'NOT_INVOICED', paid_amount = ROUND(?*100), remaining_amount = MAX(0, total_amount - ROUND(?*100)),
         financial_status = CASE WHEN ROUND(?*100) >= total_amount - 1 THEN 'PAID' WHEN ROUND(?*100) > 0 THEN 'PARTIAL' ELSE 'UNPAID' END
         WHERE invoice_id = ?`, [orderDeposits, orderDeposits, orderDeposits, orderDeposits, invoiceId]);
-      new BusinessRecordSyncService(sqliteDb).capture(sqliteDb, 'sales_order', inv.orderId, 'UPDATE');
+      const businessRecords = new BusinessRecordSyncService(sqliteDb);
+      for (const payment of depositPaymentIds) {
+        businessRecords.capture(sqliteDb, 'customer_payment', payment.id, 'UPDATE');
+      }
+      businessRecords.capture(sqliteDb, 'sales_order', inv.orderId, 'UPDATE');
     }
 
     if (resolvedApprovalId) {

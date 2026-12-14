@@ -28,6 +28,10 @@ export const SUPPORTED_SYNC_ENTITIES = [
   { entityType: 'purchase_order', label: 'طلبات الشراء (نسخ تقارير)' },
   { entityType: 'inventory_transaction', label: 'حركة مخزون (نسخ تقارير)' },
   { entityType: 'stock_adjustment', label: 'تعديل رصيد مخزون (نسخ تقارير)' },
+  { entityType: 'hr_employee', label: 'ملفات الموظفين (بيانات مركزية حساسة)' },
+  { entityType: 'hr_attendance', label: 'سجلات الحضور اليومية (بيانات مركزية حساسة)' },
+  { entityType: 'hr_attendance_period', label: 'فترات حضور الموظفين (بيانات مركزية حساسة)' },
+  { entityType: 'hr_payroll_run', label: 'دورات الرواتب (بيانات مركزية حساسة)' },
   { entityType: 'customization_override', label: 'المصطلحات والنصوص المخصصة' },
   { entityType: 'custom_page', label: 'الصفحات المخصصة' },
   // Restaurant chain master data (managed by head office, see RestaurantChainSyncService)
@@ -54,7 +58,8 @@ export const SUPPORTED_SYNC_ENTITIES = [
 
 /**
  * Coverage boundary — intentionally NOT synchronized:
- *  - HR/payroll (employees, attendance, payroll, leave, contracts, recruitment)
+ *  - HR leave, contracts, recruitment, and other HR records outside the
+ *    explicitly modeled employee, attendance, and payroll projections.
  *  - General ledger & finance internals (journal entries, fiscal periods,
  *    budgets, assets) — financial truth stays branch-local; only business
  *    documents (invoices, payments, expenses, stock docs) replicate.
@@ -91,8 +96,22 @@ const REMOTE_BUSINESS_RECORD_TYPES = new Set([
   'customer_payment',
   'supplier_payment',
   'stock_transfer', 'inventory_transaction', 'stock_adjustment', 'expense',
+  'hr_employee', 'hr_attendance', 'hr_attendance_period', 'hr_payroll_run',
 ]);
-type PolicyIdentity = { tenantId: string; branchId: string; deviceId: string; canManagePolicies: boolean };
+export const CENTRAL_ONLY_HR_ENTITY_TYPES = new Set([
+  'hr_employee',
+  'hr_attendance',
+  'hr_attendance_period',
+  'hr_payroll_run',
+]);
+type PolicyIdentity = {
+  tenantId: string;
+  branchId: string;
+  deviceId: string;
+  canManagePolicies: boolean;
+  canPublishHrData?: boolean;
+  canReadHrData?: boolean;
+};
 
 export class SyncPolicyService {
   private static identity: PolicyIdentity | null = null;
@@ -109,7 +128,7 @@ export class SyncPolicyService {
   static configureIdentity(identity: PolicyIdentity | null): void {
     if (identity) {
       for (const [field, value] of Object.entries(identity)) {
-        if (field === 'canManagePolicies') continue;
+        if (field === 'canManagePolicies' || field === 'canPublishHrData' || field === 'canReadHrData') continue;
         if (typeof value !== 'string' || value.trim().length === 0) {
           throw new TypeError(`Sync policy ${field} must be a non-empty string`);
         }
@@ -207,6 +226,9 @@ export class SyncPolicyService {
     if (input.dataScope !== 'TENANT' && input.dataScope !== 'BRANCH') {
       throw new TypeError('Synchronization data scope must be TENANT or BRANCH');
     }
+    if (CENTRAL_ONLY_HR_ENTITY_TYPES.has(entityType) && input.dataScope !== 'TENANT') {
+      throw new Error('HR operational data must use tenant scope and the central-only reader channel.');
+    }
     const identity = SyncPolicyService.identity;
     if (!identity?.canManagePolicies) {
       throw new Error('Only the configured head-office device can change organization-wide sync policies.');
@@ -280,6 +302,8 @@ export class SyncPolicyService {
 
   canSend(entityType: string): boolean {
     if (!SUPPORTED_ENTITY_TYPES.has(entityType)) return false;
+    if (CENTRAL_ONLY_HR_ENTITY_TYPES.has(entityType) &&
+        SyncPolicyService.identity?.canPublishHrData !== true) return false;
     const policy = this.get(entityType);
     return policy.enabled && policy.outboundEnabled &&
       (policy.managedByHeadOffice || SyncPolicyService.isPolicyAuthority());
@@ -287,6 +311,8 @@ export class SyncPolicyService {
 
   canReceive(entityType: string): boolean {
     if (!SUPPORTED_ENTITY_TYPES.has(entityType)) return false;
+    if (CENTRAL_ONLY_HR_ENTITY_TYPES.has(entityType) &&
+        SyncPolicyService.identity?.canReadHrData !== true) return false;
     const policy = this.get(entityType);
     return policy.enabled && policy.inboundEnabled &&
       (policy.managedByHeadOffice || SyncPolicyService.isPolicyAuthority());
@@ -303,8 +329,44 @@ export class SyncPolicyService {
     return published;
   }
 
-  registerHandler(dispatcher: EventDispatcher): void {
-    dispatcher.register('sync_policy', (event) => this.applyRemote(event));
+  registerHandler(
+    dispatcher: EventDispatcher,
+    handlePublicationRollback?: (event: SyncEvent) => void
+  ): void {
+    dispatcher.register('sync_policy', (event) => {
+      const envelope = event.payload as { publicationRollback?: { publicationId?: unknown } } | null;
+      if (envelope?.publicationRollback !== undefined) {
+        const identity = SyncPolicyService.identity;
+        const publicationId = envelope.publicationRollback.publicationId;
+        if (!identity || event.tenantId !== identity.tenantId || event.dataScope !== 'TENANT' ||
+            event.operationType !== 'UPSERT' || typeof publicationId !== 'string' ||
+            event.entityId !== `rollback:${publicationId}` || !handlePublicationRollback) {
+          throw new Error('Incoming publication rollback is invalid or unauthorized');
+        }
+        const currentVersion = this.db.query<{ entityVersion: number }>(
+          `SELECT entity_version AS entityVersion FROM sync_entity_versions
+           WHERE tenant_id=? AND entity_type='sync_policy' AND entity_id=?`,
+          [event.tenantId, event.entityId]
+        )[0]?.entityVersion ?? 0;
+        if (event.entityVersion <= currentVersion) {
+          this.inbox.markApplied(event.eventId);
+          return;
+        }
+        handlePublicationRollback(event);
+        this.db.run(
+          `INSERT INTO sync_entity_versions
+            (tenant_id, entity_type, entity_id, entity_version, source_branch_id, updated_at)
+           VALUES (?, 'sync_policy', ?, ?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(tenant_id, entity_type, entity_id) DO UPDATE SET
+             entity_version=excluded.entity_version, source_branch_id=excluded.source_branch_id,
+             updated_at=CURRENT_TIMESTAMP`,
+          [event.tenantId, event.entityId, event.entityVersion, event.branchId]
+        );
+        this.inbox.markApplied(event.eventId);
+        return;
+      }
+      this.applyRemote(event);
+    });
   }
 
   recordRemote(transaction: DatabaseManager, event: SyncEvent): void {
@@ -318,6 +380,40 @@ export class SyncPolicyService {
     const serialized = JSON.stringify(event.payload);
     if (new TextEncoder().encode(serialized).length > 1024 * 1024) {
       throw new Error('Remote business record exceeds the maximum snapshot size');
+    }
+    const publicationId = event.payload && typeof event.payload === 'object'
+      ? (event.payload as { __syncPublicationId?: unknown }).__syncPublicationId
+      : undefined;
+    if (publicationId !== undefined &&
+        (typeof publicationId !== 'string' || publicationId.length > 128)) {
+      throw new Error('Invalid bootstrap publication identifier');
+    }
+    if (typeof publicationId === 'string') {
+      const previous = transaction.query<{
+        entityVersion: number;
+        latestEventId: string;
+        payload: string;
+      }>(
+        `SELECT entity_version AS entityVersion, latest_event_id AS latestEventId, payload
+         FROM sync_remote_entities
+         WHERE tenant_id=? AND source_branch_id=? AND entity_type=? AND entity_id=?`,
+        [identity.tenantId, event.branchId, event.entityType, event.entityId]
+      )[0];
+      if (!previous || event.entityVersion > previous.entityVersion) {
+        transaction.run(
+          `INSERT INTO sync_publication_preimages
+            (tenant_id, branch_id, source_branch_id, publication_id, entity_type, entity_id,
+             published_version, previous_version, previous_event_id, previous_payload, record_kind)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PROJECTION')
+           ON CONFLICT(tenant_id, branch_id, publication_id, entity_type, entity_id, record_kind)
+           DO UPDATE SET published_version=excluded.published_version`,
+          [
+            identity.tenantId, identity.branchId, event.branchId, publicationId,
+            event.entityType, event.entityId, event.entityVersion,
+            previous?.entityVersion ?? null, previous?.latestEventId ?? null, previous?.payload ?? null,
+          ]
+        );
+      }
     }
     transaction.run(
       `INSERT INTO sync_remote_records
@@ -356,6 +452,9 @@ export class SyncPolicyService {
         typeof policy.outboundEnabled !== 'boolean' || typeof policy.inboundEnabled !== 'boolean' ||
         (policy.dataScope !== 'TENANT' && policy.dataScope !== 'BRANCH')) {
       throw new Error('Incoming organization sync policy fields are invalid');
+    }
+    if (CENTRAL_ONLY_HR_ENTITY_TYPES.has(entityType) && policy.dataScope !== 'TENANT') {
+      throw new Error('Incoming HR sync policy must use tenant scope for the central-only reader channel.');
     }
 
     this.db.executeTransaction((transaction) => {

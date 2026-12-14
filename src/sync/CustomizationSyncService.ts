@@ -5,7 +5,14 @@ import { CustomizationService } from '../services/domains/config/CustomizationSe
 import type { SyncEvent, SyncOperation } from '../types/sync/index.ts';
 import type { EventDispatcher } from './PullChangesService.ts';
 
-type SyncIdentity = { tenantId: string; branchId: string; deviceId: string };
+type SyncIdentity = {
+  tenantId: string;
+  branchId: string;
+  deviceId: string;
+  canManagePolicies?: boolean;
+  canPublishHrData?: boolean;
+  canReadHrData?: boolean;
+};
 type CustomizationEntityType = 'customization_override' | 'custom_page';
 
 const ENTITY_TYPES: readonly CustomizationEntityType[] = ['customization_override', 'custom_page'];
@@ -38,7 +45,7 @@ export class CustomizationSyncService {
   static configure(identity: SyncIdentity | null): void {
     if (!identity) { CustomizationSyncService.configuredIdentity = null; return; }
     for (const [field, value] of Object.entries(identity)) {
-      if (field === 'canManagePolicies') continue;
+      if (field === 'canManagePolicies' || field === 'canPublishHrData' || field === 'canReadHrData') continue;
       if (typeof value !== 'string' || !value.trim()) {
         throw new TypeError(`Sync ${field} must be a non-empty string`);
       }

@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { DatabaseManager } from '../../../../database/repositories/databaseManager';
+import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
 import type { AttendanceStatus } from '../EmployeeService';
 import type { AttendanceEntry, AttendanceShift, ShiftRow } from './types';
 import { durationMinutes, timeMinutes } from './utils';
@@ -129,6 +130,7 @@ export function recalculate(
     [updated.status, workedMinutes, lateMinutes, earlyLeaveMinutes, overtimeMinutes,
      breakMinutes, overtimeMinutes, overtimeMinutes, overtimeMinutes, row.id]
   );
+  new BusinessRecordSyncService(db).capture(db, 'hr_attendance', row.id, 'UPDATE');
   return { ...updated, overtimeApproved: row.overtimeApproved && row.overtimeMinutes === overtimeMinutes };
 }
 

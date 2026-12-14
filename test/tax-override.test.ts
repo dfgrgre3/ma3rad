@@ -19,7 +19,7 @@ async function boot(): Promise<void> {
   AuthService.setCurrentUser(user);
 }
 
-function seedSaleFixture(): { productId: string; customerId: string } {
+async function seedSaleFixture(): Promise<{ productId: string; customerId: string }> {
   const productId = 'prod_tax_override';
   db.run(
     `INSERT OR REPLACE INTO products (
@@ -35,7 +35,7 @@ function seedSaleFixture(): { productId: string; customerId: string } {
      VALUES (?, 'wh_main', ?, 50, 0)`,
     [`stk_${productId}`, productId]
   );
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل ضريبة E2E', phone: '01000000009', customerType: 'RETAIL', creditLimit: 100000,
   });
   return { productId, customerId: customer.id };
@@ -52,7 +52,7 @@ function saleDto(productId: string, customerId: string, taxPercentage?: number) 
 
 test('tax rate must match settings unless the actor holds sales.tax.override', async () => {
   await boot();
-  const { productId, customerId } = seedSaleFixture();
+  const { productId, customerId } = await seedSaleFixture();
   const sales = new SalesService();
   const configured = Number((await import('../src/services/domains/config/SettingsService.ts'))
     .SettingsService.getSettings().defaultTaxPercentage ?? 0);

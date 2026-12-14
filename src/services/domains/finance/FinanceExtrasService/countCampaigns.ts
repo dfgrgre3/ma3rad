@@ -67,22 +67,22 @@ export abstract class ExtrasCountCampaignsBase extends ExtrasDisposalBase {
     );
   }
 
-  private ensureFixedAssetCountSnapshotColumns(): void {
+  private async ensureFixedAssetCountSnapshotColumns(): Promise<void> {
     const columns = this.db.query<{ name: string }>('PRAGMA table_info(fixed_asset_count_snapshots)');
     const names = new Set(columns.map((column) => String(column.name ?? '')));
 
     if (!names.has('registered_status')) {
-      this.db.executeFinancialTransaction((db) => {
+      await this.db.executeDurableTransaction(async (db) => {
         db.run("ALTER TABLE fixed_asset_count_snapshots ADD COLUMN registered_status TEXT NOT NULL DEFAULT 'UNKNOWN'");
       });
     }
     if (!names.has('registered_location')) {
-      this.db.executeFinancialTransaction((db) => {
+      await this.db.executeDurableTransaction(async (db) => {
         db.run('ALTER TABLE fixed_asset_count_snapshots ADD COLUMN registered_location TEXT');
       });
     }
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE fixed_asset_count_snapshots
          SET registered_status = (
@@ -100,7 +100,7 @@ export abstract class ExtrasCountCampaignsBase extends ExtrasDisposalBase {
     });
   }
 
-  getFixedAssetCountSnapshots(campaignId: string): FixedAssetCountSnapshot[] {
+  async getFixedAssetCountSnapshots(campaignId: string): Promise<FixedAssetCountSnapshot[]> {
     const actor = this.requireView();
     const campaign = this.db.query<FixedAssetCountCampaign>('SELECT * FROM fixed_asset_count_campaigns WHERE id = ?', [campaignId])[0];
     if (!campaign) throw new Error('حملة الجرد غير موجودة.');
@@ -117,7 +117,7 @@ export abstract class ExtrasCountCampaignsBase extends ExtrasDisposalBase {
 
     let snapshotColumns = getSnapshotColumns();
     if (!snapshotColumns.hasRegisteredStatus || !snapshotColumns.hasRegisteredLocation) {
-      this.ensureFixedAssetCountSnapshotColumns();
+      await this.ensureFixedAssetCountSnapshotColumns();
       snapshotColumns = getSnapshotColumns();
     }
 
@@ -148,17 +148,17 @@ export abstract class ExtrasCountCampaignsBase extends ExtrasDisposalBase {
     );
   }
 
-  createFixedAssetCountCampaign(input: { branchId: string; location?: string; date: string }): string {
+  async createFixedAssetCountCampaign(input: { branchId: string; location?: string; date: string }): Promise<string> {
     const actor = this.requireManage();
     const allowed = this.branchAccess.getAccessibleBranchIds(actor);
     if (!this.db.query('SELECT id FROM branches WHERE id = ? AND is_active = 1', [input.branchId]).length ||
         (allowed !== null && !allowed.includes(input.branchId))) throw new Error('الفرع غير متاح أو خارج نطاق صلاحيتك.');
     if (!validDate(input.date)) throw new Error('تاريخ الجرد غير صحيح.');
-    this.ensureFixedAssetCountSnapshotColumns();
+    await this.ensureFixedAssetCountSnapshotColumns();
 
     const campaignId = `fac_${uuidv4().substring(0, 8)}`;
     const location = input.location?.trim() || null;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         'INSERT INTO fixed_asset_count_campaigns (id, branch_id, location, count_date, created_by) VALUES (?, ?, ?, ?, ?)',
         [campaignId, input.branchId, location, input.date, actor.id]
@@ -178,9 +178,9 @@ export abstract class ExtrasCountCampaignsBase extends ExtrasDisposalBase {
     return campaignId;
   }
 
-  recordFixedAssetCountObservation(input: {
+  async recordFixedAssetCountObservation(input: {
     campaignId: string; code: string; condition?: string; notes?: string;
-  }): FixedAssetCountObservation {
+  }): Promise<FixedAssetCountObservation> {
     const actor = this.requireManage();
     const campaign = this.db.query<FixedAssetCountCampaign>('SELECT * FROM fixed_asset_count_campaigns WHERE id = ?', [input.campaignId])[0];
     if (!campaign) throw new Error('حملة الجرد غير موجودة.');
@@ -199,7 +199,7 @@ export abstract class ExtrasCountCampaignsBase extends ExtrasDisposalBase {
     ).length) throw new Error('تم تسجيل هذا الأصل في الحملة بالفعل.');
     const countStatus = snapshot ? 'FOUND' : 'UNREGISTERED';
     const observationId = `faco_${uuidv4().substring(0, 8)}`;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO fixed_asset_count_observations
          (id, campaign_id, asset_id, scanned_code, count_status, condition, notes, actor_id)
@@ -215,14 +215,14 @@ export abstract class ExtrasCountCampaignsBase extends ExtrasDisposalBase {
     return this.db.query<FixedAssetCountObservation>('SELECT * FROM fixed_asset_count_observations WHERE id = ?', [observationId])[0];
   }
 
-  finalizeFixedAssetCountCampaign(campaignId: string): void {
+  async finalizeFixedAssetCountCampaign(campaignId: string): Promise<void> {
     const actor = this.requireManage();
     const campaign = this.db.query<FixedAssetCountCampaign>('SELECT * FROM fixed_asset_count_campaigns WHERE id = ?', [campaignId])[0];
     if (!campaign) throw new Error('حملة الجرد غير موجودة.');
     const allowed = this.branchAccess.getAccessibleBranchIds(actor);
     if (allowed !== null && !allowed.includes(campaign.branchId)) throw new Error('ليس لديك صلاحية الوصول إلى حملة الجرد.');
     if (campaign.status !== 'OPEN') throw new Error('تم اعتماد هذه الحملة بالفعل.');
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO fixed_asset_count_observations
          (id, campaign_id, asset_id, scanned_code, count_status, actor_id)

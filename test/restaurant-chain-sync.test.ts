@@ -135,6 +135,7 @@ function deleteSeededRows(seed: SeededChain) {
   ]) {
     q(sql);
   }
+  q(`DELETE FROM products WHERE id IN (?, ?)`, [seed.productId, seed.ingredientProductId]);
 }
 
 test('chain sync: publishAll from head office re-creates the full menu dataset on a branch', async () => {
@@ -152,25 +153,46 @@ test('chain sync: publishAll from head office re-creates the full menu dataset o
     assert.ok((result.byEntityType['restaurant_recipe_item'] ?? 0) >= 1);
     assert.ok((result.byEntityType['restaurant_price_list_item'] ?? 0) >= 1);
     assert.ok((result.byEntityType['restaurant_item_modifier_map'] ?? 0) >= 1);
-    assert.ok(result.products >= 1, 'referenced products should be captured too');
+    assert.ok(result.products >= 2, 'all referenced products should be captured');
+    assert.equal(new SyncPolicyService(manager).get('product').managedByHeadOffice, true);
 
     const events = outbox
       .listPending(1000, { configured: true, authority: true })
-      .filter((e) => e.tenantId === seed.tenantId && e.entityType.startsWith('restaurant_'));
+      .filter((e) => e.tenantId === seed.tenantId);
     assert.ok(events.length >= 10);
+    const lastProductIndex = events.reduce(
+      (last, event, index) => event.entityType === 'product' ? index : last,
+      -1,
+    );
+    const firstRestaurantIndex = events.findIndex((event) => event.entityType.startsWith('restaurant_'));
+    assert.ok(lastProductIndex >= 0, 'product events should be included in the published batch');
+    assert.ok(lastProductIndex < firstRestaurantIndex, 'products must precede restaurant dependencies');
 
     // Simulate the receiving branch: its restaurant tables hold none of this dataset,
-    // and its version ledger is empty for this tenant.
+    // its referenced products are absent, and its version ledger is empty for this tenant.
     deleteSeededRows(seed);
-    q(`DELETE FROM sync_entity_versions WHERE tenant_id = ? AND entity_type LIKE 'restaurant_%'`, [seed.tenantId]);
+    q(`DELETE FROM sync_entity_versions WHERE tenant_id = ?`, [seed.tenantId]);
     assert.equal(q(`SELECT id FROM restaurant_menu_items WHERE id = ?`, [seed.itemId]).length, 0);
+    assert.equal(q(`SELECT id FROM products WHERE id IN (?, ?)`, [seed.productId, seed.ingredientProductId]).length, 0);
 
     configureIdentity(seed.tenantId, seed.extraBranchId, `branch-device-${tag}`, false);
     const dispatcher = new EventDispatcher();
+    const masterDataSync = new MasterDataSyncService(manager);
+    masterDataSync.registerHandlers(dispatcher);
     chainSync.registerHandlers(dispatcher);
     const pull = new PullChangesService(undefined, undefined, dispatcher);
     const applied = await pull.applyIncoming(events);
-    assert.equal(applied.failed, 0, `apply failures: ${JSON.stringify(applied)}`);
+    const failedEvents = q(
+      `SELECT entity_type AS entityType, entity_id AS entityId, error
+       FROM sync_inbox WHERE tenant_id = ? AND status IN ('FAILED', 'REJECTED')`,
+      [seed.tenantId],
+    );
+    const inboxStatuses = q(
+      `SELECT entity_type AS entityType, entity_id AS entityId, status
+       FROM sync_inbox WHERE tenant_id = ? ORDER BY received_at`,
+      [seed.tenantId],
+    );
+    assert.equal(applied.failed, 0, `apply failures: ${JSON.stringify({ applied, failedEvents, inboxStatuses })}`);
     assert.ok(applied.applied >= 10);
 
     // Dataset restored with values intact.
@@ -183,6 +205,7 @@ test('chain sync: publishAll from head office re-creates the full menu dataset o
       `SELECT unit_price_minor AS priceMinor, branch_id AS branchId FROM restaurant_menu_items WHERE id = ?`, [seed.itemId],
     )[0];
     assert.equal(item?.priceMinor, 4200);
+    assert.equal(q(`SELECT id FROM products WHERE id IN (?, ?)`, [seed.productId, seed.ingredientProductId]).length, 2);
     assert.equal(q(`SELECT 1 FROM restaurant_item_modifier_map WHERE menu_item_id = ? AND group_id = ?`, [seed.itemId, seed.groupId]).length, 1);
     assert.equal(q(`SELECT 1 FROM restaurant_menu_item_branches WHERE menu_item_id = ? AND branch_id = ?`, [seed.itemId, seed.extraBranchId]).length, 1);
     assert.equal(q(`SELECT 1 FROM restaurant_menu_category_branches WHERE category_id = ? AND branch_id = ?`, [seed.categoryId, seed.extraBranchId]).length, 1);
@@ -207,6 +230,7 @@ test('chain sync: publishAll from head office re-creates the full menu dataset o
     resetIdentities();
     q(`DELETE FROM sync_entity_versions WHERE tenant_id = ?`, [seed.tenantId]);
     q(`DELETE FROM sync_outbox WHERE tenant_id = ?`, [seed.tenantId]);
+    q(`DELETE FROM sync_inbox WHERE tenant_id = ?`, [seed.tenantId]);
     deleteSeededRows(seed);
   }
 });

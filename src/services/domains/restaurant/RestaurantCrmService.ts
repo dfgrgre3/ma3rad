@@ -137,9 +137,9 @@ export class RestaurantCrmService {
     };
   }
 
-  public createCustomer(input: { name: string; phone: string; email?: string; address?: string; city?: string; notes?: string }): Customer {
+  public async createCustomer(input: { name: string; phone: string; email?: string; address?: string; city?: string; notes?: string }): Promise<Customer> {
     this.require('restaurant.manage');
-    const created = this.customers.createCustomer({
+    const created = await this.customers.createCustomer({
       name: input.name, phone: input.phone, email: input.email?.trim() || undefined,
       address: input.address?.trim() || undefined, city: input.city?.trim() || undefined,
       notes: input.notes?.trim() || undefined, customerType: 'RETAIL', creditLimit: 0, isActive: 1,
@@ -152,20 +152,20 @@ export class RestaurantCrmService {
     return created;
   }
 
-  public updateCustomer(customerId: string, input: { name: string; phone: string; email?: string; address?: string; city?: string; notes?: string }): Customer {
+  public async updateCustomer(customerId: string, input: { name: string; phone: string; email?: string; address?: string; city?: string; notes?: string }): Promise<Customer> {
     this.require('restaurant.manage');
     if (!input.name.trim()) throw new Error('اسم العميل مطلوب.');
     if (!input.phone.trim()) throw new Error('رقم الهاتف مطلوب.');
-    return this.customers.updateCustomer(customerId, {
+    return await this.customers.updateCustomer(customerId, {
       name: input.name.trim(), phone: input.phone.trim(), email: input.email?.trim() || undefined,
       address: input.address?.trim() || undefined, city: input.city?.trim() || undefined, notes: input.notes?.trim() || undefined,
     });
   }
 
   /** Hides a customer (soft delete) so history and invoices stay intact. */
-  public setCustomerActive(customerId: string, active: boolean): void {
+  public async setCustomerActive(customerId: string, active: boolean): Promise<void> {
     this.require('restaurant.manage');
-    this.customers.updateCustomer(customerId, { isActive: active ? 1 : 0 });
+    await this.customers.updateCustomer(customerId, { isActive: active ? 1 : 0 });
   }
 
   /** الحساسية الغذائية المعلنة وتفضيلات الطعام (تُعرض للكاشير والمطبخ). */

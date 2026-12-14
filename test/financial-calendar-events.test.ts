@@ -45,7 +45,7 @@ test('financial calendar stores scoped events, audited partial payments, and uni
     reference: `INV-${uuidv4()}`,
     description: 'Calendar integration test',
   };
-  const eventId = service.saveEvent(eventInput);
+  const eventId = await service.saveEvent(eventInput);
 
   let event = service.getEvents(dueDate, dueDate).find((item) => item.id === eventId);
   assert.ok(event);
@@ -63,7 +63,7 @@ test('financial calendar stores scoped events, audited partial payments, and uni
   assert.equal(event?.status, 'PARTIALLY_COLLECTED');
 
   const duplicateReference = `PAY-${uuidv4()}`;
-  const secondEventId = service.saveEvent({ ...eventInput, title: 'Second receivable', reference: '' });
+  const secondEventId = await service.saveEvent({ ...eventInput, title: 'Second receivable', reference: '' });
   await service.recordPayment({ eventId: secondEventId, amount: 10, paymentDate: dueDate, reference: duplicateReference });
   await assert.rejects(
     service.recordPayment({ eventId, amount: 10, paymentDate: dueDate, reference: duplicateReference }),
@@ -86,7 +86,7 @@ test('financial calendar stores scoped events, audited partial payments, and uni
   assert.equal(details.payments.length, 2);
   assert.equal(details.audit.filter((entry) => entry.action === 'PAYMENT').length, 2);
 
-  service.addAttachment(eventId, {
+  await service.addAttachment(eventId, {
     fileName: 'receipt.png',
     mimeType: 'image/png',
     dataUrl: 'data:image/png;base64,AA==',

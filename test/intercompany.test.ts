@@ -89,7 +89,7 @@ test('intercompany request lifecycle creates linked transfer and posts pair jour
 
   const mainWarehouse = 'wh_ic_main2';
 
-  const created = service.createRequest({
+  const created = await service.createRequest({
     fromCompanyId: 'cmp_main',
     toCompanyId: beta.id,
     fromWarehouseId: mainWarehouse,
@@ -102,16 +102,16 @@ test('intercompany request lifecycle creates linked transfer and posts pair jour
   assert.equal(created.items.length, 1);
   assert.equal(created.totalValue, 1500); // 10 × 150 (cost_price 15000 piastres)
 
-  assert.throws(
-    () => service.createRequest({
+  await assert.rejects(
+    service.createRequest({
       fromCompanyId: 'cmp_main', toCompanyId: 'cmp_main',
       fromWarehouseId: mainWarehouse, toWarehouseId: mainWarehouse,
       items: [{ productId: 'prod_ic_tile', quantityM2: 1 }],
     }),
     /نفس الشركة/
   );
-  assert.throws(
-    () => service.createRequest({
+  await assert.rejects(
+    service.createRequest({
       fromCompanyId: 'cmp_main', toCompanyId: beta.id,
       fromWarehouseId: 'wh_ic_beta', toWarehouseId: 'wh_ic_beta',
       items: [{ productId: 'prod_ic_tile', quantityM2: 1 }],
@@ -119,16 +119,16 @@ test('intercompany request lifecycle creates linked transfer and posts pair jour
     /المخزن المورّد/
   );
 
-  service.submitRequest(created.id);
+  await service.submitRequest(created.id);
   // Maker-checker: the requester cannot approve their own request.
-  assert.throws(() => service.approveRequest(created.id), /بنفسك/);
+  await assert.rejects(service.approveRequest(created.id), /بنفسك/);
 
   AuthService.setCurrentUser(approver);
   PermissionService.invalidate(approver);
-  const approved = service.approveRequest(created.id);
+  const approved = await service.approveRequest(created.id);
   assert.equal(approved.status, 'APPROVED');
 
-  const executed = service.executeRequest(created.id);
+  const executed = await service.executeRequest(created.id);
   assert.equal(executed.status, 'IN_PROGRESS');
   assert.ok(executed.transferId, 'transfer linked');
 
@@ -141,7 +141,7 @@ test('intercompany request lifecycle creates linked transfer and posts pair jour
 
   // Simulate full receipt, then settle → pair journals posted per company.
   db.run("UPDATE stock_transfers SET status = 'RECEIVED_FULL' WHERE id = ?", [executed.transferId]);
-  const settled = service.settleRequest(created.id);
+  const settled = await service.settleRequest(created.id);
   assert.equal(settled.status, 'COMPLETED');
   assert.ok(settled.journalEntrySellerId);
   assert.ok(settled.journalEntryBuyerId);
@@ -161,7 +161,7 @@ test('intercompany request lifecycle creates linked transfer and posts pair jour
   assert.equal(buyerEntry.totalDebit, 1500);
 
   // Idempotent: settling again must not duplicate entries.
-  const again = service.settleRequest(created.id);
+  const again = await service.settleRequest(created.id);
   assert.equal(again.journalEntrySellerId, settled.journalEntrySellerId);
   const journalCount = db.query<{ cnt: number }>(
     "SELECT COUNT(*) AS cnt FROM journal_entries WHERE reference_type IN ('INTERCOMPANY_SALE','INTERCOMPANY_PURCHASE')"

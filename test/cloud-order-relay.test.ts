@@ -1,17 +1,22 @@
 import './integration.setup.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CloudOrderRelayService, type CloudRelayTransport } from '../src/services/domains/restaurant/CloudOrderRelayService.ts';
+import {
+  CloudOrderRelayService,
+  type CloudPendingOrder,
+  type CloudOrderStatusUpdate,
+  type CloudRelayTransport,
+} from '../src/services/domains/restaurant/CloudOrderRelayService.ts';
 
-function fakeTransport(pending: Array<{ ref: string; payload: any }> = []) {
+function fakeTransport(pending: CloudPendingOrder[] = []) {
   const calls = {
     pushedMenus: [] as unknown[],
-    reports: [] as Array<{ ref: string; ok: boolean; result?: { branchRef?: string; error?: string } }>,
+    reports: [] as Array<{ ref: string; status: string; result?: { branchRef?: string; error?: string }; claimToken?: string }>,
   };
   const transport: CloudRelayTransport = {
     pushMenu: async (menu) => { calls.pushedMenus.push(menu); },
     fetchPending: async () => pending,
-    reportResult: async (ref, ok, result) => { calls.reports.push({ ref, ok, result }); },
+    reportStatus: async (ref, status, result, claimToken) => { calls.reports.push({ ref, status, result, claimToken }); },
   };
   return { calls, transport };
 }
@@ -29,26 +34,65 @@ test('relay pushes the menu snapshot to the cloud transport', async () => {
 
 test('relay creates pending orders locally and reports branch refs; local failures are reported as errors', async () => {
   const { calls, transport } = fakeTransport([
-    { ref: 'WEB-AAAA1111', payload: { items: [{ menuItemId: 'm1', quantity: 1 }], mode: 'TAKEAWAY', customerName: 'عميل', phone: '01000000000' } },
-    { ref: 'WEB-BBBB2222', payload: { items: [{ menuItemId: 'm2', quantity: 1 }], mode: 'DELIVERY', customerName: 'عميل', phone: '01000000000' } },
+    { ref: 'WEB-AAAA1111', claimToken: 'claim-a', payload: { items: [{ menuItemId: 'm1', quantity: 1 }], mode: 'TAKEAWAY', customerName: 'عميل', phone: '01000000000' } },
+    { ref: 'WEB-BBBB2222', claimToken: 'claim-b', payload: { items: [{ menuItemId: 'm2', quantity: 1 }], mode: 'DELIVERY', customerName: 'عميل', phone: '01000000000' } },
   ]);
   const created: string[] = [];
+  const updates: CloudOrderStatusUpdate[] = [];
   const relay = new CloudOrderRelayService({
     transport,
     getMenu: () => ({}),
-    createOrder: (payload: any) => {
+    getStatusUpdates: () => updates,
+    createOrder: (payload, cloudOrderRef, claimToken) => {
+      assert.match(cloudOrderRef, /^WEB-[A-Z0-9]{8}$/);
+      assert.match(claimToken, /^claim-/);
       if (payload.mode === 'DELIVERY') throw new Error('المطعم مغلق الآن');
-      created.push(payload.items[0].menuItemId);
+      created.push(payload.items?.[0].menuItemId || '');
+      updates.push({
+        ref: cloudOrderRef,
+        branchRef: 'WEB-LOCAL-9',
+        status: 'AWAITING_ACCEPTANCE',
+        claimToken,
+      });
       return { ref: 'WEB-LOCAL-9', status: 'PENDING', subtotal: 100, deliveryFee: 0, total: 100, etaMinutes: 20 } as any;
     },
   });
   const delivered = await relay.pollOrders();
   assert.equal(delivered, 1);
   assert.deepEqual(created, ['m1']);
-  assert.deepEqual(calls.reports[0], { ref: 'WEB-AAAA1111', ok: true, result: { branchRef: 'WEB-LOCAL-9' } });
-  assert.equal(calls.reports[1].ref, 'WEB-BBBB2222');
-  assert.equal(calls.reports[1].ok, false);
-  assert.match(calls.reports[1].result?.error || '', /مغلق/);
+  assert.deepEqual(calls.reports[0], {
+    ref: 'WEB-BBBB2222', status: 'REJECTED', result: { error: 'المطعم مغلق الآن' }, claimToken: 'claim-b',
+  });
+  assert.deepEqual(calls.reports[1], {
+    ref: 'WEB-AAAA1111', status: 'AWAITING_ACCEPTANCE',
+    result: { branchRef: 'WEB-LOCAL-9' }, claimToken: 'claim-a',
+  });
+  assert.equal(calls.reports[0].ref, 'WEB-BBBB2222');
+  assert.equal(calls.reports[0].status, 'REJECTED');
+  assert.match(calls.reports[0].result?.error || '', /مغلق/);
+});
+
+test('relay reports locally changed order statuses and only marks successful reports synced', async () => {
+  const { calls, transport } = fakeTransport();
+  const updates: CloudOrderStatusUpdate[] = [
+    { ref: 'WEB-AAAA1111', branchRef: 'WEB-LOCAL-1', status: 'ACCEPTED', claimToken: 'claim-a' },
+    { ref: 'WEB-BBBB2222', branchRef: 'WEB-LOCAL-2', status: 'READY' },
+  ];
+  const marked: string[] = [];
+  const relay = new CloudOrderRelayService({
+    transport,
+    getMenu: () => ({}),
+    createOrder: () => { throw new Error('unused'); },
+    getStatusUpdates: () => updates,
+    markStatusSynced: (update) => { marked.push(update.status); },
+  });
+  assert.equal(await relay.syncOrderStatuses(), 2);
+  assert.deepEqual(calls.reports.map(({ ref, status }) => ({ ref, status })), [
+    { ref: 'WEB-AAAA1111', status: 'ACCEPTED' },
+    { ref: 'WEB-BBBB2222', status: 'READY' },
+  ]);
+  assert.equal(calls.reports[0].claimToken, 'claim-a');
+  assert.deepEqual(marked, ['ACCEPTED', 'READY']);
 });
 
 test('relay poll is reentrancy-guarded: a concurrent tick does not double-claim', async () => {
@@ -57,7 +101,7 @@ test('relay poll is reentrancy-guarded: a concurrent tick does not double-claim'
   const transport: CloudRelayTransport = {
     pushMenu: async () => {},
     fetchPending: async () => { await gate; return []; },
-    reportResult: async () => {},
+    reportStatus: async () => {},
   };
   const relay = new CloudOrderRelayService({
     transport,
@@ -74,7 +118,7 @@ test('relay swallows transport failures instead of throwing into the app loop', 
   const transport: CloudRelayTransport = {
     pushMenu: async () => { throw new Error('central down'); },
     fetchPending: async () => { throw new Error('central down'); },
-    reportResult: async () => {},
+    reportStatus: async () => {},
   };
   const relay = new CloudOrderRelayService({
     transport,

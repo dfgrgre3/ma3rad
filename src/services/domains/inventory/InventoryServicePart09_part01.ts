@@ -8,7 +8,7 @@ import { InventoryServicePart08 } from './InventoryServicePart08';
 import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export class InventoryServicePart09 extends InventoryServicePart08 {
-public dispatchTransfer(transferId: string, idempotencyKey?: string): void {
+public async dispatchTransfer(transferId: string, idempotencyKey?: string): Promise<void> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'inventory.transfer.execute');
@@ -18,7 +18,7 @@ public dispatchTransfer(transferId: string, idempotencyKey?: string): void {
       return;
     }
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       const transfer = txDb.query<any>(`SELECT * FROM stock_transfers WHERE id = ?`, [transferId])[0];
       if (!transfer) throw new Error('طلب التحويل غير موجود.');
       this.requireTransferWarehouseAuthorization(transferId, actor, 'source');

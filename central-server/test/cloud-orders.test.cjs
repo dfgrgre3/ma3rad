@@ -53,6 +53,7 @@ after(async () => { await server?.close(); await getDb().close(); removeDbFiles(
 
 let linkId;
 let orderRef;
+let claimToken;
 
 test('admin creates a link and validates tenant/device/slug', async () => {
   const bad = await api(server.base, '/api/v1/admin/cloud-orders/links', { method: 'POST', token, body: { tenantId: 'tnt_a', deviceId: 'd1', slug: 'Bad Slug!' } });
@@ -87,16 +88,47 @@ test('public menu is 404 before the device pushes it, then served after', async 
   assert.equal(pub.body.data.menu.categories[0].items[0].id, 'm1');
 });
 
-test('guest order is queued, claimed once by its device, and visible to the guest by ref', async () => {
-  const placed = await api(server.base, '/api/v1/public/cloud-orders/my-shop/orders', { method: 'POST', body: ORDER_BODY });
+test('guest order moves from received to sent-to-branch when claimed', async () => {
+  const missingKey = await api(server.base, '/api/v1/public/cloud-orders/my-shop/orders', {
+    method: 'POST', body: ORDER_BODY,
+  });
+  assert.equal(missingKey.status, 400);
+
+  const idempotencyKey = 'checkout-test-key-0001';
+  const placed = await api(server.base, '/api/v1/public/cloud-orders/my-shop/orders', {
+    method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: ORDER_BODY,
+  });
   assert.equal(placed.status, 201, JSON.stringify(placed.body));
   orderRef = placed.body.data.ref;
+  assert.equal(placed.body.data.status, 'RECEIVED');
   assert.match(orderRef, /^WEB-[0-9A-F]{8}$/);
 
-  const badItem = await api(server.base, '/api/v1/public/cloud-orders/my-shop/orders', {
-    method: 'POST', body: { ...ORDER_BODY, items: [{ menuItemId: '', quantity: 1 }] },
+  const replayRequests = await Promise.all([
+    api(server.base, '/api/v1/public/cloud-orders/my-shop/orders', {
+      method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: ORDER_BODY,
+    }),
+    api(server.base, '/api/v1/public/cloud-orders/my-shop/orders', {
+      method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: ORDER_BODY,
+    }),
+  ]);
+  for (const replay of replayRequests) {
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.data.ref, orderRef);
+    assert.equal(replay.body.data.idempotentReplay, true);
+  }
+
+  const reusedKey = await api(server.base, '/api/v1/public/cloud-orders/my-shop/orders', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: { ...ORDER_BODY, notes: 'ملاحظة مختلفة' },
   });
-  assert.equal(badItem.status, 400);
+  assert.equal(reusedKey.status, 409);
+  assert.equal(reusedKey.body.code, 'IDEMPOTENCY_KEY_REUSED');
+  const savedOrders = await getDb().get(
+    'SELECT COUNT(*) AS count FROM cloud_orders WHERE link_id = ? AND idempotency_key = ?',
+    [linkId, idempotencyKey]
+  );
+  assert.equal(savedOrders.count, 1, 'replays do not create a second order');
 
   const other = await api(server.base, '/api/v1/device/cloud-orders/pending', { headers: devHdr('hw-d2') });
   assert.equal(other.body.data.orders.length, 0, 'unlinked device sees nothing');
@@ -104,32 +136,77 @@ test('guest order is queued, claimed once by its device, and visible to the gues
   const pending = await api(server.base, '/api/v1/device/cloud-orders/pending', { headers: devHdr('hw-d1') });
   assert.equal(pending.body.data.orders.length, 1);
   assert.equal(pending.body.data.orders[0].ref, orderRef);
-  assert.equal(pending.body.data.orders[0].status, 'CLAIMED');
+  assert.equal(pending.body.data.orders[0].status, 'SENT_TO_BRANCH');
+  claimToken = pending.body.data.orders[0].claimToken;
+  assert.equal(typeof claimToken, 'string');
+  const activeLease = await getDb().get(
+    `SELECT claimed_at AS claimedAt FROM cloud_orders WHERE ref = ?`,
+    [orderRef]
+  );
+  assert.ok(activeLease.claimedAt, 'claim timestamp is persisted');
   assert.equal(pending.body.data.orders[0].payload.items[0].menuItemId, 'm1', 'payload is the whitelisted order only');
 
   const again = await api(server.base, '/api/v1/device/cloud-orders/pending', { headers: devHdr('hw-d1') });
   assert.equal(again.body.data.orders.length, 0, 'claimed order is not handed out twice');
 
+  await getDb().run(
+    `UPDATE cloud_orders SET claimed_at = ? WHERE ref = ?`,
+    [new Date(Date.now() - 120_000).toISOString(), orderRef]
+  );
+  const reclaimed = await api(server.base, '/api/v1/device/cloud-orders/pending', { headers: devHdr('hw-d1') });
+  assert.equal(reclaimed.body.data.orders.length, 1, 'expired claim returns to the pending queue');
+  assert.equal(reclaimed.body.data.orders[0].ref, orderRef);
+  assert.notEqual(reclaimed.body.data.orders[0].claimToken, claimToken, 'reclaim fences off the previous claim');
+  const staleClaimResult = await api(server.base, `/api/v1/device/cloud-orders/${orderRef}/result`, {
+    method: 'POST', headers: devHdr('hw-d1'),
+    body: { status: 'AWAITING_ACCEPTANCE', branchRef: 'WEB-LOCAL-1', claimToken },
+  });
+  assert.equal(staleClaimResult.status, 409, 'an expired claimant cannot report a result');
+  claimToken = reclaimed.body.data.orders[0].claimToken;
+
+  const whileLeased = await api(server.base, '/api/v1/device/cloud-orders/pending', { headers: devHdr('hw-d1') });
+  assert.equal(whileLeased.body.data.orders.length, 0, 'a fresh lease is not handed out twice');
+
   const status = await api(server.base, `/api/v1/public/cloud-orders/my-shop/orders/${orderRef}`);
-  assert.equal(status.body.data.status, 'CLAIMED');
+  assert.equal(status.body.data.status, 'SENT_TO_BRANCH');
 });
 
-test('only the owning device can report, result reaches the guest, duplicates are rejected', async () => {
+test('only the owning device can report; guest sees awaiting, accepted, preparing, ready, and completed', async () => {
   const wrongDevice = await api(server.base, `/api/v1/device/cloud-orders/${orderRef}/result`, { method: 'POST', headers: devHdr('hw-d2'), body: { ok: true } });
   assert.equal(wrongDevice.status, 404);
+  const missingClaimToken = await api(server.base, `/api/v1/device/cloud-orders/${orderRef}/result`, {
+    method: 'POST', headers: devHdr('hw-d1'),
+    body: { status: 'AWAITING_ACCEPTANCE', branchRef: 'WEB-LOCAL-1' },
+  });
+  assert.equal(missingClaimToken.status, 409);
   const reported = await api(server.base, `/api/v1/device/cloud-orders/${orderRef}/result`, {
-    method: 'POST', headers: devHdr('hw-d1'), body: { ok: true, branchRef: 'WEB-LOCAL-1' },
+    method: 'POST', headers: devHdr('hw-d1'),
+    body: { status: 'AWAITING_ACCEPTANCE', branchRef: 'WEB-LOCAL-1', claimToken },
   });
   assert.equal(reported.status, 200);
-  assert.equal(reported.body.data.status, 'DELIVERED');
-  const dup = await api(server.base, `/api/v1/device/cloud-orders/${orderRef}/result`, {
-    method: 'POST', headers: devHdr('hw-d1'), body: { ok: true, branchRef: 'WEB-LOCAL-1' },
-  });
-  assert.equal(dup.status, 409);
-
+  const released = await getDb().get(
+    `SELECT claimed_at AS claimedAt, claim_token AS claimToken FROM cloud_orders WHERE ref = ?`,
+    [orderRef]
+  );
+  assert.equal(released.claimedAt, null);
+  assert.equal(released.claimToken, null);
   const status = await api(server.base, `/api/v1/public/cloud-orders/my-shop/orders/${orderRef}`);
-  assert.equal(status.body.data.status, 'DELIVERED');
+  assert.equal(status.body.data.status, 'AWAITING_ACCEPTANCE');
   assert.equal(status.body.data.result.branchRef, 'WEB-LOCAL-1');
+
+  for (const nextStatus of ['ACCEPTED', 'PREPARING', 'READY', 'COMPLETED']) {
+    const updated = await api(server.base, `/api/v1/device/cloud-orders/${orderRef}/result`, {
+      method: 'POST', headers: devHdr('hw-d1'), body: { status: nextStatus, branchRef: 'WEB-LOCAL-1' },
+    });
+    assert.equal(updated.status, 200, JSON.stringify(updated.body));
+    assert.equal(updated.body.data.status, nextStatus);
+  }
+  const stale = await api(server.base, `/api/v1/device/cloud-orders/${orderRef}/result`, {
+    method: 'POST', headers: devHdr('hw-d1'), body: { status: 'PREPARING', branchRef: 'WEB-LOCAL-1' },
+  });
+  assert.equal(stale.status, 409);
+  const completed = await api(server.base, `/api/v1/public/cloud-orders/my-shop/orders/${orderRef}`);
+  assert.equal(completed.body.data.status, 'COMPLETED');
   const wrongSlug = await api(server.base, `/api/v1/public/cloud-orders/nope-shop/orders/${orderRef}`);
   assert.equal(wrongSlug.status, 404);
 });
@@ -140,4 +217,8 @@ test('guest page is served at the slug', async () => {
   const html = await res.text();
   assert.ok(html.includes('cloud-orders-assets/app.js'));
   assert.ok(html.includes('الطلب الأونلاين'));
+  const script = await (await fetch(`${server.base}/api/v1/public/cloud-orders-assets/app.js`)).text();
+  assert.ok(script.includes('AWAITING_ACCEPTANCE'));
+  assert.ok(script.includes('تم قبول'));
+  assert.ok(script.includes('Idempotency-Key'));
 });

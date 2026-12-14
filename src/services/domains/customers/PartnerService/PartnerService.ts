@@ -258,7 +258,7 @@ export class PartnerService extends PartnerTransactionOperations {
     };
   }
 
-  public createPartner(draft: PartnerDraft): BusinessPartner {
+  public async createPartner(draft: PartnerDraft): Promise<BusinessPartner> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.partners.partners.manage');
     PermissionService.require(actor, 'ui.partners.partners.view');
@@ -296,7 +296,7 @@ export class PartnerService extends PartnerTransactionOperations {
       );
     }
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const profitSharesAligned = ownershipMode === 'AUTO'
         && areProfitSharesAligned(db, companyId);
       db.run(`
@@ -348,7 +348,7 @@ export class PartnerService extends PartnerTransactionOperations {
     return this.getPartnerById(id);
   }
 
-  public updatePartner(partnerId: string, draft: PartnerDraft): BusinessPartner {
+  public async updatePartner(partnerId: string, draft: PartnerDraft): Promise<BusinessPartner> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.partners.partners.manage');
     PermissionService.require(actor, 'ui.partners.partners.view');
@@ -385,7 +385,7 @@ export class PartnerService extends PartnerTransactionOperations {
       throw new Error('لا يمكن إيقاف شريك له رصيد قائم. سوِّ رصيده أولًا ثم أوقفه.');
     }
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const profitSharesAligned = ownershipMode === 'AUTO'
         && draft.profitSharePercent === undefined
         && areProfitSharesAligned(db, current.companyId);

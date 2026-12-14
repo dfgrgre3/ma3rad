@@ -194,7 +194,14 @@ export const RESTAURANT_CHAIN_PUBLISH_ORDER: RestaurantChainEntityType[] = [
 
 export const RESTAURANT_CHAIN_ENTITY_TYPES: readonly RestaurantChainEntityType[] = RESTAURANT_CHAIN_PUBLISH_ORDER;
 
-type SyncIdentity = { tenantId: string; branchId: string; deviceId: string };
+type SyncIdentity = {
+  tenantId: string;
+  branchId: string;
+  deviceId: string;
+  canManagePolicies?: boolean;
+  canPublishHrData?: boolean;
+  canReadHrData?: boolean;
+};
 
 export interface RestaurantChainPublishResult {
   publishedAt: string;
@@ -242,7 +249,7 @@ export class RestaurantChainSyncService {
       return;
     }
     for (const [field, value] of Object.entries(identity)) {
-      if (field === 'canManagePolicies') continue;
+      if (field === 'canManagePolicies' || field === 'canPublishHrData' || field === 'canReadHrData') continue;
       if (typeof value !== 'string' || !value.trim()) {
         throw new TypeError(`Sync ${field} must be a non-empty string`);
       }
@@ -336,6 +343,28 @@ export class RestaurantChainSyncService {
     const master = new MasterDataSyncService(this.dbManager);
 
     this.dbManager.executeTransaction((transaction) => {
+      const productIds = new Set<string>();
+      const collect = (sql: string) => {
+        for (const row of transaction.query<{ productId: string }>(sql)) {
+          if (row.productId) productIds.add(row.productId);
+        }
+      };
+      try {
+        collect('SELECT DISTINCT product_id AS productId FROM restaurant_menu_items');
+        collect('SELECT DISTINCT product_id AS productId FROM restaurant_recipe_items');
+        collect('SELECT DISTINCT product_id AS productId FROM restaurant_modifier_recipe_items');
+        collect('SELECT DISTINCT product_id AS productId FROM restaurant_price_list_items');
+      } catch { /* tables optional on legacy DBs */ }
+
+      // Queue products before restaurant snapshots that reference them.
+      for (const productId of productIds) {
+        const eventId = master.capture(transaction, 'product', productId, 'UPSERT');
+        if (!eventId) {
+          throw new Error(`Cannot publish restaurant data because referenced product sync is unavailable: ${productId}`);
+        }
+        products++;
+      }
+
       for (const entityType of RESTAURANT_CHAIN_PUBLISH_ORDER) {
         const spec = RESTAURANT_CHAIN_ENTITY_SPECS[entityType];
         const keySelect = spec.keyColumns.map((c) => `"${c}" AS "${snakeToCamel(c)}"`).join(', ');
@@ -355,24 +384,6 @@ export class RestaurantChainSyncService {
         }
         byEntityType[entityType] = count;
         total += count;
-      }
-
-      const productIds = new Set<string>();
-      const collect = (sql: string) => {
-        for (const r of transaction.query<{ productId: string }>(sql)) {
-          if (r.productId) productIds.add(r.productId);
-        }
-      };
-      try {
-        collect('SELECT DISTINCT product_id AS productId FROM restaurant_menu_items');
-        collect('SELECT DISTINCT product_id AS productId FROM restaurant_recipe_items');
-        collect('SELECT DISTINCT product_id AS productId FROM restaurant_modifier_recipe_items');
-        collect('SELECT DISTINCT product_id AS productId FROM restaurant_price_list_items');
-      } catch { /* tables optional on legacy DBs */ }
-      for (const productId of productIds) {
-        try {
-          if (master.capture(transaction, 'product', productId, 'UPSERT')) products++;
-        } catch { /* product policy may be disabled; count only real captures */ }
       }
     });
 

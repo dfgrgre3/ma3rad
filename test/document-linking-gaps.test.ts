@@ -52,7 +52,7 @@ test('QMS: HELD/RELEASED batch holds gate batch deduction for sales', async () =
   insertProduct(db, productId, 'منتج فحص الجودة');
 
   const batches = new BatchService();
-  const clean = batches.createBatch({
+  const clean = await batches.createBatch({
     productId, warehouseId: wh, batchNumber: `LOT-CLEAN-${s}`, toneShade: 'A12', quantityM2: 10, costPrice: 5,
   });
 
@@ -61,7 +61,7 @@ test('QMS: HELD/RELEASED batch holds gate batch deduction for sales', async () =
   assert.equal(first.deductedM2, 10);
   assert.deepEqual(first.allocations.map((a) => a.batchId), [clean.id]);
 
-  const held = batches.createBatch({
+  const held = await batches.createBatch({
     productId, warehouseId: wh, batchNumber: `LOT-HELD-${s}`, toneShade: 'A12', quantityM2: 5, costPrice: 5,
   });
 
@@ -98,7 +98,7 @@ test('deliveries: DELIVERED order converts to a linked sales invoice once', asyn
     [`stk_dlv_${s}`, productId]
   );
 
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: `عميل تسليم ${s}`, phone: '0100000000', customerType: 'RETAIL', creditLimit: 0,
   });
   const ops = new OperationsService();
@@ -108,7 +108,7 @@ test('deliveries: DELIVERED order converts to a linked sales invoice once', asyn
   // Not deliverable yet → invoice blocked.
   await assert.rejects(ops.convertDeliveryToInvoice(delivery.id), /تسليم/);
 
-  ops.updateDeliveryStatus(delivery.id, 'DELIVERED');
+  await ops.updateDeliveryStatus(delivery.id, 'DELIVERED');
   const invoice = await ops.convertDeliveryToInvoice(delivery.id, { paymentType: 'CREDIT' });
   assert.ok(invoice.id);
   assert.ok(invoice.invoiceNumber);
@@ -144,24 +144,24 @@ test('manufacturing: material return posts 1104/1205 and order close settles res
     categoryId: 'cat_floor', brandId: 'br_cleo',
   } as any).id;
 
-  const bom = mfg.createBom({ productId: product, name: 'BOM WIP', items: [{ componentProductId: component, quantity: 2 }] });
+  const bom = await mfg.createBom({ productId: product, name: 'BOM WIP', items: [{ componentProductId: component, quantity: 2 }] });
   mfg.activateBom(bom.id);
-  const order = mfg.createProductionOrder({ productId: product, bomId: bom.id, quantity: 5, branchId: 'br_main', warehouseId: 'wh_main' });
-  mfg.releaseOrder(order.id);
+  const order = await mfg.createProductionOrder({ productId: product, bomId: bom.id, quantity: 5, branchId: 'br_main', warehouseId: 'wh_main' });
+  await mfg.releaseOrder(order.id);
   mfg.startOrder(order.id);
 
   // Stock the component in the order warehouse, then consume part of it.
-  new BatchService().createBatch({
+  await new BatchService().createBatch({
     productId: component, warehouseId: 'wh_main', batchNumber: `LOT-WIP-${suffix()}`, toneShade: 'B7',
     quantityM2: 50, costPrice: 10,
   });
   const material = db.query<{ id: string }>(
     `SELECT id FROM production_order_materials WHERE order_id = ? LIMIT 1`, [order.id]
   )[0];
-  mfg.consumeMaterial(material.id, 4);
+  await mfg.consumeMaterial(material.id, 4);
 
   // Return one unit → Dr 1104 / Cr 1205 journal entry.
-  mfg.returnMaterial(material.id, 1, 'مرتجع اختبار');
+  await mfg.returnMaterial(material.id, 1, 'مرتجع اختبار');
   const retEntry = db.query<{ id: string }>(
     `SELECT id FROM journal_entries WHERE reference_type = 'PRODUCTION_MATERIAL_RETURN' LIMIT 1`
   )[0];
@@ -174,7 +174,7 @@ test('manufacturing: material return posts 1104/1205 and order close settles res
 
   const readiness = close.getCloseReadiness(order.id);
   assert.equal(readiness.canClose, true);
-  close.closeOrder(order.id, { varianceNote: 'فروقات اختبار الإقفال' });
+  await close.closeOrder(order.id, { varianceNote: 'فروقات اختبار الإقفال' });
 
   const settlement = db.query<{ debit: number; credit: number }>(
     `SELECT

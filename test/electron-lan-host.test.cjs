@@ -14,6 +14,7 @@ let ipcOn = {};
 let active = 0;
 let maxActive = 0;
 const order = [];
+let sharedDevice = null;
 
 function fakeIpc() {
   return {
@@ -73,6 +74,7 @@ test.after(async () => { await ipcHandlers['lanHost:configure'](null, { enabled:
 test('pairing code is single use and yields credentials + device code', async () => {
   const { code, fingerprint, res: ok } = await pairDevice('كاشير 2');
   assert.equal(ok.status, 200);
+  sharedDevice = ok.json;
   assert.equal(ok.json.deviceCode, 'D2');
   assert.ok(ok.json.secret.length >= 32);
   assert.equal(ok.json.hostProof, lanTls.pairingProof(code, 'host', fingerprint), 'host proves it knows the code');
@@ -169,5 +171,78 @@ test('queue telemetry reports enqueued/completed work and peak depth', async () 
   assert.equal(info.queueStats.maxQueueLength, 200);
   assert.equal(info.queueStats.rejected, 0, 'nothing was shed by the 200-deep queue in this suite');
   assert.equal(info.queueLength, info.queueStats.depth);
+  assert.equal(info.directEngine, false, 'no engine wired in this suite registration');
   assert.deepEqual(lan.getQueueStats(), info.queueStats);
+});
+
+test('ping is answered directly in the main process when an engine is wired', async () => {
+  const { createMainDatabaseEngine } = require('../electron/mainDatabase');
+  const enqueuedBefore = lan.getQueueStats().enqueued;
+  // Re-register with a direct engine and a dead renderer: ping must still
+  // succeed (answered in main, no queue slot), while stateful ops fail.
+  lan.register({
+    ipcMain: fakeIpc(),
+    getWebContents: () => ({ isDestroyed: () => true, send: () => { throw new Error('renderer gone'); } }),
+    validateIpcSender: () => true,
+    mainDatabaseEngine: createMainDatabaseEngine(),
+  });
+  const info = await ipcHandlers['lanHost:info']();
+  assert.equal(info.directEngine, true);
+  // Pairing is rate-limited per IP and earlier tests consumed the budget;
+  // reuse the device paired by the first test (registry survives re-register).
+  assert.ok(sharedDevice && sharedDevice.secret, 'a paired device from earlier tests is required');
+  const device = sharedDevice;
+  const pong = await signed(device, 'POST', '/lan/rpc', { op: 'ping' });
+  assert.equal(pong.status, 200);
+  assert.equal(pong.json.ok, true);
+  assert.equal(pong.json.data.pong, true);
+  assert.equal(pong.json.data.deviceCode, device.deviceCode);
+  assert.equal(lan.getQueueStats().enqueued, enqueuedBefore, 'direct ping must not consume a queue slot');
+
+  // Snapshot falls back to the renderer while the engine is closed (kill
+  // switch / sql.js backend). The renderer is dead here, so it must fail —
+  // and it must NOT return an empty/unsanitized snapshot from the engine.
+  const fallback = await signed(device, 'POST', '/lan/rpc', { op: 'db.snapshot', payload: { seq: 0 } });
+  assert.equal(fallback.status, 422, 'closed engine must not serve a direct snapshot');
+
+  // With the engine live, the snapshot is built and sanitized in main with
+  // an atomic seq barrier, without touching the (dead) renderer.
+  const engine = createMainDatabaseEngine();
+  engine.handle({ op: 'open' });
+  engine.handle({
+    op: 'exec',
+    sql: [
+      'CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, password_hash TEXT, pin_code TEXT, pin_ciphertext TEXT, security_key_hash TEXT)',
+      "INSERT INTO users(name, password_hash, pin_code, pin_ciphertext, security_key_hash) VALUES ('admin', 'hash', '1', 'c', 'k')",
+      'CREATE TABLE orders (id INTEGER PRIMARY KEY, total INTEGER)',
+      "INSERT INTO orders(total) VALUES (42)",
+    ].join('; '),
+  });
+  const liveSeq = engine.handle({ op: 'export' }).data.seq;
+  lan.register({
+    ipcMain: fakeIpc(),
+    getWebContents: () => ({ isDestroyed: () => true, send: () => { throw new Error('renderer gone'); } }),
+    validateIpcSender: () => true,
+    mainDatabaseEngine: engine,
+  });
+  const enqueuedBeforeSnapshot = lan.getQueueStats().enqueued;
+  const snap = await signed(device, 'POST', '/lan/rpc', { op: 'db.snapshot', payload: { seq: 0 } });
+  assert.equal(snap.status, 200);
+  assert.equal(snap.json.data.seq, liveSeq, 'snapshot barrier uses the engine seq');
+  assert.equal(snap.json.data.encoding, undefined, 'tiny snapshot is not compressed');
+  const snapBytes = Buffer.from(snap.json.data.base64, 'base64');
+  assert.equal(snapBytes.subarray(0, 16).toString(), 'SQLite format 3\u0000');
+  assert.equal(lan.getQueueStats().enqueued, enqueuedBeforeSnapshot, 'direct snapshot must not consume a queue slot');
+
+  // Sanitized copy: credentials stripped, business rows intact.
+  const { id } = engine.handle({ op: 'scratchOpen', bytes: snapBytes }).data;
+  try {
+    const user = engine.handle({ op: 'queryAll', sql: 'SELECT name, password_hash, pin_code FROM users', target: id }).data[0];
+    assert.deepEqual(user, { name: 'admin', password_hash: '!', pin_code: null });
+    assert.equal(engine.handle({ op: 'queryAll', sql: 'SELECT total FROM orders', target: id }).data[0].total, 42);
+  } finally {
+    engine.handle({ op: 'close', target: id });
+  }
+  // Live database keeps its credentials.
+  assert.equal(engine.handle({ op: 'queryAll', sql: 'SELECT password_hash FROM users' }).data[0].password_hash, 'hash');
 });

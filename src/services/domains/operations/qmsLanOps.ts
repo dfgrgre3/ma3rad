@@ -38,6 +38,11 @@ export const QMS_LAN_OPS = [
   'removeCapaTask',
   'startRecall',
 ] as const satisfies readonly (keyof QmsService)[];
+
+/** Ops that run their own durable transaction: served through the serialised async path. */
+export const QMS_ASYNC_OPS = [
+  'newPlanVersion', 'startIncomingInspection', 'completeIncomingInspection', 'resampleIncomingInspection',
+] as const satisfies readonly (typeof QMS_LAN_OPS)[number][];
 export const QMS_LAB_LAN_OPS = [
   'registerSample',
   'addTest',
@@ -66,7 +71,7 @@ export const QUALITY_HUB_LAN_OPS = [
 
 export type RoutedQmsService = {
   [K in keyof QmsService]: K extends typeof QMS_LAN_OPS[number]
-    ? (...args: Parameters<QmsService[K]>) => Promise<ReturnType<QmsService[K]>>
+    ? (...args: Parameters<QmsService[K]>) => Promise<Awaited<ReturnType<QmsService[K]>>>
     : QmsService[K];
 };
 export type RoutedQmsLabService = {

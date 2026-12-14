@@ -344,7 +344,15 @@ export class PendingChangeService {
     return row ? toChange(row) : null;
   }
 
-  countPending(): number {
+  countPending(tenantId?: string): number {
+    if (tenantId) {
+      return Number(
+        this.db.query<{ count: number }>(
+          `SELECT COUNT(*) AS count FROM sync_pending_changes WHERE tenant_id=? AND status='PENDING'`,
+          [tenantId]
+        )[0]?.count ?? 0
+      );
+    }
     return Number(
       this.db.query<{ count: number }>(
         `SELECT COUNT(*) AS count FROM sync_pending_changes WHERE status = 'PENDING'`

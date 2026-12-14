@@ -144,7 +144,7 @@ export class BatchService {
   // ─── Write ───────────────────────────────────────────────────────────────────
 
   /** إنشاء دفعة جديدة عند استلام شحنة سيراميك */
-  public createBatch(data: CreateBatchDTO): ProductBatch {
+  public async createBatch(data: CreateBatchDTO): Promise<ProductBatch> {
     this.requireWrite(data.costPrice !== undefined);
     if (!ModuleRegistryService.isInventoryTracked()) {
       throw new Error('لا يمكن تسجيل استلام دفعة لأن إدارة المخزون غير مفعلة.');
@@ -169,7 +169,7 @@ export class BatchService {
     const batchNumber = data.batchNumber.trim();
     const receivedDate = data.receivedDate || localDateString();
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const duplicate = db.query<{ id: string }>(
         `SELECT id FROM product_batches WHERE product_id = ? AND batch_number = ? AND warehouse_id = ?`,
         [data.productId, batchNumber, data.warehouseId]

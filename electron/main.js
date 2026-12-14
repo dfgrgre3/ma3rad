@@ -14,9 +14,11 @@ const { registerScaleHandlers } = require('./scaleReader');
 const {
   registerDatabaseHandlers,
   decryptDatabaseBytes,
+  hasDatabaseMagic,
   readOrCreateDatabaseKey,
   verifySQLiteDatabaseBytes,
 } = require('./databaseHandlers');
+const { createMainDatabaseEngine, registerMainDatabaseHandlers } = require('./mainDatabase');
 const { createAppBackupClient, registerCentralAppBackupHandlers, startPendingRestoreWatcher } = require('./centralAppBackup');
 const { registerAppHandlers } = require('./appHandlers');
 const { ModuleStore, computeBuildId } = require('./modulePackages');
@@ -376,6 +378,36 @@ registerDatabaseHandlers({
   ensureDirs, databaseFileExists, MAX_DB_SIZE,
 });
 
+// ─── Main-process database engine (live SQLite outside the renderer) ─────────
+// The renderer no longer holds the authoritative database in its WASM heap:
+// electron/mainDatabase.js owns it (node:sqlite, in-memory + serialize()).
+// Encrypted snapshot file + journal stay the on-disk format; this handler
+// only decrypts DB_FILE for the engine's initial load so plaintext snapshot
+// bytes never cross IPC into the renderer.
+const mainDatabaseEngine = createMainDatabaseEngine();
+registerMainDatabaseHandlers({
+  ipcMain,
+  validateIpcSender,
+  engine: mainDatabaseEngine,
+  loadPersistedBytes: async () => {
+    ensureDirs();
+    if (!(await databaseFileExists())) return null;
+    const raw = await fs.readFile(DB_FILE);
+    if (raw.length > MAX_DB_SIZE + 64) {
+      throw new Error(`حجم قاعدة البيانات يتجاوز الحد المناسب لهذا الجهاز (${Math.floor(MAX_DB_SIZE / (1024 * 1024))} ميجابايت).`);
+    }
+    const plaintext = hasDatabaseMagic(raw)
+      ? decryptDatabaseBytes(raw, await readOrCreateDatabaseKey({
+          appDataDir: APP_DATA_DIR, fs, safeStorage, path, createIfMissing: false,
+        }))
+      : raw;
+    if (plaintext.length > MAX_DB_SIZE) {
+      throw new Error(`حجم قاعدة البيانات يتجاوز الحد المناسب لهذا الجهاز (${Math.floor(MAX_DB_SIZE / (1024 * 1024))} ميجابايت).`);
+    }
+    return plaintext;
+  },
+});
+
 // ─── Central application (ERP) backup channel ────────────────────────────────
 // Binary artifact transfer bypasses the JSON-only central:request bridge. The
 // artifact stays encrypted with this device's database key end-to-end; the
@@ -568,7 +600,7 @@ const licenseGuard = registerLicenseHandlers({
 
 const { FileIntegrityChecker } = require('./security/fileIntegrity');
 const integrityChecker = new FileIntegrityChecker(path.join(__dirname, '..'));
-const PRELOAD_INTEGRITY_SHA256 = 'e38575c8ad804d1893dbd6b46ac628f6aa3ecbff4347541a255b1daacfd394d2';
+const PRELOAD_INTEGRITY_SHA256 = '36c2411655f1667e85d87ef9560e36bc7a4b67e85d98abb299cb82ddc2e0934c';
 const ENTRY_SOURCE_INTEGRITY_SHA256 = '3b1873352455d5a2d2132b3d677fb41df810410c9467a7e0b5477023148b134e';
 const SECURITY_SOURCE_INTEGRITY_SHA256 = '0010fb4c0e6c72bc45ab67fd8a9e10254720794afcd624643608757bdd795f0b';
 const SECURITY_PACKAGED_LOADER_INTEGRITY_SHA256 = 'a9c3529f826ef81f74b6f8638af4ca9595f18d3663c3c03999e68ad13605c463';
@@ -632,6 +664,8 @@ async function initializeSync() {
     branchId: process.env.CERAMISYS_SYNC_BRANCH_ID,
     deviceId: process.env.CERAMISYS_SYNC_DEVICE_ID,
     canManagePolicies: process.env.CERAMISYS_SYNC_POLICY_AUTHORITY === 'true',
+    canPublishHrData: process.env.CERAMISYS_SYNC_HR_PUBLISHER === 'true',
+    canReadHrData: process.env.CERAMISYS_SYNC_HR_READER === 'true',
   };
   const requiredClientConfig = [
     environmentConfig.url,
@@ -694,6 +728,8 @@ ipcMain.handle('sync:status', async (event) => {
       branchId: activeSyncClientConfig.branchId,
       deviceId: activeSyncClientConfig.deviceId,
       canManagePolicies: activeSyncClientConfig.canManagePolicies,
+      canPublishHrData: activeSyncClientConfig.canPublishHrData,
+      canReadHrData: activeSyncClientConfig.canReadHrData,
     } : null,
     clientConfig: syncClient ? {
       url: activeSyncClientConfig.url,
@@ -701,6 +737,8 @@ ipcMain.handle('sync:status', async (event) => {
       branchId: activeSyncClientConfig.branchId,
       deviceId: activeSyncClientConfig.deviceId,
       canManagePolicies: activeSyncClientConfig.canManagePolicies,
+      canPublishHrData: activeSyncClientConfig.canPublishHrData,
+      canReadHrData: activeSyncClientConfig.canReadHrData,
       tokenConfigured: true,
     } : null,
     clientConfigSource: syncClientConfigSource,
@@ -1042,6 +1080,9 @@ app.whenReady().then(async () => {
     validateIpcSender,
     userDataDir: app.getPath('userData'),
     safeStorage,
+    // Main-process DB engine enables direct answers for trivial reads
+    // (ping) without a renderer round trip; stateful ops stay queued.
+    mainDatabaseEngine,
     getWebContents: () => {
       const win = BrowserWindow.getAllWindows()[0];
       return win && !win.isDestroyed() ? win.webContents : null;

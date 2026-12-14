@@ -134,7 +134,7 @@ export abstract class PeriodYearEndBase extends PeriodAdjustmentsBase {
    * previous year. Assets, liabilities and equity carry forward; revenue and
    * expense balances must already be zero after the prior year closing entry.
    */
-  public generateFiscalYearOpenings(fiscalYearId: string, previousYearId?: string): number {
+  public async generateFiscalYearOpenings(fiscalYearId: string, previousYearId?: string): Promise<number> {
     const actor = this.requireManage();
     const fy = this.db.query<any>('SELECT * FROM fiscal_years WHERE id = ?', [fiscalYearId])[0];
     if (!fy) throw new Error('السنة المالية غير موجودة.');
@@ -179,7 +179,7 @@ export abstract class PeriodYearEndBase extends PeriodAdjustmentsBase {
       throw new Error(`الأرصدة الافتتاحية غير متزنة (مدين ${this.money(debitTotal)} / دائن ${this.money(creditTotal)}).`);
     }
 
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       for (const row of rows) {
         tx.run(`
           INSERT INTO fiscal_year_openings

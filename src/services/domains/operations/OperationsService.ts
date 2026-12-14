@@ -746,16 +746,16 @@ export class OperationsService {
   } = {}): Promise<SalesInvoice> {
     ModuleRegistryService.assertModuleEnabled('operations');
     this.requireManage('deliveries.manage');
-    const delivery = this.db.query<Record<string, any>>(
+    const delivery = (await this.db.queryAsync<Record<string, any>>(
       `SELECT * FROM deliveries WHERE id = ?`, [deliveryId]
-    )[0];
+    ))[0];
     if (!delivery) throw new Error('أمر التسليم غير موجود.');
     if (delivery.status !== 'DELIVERED') {
       throw new Error('لا يمكن إصدار فاتورة إلا بعد تأكيد تسليم الأمر.');
     }
     if (delivery.invoice_id) throw new Error('تم إصدار فاتورة لهذا التسليم بالفعل.');
 
-    const rows = this.db.query<Record<string, any>>(
+    const rows = await this.db.queryAsync<Record<string, any>>(
       `SELECT di.product_id AS productId, di.product_name AS productName,
               di.quantity_m2 AS quantityM2, di.boxes_count AS boxesCount,
               di.delivered_m2 AS deliveredM2, p.selling_price_m2 AS sellingPriceM2
@@ -775,7 +775,7 @@ export class OperationsService {
 
     const orderPrices = new Map<string, { unitPrice: number; discount: number; qty: number }>();
     if (delivery.order_id) {
-      for (const oi of this.db.query<Record<string, any>>(
+      for (const oi of await this.db.queryAsync<Record<string, any>>(
         `SELECT product_id AS productId, unit_price AS unitPrice,
                 discount_amount AS discountAmount, quantity_m2 AS quantityM2
          FROM order_items WHERE order_id = ?`,
@@ -824,7 +824,7 @@ export class OperationsService {
       paymentType,
       notes: options.notes || `فاتورة مبيعات لأمر التسليم ${delivery.delivery_number}`,
     });
-    this.db.run(
+    await this.db.runAsync(
       `UPDATE deliveries SET invoice_id = ?, updated_at = ? WHERE id = ?`,
       [invoice.id, new Date().toISOString(), deliveryId]
     );

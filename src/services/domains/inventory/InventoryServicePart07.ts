@@ -10,13 +10,13 @@ import { InventoryServicePart06 } from './InventoryServicePart06';
 import { OperationApprovalGate } from '../approvals/OperationApprovalGate';
 
 export class InventoryServicePart07 extends InventoryServicePart06 {
-public resolveSpecialStock(
+public async resolveSpecialStock(
     id: string,
     action: 'WRITE_OFF' | 'DOWNGRADE_SALE' | 'RESTORE_TO_STOCK',
     notes: string,
     discountedUnitPrice?: number,
     options: { approvalId?: string } = {}
-  ): void {
+  ): Promise<void> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.inventory.hub.adjust');
@@ -69,7 +69,7 @@ public resolveSpecialStock(
       }
     }
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       const today = localDateString();
       const current = txDb.query<any>(`
         SELECT status FROM inventory_special_stocks WHERE id = ?
@@ -176,7 +176,7 @@ public resolveSpecialStock(
     });
   }
 
-public setSpecialStockSalePrice(id: string, discountedUnitPrice: number): void {
+public async setSpecialStockSalePrice(id: string, discountedUnitPrice: number): Promise<void> {
   this.assertInventoryModuleEnabled();
   const actor = AuthService.requireAuth();
   PermissionService.require(actor, 'ui.inventory.hub.adjust');
@@ -200,7 +200,7 @@ public setSpecialStockSalePrice(id: string, discountedUnitPrice: number): void {
   if (!Number.isFinite(price) || price <= 0 || price >= Number(item.sellingPrice || 0)) {
     throw new Error('يجب تحديد سعر بيع مخفض موجب وأقل من سعر البيع الأساسي.');
   }
-  this.db.executeFinancialTransaction((txDb) => {
+  await this.db.executeDurableTransaction(async (txDb) => {
     const current = txDb.query<any>(`
       SELECT status, discounted_unit_price / 100.0 AS discountedUnitPrice
       FROM inventory_special_stocks WHERE id = ?

@@ -72,9 +72,9 @@ test('modifier recipe stores price and stock ingredient and POS billing consumes
       modifiers: [{ modifierId: modifier.id, name: modifier.name, priceMinor: 1500 }] }],
   });
   const itemId = order.items[0].id;
-  restaurant.updateKitchenStatus(itemId, 'PREPARING');
-  restaurant.updateKitchenStatus(itemId, 'READY');
-  restaurant.updateKitchenStatus(itemId, 'SERVED');
+  await await restaurant.updateKitchenStatus(itemId, 'PREPARING');
+  await await restaurant.updateKitchenStatus(itemId, 'READY');
+  await await restaurant.updateKitchenStatus(itemId, 'SERVED');
 
   const before = db.query<{ quantity: number }>(`SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE product_id = ?`, [ingredientId])[0].quantity;
   await restaurant.billOrder(order.id, 'CASH');

@@ -22,7 +22,7 @@ export class QualityModule {
   private readonly orders: ProductionOrdersModule;
   constructor(ctx: ManufacturingContext, orders: ProductionOrdersModule) { this.ctx = ctx; this.orders = orders; }
 
-  public createQualityCheck(input: CreateQualityCheckDTO): QualityCheck {
+  public async createQualityCheck(input: CreateQualityCheckDTO): Promise<QualityCheck> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.quality.manage']);
     if (!input?.productionOrderId) throw new Error('أمر الإنتاج مطلوب.');
@@ -65,7 +65,7 @@ export class QualityModule {
       return v;
     };
     const checkSiteId = order.siteId || this.ctx.siteIdForBranch(order.branchId);
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO manufacturing_quality_checks
           (id, production_order_id, inspection_type, result, quantity_inspected, quantity_accepted, quantity_rejected,
@@ -228,7 +228,7 @@ export class QualityModule {
     });
   }
 
-  public updateQualityCheck(id: string, input: UpdateQualityCheckDTO): QualityCheck {
+  public async updateQualityCheck(id: string, input: UpdateQualityCheckDTO): Promise<QualityCheck> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.quality.manage']);
     const existing = this.ctx.db.query<any>(
@@ -288,7 +288,7 @@ export class QualityModule {
       this.ctx.db.run(`UPDATE manufacturing_quality_checks SET ${updates.join(', ')} WHERE id = ?`, params);
     }
     if (hasDefectUpdate) {
-      this.ctx.db.executeFinancialTransaction((db) => {
+      await this.ctx.db.executeDurableTransaction(async (db) => {
         db.run(`DELETE FROM manufacturing_quality_check_defects WHERE quality_check_id = ?`, [id]);
         this.insertCheckDefects(db, id, input.defects);
       });

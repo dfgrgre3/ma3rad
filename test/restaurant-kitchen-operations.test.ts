@@ -111,9 +111,9 @@ function seedServiceDish(suffix: number | string) {
   return { dishId, ingredientId, menuItem, category };
 }
 
-const runKitchen = (restaurant: RestaurantService, orderId: string, to: 'PREPARING' | 'READY' | 'SERVED') => {
+const runKitchen = async (restaurant: RestaurantService, orderId: string, to: 'PREPARING' | 'READY' | 'SERVED') => {
   const itemId = restaurant.getOrder(orderId)!.items[0].id;
-  restaurant.updateKitchenStatus(itemId, to);
+  await restaurant.updateKitchenStatus(itemId, to);
 };
 
 const createOrderFor = (restaurant: RestaurantService, menuItemId: string, productId: string, customerId: string) =>
@@ -144,7 +144,7 @@ test('a chef (no manufacturing permissions) can start a BOM-backed dish and cons
   try {
     // This used to throw for BOM-backed dishes: the automatic production call
     // demanded a manufacturing permission the chef does not hold.
-    restaurant.updateKitchenStatus(itemId, 'PREPARING');
+    await restaurant.updateKitchenStatus(itemId, 'PREPARING');
     const linked = q<{ po: string }>(`SELECT production_order_id AS po FROM restaurant_order_items WHERE id = ?`, [itemId])[0].po;
     assert.ok(linked, 'the dish is linked to a production order');
     assert.equal(q<{ s: string }>(`SELECT status AS s FROM production_orders WHERE id = ?`, [linked])[0].s, 'IN_PROGRESS');
@@ -154,8 +154,8 @@ test('a chef (no manufacturing permissions) can start a BOM-backed dish and cons
     );
 
     const before = stockOf(ingredientId);
-    restaurant.updateKitchenStatus(itemId, 'READY');
-    restaurant.updateKitchenStatus(itemId, 'SERVED');
+    await restaurant.updateKitchenStatus(itemId, 'READY');
+    await restaurant.updateKitchenStatus(itemId, 'SERVED');
     assert.equal(
       Number((before - stockOf(ingredientId)).toFixed(3)),
       0.5,
@@ -193,8 +193,8 @@ test('moving a delivery to PREPARING runs the kitchen transition with history an
   assert.equal(PermissionService.can(officer, 'restaurant.kitchen.manage'), false);
   AuthService.setCurrentUser(officer);
   try {
-    delivery.updateDeliveryStatus(deliveryId, 'ACCEPTED');
-    delivery.updateDeliveryStatus(deliveryId, 'PREPARING');
+    await delivery.updateDeliveryStatus(deliveryId, 'ACCEPTED');
+    await delivery.updateDeliveryStatus(deliveryId, 'PREPARING');
 
     const item = q<{ kitchen: string; po: string }>(
       `SELECT kitchen_status AS kitchen, production_order_id AS po FROM restaurant_order_items WHERE id = ?`, [itemId]
@@ -223,11 +223,11 @@ test('voiding a dish mid-preparation cancels its production order; after complet
   // unfinished order is cancelled (which also releases its reservations).
   const orderA = createOrderFor(restaurant, menuItem.id, dishId, customerId);
   const itemA = orderA.items[0].id;
-  restaurant.updateKitchenStatus(itemA, 'PREPARING');
+  await restaurant.updateKitchenStatus(itemA, 'PREPARING');
   const poA = q<{ po: string }>(`SELECT production_order_id AS po FROM restaurant_order_items WHERE id = ?`, [itemA])[0].po;
   assert.ok(poA);
 
-  restaurant.voidOrderItem(itemA, 'خطأ في الطلب');
+  await restaurant.voidOrderItem(itemA, 'خطأ في الطلب');
   assert.equal(q<{ s: string }>(`SELECT status AS s FROM production_orders WHERE id = ?`, [poA])[0].s, 'CANCELLED');
   assert.equal(
     q<{ k: string }>(`SELECT kitchen_status AS k FROM restaurant_order_items WHERE id = ?`, [itemA])[0].k, 'VOID'
@@ -240,12 +240,12 @@ test('voiding a dish mid-preparation cancels its production order; after complet
   // the dish is booked as a waste draft the kitchen disposes of through approval.
   const orderB = createOrderFor(restaurant, menuItem.id, dishId, customerId);
   const itemB = orderB.items[0].id;
-  runKitchen(restaurant, orderB.id, 'PREPARING');
-  runKitchen(restaurant, orderB.id, 'READY');
+  await runKitchen(restaurant, orderB.id, 'PREPARING');
+  await runKitchen(restaurant, orderB.id, 'READY');
   const poB = q<{ po: string }>(`SELECT production_order_id AS po FROM restaurant_order_items WHERE id = ?`, [itemB])[0].po;
   assert.equal(q<{ s: string }>(`SELECT status AS s FROM production_orders WHERE id = ?`, [poB])[0].s, 'COMPLETED');
 
-  restaurant.voidOrderItem(itemB, 'تم التحضير ثم ألغى العميل');
+  await restaurant.voidOrderItem(itemB, 'تم التحضير ثم ألغى العميل');
   const waste = q<{ status: string; reasonId: string; product: string }>(
     `SELECT status, reason_id AS reasonId, product_id AS product FROM restaurant_waste_records WHERE product_id = ?`,
     [dishId]
@@ -268,17 +268,17 @@ test('the missing-consumption leak flags billing-deductible dishes and never the
 
   // A billed service dish with no recipe yet: nothing could have been deducted.
   const billedService = createOrderFor(restaurant, service.menuItem.id, service.dishId, customerId);
-  runKitchen(restaurant, billedService.id, 'PREPARING');
-  runKitchen(restaurant, billedService.id, 'READY');
-  runKitchen(restaurant, billedService.id, 'SERVED');
+  await runKitchen(restaurant, billedService.id, 'PREPARING');
+  await runKitchen(restaurant, billedService.id, 'READY');
+  await runKitchen(restaurant, billedService.id, 'SERVED');
   await restaurant.billOrder(billedService.id, 'CASH');
 
   // A billed manufactured dish: it consumes through its production order, not the
   // billing-time recipe deduction, so it must never be flagged as missing.
   const billedMade = createOrderFor(restaurant, manufactured.menuItem.id, manufactured.dishId, customerId);
-  runKitchen(restaurant, billedMade.id, 'PREPARING');
-  runKitchen(restaurant, billedMade.id, 'READY');
-  runKitchen(restaurant, billedMade.id, 'SERVED');
+  await runKitchen(restaurant, billedMade.id, 'PREPARING');
+  await runKitchen(restaurant, billedMade.id, 'READY');
+  await runKitchen(restaurant, billedMade.id, 'SERVED');
   await restaurant.billOrder(billedMade.id, 'CASH');
   assert.equal(
     q(`SELECT id FROM restaurant_recipe_consumptions WHERE order_id = ?`, [billedMade.id]).length, 0,

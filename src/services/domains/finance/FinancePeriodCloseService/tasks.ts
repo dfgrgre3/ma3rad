@@ -34,7 +34,7 @@ export abstract class PeriodCloseTasksBase extends PeriodCloseRunsBase {
     `, params);
   }
 
-  public createPeriodCloseTask(input: TaskInput): string {
+  public async createPeriodCloseTask(input: TaskInput): Promise<string> {
     const actor = this.requireManage();
     this.getPeriodRow(input.fiscalPeriodId);
     if (!input.title?.trim()) throw new Error('عنوان المهمة إلزامي.');
@@ -43,7 +43,7 @@ export abstract class PeriodCloseTasksBase extends PeriodCloseRunsBase {
     }
     const id = `pct_${uuidv4().slice(0, 8)}`;
     const now = new Date().toISOString();
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(`
         INSERT INTO period_close_tasks
           (id, fiscal_period_id, title, description, department, category, assignee_user_id,
@@ -62,7 +62,7 @@ export abstract class PeriodCloseTasksBase extends PeriodCloseRunsBase {
     return id;
   }
 
-  public generateDefaultPeriodTasks(periodId: string): number {
+  public async generateDefaultPeriodTasks(periodId: string): Promise<number> {
     const actor = this.requireManage();
     this.getPeriodRow(periodId);
     const existing = Number(this.db.query<any>(
@@ -73,7 +73,7 @@ export abstract class PeriodCloseTasksBase extends PeriodCloseRunsBase {
     const period = this.getPeriodRow(periodId);
     const dueDate = period.endDate;
     let created = 0;
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       for (const task of getDefaultCloseTasks()) {
         const id = `pct_${uuidv4().slice(0, 8)}`;
         const now = new Date().toISOString();
@@ -96,12 +96,12 @@ export abstract class PeriodCloseTasksBase extends PeriodCloseRunsBase {
     return created;
   }
 
-  public updatePeriodCloseTask(taskId: string, patch: Partial<Omit<TaskInput, 'fiscalPeriodId'>> & {
+  public async updatePeriodCloseTask(taskId: string, patch: Partial<Omit<TaskInput, 'fiscalPeriodId'>> & {
     status?: PeriodCloseTask['status'];
     assigneeUserId?: string;
     notes?: string;
     dueDate?: string;
-  }): void {
+  }): Promise<void> {
     const actor = this.requireManage();
     const task = this.db.query<any>('SELECT * FROM period_close_tasks WHERE id = ?', [taskId])[0];
     if (!task) throw new Error('مهمة الإقفال غير موجودة.');
@@ -134,7 +134,7 @@ export abstract class PeriodCloseTasksBase extends PeriodCloseRunsBase {
       fields.approved_at = now;
       fields.approved_by = actor.id;
     }
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       const assignments = Object.keys(fields).map((key) => `${key} = ?`).join(', ');
       tx.run(`UPDATE period_close_tasks SET ${assignments} WHERE id = ?`, [...Object.values(fields), taskId]);
       this.fiscalAudit(tx, actor, 'TASK', taskId, 'UPDATE_TASK', task.status, fields.status, null, {
@@ -143,14 +143,14 @@ export abstract class PeriodCloseTasksBase extends PeriodCloseRunsBase {
     });
   }
 
-  public deletePeriodCloseTask(taskId: string): void {
+  public async deletePeriodCloseTask(taskId: string): Promise<void> {
     const actor = this.requireManage();
     const task = this.db.query<any>('SELECT * FROM period_close_tasks WHERE id = ?', [taskId])[0];
     if (!task) throw new Error('مهمة الإقفال غير موجودة.');
     if (task.status === 'COMPLETED' || task.status === 'APPROVED') {
       throw new Error('لا يمكن حذف مهمة مكتملة أو معتمدة؛ يمكن إلغاؤها بدلًا من ذلك.');
     }
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run('DELETE FROM period_close_tasks WHERE id = ?', [taskId]);
       this.fiscalAudit(tx, actor, 'TASK', taskId, 'DELETE_TASK', task.status, null);
     });

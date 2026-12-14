@@ -22,7 +22,7 @@ test('legacy warranty and return allocations use the same invoice-line order', a
     if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } };
 
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل توزيع المطالبات التاريخية', phone: '0123333344', customerType: 'RETAIL', creditLimit: 0,
   });
   db.run(

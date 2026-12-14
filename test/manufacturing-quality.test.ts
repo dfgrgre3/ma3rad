@@ -99,22 +99,22 @@ function createProduct(): string {
   } as any).id;
 }
 
-function createOrder(service: ManufacturingService): string {
+async function createOrder(service: ManufacturingService): Promise<string> {
   const product = createProduct();
   const component = createProduct();
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: `QC BOM`,
     items: [{ componentProductId: component, quantity: 2 }],
   });
   service.activateBom(bom.id);
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 5,
     branchId: 'br_main',
   });
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
   return order.id;
 }
@@ -123,9 +123,9 @@ test('quality checks are created, read and updated with permission and branch sc
   await boot();
   asAdmin();
   const service = new ManufacturingService();
-  const orderId = createOrder(service);
+  const orderId = await createOrder(service);
 
-  const created = service.createQualityCheck({
+  const created = await service.createQualityCheck({
     productionOrderId: orderId,
     inspectionType: 'FINAL',
     result: 'PASS',
@@ -142,12 +142,12 @@ test('quality checks are created, read and updated with permission and branch sc
   assert.equal(list.length, 1);
   assert.equal(list[0].id, created.id);
 
-  const updated = service.updateQualityCheck(created.id, { result: 'CONDITIONAL', quantityRejected: 1 });
+  const updated = await service.updateQualityCheck(created.id, { result: 'CONDITIONAL', quantityRejected: 1 });
   assert.equal(updated.result, 'CONDITIONAL');
   assert.equal(updated.quantityRejected, 1);
 
   asSales();
-  assert.throws(() => service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL' }), /صلاحية|permission/i);
+  await assert.rejects(service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL' }), /صلاحية|permission/i);
   asAdmin();
 });
 
@@ -155,8 +155,8 @@ test('quality checks are branch scoped', async () => {
   await boot();
   asAdmin();
   const service = new ManufacturingService();
-  const orderId = createOrder(service);
-  const check = service.createQualityCheck({ productionOrderId: orderId, result: 'PASS' });
+  const orderId = await createOrder(service);
+  const check = await service.createQualityCheck({ productionOrderId: orderId, result: 'PASS' });
 
   asManager();
   const visible = service.getQualityChecks(orderId);
@@ -168,12 +168,12 @@ test('deactivating manufacturing blocks quality check writes but keeps reads', a
   await boot();
   asAdmin();
   const service = new ManufacturingService();
-  const orderId = createOrder(service);
-  const check = service.createQualityCheck({ productionOrderId: orderId, result: 'PASS' });
+  const orderId = await createOrder(service);
+  const check = await service.createQualityCheck({ productionOrderId: orderId, result: 'PASS' });
 
   ModuleRegistryService.deactivate('manufacturing', admin, 'not used');
-  assert.throws(
-    () => service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL' }),
+  await assert.rejects(
+    service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL' }),
     /غير مفعّلة/
   );
   // reads still work

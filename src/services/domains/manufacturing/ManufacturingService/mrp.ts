@@ -313,7 +313,7 @@ export class MrpModule {
     const placeholders = productIds.map(() => '?').join(',');
 
     // 1) supplier_items: cheapest active supply price per product.
-    const supplyRows = productIds.length === 0 ? [] : this.ctx.db.query<any>(
+    const supplyRows = productIds.length === 0 ? [] : await this.ctx.db.queryAsync<any>(
       `SELECT si.product_id AS productId, si.supplier_id AS supplierId, si.supply_price AS supplyPrice
        FROM supplier_items si
        JOIN suppliers s ON s.id = si.supplier_id AND s.is_active = 1
@@ -335,7 +335,7 @@ export class MrpModule {
     const fallback = new Map<string, { supplierId: string; unitCost: number | null }>();
     if (unresolved.length > 0) {
       const ph = unresolved.map(() => '?').join(',');
-      const approvedRows = this.ctx.db.query<any>(
+      const approvedRows = await this.ctx.db.queryAsync<any>(
         `SELECT id, approved_supplier_ids AS approvedSupplierIds FROM products WHERE id IN (${ph})`,
         unresolved
       );
@@ -349,7 +349,7 @@ export class MrpModule {
       const stillMissing = unresolved.filter((id) => !fallback.has(id));
       if (stillMissing.length > 0) {
         const ph2 = stillMissing.map(() => '?').join(',');
-        const batchRows = this.ctx.db.query<any>(
+        const batchRows = await this.ctx.db.queryAsync<any>(
           `SELECT b.product_id AS productId, b.supplier_id AS supplierId
            FROM product_batches b
            JOIN (
@@ -1157,7 +1157,7 @@ export class MrpModule {
           ? await this.orders.createProductionOrderFromSalesItem(plan.orderItemId, { ...common, bomId: plan.bomId, quantity: plan.quantity })
           : await this.orders.createProductionOrder({ productId: plan.productId, bomId: plan.bomId, quantity: plan.quantity, ...common });
         const parentOrderId = plan.parentPlanId ? orderByPlan.get(plan.parentPlanId)! : null;
-        this.ctx.db.run(`UPDATE production_orders SET parent_order_id = ?, peg_ref = ? WHERE id = ?`,
+        await this.ctx.db.runAsync(`UPDATE production_orders SET parent_order_id = ?, peg_ref = ? WHERE id = ?`,
           [parentOrderId, peg || null, order.id]);
         orderByPlan.set(plan.planId, order.id);
         created.push({ planId: plan.planId, orderId: order.id, orderNumber: order.orderNumber, parentOrderId });

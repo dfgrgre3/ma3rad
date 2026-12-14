@@ -52,6 +52,8 @@ function validConfig(overrides = {}) {
     branchId: 'branch-test',
     deviceId: 'device-test',
     canManagePolicies: false,
+    canPublishHrData: false,
+    canReadHrData: false,
     ...overrides,
   };
 }
@@ -66,6 +68,8 @@ test('sync client configuration is encrypted, reloadable, and never returns its 
       branchId: 'branch-test',
       deviceId: 'device-test',
       canManagePolicies: false,
+      canPublishHrData: false,
+      canReadHrData: false,
       tokenConfigured: true,
     });
 

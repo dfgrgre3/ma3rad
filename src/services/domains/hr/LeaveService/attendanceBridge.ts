@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
+import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
 import type { User } from '../../../../types/auth/identity';
 import type { EmployeeLeaveRequest } from '../../../../types/hr/leave';
 import type { AttendanceSnapshot, LeaveServiceDeps } from './types';
@@ -54,6 +55,7 @@ export function applyApprovedLeaveAttendance(
         [attendanceId, request.employeeId, date, `إجازة معتمدة: ${request.id}`, actor.id]
       );
     }
+    new BusinessRecordSyncService(db).capture(db, 'hr_attendance', attendanceId, previous ? 'UPDATE' : 'CREATE');
     db.run(
       `INSERT INTO employee_leave_attendance_links
        (id, leave_request_id, attendance_id, previous_json, created_by)
@@ -106,6 +108,7 @@ export function restoreLeaveAttendance(
     const before = link.previousJson ? JSON.parse(link.previousJson) as AttendanceSnapshot : null;
     if (!before) {
       db.run('DELETE FROM attendance WHERE id = ?', [link.attendanceId]);
+      new BusinessRecordSyncService(db).capture(db, 'hr_attendance', link.attendanceId, 'DELETE');
     } else {
       db.run(
         `UPDATE attendance SET status = ?, check_in_at = ?, check_out_at = ?, worked_minutes = ?,
@@ -119,6 +122,7 @@ export function restoreLeaveAttendance(
           before.source, before.notes, before.recordedBy, before.id,
         ]
       );
+      new BusinessRecordSyncService(db).capture(db, 'hr_attendance', link.attendanceId, 'UPDATE');
     }
     db.run('DELETE FROM employee_leave_attendance_links WHERE id = ?', [link.id]);
     db.run(

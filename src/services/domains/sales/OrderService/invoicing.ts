@@ -107,7 +107,16 @@ export async function convertToInvoice(
         lines: [{ accountCode: '2106', debit: depositTotal, credit: 0 }, { accountCode: '1103', debit: 0, credit: depositTotal }],
       });
       db.run('UPDATE order_deposits SET invoice_id = ? WHERE order_id = ? AND invoice_id IS NULL', [invoice.id, id]);
+      const depositPaymentIds = db.query<{ id: string }>(
+        'SELECT receipt_id AS id FROM order_deposits WHERE order_id = ? AND invoice_id = ?',
+        [id, invoice.id]
+      );
       db.run(`UPDATE customer_payments SET invoice_id = ? WHERE id IN (SELECT receipt_id FROM order_deposits WHERE invoice_id = ?)`, [invoice.id, invoice.id]);
+      const businessRecords = new BusinessRecordSyncService(db);
+      for (const payment of depositPaymentIds) {
+        businessRecords.capture(db, 'customer_payment', payment.id, 'UPDATE');
+      }
+      businessRecords.capture(db, 'sales_invoice', invoice.id, 'UPDATE');
     }
     logStatus(db, id, order.status, 'COMPLETED', `إصدار فاتورة ${invoice.invoiceNumber}`, actor.id, actor.fullName);
     audit(db, actor.id, actor.fullName, 'تحويل طلب إلى فاتورة مبيعات', id, {

@@ -8,7 +8,7 @@ import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncServi
 import { InventoryServicePart05 } from './InventoryServicePart05';
 
 export class InventoryServicePart06 extends InventoryServicePart05 {
-public recordSpecialStock(input: {
+public async recordSpecialStock(input: {
     warehouseId: string;
     productId: string;
     category: 'DAMAGED' | 'BROKEN' | 'DISPLAY_SAMPLE' | 'NON_SELLABLE_RETURN' | 'QUARANTINE_INSPECTION';
@@ -16,7 +16,7 @@ public recordSpecialStock(input: {
     sourceType?: string;
     sourceId?: string;
     notes?: string;
-  }): any {
+  }): Promise<any> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.inventory.hub.adjust');
@@ -25,7 +25,7 @@ public recordSpecialStock(input: {
       throw new Error('الكمية يجب أن تكون رقماً صحيحاً أكبر من صفر.');
     }
 
-    return this.db.executeFinancialTransaction((txDb) => {
+    return await this.db.executeDurableTransaction(async (txDb) => {
       const stock = this.getProductStock(input.productId, input.warehouseId);
       if (!stock || stock.availableM2 < input.quantityM2) {
         const unitLabel = this.getUnitLabel(input.productId);
@@ -100,7 +100,7 @@ public recordSpecialStock(input: {
     });
   }
 
-public inspectSpecialStock(id: string, notes: string): void {
+public async inspectSpecialStock(id: string, notes: string): Promise<void> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.inventory.hub.adjust');
@@ -108,7 +108,7 @@ public inspectSpecialStock(id: string, notes: string): void {
 
     const branchScope = this.branchAccess.warehouseBranchScope('w', undefined, actor);
     const companyScope = this.branchAccess.companyScope('w.company_id', actor);
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       const item = txDb.query<any>(`
         SELECT iss.id, iss.status, iss.warehouse_id AS warehouseId
         FROM inventory_special_stocks iss

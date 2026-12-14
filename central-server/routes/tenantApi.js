@@ -30,6 +30,23 @@ const router = express.Router();
 router.use(authenticateApiKey);
 router.use(requireApiScope('read'));
 
+const CENTRAL_ONLY_HR_ENTITY_TYPES = new Set([
+  'hr_employee',
+  'hr_attendance',
+  'hr_attendance_period',
+  'hr_payroll_run',
+]);
+
+function canReadCentralHr(req) {
+  return req.apiKey?.hasScope('hr_read') === true;
+}
+
+function hideCentralHrEvents(req, events) {
+  return canReadCentralHr(req)
+    ? events
+    : events.filter((event) => !CENTRAL_ONLY_HR_ENTITY_TYPES.has(event.entityType));
+}
+
 function mapTenant(row) {
   if (!row) return null;
   return {
@@ -265,6 +282,11 @@ router.post('/sync/push', async (req, res, next) => {
           continue;
         }
         const v = normalized.value;
+        if (CENTRAL_ONLY_HR_ENTITY_TYPES.has(v.entityType) &&
+            (!req.apiKey?.hasScope('hr_write') || v.dataScope !== 'TENANT')) {
+          failed.push({ eventId: v.eventId, error: 'Central HR sync requires the hr_write scope and tenant scope' });
+          continue;
+        }
         if (seen.has(v.eventId)) {
           failed.push({ eventId: v.eventId, error: 'Duplicate eventId in the same batch' });
           continue;
@@ -333,7 +355,10 @@ router.get('/sync/pull', async (req, res, next) => {
     // A device never needs its own events echoed back; the cursor still moves
     // past them so they are not re-scanned on every pull.
     const visible = excludeDeviceId ? rows.filter((row) => row.device_id !== excludeDeviceId) : rows;
-    const events = visible.map(mapSyncEventRow).map(({ seq, ...event }) => event);
+    const events = hideCentralHrEvents(
+      req,
+      visible.map(mapSyncEventRow).map(({ seq, ...event }) => event),
+    );
 
     const nextCursor = rows.length > 0 ? String(rows[rows.length - 1].seq) : rawCursor;
     res.json({ events, nextCursor, hasMore });
@@ -358,7 +383,7 @@ router.get('/sync/snapshot', async (req, res, next) => {
     const afterSeq = Math.max(0, Number.parseInt(String(req.query?.cursor ?? '0'), 10) || 0);
     const limit = Math.min(500, Math.max(1, Number.parseInt(String(req.query?.limit ?? '100'), 10) || 100));
     const page = await listSnapshotPage(db, tenantId, { pin, afterSeq, limit });
-    res.json({ ...page, pin: String(pin) });
+    res.json({ ...page, events: hideCentralHrEvents(req, page.events), pin: String(pin) });
   } catch (err) {
     next(err);
   }
@@ -370,6 +395,10 @@ function syncEventFilters(req) {
   const entityId = typeof req.query?.entityId === 'string' ? req.query.entityId.trim() : '';
   const branchId = typeof req.query?.branchId === 'string' ? req.query.branchId.trim() : '';
   const operationType = typeof req.query?.operationType === 'string' ? req.query.operationType.trim() : '';
+  if (!canReadCentralHr(req)) {
+    filters.clauses.push(`entity_type NOT IN (${[...CENTRAL_ONLY_HR_ENTITY_TYPES].map(() => '?').join(',')})`);
+    filters.params.push(...CENTRAL_ONLY_HR_ENTITY_TYPES);
+  }
   if (entityType) { filters.clauses.push('entity_type = ?'); filters.params.push(entityType); }
   if (entityId) { filters.clauses.push('entity_id = ?'); filters.params.push(entityId); }
   if (branchId) { filters.clauses.push('branch_id = ?'); filters.params.push(branchId); }
@@ -404,7 +433,7 @@ router.get('/sync/events', async (req, res, next) => {
     const rows = await stmt.all(...params);
     await stmt.finalize().catch(() => {});
 
-    const events = rows.map(mapSyncEventRow);
+    const events = hideCentralHrEvents(req, rows.map(mapSyncEventRow));
     const nextCursor = rows.length > 0 ? String(rows[rows.length - 1].seq) : rawCursor;
     res.json({ events, nextCursor });
   } catch (err) {
@@ -446,7 +475,7 @@ router.get('/sync/records', async (req, res, next) => {
     const rows = await stmt.all(tenantId, ...filters.params, limit, offset);
     await stmt.finalize().catch(() => {});
 
-    res.json({ records: rows.map(mapSyncEventRow) });
+    res.json({ records: hideCentralHrEvents(req, rows.map(mapSyncEventRow)) });
   } catch (err) {
     next(err);
   }
@@ -467,11 +496,11 @@ router.get('/sync/summary', async (req, res, next) => {
              MAX(entity_version) AS max_version,
              MAX(created_at) AS last_event_at
       FROM tenant_sync_events
-      WHERE tenant_id = ?
+      WHERE tenant_id = ?${canReadCentralHr(req) ? '' : ` AND entity_type NOT IN (${[...CENTRAL_ONLY_HR_ENTITY_TYPES].map(() => '?').join(',')})`}
       GROUP BY entity_type
       ORDER BY entity_type ASC
     `);
-    const rows = await stmt.all(tenantId);
+    const rows = await stmt.all(...[tenantId, ...(canReadCentralHr(req) ? [] : [...CENTRAL_ONLY_HR_ENTITY_TYPES])]);
     await stmt.finalize().catch(() => {});
 
     res.json({

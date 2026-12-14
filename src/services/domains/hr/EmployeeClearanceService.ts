@@ -230,7 +230,7 @@ export class EmployeeClearanceService {
     );
   }
 
-  static createEmployeeClearance(input: CreateClearanceInput): EmployeeClearance {
+  static async createEmployeeClearance(input: CreateClearanceInput): Promise<EmployeeClearance> {
     const actor = this.requireManage();
     const employee = this.db.query<{ id: string; name: string; branch_id: string; department_id: string }>(
       'SELECT id, name, branch_id AS branchId, department_id AS departmentId FROM employees WHERE id = ?',
@@ -250,7 +250,7 @@ export class EmployeeClearanceService {
     const clearanceNumber = `CLR-${localDateString().slice(0, 7)}-${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`;
     const id = `clr_${uuidv4().replace(/-/g, '').slice(0, 16)}`;
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO hr_employee_clearances
            (id, employee_id, branch_id, department_id, clearance_number,

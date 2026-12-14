@@ -168,6 +168,35 @@ export interface SyncBranchStatus {
   online: boolean;
 }
 
+export interface SyncBranchOpsMetric {
+  branchId: string;
+  name: string;
+  branchVerified: boolean;
+  pendingApprovalCount: number;
+  authorizedSnapshotCount: number;
+  excludedPendingCount: number;
+  excludedUnverifiedCount: number;
+  sales: { count: number; netAmountMinor: number; totalAmountMinor: number };
+  salesReturns: { count: number; amountMinor: number };
+  purchases: { count: number; totalAmountMinor: number };
+  customerReceipts: { count: number; amountMinor: number };
+  supplierPayments: { count: number; amountMinor: number };
+  stockTransfers: { count: number; quantityM2: number | null };
+  expenses: { count: number; amountMinor: number };
+  latestProjectionAt: string | null;
+}
+
+export interface SyncPublicationRollbackConflict {
+  id: string;
+  publicationId: string;
+  sourceBranchId: string;
+  entityType: string;
+  entityId: string;
+  reason: string;
+  status: 'PENDING' | 'REVIEWED';
+  createdAt: string;
+}
+
 export interface SyncOverview {
   configured: boolean;
   connected: boolean;
@@ -182,5 +211,6 @@ export interface SyncOverview {
   conflictCount: number;
   pendingApprovalCount: number;
   branches: SyncBranchStatus[];
+  branchMetrics: SyncBranchOpsMetric[];
   links: AccountLinkSummary[];
 }

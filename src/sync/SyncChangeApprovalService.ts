@@ -68,10 +68,14 @@ export class SyncChangeApprovalService {
     this.db.executeTransaction((transaction) => {
       if (approved) {
         try {
+          const stagedPayload = JSON.parse(change.payload) as { __syncPublicationId?: unknown };
+          const publicationId = typeof stagedPayload?.__syncPublicationId === 'string'
+            ? stagedPayload.__syncPublicationId
+            : undefined;
           const eventId = this.business.captureApproved(
-            transaction, change.entityType, change.entityId, change.operationType
+            transaction, change.entityType, change.entityId, change.operationType, { publicationId }
           ) ?? this.master.captureApproved(
-            transaction, change.entityType, change.entityId, change.operationType
+            transaction, change.entityType, change.entityId, change.operationType, { publicationId }
           );
           applied = Boolean(eventId);
           if (!applied) skipReason = 'التزامن غير مفعّل لهذا النوع حاليًا.';

@@ -44,7 +44,7 @@ test('general product sales decrement stock using the selected unit', async () =
      VALUES (?, 'wh_main', ?, 5, 0)`,
     ['stk_unit_box_test', productId],
   );
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل اختبار وحدات عامة',
     phone: '01000000991',
     customerType: 'RETAIL',
@@ -97,7 +97,7 @@ test('general product sales preserve non-box base units on invoice rows', async 
      VALUES (?, 'wh_main', ?, 5, 0)`,
     ['stk_unit_kg_test', productId],
   );
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     code: 'CUST-UNIT-KG',
     name: 'عميل اختبار وحدة الكيلو',
     phone: '01000000992',
@@ -186,7 +186,7 @@ test('inactive products with remaining stock stay visible in inventory and valua
     assert.ok(Math.abs((kpiAfter.totalValue - kpiBefore.totalValue) - 140) < 0.001);
     assert.ok(kpiAfter.topValueItems.some((item) => item.name === 'صنف معطل برصيد' && item.value === 140));
     assert.equal(reconciliationAfter.totalPhysicalQty - reconciliationBefore.totalPhysicalQty, 7);
-    transferId = inventory.requestWarehouseStockTransfer('wh_main', 'wh_ext', 'اختبار نقل رصيد الصنف المعطل');
+    transferId = await inventory.requestWarehouseStockTransfer('wh_main', 'wh_ext', 'اختبار نقل رصيد الصنف المعطل');
     const transferItem = manager.query<{ productId: string; quantityM2: number }>(`
       SELECT product_id AS productId, quantity_m2 AS quantityM2
       FROM stock_transfer_items WHERE transfer_id = ? AND product_id = ?

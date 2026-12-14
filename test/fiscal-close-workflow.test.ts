@@ -23,7 +23,7 @@ test('fiscal close workflow: years, periods, checks, tasks, adjustments, opening
   // -----------------------------------------------------------------
   // 1. Fiscal year creation: custom periods + overlap protection
   // -----------------------------------------------------------------
-  const yearId = service.createFiscalYear({
+  const yearId = await service.createFiscalYear({
     yearCode: 'FY2049WF',
     name: 'سنة اختبار سير عمل الإقفال',
     startDate: '2049-01-01',
@@ -41,7 +41,7 @@ test('fiscal close workflow: years, periods, checks, tasks, adjustments, opening
   assert.ok(periods.every((period) => period.status === 'OPEN'));
 
   // Overlapping year for the same company must be rejected.
-  assert.throws(() => service.createFiscalYear({
+  await assert.rejects(service.createFiscalYear({
     yearCode: 'FY2049OV',
     name: 'سنة متداخلة',
     startDate: '2049-06-01',
@@ -49,7 +49,7 @@ test('fiscal close workflow: years, periods, checks, tasks, adjustments, opening
   }), /متداخلة/);
 
   // Overlapping custom periods inside the new year must be rejected.
-  assert.throws(() => service.createFiscalYear({
+  await assert.rejects(service.createFiscalYear({
     yearCode: 'FY2049BADPERIODS',
     name: 'سنة بفترات متداخلة',
     startDate: '2049-01-01',
@@ -66,9 +66,9 @@ test('fiscal close workflow: years, periods, checks, tasks, adjustments, opening
   // -----------------------------------------------------------------
   // 2. Automated close tasks (defaults, CRUD, completion trail)
   // -----------------------------------------------------------------
-  const generated = service.generateDefaultPeriodTasks(h1.id);
+  const generated = await service.generateDefaultPeriodTasks(h1.id);
   assert.ok(generated > 0, 'default close tasks must be generated');
-  assert.throws(() => service.generateDefaultPeriodTasks(h1.id), /بالفعل/);
+  await assert.rejects(service.generateDefaultPeriodTasks(h1.id), /بالفعل/);
 
   const tasks = service.getPeriodCloseTasks(h1.id);
   assert.equal(tasks.length, generated);
@@ -76,7 +76,7 @@ test('fiscal close workflow: years, periods, checks, tasks, adjustments, opening
   assert.ok('assigneeUserId' in tasks[0]);
   assert.ok('dueDate' in tasks[0]);
 
-  const manualTaskId = service.createPeriodCloseTask({
+  const manualTaskId = await service.createPeriodCloseTask({
     fiscalPeriodId: h1.id,
     title: 'مراجعة كشف البنك',
     dueDate: '2049-07-05',
@@ -87,7 +87,7 @@ test('fiscal close workflow: years, periods, checks, tasks, adjustments, opening
   assert.equal(manualTask!.dueDate, '2049-07-05');
   assert.equal(manualTask!.status, 'PENDING');
 
-  service.updatePeriodCloseTask(manualTaskId, { status: 'COMPLETED' });
+  await service.updatePeriodCloseTask(manualTaskId, { status: 'COMPLETED' });
   manualTask = service.getPeriodCloseTasks(h1.id).find((task) => task.id === manualTaskId);
   assert.equal(manualTask!.status, 'COMPLETED');
   assert.ok(manualTask!.completedAt, 'completing a task must stamp completedAt');
@@ -95,17 +95,17 @@ test('fiscal close workflow: years, periods, checks, tasks, adjustments, opening
   // The assignee and due date must survive a status-only patch (camelCase reads).
   assert.equal(manualTask!.dueDate, '2049-07-05');
 
-  const disposableTaskId = service.createPeriodCloseTask({
+  const disposableTaskId = await service.createPeriodCloseTask({
     fiscalPeriodId: h1.id,
     title: 'مهمة قابلة للحذف',
   });
-  service.deletePeriodCloseTask(disposableTaskId);
+  await service.deletePeriodCloseTask(disposableTaskId);
   assert.equal(service.getPeriodCloseTasks(h1.id).some((task) => task.id === disposableTaskId), false);
 
   // -----------------------------------------------------------------
   // 3. Period adjustment lifecycle: draft -> approval -> posting
   // -----------------------------------------------------------------
-  const adjustmentId = service.createPeriodAdjustment({
+  const adjustmentId = await service.createPeriodAdjustment({
     fiscalPeriodId: h1.id,
     adjustmentType: 'OTHER',
     description: 'استحقاق مصروفات تشغيلية',
@@ -119,12 +119,12 @@ test('fiscal close workflow: years, periods, checks, tasks, adjustments, opening
   assert.equal(adjustment!.debitAccountCode, '5201');
   assert.equal(adjustment!.creditAccountCode, '1101');
 
-  service.submitPeriodAdjustment(adjustmentId);
+  await service.submitPeriodAdjustment(adjustmentId);
   adjustment = service.getPeriodAdjustments(h1.id).find((row) => row.id === adjustmentId);
   assert.equal(adjustment!.status, 'PENDING_APPROVAL');
 
   // The creator may not approve their own adjustment (separation of duties).
-  assert.throws(() => service.approvePeriodAdjustment(adjustmentId), /فصل المهام/);
+  await assert.rejects(service.approvePeriodAdjustment(adjustmentId), /فصل المهام/);
 
   // A second authorised user approves and posts it.
   const secondPassword = 'Closer#2049Aa';
@@ -136,11 +136,11 @@ test('fiscal close workflow: years, periods, checks, tasks, adjustments, opening
   });
   AuthService.login('closer2', secondPassword);
 
-  service.approvePeriodAdjustment(adjustmentId);
+  await service.approvePeriodAdjustment(adjustmentId);
   adjustment = service.getPeriodAdjustments(h1.id).find((row) => row.id === adjustmentId);
   assert.equal(adjustment!.status, 'APPROVED');
 
-  const entryId = service.postPeriodAdjustment(adjustmentId);
+  const entryId = await service.postPeriodAdjustment(adjustmentId);
   assert.ok(entryId, 'posting an adjustment must create a journal entry');
   adjustment = service.getPeriodAdjustments(h1.id).find((row) => row.id === adjustmentId);
   assert.equal(adjustment!.status, 'POSTED');
@@ -186,16 +186,16 @@ test('fiscal close workflow: years, periods, checks, tasks, adjustments, opening
   // -----------------------------------------------------------------
   // 5. Period workflow: OPEN -> IN_REVIEW -> PENDING_APPROVAL -> CLOSED -> LOCKED
   // -----------------------------------------------------------------
-  assert.throws(() => service.lockPeriod(h1.id), /قبل إقفالها/);
+  await assert.rejects(service.lockPeriod(h1.id), /قبل إقفالها/);
   assert.equal(service.getPeriodWorkflow(h1.id).workflowState, 'OPEN');
 
-  service.startPeriodReview(h1.id);
+  await service.startPeriodReview(h1.id);
   assert.equal(service.getPeriodWorkflow(h1.id).workflowState, 'IN_REVIEW');
 
-  service.submitPeriodForApproval(h1.id);
+  await service.submitPeriodForApproval(h1.id);
   assert.equal(service.getPeriodWorkflow(h1.id).workflowState, 'PENDING_APPROVAL');
 
-  service.approveAndClosePeriod(h1.id, 'إقفال معتمد لاختبار سير العمل');
+  await service.approveAndClosePeriod(h1.id, 'إقفال معتمد لاختبار سير العمل');
   const closedWorkflow = service.getPeriodWorkflow(h1.id);
   assert.equal(closedWorkflow.workflowState, 'CLOSED');
   assert.equal(closedWorkflow.period.status, 'CLOSED');
@@ -222,13 +222,13 @@ test('fiscal close workflow: years, periods, checks, tasks, adjustments, opening
     ],
   }), /مقفلة/);
 
-  assert.throws(() => service.approveAndClosePeriod(h1.id), /مقفلة بالفعل/);
+  await assert.rejects(service.approveAndClosePeriod(h1.id), /مقفلة بالفعل/);
 
-  service.lockPeriod(h1.id);
+  await service.lockPeriod(h1.id);
   assert.equal(service.getPeriodWorkflow(h1.id).workflowState, 'LOCKED');
 
   // Reopening a locked period is not allowed through the workflow.
-  assert.throws(() => service.lockPeriod(h1.id), /قبل إقفالها/);
+  await assert.rejects(service.lockPeriod(h1.id), /قبل إقفالها/);
 
   // -----------------------------------------------------------------
   // 6. Audit trail and year-end opening balances
@@ -255,12 +255,12 @@ test('fiscal close workflow: years, periods, checks, tasks, adjustments, opening
     ],
   });
 
-  const openingCount = service.generateFiscalYearOpenings(yearId);
+  const openingCount = await service.generateFiscalYearOpenings(yearId);
   assert.ok(openingCount > 0, 'carry-forward must produce opening balance rows');
   const openings = service.getFiscalYearOpenings(yearId);
   assert.equal(openings.length, openingCount);
   assert.ok(openings.some((row) => row.accountCode === '1101'));
-  assert.throws(() => service.generateFiscalYearOpenings(yearId), /موجودة بالفعل/);
+  await assert.rejects(service.generateFiscalYearOpenings(yearId), /موجودة بالفعل/);
 
   // Year readiness stays available after closing.
   const readiness = service.getFiscalYearReadiness(yearId);

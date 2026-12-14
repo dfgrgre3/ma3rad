@@ -135,21 +135,21 @@ export const HrSelfServicePage: React.FC = () => {
     try { fn(); load(); } catch (e: any) { setError(e?.message || 'حدث خطأ.'); }
   };
 
-  const submitLeave = () => {
+  const submitLeave = async () => {
     const editingRequest = leaves.find((item) => item.id === editingLeaveId);
     if (editingRequest?.status === 'DOCUMENT_REQUESTED' && !leaveForm.attachmentDataUrl) {
       setError('يرجى إرفاق المستند المطلوب قبل إعادة إرسال الطلب.');
       return;
     }
-    run(() => {
+    try {
       const input = {
         ...leaveForm,
         attachmentDataUrl: leaveForm.attachmentDataUrl || undefined,
       };
       if (editingLeaveId) {
-        EmployeeSelfServiceService.resubmitMyLeaveRequest(editingLeaveId, input);
+        await EmployeeSelfServiceService.resubmitMyLeaveRequest(editingLeaveId, input);
       } else {
-        EmployeeSelfServiceService.submitLeaveRequest(input);
+        await EmployeeSelfServiceService.submitLeaveRequest(input);
       }
       setLeaveForm({
         leaveType: 'ANNUAL',
@@ -161,7 +161,8 @@ export const HrSelfServicePage: React.FC = () => {
         attachmentDataUrl: '',
       });
       setEditingLeaveId(null);
-    });
+      load();
+    } catch (e: any) { setError(e?.message || 'حدث خطأ.'); }
   };
 
   const tabs: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [

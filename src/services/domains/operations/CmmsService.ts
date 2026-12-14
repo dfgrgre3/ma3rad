@@ -592,17 +592,17 @@ export class CmmsService {
     }));
   }
 
-  public createPmPlan(input: {
+  public async createPmPlan(input: {
     assetId?: string | null; workCenterId?: string | null; name: string;
     pmType?: string; triggerType?: PmTrigger; intervalDays?: number; intervalHours?: number;
     estimatedDurationMin?: number; technicianId?: string; tools?: string; expectedParts?: string;
     safetyInstructions?: string; tasks?: string[]; nextDueDate?: string;
-  }): string {
+  }): Promise<string> {
     const actor = this.requireManage();
     const id = uuidv4();
     const planNumber = this.nextCode('PM', 'cmms_pm_plans');
     const now = new Date().toISOString();
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO cmms_pm_plans (id, plan_number, asset_id, work_center_id, name, pm_type, trigger_type,
           interval_days, interval_hours, estimated_duration_min, technician_id, tools, expected_parts,
@@ -662,12 +662,12 @@ export class CmmsService {
     this.db.run(`DELETE FROM cmms_pm_tasks WHERE id = ?`, [taskId]);
   }
 
-  public generateWorkOrderFromPlan(planId: string, technicianId?: string): string {
+  public async generateWorkOrderFromPlan(planId: string, technicianId?: string): Promise<string> {
     const actor = this.requireManage();
-    const plan = this.db.query<any>(`SELECT * FROM cmms_pm_plans WHERE id = ?`, [planId])[0];
+    const plan = (await this.db.queryAsync<any>(`SELECT * FROM cmms_pm_plans WHERE id = ?`, [planId]))[0];
     if (!plan) throw new Error('خطة الصيانة غير موجودة.');
     if (plan.status !== 'ACTIVE') throw new Error('الخطة موقوفة.');
-    const tasks = this.db.query<any>(`SELECT * FROM cmms_pm_tasks WHERE plan_id = ? ORDER BY sequence`, [planId]);
+    const tasks = await this.db.queryAsync<any>(`SELECT * FROM cmms_pm_tasks WHERE plan_id = ? ORDER BY sequence`, [planId]);
     return this.createWorkOrderInternal({
       assetId: plan.asset_id, workCenterId: plan.work_center_id,
       orderType: 'PREVENTIVE', pmPlanId: planId,
@@ -760,19 +760,19 @@ export class CmmsService {
       [priority, new Date().toISOString(), id]);
   }
 
-  public convertBreakdownToWorkOrder(breakdownId: string): string {
+  public async convertBreakdownToWorkOrder(breakdownId: string): Promise<string> {
     const actor = this.requireManage();
-    const bd = this.db.query<any>(`SELECT * FROM cmms_breakdowns WHERE id = ?`, [breakdownId])[0];
+    const bd = (await this.db.queryAsync<any>(`SELECT * FROM cmms_breakdowns WHERE id = ?`, [breakdownId]))[0];
     if (!bd) throw new Error('بلاغ العطل غير موجود.');
     if (bd.status === 'CONVERTED' || bd.status === 'CLOSED') throw new Error('البلاغ محوّل أو مغلق مسبقاً.');
-    const woId = this.createWorkOrderInternal({
+    const woId = await this.createWorkOrderInternal({
       assetId: bd.asset_id, workCenterId: bd.work_center_id,
       orderType: 'CORRECTIVE', breakdownId, title: `عطل: ${bd.description.slice(0, 80)}`,
       problem: bd.description, priority: bd.priority === 'URGENT' ? 'URGENT' : bd.priority === 'HIGH' ? 'HIGH' : 'NORMAL',
       technicianId: bd.assigned_to || undefined,
       actorId: actor.id,
     });
-    this.db.run(
+    await this.db.runAsync(
       `UPDATE cmms_breakdowns SET status = 'CONVERTED', work_order_id = ?, updated_at = ? WHERE id = ?`,
       [woId, new Date().toISOString(), breakdownId]);
     return woId;
@@ -868,16 +868,16 @@ export class CmmsService {
     return this.attachWoChildren([this.mapWorkOrder(row)])[0];
   }
 
-  private createWorkOrderInternal(input: {
+  private async createWorkOrderInternal(input: {
     assetId?: string | null; workCenterId?: string | null; orderType?: WoType;
     breakdownId?: string | null; pmPlanId?: string | null; title: string;
     problem?: string | null; priority?: BreakdownPriority; technicianId?: string;
     scheduledDate?: string; notes?: string; tasks?: string[]; actorId: string;
-  }): string {
+  }): Promise<string> {
     const id = uuidv4();
     const woNumber = this.nextCode('WO', 'cmms_work_orders');
     const now = new Date().toISOString();
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO cmms_work_orders (id, wo_number, asset_id, work_center_id, order_type, breakdown_id, pm_plan_id,
           title, problem, priority, technician_id, status, scheduled_date, notes, branch_id, created_by, created_at, updated_at)
@@ -896,11 +896,11 @@ export class CmmsService {
     return id;
   }
 
-  public createWorkOrder(input: {
+  public async createWorkOrder(input: {
     assetId?: string | null; workCenterId?: string | null; orderType?: WoType;
     title: string; problem?: string; priority?: BreakdownPriority; technicianId?: string;
     scheduledDate?: string; notes?: string; tasks?: string[];
-  }): string {
+  }): Promise<string> {
     const actor = this.requireManage();
     return this.createWorkOrderInternal({ ...input, actorId: actor.id });
   }
@@ -1011,7 +1011,7 @@ export class CmmsService {
     this.db.run(`DELETE FROM cmms_wo_parts WHERE id = ?`, [partRowId]);
   }
 
-  public reserveWoPart(partRowId: string): void {
+  public async reserveWoPart(partRowId: string): Promise<void> {
     this.requireManage();
     const row = this.db.query<any>(`SELECT * FROM cmms_wo_parts WHERE id = ?`, [partRowId])[0];
     if (!row) throw new Error('البند غير موجود.');
@@ -1023,7 +1023,7 @@ export class CmmsService {
       [row.spare_part_id])[0]?.r);
     if (available < this.num(row.quantity)) throw new Error('الكمية المتاحة غير كافية للحجز.');
     const now = new Date().toISOString();
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(`UPDATE cmms_wo_parts SET reserved = 1 WHERE id = ?`, [partRowId]);
       db.run(`INSERT INTO cmms_part_movements (id, spare_part_id, work_order_id, type, quantity, notes, created_by, created_at)
               VALUES (?,?,?,?,?,?,?,?)`,
@@ -1031,12 +1031,12 @@ export class CmmsService {
     });
   }
 
-  public releaseWoPart(partRowId: string): void {
+  public async releaseWoPart(partRowId: string): Promise<void> {
     this.requireManage();
     const row = this.db.query<any>(`SELECT * FROM cmms_wo_parts WHERE id = ? AND issued = 0`, [partRowId])[0];
     if (!row) return;
     const now = new Date().toISOString();
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(`UPDATE cmms_wo_parts SET reserved = 0 WHERE id = ?`, [partRowId]);
       db.run(`INSERT INTO cmms_part_movements (id, spare_part_id, work_order_id, type, quantity, notes, created_by, created_at)
               VALUES (?,?,?,?,?,?,?,?)`,
@@ -1044,13 +1044,13 @@ export class CmmsService {
     });
   }
 
-  public issueWoPart(partRowId: string): void {
+  public async issueWoPart(partRowId: string): Promise<void> {
     const actor = this.requireManage();
     const row = this.db.query<any>(`SELECT * FROM cmms_wo_parts WHERE id = ?`, [partRowId])[0];
     if (!row) throw new Error('البند غير موجود.');
     if (row.issued) return;
     const now = new Date().toISOString();
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const part = db.query<any>(`SELECT * FROM cmms_spare_parts WHERE id = ?`, [row.spare_part_id])[0];
       if (!part) throw new Error('قطعة الغيار غير موجودة.');
       const onHand = this.num(part.stock_qty);
@@ -1141,7 +1141,7 @@ export class CmmsService {
     this.db.run(`UPDATE cmms_spare_parts SET ${sets.join(', ')} WHERE id = ?`, params);
   }
 
-  public adjustSparePartStock(partId: string, quantity: number, notes?: string): void {
+  public async adjustSparePartStock(partId: string, quantity: number, notes?: string): Promise<void> {
     const actor = this.requireManage();
     const part = this.db.query<any>(`SELECT * FROM cmms_spare_parts WHERE id = ?`, [partId])[0];
     if (!part) throw new Error('قطعة الغيار غير موجودة.');
@@ -1149,7 +1149,7 @@ export class CmmsService {
     if (newQty < 0) throw new Error('الكمية لا يمكن أن تصبح سالبة.');
     const type: PartMoveType = quantity >= 0 ? 'RECEIPT' : 'ADJUST';
     const now = new Date().toISOString();
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(`UPDATE cmms_spare_parts SET stock_qty = ?, updated_at = ? WHERE id = ?`, [newQty, now, partId]);
       db.run(`INSERT INTO cmms_part_movements (id, spare_part_id, type, quantity, notes, created_by, created_at)
               VALUES (?,?,?,?,?,?,?)`,

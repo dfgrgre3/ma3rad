@@ -110,9 +110,9 @@ test('WMS-12: leaf/container units, source caps, pack/unpack rules, weights', as
   // A produced order to pack from (10 produced).
   const mfg = new ManufacturingService();
   const comp = createProduct();
-  const bom = mfg.createBom({ productId: product, name: 'PKG BOM', items: [{ componentProductId: comp, quantity: 1 }] });
+  const bom = await mfg.createBom({ productId: product, name: 'PKG BOM', items: [{ componentProductId: comp, quantity: 1 }] });
   mfg.activateBom(bom.id);
-  const order = mfg.createProductionOrder({ productId: product, bomId: bom.id, quantity: 10, branchId: 'br_main' });
+  const order = await mfg.createProductionOrder({ productId: product, bomId: bom.id, quantity: 10, branchId: 'br_main' });
   db.run(`UPDATE production_orders SET produced_qty = 10 WHERE id = ?`, [order.id]);
 
   const base = { unitType: 'CARTON' as const, warehouseId: 'wh_main', productId: product, sourceType: 'PRODUCTION_ORDER' as const, sourceId: order.id, netWeightKg: 20, tareWeightKg: 1 };

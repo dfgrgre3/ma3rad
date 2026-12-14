@@ -108,7 +108,7 @@ export class SupplierService {
     return rows.map((row) => unscaleMoneyRow(row, SUPPLIER_MONEY_FIELDS));
   }
 
-  public createSupplier(supplier: Omit<Supplier, 'id' | 'createdAt' | 'updatedAt' | 'totalPurchases' | 'currentBalance'> & { initialBalance?: number }): Supplier {
+  public async createSupplier(supplier: Omit<Supplier, 'id' | 'createdAt' | 'updatedAt' | 'totalPurchases' | 'currentBalance'> & { initialBalance?: number }): Promise<Supplier> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.suppliers.suppliers.create');
     if (Number(supplier.initialBalance || 0) !== 0) PermissionService.require(actor, 'ui.finance.receivables.approve');
@@ -121,7 +121,7 @@ export class SupplierService {
     const id = `sup_${uuidv4().substring(0, 8)}`;
     const code = supplier.code || `SUP-${Date.now().toString().slice(-5)}`;
 
-    return this.db.executeFinancialTransaction((sqliteDb) => {
+    return await this.db.executeDurableTransaction(async (sqliteDb) => {
       sqliteDb.run(`
         INSERT INTO suppliers (
           id, code, name, company_name, phone, email, contact_person, website,
@@ -152,7 +152,7 @@ export class SupplierService {
     });
   }
 
-  public updateSupplier(id: string, updates: Partial<Supplier> & { expectedVersion?: number }): Supplier {
+  public async updateSupplier(id: string, updates: Partial<Supplier> & { expectedVersion?: number }): Promise<Supplier> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.suppliers.suppliers.update');
     if (updates.isActive !== undefined) PermissionService.require(actor, 'ui.suppliers.suppliers.delete');
@@ -198,7 +198,7 @@ export class SupplierService {
       WHERE id = ?
     `;
 
-    return this.db.executeFinancialTransaction((sqliteDb) => {
+    return await this.db.executeDurableTransaction(async (sqliteDb) => {
       sqliteDb.run(sql, [
         updates.name ?? null, updates.companyName ?? null, updates.phone ?? null, updates.email ?? null,
         updates.contactPerson ?? null, updates.website ?? null,
@@ -348,14 +348,14 @@ export class SupplierService {
     );
   }
 
-  public recordSupplierRating(supplierId: string, rating: {
+  public async recordSupplierRating(supplierId: string, rating: {
     qualityRating: number;
     deliveryRating: number;
     notes: string;
-  }): void {
+  }): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.suppliers.suppliers.update');
-    this.updateSupplier(supplierId, {
+    await this.updateSupplier(supplierId, {
       ratingQuality: Math.min(5, Math.max(0, Number(rating.qualityRating) || 0)),
       ratingDelivery: Math.min(5, Math.max(0, Number(rating.deliveryRating) || 0)),
       evaluationNotes: rating.notes || '',
@@ -457,6 +457,7 @@ export class SupplierService {
       `, [paymentId, receiptNumber, supplierId, amount, idempotencyKey || null, paymentType, today, registerId, branchId, notes, actor.id]);
 
       let unapplied = amount;
+      const affectedInvoiceIds: string[] = [];
       const invoices = sqliteDb.query<any>(`
         SELECT id,paid_amount / 100.0 AS paid_amount,remaining_amount / 100.0 AS remaining_amount FROM purchase_invoices
         WHERE supplier_id=? AND branch_id=? AND remaining_amount>1
@@ -472,6 +473,7 @@ export class SupplierService {
         const remaining = Math.max(0, Math.round((Number(invoice.remainingAmount) - allocated) * 100) / 100);
         sqliteDb.run(`UPDATE purchase_invoices SET paid_amount=ROUND(?*100),remaining_amount=ROUND(?*100),payment_status=? WHERE id=?`,
           [paid, remaining, remaining <= 0 ? 'PAID' : 'PARTIAL', invoice.id]);
+        affectedInvoiceIds.push(invoice.id);
         unapplied = Math.round((unapplied - allocated) * 100) / 100;
       }
 
@@ -498,7 +500,11 @@ export class SupplierService {
         ],
       });
 
-      new BusinessRecordSyncService(sqliteDb).capture(sqliteDb, 'supplier_payment', paymentId, 'CREATE');
+      const businessRecords = new BusinessRecordSyncService(sqliteDb);
+      businessRecords.capture(sqliteDb, 'supplier_payment', paymentId, 'CREATE');
+      for (const invoiceId of affectedInvoiceIds) {
+        businessRecords.capture(sqliteDb, 'purchase_invoice', invoiceId, 'UPDATE');
+      }
 
       sqliteDb.run(`
         INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
@@ -851,6 +857,11 @@ export class SupplierService {
           INSERT INTO supplier_payment_allocations (id, payment_id, purchase_invoice_id, amount)
           VALUES (?, ?, ?, ROUND(?*100))
         `, [`spa_${uuidv4().substring(0, 8)}`, paymentId, invoiceId, amountCents / 100]);
+      }
+      const businessRecords = new BusinessRecordSyncService(db);
+      businessRecords.capture(db, 'supplier_payment', paymentId, 'UPDATE');
+      for (const invoiceId of invoiceStates.keys()) {
+        businessRecords.capture(db, 'purchase_invoice', invoiceId, 'UPDATE');
       }
     });
   }

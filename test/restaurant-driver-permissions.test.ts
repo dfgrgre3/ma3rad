@@ -227,14 +227,14 @@ test('driver sees only assigned deliveries and cannot update another driver deli
   assert.ok(visible.some((delivery) => delivery.id === `rdo_own_${suffix}`));
   assert.ok(!visible.some((delivery) => delivery.id === `rdo_other_${suffix}`));
 
-  service.updateDeliveryStatus(`rdo_own_${suffix}`, 'ACCEPTED');
-  assert.throws(
-    () => service.updateDeliveryStatus(`rdo_other_${suffix}`, 'ACCEPTED'),
+  await service.updateDeliveryStatus(`rdo_own_${suffix}`, 'ACCEPTED');
+  await assert.rejects(
+    service.updateDeliveryStatus(`rdo_other_${suffix}`, 'ACCEPTED'),
     /مسندة إليه|صلاحية/
   );
 
   for (const status of ['PREPARING', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED'] as const) {
-    service.updateDeliveryStatus(`rdo_own_${suffix}`, status, status === 'DELIVERED' ? 'تم التسليم للعميل' : undefined);
+    await service.updateDeliveryStatus(`rdo_own_${suffix}`, status, status === 'DELIVERED' ? 'تم التسليم للعميل' : undefined);
   }
   const delivered = service.getDeliveryOrders('DELIVERED');
   assert.ok(delivered.some((delivery) => delivery.id === `rdo_own_${suffix}`));

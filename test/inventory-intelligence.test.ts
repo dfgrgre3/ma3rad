@@ -67,7 +67,7 @@ test('ceramic batch grade is persisted, inherited from product, and detected whe
   cleanProduct(productId);
 
   const service = new BatchService();
-  const first = service.createBatch({
+  const first = await service.createBatch({
     productId,
     warehouseId,
     batchNumber: 'LOT-GRADE-A',
@@ -78,7 +78,7 @@ test('ceramic batch grade is persisted, inherited from product, and detected whe
   });
   assert.equal(first.grade, 'GRADE_1', 'Batch should inherit the product grade when none is supplied');
 
-  const second = service.createBatch({
+  const second = await service.createBatch({
     productId,
     warehouseId,
     batchNumber: 'LOT-GRADE-B',

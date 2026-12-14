@@ -86,7 +86,7 @@ export const PayrollTaxRulesModal: React.FC<Props> = ({ open, onClose }) => {
     });
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setError(null);
@@ -106,7 +106,7 @@ export const PayrollTaxRulesModal: React.FC<Props> = ({ open, onClose }) => {
           ratePercent: Number(bracket.ratePercent) || 0,
         })),
       };
-      PayrollTaxService.saveRule(input, editingId || undefined);
+      await PayrollTaxService.saveRule(input, editingId || undefined);
       setDraft(emptyRule());
       setEditingId(null);
       load();
@@ -117,10 +117,10 @@ export const PayrollTaxRulesModal: React.FC<Props> = ({ open, onClose }) => {
     }
   };
 
-  const removeRule = (id: string) => {
+  const removeRule = async (id: string) => {
     if (!window.confirm('حذف قاعدة الضريبة هذه؟')) return;
     try {
-      PayrollTaxService.deleteRule(id);
+      await PayrollTaxService.deleteRule(id);
       load();
     } catch (e: any) {
       setError(e?.message || 'تعذر حذف قاعدة الضريبة.');

@@ -139,7 +139,7 @@ test('sales cycle audit: numbers, stock, ledger, receipts and returns agree', as
   const _manager = await boot();
   const productId = 'prod_audit_sale';
   seedProduct({ id: productId, stock: 100 });
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل تدقيق دورة البيع',
     phone: '01000009001',
     customerType: 'RETAIL',
@@ -323,7 +323,7 @@ test('purchase cycle audit: PO, GRN, invoice and three-way matching agree', asyn
   await boot();
   const productId = 'prod_audit_purchase';
   seedProduct({ id: productId, stock: 0, cost: 10, price: 30 });
-  const supplier = new SupplierService().createSupplier({
+  const supplier = await new SupplierService().createSupplier({
     name: 'مورد تدقيق دورة الشراء',
     phone: '01000009002',
     paymentTermsDays: 30,
@@ -492,7 +492,7 @@ test('purchase cycle audit: PO, GRN, invoice and three-way matching agree', asyn
 
 test('legacy GRN FIFO backfill restores only provably unconsumed receipt layers', async () => {
   const db = await boot();
-  const supplier = new SupplierService().createSupplier({
+  const supplier = await new SupplierService().createSupplier({
     name: 'مورد ترحيل طبقات الاستلام القديمة',
     phone: '01000009004',
     paymentTermsDays: 30,
@@ -590,7 +590,7 @@ test('inventory and accounting audit: movements, reservations, transfers and led
 
   // ── Transfer requests do not move stock until approved, dispatched and received ──
   const transferNotes = 'تدقيق تحويل';
-  inventory.transferStock('wh_main', 'wh_ext', productId, 5, transferNotes);
+  await inventory.transferStock('wh_main', 'wh_ext', productId, 5, transferNotes);
   const transferId = one<{ id: string }>(
     `SELECT id FROM stock_transfers WHERE notes = ? ORDER BY rowid DESC LIMIT 1`,
     [transferNotes]
@@ -612,14 +612,14 @@ test('inventory and accounting audit: movements, reservations, transfers and led
      VALUES (?, ?, 'test', ?, 'ADMIN', 1)`,
     [approver.id, approver.username, approver.fullName]
   );
-  assert.throws(() => inventory.approveTransfer(transferId), /لا يمكن لمنشئ طلب التحويل اعتماده/);
+  await assert.rejects(inventory.approveTransfer(transferId), /لا يمكن لمنشئ طلب التحويل اعتماده/);
   AuthService.setCurrentUser(approver);
   PermissionService.invalidate(approver);
-  inventory.approveTransfer(transferId);
-  inventory.prepareTransfer(transferId);
-  inventory.dispatchTransfer(transferId);
+  await inventory.approveTransfer(transferId);
+  await inventory.prepareTransfer(transferId);
+  await inventory.dispatchTransfer(transferId);
   const transferItem = inventory.getTransferItems(transferId)[0];
-  inventory.receiveTransfer(transferId, [{ itemId: transferItem.id, receivedM2: 5 }]);
+  await inventory.receiveTransfer(transferId, [{ itemId: transferItem.id, receivedM2: 5 }]);
 
   assert.equal(stockOf(productId, 'wh_main'), stockBaseline - 5);
   assert.equal(stockOf(productId, 'wh_ext'), 5);
@@ -693,7 +693,7 @@ test('inventory and accounting audit: movements, reservations, transfers and led
   q(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('accounting_closed_until_date', ?)`, [today]);
   const invoicesBefore = one<{ n: number }>(`SELECT COUNT(*) AS n FROM sales_invoices`).n;
   const stockBeforeClosedSale = stockOf(productId);
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل تدقيق الفترة المغلقة',
     phone: '01000009003',
     customerType: 'RETAIL',

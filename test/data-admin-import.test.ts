@@ -156,7 +156,7 @@ test('previews conflicts and merges XLSX and encrypted backup records', async ()
   );
 
   const importer = new DataImportService();
-  const importedCustomer = importer.import(
+  const importedCustomer = await importer.import(
     importer.parseRows(['اسم العميل', 'الهاتف'], [{
       'اسم العميل': `عميل دفعة ${Date.now()}`,
       الهاتف: `09${Date.now().toString().slice(-8)}`,
@@ -171,9 +171,9 @@ test('previews conflicts and merges XLSX and encrypted backup records', async ()
   )[0].id;
   assert.equal(importer.getImportBatches('customers')[0].importedCount, 1);
   db.run('UPDATE customers SET current_balance=10 WHERE id=?', [customerId]);
-  assert.throws(() => importer.rollbackImportBatch(importedCustomer.batchId!), /وجود رصيد حالي/);
+  await assert.rejects(importer.rollbackImportBatch(importedCustomer.batchId!), /وجود رصيد حالي/);
   db.run('UPDATE customers SET current_balance=0 WHERE id=?', [customerId]);
-  assert.equal(importer.rollbackImportBatch(importedCustomer.batchId!), 1);
+  assert.equal(await importer.rollbackImportBatch(importedCustomer.batchId!), 1);
   assert.equal(db.query('SELECT id FROM customers WHERE id=?', [customerId]).length, 0);
   assert.equal(importer.getImportBatches('customers')[0].status, 'ROLLED_BACK');
 
@@ -196,7 +196,7 @@ test('previews conflicts and merges XLSX and encrypted backup records', async ()
     'سعر البيع': 150,
     'رصيد افتتاحي بالمتر': 5,
   }], 'products');
-  const missingWarehouse = importer.import(productImportData, {
+  const missingWarehouse = await importer.import(productImportData, {
     allowInitialBalances: false,
     allowProductStock: true,
     sourceName: 'product-stock-without-warehouse.xlsx',
@@ -204,7 +204,7 @@ test('previews conflicts and merges XLSX and encrypted backup records', async ()
   assert.equal(missingWarehouse.created, 0);
   assert.match(missingWarehouse.errors[0].messages[0], /اختر مخزنًا نشطًا يدويًا/);
 
-  const importedProduct = importer.import(productImportData, {
+  const importedProduct = await importer.import(productImportData, {
     allowInitialBalances: false,
     allowProductStock: false,
     sourceName: 'product-batch-test.xlsx',
@@ -216,6 +216,6 @@ test('previews conflicts and merges XLSX and encrypted backup records', async ()
     [importedProduct.batchId],
   )[0].id;
   assert.equal(importer.getImportBatches('products')[0].importedCount, 1);
-  assert.equal(importer.rollbackImportBatch(importedProduct.batchId!), 1);
+  assert.equal(await importer.rollbackImportBatch(importedProduct.batchId!), 1);
   assert.equal(db.query('SELECT id FROM products WHERE id=?', [productId]).length, 0);
 });

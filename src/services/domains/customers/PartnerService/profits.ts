@@ -18,12 +18,12 @@ import type {
 export abstract class PartnerProfitOperations extends PartnerServiceBase {
   public abstract getPartners(): BusinessPartner[];
 
-  public distributeProfits(
+  public async distributeProfits(
     totalAmount: number,
     allocations: ProfitAllocation[],
     transactionDate = localDateString(),
     notes = ''
-  ): void {
+  ): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.partners.partners.profits');
     const amount = assertAmount(totalAmount);
@@ -55,7 +55,7 @@ export abstract class PartnerProfitOperations extends PartnerServiceBase {
     const branchId = this.branchAccess.getCurrentBranchId(actor);
     const batchId = `pdist_${uuidv4().slice(0, 10)}`;
     const cleanNotes = String(notes || '').trim();
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       for (const allocation of normalized.filter((item) => item.amount > 0)) {
         const transactionId = `ptx_${uuidv4().slice(0, 10)}`;
         const partner = partners.find((item) => item.id === allocation.partnerId)!;

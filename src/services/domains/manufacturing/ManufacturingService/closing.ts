@@ -214,7 +214,7 @@ export class ProductionCloseService {
     };
   }
 
-  public closeOrder(orderId: string, input: { varianceNote?: string } = {}): CloseReadiness {
+  public async closeOrder(orderId: string, input: { varianceNote?: string } = {}): Promise<CloseReadiness> {
     const actor = this.ctx.requireAny(['manufacturing.orders.execute', 'manufacturing.manage']);
     this.ctx.guardWrites();
     const readiness = this.getCloseReadiness(orderId);
@@ -230,7 +230,7 @@ export class ProductionCloseService {
     const id = `poc_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
     const orderRow = this.loadOrder(orderId);
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO production_order_closures (id, order_id, status, checks_json, variance_note, closed_by, closed_at)
          VALUES (?, ?, 'CLOSED', ?, ?, ?, ?)`,

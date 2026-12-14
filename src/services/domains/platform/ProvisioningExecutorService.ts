@@ -108,19 +108,19 @@ export class ProvisioningExecutorService {
     }
   }
 
-  private defer(job: ProvisioningJob, reason: string): void {
+  private async defer(job: ProvisioningJob, reason: string): Promise<void> {
     // Deferring is not a failure of the tenant channel's health — it means no
     // channel exists yet. Keep the job PENDING, record why, burn no attempt.
     try {
-      const row = this.db.query<any>(
+      const row = (await this.db.queryAsync<any>(
         'SELECT last_error FROM provisioning_queue WHERE id = ? LIMIT 1',
         [job.id],
-      )[0];
+      ))[0];
       const currentError = String(row?.lastError ?? row?.last_error ?? '') || '';
       if (currentError !== reason) {
-        this.db.run(`UPDATE provisioning_queue SET status = 'PENDING', last_error = ?, updated_at = ? WHERE id = ?`, [reason, nowIso(), job.id]);
+        await this.db.runAsync(`UPDATE provisioning_queue SET status = 'PENDING', last_error = ?, updated_at = ? WHERE id = ?`, [reason, nowIso(), job.id]);
         try {
-          this.db.run(
+          await this.db.runAsync(
             `UPDATE platform_tenant_users SET last_error = ?, updated_at = ? WHERE id = ?`,
             [reason, nowIso(), job.tenantUserId],
           );
@@ -138,23 +138,23 @@ export class ProvisioningExecutorService {
     const bridge = this.bridge();
     const provisioningPath = this.setting(CHANNEL_SETTING, '').trim();
     if (!bridge) {
-      this.defer(job, 'CENTRAL_BRIDGE_UNAVAILABLE');
+      await this.defer(job, 'CENTRAL_BRIDGE_UNAVAILABLE');
       return 'deferred';
     }
     if (!provisioningPath) {
-      this.defer(job, 'TENANT_IDENTITY_CHANNEL_NOT_CONFIGURED');
+      await this.defer(job, 'TENANT_IDENTITY_CHANNEL_NOT_CONFIGURED');
       return 'deferred';
     }
 
     // Move the job into PROCESSING so observers see the in-flight state.
     provisioningQueueService.markProcessing(job.id);
 
-    const tenantUser = this.db.query<any>(
+    const tenantUser = (await this.db.queryAsync<any>(
       'SELECT * FROM platform_tenant_users WHERE id = ? LIMIT 1',
       [job.tenantUserId],
-    )[0];
+    ))[0];
     if (!tenantUser) {
-      if (this.markFailed(job, 'TENANT_USER_NOT_FOUND', true) === 'FAILED') {
+      if (await this.markFailed(job, 'TENANT_USER_NOT_FOUND', true) === 'FAILED') {
         return 'failed';
       }
       return 'retrying';
@@ -189,7 +189,7 @@ export class ProvisioningExecutorService {
         response?.data?.identityUserId ?? response?.identityUserId ?? response?.data?.identity_user_id ?? null;
 
       const now = nowIso();
-      this.db.run(
+      await this.db.runAsync(
         `UPDATE platform_tenant_users
             SET provisioning_status = 'PROVISIONED',
                 identity_user_id = COALESCE(?, identity_user_id),
@@ -212,19 +212,19 @@ export class ProvisioningExecutorService {
       return 'done';
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const next = this.markFailed(job, message);
+      const next = await this.markFailed(job, message);
       // RETRYING keeps the job queued with backoff; FAILED is terminal.
       return next === 'FAILED' ? 'failed' : 'retrying';
     }
   }
 
-  private markFailed(job: ProvisioningJob, message: string, terminal = false): 'FAILED' | 'RETRYING' {
+  private async markFailed(job: ProvisioningJob, message: string, terminal = false): Promise<'FAILED' | 'RETRYING'> {
     // Queue signature takes `retry` (true = may retry later, terminal at cap);
     // executor's `terminal` is the inverse — map it or every failure goes terminal.
     const next = provisioningQueueService.markFailed(job.id, message, !terminal);
     if (next === 'FAILED') {
       try {
-        this.db.run(
+        await this.db.runAsync(
           `UPDATE platform_tenant_users
               SET provisioning_status = 'FAILED', last_error = ?, updated_at = ?
             WHERE id = ?`,

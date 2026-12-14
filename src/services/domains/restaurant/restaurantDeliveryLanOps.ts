@@ -21,7 +21,7 @@ export const RESTAURANT_DELIVERY_LAN_OPS = [
 ] as const satisfies readonly (keyof RestaurantDeliveryService)[];
 export type RoutedRestaurantDeliveryService = {
   [K in keyof RestaurantDeliveryService]: K extends typeof RESTAURANT_DELIVERY_LAN_OPS[number]
-    ? (...args: Parameters<RestaurantDeliveryService[K]>) => Promise<ReturnType<RestaurantDeliveryService[K]>>
+    ? (...args: Parameters<RestaurantDeliveryService[K]>) => Promise<Awaited<ReturnType<RestaurantDeliveryService[K]>>>
     : RestaurantDeliveryService[K];
 };
 export const createRoutedRestaurantDeliveryService = () => createRoutedByOps(new RestaurantDeliveryService(), 'restaurantDelivery', RESTAURANT_DELIVERY_LAN_OPS) as unknown as RoutedRestaurantDeliveryService;

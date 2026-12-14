@@ -231,14 +231,14 @@ export class PlatformStaffAuthService {
     const normalizedEmail = String(email || '').trim().toLowerCase();
     if (!normalizedEmail || !passwordAttempt) return null;
 
-    const staff = db.query<any>(
+    const staff = (await db.queryAsync<any>(
       `SELECT id, full_name, email, phone, role, password_hash, is_active, failed_login_attempts, locked_until, must_change_password, created_at, updated_at
        FROM platform_staff
        WHERE lower(email) = ?
          AND (deleted_at IS NULL OR deleted_at = '')
        LIMIT 1`,
       [normalizedEmail]
-    )[0];
+    ))[0];
 
     // Do not reveal whether a platform staff account exists from non-email ERP login attempts.
     if (!staff) return null;
@@ -249,18 +249,18 @@ export class PlatformStaffAuthService {
     const auditEmail = String(staff.email || normalizedEmail);
 
     if (!staff.isActive) {
-      PlatformStaffAuthService.recordLogin(db, { staffId, email: auditEmail, ipAddress, userAgent, status: 'BLOCKED', failureReason: 'INACTIVE' });
+      await PlatformStaffAuthService.recordLogin(db, { staffId, email: auditEmail, ipAddress, userAgent, status: 'BLOCKED', failureReason: 'INACTIVE' });
       throw new Error('حساب موظف المنصة غير مفعّل.');
     }
 
     if (!staff.passwordHash) {
-      PlatformStaffAuthService.recordLogin(db, { staffId, email: auditEmail, ipAddress, userAgent, status: 'BLOCKED', failureReason: 'NO_PASSWORD' });
+      await PlatformStaffAuthService.recordLogin(db, { staffId, email: auditEmail, ipAddress, userAgent, status: 'BLOCKED', failureReason: 'NO_PASSWORD' });
       throw new Error('حساب موظف المنصة لا يملك كلمة مرور صالحة. يرجى إعادة تعيينها من مالك المنصة.');
     }
 
     const lockedUntil = staff.lockedUntil ? new Date(String(staff.lockedUntil)).getTime() : 0;
     if (lockedUntil > Date.now()) {
-      PlatformStaffAuthService.recordLogin(db, { staffId, email: auditEmail, ipAddress, userAgent, status: 'BLOCKED', failureReason: 'LOCKED_OUT' });
+      await PlatformStaffAuthService.recordLogin(db, { staffId, email: auditEmail, ipAddress, userAgent, status: 'BLOCKED', failureReason: 'LOCKED_OUT' });
       const minutes = Math.max(1, Math.ceil((lockedUntil - Date.now()) / 60000));
       throw new Error(`تم إيقاف محاولات الدخول مؤقتًا لحساب موظف المنصة. حاول مجددًا بعد ${minutes} دقيقة.`);
     }
@@ -270,11 +270,11 @@ export class PlatformStaffAuthService {
       const failed = Number(staff.failedLoginAttempts || 0) + 1;
       const shouldLock = failed >= STAFF_MAX_FAILED_ATTEMPTS;
       const nextLockedUntil = shouldLock ? new Date(Date.now() + STAFF_LOCKOUT_MINUTES * 60000).toISOString() : null;
-      db.run(
+      await db.runAsync(
         `UPDATE platform_staff SET failed_login_attempts = ?, locked_until = ?, updated_at = ? WHERE id = ?`,
         [shouldLock ? 0 : failed, nextLockedUntil, nowIso(), staffId]
       );
-      PlatformStaffAuthService.recordLogin(db, {
+      await PlatformStaffAuthService.recordLogin(db, {
         staffId,
         email: auditEmail,
         ipAddress,
@@ -294,19 +294,19 @@ export class PlatformStaffAuthService {
     if (platformStaffTwoFactorAuth.isEnabled(staffId)) {
       const code = String(twoFactorCode ?? '').replace(/\s+/g, '');
       if (!code) {
-        PlatformStaffAuthService.recordLogin(db, { staffId, email: auditEmail, ipAddress, userAgent, status: 'BLOCKED', failureReason: 'TWO_FACTOR_REQUIRED' });
+        await PlatformStaffAuthService.recordLogin(db, { staffId, email: auditEmail, ipAddress, userAgent, status: 'BLOCKED', failureReason: 'TWO_FACTOR_REQUIRED' });
         const challenge = new Error('التحقق الثنائي مطلوب لهذا الحساب. أدخل رمز التطبيق أو رمز الاسترداد.');
         (challenge as Error & { code?: string }).code = 'TWO_FACTOR_REQUIRED';
         throw challenge;
       }
       if (!platformStaffTwoFactorAuth.verifyLoginCodeSync(staffId, code)) {
-        PlatformStaffAuthService.recordLogin(db, { staffId, email: auditEmail, ipAddress, userAgent, status: 'FAILED', failureReason: 'TWO_FACTOR_FAILED' });
+        await PlatformStaffAuthService.recordLogin(db, { staffId, email: auditEmail, ipAddress, userAgent, status: 'FAILED', failureReason: 'TWO_FACTOR_FAILED' });
         throw new Error('رمز التحقق الثنائي غير صحيح. حاول مرة أخرى أو استخدم رمز الاسترداد.');
       }
     }
 
     const now = nowIso();
-    db.run(
+    await db.runAsync(
       `UPDATE platform_staff
        SET failed_login_attempts = 0, locked_until = NULL, last_login_at = ?, updated_at = ?
        WHERE id = ?`,
@@ -319,13 +319,13 @@ export class PlatformStaffAuthService {
     let isTrustedDevice = 0;
     if (fingerprint) {
       try {
-        const trusted = db.query<any>(
+        const trusted = (await db.queryAsync<any>(
           'SELECT id FROM platform_trusted_devices WHERE staff_id = ? AND fingerprint = ? AND revoked_at IS NULL LIMIT 1',
           [staffId, fingerprint]
-        )[0];
+        ))[0];
         if (trusted) {
           isTrustedDevice = 1;
-          db.run('UPDATE platform_trusted_devices SET last_seen_at = ? WHERE id = ?', [now, trusted.id]);
+          await db.runAsync('UPDATE platform_trusted_devices SET last_seen_at = ? WHERE id = ?', [now, trusted.id]);
         }
       } catch {
         // pre-migration schema — ignore
@@ -333,7 +333,7 @@ export class PlatformStaffAuthService {
     }
 
     const sessionId = `psess_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-    db.run(
+    await db.runAsync(
       `INSERT INTO platform_staff_sessions
         (id, staff_id, staff_name, staff_role, ip_address, device_name, is_trusted_device, is_current, expires_at, created_at, last_activity_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
@@ -351,7 +351,7 @@ export class PlatformStaffAuthService {
       ]
     );
 
-    PlatformStaffAuthService.recordLogin(db, { staffId, email: auditEmail, ipAddress, userAgent, status: 'SUCCESS' });
+    await PlatformStaffAuthService.recordLogin(db, { staffId, email: auditEmail, ipAddress, userAgent, status: 'SUCCESS' });
 
     const user: User = {
       id: staffId,
@@ -376,16 +376,16 @@ export class PlatformStaffAuthService {
     return user;
   }
 
-  private static recordLogin(db: DatabaseManager, input: {
+  private static async recordLogin(db: DatabaseManager, input: {
     staffId?: string | null;
     email: string;
     ipAddress?: string | null;
     userAgent?: string | null;
     status: 'SUCCESS' | 'FAILED' | 'BLOCKED';
     failureReason?: string;
-  }) {
+  }): Promise<void> {
     const id = `login_${uuidv4().replace(/-/g, '').slice(0, 10)}`;
-    db.run(
+    await db.runAsync(
       `INSERT INTO platform_staff_logins (id, staff_id, email, ip_address, user_agent, status, failure_reason, attempted_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [id, input.staffId || null, input.email, input.ipAddress || null, input.userAgent || null, input.status, input.failureReason || null, nowIso()]

@@ -47,7 +47,7 @@ export class DataImportBatchService {
     );
   }
 
-  rollbackImportBatch(batchId: string): number {
+  async rollbackImportBatch(batchId: string): Promise<number> {
     const actor = AuthService.requireAuth();
     const db = DatabaseManager.getInstance();
     const batch = db.query<{ id: string; entityType: 'customers' | 'products'; status: string }>(
@@ -83,7 +83,7 @@ export class DataImportBatchService {
     }
 
     for (const { entityId } of records) {
-      if (batch.entityType === 'customers') new CustomerService().deleteCustomer(entityId);
+      if (batch.entityType === 'customers') await new CustomerService().deleteCustomer(entityId);
       else new ProductService().deleteProduct(entityId);
     }
     db.run("UPDATE data_import_batches SET status='ROLLED_BACK',imported_count=0 WHERE id=?", [batchId]);

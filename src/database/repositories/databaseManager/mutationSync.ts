@@ -76,9 +76,16 @@ export function getHostStatementSeq(): number {
   return hostStatementSeq;
 }
 
-export function forwardMutation(host: DatabaseManager, kind: 'run' | 'exec' | 'reset', sql: string, params: unknown[]): void {
+export function forwardMutation(host: DatabaseManager, kind: 'run' | 'exec' | 'reset', sql: string, params: unknown[], engineSeq?: number): void {
   const h = host as unknown as DatabaseManagerInternals;
-  const statement: HostStatement = { kind, sql, params, seq: ++hostStatementSeq };
+  // Main-process backend: the engine assigns the sequence (see
+  // electron/mainDatabase.js COUNTED_OPS) and the facade reports it back;
+  // adopt it verbatim so LAN delta streams and snapshot barriers share one
+  // authority. The engine's counter survives reopens (import/restore), so
+  // adoption can never move backwards. Renderer sql.js / worker paths keep
+  // the local counter.
+  hostStatementSeq = engineSeq === undefined ? hostStatementSeq + 1 : engineSeq;
+  const statement: HostStatement = { kind, sql, params, seq: hostStatementSeq };
   for (const listener of statementListeners) {
     try { listener(statement); } catch { /* replication must never break a write */ }
   }
@@ -92,7 +99,14 @@ export function forwardMutation(host: DatabaseManager, kind: 'run' | 'exec' | 'r
 /**
  * The whole database was replaced (import/restore). Individual statement
  * forwarding cannot express this — the worker must resync from a snapshot.
+ * On the main-process backend the engine keeps its statement counter across
+ * the reopen, so the reset adopts it (keeping the delta seq space aligned).
  */
 export function notifyDatabaseReplaced(host: DatabaseManager): void {
-  forwardMutation(host, 'reset', '', []);
+  let engineSeq: number | undefined;
+  try {
+    const seq = (host.getDatabase() as unknown as { getLastStatementSeq?: () => number }).getLastStatementSeq?.();
+    if (typeof seq === 'number') engineSeq = seq;
+  } catch { /* engine closed / sql.js backend */ }
+  forwardMutation(host, 'reset', '', [], engineSeq);
 }

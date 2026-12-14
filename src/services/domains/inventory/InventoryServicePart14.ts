@@ -39,15 +39,15 @@ interface AdjustmentHeader {
 }
 
 export class InventoryServicePart14 extends InventoryServicePart13 {
-  public transferStock(
+  public async transferStock(
     fromWarehouseId: string,
     toWarehouseId: string,
     productId: string,
     quantityM2: number,
     notes = '',
     _performedBy = 'usr_admin'
-  ): void {
-    this.createTransferRequest({
+  ): Promise<void> {
+    await this.createTransferRequest({
       fromWarehouseId,
       toWarehouseId,
       items: [{ productId, quantityM2, notes }],
@@ -55,15 +55,15 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
     });
   }
 
-  public transferWarehouseStock(fromWarehouseId: string, toWarehouseId: string, notes = ''): number {
-    const transferId = this.requestWarehouseStockTransfer(fromWarehouseId, toWarehouseId, notes);
+  public async transferWarehouseStock(fromWarehouseId: string, toWarehouseId: string, notes = ''): Promise<number> {
+    const transferId = await this.requestWarehouseStockTransfer(fromWarehouseId, toWarehouseId, notes);
     return Number(this.db.query<{ count: number }>(
       'SELECT COUNT(*) AS count FROM stock_transfer_items WHERE transfer_id = ?',
       [transferId]
     )[0]?.count || 0);
   }
 
-  public requestWarehouseStockTransfer(fromWarehouseId: string, toWarehouseId: string, notes?: string): string {
+  public async requestWarehouseStockTransfer(fromWarehouseId: string, toWarehouseId: string, notes?: string): Promise<string> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'inventory.transfer');
@@ -93,7 +93,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
     }).filter((item) => item.quantityM2 > 0);
 
     if (!items.length) throw new Error('لا يوجد رصيد موجب لنقله من المخزن المحدد.');
-    return this.createTransferRequest({
+    return await this.createTransferRequest({
       fromWarehouseId,
       toWarehouseId,
       items,
@@ -101,14 +101,14 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
     });
   }
 
-  public createAdjustment(input: {
+  public async createAdjustment(input: {
     warehouseId: string;
     productId: string;
     type: AdjustmentType;
     quantity: number;
     reason: string;
     notes?: string;
-  }): string {
+  }): Promise<string> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'inventory.adjust', undefined, { warehouseId: input.warehouseId });
@@ -132,7 +132,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
     const adjustmentId = `adj_${uuidv4().substring(0, 8)}`;
     const date = localDateString();
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       const currentProduct = this.getAdjustmentProduct(txDb, input.productId);
       if (!currentProduct) throw new Error('الصنف المحدد غير موجود.');
       this.validateAdjustmentStock(txDb, input.warehouseId, input.productId, input.type, input.quantity);
@@ -275,7 +275,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
     new BusinessRecordSyncService(txDb).capture(txDb, 'stock_adjustment', adjustmentId, 'UPDATE');
   }
 
-  public approveAdjustment(adjustmentId: string): void {
+  public async approveAdjustment(adjustmentId: string): Promise<void> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'inventory.adjustment.approve');
@@ -289,7 +289,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
     }
     if (adjustment.createdBy === actor.id) throw new Error('لا يمكن لمنشئ التسوية اعتمادها.');
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       const current = this.getAdjustmentHeader(txDb, adjustmentId);
       if (!current || current.status !== 'PENDING_APPROVAL' || current.approvalStatus === 'APPROVED') {
         throw new Error('تم تحديث حالة التسوية؛ أعد تحميلها.');
@@ -308,7 +308,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
     });
   }
 
-  public postAdjustment(adjustmentId: string): void {
+  public async postAdjustment(adjustmentId: string): Promise<void> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'inventory.adjustment.post');
@@ -321,7 +321,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
       throw new Error('يجب اعتماد التسوية قبل ترحيلها.');
     }
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       const current = this.getAdjustmentHeader(txDb, adjustmentId);
       if (!current || current.status !== 'PENDING_APPROVAL' || current.approvalStatus !== 'APPROVED') {
         throw new Error('تم تحديث حالة التسوية؛ أعد تحميلها.');
@@ -433,13 +433,13 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
     });
   }
 
-  public adjustStock(
+  public async adjustStock(
     productId: string,
     warehouseId: string,
     actualQuantityM2: number,
     reason: string,
     _performedBy = 'usr_admin'
-  ): void {
+  ): Promise<void> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'inventory.adjust');
@@ -451,7 +451,7 @@ export class InventoryServicePart14 extends InventoryServicePart13 {
     }
     const diff = Number((actualQuantityM2 - currentQuantity).toFixed(3));
     if (diff === 0) return;
-    this.createAdjustment({
+    await this.createAdjustment({
       productId,
       warehouseId,
       type: diff > 0 ? 'ADD' : 'SUBTRACT',

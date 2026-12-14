@@ -53,20 +53,20 @@ function createProduct(name: string): string {
 async function completedOrderInNovember(service: ManufacturingService, db: DatabaseManager) {
   const product = createProduct('OEE finished good');
   const component = createProduct('OEE component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'OEE BOM',
     items: [{ componentProductId: component, quantity: 1 }],
   });
   service.activateBom(bom.id);
   const workCenter = service.createWorkCenter({ code: `WC-OEE-${seq}`, name: 'OEE line' });
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 3,
     operations: [{ workCenterId: workCenter.id, plannedMinutes: 60 }],
   });
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
   db.run(
     `INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2)
@@ -74,8 +74,8 @@ async function completedOrderInNovember(service: ManufacturingService, db: Datab
     [`ws_oee_${seq}`, component]
   );
   const opId = order.operations[0].id;
-  service.completeOperation(opId, 55);
-  service.completeOrder(order.id);
+  await service.completeOperation(opId, 55);
+  await service.completeOrder(order.id);
 
   db.run(`UPDATE production_orders SET created_at = '2026-11-09T08:00:00.000Z', completed_at = '2026-11-10T10:00:00.000Z' WHERE id = ?`, [order.id]);
   db.run(`UPDATE production_order_operations SET created_at = '2026-11-09T08:00:00.000Z', started_at = '2026-11-10T08:00:00.000Z', completed_at = '2026-11-10T10:00:00.000Z' WHERE id = ?`, [opId]);
@@ -112,7 +112,7 @@ test('windowed OEE uses planned load, timed downtime and QC quality', async () =
     [workCenter.id]
   );
 
-  service.createQualityCheck({
+  await service.createQualityCheck({
     productionOrderId: order.id,
     inspectionType: 'FINAL',
     result: 'CONDITIONAL',
@@ -209,7 +209,7 @@ test('APS schedule nets out maintenance windows and suggests alternatives', asyn
 
   const product = createProduct('APS finished good');
   const component = createProduct('APS component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'APS BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -217,7 +217,7 @@ test('APS schedule nets out maintenance windows and suggests alternatives', asyn
   service.activateBom(bom.id);
   const busy = service.createWorkCenter({ code: 'WC-APS-BUSY', name: 'Busy line', capacityPerDay: 2 });
   const spare = service.createWorkCenter({ code: 'WC-APS-SPARE', name: 'Spare line', capacityPerDay: 16 });
-  service.createProductionOrder({
+  await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 2,
@@ -226,7 +226,7 @@ test('APS schedule nets out maintenance windows and suggests alternatives', asyn
   // A center already queued with the SAME product: its queued minutes are
   // discounted (no changeover), so it should outrank an emptier center.
   const sameProd = service.createWorkCenter({ code: 'WC-APS-SAMEPROD', name: 'Same-product line', capacityPerDay: 20 });
-  service.createProductionOrder({
+  await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 1,
@@ -280,28 +280,28 @@ test('energy report allocates meter cost to products by run minutes', async () =
 
   const product = createProduct('Energy finished good');
   const component = createProduct('Energy component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Energy BOM',
     items: [{ componentProductId: component, quantity: 1 }],
   });
   service.activateBom(bom.id);
   const workCenter = service.createWorkCenter({ code: `WC-NRG-${seq}`, name: 'Energy line' });
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 3,
     operations: [{ workCenterId: workCenter.id, plannedMinutes: 60 }],
   });
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
   db.run(
     `INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2)
      VALUES (?, 'wh_main', ?, 100)`,
     [`ws_nrg_${seq}`, component]
   );
-  service.completeOperation(order.operations[0].id, 60);
-  service.completeOrder(order.id);
+  await service.completeOperation(order.operations[0].id, 60);
+  await service.completeOrder(order.id);
 
   // Facility location + electricity meter linked to the work center + reading.
   db.run(
@@ -352,14 +352,14 @@ test('OEE reads production counts and downtime from machine telemetry', async ()
 
   const product = createProduct('Telemetry good');
   const component = createProduct('Telemetry component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Telemetry BOM',
     items: [{ componentProductId: component, quantity: 1 }],
   });
   service.activateBom(bom.id);
   const workCenter = service.createWorkCenter({ code: `WC-TEL-${seq}`, name: 'Telemetry line' });
-  service.createProductionOrder({
+  await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 10,
@@ -410,7 +410,7 @@ test('schedule respects shared-operator availability across work centers', async
 
   const product = createProduct('Operator share good');
   const component = createProduct('Operator share component');
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: product,
     name: 'Operator BOM',
     items: [{ componentProductId: component, quantity: 1 }],
@@ -418,11 +418,11 @@ test('schedule respects shared-operator availability across work centers', async
   service.activateBom(bom.id);
   const wc1 = service.createWorkCenter({ code: `WC-OP1-${seq}`, name: 'Line one' });
   const wc2 = service.createWorkCenter({ code: `WC-OP2-${seq}`, name: 'Line two' });
-  const orderA = service.createProductionOrder({
+  const orderA = await service.createProductionOrder({
     productId: product, bomId: bom.id, quantity: 1,
     operations: [{ workCenterId: wc1.id, plannedMinutes: 100 }],
   });
-  const orderB = service.createProductionOrder({
+  const orderB = await service.createProductionOrder({
     productId: product, bomId: bom.id, quantity: 1,
     operations: [{ workCenterId: wc2.id, plannedMinutes: 100 }],
   });

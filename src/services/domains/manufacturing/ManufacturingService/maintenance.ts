@@ -94,7 +94,7 @@ export class MaintenanceModule {
     return rows.map((row) => this.mapMaintenance(row));
   }
 
-  public updateMaintenance(id: string, input: UpdateMaintenanceDTO): MaintenanceRecord {
+  public async updateMaintenance(id: string, input: UpdateMaintenanceDTO): Promise<MaintenanceRecord> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.maintenance.manage']);
     const existing = this.ctx.db.query<any>(`SELECT * FROM manufacturing_maintenance WHERE id = ?`, [id])[0];
@@ -138,7 +138,7 @@ export class MaintenanceModule {
     updates.push('updated_at = ?');
     params.push(new Date().toISOString());
     params.push(id);
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(`UPDATE manufacturing_maintenance SET ${updates.join(', ')} WHERE id = ?`, params);
       // Post the maintenance cost to the ledger once, on completion:
       // Dr 5204 (maintenance expense) / Cr 2104 (accrued liabilities).

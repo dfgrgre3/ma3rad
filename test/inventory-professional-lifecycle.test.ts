@@ -153,7 +153,7 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
   assert.ok(locs.some((l: any) => l.id === locId), 'Location must be listed under warehouse');
 
   // Place stock in location
-  inventoryService.assignProductLocation(locId, prodId, 50);
+  await inventoryService.assignProductLocation(locId, prodId, 50);
   const secondLocation = inventoryService.createWarehouseLocation({
     warehouseId: whSource, zone: 'B', aisle: '01', shelf: '01', bin: 'A',
     barcode: 'LOC-SRC-B-01-01-A', maxCapacityM2: 500,
@@ -162,19 +162,19 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
     warehouseId: whSource, zone: 'C', aisle: '01', shelf: '01', bin: 'A',
     barcode: 'LOC-SRC-C-01-01-A', maxCapacityM2: 20,
   });
-  assert.throws(
-    () => inventoryService.assignProductLocation(secondLocation.id, prodId, 51),
+  await assert.rejects(
+    inventoryService.assignProductLocation(secondLocation.id, prodId, 51),
     /يتجاوز رصيد المستودع/
   );
-  assert.throws(
-    () => inventoryService.assignProductLocation(smallCapacityLocation.id, prodId, 21),
+  await assert.rejects(
+    inventoryService.assignProductLocation(smallCapacityLocation.id, prodId, 21),
     /سعة الموقع/
   );
   assert.equal(queryOne<{ count: number }>(
     `SELECT COUNT(*) AS count FROM warehouse_location_movements WHERE product_id = ?`, [prodId]
   )?.count, 1, 'rejected assignments must not create movement history');
-  inventoryService.assignProductLocation(locId, prodId, 40);
-  inventoryService.assignProductLocation(locId, prodId, 50);
+  await inventoryService.assignProductLocation(locId, prodId, 40);
+  await inventoryService.assignProductLocation(locId, prodId, 50);
   const locationMovements = db.query<{ movementType: string; fromLocationId: string | null; toLocationId: string | null; quantityM2: number }>(`
     SELECT movement_type AS movementType, from_location_id AS fromLocationId,
       to_location_id AS toLocationId, quantity_m2 AS quantityM2
@@ -193,7 +193,7 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
   // 4. Stock Transfer Lifecycle: Request -> Approve -> Prepare -> Dispatch -> Partial Receive with Loss
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Step A: Create Transfer Request for 30 m2 (using available stock)
-  const transferId = inventoryService.createTransferRequest({
+  const transferId = await inventoryService.createTransferRequest({
     fromWarehouseId: whSource,
     toWarehouseId: whDest,
     notes: 'تحويل دوري لتغذية فرع المعادي',
@@ -218,22 +218,22 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
      VALUES (?, ?, 'test', ?, 'ADMIN', 1)`,
     [transferApprover.id, transferApprover.username, transferApprover.fullName]
   );
-  assert.throws(() => inventoryService.approveTransfer(transferId), /لا يمكن لمنشئ طلب التحويل اعتماده/);
+  await assert.rejects(inventoryService.approveTransfer(transferId), /لا يمكن لمنشئ طلب التحويل اعتماده/);
 
   // Step B: A different administrator approves
   AuthService.setCurrentUser(transferApprover);
   PermissionService.invalidate(transferApprover);
-  inventoryService.approveTransfer(transferId);
+  await inventoryService.approveTransfer(transferId);
   xfer = queryOne<any>(`SELECT * FROM stock_transfers WHERE id = ?`, [transferId]);
   assert.equal(xfer?.status, 'APPROVED');
 
   // Step C: Prepare
-  inventoryService.prepareTransfer(transferId);
+  await inventoryService.prepareTransfer(transferId);
   xfer = queryOne<any>(`SELECT * FROM stock_transfers WHERE id = ?`, [transferId]);
   assert.equal(xfer?.status, 'PREPARING');
 
   // Step D: Dispatch (stock moves out of source)
-  inventoryService.dispatchTransfer(transferId);
+  await inventoryService.dispatchTransfer(transferId);
   xfer = queryOne<any>(`SELECT * FROM stock_transfers WHERE id = ?`, [transferId]);
   assert.equal(xfer?.status, 'IN_TRANSIT');
 
@@ -259,30 +259,30 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
       id, transfer_id, product_id, product_name, quantity_m2, shipped_m2, unit_cost, total_cost
     ) VALUES ('trfi_other_scope', 'trf_other_scope', ?, 'Other transfer item', 1, 1, 150, 150)
   `, [prodId]);
-  assert.throws(
-    () => inventoryService.receiveTransfer(transferId, [{ itemId: 'trfi_other_scope', receivedM2: 1 }]),
+  await assert.rejects(
+    inventoryService.receiveTransfer(transferId, [{ itemId: 'trfi_other_scope', receivedM2: 1 }]),
     /لا ينتمي إلى التحويل/
   );
-  assert.throws(
-    () => inventoryService.receiveTransfer(transferId, [{ itemId, receivedM2: 28, lostM2: 3 }]),
+  await assert.rejects(
+    inventoryService.receiveTransfer(transferId, [{ itemId, receivedM2: 28, lostM2: 3 }]),
     /يتجاوز الكمية المشحونة/
   );
 
-  inventoryService.receiveTransfer(transferId, [{ itemId, receivedM2: 10, lostM2: 1 }]);
-  assert.throws(
-    () => inventoryService.receiveTransfer(transferId, [{ itemId, receivedM2: 20, lostM2: 1 }]),
+  await inventoryService.receiveTransfer(transferId, [{ itemId, receivedM2: 10, lostM2: 1 }]);
+  await assert.rejects(
+    inventoryService.receiveTransfer(transferId, [{ itemId, receivedM2: 20, lostM2: 1 }]),
     /الاستلام التراكمي/
   );
-  inventoryService.receiveTransfer(transferId, [{ itemId, receivedM2: 17, lostM2: 2, notes: 'استكمال استلام التحويل' }]);
+  await inventoryService.receiveTransfer(transferId, [{ itemId, receivedM2: 17, lostM2: 2, notes: 'استكمال استلام التحويل' }]);
   xfer = queryOne<any>(`SELECT * FROM stock_transfers WHERE id = ?`, [transferId]);
   assert.equal(xfer?.status, 'COMPLETED');
   assert.equal(xfer?.totalReceivedM2, 27);
   assert.equal(xfer?.totalLostM2, 3);
-  assert.throws(
-    () => inventoryService.receiveTransfer(transferId, [{ itemId, receivedM2: 1 }]),
+  await assert.rejects(
+    inventoryService.receiveTransfer(transferId, [{ itemId, receivedM2: 1 }]),
     /لا يمكن استلام تحويل/
   );
-  assert.throws(() => inventoryService.rejectTransfer(transferId, 'مغلق'), /لا يمكن رفض تحويل/);
+  await assert.rejects(inventoryService.rejectTransfer(transferId, 'مغلق'), /لا يمكن رفض تحويل/);
 
   const sourceQuantityOut = inventoryService.getWarehouseStock(whSource)
     .find((stock) => stock.productId === prodId)?.quantityOut;
@@ -324,7 +324,7 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
   // 5. Special Stock Handling & Write-off with GL Journal Entry
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Current source stock: 70 m2 (after dispatch). Record 5 m2 of BROKEN.
-  const specialResult = inventoryService.recordSpecialStock({
+  const specialResult = await inventoryService.recordSpecialStock({
     warehouseId: whSource,
     productId: prodId,
     category: 'BROKEN',
@@ -338,12 +338,12 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
   const specialId = specialResult.id;
 
   // Inspect special stock
-  inventoryService.inspectSpecialStock(specialId, 'البلاط مكسور بالكامل ولا يصلح كعينات أو بواقي');
+  await inventoryService.inspectSpecialStock(specialId, 'البلاط مكسور بالكامل ولا يصلح كعينات أو بواقي');
   const inspected = queryOne<{ status: string }>(`SELECT status FROM inventory_special_stocks WHERE id = ?`, [specialId]);
   assert.equal(inspected?.status, 'INSPECTED');
 
   // Resolve with WRITE_OFF (Dr 5201 / Cr 1104)
-  inventoryService.resolveSpecialStock(specialId, 'WRITE_OFF', 'اعتماد لجنة الجرد لإعدام الطبلية');
+  await inventoryService.resolveSpecialStock(specialId, 'WRITE_OFF', 'اعتماد لجنة الجرد لإعدام الطبلية');
   const resolved = queryOne<{ status: string }>(`SELECT status FROM inventory_special_stocks WHERE id = ?`, [specialId]);
   assert.equal(resolved?.status, 'WRITTEN_OFF');
 
@@ -496,7 +496,7 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
     INSERT OR IGNORE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2)
     VALUES ('stk_inv_piece_count', ?, ?, 24, 0), ('stk_inv_kg_count', ?, ?, 30, 0)
   `, [whSource, pieceProductId, whSource, weightProductId]);
-  startCountSession({
+  await startCountSession({
     warehouseId: whSource,
     countType: 'PARTIAL',
     selectedProductIds: [prodId, pieceProductId, weightProductId],
@@ -515,16 +515,16 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
   pieceItem.discrepancyReason = 'OTHER';
   weightItem.countedQuantityM2 = weightItem.systemQuantityM2 + 3.6;
   weightItem.discrepancyReason = 'OTHER';
-  submitCountSession(reviewSession!, reviewItems);
+  await submitCountSession(reviewSession!, reviewItems);
   assert.equal(queryOne<{ status: string }>('SELECT status FROM stock_counts WHERE id = ?', [reviewSession!.id])?.status, 'REVIEW');
-  assert.throws(() => approveCountSession(reviewSession!), 'Creator cannot approve their own count');
+  await assert.rejects(approveCountSession(reviewSession!), /لا يمكن لمنشئ الجرد اعتماده/);
   const priorCountCostingMethod = queryOne<{ value: string }>(
     `SELECT value FROM system_settings WHERE key = 'costingMethod'`
   )?.value;
   db.run(`INSERT OR REPLACE INTO system_settings (key, value) VALUES ('costingMethod', 'FIFO')`);
   AuthService.login('inventory_reviewer_test', 'Reviewer-pass-123!');
   try {
-    approveCountSession(reviewSession!);
+    await approveCountSession(reviewSession!);
   } finally {
     if (priorCountCostingMethod === undefined) {
       db.run(`DELETE FROM system_settings WHERE key = 'costingMethod'`);
@@ -563,7 +563,7 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
     'SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE warehouse_id = ? AND product_id = ?',
     [whSource, prodId]
   )?.quantity;
-  startCountSession({
+  await startCountSession({
     warehouseId: whSource,
     countType: 'PARTIAL',
     selectedProductIds: [prodId],
@@ -579,26 +579,26 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
   const reservedItems = loadCountSessionItems(reservedSession!);
   reservedItems[0].countedQuantityM2 = 9;
   reservedItems[0].discrepancyReason = 'OTHER';
-  submitCountSession(reservedSession!, reservedItems);
+  await submitCountSession(reservedSession!, reservedItems);
   AuthService.setCurrentUser(transferApprover);
   PermissionService.invalidate(transferApprover);
-  assert.throws(() => approveCountSession(reservedSession!), /أقل من الكمية المحجوزة/);
+  await assert.rejects(approveCountSession(reservedSession!), /أقل من الكمية المحجوزة/);
   assert.equal(queryOne<{ quantity: number }>(
     'SELECT quantity_m2 AS quantity FROM warehouse_stock WHERE warehouse_id = ? AND product_id = ?',
     [whSource, prodId]
   )?.quantity, sourceBeforeReservedCount, 'a count below reserved stock must not post');
-  rejectCountSession(reservedSession!, 'Reserved quantity must be released or recounted');
+  await rejectCountSession(reservedSession!, 'Reserved quantity must be released or recounted');
   db.run('UPDATE warehouse_stock SET reserved_m2 = 0 WHERE warehouse_id = ? AND product_id = ?', [whSource, prodId]);
 
-  startCountSession({ warehouseId: whSource, countType: 'PARTIAL', selectedProductIds: [prodId], isBlindCount: false, notes: 'rejection workflow test' });
+  await startCountSession({ warehouseId: whSource, countType: 'PARTIAL', selectedProductIds: [prodId], isBlindCount: false, notes: 'rejection workflow test' });
   const rejectedSession = loadBranchCountSessions().find((session) => session.warehouseId === whSource && session.status === 'COUNTING');
   assert.ok(rejectedSession, 'Second count session should be created');
   const rejectedItems = loadCountSessionItems(rejectedSession!);
   rejectedItems[0].countedQuantityM2 = rejectedItems[0].systemQuantityM2;
-  submitCountSession(rejectedSession!, rejectedItems);
+  await submitCountSession(rejectedSession!, rejectedItems);
   AuthService.login('admin', 'admin123');
   { const __u = AuthService.getCurrentUser(); if (__u) __u.mustChangePassword = false; }
-  rejectCountSession(rejectedSession!, 'Recount required');
+  await rejectCountSession(rejectedSession!, 'Recount required');
   const rejectedState = queryOne<{ status: string; approvalStatus: string; rejectionReason: string }>('SELECT status, approval_status AS approvalStatus, rejection_reason AS rejectionReason FROM stock_counts WHERE id = ?', [rejectedSession!.id]);
   assert.equal(rejectedState?.status, 'COUNTING');
   assert.equal(rejectedState?.approvalStatus, 'REJECTED');
@@ -608,7 +608,7 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
   { const __u = AuthService.getCurrentUser(); if (__u) __u.mustChangePassword = false; }
   for (const countType of ['FULL', 'PARTIAL', 'SPOT', 'PERIODIC', 'SURPRISE', 'BLIND'] as const) {
     const notes = `supported count type: ${countType}`;
-    startCountSession({
+    await startCountSession({
       warehouseId: whSource,
       countType,
       selectedProductIds: [prodId],
@@ -623,7 +623,7 @@ test('5.4: Inventory & Warehouse Professional Lifecycle', async () => {
     assert.equal(Boolean(created?.isBlind), countType === 'BLIND');
     const session = loadBranchCountSessions().find((item) => item.id === created?.id);
     assert.ok(session);
-    cancelCountSession(session!);
+    await cancelCountSession(session!);
   }
 
   const countItemsBeforeMigration = queryOne<{ count: number }>('SELECT COUNT(*) AS count FROM stock_count_items')?.count;
@@ -680,7 +680,7 @@ test('inventory adjustments require independent approval before stock and ledger
   db.run(`INSERT OR IGNORE INTO users_branches (user_id, branch_id) VALUES (?, 'br_main')`, [creator.id]);
   AuthService.setCurrentUser(creator);
   PermissionService.invalidate(creator);
-  inventory.adjustStock(productId, warehouseId, 12, 'Adjustment lifecycle test');
+  await inventory.adjustStock(productId, warehouseId, 12, 'Adjustment lifecycle test');
   const adjustment = queryOne<{
     id: string;
     status: string;
@@ -796,7 +796,7 @@ test('batch receipt posts stock movement and FIFO layer atomically', async () =>
   ]);
 
   const batchService = new BatchService();
-  const batch = batchService.createBatch({
+  const batch = await batchService.createBatch({
     productId, warehouseId, batchNumber: `LOT-${suffix}`, toneShade: 'A12',
     quantityM2: 7.25, costPrice: 12.5,
   });
@@ -865,19 +865,17 @@ test('inventory count posts real-time variance, rejects service products, and en
     VALUES (?, ?, ?, 100, 0)`, [`stk_cnt_${suffix}`, warehouseId, prodTrackedId]);
 
   // 1. Service product rejection at session start
-  assert.throws(() => {
-    startCountSession({
-      warehouseId,
-      countType: 'PARTIAL',
-      selectedProductIds: [prodServiceId],
-      isBlindCount: false,
-      notes: 'test service count',
-    });
-  }, /خدمة/);
+  await assert.rejects(startCountSession({
+    warehouseId,
+    countType: 'PARTIAL',
+    selectedProductIds: [prodServiceId],
+    isBlindCount: false,
+    notes: 'test service count',
+  }), /خدمة/);
 
   // 2. Real-time variance calculation:
   // Start session when system quantity is 100
-  startCountSession({
+  await startCountSession({
     warehouseId,
     countType: 'PARTIAL',
     selectedProductIds: [prodTrackedId],
@@ -899,14 +897,14 @@ test('inventory count posts real-time variance, rejects service products, and en
     [warehouseId, prodTrackedId]);
 
   // Submit session
-  submitCountSession(session!, items);
+  await submitCountSession(session!, items);
 
   // Create another user to approve (segregation of duties)
   new AuthService().createUser({ username: `rev_${suffix}`, password: 'Rev-pass-123!', fullName: 'مراجع الجرد', role: 'MANAGER' });
   AuthService.login(`rev_${suffix}`, 'Rev-pass-123!');
 
   // Approve count session
-  approveCountSession(session!);
+  await approveCountSession(session!);
 
   // Check result: since counted was 90 and current stock was 90, difference is 0! No phantom negative adjustment.
   const finalStock = queryOne<{ quantityM2: number }>(
@@ -932,7 +930,7 @@ test('inventory count posts real-time variance, rejects service products, and en
   db.run('UPDATE warehouse_stock SET reserved_m2 = 80 WHERE warehouse_id = ? AND product_id = ?',
     [warehouseId, prodTrackedId]);
 
-  startCountSession({
+  await startCountSession({
     warehouseId,
     locationId,
     countType: 'PARTIAL',
@@ -946,10 +944,8 @@ test('inventory count posts real-time variance, rejects service products, and en
   const binItems = loadCountSessionItems(binSession!);
   binItems[0].countedQuantityM2 = 30; // 50 -> 30 (loss of 20)
   binItems[0].discrepancyReason = 'فروقات خانة';
-  submitCountSession(binSession!, binItems);
+  await submitCountSession(binSession!, binItems);
 
   AuthService.login(`rev_${suffix}`, 'Rev-pass-123!');
-  assert.throws(() => {
-    approveCountSession(binSession!);
-  }, /أقل من الكمية المحجوزة/);
+  await assert.rejects(approveCountSession(binSession!), /أقل من الكمية المحجوزة/);
 });

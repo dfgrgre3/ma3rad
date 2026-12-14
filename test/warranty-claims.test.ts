@@ -34,7 +34,7 @@ test('customer warranty claims: eligibility, lifecycle, quantity accounting and 
   const __openShift = db.query<{ id: string }>(`SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1`, [__user.id])[0];
   if (!__openShift) await new CashierService().openShift('cr_main', __user.id, 0);
 
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل اختبار الضمان', phone: '0123333333', customerType: 'RETAIL', creditLimit: 0,
   });
   seedProduct(db, 'prod_warranty_1');

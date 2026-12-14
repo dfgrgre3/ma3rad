@@ -35,7 +35,7 @@ function createProduct(name: string): string {
 async function createOrderWithStock(service: ManufacturingService): Promise<{ orderId: string; productId: string }> {
   const product = createProduct('Finished');
   const component = createProduct('Component');
-  const bom = service.createBom({ productId: product, name: 'QD BOM', items: [{ componentProductId: component, quantity: 2 }] });
+  const bom = await service.createBom({ productId: product, name: 'QD BOM', items: [{ componentProductId: component, quantity: 2 }] });
   service.activateBom(bom.id);
   const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2, branchId: 'br_main', warehouseId: 'wh_main' });
   await service.releaseOrder(order.id);
@@ -49,7 +49,7 @@ test('quality disposition records scrap and reduces stock', async () => {
   await boot();
   const service = new ManufacturingService();
   const { orderId, productId } = await createOrderWithStock(service);
-  const check = service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL', quantityRejected: 2 });
+  const check = await service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL', quantityRejected: 2 });
   const updated = await service.recordQualityDisposition(check.id, 'SCRAP', 2);
   assert.equal(updated.disposition, 'SCRAP');
   assert.equal(updated.dispositionQty, 2);
@@ -61,7 +61,7 @@ test('quality disposition rejects invalid disposition', async () => {
   await boot();
   const service = new ManufacturingService();
   const { orderId } = await createOrderWithStock(service);
-  const check = service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL', quantityRejected: 1 });
+  const check = await service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL', quantityRejected: 1 });
   await assert.rejects(service.recordQualityDisposition(check.id, 'NOPE' as any, 1), /قرار المعالجة غير صالح/);
 });
 
@@ -69,7 +69,7 @@ test('quality disposition cannot process more than rejected quantity cumulativel
   await boot();
   const service = new ManufacturingService();
   const { orderId, productId } = await createOrderWithStock(service);
-  const check = service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL', quantityRejected: 2 });
+  const check = await service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL', quantityRejected: 2 });
   const db = DatabaseManager.getInstance();
 
   await assert.rejects(

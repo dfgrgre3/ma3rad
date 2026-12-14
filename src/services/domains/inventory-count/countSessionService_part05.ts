@@ -83,7 +83,7 @@ export function postCountItems(
   return totals;
 }
 
-export function submitCountSession(activeSession: CountSession, sessionItems: CountItem[]): void {
+export async function submitCountSession(activeSession: CountSession, sessionItems: CountItem[]): Promise<void> {
   ModuleRegistryService.assertModuleEnabled('inventory');
   if (sessionItems.some(item => item.countedQuantityM2 === null)) throw new Error('أكمل عد جميع الأصناف قبل إرسال الجرد للمراجعة.');
   for (const item of sessionItems) {
@@ -91,11 +91,11 @@ export function submitCountSession(activeSession: CountSession, sessionItems: Co
       throw new Error(`حدد سبب الفرق للصنف ${item.productName}.`);
     }
   }
-  saveCountDraft(activeSession, sessionItems);
+  await saveCountDraft(activeSession, sessionItems);
   const db = DatabaseManager.getInstance();
   const actor = AuthService.requireAuth();
   PermissionService.require(actor, 'ui.inventory.counts.count');
-  db.executeFinancialTransaction(txDb => {
+  await db.executeDurableTransaction(async txDb => {
     const current = txDb.query<{ status: string }>('SELECT status FROM stock_counts WHERE id = ?', [activeSession.id])[0];
     if (!current || current.status !== 'COUNTING') throw new Error('الجلسة ليست قيد العد.');
     txDb.run("UPDATE stock_counts SET status = 'REVIEW', approval_status = 'PENDING', rejection_reason = NULL WHERE id = ? AND status = 'COUNTING'", [activeSession.id]);

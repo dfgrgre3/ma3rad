@@ -61,4 +61,10 @@ export interface DatabaseManagerInternals {
   persistenceSuppressed: boolean;
   mutationForwarder: MutationForwarder | null;
   saveChain: Promise<void>;
+  /** Live DB executes in the Electron main process (electron/mainDatabase.js). */
+  mainBackend: boolean;
+  /** Main backend opened the encrypted DB_FILE itself (no bytes in renderer). */
+  mainDbLoadedFromFile: boolean;
+  /** IPC transport for the main backend; null on the renderer sql.js path. */
+  mainDbTransport: any;
 }

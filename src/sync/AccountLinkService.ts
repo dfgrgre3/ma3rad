@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { DatabaseManager } from '../database/repositories/databaseManager.ts';
 import { AuthService } from '../services/domains/auth/AuthService';
 import { PermissionService } from '../services/domains/auth/PermissionService';
+import { SyncPolicyService } from './SyncPolicyService.ts';
 import type { AccountLink, AccountLinkStatus, AccountLinkSummary } from '../types/sync/index.ts';
 
 // The permission that guards link management. It is generated from the
@@ -87,6 +88,7 @@ export class AccountLinkService {
     useApiToken?: boolean;
   }): { id: string; code: string | null; apiToken: string | null } {
     const actor = this.requireManager();
+    const identity = SyncPolicyService.currentIdentity();
     const companyName = String(input.companyName || '').trim();
     if (!companyName) throw new Error('اسم حساب الشركة مطلوب.');
     const password = String(input.password || '');
@@ -107,7 +109,7 @@ export class AccountLinkService {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, CURRENT_TIMESTAMP)`,
         [
           id, companyName, linkCode, apiToken, passwordHash,
-          input.tenantId ?? null, input.branchId ?? null, input.deviceId ?? null,
+          input.tenantId ?? identity?.tenantId ?? null, input.branchId ?? null, input.deviceId ?? null,
           input.requiresApproval === false ? 0 : 1, actor.id,
         ]
       );
@@ -171,8 +173,15 @@ export class AccountLinkService {
   }
 
   list(): AccountLinkSummary[] {
+    const identity = SyncPolicyService.currentIdentity();
+    if (!identity) return [];
     const links = this.db
-      .query<LinkRow>(`SELECT ${MANAGEABLE_COLUMNS} FROM sync_account_links ORDER BY company_name`)
+      .query<LinkRow>(
+        `SELECT ${MANAGEABLE_COLUMNS} FROM sync_account_links
+         WHERE tenant_id=?
+         ORDER BY company_name`,
+        [identity.tenantId]
+      )
       .map(toLink);
     return links.map((link) => this.summarize(link));
   }

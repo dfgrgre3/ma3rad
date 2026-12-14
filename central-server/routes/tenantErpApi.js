@@ -41,6 +41,12 @@ router.use(requireApiScope('read'));
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
 const MAX_OFFSET = 100000;
+const CENTRAL_ONLY_HR_ENTITY_TYPES = new Set([
+  'hr_employee',
+  'hr_attendance',
+  'hr_attendance_period',
+  'hr_payroll_run',
+]);
 
 function parsePagination(req) {
   const limit = Math.min(MAX_LIMIT, Math.max(1, Number.parseInt(String(req.query?.limit ?? ''), 10) || DEFAULT_LIMIT));
@@ -70,6 +76,9 @@ function validEntityTypeParam(req, res, next) {
   if (!isValidEntityType(entityType)) {
     return res.status(400).json({ error: 'Invalid entityType (allowed: letters, digits, _ and -)' });
   }
+  if (CENTRAL_ONLY_HR_ENTITY_TYPES.has(entityType) && !req.apiKey?.hasScope('hr_read')) {
+    return res.status(403).json({ error: 'API key lacks the hr_read scope for central HR data' });
+  }
   next();
 }
 
@@ -81,7 +90,12 @@ router.get('/types', async (req, res, next) => {
   try {
     const db = getDb();
     await ensureTenantSyncTable(db);
-    res.json({ entityTypes: await entityTypeStats(db, req.apiKey.tenantId) });
+    const entityTypes = await entityTypeStats(db, req.apiKey.tenantId);
+    res.json({
+      entityTypes: req.apiKey.hasScope('hr_read')
+        ? entityTypes
+        : entityTypes.filter((item) => !CENTRAL_ONLY_HR_ENTITY_TYPES.has(item.entityType)),
+    });
   } catch (err) {
     next(err);
   }

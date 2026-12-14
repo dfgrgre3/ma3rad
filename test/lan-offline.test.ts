@@ -22,7 +22,7 @@ test('LAN offline mode: sell with device numbers while the Host is down, replay 
   admin.mustChangePassword = false;
   admin.securityKeySetupRequired = false;
   if (!q(`SELECT id FROM cash_shifts WHERE user_id='usr_admin' AND status='OPEN' LIMIT 1`)[0]) await new CashierService().openShift('cr_main', 'usr_admin', 0);
-  const customer = new CustomerService().createCustomer({ name: 'عميل أوفلاين', phone: '0100000001', customerType: 'RETAIL', creditLimit: 0 });
+  const customer = await new CustomerService().createCustomer({ name: 'عميل أوفلاين', phone: '0100000001', customerType: 'RETAIL', creditLimit: 0 });
   db.run(`INSERT INTO products (id, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, wholesale_price_m2, min_selling_price_m2, min_stock_level, is_active)
           VALUES ('prod_off','SKU-OFF','BAR-OFF','بلاط أوفلاين','cat_floor','br_cleo','GRADE_1','60x60','M2','M2',4,1.44,10000,30000,25000,0,10,1)`);
   db.run(`INSERT INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2) VALUES ('stk_off','wh_main','prod_off',5,0)`);

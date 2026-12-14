@@ -102,17 +102,21 @@ test('transfers preserve batches and cost layers through a transit warehouse', a
   [approver.id, approver.username, approver.fullName]);
 
   // ── Dispatch: source -> transit ───────────────────────────────────────────
-  const transferId = inventory.createTransferRequest({
+  const transferId = await inventory.createTransferRequest({
     fromWarehouseId: sourceId,
     toWarehouseId: destId,
     items: [{ productId, quantityM2: 50 }],
   });
-  assert.throws(() => inventory.approveTransfer(transferId), /لا يمكن لمنشئ طلب التحويل اعتماده/);
+  assert.equal(
+    queryOne<{ createdBy: string }>(`SELECT created_by AS createdBy FROM stock_transfers WHERE id = ?`, [transferId])?.createdBy,
+    AuthService.getCurrentUser()?.id
+  );
+  await assert.rejects(inventory.approveTransfer(transferId), /لا يمكن لمنشئ طلب التحويل اعتماده/);
   AuthService.setCurrentUser(approver);
   PermissionService.invalidate(approver);
-  inventory.approveTransfer(transferId);
-  inventory.prepareTransfer(transferId);
-  inventory.dispatchTransfer(transferId, 'dispatch-key-1');
+  await inventory.approveTransfer(transferId);
+  await inventory.prepareTransfer(transferId);
+  await inventory.dispatchTransfer(transferId, 'dispatch-key-1');
 
   const transitId = queryOne<{ transitWarehouseId: string }>(
     `SELECT transit_warehouse_id AS transitWarehouseId FROM stock_transfers WHERE id = ?`,
@@ -136,20 +140,20 @@ test('transfers preserve batches and cost layers through a transit warehouse', a
     `SELECT COUNT(*) AS count FROM inventory_transactions WHERE reference_id = ?`,
     [transferId]
   )!.count;
-  inventory.dispatchTransfer(transferId, 'dispatch-key-1');
+  await inventory.dispatchTransfer(transferId, 'dispatch-key-1');
   assert.equal(
     queryOne<{ count: number }>(`SELECT COUNT(*) AS count FROM inventory_transactions WHERE reference_id = ?`, [transferId])!.count,
     dispatchedMovements,
     'Replaying a dispatch idempotency key must not post again'
   );
-  assert.throws(
-    () => inventory.dispatchTransfer(transferId, 'dispatch-key-2'),
+  await assert.rejects(
+    inventory.dispatchTransfer(transferId, 'dispatch-key-2'),
     /لا يمكن إرسال تحويل/
   );
 
   // ── Partial receipt ───────────────────────────────────────────────────────
   const itemId = inventory.getTransferItems(transferId)[0].id;
-  const firstReceipt = inventory.receiveTransfer(
+  const firstReceipt = await inventory.receiveTransfer(
     transferId,
     [{ itemId, receivedM2: 20 }],
     { idempotencyKey: 'receipt-key-1' }
@@ -164,7 +168,7 @@ test('transfers preserve batches and cost layers through a transit warehouse', a
     `SELECT COUNT(*) AS count FROM inventory_transactions WHERE reference_id = ?`,
     [transferId]
   )!.count;
-  const replayed = inventory.receiveTransfer(
+  const replayed = await inventory.receiveTransfer(
     transferId,
     [{ itemId, receivedM2: 20 }],
     { idempotencyKey: 'receipt-key-1' }
@@ -175,13 +179,13 @@ test('transfers preserve batches and cost layers through a transit warehouse', a
     afterFirstReceipt,
     'Replaying a receipt authorization must not post again'
   );
-  assert.throws(
-    () => inventory.receiveTransfer(transferId, [{ itemId, receivedM2: 19 }], { idempotencyKey: 'receipt-key-1' }),
+  await assert.rejects(
+    inventory.receiveTransfer(transferId, [{ itemId, receivedM2: 19 }], { idempotencyKey: 'receipt-key-1' }),
     /مفتاح تكرار الاستلام/
   );
 
   // ── Final receipt with transport loss ─────────────────────────────────────
-  inventory.receiveTransfer(
+  await inventory.receiveTransfer(
     transferId,
     [{ itemId, receivedM2: 27, lostM2: 3 }],
     { idempotencyKey: 'receipt-key-2' }
@@ -221,16 +225,16 @@ test('transfers preserve batches and cost layers through a transit warehouse', a
     updatedAt: '',
   });
   PermissionService.invalidate();
-  const revertedTransferId = inventory.createTransferRequest({
+  const revertedTransferId = await inventory.createTransferRequest({
     fromWarehouseId: sourceId,
     toWarehouseId: destId,
     items: [{ productId, quantityM2: 10 }],
   });
   AuthService.setCurrentUser(approver);
   PermissionService.invalidate(approver);
-  inventory.approveTransfer(revertedTransferId);
-  inventory.prepareTransfer(revertedTransferId);
-  inventory.dispatchTransfer(revertedTransferId);
+  await inventory.approveTransfer(revertedTransferId);
+  await inventory.prepareTransfer(revertedTransferId);
+  await inventory.dispatchTransfer(revertedTransferId);
   const rejectedTransitId = queryOne<{ transitWarehouseId: string }>(
     `SELECT transit_warehouse_id AS transitWarehouseId FROM stock_transfers WHERE id = ?`,
     [revertedTransferId]
@@ -238,7 +242,7 @@ test('transfers preserve batches and cost layers through a transit warehouse', a
   assert.equal(stockOf(sourceId, productId), 40);
   assert.equal(stockOf(rejectedTransitId, productId), 10);
 
-  inventory.rejectTransfer(revertedTransferId, 'رفض تجريبي');
+  await inventory.rejectTransfer(revertedTransferId, 'رفض تجريبي');
   assert.equal(stockOf(sourceId, productId), 50, 'Reject must restore the source stock');
   assert.equal(stockOf(rejectedTransitId, productId), 0, 'Reject must empty the transit stock');
   assert.equal(batchRemaining(sourceId, productId, 'LOT-B'), 50, 'Reject must restore the exact batch');
@@ -251,8 +255,8 @@ test('transfers preserve batches and cost layers through a transit warehouse', a
   const otherCompanyWarehouse = 'wh_transfer_other_company';
   db.run(`INSERT OR IGNORE INTO warehouses (id, code, name, branch_id, company_id, is_active)
           VALUES (?, 'WH-TRF-OTHER', 'مخزن شركة أخرى', 'br_main', 'cmp_other', 1)`, [otherCompanyWarehouse]);
-  assert.throws(
-    () => inventory.createTransferRequest({
+  await assert.rejects(
+    inventory.createTransferRequest({
       fromWarehouseId: sourceId,
       toWarehouseId: otherCompanyWarehouse,
       items: [{ productId, quantityM2: 1 }],

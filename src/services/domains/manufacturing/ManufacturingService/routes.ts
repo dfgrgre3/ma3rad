@@ -92,7 +92,7 @@ export class ManufacturingRoutesModule {
     return this.loadRoute(id)!;
   }
 
-  public createManufacturingRouteRevision(sourceId: string): ManufacturingRoute {
+  public async createManufacturingRouteRevision(sourceId: string): Promise<ManufacturingRoute> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
     const source = this.ctx.db.query<ManufacturingRoute>(
@@ -129,7 +129,7 @@ export class ManufacturingRoutesModule {
     const id = routeId();
     const now = new Date().toISOString();
     const operations = this.loadOperations(sourceId);
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO manufacturing_routes
           (id, family_id, code, name, version, status, notes, created_by, created_at, updated_at)
@@ -194,7 +194,7 @@ export class ManufacturingRoutesModule {
     );
   }
 
-  public setManufacturingRouteOperations(id: string, operations: BomOperationInput[]): ManufacturingRouteOperation[] {
+  public async setManufacturingRouteOperations(id: string, operations: BomOperationInput[]): Promise<ManufacturingRouteOperation[]> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
     const route = this.loadRoute(id);
@@ -202,7 +202,7 @@ export class ManufacturingRoutesModule {
     if (route.status !== 'DRAFT') throw new Error('لا يمكن تعديل عمليات إصدار مسار معتمد.');
     if (!Array.isArray(operations)) throw new Error('قائمة عمليات المسار غير صالحة.');
     const now = new Date().toISOString();
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run('DELETE FROM manufacturing_route_operations WHERE route_id = ?', [id]);
       operations.forEach((operation, index) => this.insertOperation(db, id, operation, index, now));
       db.run('UPDATE manufacturing_routes SET updated_at = ? WHERE id = ?', [now, id]);

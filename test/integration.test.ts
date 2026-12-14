@@ -201,7 +201,7 @@ test('FIFO sales post layer cost and a sales return restores the original lot', 
   InventoryCostingService.addLayer(db,{productId,warehouseId:'wh_main',sourceType:'TEST',sourceId:'lot2',date:'2026-02-01',quantity:5,unitCost:20});
   db.run(`INSERT OR REPLACE INTO system_settings (key,value) VALUES ('costingMethod','FIFO')`);
   const cashBefore = q(`SELECT current_balance AS balance FROM cash_registers WHERE id='cr_main'`)[0].balance;
-  const customer = new CustomerService().createCustomer({code:'',name:'FIFO test customer',phone:'0199000001',customerType:'RETAIL',creditLimit:0});
+  const customer = await new CustomerService().createCustomer({code:'',name:'FIFO test customer',phone:'0199000001',customerType:'RETAIL',creditLimit:0});
   const sales = new SalesService();
   const invoice = await sales.createSale({customerId:customer.id,warehouseId:'wh_main',items:[{
     productId,soldBy:'M2',quantityM2:7,boxesCount:5,piecesCount:20,unitPrice:100,
@@ -257,7 +257,7 @@ test('end-to-end: weighted-average costing, sale, and return accounting', async 
   );
   db.run(`INSERT INTO suppliers (id, code, name, phone, current_balance, total_purchases)
           VALUES (?,?,?,?,0,0)`, ['sup_test', 'SUP-T', 'مورد اختبار', '0100000001']);
-  const created = new CustomerService().createCustomer({ name: 'عميل اختبار', phone: '0100000002', customerType: 'RETAIL', creditLimit: 0 });
+  const created = await new CustomerService().createCustomer({ name: 'عميل اختبار', phone: '0100000002', customerType: 'RETAIL', creditLimit: 0 });
   const demand = new CustomerSupplyService().recordInvoiceDemand({
     customerId: created.id,
     invoiceId: 'invoice_customer_supply_test',
@@ -471,7 +471,7 @@ test('end-to-end: weighted-average costing, sale, and return accounting', async 
   db.run(`INSERT OR IGNORE INTO users_branches (user_id, branch_id) VALUES (?, 'br_main')`, [adjustmentCreator.id]);
   AuthService.setCurrentUser(adjustmentCreator);
   PermissionService.invalidate(adjustmentCreator);
-  inventory.adjustStock(pid, 'wh_main', 279, 'تسوية اختبار');
+  await inventory.adjustStock(pid, 'wh_main', 279, 'تسوية اختبار');
   const adjustmentId = q(
     `SELECT sa.id FROM stock_adjustments sa
      JOIN stock_adjustment_items sai ON sai.adjustment_id = sa.id
@@ -531,8 +531,8 @@ test('end-to-end: weighted-average costing, sale, and return accounting', async 
     ['usr_cashier', 'cashier1', bcrypt.hashSync('pass123', 10), 'كاشير', 'CASHIER']);
   AuthService.login('cashier1', 'pass123');
   { const __u = AuthService.getCurrentUser(); if (__u) __u.mustChangePassword = false; }
-  assert.throws(
-    () => new InventoryService().adjustStock(pid, 'wh_main', 999, 'test'),
+  await assert.rejects(
+    new InventoryService().adjustStock(pid, 'wh_main', 999, 'test'),
     /غير مصرح/
   );
 });

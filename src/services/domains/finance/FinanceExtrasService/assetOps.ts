@@ -83,10 +83,10 @@ export abstract class ExtrasAssetOpsBase extends ExtrasDepreciationBase {
     );
   }
 
-  transferFixedAsset(input: {
+  async transferFixedAsset(input: {
     assetId: string; transferDate: string; branchId: string; departmentId?: string; location?: string;
     responsibleUserId?: string; notes?: string;
-  }): void {
+  }): Promise<void> {
     const actor = this.requireManage();
     const asset = unscaleMoneyRow(this.db.query<FixedAsset>('SELECT * FROM fixed_assets WHERE id = ?', [input.assetId])[0], FA_MONEY_FIELDS);
     if (!asset) throw new Error('الأصل غير موجود.');
@@ -121,7 +121,7 @@ export abstract class ExtrasAssetOpsBase extends ExtrasDepreciationBase {
       throw new Error('المستخدم المسؤول غير موجود أو غير نشط.');
     }
     const id = `fat_${uuidv4().substring(0, 8)}`;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO fixed_asset_transfers
          (id, asset_id, transfer_date, from_branch_id, to_branch_id, from_department_id, to_department_id,
@@ -156,10 +156,10 @@ export abstract class ExtrasAssetOpsBase extends ExtrasDepreciationBase {
     ).map((row) => unscaleMoneyRow(row, ['cost']));
   }
 
-  recordFixedAssetMaintenance(input: {
+  async recordFixedAssetMaintenance(input: {
     assetId: string; date: string; type: string; description: string; cost: number;
     treatment: 'OPERATIONAL' | 'CAPITALIZED'; vendor?: string; nextDate?: string;
-  }): string {
+  }): Promise<string> {
     const actor = this.requireManage();
     const asset = unscaleMoneyRow(this.db.query<FixedAsset>('SELECT * FROM fixed_assets WHERE id = ?', [input.assetId])[0], FA_MONEY_FIELDS);
     if (!asset) throw new Error('الأصل غير موجود.');
@@ -173,7 +173,7 @@ export abstract class ExtrasAssetOpsBase extends ExtrasDepreciationBase {
     if (!['OPERATIONAL', 'CAPITALIZED'].includes(input.treatment)) throw new Error('معالجة التكلفة غير صحيحة.');
     if (input.treatment === 'CAPITALIZED' && input.cost <= 0) throw new Error('قيمة التحسين الرأسمالي يجب أن تكون أكبر من صفر.');
     const id = `fam_${uuidv4().substring(0, 8)}`;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       let journalEntryId: string | null = null;
       if (input.treatment === 'OPERATIONAL') {
         journalEntryId = postLedgerEntry(db.getDatabase(), {
@@ -229,10 +229,10 @@ export abstract class ExtrasAssetOpsBase extends ExtrasDepreciationBase {
     );
   }
 
-  addFixedAssetAttachment(input: {
+  async addFixedAssetAttachment(input: {
     assetId: string; documentType: FixedAssetAttachment['documentType']; fileName: string;
     mimeType?: string | null; fileSize: number; checksum?: string | null; storageName: string;
-  }): FixedAssetAttachment {
+  }): Promise<FixedAssetAttachment> {
     const actor = this.requireManage();
     const asset = unscaleMoneyRow(this.db.query<FixedAsset>('SELECT * FROM fixed_assets WHERE id = ?', [input.assetId])[0], FA_MONEY_FIELDS);
     if (!asset) throw new Error('الأصل غير موجود.');
@@ -249,7 +249,7 @@ export abstract class ExtrasAssetOpsBase extends ExtrasDepreciationBase {
     }
     if (input.checksum && !/^[a-f0-9]{64}$/i.test(input.checksum)) throw new Error('بصمة الملف غير صالحة.');
     const id = `faatt_${uuidv4().substring(0, 12)}`;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO fixed_asset_attachments
          (id, asset_id, document_type, file_name, mime_type, file_size, checksum, storage_name, uploaded_by)

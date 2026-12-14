@@ -76,7 +76,7 @@ export class CommissionService {
   }
 
   /** Generates pending commissions for all sales invoices of a month (idempotent). */
-  public generateForMonth(month: string): { created: number; skipped: number; amount: number } {
+  public async generateForMonth(month: string): Promise<{ created: number; skipped: number; amount: number }> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'employees.payroll.manage');
     if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('صيغة الشهر غير صحيحة (YYYY-MM).');
@@ -103,7 +103,7 @@ export class CommissionService {
     let created = 0;
     let skipped = 0;
     let amount = 0;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       for (const invoice of invoices) {
         const employeeId = invoice.salesRepId || invoice.assignedRepId;
         if (!employeeId) { skipped++; continue; }
@@ -144,7 +144,7 @@ export class CommissionService {
     return { created, skipped, amount };
   }
 
-  public setStatus(id: string, status: 'APPROVED' | 'PAID' | 'CANCELLED'): void {
+  public async setStatus(id: string, status: 'APPROVED' | 'PAID' | 'CANCELLED'): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, status === 'APPROVED' || status === 'PAID'
       ? 'employees.payroll.approve'
@@ -178,7 +178,7 @@ export class CommissionService {
     const amount = round2(Number(row.amount));
     if (amount <= 0) throw new Error('Commission amount must be greater than zero.');
     const today = localDateString();
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const current = db.query<{ status: CommissionRow['status'] }>(
         'SELECT status FROM commissions WHERE id = ?',
         [id]
@@ -269,7 +269,7 @@ export class CommissionService {
     });
   }
 
-  public deleteCommission(id: string): void {
+  public async deleteCommission(id: string): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'employees.payroll.manage');
     const row = this.db.query<any>(`
@@ -288,7 +288,7 @@ export class CommissionService {
       throw new Error('العمولة مرتبطة بدورة رواتب معتمدة؛ لا يمكن حذفها.');
     }
     if (row.status === 'PAID') throw new Error('لا يمكن حذف عمولة مدفوعة.');
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const accrual = db.query<any>(`SELECT id FROM journal_entries WHERE reference_type='COMMISSION_APPROVAL' AND reference_id=?`, [id])[0];
       if (accrual) reverseLedgerEntry(db.getDatabase(), accrual.id, {
         date: localDateString(), description: `Reverse deleted commission ${id}`,

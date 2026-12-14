@@ -29,15 +29,16 @@ export class AuthServicePins extends AuthServiceLogin {
     const user = AuthServicePins.requireAuth();
     const pinHash = this.hashPin(pin);
     const pinCiphertext = await this.encryptLoginPin(pin);
-    this.assertUniqueActivePin(pin, user.id);
-    if (this.db.query(
+    await this.assertUniqueActivePinAsync(pin, user.id);
+    const pendingRequests = await this.db.queryAsync<{ id: string }>(
       `SELECT id FROM user_login_pin_change_requests WHERE user_id = ? AND status = 'PENDING'`,
       [user.id]
-    ).length > 0) {
+    );
+    if (pendingRequests.length > 0) {
       throw new Error('لديك بالفعل طلب تغيير رمز دخول قيد المراجعة.');
     }
 
-    this.db.run(
+    await this.db.runAsync(
       `INSERT INTO user_login_pin_change_requests (id, user_id, pin_hash, pin_ciphertext)
        VALUES (?, ?, ?, ?)`,
       [`pinreq_${uuidv4().replace(/-/g, '').slice(0, 12)}`, user.id, pinHash, pinCiphertext]
@@ -127,7 +128,7 @@ export class AuthServicePins extends AuthServiceLogin {
     const actor = AuthServicePins.requireAuth();
     if (actor.role !== 'ADMIN') throw new Error('عرض رموز الدخول متاح لمدير النظام فقط.');
     PermissionService.require(actor, 'ui.users.users.view');
-    const rows = this.db.query<{ id: string; pinCiphertext: string | null }>(
+    const rows = await this.db.queryAsync<{ id: string; pinCiphertext: string | null }>(
       'SELECT id, pin_ciphertext AS pinCiphertext FROM users'
     );
     const decrypt = typeof window === 'undefined'
@@ -239,6 +240,30 @@ export class AuthServicePins extends AuthServiceLogin {
       throw new Error('لا يمكن استخدام رمز PIN مخصص لمستخدم نشط آخر.');
     }
     const pending = this.db.query<{ pinHash: string }>(
+      `SELECT pin_hash AS pinHash FROM user_login_pin_change_requests
+       WHERE status = 'PENDING' AND user_id <> ?`,
+      [excludeUserId || '']
+    );
+    if (pending.some((request) => {
+      try { return bcrypt.compareSync(pin, request.pinHash); } catch { return false; }
+    })) {
+      throw new Error('رمز الدخول مستخدم في طلب آخر قيد المراجعة.');
+    }
+  }
+
+  /** Async twin of assertUniqueActivePin for async callers (no sendSync). */
+  protected async assertUniqueActivePinAsync(pin: string, excludeUserId?: string): Promise<void> {
+    const rows = await this.db.queryAsync<{ pinCode: string }>(
+      `SELECT pin_code AS pinCode FROM users
+       WHERE is_active = 1 AND pin_code IS NOT NULL AND id <> ?`,
+      [excludeUserId || '']
+    );
+    if (rows.some((row) => {
+      try { return bcrypt.compareSync(pin, row.pinCode); } catch { return false; }
+    })) {
+      throw new Error('لا يمكن استخدام رمز PIN مخصص لمستخدم نشط آخر.');
+    }
+    const pending = await this.db.queryAsync<{ pinHash: string }>(
       `SELECT pin_hash AS pinHash FROM user_login_pin_change_requests
        WHERE status = 'PENDING' AND user_id <> ?`,
       [excludeUserId || '']

@@ -71,7 +71,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   const existingFy = queryOne<{ id: string }>(`SELECT id FROM fiscal_years WHERE year_code = ?`, [yearCode]);
   let fyId = existingFy?.id;
   if (!fyId) {
-    fyId = financeService.createFiscalYear({
+    fyId = await financeService.createFiscalYear({
       yearCode,
       name: 'السنة المالية 2025',
       startDate: '2025-01-01',
@@ -82,7 +82,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   const periods = financeService.getFiscalPeriods(fyId);
   assert.equal(periods.length, 12, 'Must have 12 monthly periods');
 
-  const shiftedYearId = financeService.createFiscalYear({
+  const shiftedYearId = await financeService.createFiscalYear({
     yearCode: 'FY2023JUL',
     name: 'سنة مالية تبدأ في يوليو',
     startDate: '2023-07-01',
@@ -130,7 +130,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   legacyPartyBalances(janPeriod!.id, janPeriod!.endDate);
   assert.ok(financeService.getPeriodCloseChecklist(janPeriod!.id).every((check) => check.passed));
 
-  financeService.closePeriod(janPeriod!.id, 'محضر إقفال شهر يناير 2025');
+  await financeService.closePeriod(janPeriod!.id, 'محضر إقفال شهر يناير 2025');
   const updatedJan = queryOne<{ status: string }>(`SELECT status FROM fiscal_periods WHERE id = ?`, [janPeriod!.id]);
   assert.equal(updatedJan?.status, 'CLOSED', 'January period must be CLOSED');
   const januaryReport = financeService.getPeriodCloseReport(janPeriod!.id);
@@ -153,7 +153,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   }, /لا يمكن الترحيل في فترة محاسبية/);
 
   // Reopen January with reason
-  financeService.reopenPeriod(janPeriod!.id, 'تسوية محاسبية استثنائية بإذن الإدارة');
+  await financeService.reopenPeriod(janPeriod!.id, 'تسوية محاسبية استثنائية بإذن الإدارة');
   const reopenedJan = queryOne<{ status: string }>(`SELECT status FROM fiscal_periods WHERE id = ?`, [janPeriod!.id]);
   assert.equal(reopenedJan?.status, 'OPEN', 'January period should be OPEN again');
   db.run(`
@@ -162,7 +162,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   `, [adminId]);
   const unpostedCheck = financeService.getPeriodCloseChecklist(janPeriod!.id).find((check) => check.id === 'unposted');
   assert.equal(unpostedCheck?.passed, false, 'The close checklist must report unposted entries');
-  assert.throws(() => financeService.closePeriod(janPeriod!.id), /غير مرح/);
+  await assert.rejects(financeService.closePeriod(janPeriod!.id), /غير مرح/);
   assert.throws(() => db.run("UPDATE fiscal_periods SET status = 'CLOSED' WHERE id = ?", [janPeriod!.id]), /غير مرحلة/);
   db.run("DELETE FROM journal_entries WHERE id = 'jv_test_unposted_close'");
 
@@ -170,7 +170,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   const marchPeriod = periods.find((period) => period.periodNumber === 3);
   assert.ok(marchPeriod, 'March period must exist');
   legacyPartyBalances(marchPeriod!.id, marchPeriod!.endDate);
-  financeService.closePeriod(marchPeriod!.id, 'إقفال اختبار مارس قبل فبراير');
+  await financeService.closePeriod(marchPeriod!.id, 'إقفال اختبار مارس قبل فبراير');
   postLedgerEntry(db.getDatabase(), {
     date: '2025-02-20',
     description: 'ترحيل في فبراير المفتوح بعد إقفال مارس',
@@ -182,7 +182,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
       { accountCode: '3101', debit: 0, credit: 10 },
     ],
   });
-  financeService.reopenPeriod(marchPeriod!.id, 'استكمال اختبار الفترات غير المتتابعة');
+  await financeService.reopenPeriod(marchPeriod!.id, 'استكمال اختبار الفترات غير المتتابعة');
   postLedgerEntry(db.getDatabase(), {
     date: '2025-03-20',
     description: 'ترحيل بعد إعادة فتح مارس',
@@ -196,7 +196,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   });
 
   // Annual close must reject an open year and then post a balanced profit close.
-  const closeYearId = financeService.createFiscalYear({
+  const closeYearId = await financeService.createFiscalYear({
     yearCode: 'FY2045CLOSE',
     name: 'سنة اختبار الإقفال 2045',
     startDate: '2045-01-01',
@@ -224,7 +224,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
       { accountCode: '1101', debit: 0, credit: 4000 },
     ],
   });
-  assert.throws(() => financeService.closeFiscalYear(closeYearId, '3102'), /إقفال كل فترة على حدة/);
+  await assert.rejects(financeService.closeFiscalYear(closeYearId, '3102'), /إقفال كل فترة على حدة/);
   assert.throws(() => db.run("UPDATE fiscal_years SET status = 'CLOSED' WHERE id = ?", [closeYearId]), /جميع فتراتها/);
 
   const closeYearPeriods = financeService.getFiscalPeriods(closeYearId);
@@ -235,7 +235,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
       (company_id, party_type, party_id, balance, captured_at)
     VALUES ('cmp_main', 'CUSTOMER', 'test_subledger_snapshot_customer', 0, '2045-01-01T00:00:00.000Z')
   `);
-  financeService.closePeriod(march2045!.id);
+  await financeService.closePeriod(march2045!.id);
   const futureReport = financeService.getPeriodCloseReport(march2045!.id);
   assert.equal(
     futureReport?.payload.partySubledgerBalances?.some((balance) => balance.partyId === 'test_subledger_snapshot_customer'),
@@ -260,10 +260,10 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
     ],
   });
   for (const period of closeYearPeriods) {
-    if (period.status === 'OPEN' && period.id !== march2045!.id) financeService.closePeriod(period.id);
+    if (period.status === 'OPEN' && period.id !== march2045!.id) await financeService.closePeriod(period.id);
   }
 
-  const closingEntryId = financeService.closeFiscalYear(closeYearId, '3101');
+  const closingEntryId = await financeService.closeFiscalYear(closeYearId, '3101');
   assert.ok(closingEntryId, 'Closing entry must be generated');
 
   const closedFy = queryOne<{ status: string; closingEntryId: string }>(`SELECT status, closing_entry_id AS closingEntryId FROM fiscal_years WHERE id = ?`, [closeYearId]);
@@ -293,7 +293,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
     ],
   }), /فترة محاسبية مقفلة/);
 
-  const lossYearId = financeService.createFiscalYear({
+  const lossYearId = await financeService.createFiscalYear({
     yearCode: 'FY2046LOSS',
     name: 'سنة اختبار الخسارة 2046',
     startDate: '2046-01-01',
@@ -321,8 +321,8 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
       { accountCode: '1101', debit: 0, credit: 600 },
     ],
   });
-  for (const period of financeService.getFiscalPeriods(lossYearId)) financeService.closePeriod(period.id);
-  const lossClosingEntryId = financeService.closeFiscalYear(lossYearId, '3101');
+  for (const period of financeService.getFiscalPeriods(lossYearId)) await financeService.closePeriod(period.id);
+  const lossClosingEntryId = await financeService.closeFiscalYear(lossYearId, '3101');
   const retainedLossLine = queryOne<{ debit: number; credit: number }>(`
     SELECT l.debit / 100.0 AS debit, l.credit / 100.0 AS credit FROM journal_entry_lines l
     JOIN chart_of_accounts a ON a.id = l.account_id
@@ -331,7 +331,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   assert.equal(retainedLossLine?.debit, 400, 'Loss must debit retained earnings by net loss');
   assert.equal(retainedLossLine?.credit, 0, 'Loss must not credit retained earnings');
 
-  const unassignedYearId = financeService.createFiscalYear({
+  const unassignedYearId = await financeService.createFiscalYear({
     yearCode: 'FY2047UNASSIGNED',
     name: 'سنة اختبار الحركات غير المسندة',
     startDate: '2047-01-01',
@@ -388,7 +388,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   const unreconciled = financeService.getUnreconciledBankTransactions(bankAccId, '2026-02-28');
   assert.ok(unreconciled.length > 0, 'Must have unreconciled transactions');
 
-  const rec = financeService.createBankReconciliation({
+  const rec = await financeService.createBankReconciliation({
     bankAccountId: bankAccId,
     statementDate: '2026-02-28',
     statementBalance: 25000, // Matching the deposit
@@ -408,13 +408,13 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   `, [chqId, adminId]);
 
   // Transition: PENDING -> DEPOSITED
-  financeService.transitionChequeStatus(chqId, 'DEPOSITED', { bankAccountId: bankAccId });
+  await financeService.transitionChequeStatus(chqId, 'DEPOSITED', { bankAccountId: bankAccId });
   let chq = queryOne<any>(`SELECT status, bank_account_id AS bankAccountId, deposited_at AS depositedAt FROM cheques WHERE id = ?`, [chqId]);
   assert.equal(chq?.status, 'DEPOSITED');
   assert.equal(chq?.bankAccountId, bankAccId);
 
   // Transition: DEPOSITED -> CLEARED (Posts: Dr Bank 1102 / Cr Cheques under collection 1105)
-  financeService.transitionChequeStatus(chqId, 'CLEARED', { date: '2026-03-15' });
+  await financeService.transitionChequeStatus(chqId, 'CLEARED', { date: '2026-03-15' });
   chq = queryOne<any>(`SELECT status, clearing_entry_id AS clearingEntryId FROM cheques WHERE id = ?`, [chqId]);
   assert.equal(chq?.status, 'CLEARED');
   assert.ok(chq?.clearingEntryId, 'Must link clearance journal entry');
@@ -429,7 +429,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   assert.equal(clearJvLines.find((l: any) => l.code === '1105')?.credit, 75000, 'Cheques under collection credit 75,000');
 
   // Transition: CLEARED -> BOUNCED (Bounced cheque reversal + 100 EGP fee)
-  financeService.transitionChequeStatus(chqId, 'BOUNCED', {
+  await financeService.transitionChequeStatus(chqId, 'BOUNCED', {
     bounceReason: 'توقيع غير مطابق',
     bounceFee: 100,
     date: '2026-03-16',
@@ -440,7 +440,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   assert.ok(chq?.bounceEntryId, 'Must link bounce journal entry');
 
   // Transition: BOUNCED -> RE_PRESENTED
-  financeService.transitionChequeStatus(chqId, 'RE_PRESENTED', { notes: 'تم تصحيح التوقيع وإعادة تقديمه' });
+  await financeService.transitionChequeStatus(chqId, 'RE_PRESENTED', { notes: 'تم تصحيح التوقيع وإعادة تقديمه' });
   chq = queryOne<any>(`SELECT status FROM cheques WHERE id = ?`, [chqId]);
   assert.equal(chq?.status, 'RE_PRESENTED');
 
@@ -458,7 +458,7 @@ test('5.5: Finance & Accounting Enterprise Lifecycle', async () => {
   });
   assert.ok(ccId, 'Cost center must exist');
 
-  const bgtId = financeService.saveBudget({
+  const bgtId = await financeService.saveBudget({
     name: 'موازنة صيانة ومصروفات 2026',
     fiscalYearId: fyId!,
     costCenterId: ccId,
@@ -555,7 +555,7 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
   );
   assert.ok(adminUser && reviewer);
 
-  service.saveFixedAsset({
+  await service.saveFixedAsset({
     name: 'سجل إهلاك قديم للاختبار',
     purchaseDate: today,
     purchaseCost: 250,
@@ -578,9 +578,9 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
     'SELECT depreciation_method AS depreciationMethod FROM fixed_assets WHERE id = ?', [legacyAsset.id]
   )?.depreciationMethod, 'STRAIGHT_LINE');
   assert.equal(service.getFixedAssetDepreciationPeriods(legacyAsset.id)[0]?.journalEntryId, legacyEntry);
-  assert.throws(() => service.postDepreciationPeriod(legacyAsset.id, legacyPeriod), /بالفعل/);
+  await assert.rejects(service.postDepreciationPeriod(legacyAsset.id, legacyPeriod), /بالفعل/);
 
-  service.saveFixedAsset({
+  await service.saveFixedAsset({
     name: 'اختبار دورة الأصل الثابت',
     purchaseDate: today,
     purchaseCost: 1200,
@@ -592,21 +592,21 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
   const asset = queryOne<{ id: string; code: string }>("SELECT id, code FROM fixed_assets WHERE name = 'اختبار دورة الأصل الثابت'");
   assert.ok(asset);
 
-  assert.throws(() => service.transferFixedAsset({
+  await assert.rejects(service.transferFixedAsset({
     assetId: asset.id, transferDate: today, branchId: 'branch-does-not-exist',
   }), /الفرع الوجهة/);
-  service.transferFixedAsset({
+  await service.transferFixedAsset({
     assetId: asset.id, transferDate: today, branchId, location: 'مخزن الأصول', notes: 'نقل تجريبي',
   });
-  assert.throws(() => service.transferFixedAsset({
+  await assert.rejects(service.transferFixedAsset({
     assetId: asset.id, transferDate: today, branchId, location: 'مخزن الأصول', notes: 'نقل تجريبي',
   }), /مطابقة/);
   assert.equal(service.getFixedAssetTransfers(asset.id).length, 1);
   assert.equal(queryOne<{ location: string }>('SELECT location FROM fixed_assets WHERE id = ?', [asset.id])?.location, 'مخزن الأصول');
 
   const period = today.slice(0, 7);
-  const requestId = service.requestFixedAssetDepreciation(asset.id, period);
-  assert.throws(() => service.requestFixedAssetDepreciation(asset.id, period), /بالفعل/);
+  const requestId = await service.requestFixedAssetDepreciation(asset.id, period);
+  await assert.rejects(service.requestFixedAssetDepreciation(asset.id, period), /بالفعل/);
   const pendingRequest = queryOne<{ status: string; journalEntryId: string | null }>(
     'SELECT status, journal_entry_id AS journalEntryId FROM fixed_asset_depreciation_requests WHERE id = ?',
     [requestId]
@@ -621,10 +621,10 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
     'SELECT COUNT(*) AS count FROM journal_entries WHERE reference_type = ? AND reference_id = ?',
     ['ASSET_DEPRECIATION', `${asset.id}:${period}`]
   )?.count, 0, 'Pending depreciation must not create a journal entry');
-  assert.throws(() => service.approveFixedAssetDepreciationRequest(requestId), /مستخدمًا مختلفًا/);
+  await assert.rejects(service.approveFixedAssetDepreciationRequest(requestId), /مستخدمًا مختلفًا/);
   AuthService.setCurrentUser(reviewer);
-  const approvedPeriod = service.approveFixedAssetDepreciationRequest(requestId);
-  assert.throws(() => service.approveFixedAssetDepreciationRequest(requestId), /بالفعل/);
+  const approvedPeriod = await service.approveFixedAssetDepreciationRequest(requestId);
+  await assert.rejects(service.approveFixedAssetDepreciationRequest(requestId), /بالفعل/);
   AuthService.setCurrentUser(adminUser);
   const depreciation = queryOne<{ amount: number; status: string; journalEntryId: string }>(
     'SELECT amount, status, journal_entry_id AS journalEntryId FROM fixed_asset_depreciation_periods WHERE asset_id = ? AND period = ?',
@@ -642,13 +642,13 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
     'SELECT approved_by AS approvedBy FROM fixed_asset_depreciation_requests WHERE id = ?', [requestId]
   )?.approvedBy, reviewerId);
 
-  assert.throws(() => service.saveFixedAsset({
+  await assert.rejects(service.saveFixedAsset({
     name: 'إهلاك وحدات بدون توقع',
     purchaseDate: today,
     purchaseCost: 1000,
     depreciationMethod: 'UNITS_OF_PRODUCTION',
   }), /إجمالي الوحدات المتوقع/);
-  service.saveFixedAsset({
+  await service.saveFixedAsset({
     name: 'اختبار إهلاك وحدات الإنتاج',
     purchaseDate: today,
     purchaseCost: 1000,
@@ -657,17 +657,17 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
   });
   const unitsAsset = queryOne<{ id: string }>("SELECT id FROM fixed_assets WHERE name = 'اختبار إهلاك وحدات الإنتاج'");
   assert.ok(unitsAsset);
-  assert.throws(() => service.requestFixedAssetDepreciation(unitsAsset.id, period), /تتطلب كمية/);
-  assert.throws(() => service.requestFixedAssetDepreciation(unitsAsset.id, period, -1), /تتطلب كمية/);
-  const unitsRequest = service.requestFixedAssetDepreciation(unitsAsset.id, period, 10);
+  await assert.rejects(service.requestFixedAssetDepreciation(unitsAsset.id, period), /تتطلب كمية/);
+  await assert.rejects(service.requestFixedAssetDepreciation(unitsAsset.id, period, -1), /تتطلب كمية/);
+  const unitsRequest = await service.requestFixedAssetDepreciation(unitsAsset.id, period, 10);
   AuthService.setCurrentUser(reviewer);
-  service.approveFixedAssetDepreciationRequest(unitsRequest);
+  await service.approveFixedAssetDepreciationRequest(unitsRequest);
   AuthService.setCurrentUser(adminUser);
   assert.equal(queryOne<{ accumulatedDepreciation: number }>(
     'SELECT accumulated_depreciation / 100.0 AS accumulatedDepreciation FROM fixed_assets WHERE id = ?', [unitsAsset.id]
   )?.accumulatedDepreciation, 100);
 
-  service.recordFixedAssetMaintenance({
+  await service.recordFixedAssetMaintenance({
     assetId: asset.id, date: today, type: 'فحص', description: 'فحص دوري', cost: 50, treatment: 'OPERATIONAL',
   });
   const operationalMaintenance = queryOne<{ journalEntryId: string }>(
@@ -684,7 +684,7 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
   assert.ok(operationalLines.some((line) => line.accountCode === '2201' && line.credit === 50));
   assert.equal(operationalLines.reduce((sum, line) => sum + line.debit, 0),
     operationalLines.reduce((sum, line) => sum + line.credit, 0));
-  service.recordFixedAssetMaintenance({
+  await service.recordFixedAssetMaintenance({
     assetId: asset.id, date: today, type: 'تحسين', description: 'تحسين رأسمالي', cost: 100, treatment: 'CAPITALIZED', vendor: 'مورد اختبار',
   });
   const capitalized = queryOne<{ journalEntryId: string }>(
@@ -717,36 +717,36 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
       [today]
     );
   }
-  assert.throws(() => service.recordFixedAssetMaintenance({
+  await assert.rejects(service.recordFixedAssetMaintenance({
     assetId: asset.id, date: today, type: 'صيانة', description: 'فترة مقفلة', cost: 10, treatment: 'OPERATIONAL',
   }), /فترة محاسبية/);
   if (postingPeriod) db.run('UPDATE fiscal_periods SET status = ? WHERE id = ?', [postingPeriod.status, postingPeriod.id]);
   if (priorClosedUntil === undefined) db.run("DELETE FROM system_settings WHERE key = 'accounting_closed_until_date'");
   else db.run("UPDATE system_settings SET value = ? WHERE key = 'accounting_closed_until_date'", [priorClosedUntil]);
 
-  const attachment = service.addFixedAssetAttachment({
+  const attachment = await service.addFixedAssetAttachment({
     assetId: asset.id, documentType: 'INVOICE', fileName: 'invoice.pdf', mimeType: 'application/pdf',
     fileSize: 1024, checksum: 'a'.repeat(64), storageName: `doc_${'b'.repeat(32)}.pdf`,
   });
   assert.equal(service.getFixedAssetAttachments(asset.id)[0]?.id, attachment.id);
-  assert.throws(() => service.addFixedAssetAttachment({
+  await assert.rejects(service.addFixedAssetAttachment({
     assetId: asset.id, documentType: 'INVOICE', fileName: 'invalid.pdf', fileSize: 1024,
     storageName: '..\\outside.pdf',
   }), /مرجع التخزين المحلي/);
 
   const inventoryCountBefore = queryOne<{ count: number }>('SELECT COUNT(*) AS count FROM inventory_transactions')?.count;
-  service.saveFixedAsset({
+  await service.saveFixedAsset({
     name: 'أصل غير ممسوح في اختبار الجرد',
     purchaseDate: today,
     purchaseCost: 200,
     paymentType: 'CREDIT',
   });
-  const campaignId = service.createFixedAssetCountCampaign({ branchId, date: today });
-  service.recordFixedAssetCountObservation({ campaignId, code: asset.code, condition: 'جيد', notes: 'تمت المعاينة' });
-  assert.throws(() => service.recordFixedAssetCountObservation({ campaignId, code: asset.code }), /بالفعل/);
-  service.recordFixedAssetCountObservation({ campaignId, code: 'UNREGISTERED-COUNT-001', notes: 'قطعة غير مسجلة' });
-  service.finalizeFixedAssetCountCampaign(campaignId);
-  assert.throws(() => service.finalizeFixedAssetCountCampaign(campaignId), /بالفعل/);
+  const campaignId = await service.createFixedAssetCountCampaign({ branchId, date: today });
+  await service.recordFixedAssetCountObservation({ campaignId, code: asset.code, condition: 'جيد', notes: 'تمت المعاينة' });
+  await assert.rejects(service.recordFixedAssetCountObservation({ campaignId, code: asset.code }), /بالفعل/);
+  await service.recordFixedAssetCountObservation({ campaignId, code: 'UNREGISTERED-COUNT-001', notes: 'قطعة غير مسجلة' });
+  await service.finalizeFixedAssetCountCampaign(campaignId);
+  await assert.rejects(service.finalizeFixedAssetCountCampaign(campaignId), /بالفعل/);
   const observationStatuses = db.query<{ countStatus: string }>(
     'SELECT count_status AS countStatus FROM fixed_asset_count_observations WHERE campaign_id = ?',
     [campaignId]
@@ -765,7 +765,7 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
     'SELECT current_balance / 100.0 AS currentBalance FROM cash_registers WHERE id = ?', [registerId]
   )?.currentBalance || 0;
   assert.ok(service.getFixedAssetSettlementSources(asset.id).some((source) => source.id === registerId));
-  const disposal = service.disposeFixedAsset({
+  const disposal = await service.disposeFixedAsset({
     assetId: asset.id, date: today, reason: 'בדיקת מכירה', proceeds: 900, expenses: 25, buyer: 'كجزء اختبار',
     settlementType: 'CASH_REGISTER', settlementId: registerId,
   });
@@ -776,7 +776,7 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
   assert.equal(queryOne<{ currentBalance: number }>(
     'SELECT current_balance / 100.0 AS currentBalance FROM cash_registers WHERE id = ?', [registerId]
   )?.currentBalance, cashBeforeDisposal + 875);
-  assert.throws(() => service.disposeFixedAsset({
+  await assert.rejects(service.disposeFixedAsset({
     assetId: asset.id, date: today, reason: 'تكرار', proceeds: 1,
     settlementType: 'CASH_REGISTER', settlementId: registerId,
   }), /مستبعد بالفعل/);
@@ -791,7 +791,7 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
     'INSERT INTO cash_registers (id, name, current_balance, is_default, is_active, branch_id) VALUES (?, ?, 0, 0, 1, ?)',
     [emptyRegisterId, 'خزينة فارغة للاختبار', branchId]
   );
-  service.saveFixedAsset({
+  await service.saveFixedAsset({
     name: 'استبعاد دون رصيد كافٍ',
     purchaseDate: today,
     purchaseCost: 10,
@@ -801,7 +801,7 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
     "SELECT id FROM fixed_assets WHERE name = 'استبعاد دون رصيد كافٍ'"
   );
   assert.ok(insufficientAsset);
-  assert.throws(() => service.disposeFixedAsset({
+  await assert.rejects(service.disposeFixedAsset({
     assetId: insufficientAsset.id, date: today, reason: 'مصروف بلا رصيد', proceeds: 0, expenses: 1,
     settlementType: 'CASH_REGISTER', settlementId: emptyRegisterId,
   }), /غير كافٍ/);
@@ -816,13 +816,13 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
      VALUES (?, ?, ?, ?, 'EGP', 5000, 5000, ?, ?, 1)`,
     [bankId, 'بنك تسوية الأصول', 'بنك اختبار', 'FA-SETTLEMENT-01', bankGlAccount.id, branchId]
   );
-  service.saveFixedAsset({
+  await service.saveFixedAsset({
     name: 'أصل تسوية بنكية', purchaseDate: today, purchaseCost: 75, paymentType: 'CREDIT',
   });
   const bankAsset = queryOne<{ id: string }>("SELECT id FROM fixed_assets WHERE name = 'أصل تسوية بنكية'");
   assert.ok(bankAsset);
   assert.ok(service.getFixedAssetSettlementSources(bankAsset.id).some((source) => source.id === bankId && source.type === 'BANK_ACCOUNT'));
-  const bankDisposal = service.disposeFixedAsset({
+  const bankDisposal = await service.disposeFixedAsset({
     assetId: bankAsset.id, date: today, reason: 'بيع عبر البنك', proceeds: 40, expenses: 5,
     settlementType: 'BANK_ACCOUNT', settlementId: bankId,
   });
@@ -849,6 +849,6 @@ test('fixed-asset transfer, depreciation, maintenance, disposal, and physical co
     JSON.stringify(timeline)
   );
   assert.equal(queryOne<{ status: string }>('SELECT status FROM fixed_assets WHERE id = ?', [asset.id])?.status, 'DISPOSED');
-  assert.throws(() => service.deleteFixedAsset(asset.id), /لا يمكن حذف أصل/);
+  await assert.rejects(service.deleteFixedAsset(asset.id), /لا يمكن حذف أصل/);
   assert.throws(() => db.run('DELETE FROM fixed_asset_disposals WHERE id = ?', [disposal.id]), /immutable/);
 });

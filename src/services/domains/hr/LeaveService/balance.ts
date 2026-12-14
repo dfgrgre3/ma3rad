@@ -126,7 +126,7 @@ export function getBalanceTransactions(
   );
 }
 
-export function adjustAnnualBalance(
+export async function adjustAnnualBalance(
   deps: LeaveServiceDeps,
   actor: User,
   input: {
@@ -137,7 +137,7 @@ export function adjustAnnualBalance(
     effectiveDate: string;
     reason: string;
   }
-): LeaveBalanceTransaction {
+): Promise<LeaveBalanceTransaction> {
   const { db, branchAccess, departmentAccess } = deps;
   if (!Number.isInteger(input.year) || input.year < 2000 || input.year > 2100) throw new Error('السنة غير صالحة.');
   assertDate(input.effectiveDate, 'تاريخ الاستحقاق');
@@ -197,7 +197,7 @@ export function adjustAnnualBalance(
   }
 
   const id = `lbal_${uuidv4().replace(/-/g, '').slice(0, 16)}`;
-  db.executeFinancialTransaction(() => {
+  await db.executeDurableTransaction(async () => {
     db.run(
       `INSERT INTO employee_leave_balance_transactions
        (id, employee_id, branch_id, leave_year, days_delta, transaction_type, effective_date, reason, created_by)

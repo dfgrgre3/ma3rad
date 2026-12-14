@@ -223,15 +223,15 @@ function createSupplier(rows: CreatedRows, suffix: string): string {
 }
 
 /** منتج تام + مكوّن + BOM مفعّل — أساس كل أوامر الإنتاج في هذا الملف. */
-function createProductWithBom(rows: CreatedRows, suffix: string, componentCostMinor = 0): {
+async function createProductWithBom(rows: CreatedRows, suffix: string, componentCostMinor = 0): Promise<{
   finished: string;
   component: string;
   bomId: string;
-} {
+}> {
   const service = new ManufacturingService();
   const finished = createProduct(rows, suffix + '-FIN', 'منتج تشغيل خارجي ' + suffix);
   const component = createProduct(rows, suffix + '-CMP', 'مكوّن تشغيل خارجي ' + suffix, componentCostMinor);
-  const bom = service.createBom({
+  const bom = await service.createBom({
     productId: finished,
     name: 'BOM تشغيل خارجي ' + suffix,
     items: [{ componentProductId: component, quantity: 1 }],
@@ -281,14 +281,14 @@ test('subcontract material issue: draft → approve (separation of duties) → p
   const service = new ManufacturingService();
 
   try {
-    const { finished, component, bomId } = createProductWithBom(rows, 'ISSUE', 400); // 4.00 للوحدة
+    const { finished, component, bomId } = await createProductWithBom(rows, 'ISSUE', 400); // 4.00 للوحدة
     const supplierId = createSupplier(rows, 'issue');
     setStock(component, 50);
 
-    const order = service.createProductionOrder({ productId: finished, bomId, quantity: 5 });
+    const order = await service.createProductionOrder({ productId: finished, bomId, quantity: 5 });
     rows.orderIds.push(order.id);
 
-    const contract = service.createSubcontract({
+    const contract = await service.createSubcontract({
       productId: finished,
       supplierId,
       quantitySent: 5,
@@ -304,7 +304,7 @@ test('subcontract material issue: draft → approve (separation of duties) → p
     assert.equal(sent.status, 'SENT');
 
     // ── إنشاء فاتورة الصرف ──────────────────────────────────────────────────
-    const withIssue = service.createMaterialIssueForSubcontract(contract.id, { warehouseId: MAIN_WAREHOUSE_ID });
+    const withIssue = await service.createMaterialIssueForSubcontract(contract.id, { warehouseId: MAIN_WAREHOUSE_ID });
     assert.ok(withIssue.materialIssueId, 'the contract now carries a material issue id');
     assert.ok(withIssue.materialIssueNumber, 'the material issue number is returned through the contract');
     assert.equal(withIssue.materialIssueStatus, 'DRAFT', 'the issue is created as a draft pending approval');
@@ -330,38 +330,38 @@ test('subcontract material issue: draft → approve (separation of duties) → p
     assert.equal(Number(issueItems[0].quantityM2), 5);
 
     // إعادة الاستدعاء على نفس العقد ممنوعة.
-    assert.throws(
-      () => service.createMaterialIssueForSubcontract(contract.id, { warehouseId: MAIN_WAREHOUSE_ID }),
+    await assert.rejects(
+      service.createMaterialIssueForSubcontract(contract.id, { warehouseId: MAIN_WAREHOUSE_ID }),
       /مرتبطة بهذا العقد بالفعل/,
       'a contract can only carry one material issue',
     );
 
     // الترحيل قبل الاعتماد ممنوع.
-    assert.throws(
-      () => service.postSubcontractMaterialIssue(contract.id),
+    await assert.rejects(
+      service.postSubcontractMaterialIssue(contract.id),
       /غير معتمد/,
       'posting before approval is refused by MaterialIssueService',
     );
     assert.equal(stockOf(component), 50, 'nothing left the warehouse before posting');
 
     // ── الاعتماد: منشئ الإذن لا يعتمده ──────────────────────────────────────
-    assert.throws(
-      () => service.approveSubcontractMaterialIssue(contract.id),
+    await assert.rejects(
+      service.approveSubcontractMaterialIssue(contract.id),
       /لا يمكن لمنشئ الإذن اعتماده/,
       'separation of duties: the creator cannot approve their own issue',
     );
 
     // ── مستخدم ثالث بلا صلاحية الاعتماد ────────────────────────────────────
     asUser(OUTSIDER);
-    assert.throws(
-      () => service.approveSubcontractMaterialIssue(contract.id),
+    await assert.rejects(
+      service.approveSubcontractMaterialIssue(contract.id),
       /صلاحية/,
       'a user without approval permissions cannot approve the subcontract issue',
     );
 
     // ── الاعتماد بمستخدم مخوّل ──────────────────────────────────────────────
     asUser(APPROVER);
-    const approved = service.approveSubcontractMaterialIssue(contract.id);
+    const approved = await service.approveSubcontractMaterialIssue(contract.id);
     // سلوك فعلي: materialIssueStatus يعكس material_issues.status فقط (يبقى
     // DRAFT بعد الاعتماد لأن الاعتماد يغيّر approval_status)، ويتحول إلى
     // POSTED بعد الترحيل.
@@ -377,7 +377,7 @@ test('subcontract material issue: draft → approve (separation of duties) → p
 
     // ── الترحيل بعد الاعتماد ────────────────────────────────────────────────
     asUser(ADMIN);
-    const posted = service.postSubcontractMaterialIssue(contract.id);
+    const posted = await service.postSubcontractMaterialIssue(contract.id);
     assert.equal(posted.materialIssueStatus, 'POSTED', 'the issue is posted through the contract');
 
     const postedRow = db.query<{ status: string; postedBy: string | null }>(
@@ -430,12 +430,12 @@ test('subcontract cost is aggregated on the production order once the contract i
   const service = new ManufacturingService();
 
   try {
-    const { finished, bomId } = createProductWithBom(rows, 'COST', 0);
+    const { finished, bomId } = await createProductWithBom(rows, 'COST', 0);
     const supplierId = createSupplier(rows, 'cost');
-    const order = service.createProductionOrder({ productId: finished, bomId, quantity: 4 });
+    const order = await service.createProductionOrder({ productId: finished, bomId, quantity: 4 });
     rows.orderIds.push(order.id);
 
-    const contract = service.createSubcontract({
+    const contract = await service.createSubcontract({
       productId: finished,
       supplierId,
       quantitySent: 4,
@@ -474,14 +474,14 @@ test('completing a production order posts PRODUCTION_COMPLETION_COST with a 5217
   try {
     // أمر بلا عمليات مسعّرة: المكوّن الوحيد للتكلفة هو التشغيل الخارجي
     // (تكلفة المكوّن صفرية كي لا يُنتج الصرف/الاستلام أي قيد آخر).
-    const { finished, component, bomId } = createProductWithBom(rows, 'CLOSE', 0);
+    const { finished, component, bomId } = await createProductWithBom(rows, 'CLOSE', 0);
     setStock(component, 10);
 
     const supplierId = createSupplier(rows, 'close');
-    const order = service.createProductionOrder({ productId: finished, bomId, quantity: 2 });
+    const order = await service.createProductionOrder({ productId: finished, bomId, quantity: 2 });
     rows.orderIds.push(order.id);
 
-    const contract = service.createSubcontract({
+    const contract = await service.createSubcontract({
       productId: finished,
       supplierId,
       quantitySent: 2,
@@ -494,9 +494,9 @@ test('completing a production order posts PRODUCTION_COMPLETION_COST with a 5217
     assert.equal(received.status, 'RECEIVED');
 
     const subcontractCost = (2 * 1500) / 100; // 30.00
-    service.releaseOrder(order.id);
+    await service.releaseOrder(order.id);
     service.startOrder(order.id);
-    const completed = service.completeOrder(order.id);
+    const completed = await service.completeOrder(order.id);
     assert.equal(completed.status, 'COMPLETED', 'the order closes without any priced routing');
 
     const entry = db.query<{ id: string; totalDebit: number; referenceType: string; description: string }>(

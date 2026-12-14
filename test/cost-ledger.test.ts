@@ -109,17 +109,17 @@ test('production order completion capitalizes labor and overhead into finished g
   const component = new ProductService().createProduct({
     sku: 'COST-CMP', barcode: 'COST-CMP-BC', name: 'Cost Component', categoryId: 'cat_floor', brandId: 'br_cleo',
   } as any).id;
-  const bom = service.createBom({ productId: finished, name: 'Cost BOM', items: [{ componentProductId: component, quantity: 1 }] });
+  const bom = await service.createBom({ productId: finished, name: 'Cost BOM', items: [{ componentProductId: component, quantity: 1 }] });
   service.activateBom(bom.id);
 
   const workCenter = service.createWorkCenter({ code: 'WC-COST', name: 'Cost line', costPerHour: 120, overheadPerHour: 30 } as any);
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: finished,
     bomId: bom.id,
     quantity: 2,
     operations: [{ workCenterId: workCenter.id, plannedMinutes: 60 }],
   });
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
 
   db.run(
@@ -127,9 +127,9 @@ test('production order completion capitalizes labor and overhead into finished g
      VALUES ('ws_cost_component', 'wh_main', ?, 10)`,
     [component]
   );
-  service.consumeMaterial(order.materials[0].id, 2);
-  service.completeOperation(order.operations[0].id, 60);
-  const completed = service.completeOrder(order.id);
+  await service.consumeMaterial(order.materials[0].id, 2);
+  await service.completeOperation(order.operations[0].id, 60);
+  const completed = await service.completeOrder(order.id);
   assert.equal(completed.status, 'COMPLETED');
 
   // 60 min × 120/h = 120 labor; 60 min × 30/h = 30 overhead → Dr 1104 150.

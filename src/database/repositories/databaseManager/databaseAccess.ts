@@ -33,6 +33,13 @@ export function getDatabase(host: DatabaseManager): Database {
           return (...args: unknown[]) => {
             const sql = args[0];
             const applyAndForward = () => {
+              // Main-process facade reports the engine-assigned statement
+              // seq; adopt it so delta streams/snapshot barriers stay in
+              // lockstep with the engine (see mutationSync.forwardMutation).
+              const adoptedSeq = () => {
+                const seq = (target as unknown as { getLastStatementSeq?: () => number }).getLastStatementSeq?.();
+                return typeof seq === 'number' && seq > 0 ? seq : undefined;
+              };
               try {
                 const result = Reflect.apply(value, target, args);
                 forwardMutation(
@@ -40,6 +47,7 @@ export function getDatabase(host: DatabaseManager): Database {
                   property,
                   typeof sql === 'string' ? sql : '',
                   Array.isArray(args[1]) ? args[1] : [],
+                  adoptedSeq(),
                 );
                 return result;
               } catch (error) {
@@ -49,11 +57,13 @@ export function getDatabase(host: DatabaseManager): Database {
                 // and its error response triggers a resync if needed. A
                 // failed run() is a no-op on both sides, so it is skipped.
                 if (property === 'exec') {
+                  const failedSeq = (error as { statementSeq?: unknown })?.statementSeq;
                   forwardMutation(
                     host,
                     'exec',
                     typeof sql === 'string' ? sql : '',
                     Array.isArray(args[1]) ? args[1] : [],
+                    typeof failedSeq === 'number' ? failedSeq : undefined,
                   );
                 }
                 throw error;

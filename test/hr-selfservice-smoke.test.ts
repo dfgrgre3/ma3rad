@@ -102,8 +102,8 @@ test('self-service portal shows only the linked employee own data and hides draf
   HrBenefitsService.createLoan({ employeeId: employeeAId, principal: 600, installmentAmount: 100, startDate: '2021-01-01' });
 
   const admin = AuthService.requireAuth();
-  new LeaveService().adjustAnnualBalance({ employeeId: employeeAId, year: 2021, daysDelta: 10, transactionType: 'ALLOCATION', effectiveDate: '2021-01-01', reason: 'رصيد 2021' });
-  new LeaveService().adjustAnnualBalance({ employeeId: employeeBId, year: 2021, daysDelta: 10, transactionType: 'ALLOCATION', effectiveDate: '2021-01-01', reason: 'رصيد 2021' });
+  await new LeaveService().adjustAnnualBalance({ employeeId: employeeAId, year: 2021, daysDelta: 10, transactionType: 'ALLOCATION', effectiveDate: '2021-01-01', reason: 'رصيد 2021' });
+  await new LeaveService().adjustAnnualBalance({ employeeId: employeeBId, year: 2021, daysDelta: 10, transactionType: 'ALLOCATION', effectiveDate: '2021-01-01', reason: 'رصيد 2021' });
 
   // دورة رواتب معتمدة تضم بنود الموظفين معًا — يجب أن يرى كل موظف بندَه فقط
   const run = EmployeeService.calculatePayrollRun('2021-06');
@@ -166,15 +166,15 @@ test('self-service portal shows only the linked employee own data and hides draf
     [userA.id]
   );
   PermissionService.invalidate(userA);
-  const leaveForDocuments = EmployeeSelfServiceService.submitLeaveRequest({
+  const leaveForDocuments = await EmployeeSelfServiceService.submitLeaveRequest({
     leaveType: 'SICK',
     startDate: '2021-09-06',
     endDate: '2021-09-07',
   });
   asUser(admin);
-  new LeaveService().requestDocuments(leaveForDocuments.id, 'يرجى إرفاق التقرير الطبي.');
+  await new LeaveService().requestDocuments(leaveForDocuments.id, 'يرجى إرفاق التقرير الطبي.');
   asUser(userA);
-  const resubmittedLeave = EmployeeSelfServiceService.resubmitMyLeaveRequest(leaveForDocuments.id, {
+  const resubmittedLeave = await EmployeeSelfServiceService.resubmitMyLeaveRequest(leaveForDocuments.id, {
     leaveType: 'SICK',
     startDate: '2021-09-06',
     endDate: '2021-09-07',
@@ -227,7 +227,7 @@ test('self-service portal shows only the linked employee own data and hides draf
   assert.equal(EmployeeSelfServiceService.getMyLeaveRequests().length, 0);
   assert.equal(EmployeeSelfServiceService.getMyRequests().length, 0);
 
-  const leaveB = EmployeeSelfServiceService.submitLeaveRequest({ leaveType: 'ANNUAL', startDate: '2021-07-01', endDate: '2021-07-02' });
+  const leaveB = await EmployeeSelfServiceService.submitLeaveRequest({ leaveType: 'ANNUAL', startDate: '2021-07-01', endDate: '2021-07-02' });
   assert.equal(leaveB.status, 'PENDING');
   assert.equal(leaveB.days, 2);
   assert.equal(

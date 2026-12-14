@@ -110,7 +110,9 @@ export function recordDeposit(
     audit(tx, actor.id, actor.fullName, 'تسجيل عربون طلب', id, {
       orderNumber: order.orderNumber, receiptId, receiptNumber, deposit, totalPaid: newPaid, remaining: Math.max(0, newRemaining)
     });
-    new BusinessRecordSyncService(tx).capture(tx, 'sales_order', id, 'UPDATE');
+    const businessRecords = new BusinessRecordSyncService(tx);
+    businessRecords.capture(tx, 'customer_payment', receiptId, 'CREATE');
+    businessRecords.capture(tx, 'sales_order', id, 'UPDATE');
     return getOrder(db, access, id)!;
   }, { immediatePersist: true, durableSync: true });
 }

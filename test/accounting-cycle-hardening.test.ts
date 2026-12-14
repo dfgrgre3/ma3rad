@@ -31,7 +31,7 @@ test('accounting cycle: manual posting is branch-attributed, immutable, reversib
   const revenue = accounts.find((account) => account.code === '4101');
   assert.ok(cash && revenue, 'cash and revenue accounts are required');
 
-  const entryId = service.createJournalEntry({
+  const entryId = await service.createJournalEntry({
     date: localDateString(),
     description: 'TEST manual journal hardening',
     createdBy: actor.id,
@@ -52,7 +52,7 @@ test('accounting cycle: manual posting is branch-attributed, immutable, reversib
 
   const listed = service.getJournalEntries().find((entry) => entry.id === entryId);
   assert.equal(listed?.sourceLabel, 'قيد يدوي', 'manual entries expose their source');
-  assert.throws(() => service.deleteJournalEntry(entryId), /قيد مرحّل/, 'posted entries cannot be deleted');
+  await assert.rejects(service.deleteJournalEntry(entryId), /قيد مرحّل/, 'posted entries cannot be deleted');
 
   const trial = service.getTrialBalance();
   const totalDebit = round2(trial.reduce((sum, row) => sum + Number(row.debit), 0));
@@ -60,15 +60,15 @@ test('accounting cycle: manual posting is branch-attributed, immutable, reversib
   assert.equal(totalDebit, totalCredit, 'trial balance must balance');
   assert.ok(trial.find((row) => row.code === '1101'));
 
-  const reversalId = service.reverseJournalEntry(entryId, { reason: 'TEST reversal' });
+  const reversalId = await service.reverseJournalEntry(entryId, { reason: 'TEST reversal' });
   const reversal = manager.query<{ referenceType: string; referenceId: string; isPosted: number }>(
     'SELECT reference_type AS referenceType, reference_id AS referenceId, is_posted AS isPosted FROM journal_entries WHERE id = ?',
     [reversalId],
   )[0];
   assert.equal(reversal?.referenceType, 'MANUAL_REVERSAL');
   assert.equal(reversal?.referenceId, entryId);
-  assert.throws(() => service.reverseJournalEntry(entryId), /تم عكس هذا القيد/);
-  assert.throws(() => service.reverseJournalEntry(reversalId), /مرتبط بمستند تشغيلي|قيد عكسي/);
+  await assert.rejects(service.reverseJournalEntry(entryId), /تم عكس هذا القيد/);
+  await assert.rejects(service.reverseJournalEntry(reversalId), /مرتبط بمستند تشغيلي|قيد عكسي/);
 
   const netCash = Number(manager.query<{ net: number }>(`
     SELECT COALESCE(SUM(l.debit - l.credit), 0) AS net

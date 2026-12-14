@@ -12,8 +12,18 @@ Authorization: Bearer pk_<48+ hex chars>
 
 Keys are created by a platform admin in **Tenant detail → API العميل** (or via
 `POST /api/v1/admin/tenants/:id/api-keys`). The plaintext key is returned **once**
-at creation; only its SHA-256 hash is stored. Keys support scopes (`read`, `*`)
-and optional expiry. Revocation takes effect immediately.
+at creation; only its SHA-256 hash is stored. Keys support scopes and optional
+expiry. Revocation takes effect immediately.
+
+For central HR synchronization, issue separate keys from **Tenant detail →
+API العميل**:
+
+- A branch publisher uses `read` + `hr_write`.
+- The authorized head-office reader uses `read` + `hr_read`.
+
+Do not install the HR reader key on branch devices or reuse one key for both
+roles. `hr_write` only authorizes HR events on the sync push endpoint;
+`hr_read` only unlocks HR records in the ERP read API.
 
 Platform staff keys (Security Center → API keys) are **rejected** on this
 surface — only tenant-owned keys work here.
@@ -72,6 +82,13 @@ Common `entityType` values: `customer`, `product`, `supplier`, `brand`,
 `held_order`, `customer_payment`, `purchase_invoice`, `purchase_order`,
 `purchase_return`, `supplier_payment`, `expense`, `inventory_transaction`,
 `stock_adjustment`, `stock_transfer`.
+
+Central-only HR records (`hr_employee`, `hr_attendance`, `hr_attendance_period`, and
+`hr_payroll_run`) are never returned by branch sync feeds and are not applied to
+branch operational tables. Reading them from `/erp` requires `hr_read`;
+publishing them through sync requires `hr_write` and tenant-wide (`TENANT`)
+scope. Enable their entity policies from the authorized head-office device
+before expecting new changes to publish.
 
 ### `GET /erp/types`
 

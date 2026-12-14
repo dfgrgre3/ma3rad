@@ -9,7 +9,7 @@ import { InventoryServicePart10 } from './InventoryServicePart10';
 import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export class InventoryServicePart11 extends InventoryServicePart10 {
-public rejectTransfer(transferId: string, reason: string): void {
+public async rejectTransfer(transferId: string, reason: string): Promise<void> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'inventory.transfer.workflow.approve');
@@ -21,7 +21,7 @@ public rejectTransfer(transferId: string, reason: string): void {
       throw new Error('لا يمكن رفض تحويل مستلم أو مرفوض بالفعل.');
     }
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       const current = txDb.query<any>(`SELECT * FROM stock_transfers WHERE id = ?`, [transferId])[0];
       if (!current) throw new Error('التحويل غير موجود.');
       if (['RECEIVED_FULL', 'RECEIVED_PARTIAL', 'COMPLETED', 'REJECTED'].includes(current.status)) {

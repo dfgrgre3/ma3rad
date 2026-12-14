@@ -45,19 +45,19 @@ test('discounted special stock is inspected, priced, sold, and linked to its sou
   ) VALUES (?, ?, ?, 'TEST', date('now'), 10, 10, 1000)`, [`layer_${suffix}`, productId, warehouseId]);
 
   const inventory = new InventoryService();
-  const source = inventory.recordSpecialStock({
+  const source = await inventory.recordSpecialStock({
     warehouseId,
     productId,
     category: 'DAMAGED',
     quantityM2: 4,
     notes: 'Surface damage suitable for a discounted sale',
   });
-  assert.throws(
-    () => inventory.resolveSpecialStock(source.id, 'DOWNGRADE_SALE', 'Approve before inspection', 15),
+  await assert.rejects(
+    inventory.resolveSpecialStock(source.id, 'DOWNGRADE_SALE', 'Approve before inspection', 15),
     /يجب فحص السجل/
   );
-  inventory.inspectSpecialStock(source.id, 'Inspected and approved for discounted sale');
-  inventory.resolveSpecialStock(source.id, 'DOWNGRADE_SALE', 'Approved discounted price', 15);
+  await inventory.inspectSpecialStock(source.id, 'Inspected and approved for discounted sale');
+  await inventory.resolveSpecialStock(source.id, 'DOWNGRADE_SALE', 'Approved discounted price', 15);
   const listing = inventory.getDiscountedSaleStocks(warehouseId).find((row: any) => row.id === source.id);
   assert.equal(listing?.availableQuantityM2, 4);
   assert.equal(listing?.discountedUnitPrice, 15);

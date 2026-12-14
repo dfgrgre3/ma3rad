@@ -27,7 +27,7 @@ test('LAN host: two cashiers selling the same stock never oversell or reuse a nu
   if (!q(`SELECT id FROM cash_shifts WHERE user_id='usr_admin' AND status='OPEN' LIMIT 1`)[0]) {
     await new CashierService().openShift('cr_main', 'usr_admin', 0);
   }
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل LAN', phone: '0100000000', customerType: 'RETAIL', creditLimit: 0,
   });
   db.run(

@@ -49,10 +49,10 @@ export const CommissionsPage: React.FC = () => {
 
   useEffect(() => { load();   }, [load, month, status]);
 
-  const generate = () => {
+  const generate = async () => {
     setGenerating(true);
     try {
-      const result = service.generateForMonth(month);
+      const result = await service.generateForMonth(month);
       toast.success(
         result.created > 0
           ? `تم إنشاء ${result.created} عمولة بقيمة ${fmt(result.amount)} (تم تجاهل ${result.skipped}).`
@@ -66,11 +66,11 @@ export const CommissionsPage: React.FC = () => {
     }
   };
 
-  const changeStatus = (row: CommissionRow, next: 'APPROVED' | 'PAID' | 'CANCELLED') => {
+  const changeStatus = async (row: CommissionRow, next: 'APPROVED' | 'PAID' | 'CANCELLED') => {
     const labels = { APPROVED: 'اعتماد', PAID: 'صرف', CANCELLED: 'إلغاء' };
     if (!confirm(`${labels[next]} عمولة ${row.employeeName} بقيمة ${fmt(row.commissionAmount)}؟`)) return;
     try {
-      service.setStatus(row.id, next);
+      await service.setStatus(row.id, next);
       toast.success(`تم ${labels[next]} العمولة.`);
       load();
     } catch (e: any) {

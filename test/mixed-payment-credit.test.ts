@@ -52,7 +52,7 @@ test('mixed payment: نقدي + بطاقة + آجل (مثال 1000 + 2000 + 1000
     if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } };
   const salesService = new SalesService();
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل اختبار الدفع المختلط', phone: '0133333333', customerType: 'RETAIL', creditLimit: 50000,
   });
   seedProduct(db, 'prod_mixed_1');
@@ -135,7 +135,7 @@ test('void reverses split tender totals on the invoice shift and cash from its n
   const priorShift = q(`SELECT id, expected_ending_cash / 100.0 AS expected FROM cash_shifts WHERE user_id = 'usr_admin' AND status = 'OPEN'`)[0];
   if (priorShift) await new CashierService().closeShift(priorShift.id, Number(priorShift.expected), 'إغلاق تمهيدي للاختبار');
   const shift = await new CashierService().openShift(registerId, 'usr_admin', 100);
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: `عميل إلغاء وردية ${Date.now()}`, phone: `015${String(Date.now()).slice(-8)}`, customerType: 'RETAIL', creditLimit: 50000,
   });
   seedProduct(db, 'prod_void_shift_multi');
@@ -173,7 +173,7 @@ test('mixed payment: إطار آجل يصل في payments لا يُسجَّل ك
     if (!__open) await new CashierService().openShift('cr_main', __u.id, 0);
   } };
   const salesService = new SalesService();
-  const customer = new CustomerService().createCustomer({
+  const customer = await new CustomerService().createCustomer({
     name: 'عميل اختبار الآجل المختلط', phone: '0144444444', customerType: 'RETAIL', creditLimit: 50000,
   });
   seedProduct(db, 'prod_mixed_2');

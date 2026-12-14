@@ -142,7 +142,7 @@ export class RestaurantPrepService {
   }
 
   /** Creates (or replaces) the prep recipe: archives the active BOM, creates the new one and activates it. */
-  public savePrepRecipe(input: PrepRecipeInput): { bomId: string } {
+  public async savePrepRecipe(input: PrepRecipeInput): Promise<{ bomId: string }> {
     const actor = this.requirePermission('restaurant.kitchen.manage');
     if (!input.productId) throw new Error('اختر الصنف نصف المصنّع.');
     const items = (input.items ?? []).filter((i) => i.componentProductId);
@@ -150,15 +150,15 @@ export class RestaurantPrepService {
     if (items.some((i) => i.componentProductId === input.productId)) throw new Error('لا يمكن أن يكون الصنف مكونًا لنفسه.');
     if (items.some((i) => !(num(i.quantity) > 0))) throw new Error('كمية كل مكون يجب أن تكون أكبر من صفر.');
     if (new Set(items.map((i) => i.componentProductId)).size !== items.length) throw new Error('مكون مكرر في الوصفة.');
-    const product = this.db.query<{ name: string }>(`SELECT name FROM products WHERE id = ?`, [input.productId])[0];
+    const product = (await this.db.queryAsync<{ name: string }>(`SELECT name FROM products WHERE id = ?`, [input.productId]))[0];
     if (!product) throw new Error('الصنف غير موجود.');
     const existing = this.mfg.getBoms(input.productId).find((b) => b.status === 'ACTIVE');
-    const running = this.db.query<{ n: number }>(
+    const running = (await this.db.queryAsync<{ n: number }>(
       `SELECT COUNT(*) AS n FROM restaurant_prep_batches WHERE product_id = ? AND status IN ('PLANNED','IN_PROGRESS','PAUSED')`, [input.productId],
-    )[0];
+    ))[0];
     if (num(running?.n) > 0) throw new Error('توجد دفعات تحضير مفتوحة لهذا الصنف — أكملها أو ألغها قبل تعديل الوصفة.');
     if (existing) this.mfg.archiveBom(existing.id);
-    const bom = this.mfg.createBom({
+    const bom = await this.mfg.createBom({
       productId: input.productId,
       name: input.name?.trim() || `وصفة تحضير ${product.name}`,
       version: existing ? String((Number(existing.version) || 1) + 1) : '1',
@@ -250,9 +250,9 @@ export class RestaurantPrepService {
       throw e;
     }
     const id = `pb_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-    const seq = num(this.db.query<{ n: number }>(`SELECT COUNT(*) AS n FROM restaurant_prep_batches WHERE plan_date = ? AND branch_id = ?`, [planDate, branchId])[0]?.n) + 1;
+    const seq = num((await this.db.queryAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM restaurant_prep_batches WHERE plan_date = ? AND branch_id = ?`, [planDate, branchId]))[0]?.n) + 1;
     const batchNo = `PRP-${planDate.replace(/-/g, '')}-${String(seq).padStart(3, '0')}`;
-    this.db.run(
+    await this.db.runAsync(
       `INSERT INTO restaurant_prep_batches (id, branch_id, production_order_id, product_id, batch_no, planned_qty, prepared_by, plan_date,
                                             shelf_life_hours, storage_location, status, notes, created_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PLANNED', ?, ?)`,

@@ -3,6 +3,7 @@ import { DatabaseManager } from '../../../database/repositories/databaseManager'
 import { AuthService } from '../auth/AuthService';
 import { PermissionService } from '../auth/PermissionService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 export type MovementType =
   | 'DEPT_TRANSFER'
@@ -242,8 +243,7 @@ export class HrMovementsService {
   }
 
   /**
-   * Execute the movement: updates employee record fields and marks as EXECUTED.
-   * In a full system this would cascade to payroll cost centers, shifts, manager links etc.
+   * Apply schema-backed employee fields and mark the movement as executed.
    */
   static execute(id: string): JobMovement {
     const actor = this.requireManage();
@@ -252,24 +252,48 @@ export class HrMovementsService {
     if (!mov) throw new Error('الحركة الوظيفية غير موجودة');
     if (mov.status !== 'APPROVED') throw new Error('يجب اعتماد الحركة قبل تنفيذها');
 
-    // Update employee record fields
-    const updates: string[] = [];
-    const vals: any[] = [];
-    if (mov.newJobTitle)   { updates.push('job_title = ?');      vals.push(mov.newJobTitle); }
-    if (mov.newDepartment) { updates.push('department_id = ?');  vals.push(mov.newDepartment); }
-    if (mov.newManager)    { updates.push('direct_manager = ?'); vals.push(mov.newManager); }
-    if (mov.newShift)      { updates.push('shift_id = ?');       vals.push(mov.newShift); }
-    if (mov.newSalary > 0) { updates.push('basic_salary = ?');   vals.push(mov.newSalary); }
-    if (updates.length > 0) {
-      vals.push(mov.employeeId);
-      try { this.db.run(`UPDATE employees SET ${updates.join(', ')} WHERE id = ?`, vals); } catch { /* non-fatal */ }
+    const unsupportedFields = [
+      mov.newDivision && 'الإدارة',
+      mov.newFactory && 'المصنع',
+      mov.newShift && 'الوردية',
+    ].filter((field): field is string => Boolean(field));
+    if (unsupportedFields.length) {
+      throw new Error(`تعذر تنفيذ الحركة؛ الحقول التالية غير مدعومة بعد: ${unsupportedFields.join('، ')}.`);
     }
 
-    // Mark movement executed
-    this.db.run(
-      `UPDATE hr_job_movements SET status = 'EXECUTED', executed_at = ?, approved_by = COALESCE(approved_by, ?) WHERE id = ?`,
-      [new Date().toISOString().slice(0, 10), actor.fullName, id]
-    );
+    const updates: Array<{ assignment: string; value: string | number }> = [];
+    if (mov.newJobTitle) {
+      updates.push({ assignment: 'job_title = ?', value: mov.newJobTitle });
+      updates.push({ assignment: 'role = ?', value: mov.newJobTitle });
+    }
+    if (mov.newDepartment) updates.push({ assignment: 'department_id = ?', value: mov.newDepartment });
+    if (mov.newManager) updates.push({ assignment: 'manager_employee_id = ?', value: mov.newManager });
+    if (mov.newGrade) updates.push({ assignment: 'job_grade_id = ?', value: mov.newGrade });
+    if (mov.newCostCenter) updates.push({ assignment: 'cost_center_id = ?', value: mov.newCostCenter });
+    if (mov.newSalary > 0) updates.push({ assignment: 'base_salary = ROUND(?*100)', value: mov.newSalary });
+    if (!updates.length) throw new Error('لا تحتوي الحركة على حقول يمكن تطبيقها.');
+    if (!this.db.query<{ id: string }>('SELECT id FROM employees WHERE id = ?', [mov.employeeId]).length) {
+      throw new Error('الموظف المرتبط بالحركة غير موجود.');
+    }
+
+    this.db.executeTransaction((txnDb) => {
+      txnDb.run(
+        `UPDATE employees SET ${updates.map(({ assignment }) => assignment).join(', ')},
+           updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [...updates.map(({ value }) => value), mov.employeeId]
+      );
+      new BusinessRecordSyncService(txnDb).capture(txnDb, 'hr_employee', mov.employeeId, 'UPDATE');
+      txnDb.run(
+        `UPDATE hr_job_movements
+         SET status = 'EXECUTED', executed_at = ?, approved_by = COALESCE(approved_by, ?)
+         WHERE id = ? AND status = 'APPROVED'`,
+        [new Date().toISOString().slice(0, 10), actor.fullName, id]
+      );
+      if (txnDb.query<{ changes: number }>('SELECT changes() AS changes')[0]?.changes !== 1) {
+        throw new Error('تغيرت حالة الحركة قبل إتمام التنفيذ؛ أعد المحاولة.');
+      }
+    });
     return this.getMovements(mov.employeeId).find((m) => m.id === id)!;
   }
 

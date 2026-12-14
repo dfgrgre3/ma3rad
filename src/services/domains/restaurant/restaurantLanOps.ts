@@ -42,7 +42,7 @@ export function routeRestaurant<M extends RestaurantLanOp>(
   service: RestaurantService,
   method: M,
   ...args: Parameters<RestaurantService[M]>
-): Promise<ReturnType<RestaurantService[M]>> {
+): Promise<Awaited<ReturnType<RestaurantService[M]>>> {
   const op = `restaurant.${method}`;
   return routeCall(op, service, method, args as never).catch((error) => {
     // Only state/labelling operations may survive a Host outage locally.
@@ -51,5 +51,5 @@ export function routeRestaurant<M extends RestaurantLanOp>(
       queueSafeOffline(op, args);
     }
     throw error;
-  }) as Promise<ReturnType<RestaurantService[M]>>;
+  }) as Promise<Awaited<ReturnType<RestaurantService[M]>>>;
 }

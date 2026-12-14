@@ -17,6 +17,10 @@ const MAX_JOURNAL_SEGMENTS = 64;
 const VALID_OPERATIONS = new Set(['CREATE', 'UPDATE', 'DELETE', 'UPSERT']);
 const POLICY_CONTROLLED_ENTITIES = new Set([
   'category', 'brand', 'product', 'customer', 'supplier', 'sales_invoice', 'sales_return',
+  'hr_employee', 'hr_attendance', 'hr_attendance_period', 'hr_payroll_run',
+]);
+const CENTRAL_ONLY_HR_ENTITY_TYPES = new Set([
+  'hr_employee', 'hr_attendance', 'hr_attendance_period', 'hr_payroll_run',
 ]);
 const FORBIDDEN_PAYLOAD_KEY = /(?:password|passwd|credential|access.?token|refresh.?token|session|secret|private.?key|encryption.?key|pin.?hash|two.?factor)/i;
 
@@ -50,6 +54,10 @@ function validateEvent(input, identity) {
 
   const dataScope = input.dataScope ?? 'BRANCH';
   if (dataScope !== 'TENANT' && dataScope !== 'BRANCH') throw new Error('Invalid event data scope');
+  if (CENTRAL_ONLY_HR_ENTITY_TYPES.has(input.entityType) &&
+      (!identity.canPublishHrData || dataScope !== 'TENANT')) {
+    throw new Error('Central HR sync requires an authorized publisher and tenant scope');
+  }
   if (input.entityType === 'sync_policy') {
     const policy = input.payload && input.payload.policy;
     if (!identity.canManageSyncPolicies) throw new Error('Only the authorized head-office device can publish sync policies');
@@ -60,7 +68,8 @@ function validateEvent(input, identity) {
         typeof policy.enabled !== 'boolean' ||
         typeof policy.outboundEnabled !== 'boolean' ||
         typeof policy.inboundEnabled !== 'boolean' ||
-        !['TENANT', 'BRANCH'].includes(policy.dataScope)) {
+        !['TENANT', 'BRANCH'].includes(policy.dataScope) ||
+        (CENTRAL_ONLY_HR_ENTITY_TYPES.has(policy.entityType) && policy.dataScope !== 'TENANT')) {
       throw new Error('Invalid head-office synchronization policy event');
     }
   }
@@ -505,6 +514,7 @@ class SyncJournal {
       if (metadata.tenantId !== identity.tenantId) continue;
       if (metadata.sequence <= after || metadata.sequence > pinned) continue;
       if (metadata.operationType === 'DELETE') continue;
+      if (CENTRAL_ONLY_HR_ENTITY_TYPES.has(metadata.entityType) && !identity.canReadHrData) continue;
       if (
         metadata.dataScope === 'BRANCH' &&
         metadata.branchId !== identity.branchId &&
@@ -557,6 +567,7 @@ class SyncJournal {
       try {
         for (const metadata of scanned) {
           if (metadata.tenantId !== identity.tenantId || metadata.deviceId === identity.deviceId) continue;
+          if (CENTRAL_ONLY_HR_ENTITY_TYPES.has(metadata.entityType) && !identity.canReadHrData) continue;
           if (
             metadata.dataScope === 'BRANCH' &&
             metadata.branchId !== identity.branchId &&
@@ -642,6 +653,8 @@ function normalizeClients(clients) {
       deviceId: client.deviceId,
       canReadAllBranches: client.canReadAllBranches === true,
       canManageSyncPolicies: client.canManageSyncPolicies === true,
+      canPublishHrData: client.canPublishHrData === true,
+      canReadHrData: client.canReadHrData === true,
     });
   });
 }

@@ -197,11 +197,11 @@ export class CashierService {
     const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes);
     if (now < cutoff) cutoff.setDate(cutoff.getDate() - 1);
 
-    const shifts = this.db.query<CashShift>(`
+    const shifts = (await this.db.queryAsync<CashShift>(`
       SELECT * FROM cash_shifts
       WHERE status = 'OPEN'
       ORDER BY opened_at ASC
-    `).map((row) => unscaleMoneyRow(row, CASH_SHIFT_MONEY_FIELDS));
+    `)).map((row) => unscaleMoneyRow(row, CASH_SHIFT_MONEY_FIELDS));
     const cutoffTimestamp = cutoff.getTime();
     const closed: CashShift[] = [];
     for (const shift of shifts.filter((s) => {
@@ -366,12 +366,12 @@ export class CashierService {
     closingNotes = 'تسليم وردية الكاشير إلى كاشير آخر'
   ): Promise<CashShift> {
     const actor = AuthService.requireAuth();
-    const previous = this.db.query<CashShift & {
+    const previous = (await this.db.queryAsync<CashShift & {
       userId: string; registerId: string; branchId: string; operationShiftId: string | null;
     }>(
       `SELECT * FROM cash_shifts WHERE id = ? AND status = 'OPEN'`,
       [previousShiftId]
-    ).map((row) => unscaleMoneyRow(row, CASH_SHIFT_MONEY_FIELDS))[0];
+    )).map((row) => unscaleMoneyRow(row, CASH_SHIFT_MONEY_FIELDS))[0];
     if (!previous) throw new Error('وردية الكاشير السابقة غير موجودة أو مغلقة.');
     this.branchAccess.requireRegisterAccess(previous.registerId, actor);
     if (actor.id !== previous.userId && actor.id !== nextUserId && actor.role !== 'ADMIN') {
@@ -380,15 +380,15 @@ export class CashierService {
     if (previous.userId === nextUserId) {
       throw new Error('الكاشير البديل يجب أن يكون مستخدمًا مختلفًا.');
     }
-    const next = this.db.query<{ branchScope: string; isActive: number }>(
+    const next = (await this.db.queryAsync<{ branchScope: string; isActive: number }>(
       'SELECT branch_scope AS branchScope, is_active AS isActive FROM users WHERE id = ?',
       [nextUserId]
-    )[0];
+    ))[0];
     if (!next || !next.isActive) throw new Error('المستخدم البديل غير موجود أو غير نشط.');
-    const canWorkBranch = next.branchScope === 'ALL' || Boolean(this.db.query(
+    const canWorkBranch = next.branchScope === 'ALL' || Boolean((await this.db.queryAsync(
       'SELECT 1 FROM users_branches WHERE user_id = ? AND branch_id = ?',
       [nextUserId, previous.branchId]
-    ).length);
+    )).length);
     if (!canWorkBranch) throw new Error('المستخدم البديل غير مخول للعمل على فرع الخزينة.');
     if (this.getActiveShift(nextUserId)) {
       throw new Error('المستخدم البديل لديه وردية كاشير مفتوحة بالفعل.');
@@ -433,10 +433,10 @@ export class CashierService {
         }
       }
     }
-    const shift = this.db.query<{ userId: string; registerId: string }>(
+    const shift = (await this.db.queryAsync<{ userId: string; registerId: string }>(
       'SELECT user_id AS userId, register_id AS registerId FROM cash_shifts WHERE id = ? AND status = ?',
       [shiftId, 'OPEN']
-    )[0];
+    ))[0];
     if (!shift) throw new Error('الوردية غير موجودة أو مغلقة مسبقاً.');
     this.branchAccess.requireShiftAccess(shiftId, actor, shift.registerId);
     if (actor.id !== shift.userId && actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN') {

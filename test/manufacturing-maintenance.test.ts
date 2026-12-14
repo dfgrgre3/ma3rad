@@ -49,7 +49,7 @@ test('maintenance records are created, updated and permission-gated', async () =
   assert.equal(created.equipmentName, 'CNC Router');
   assert.equal(created.maintenanceType, 'PREVENTIVE');
 
-  const updated = service.updateMaintenance(created.id, { status: 'COMPLETED', cost: 150 });
+  const updated = await service.updateMaintenance(created.id, { status: 'COMPLETED', cost: 150 });
   assert.equal(updated.status, 'COMPLETED');
   assert.equal(updated.cost, 150);
   assert.ok(updated.completedDate);

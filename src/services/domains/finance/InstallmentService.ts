@@ -6,6 +6,7 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { v4 as uuidv4 } from 'uuid';
 import { localDateString } from '../../../utils/shared/date';
 import { unscaleMoneyRow } from '../../../utils/money';
+import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
 
 function addLocalMonths(dateString: string, months: number): string {
   const [year, month, day] = dateString.split('-').map(Number);
@@ -101,6 +102,9 @@ export class InstallmentService {
         if (shift?.id) db.run('UPDATE cash_shifts SET total_customer_payments=total_customer_payments+ROUND(?*100) WHERE id=?', [downPayment, shift.id]);
         postLedgerEntry(db.getDatabase(), { date: today, description: `Installment plan down payment ${downPaymentReceipt}`, referenceType: 'CUSTOMER_PAYMENT', referenceId: downPaymentId, createdBy: actor.id,
           lines: [{ accountCode: paymentAccountCode('CASH'), debit: downPayment, credit: 0 }, { accountCode: '1103', debit: 0, credit: downPayment }] });
+        const businessRecords = new BusinessRecordSyncService(db);
+        businessRecords.capture(db, 'customer_payment', downPaymentId, 'CREATE');
+        businessRecords.capture(db, 'sales_invoice', invoiceId, 'UPDATE');
       }
       const planNumber = db.nextNumber('PLN');
       db.run(`INSERT INTO installment_plans (id,plan_number,customer_id,invoice_id,branch_id,total_amount,down_payment,financed_amount,installments_count,installment_amount,start_date,down_payment_payment_id,paid_amount,remaining_amount,status,created_by)
@@ -169,6 +173,9 @@ export class InstallmentService {
       if (shift?.id) db.run('UPDATE cash_shifts SET total_customer_payments=total_customer_payments+ROUND(?*100) WHERE id=?', [amount, shift.id]);
       postLedgerEntry(db.getDatabase(), { date: today, description: `Installment receipt ${receiptNumber}`, referenceType: 'CUSTOMER_PAYMENT', referenceId: paymentId, createdBy: actor.id,
         lines: [{ accountCode: paymentAccountCode('CASH'), debit: amount, credit: 0 }, { accountCode: '1103', debit: 0, credit: amount }] });
+      const businessRecords = new BusinessRecordSyncService(db);
+      businessRecords.capture(db, 'customer_payment', paymentId, 'CREATE');
+      if (inst.invoiceId) businessRecords.capture(db, 'sales_invoice', inst.invoiceId, 'UPDATE');
       db.run(`INSERT INTO audit_logs (id,user_id,user_name,action,module,record_id,new_values) VALUES (?,?,?,?,?,?,?)`,
         [uuidv4(), actor.id, actor.fullName, 'Collect installment', 'FINANCE', installmentId, JSON.stringify({ receiptNumber, amount, customer: customer?.name, planNumber: inst.planNumber })]);
       return { receiptNumber, amount };
@@ -207,6 +214,9 @@ export class InstallmentService {
       db.run(`UPDATE installments SET status=CASE WHEN due_date<? THEN 'OVERDUE' ELSE 'UPCOMING' END,paid_amount=0,remaining_amount=ROUND(?*100),paid_at=NULL,payment_id=NULL WHERE id=?`, [today, amount, installmentId]);
       db.run(`UPDATE installment_plans SET paid_amount=MAX(0,paid_amount-ROUND(?*100)),remaining_amount=MIN(financed_amount,remaining_amount+ROUND(?*100)),status='ACTIVE' WHERE id=?`, [amount, amount, inst.planId]);
       db.run('DELETE FROM customer_payments WHERE id=?', [payment.id]);
+      const businessRecords = new BusinessRecordSyncService(db);
+      businessRecords.capture(db, 'customer_payment', payment.id, 'DELETE');
+      if (inst.invoiceId) businessRecords.capture(db, 'sales_invoice', inst.invoiceId, 'UPDATE');
       db.run(`INSERT INTO audit_logs (id,user_id,user_name,action,module,record_id,old_values) VALUES (?,?,?,?,?,?,?)`,
         [uuidv4(), actor.id, actor.fullName, 'Reverse installment payment', 'FINANCE', installmentId,
           JSON.stringify({ receiptNumber: payment.receiptNumber, amount, planNumber: inst.planNumber })]);
@@ -243,6 +253,9 @@ export class InstallmentService {
         if (payment.paymentType === 'CASH') db.run('UPDATE cash_registers SET current_balance = current_balance - ROUND(?*100) WHERE id=?', [payment.amount, payment.registerId || 'cr_main']);
         if (payment.shiftId) db.run('UPDATE cash_shifts SET total_customer_payments=total_customer_payments-ROUND(?*100) WHERE id=?', [payment.amount, payment.shiftId]);
         db.run('DELETE FROM customer_payments WHERE id=?', [payment.id]);
+        const businessRecords = new BusinessRecordSyncService(db);
+        businessRecords.capture(db, 'customer_payment', payment.id, 'DELETE');
+        if (plan.invoiceId) businessRecords.capture(db, 'sales_invoice', plan.invoiceId, 'UPDATE');
       }
       db.run(`UPDATE installments SET status='WAIVED',remaining_amount=0 WHERE plan_id=?`, [planId]);
       db.run(`UPDATE installment_plans SET status='CANCELLED',remaining_amount=0 WHERE id=?`, [planId]);

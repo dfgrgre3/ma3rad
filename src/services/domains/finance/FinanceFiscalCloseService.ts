@@ -144,7 +144,7 @@ export abstract class FinanceFiscalCloseService extends FinancePeriodCloseServic
     return this.buildPeriodCloseChecks(period, (sql, params = []) => this.db.query<any>(sql, params));
   }
 
-  public createFiscalYear(input: CreateFiscalYearInput): string {
+  public async createFiscalYear(input: CreateFiscalYearInput): Promise<string> {
     const actor = this.requireManage();
     const datePattern = /^\d{4}-\d{2}-\d{2}$/;
     const startDate = new Date(`${input.startDate}T00:00:00.000Z`);
@@ -195,7 +195,7 @@ export abstract class FinanceFiscalCloseService extends FinancePeriodCloseServic
       }
     }
 
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(`
         INSERT INTO fiscal_years
           (id, year_code, name, start_date, end_date, status, company_id, branch_scope,
@@ -273,9 +273,9 @@ export abstract class FinanceFiscalCloseService extends FinancePeriodCloseServic
     return id;
   }
 
-  public closePeriod(periodId: string, notes?: string): void {
+  public async closePeriod(periodId: string, notes?: string): Promise<void> {
     const actor = this.requireClose();
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       const query: (sql: string, params?: any[]) => any[] = (sql, params = []) => tx.query<any>(sql, params);
       const period = this.getPeriodRow(periodId, query);
       if (period.status === 'CLOSED' || period.status === 'LOCKED') throw new Error('الفترة مقفلة بالفعل.');

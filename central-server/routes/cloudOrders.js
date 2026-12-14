@@ -6,7 +6,7 @@
  * The restaurant's local server (electron/qrMenuServer.js) is LAN-only by
  * design. This relay lets guests order over the internet without exposing
  * that server: the branch device (already authenticated to central with its
- * device credential) pushes its menu snapshot here and polls for queued
+ * device credential) pushes its menu snapshot here and polls for received
  * orders OUTBOUND. Prices are never trusted from the wire — the branch
  * recomputes every line from its own database in
  * QrMenuService.createOnlineOrder before accepting an order.
@@ -33,39 +33,99 @@ const router = express.Router();
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const MAX_MENU_JSON_CHARS = 240_000;
 const ORDER_MODES = new Set(['TAKEAWAY', 'DELIVERY']);
+const CLOUD_ORDER_CLAIM_LEASE_MS = 60_000;
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:-]{16,128}$/;
 
 let tablesReady = false;
+let tablesReadyPromise = null;
 
 async function ensureTables(db) {
   if (tablesReady) return;
-  await db.exec(`
-    CREATE TABLE IF NOT EXISTS cloud_order_links (
-      id TEXT PRIMARY KEY,
-      tenant_id TEXT NOT NULL,
-      device_id TEXT NOT NULL,
-      slug TEXT NOT NULL UNIQUE,
-      enabled INTEGER NOT NULL DEFAULT 1,
-      menu_json TEXT,
-      menu_updated_at TEXT,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS cloud_orders (
-      id TEXT PRIMARY KEY,
-      tenant_id TEXT NOT NULL,
-      device_id TEXT NOT NULL,
-      link_id TEXT NOT NULL,
-      ref TEXT NOT NULL UNIQUE,
-      payload_json TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'QUEUED',
-      result_json TEXT,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_cloud_orders_pending
-      ON cloud_orders (device_id, status, created_at);
-  `);
-  tablesReady = true;
+  if (tablesReadyPromise) return tablesReadyPromise;
+  tablesReadyPromise = (async () => {
+      await db.exec(`
+        CREATE TABLE IF NOT EXISTS cloud_order_links (
+          id TEXT PRIMARY KEY,
+          tenant_id TEXT NOT NULL,
+          device_id TEXT NOT NULL,
+          slug TEXT NOT NULL UNIQUE,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          menu_json TEXT,
+          menu_updated_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS cloud_orders (
+          id TEXT PRIMARY KEY,
+          tenant_id TEXT NOT NULL,
+          device_id TEXT NOT NULL,
+          link_id TEXT NOT NULL,
+          ref TEXT NOT NULL UNIQUE,
+          payload_json TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'RECEIVED',
+          claimed_at TEXT,
+          claim_token TEXT,
+          idempotency_key TEXT,
+          request_hash TEXT,
+          result_json TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_cloud_orders_pending
+          ON cloud_orders (device_id, status, created_at);
+      `);
+      const orderColumns = (await db.all(`PRAGMA table_info('cloud_orders')`)).map((column) => column.name);
+      if (!orderColumns.includes('claimed_at')) {
+        await db.exec('ALTER TABLE cloud_orders ADD COLUMN claimed_at TEXT');
+      }
+      if (!orderColumns.includes('claim_token')) {
+        await db.exec('ALTER TABLE cloud_orders ADD COLUMN claim_token TEXT');
+      }
+      if (!orderColumns.includes('idempotency_key')) {
+        await db.exec('ALTER TABLE cloud_orders ADD COLUMN idempotency_key TEXT');
+      }
+      if (!orderColumns.includes('request_hash')) {
+        await db.exec('ALTER TABLE cloud_orders ADD COLUMN request_hash TEXT');
+      }
+      await db.exec(
+        `CREATE INDEX IF NOT EXISTS idx_cloud_orders_claim_lease
+         ON cloud_orders (device_id, status, claimed_at)`
+      );
+      await db.exec(
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_cloud_orders_idempotency
+         ON cloud_orders (link_id, idempotency_key)`
+      );
+      await db.run(
+        `UPDATE cloud_orders
+         SET status = CASE status
+           WHEN 'QUEUED' THEN 'RECEIVED'
+           WHEN 'CLAIMED' THEN 'SENT_TO_BRANCH'
+           WHEN 'DELIVERED' THEN 'AWAITING_ACCEPTANCE'
+           WHEN 'FAILED' THEN 'REJECTED'
+           ELSE status
+         END
+         WHERE status IN ('QUEUED', 'CLAIMED', 'DELIVERED', 'FAILED')`
+      );
+      tablesReady = true;
+  })();
+  try {
+      await tablesReadyPromise;
+  } finally {
+      tablesReadyPromise = null;
+  }
+}
+
+const ORDER_STATUS_TRANSITIONS = {
+  SENT_TO_BRANCH: new Set(['AWAITING_ACCEPTANCE', 'ACCEPTED', 'REJECTED', 'PREPARING', 'READY', 'COMPLETED', 'CANCELLED']),
+  AWAITING_ACCEPTANCE: new Set(['ACCEPTED', 'REJECTED', 'PREPARING', 'READY', 'COMPLETED', 'CANCELLED']),
+  ACCEPTED: new Set(['PREPARING', 'READY', 'COMPLETED', 'CANCELLED']),
+  PREPARING: new Set(['READY', 'COMPLETED', 'CANCELLED']),
+  READY: new Set(['COMPLETED', 'CANCELLED']),
+};
+
+function canTransitionOrderStatus(current, next) {
+  if (current === next) return true;
+  return ORDER_STATUS_TRANSITIONS[current]?.has(next) ?? false;
 }
 
 function mapLink(row) {
@@ -245,20 +305,31 @@ router.get('/device/cloud-orders/pending', authenticateDevice, async (req, res, 
     const db = getDb();
     await ensureTables(db);
     const now = nowIso();
-    // Claim atomically: only QUEUED rows flip, so two devices never take the same order.
+    const expiredBefore = new Date(Date.now() - CLOUD_ORDER_CLAIM_LEASE_MS).toISOString();
+    await db.run(
+      `UPDATE cloud_orders
+       SET status = 'RECEIVED', claimed_at = NULL, claim_token = NULL, updated_at = ?
+       WHERE device_id = ? AND status = 'SENT_TO_BRANCH'
+         AND (claimed_at IS NULL OR claimed_at <= ?)`,
+      [now, req.device.id, expiredBefore]
+    );
+    // Claim atomically: only received rows flip, so two devices never take the same order.
     const rows = await db.all(
-      `SELECT * FROM cloud_orders WHERE device_id = ? AND status = 'QUEUED' ORDER BY created_at ASC LIMIT 10`,
+      `SELECT * FROM cloud_orders WHERE device_id = ? AND status IN ('RECEIVED', 'QUEUED') ORDER BY created_at ASC LIMIT 10`,
       [req.device.id]
     );
     const claimed = [];
     for (const row of rows) {
+      const claimToken = crypto.randomBytes(24).toString('hex');
       const upd = await db.run(
-        `UPDATE cloud_orders SET status = 'CLAIMED', updated_at = ? WHERE id = ? AND status = 'QUEUED'`,
-        [now, row.id]
+        `UPDATE cloud_orders
+         SET status = 'SENT_TO_BRANCH', claimed_at = ?, claim_token = ?, updated_at = ?
+         WHERE id = ? AND status IN ('RECEIVED', 'QUEUED')`,
+        [now, claimToken, now, row.id]
       );
       if (upd && upd.changes > 0) {
         const fresh = await db.get('SELECT * FROM cloud_orders WHERE id = ?', [row.id]);
-        claimed.push(mapOrder(fresh));
+        claimed.push({ ...mapOrder(fresh), claimToken: fresh.claim_token });
       }
     }
     res.json({ orders: claimed });
@@ -272,20 +343,40 @@ router.post('/device/cloud-orders/:ref/result', authenticateDevice, async (req, 
     const ref = String(req.params.ref || '');
     const order = await db.get('SELECT * FROM cloud_orders WHERE ref = ?', [ref]);
     if (!order || order.device_id !== req.device.id) return res.status(404).json({ error: 'Order not found' });
-    if (['DELIVERED', 'FAILED'].includes(order.status)) {
-      return res.status(409).json({ error: `Order is already ${order.status}` });
+    const status = typeof req.body?.status === 'string'
+      ? req.body.status
+      : req.body?.ok === true ? 'AWAITING_ACCEPTANCE' : req.body?.ok === false ? 'REJECTED' : '';
+    const allowedStatuses = new Set([
+      'AWAITING_ACCEPTANCE', 'ACCEPTED', 'REJECTED', 'PREPARING', 'READY', 'COMPLETED', 'CANCELLED',
+    ]);
+    if (!allowedStatuses.has(status)) return res.status(400).json({ error: 'Invalid cloud order status' });
+    const claimToken = typeof req.body?.claimToken === 'string' ? req.body.claimToken : '';
+    if (order.status === 'SENT_TO_BRANCH' && (!order.claim_token || claimToken !== order.claim_token)) {
+      return res.status(409).json({ error: 'Order claim expired; fetch the order again before reporting' });
     }
-    const ok = req.body?.ok === true;
+    if (!canTransitionOrderStatus(order.status, status)) {
+      return res.status(409).json({ error: `Cannot change order status from ${order.status} to ${status}` });
+    }
+    let previousResult = {};
+    try { previousResult = order.result_json ? JSON.parse(order.result_json) : {}; } catch { previousResult = {}; }
     const result = {
-      branchRef: typeof req.body?.branchRef === 'string' ? req.body.branchRef.slice(0, 64) : null,
+      ...previousResult,
+      branchRef: typeof req.body?.branchRef === 'string'
+        ? req.body.branchRef.slice(0, 64)
+        : previousResult.branchRef || null,
       error: typeof req.body?.error === 'string' ? req.body.error.slice(0, 500) : null,
     };
     const now = nowIso();
-    await db.run(
-      'UPDATE cloud_orders SET status = ?, result_json = ?, updated_at = ? WHERE id = ?',
-      [ok ? 'DELIVERED' : 'FAILED', JSON.stringify(result), now, order.id]
+    const updated = await db.run(
+      `UPDATE cloud_orders
+       SET status = ?, claimed_at = NULL, claim_token = NULL, result_json = ?, updated_at = ?
+       WHERE id = ? AND status = ? AND (status != 'SENT_TO_BRANCH' OR claim_token = ?)`,
+      [status, JSON.stringify(result), now, order.id, order.status, claimToken]
     );
-    res.json({ ok: true, status: ok ? 'DELIVERED' : 'FAILED' });
+    if (!updated || updated.changes === 0) {
+      return res.status(409).json({ error: 'Order status or claim changed; refresh before reporting' });
+    }
+    res.json({ ok: true, status });
   } catch (err) { next(err); }
 });
 
@@ -348,6 +439,22 @@ function sanitizeOrderPayload(body) {
   return { payload: { items, mode, customerName, phone, address, zone, notes } };
 }
 
+function respondToIdempotencyReplay(res, order, requestHash) {
+  if (order.request_hash !== requestHash) {
+    return res.status(409).json({
+      error: 'Idempotency key has already been used with a different order',
+      code: 'IDEMPOTENCY_KEY_REUSED',
+    });
+  }
+  const result = order.result_json ? JSON.parse(order.result_json) : null;
+  return res.status(200).json({
+    ref: order.ref,
+    status: order.status,
+    result,
+    idempotentReplay: true,
+  });
+}
+
 router.post('/public/cloud-orders/:slug/orders', publicOrderLimiter, async (req, res, next) => {
   try {
     const db = getDb();
@@ -358,25 +465,58 @@ router.post('/public/cloud-orders/:slug/orders', publicOrderLimiter, async (req,
     );
     if (!link) return res.status(404).json({ error: 'Ordering is not available for this restaurant' });
     if (!link.menu_json) return res.status(503).json({ error: 'Menu is not available yet' });
+    const idempotencyKey = String(req.get('Idempotency-Key') || '').trim();
+    if (!IDEMPOTENCY_KEY_RE.test(idempotencyKey)) {
+      return res.status(400).json({ error: 'A valid Idempotency-Key header is required' });
+    }
     const { payload, error } = sanitizeOrderPayload(req.body || {});
     if (error) return res.status(400).json({ error });
+
+    const serializedPayload = JSON.stringify(payload);
+    const requestHash = crypto.createHash('sha256').update(serializedPayload).digest('hex');
+    const existing = await db.get(
+      'SELECT ref, status, result_json, request_hash FROM cloud_orders WHERE link_id = ? AND idempotency_key = ?',
+      [link.id, idempotencyKey]
+    );
+    if (existing) return respondToIdempotencyReplay(res, existing, requestHash);
 
     const now = nowIso();
     let ref = newRef();
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
         await db.run(
-          `INSERT INTO cloud_orders (id, tenant_id, device_id, link_id, ref, payload_json, status, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'QUEUED', ?, ?)`,
-          [`cloo_${uuidv4().replace(/-/g, '').slice(0, 12)}`, link.tenant_id, link.device_id, link.id, ref, JSON.stringify(payload), now, now]
+          `INSERT INTO cloud_orders (
+             id, tenant_id, device_id, link_id, ref, payload_json, status, idempotency_key, request_hash, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, 'RECEIVED', ?, ?, ?, ?)`,
+          [
+            `cloo_${uuidv4().replace(/-/g, '').slice(0, 12)}`,
+            link.tenant_id,
+            link.device_id,
+            link.id,
+            ref,
+            serializedPayload,
+            idempotencyKey,
+            requestHash,
+            now,
+            now,
+          ]
         );
         break;
       } catch (err) {
-        if (attempt === 4 || !String(err.message || '').includes('UNIQUE')) throw err;
+        const message = String(err.message || '');
+        if (message.includes('cloud_orders.link_id, cloud_orders.idempotency_key')) {
+          const duplicate = await db.get(
+            'SELECT ref, status, result_json, request_hash FROM cloud_orders WHERE link_id = ? AND idempotency_key = ?',
+            [link.id, idempotencyKey]
+          );
+          if (duplicate) return respondToIdempotencyReplay(res, duplicate, requestHash);
+          throw err;
+        }
+        if (attempt === 4 || !message.includes('UNIQUE')) throw err;
         ref = newRef();
       }
     }
-    res.status(201).json({ ref, status: 'QUEUED' });
+    res.status(201).json({ ref, status: 'RECEIVED' });
   } catch (err) { next(err); }
 });
 

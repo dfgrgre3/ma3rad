@@ -1984,7 +1984,7 @@ export class ProductionOrdersModule {
   ): Promise<ProductionOrder> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
-    const item = this.ctx.db.query<any>(
+    const item = (await this.ctx.db.queryAsync<any>(
       `SELECT oi.id AS orderItemId, oi.order_id AS salesOrderId, oi.product_id AS productId,
               oi.quantity_m2 AS quantity, so.customer_id AS customerId, so.branch_id AS branchId,
               so.status AS orderStatus
@@ -1992,24 +1992,24 @@ export class ProductionOrdersModule {
        JOIN orders so ON so.id = oi.order_id
        WHERE oi.id = ?`,
       [orderItemId]
-    )[0];
+    ))[0];
     if (!item) throw new Error('عنصر أمر البيع غير موجود.');
     if (item.orderStatus === 'CANCELLED') throw new Error('لا يمكن إنتاج عنصر من أمر بيع ملغى.');
 
-    const existing = this.ctx.db.query<{ id: string }>(
+    const existing = (await this.ctx.db.queryAsync<{ id: string }>(
       `SELECT id FROM production_orders WHERE order_item_id = ? AND status != 'CANCELLED'`,
       [orderItemId]
-    )[0];
+    ))[0];
     if (existing) throw new Error('يوجد أمر إنتاج نشط مرتبط بهذا العنصر بالفعل.');
 
     let bomId = input.bomId;
     if (!bomId) {
-      bomId = this.ctx.db.query<{ id: string }>(
+      bomId = (await this.ctx.db.queryAsync<{ id: string }>(
         `SELECT id FROM bills_of_materials
          WHERE product_id = ? AND status = 'ACTIVE'
          ORDER BY updated_at DESC, created_at DESC LIMIT 1`,
         [item.productId]
-      )[0]?.id;
+      ))[0]?.id;
       if (!bomId) throw new Error('لا توجد قائمة مواد (BOM) نشطة للمنتج المحدد.');
     }
 

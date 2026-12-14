@@ -12,6 +12,8 @@ interface SyncClientConfigForm {
   branchId: string;
   deviceId: string;
   canManagePolicies: boolean;
+  canPublishHrData: boolean;
+  canReadHrData: boolean;
 }
 
 const emptyConfig: SyncClientConfigForm = {
@@ -21,6 +23,8 @@ const emptyConfig: SyncClientConfigForm = {
   branchId: '',
   deviceId: '',
   canManagePolicies: false,
+  canPublishHrData: false,
+  canReadHrData: false,
 };
 
 export const SyncClientSettings: React.FC = () => {
@@ -100,6 +104,8 @@ export const SyncClientSettings: React.FC = () => {
             branchId: activeConfig.branchId,
             deviceId: activeConfig.deviceId,
             canManagePolicies: activeConfig.canManagePolicies,
+            canPublishHrData: activeConfig.canPublishHrData,
+            canReadHrData: activeConfig.canReadHrData,
           });
         }
       })
@@ -443,7 +449,28 @@ export const SyncClientSettings: React.FC = () => {
               <span>جهاز الإدارة الرئيسي (صلاحية السياسات)</span>
             </label>
           </div>
+          <label className="flex items-center gap-2 cursor-pointer font-bold text-ink">
+            <input
+              type="checkbox"
+              checked={form.canPublishHrData}
+              onChange={(event) => update('canPublishHrData', event.target.checked)}
+              className="h-4 w-4 rounded border-line-strong text-primary focus:ring-primary"
+            />
+            <span>نشر بيانات HR مركزياً</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer font-bold text-ink">
+            <input
+              type="checkbox"
+              checked={form.canReadHrData}
+              onChange={(event) => update('canReadHrData', event.target.checked)}
+              className="h-4 w-4 rounded border-line-strong text-primary focus:ring-primary"
+            />
+            <span>قراءة بيانات HR المركزية</span>
+          </label>
         </div>
+        <p className="mt-2 text-xs text-muted">
+          تُطبّق هذه الإعدادات محلياً فقط؛ يجب أن يسمح رمز الجهاز المقابل في خادم المزامنة بالنشر أو القراءة أيضاً.
+        </p>
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
           <div className="text-xs text-muted">

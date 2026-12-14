@@ -7,6 +7,28 @@ import { markDirty, notifyDatabaseReplaced } from './mutationSync';
 import { exportSnapshot, saveToStorage } from './persistence';
 import { clearQueryCache } from './queries';
 import { REPLICA_LOCAL_SETTING_PREFIXES } from './constants';
+import { createMainDbFacade, getSystemMainDbTransport, openScratchDb } from '../../mainDbFacade';
+
+/**
+ * Candidate/scratch database for import verification and replica sanitize.
+ * On the main-process backend the copy lives in the main engine (no
+ * whole-database materialization in the renderer); otherwise a throwaway
+ * sql.js Database. Both expose the same run/exec/prepare/export surface.
+ */
+function openScratchCandidate(
+  h: DatabaseManagerInternals,
+  bytes: Uint8Array,
+): Database {
+  const transport = h.mainDbTransport ?? getSystemMainDbTransport();
+  if (!transport) throw new Error('Main-process database transport unavailable.');
+  return createMainDbFacade(transport, openScratchDb(transport, bytes));
+}
+
+function mainTransportOrThrow(h: DatabaseManagerInternals) {
+  const transport = h.mainDbTransport ?? getSystemMainDbTransport();
+  if (!transport) throw new Error('Main-process database transport unavailable.');
+  return transport;
+}
 
 /**
  * Whole-database binary export/import, backup-table extraction for merge
@@ -50,12 +72,16 @@ let replicaSnapshotCache: { seq: number; db: unknown; bytes: Uint8Array } | null
 
 export function exportReplicaSnapshotBytes(host: DatabaseManager): Uint8Array {
   const h = host as unknown as DatabaseManagerInternals;
-  if (!h.SQL) throw new Error('SQL engine not loaded');
   if (replicaSnapshotCache && replicaSnapshotCache.seq === h.mutationSeq && replicaSnapshotCache.db === h.db) {
     return replicaSnapshotCache.bytes;
   }
   const seqAtExport = h.mutationSeq;
-  const copy = new h.SQL.Database(exportDatabaseBytes(host));
+  const copy: Database = h.mainBackend
+    ? openScratchCandidate(h, exportDatabaseBytes(host))
+    : ((): Database => {
+        if (!h.SQL) throw new Error('SQL engine not loaded');
+        return new h.SQL.Database(exportDatabaseBytes(host));
+      })();
   try {
     for (const statement of REPLICA_SANITIZE_SQL) {
       try { copy.run(statement); } catch (error) {
@@ -129,8 +155,12 @@ function restoreLocalRows(db: Database, captured: ReturnType<typeof captureLocal
 
 export function importDatabaseBytes(host: DatabaseManager, bytes: Uint8Array, options: { preserveLocal?: boolean } = {}): void {
   const h = host as unknown as DatabaseManagerInternals;
-  if (!h.SQL) throw new Error('SQL engine not loaded');
-  const candidate = new h.SQL.Database(bytes);
+  const candidate: Database = h.mainBackend
+    ? openScratchCandidate(h, bytes)
+    : ((): Database => {
+        if (!h.SQL) throw new Error('SQL engine not loaded');
+        return new h.SQL.Database(bytes);
+      })();
   try {
     const integrity = candidate.exec('PRAGMA integrity_check')[0]?.values[0]?.[0];
     if (integrity !== 'ok') {
@@ -160,10 +190,20 @@ export function importDatabaseBytes(host: DatabaseManager, bytes: Uint8Array, op
     candidate.close();
     throw error;
   }
-  // Connection-scoped pragmas do not survive an export/import round-trip;
-  // re-apply them or the replacement connection silently loses FK enforcement.
-  applyPerformancePragmas(candidate);
-  h.db = candidate;
+  if (h.mainBackend) {
+    // Candidate was verified/migrated on a scratch copy in the main engine;
+    // the live database now reopens from its bytes in the main process.
+    const transport = mainTransportOrThrow(h);
+    const mergedBytes = candidate.export();
+    candidate.close();
+    const opened = transport.sync({ op: 'open', bytes: mergedBytes }) as { seq?: number } | undefined;
+    h.db = createMainDbFacade(transport, undefined, typeof opened?.seq === 'number' ? opened.seq : 0);
+  } else {
+    // Connection-scoped pragmas do not survive an export/import round-trip;
+    // re-apply them or the replacement connection silently loses FK enforcement.
+    applyPerformancePragmas(candidate);
+    h.db = candidate;
+  }
   h.databaseFacade = null;
   h.databaseFacadeTarget = null;
   clearQueryCache(host);
@@ -183,10 +223,14 @@ export function readImportTablesBinary(host: DatabaseManager, bytes: Uint8Array)
   rows: Array<Record<string, unknown>>;
 }> {
   const h = host as unknown as DatabaseManagerInternals;
-  if (!h.SQL) throw new Error('SQL engine not loaded');
   let candidate: Database | undefined;
   try {
-    const importedDatabase = new h.SQL.Database(bytes) as Database;
+    const importedDatabase: Database = h.mainBackend
+      ? openScratchCandidate(h, bytes)
+      : ((): Database => {
+          if (!h.SQL) throw new Error('SQL engine not loaded');
+          return new h.SQL.Database(bytes) as Database;
+        })();
     candidate = importedDatabase;
     const integrity = importedDatabase.exec('PRAGMA integrity_check')[0]?.values[0]?.[0];
     if (integrity !== 'ok') throw new Error('ملف النسخة الاحتياطية تالف أو غير مكتمل.');
@@ -237,12 +281,16 @@ export function readImportTablesBinary(host: DatabaseManager, bytes: Uint8Array)
 
 export async function importDatabaseBinary(host: DatabaseManager, bytes: Uint8Array): Promise<void> {
   const h = host as unknown as DatabaseManagerInternals;
-  if (!h.SQL) throw new Error('SQL engine not loaded');
   const { runMigrations } = await import('../../migrations');
   clearQueryCache(host);
   let imported: Database | undefined;
   try {
-    const candidate = new h.SQL.Database(bytes);
+    const candidate: Database = h.mainBackend
+      ? openScratchCandidate(h, bytes)
+      : ((): Database => {
+          if (!h.SQL) throw new Error('SQL engine not loaded');
+          return new h.SQL.Database(bytes);
+        })();
     imported = candidate;
     const requiredTables = ['users', 'products', 'system_settings', 'sales_invoices'];
     const tables = candidate.exec("SELECT name FROM sqlite_master WHERE type = 'table'");
@@ -274,7 +322,15 @@ export async function importDatabaseBinary(host: DatabaseManager, bytes: Uint8Ar
   }
 
   if (typeof imported === 'undefined') throw new Error('Backup database was not initialized.');
-  h.db = imported;
+  if (h.mainBackend) {
+    const transport = mainTransportOrThrow(h);
+    const migratedBytes = imported.export();
+    imported.close();
+    const opened = transport.sync({ op: 'open', bytes: migratedBytes }) as { seq?: number } | undefined;
+    h.db = createMainDbFacade(transport, undefined, typeof opened?.seq === 'number' ? opened.seq : 0);
+  } else {
+    h.db = imported;
+  }
   h.databaseFacade = null;
   h.databaseFacadeTarget = null;
   clearQueryCache(host);
@@ -298,9 +354,13 @@ export function inspectDatabaseBinary(host: DatabaseManager, bytes: Uint8Array):
   error?: string;
 } {
   const h = host as unknown as DatabaseManagerInternals;
-  if (!h.SQL) throw new Error('SQL engine not loaded');
   try {
-    const candidate = new h.SQL.Database(bytes);
+    const candidate: Database = h.mainBackend
+      ? openScratchCandidate(h, bytes)
+      : ((): Database => {
+          if (!h.SQL) throw new Error('SQL engine not loaded');
+          return new h.SQL.Database(bytes);
+        })();
     const integrity = String(candidate.exec('PRAGMA integrity_check')[0]?.values[0]?.[0] || 'unknown');
     if (integrity !== 'ok') {
       candidate.close();

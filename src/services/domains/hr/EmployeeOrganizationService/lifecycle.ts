@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
+import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
 import { localDateString } from '../../../../utils/shared/date';
 import { AuthService } from '../../auth/AuthService';
 import { ApprovalService } from '../../approvals/ApprovalService';
@@ -55,6 +56,7 @@ export function finalizeOffboarding(
        WHERE id = ?`,
       [terminationDate, employeeId]
     );
+    new BusinessRecordSyncService(txnDb).capture(txnDb, 'hr_employee', employeeId, 'UPDATE');
     txnDb.run(
       `INSERT INTO employee_lifecycle_events (id, employee_id, event_type, event_date, to_value, notes, actor_id)
        VALUES (?, ?, 'TERMINATION', ?, 'TERMINATED', ?, ?)`,
@@ -98,6 +100,7 @@ export function promoteEmployee(
       [input.newRole || null, input.newRole || null, input.newGradeId || null,
        input.newBaseSalary ?? null, input.employeeId]
     );
+    new BusinessRecordSyncService(txnDb).capture(txnDb, 'hr_employee', input.employeeId, 'UPDATE');
     txnDb.run(
       `INSERT INTO employee_lifecycle_events (id, employee_id, event_type, event_date, from_value, to_value, notes, actor_id)
        VALUES (?, ?, 'PROMOTION', ?, ?, ?, ?, ?)`,

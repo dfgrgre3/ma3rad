@@ -193,7 +193,7 @@ export class PayrollSocialInsuranceService {
     };
   }
 
-  static saveSocialInsuranceRule(input: SocialInsuranceRuleInput, id?: string): SocialInsuranceRule {
+  static async saveSocialInsuranceRule(input: SocialInsuranceRuleInput, id?: string): Promise<SocialInsuranceRule> {
     const actor = this.requireManage();
     const companyId = this.currentCompanyId(actor);
     const name = input.name?.trim();
@@ -236,7 +236,7 @@ export class PayrollSocialInsuranceService {
     }
 
     const ruleId = id || `psi_${uuidv4().replace(/-/g, '').slice(0, 16)}`;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       if (id) {
         db.run(
           `UPDATE payroll_social_insurance_rules SET name = ?, effective_from = ?, effective_to = ?,
@@ -276,7 +276,7 @@ export class PayrollSocialInsuranceService {
     return this.getSocialInsuranceRule(ruleId, companyId)!;
   }
 
-  static deleteSocialInsuranceRule(id: string): void {
+  static async deleteSocialInsuranceRule(id: string): Promise<void> {
     const actor = this.requireManage();
     const companyId = this.currentCompanyId(actor);
     const rule = this.db.query<{ name: string }>(
@@ -284,7 +284,7 @@ export class PayrollSocialInsuranceService {
       [id, companyId]
     )[0];
     if (!rule) throw new Error('قاعدة التأمينات الاجتماعية غير موجودة.');
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run('DELETE FROM payroll_social_insurance_contributions WHERE rule_id = ?', [id]);
       db.run('DELETE FROM payroll_social_insurance_rules WHERE id = ? AND company_id = ?', [id, companyId]);
       db.run(
@@ -434,7 +434,7 @@ export class PayrollSocialInsuranceService {
     };
   }
 
-  static saveEndOfServiceRule(input: EndOfServiceRuleInput, id?: string): EndOfServiceRule {
+  static async saveEndOfServiceRule(input: EndOfServiceRuleInput, id?: string): Promise<EndOfServiceRule> {
     const actor = this.requireManage();
     const companyId = this.currentCompanyId(actor);
     const name = input.name?.trim();
@@ -475,7 +475,7 @@ export class PayrollSocialInsuranceService {
     }
 
     const ruleId = id || `eos_${uuidv4().replace(/-/g, '').slice(0, 16)}`;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       if (id) {
         db.run(
           `UPDATE payroll_end_of_service_rules SET name = ?, system_type = ?, effective_from = ?,
@@ -511,7 +511,7 @@ export class PayrollSocialInsuranceService {
     return this.getEndOfServiceRule(ruleId, companyId)!;
   }
 
-  static deleteEndOfServiceRule(id: string): void {
+  static async deleteEndOfServiceRule(id: string): Promise<void> {
     const actor = this.requireManage();
     const companyId = this.currentCompanyId(actor);
     const rule = this.db.query<{ name: string }>(
@@ -519,7 +519,7 @@ export class PayrollSocialInsuranceService {
       [id, companyId]
     )[0];
     if (!rule) throw new Error('قاعدة نهاية الخدمة غير موجودة.');
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run('DELETE FROM payroll_end_of_service_settlements WHERE rule_id = ?', [id]);
       db.run('DELETE FROM payroll_end_of_service_rules WHERE id = ? AND company_id = ?', [id, companyId]);
       db.run(

@@ -30,10 +30,10 @@ export abstract class ExtrasFixedAssetsBase extends ExtrasChequesBase {
     if (allowed !== null && !allowed.includes(asset.branchId)) throw new Error('ليس لديك صلاحية الوصول إلى هذا الأصل.');
   }
 
-  saveFixedAsset(input: Partial<FixedAsset> & {
+  async saveFixedAsset(input: Partial<FixedAsset> & {
     name: string; purchaseDate: string; purchaseCost: number; paymentType?: string; registerId?: string;
     depreciationMethod?: FixedAsset['depreciationMethod']; decliningRate?: number | null; expectedUnits?: number | null;
-  }): void {
+  }): Promise<void> {
     const actor = this.requireManage();
     if (!input.name.trim()) throw new Error('اسم الأصل مطلوب.');
     if (!Number.isFinite(Number(input.purchaseCost)) || round2(Number(input.purchaseCost)) <= 0) throw new Error('تكلفة الشراء يجب أن تكون أكبر من صفر.');
@@ -105,7 +105,7 @@ export abstract class ExtrasFixedAssetsBase extends ExtrasChequesBase {
       const allowed = this.branchAccess.getAccessibleBranchIds(actor);
       if (!this.db.query('SELECT id FROM branches WHERE id = ? AND is_active = 1', [branchId]).length ||
           (allowed !== null && !allowed.includes(branchId))) throw new Error('الفرع المحدد غير متاح أو خارج نطاق صلاحيتك.');
-      this.db.executeFinancialTransaction((db) => {
+      await this.db.executeDurableTransaction(async (db) => {
         db.run(
           `INSERT INTO fixed_assets (id, code, name, category, purchase_date, purchase_cost, salvage_value,
              useful_life_years, status, location, notes, depreciation_method, declining_rate, expected_units,

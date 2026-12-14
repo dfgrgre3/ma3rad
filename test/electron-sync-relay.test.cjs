@@ -24,7 +24,10 @@ async function setup(maxJournalBytes, journalLimits = {}) {
     ...(maxJournalBytes ? { maxJournalBytes } : {}),
     ...journalLimits,
     clients: [
-      { token: TOKEN_A, tenantId: 'tenant-1', branchId: 'branch-a', deviceId: 'device-a1' },
+      {
+        token: TOKEN_A, tenantId: 'tenant-1', branchId: 'branch-a', deviceId: 'device-a1',
+        canPublishHrData: true,
+      },
       { token: TOKEN_A_DEVICE_2, tenantId: 'tenant-1', branchId: 'branch-a', deviceId: 'device-a2' },
       { token: TOKEN_B, tenantId: 'tenant-1', branchId: 'branch-b', deviceId: 'device-b1' },
       {
@@ -34,6 +37,8 @@ async function setup(maxJournalBytes, journalLimits = {}) {
         deviceId: 'device-hq',
         canReadAllBranches: true,
         canManageSyncPolicies: true,
+        canPublishHrData: true,
+        canReadHrData: true,
       },
       { token: TOKEN_OTHER_TENANT, tenantId: 'tenant-2', branchId: 'branch-c', deviceId: 'device-c1' },
     ],
@@ -116,6 +121,74 @@ test('sync relay authenticates devices and rejects event identity spoofing', asy
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ events: [event('unauthenticated')] }),
+    });
+
+    test('sync relay keeps HR events central-only and requires an authorized publisher', async () => {
+      const context = await setup();
+      try {
+        const hrPolicies = ['hr_employee', 'hr_attendance', 'hr_attendance_period', 'hr_payroll_run'].map((entityType) =>
+          event(`hr-policy-${entityType}`, {
+            branchId: 'head-office',
+            deviceId: 'device-hq',
+            entityType: 'sync_policy',
+            entityId: entityType,
+            operationType: 'UPSERT',
+            dataScope: 'TENANT',
+            payload: {
+              policy: {
+                entityType,
+                enabled: true,
+                outboundEnabled: true,
+                inboundEnabled: true,
+                dataScope: 'TENANT',
+              },
+            },
+          })
+        );
+        const policyResult = await context.hq.pushEvents(hrPolicies);
+        assert.equal(policyResult.acknowledged.length, hrPolicies.length);
+
+        const hrEvent = event('hr-employee-event', {
+          entityType: 'hr_employee',
+          entityId: 'employee-1',
+          payload: { record: { id: 'employee-1', salary: 120000 } },
+        });
+        const published = await context.a.pushEvents([hrEvent]);
+        assert.deepEqual(published, { acknowledged: [hrEvent.eventId], failed: [] });
+        const attendanceEvent = event('hr-attendance-event', {
+          entityType: 'hr_attendance',
+          entityId: 'attendance-1',
+          payload: { record: { id: 'attendance-1', notes: 'private attendance details' } },
+        });
+        const attendancePublished = await context.a.pushEvents([attendanceEvent]);
+        assert.deepEqual(attendancePublished, { acknowledged: [attendanceEvent.eventId], failed: [] });
+
+        const branchPull = await context.b.pullEvents('tenant-1', null, 100);
+        assert.ok(!branchPull.events.some((item) => item.eventId === hrEvent.eventId));
+        assert.ok(!branchPull.events.some((item) => item.eventId === attendanceEvent.eventId));
+        const branchSnapshot = await context.b.pullSnapshot('tenant-1', null, null, 100);
+        assert.ok(!branchSnapshot.events.some((item) => item.eventId === hrEvent.eventId));
+        assert.ok(!branchSnapshot.events.some((item) => item.eventId === attendanceEvent.eventId));
+
+        const centralPull = await context.hq.pullEvents('tenant-1', null, 100);
+        assert.ok(centralPull.events.some((item) => item.eventId === hrEvent.eventId));
+        assert.ok(centralPull.events.some((item) => item.eventId === attendanceEvent.eventId));
+        const centralSnapshot = await context.hq.pullSnapshot('tenant-1', null, null, 100);
+        assert.ok(centralSnapshot.events.some((item) => item.eventId === hrEvent.eventId));
+        assert.ok(centralSnapshot.events.some((item) => item.eventId === attendanceEvent.eventId));
+
+        const denied = await context.b.pushEvents([event('unauthorized-hr-event', {
+          branchId: 'branch-b',
+          deviceId: 'device-b1',
+          entityType: 'hr_payroll_run',
+          entityId: 'payroll-1',
+        })]);
+        assert.equal(denied.acknowledged.length, 0);
+        assert.match(denied.failed[0].error, /authorized publisher/i);
+      } finally {
+        await context.relay.close();
+        await fs.rm(context.directory, { recursive: true, force: true });
+      }
     });
     assert.equal(response.status, 401);
 

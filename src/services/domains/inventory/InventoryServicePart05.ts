@@ -5,7 +5,7 @@ import { baseQuantityAsM2 } from '../../../utils/products/uom';
 import { InventoryWarehouseLocationService } from './InventoryWarehouseLocationService';
 
 export class InventoryServicePart05 extends InventoryWarehouseLocationService {
-public assignProductLocation(locationId: string, productId: string, quantityM2: number): void {
+public async assignProductLocation(locationId: string, productId: string, quantityM2: number): Promise<void> {
     this.assertInventoryModuleEnabled();
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.inventory.hub.adjust');
@@ -27,7 +27,7 @@ public assignProductLocation(locationId: string, productId: string, quantityM2: 
     `, [productId])[0];
     if (!prod) throw new Error('المنتج غير موجود.');
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       const current = txDb.query<{ id: string; quantityM2: number }>(`
         SELECT id, quantity_m2 AS quantityM2
         FROM product_location_stock WHERE location_id = ? AND product_id = ?

@@ -376,7 +376,7 @@ export class SubcontractingModule {
 
   // ── كتابة ─────────────────────────────────────────────────────────────────
 
-  public createSubcontract(input: CreateSubcontractDTO): Subcontract {
+  public async createSubcontract(input: CreateSubcontractDTO): Promise<Subcontract> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(WRITE_PERMS);
 
@@ -417,7 +417,7 @@ export class SubcontractingModule {
     const id = `sub_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
 
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       const contractNumber = this.nextContractNumber(db);
       db.run(
         `INSERT INTO manufacturing_subcontracts
@@ -443,7 +443,7 @@ export class SubcontractingModule {
     return this.requireContract(id);
   }
 
-  public updateSubcontract(id: string, input: UpdateSubcontractDTO): Subcontract {
+  public async updateSubcontract(id: string, input: UpdateSubcontractDTO): Promise<Subcontract> {
     this.ctx.guardWrites();
     this.ctx.requireAny(WRITE_PERMS);
     const current = this.requireContract(id);
@@ -499,7 +499,7 @@ export class SubcontractingModule {
     const materials = input.materials !== undefined ? this.normalizeMaterials(input.materials) : null;
     const now = new Date().toISOString();
 
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       updates.push('version = version + 1');
       updates.push('updated_at = ?');
       params.push(now);
@@ -676,9 +676,9 @@ export class SubcontractingModule {
     }
     const warehouseId = input.warehouseId?.trim();
     if (!warehouseId) throw new Error('يجب اختيار المخزن الذي سيتم الصرف منه.');
-    const warehouse = this.ctx.db.query<{ id: string }>(
+    const warehouse = (await this.ctx.db.queryAsync<{ id: string }>(
       'SELECT id FROM warehouses WHERE id = ?', [warehouseId]
-    )[0];
+    ))[0];
     if (!warehouse) throw new Error('المخزن المحدد غير موجود.');
 
     // البنود: الممرّرة صراحةً، وإلا مواد العقد، وإلا منتج العقد بكمية الإرسال.
@@ -690,7 +690,7 @@ export class SubcontractingModule {
         note: item.note ?? null,
       }));
     } else {
-      const materialRows = this.ctx.db.query<{ productId: string; quantitySent: number; note: string | null }>(
+      const materialRows = await this.ctx.db.queryAsync<{ productId: string; quantitySent: number; note: string | null }>(
         `SELECT product_id AS productId, quantity_sent AS quantitySent, note
          FROM manufacturing_subcontract_materials
          WHERE subcontract_id = ? AND quantity_sent > 0
@@ -702,15 +702,15 @@ export class SubcontractingModule {
         : [{ productId: current.productId, quantityM2: Number(current.quantitySent), note: null }];
     }
 
-    const items = source.map((item) => {
+    const items = await Promise.all(source.map(async (item) => {
       if (!item.productId) throw new Error('يجب تحديد الصنف المصروف.');
       const quantityM2 = Number(item.quantityM2);
       if (!Number.isFinite(quantityM2) || quantityM2 <= 0) {
         throw new Error('كمية الصنف المصروف يجب أن تكون أكبر من صفر.');
       }
-      const product = this.ctx.db.query<{ name: string; sku: string | null }>(
+      const product = (await this.ctx.db.queryAsync<{ name: string; sku: string | null }>(
         'SELECT name, sku FROM products WHERE id = ?', [item.productId]
-      )[0];
+      ))[0];
       if (!product) throw new Error('الصنف المحدد في بنود الصرف غير موجود.');
       return {
         productId: item.productId,
@@ -719,7 +719,7 @@ export class SubcontractingModule {
         quantityM2,
         notes: item.note?.trim() || undefined,
       };
-    });
+    }));
 
     const supplierName = current.supplierName || current.supplierId;
     const issue = await new MaterialIssueService().createIssue({
@@ -732,7 +732,7 @@ export class SubcontractingModule {
     });
 
     const now = new Date().toISOString();
-    this.ctx.db.run(
+    await this.ctx.db.runAsync(
       `UPDATE manufacturing_subcontracts
        SET material_issue_id = ?, version = version + 1, updated_at = ?
        WHERE id = ?`,
@@ -763,7 +763,7 @@ export class SubcontractingModule {
     await new MaterialIssueService().postIssue(materialIssueId);
 
     const now = new Date().toISOString();
-    this.ctx.db.run(
+    await this.ctx.db.runAsync(
       `UPDATE manufacturing_subcontracts
        SET version = version + 1, updated_at = ?
        WHERE id = ?`,
@@ -789,7 +789,7 @@ export class SubcontractingModule {
     await new MaterialIssueService().approveIssue(materialIssueId);
 
     const now = new Date().toISOString();
-    this.ctx.db.run(
+    await this.ctx.db.runAsync(
       `UPDATE manufacturing_subcontracts
        SET version = version + 1, updated_at = ?
        WHERE id = ?`,

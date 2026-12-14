@@ -12,9 +12,12 @@ import { EventValidator } from '../src/sync/EventValidator.ts';
 import { PullChangesService, EventDispatcher } from '../src/sync/PullChangesService.ts';
 import { PushChangesService } from '../src/sync/PushChangesService.ts';
 import { SyncWorker } from '../src/sync/SyncWorker.ts';
+import { InventorySyncService } from '../src/sync/InventorySyncService.ts';
 import { MasterDataSyncService } from '../src/sync/MasterDataSyncService.ts';
 import { SUPPORTED_SYNC_ENTITY_TYPES, SyncPolicyService } from '../src/sync/SyncPolicyService.ts';
 import { BusinessRecordSyncService } from '../src/sync/BusinessRecordSyncService.ts';
+import { SyncStatusService } from '../src/sync/SyncStatusService.ts';
+import { getAttendanceRow, recalculate } from '../src/services/domains/hr/AttendanceService/core.ts';
 import { MIGRATIONS } from '../src/database/migrations/index.ts';
 import type { SyncEvent } from '../src/types/sync/index.ts';
 import { NavigationService } from '../src/services/domains/config/NavigationService.ts';
@@ -48,6 +51,197 @@ test('sync foundation: tables exist after migration', async () => {
   for (const tbl of ['sync_outbox', 'sync_inbox']) {
     const columns = manager.query<{ name: string }>(`PRAGMA table_info(${tbl})`);
     assert.ok(columns.some((column) => column.name === 'data_scope'), `${tbl} should store data scope`);
+  }
+});
+
+test('sync status: branch metrics use latest tenant projections inside 30 days', async () => {
+  const manager = await boot();
+  const tenantId = `metrics-${uuidv4()}`;
+  const otherTenantId = `metrics-other-${uuidv4()}`;
+  const branchId = `metrics-branch-${uuidv4()}`;
+  const oldBranchId = `metrics-old-${uuidv4()}`;
+  const unverifiedBranchId = `metrics-unverified-${uuidv4()}`;
+  const otherBranchId = `metrics-other-branch-${uuidv4()}`;
+  const now = new Date('2026-12-14T12:00:00.000Z');
+
+  manager.run(
+    `INSERT OR REPLACE INTO sync_branches
+      (branch_id, tenant_id, name, status, is_verified, last_contact_at, last_sync_at)
+     VALUES (?, ?, 'فرع الاختبار', 'ACTIVE', 1, NULL, NULL),
+            (?, ?, 'فرع قديم', 'ACTIVE', 1, NULL, NULL)`,
+    [branchId, tenantId, oldBranchId, tenantId]
+  );
+  manager.run(
+    `INSERT OR REPLACE INTO sync_branches
+             (branch_id, tenant_id, name, status, is_verified, last_contact_at, last_sync_at)
+            VALUES (?, ?, 'فرع غير موثّق', 'ACTIVE', 0, NULL, NULL),
+                   (?, ?, 'فرع مستأجر آخر', 'ACTIVE', 1, NULL, NULL)`,
+    [unverifiedBranchId, tenantId, otherBranchId, otherTenantId]
+  );
+
+  const insertProjection = (
+    tenant: string,
+    branch: string,
+    entityType: string,
+    entityId: string,
+    header: Record<string, unknown>,
+    updatedAt: string,
+    entityVersion = 1
+  ) => {
+    manager.run(
+      `INSERT OR REPLACE INTO sync_remote_entities
+        (tenant_id, source_branch_id, entity_type, entity_id, entity_version, latest_event_id, payload, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        tenant,
+        branch,
+        entityType,
+        entityId,
+        entityVersion,
+        `event-${entityId}`,
+        JSON.stringify({ record: { id: entityId, entityType, header, lines: [] } }),
+        updatedAt,
+      ]
+    );
+  };
+
+  SyncPolicyService.configureIdentity({
+    tenantId,
+    branchId: 'head-office',
+    deviceId: 'metrics-device',
+  });
+  try {
+    insertProjection(tenantId, branchId, 'sales_invoice', 'sale-1',
+      { date: '2026-12-10', total_amount: 12345, returned_amount: 345 }, '2026-12-10T10:00:00.000Z');
+    insertProjection(tenantId, branchId, 'sales_invoice', 'sale-1',
+      { date: '2026-12-10', total_amount: 12345, returned_amount: 345 }, '2026-12-10T10:00:00.000Z', 2);
+    insertProjection(tenantId, branchId, 'sales_invoice', 'pending-sale',
+      { date: '2026-12-12', total_amount: 999999 }, '2026-12-12T10:00:00.000Z');
+    insertProjection(tenantId, branchId, 'sales_return', 'return-1',
+      { date: '2026-12-11', total_amount: 450 }, '2026-12-11T10:00:00.000Z');
+    insertProjection(tenantId, branchId, 'purchase_invoice', 'purchase-1',
+      { date: '2026-12-09', total_amount: 20001 }, '2026-12-09T10:00:00.000Z');
+    insertProjection(tenantId, branchId, 'customer_payment', 'receipt-1',
+      { date: '2026-12-08', amount: 5001 }, '2026-12-08T10:00:00.000Z');
+    insertProjection(tenantId, branchId, 'supplier_payment', 'payment-1',
+      { date: '2026-12-07', amount: 7002 }, '2026-12-07T10:00:00.000Z');
+    insertProjection(tenantId, branchId, 'stock_transfer', 'transfer-1',
+      { date: '2026-12-06', total_quantity_m2: 12.5 }, '2026-12-06T10:00:00.000Z');
+    insertProjection(tenantId, branchId, 'expense', 'expense-1',
+      { date: '2026-12-05', amount: 801 }, '2026-12-05T10:00:00.000Z');
+    insertProjection(tenantId, unverifiedBranchId, 'expense', 'unverified-expense',
+      { date: '2026-12-05', amount: 55555 }, '2026-12-05T10:00:00.000Z');
+
+    insertProjection(tenantId, oldBranchId, 'sales_invoice', 'old-sale',
+      { date: '2026-11-01', total_amount: 999999, returned_amount: 0 }, '2026-11-01T10:00:00.000Z');
+    insertProjection(tenantId, branchId, 'sales_return', 'old-return',
+      { date: '2026-11-01', total_amount: 888888 }, '2026-11-01T10:00:00.000Z');
+    insertProjection(otherTenantId, branchId, 'sales_invoice', 'other-sale',
+      { date: '2026-12-12', total_amount: 888888, returned_amount: 0 }, '2026-12-12T10:00:00.000Z');
+
+    manager.run(
+      `INSERT INTO sync_pending_changes
+        (id, tenant_id, branch_id, entity_type, entity_id, operation_type, entity_version,
+         data_scope, payload, title, status, requested_by)
+       VALUES (?, ?, ?, 'sales_invoice', 'pending-sale', 'UPDATE', 1, 'TENANT', '{}',
+               'اعتماد مطلوب', 'PENDING', 'metrics-user')`,
+      [`pending-${uuidv4()}`, tenantId, branchId]
+    );
+    manager.run(
+      `INSERT OR REPLACE INTO sync_devices
+        (device_id, branch_id, tenant_id, status, is_verified)
+       VALUES (?, ?, ?, 'ACTIVE', 1), (?, ?, ?, 'ACTIVE', 1)`,
+      [
+        `device-${uuidv4()}`, branchId, tenantId,
+        `device-${uuidv4()}`, otherBranchId, otherTenantId,
+      ]
+    );
+
+    const metrics = new SyncStatusService(manager).branchMetrics(now);
+    const branch = metrics.find((row) => row.branchId === branchId);
+    assert.ok(branch);
+    assert.equal(branch.name, 'فرع الاختبار');
+    assert.equal(branch.sales.count, 1);
+    assert.equal(branch.sales.totalAmountMinor, 12345);
+    assert.equal(branch.salesReturns.count, 1);
+    assert.equal(branch.salesReturns.amountMinor, 450);
+    assert.equal(branch.sales.netAmountMinor, 11895);
+    assert.equal(branch.purchases.totalAmountMinor, 20001);
+    assert.equal(branch.customerReceipts.amountMinor, 5001);
+    assert.equal(branch.supplierPayments.amountMinor, 7002);
+    assert.equal(branch.stockTransfers.count, 1);
+    assert.equal(branch.stockTransfers.quantityM2, 12.5);
+    assert.equal(branch.expenses.amountMinor, 801);
+    assert.equal(branch.authorizedSnapshotCount, 7);
+    assert.equal(branch.excludedPendingCount, 1);
+    assert.equal(branch.pendingApprovalCount, 1);
+    assert.equal(branch.branchVerified, true);
+    assert.equal(branch.latestProjectionAt, '2026-12-11T10:00:00.000Z');
+    const oldBranch = metrics.find((row) => row.branchId === oldBranchId);
+    assert.ok(oldBranch);
+    assert.equal(oldBranch.sales.count, 0);
+    assert.equal(oldBranch.sales.netAmountMinor, 0);
+    assert.equal(oldBranch.latestProjectionAt, null);
+    const unverifiedBranch = metrics.find((row) => row.branchId === unverifiedBranchId);
+    assert.ok(unverifiedBranch);
+    assert.equal(unverifiedBranch.branchVerified, false);
+    assert.equal(unverifiedBranch.excludedUnverifiedCount, 1);
+    assert.equal(unverifiedBranch.expenses.count, 0);
+    assert.equal(metrics.some((row) => row.branchId === otherBranchId), false);
+
+    const status = new SyncStatusService(manager).overview();
+    assert.equal(status.branches.some((row) => row.branchId === otherBranchId), false);
+    const statusBranch = status.branches.find((row) => row.branchId === branchId);
+    assert.ok(statusBranch);
+    assert.equal(statusBranch.deviceCount, 1);
+    assert.equal(statusBranch.pendingChanges, 1);
+  } finally {
+    manager.run('DELETE FROM sync_remote_entities WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_remote_entities WHERE tenant_id=?', [otherTenantId]);
+    manager.run('DELETE FROM sync_remote_records WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_remote_records WHERE tenant_id=?', [otherTenantId]);
+    manager.run('DELETE FROM sync_pending_changes WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_devices WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_devices WHERE tenant_id=?', [otherTenantId]);
+    manager.run(
+      'DELETE FROM sync_branches WHERE branch_id IN (?, ?, ?, ?)',
+      [branchId, oldBranchId, unverifiedBranchId, otherBranchId]
+    );
+    SyncPolicyService.configureIdentity(null);
+  }
+});
+
+test('legacy inventory sync defers incoming ledger records instead of applying them to a branch', async () => {
+  const manager = await boot();
+  const engine = new SyncEngine();
+  const service = new InventorySyncService(engine);
+  service.init();
+  const branchId = `branch-${uuidv4()}`;
+  const tenantId = `tenant-${uuidv4()}`;
+  const cases = [
+    { entityType: 'inventory_transaction', table: 'inventory_transactions' },
+    { entityType: 'stock_transfer', table: 'stock_transfers' },
+    { entityType: 'stock_adjustment', table: 'stock_adjustments' },
+  ] as const;
+
+  for (const { entityType, table } of cases) {
+    const entityId = `remote-${uuidv4()}`;
+    const event: SyncEvent = {
+      eventId: uuidv4(),
+      tenantId,
+      branchId,
+      deviceId: `device-${uuidv4()}`,
+      entityType,
+      entityId,
+      operationType: 'CREATE',
+      entityVersion: 1,
+      schemaVersion: 1,
+      dataScope: 'BRANCH',
+      payload: { id: entityId, type: 'REMOTE' },
+      createdAt: new Date().toISOString(),
+    };
+    assert.equal(await engine.dispatcher.dispatch(event), 'DEFERRED');
+    assert.equal(manager.query(`SELECT id FROM ${table} WHERE id = ?`, [entityId]).length, 0);
   }
 });
 
@@ -253,6 +447,65 @@ test('sync migrations: expense records satisfy remote projection constraints', a
   }
 });
 
+test('sync migrations: central HR records expand remote constraints without losing existing projections', async () => {
+  const SQL = await (globalThis as any).initSqlJs();
+  const legacyDb = new SQL.Database();
+  try {
+    legacyDb.exec(`
+      CREATE TABLE sync_remote_records (
+        event_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_branch_id TEXT NOT NULL,
+        entity_type TEXT NOT NULL CHECK(entity_type IN ('sales_invoice','sales_return','purchase_invoice','purchase_return','customer_payment','supplier_payment','stock_transfer','expense')),
+        entity_id TEXT NOT NULL, entity_version INTEGER NOT NULL, payload TEXT NOT NULL,
+        received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX idx_sync_remote_records_scope
+        ON sync_remote_records(tenant_id, entity_type, source_branch_id, received_at);
+      CREATE TABLE sync_remote_entities (
+        tenant_id TEXT NOT NULL, source_branch_id TEXT NOT NULL,
+        entity_type TEXT NOT NULL CHECK(entity_type IN ('sales_invoice','sales_return','purchase_invoice','purchase_return','customer_payment','supplier_payment','stock_transfer','expense')),
+        entity_id TEXT NOT NULL, entity_version INTEGER NOT NULL, latest_event_id TEXT NOT NULL,
+        payload TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (tenant_id, source_branch_id, entity_type, entity_id)
+      );
+      CREATE INDEX idx_sync_remote_entities_type
+        ON sync_remote_entities(tenant_id, entity_type, source_branch_id, updated_at);
+      INSERT INTO sync_remote_records
+        (event_id, tenant_id, source_branch_id, entity_type, entity_id, entity_version, payload)
+      VALUES ('existing-event', 'tenant', 'branch', 'expense', 'expense', 1, '{}');
+    `);
+
+    const migration = MIGRATIONS.find((item) => item.id === '429_central_hr_sync_projections');
+    assert.ok(migration);
+    migration.up(legacyDb);
+
+    for (const table of ['sync_remote_records', 'sync_remote_entities']) {
+      const createSql = legacyDb.exec(
+        `SELECT sql FROM sqlite_master WHERE type='table' AND name='${table}'`
+      )[0].values[0][0] as string;
+      assert.match(createSql, /'hr_employee'/);
+      assert.match(createSql, /'hr_attendance'/);
+      assert.match(createSql, /'hr_attendance_period'/);
+      assert.match(createSql, /'hr_payroll_run'/);
+    }
+    assert.equal(
+      legacyDb.exec("SELECT event_id FROM sync_remote_records WHERE event_id='existing-event'")[0].values.length,
+      1
+    );
+    legacyDb.run(
+      `INSERT INTO sync_remote_records
+        (event_id, tenant_id, source_branch_id, entity_type, entity_id, entity_version, payload)
+       VALUES ('hr-event', 'tenant', 'head-office', 'hr_employee', 'employee', 1, '{}')`
+    );
+    legacyDb.run(
+      `INSERT INTO sync_remote_entities
+        (tenant_id, source_branch_id, entity_type, entity_id, entity_version, latest_event_id, payload)
+       VALUES ('tenant', 'head-office', 'hr_employee', 'employee', 1, 'hr-event', '{}')`
+    );
+  } finally {
+    legacyDb.close();
+  }
+});
+
 test('business record sync: expense deletion publishes and receives a tombstone', async () => {
   const manager = await boot();
   const identity = {
@@ -317,6 +570,142 @@ test('business record sync: expense deletion publishes and receives a tombstone'
     });
     acknowledgeTenantOutbox(manager, identity.tenantId);
     MasterDataSyncService.configure(null);
+  }
+});
+
+test('business record sync: HR snapshots are centrally permission-gated and never applied to branch projections', async () => {
+  const manager = await boot();
+  const tenantId = `central-hr-${uuidv4()}`;
+  const branchId = `hr-branch-${uuidv4()}`;
+  const employeeId = `hr-employee-${uuidv4()}`;
+  const attendanceId = `hr-attendance-${uuidv4()}`;
+  const policies = new SyncPolicyService(manager);
+  const records = new BusinessRecordSyncService(manager);
+  const outbox = new OutboxRepository(manager);
+  const previousPolicy = policies.get('hr_employee');
+  const previousAttendancePolicy = policies.get('hr_attendance');
+
+  try {
+    MasterDataSyncService.configure({
+      tenantId,
+      branchId,
+      deviceId: `hr-device-${uuidv4()}`,
+      canManagePolicies: true,
+      canPublishHrData: true,
+      canReadHrData: true,
+    });
+    policies.update({
+      entityType: 'hr_employee',
+      enabled: true,
+      outboundEnabled: true,
+      inboundEnabled: true,
+      dataScope: 'TENANT',
+    });
+    policies.update({
+      entityType: 'hr_attendance',
+      enabled: true,
+      outboundEnabled: true,
+      inboundEnabled: true,
+      dataScope: 'TENANT',
+    });
+    manager.run(
+      `INSERT INTO employees (id, code, full_name, phone, job_title, hired_at, national_id, base_salary)
+       VALUES (?, ?, 'Central HR Employee', '5550100', 'Manager', '2025-01-01', 'NID-CENTRAL-1', 1234500)`,
+      [employeeId, `EH-${uuidv4().slice(0, 8)}`],
+    );
+    manager.run(
+      `INSERT INTO attendance (id, employee_id, date, status, source, notes)
+       VALUES (?, ?, '2025-02-01', 'PRESENT', 'MANUAL', 'Central attendance detail')`,
+      [attendanceId, employeeId],
+    );
+
+    const eventId = records.capture(manager, 'hr_employee', employeeId, 'CREATE');
+    const attendanceRow = getAttendanceRow(manager, employeeId, '2025-02-01');
+    assert.ok(attendanceRow);
+    recalculate(manager, attendanceRow);
+    const attendanceEventId = manager.query<{ eventId: string }>(
+      `SELECT event_id AS eventId FROM sync_outbox
+       WHERE tenant_id=? AND entity_type='hr_attendance' AND entity_id=?`,
+      [tenantId, attendanceId],
+    )[0]?.eventId;
+    assert.ok(eventId);
+    assert.ok(attendanceEventId);
+    const event = outbox.getById(eventId!);
+    const attendanceEvent = outbox.getById(attendanceEventId!);
+    assert.equal((event?.payload as any).record.header.national_id, 'NID-CENTRAL-1');
+    assert.equal((event?.payload as any).record.header.base_salary, 1234500);
+    assert.equal((attendanceEvent?.payload as any).record.header.notes, 'Central attendance detail');
+
+    const dispatcher = new EventDispatcher();
+    records.registerHandler(dispatcher);
+    MasterDataSyncService.configure({ tenantId, branchId, deviceId: `branch-reader-${uuidv4()}` });
+    assert.equal(await dispatcher.dispatch({ ...event!, eventId: `branch-${eventId}` }), 'DEFERRED');
+    assert.equal(await dispatcher.dispatch({ ...attendanceEvent!, eventId: `branch-${attendanceEventId}` }), 'DEFERRED');
+    assert.equal(manager.query(
+      `SELECT event_id FROM sync_remote_records WHERE tenant_id=? AND entity_id=?`,
+      [tenantId, employeeId],
+    ).length, 0);
+    assert.equal(manager.query(
+      `SELECT event_id FROM sync_remote_records WHERE tenant_id=? AND entity_id=?`,
+      [tenantId, attendanceId],
+    ).length, 0);
+
+    MasterDataSyncService.configure({
+      tenantId,
+      branchId: 'head-office',
+      deviceId: `central-reader-${uuidv4()}`,
+      canReadHrData: true,
+    });
+    await dispatcher.dispatch({ ...event!, eventId: `central-${eventId}` });
+    await dispatcher.dispatch({ ...attendanceEvent!, eventId: `central-${attendanceEventId}` });
+    assert.equal(manager.query(
+      `SELECT event_id FROM sync_remote_records WHERE tenant_id=? AND entity_id=?`,
+      [tenantId, employeeId],
+    ).length, 1);
+    assert.equal(manager.query(
+      `SELECT event_id FROM sync_remote_records WHERE tenant_id=? AND entity_id=?`,
+      [tenantId, attendanceId],
+    ).length, 1);
+    assert.equal(records.listRemoteRecords().some((row) => row.entityType === 'hr_employee'), true);
+    assert.equal(records.listRemoteRecords().some((row) => row.entityType === 'hr_attendance'), true);
+
+    assert.throws(() => policies.update({
+      entityType: 'hr_employee',
+      enabled: true,
+      outboundEnabled: true,
+      inboundEnabled: true,
+      dataScope: 'BRANCH',
+    }), /tenant scope/i);
+  } finally {
+    MasterDataSyncService.configure({
+      tenantId,
+      branchId: 'head-office',
+      deviceId: `hr-policy-manager-${uuidv4()}`,
+      canManagePolicies: true,
+      canPublishHrData: true,
+      canReadHrData: true,
+    });
+    policies.update({
+      entityType: 'hr_employee',
+      enabled: previousPolicy.enabled,
+      outboundEnabled: previousPolicy.outboundEnabled,
+      inboundEnabled: previousPolicy.inboundEnabled,
+      dataScope: 'TENANT',
+    });
+    policies.update({
+      entityType: 'hr_attendance',
+      enabled: previousAttendancePolicy.enabled,
+      outboundEnabled: previousAttendancePolicy.outboundEnabled,
+      inboundEnabled: previousAttendancePolicy.inboundEnabled,
+      dataScope: 'TENANT',
+    });
+    MasterDataSyncService.configure(null);
+    manager.run('DELETE FROM sync_remote_records WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_remote_entities WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_entity_versions WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_outbox WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM attendance WHERE id=?', [attendanceId]);
+    manager.run('DELETE FROM employees WHERE id=?', [employeeId]);
   }
 });
 
@@ -440,8 +829,8 @@ test('business document sync: captures snapshots and receives them without apply
       transaction.run(
         `INSERT INTO sales_returns
           (id, return_number, original_invoice_id, original_invoice_number, customer_id,
-           warehouse_id, date, total_amount, reason, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, '2026-01-03', 20, 'sync test', 'usr_admin')`,
+           warehouse_id, date, total_amount, return_tax_amount, reason, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, '2026-01-03', 20, 3, 'sync test', 'usr_admin')`,
         [returnId, `RETURN-${uuidv4().slice(0, 8)}`, invoiceId, invoiceNumber, customerId, warehouseId]
       );
       transaction.run(
@@ -455,6 +844,7 @@ test('business document sync: captures snapshots and receives them without apply
     });
     assert.equal(outbox.getById(returnEventId)?.entityType, 'sales_return');
     assert.equal((outbox.getById(returnEventId)?.payload as any).record.lines.length, 1);
+    assert.equal((outbox.getById(returnEventId)?.payload as any).record.header.returnTaxAmount, 3);
     let returnedInvoiceEventId = '';
     manager.executeTransaction((transaction) => {
       transaction.run('UPDATE sales_invoices SET returned_amount=20 WHERE id=?', [invoiceId]);
@@ -910,6 +1300,169 @@ test('master data sync: captures tombstones and applies or resolves incoming rec
   }
 });
 
+test('publication rollback restores branch preimages and holds records changed after publication', async () => {
+  const manager = await boot();
+  const tenantId = `rollback-tenant-${uuidv4()}`;
+  const branchId = `rollback-branch-${uuidv4()}`;
+  const deviceId = `rollback-device-${uuidv4()}`;
+  const publicationId = `pub_${uuidv4()}`;
+  const restoreId = `rollback-restore-${uuidv4()}`;
+  const conflictId = `rollback-conflict-${uuidv4()}`;
+  const policyService = new SyncPolicyService(manager);
+  const previousPolicies = {
+    category: policyService.get('category'),
+    sales_invoice: policyService.get('sales_invoice'),
+  };
+  MasterDataSyncService.configure({
+    tenantId, branchId: 'head-office', deviceId: `hq-${deviceId}`, canManagePolicies: true,
+  });
+  policyService.update({
+    entityType: 'category', enabled: true, outboundEnabled: true, inboundEnabled: true, dataScope: 'TENANT',
+  });
+  acknowledgeTenantOutbox(manager, tenantId);
+  policyService.update({
+    entityType: 'sales_invoice', enabled: true, outboundEnabled: true, inboundEnabled: true, dataScope: 'TENANT',
+  });
+  acknowledgeTenantOutbox(manager, tenantId);
+  MasterDataSyncService.configure({ tenantId, branchId, deviceId, canManagePolicies: false });
+
+  const originalRestoreName = `Before ${restoreId}`;
+  const originalConflictName = `Before ${conflictId}`;
+  manager.run('INSERT INTO categories (id, name) VALUES (?, ?)', [restoreId, originalRestoreName]);
+  manager.run('INSERT INTO categories (id, name) VALUES (?, ?)', [conflictId, originalConflictName]);
+  for (const entityId of [restoreId, conflictId]) {
+    manager.run(
+      `INSERT INTO sync_entity_versions
+        (tenant_id, entity_type, entity_id, entity_version, source_branch_id)
+       VALUES (?, 'category', ?, 1, ?)`,
+      [tenantId, entityId, branchId]
+    );
+  }
+
+  const service = new MasterDataSyncService(manager);
+  const dispatcher = new EventDispatcher();
+  service.registerHandlers(dispatcher);
+  const pull = new PullChangesService(new InboxRepository(manager), new EventValidator(), dispatcher);
+  const publicationEvents: SyncEvent[] = [restoreId, conflictId].map((entityId) => ({
+    eventId: uuidv4(),
+    tenantId,
+    branchId: 'head-office',
+    deviceId: 'head-office-device',
+    entityType: 'category',
+    entityId,
+    operationType: 'UPDATE',
+    entityVersion: 2,
+    schemaVersion: 1,
+    dataScope: 'TENANT',
+    payload: {
+      row: { id: entityId, name: `Published ${entityId}`, parent_id: null, description: null },
+      __syncPublicationId: publicationId,
+    },
+    createdAt: new Date().toISOString(),
+  }));
+  const projectionId = `rollback-invoice-${uuidv4()}`;
+  publicationEvents.push({
+    eventId: uuidv4(),
+    tenantId,
+    branchId: 'head-office',
+    deviceId: 'head-office-device',
+    entityType: 'sales_invoice',
+    entityId: projectionId,
+    operationType: 'CREATE',
+    entityVersion: 1,
+    schemaVersion: 1,
+    dataScope: 'TENANT',
+    payload: {
+      record: {
+        entityType: 'sales_invoice',
+        id: projectionId,
+        header: { id: projectionId, invoiceNumber: projectionId, date: '2026-12-14', totalAmount: 123 },
+        lines: [],
+      },
+      __syncPublicationId: publicationId,
+    },
+    createdAt: new Date().toISOString(),
+  });
+  try {
+    const publicationResult = await pull.applyIncoming(publicationEvents);
+    assert.deepEqual(
+      publicationResult,
+      { applied: 3, duplicates: 0, failed: 0 },
+      JSON.stringify(manager.query(
+        'SELECT event_id, entity_type, status, error FROM sync_inbox WHERE tenant_id=?',
+        [tenantId]
+      ))
+    );
+    manager.run('UPDATE categories SET name=? WHERE id=?', [`Edited after ${conflictId}`, conflictId]);
+    manager.run(
+      `UPDATE sync_entity_versions SET entity_version=3, source_branch_id=?
+       WHERE tenant_id=? AND entity_type='category' AND entity_id=?`,
+      [branchId, tenantId, conflictId]
+    );
+
+    const rollbackEvent: SyncEvent = {
+      eventId: uuidv4(),
+      tenantId,
+      branchId: 'head-office',
+      deviceId: 'head-office-device',
+      entityType: 'sync_policy',
+      entityId: `rollback:${publicationId}`,
+      operationType: 'UPSERT',
+      entityVersion: 1,
+      schemaVersion: 1,
+      dataScope: 'TENANT',
+      payload: { publicationRollback: { publicationId } },
+      createdAt: new Date().toISOString(),
+    };
+    assert.deepEqual(await pull.applyIncoming([rollbackEvent]), { applied: 1, duplicates: 0, failed: 0 });
+
+    assert.equal(
+      manager.query<{ name: string }>('SELECT name FROM categories WHERE id=?', [restoreId])[0]?.name,
+      originalRestoreName
+    );
+    assert.equal(
+      manager.query<{ name: string }>('SELECT name FROM categories WHERE id=?', [conflictId])[0]?.name,
+      `Edited after ${conflictId}`
+    );
+    assert.equal(manager.query(
+      'SELECT entity_id FROM sync_remote_entities WHERE tenant_id=? AND entity_id=?',
+      [tenantId, projectionId]
+    ).length, 0);
+    assert.equal(manager.query(
+      `SELECT id FROM sync_conflicts WHERE tenant_id=? AND entity_id=? AND status='OPEN'`,
+      [tenantId, conflictId]
+    ).length, 1);
+    assert.equal(manager.query(
+      `SELECT publication_id FROM sync_publication_runs
+       WHERE tenant_id=? AND branch_id=? AND status='ROLLED_BACK'`,
+      [tenantId, branchId]
+    )[0]?.publication_id, publicationId);
+  } finally {
+    MasterDataSyncService.configure({ tenantId, branchId: 'head-office', deviceId: `hq-${deviceId}`, canManagePolicies: true });
+    for (const [entityType, previousPolicy] of Object.entries(previousPolicies)) {
+      manager.run(
+        `UPDATE sync_entity_policies SET enabled=?, outbound_enabled=?, inbound_enabled=?, data_scope=?,
+           managed_by_head_office=?, updated_at=CURRENT_TIMESTAMP WHERE entity_type=?`,
+        [
+          Number(previousPolicy.enabled), Number(previousPolicy.outboundEnabled), Number(previousPolicy.inboundEnabled),
+          previousPolicy.dataScope, Number(previousPolicy.managedByHeadOffice), entityType,
+        ]
+      );
+    }
+    manager.run('DELETE FROM categories WHERE id IN (?, ?)', [restoreId, conflictId]);
+    manager.run('DELETE FROM sync_remote_entities WHERE tenant_id=? AND entity_id=?', [tenantId, projectionId]);
+    manager.run('DELETE FROM sync_remote_records WHERE tenant_id=? AND entity_id=?', [tenantId, projectionId]);
+    manager.run('DELETE FROM sync_conflicts WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_publication_preimages WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_publication_runs WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_publication_rollback_conflicts WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_entity_versions WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_inbox WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_outbox WHERE tenant_id=?', [tenantId]);
+    MasterDataSyncService.configure(null);
+  }
+});
+
 test('master data bootstrap: publishes existing records in resumable bounded batches', async () => {
   const manager = await boot();
   const identity = {
@@ -917,12 +1470,32 @@ test('master data bootstrap: publishes existing records in resumable bounded bat
     branchId: `bootstrap-branch-${uuidv4()}`,
     deviceId: `bootstrap-device-${uuidv4()}`,
     canManagePolicies: true,
+    canPublishHrData: true,
   };
   MasterDataSyncService.configure(identity);
+  MasterDataSyncService.configureSnapshotProvider(async (label) => ({ ok: true, path: `test-backup:${label}` }));
   const policyService = new SyncPolicyService(manager);
+  const previousHrPolicy = policyService.get('hr_employee');
+  const previousAttendancePolicy = policyService.get('hr_attendance');
   policyService.publishUnmanagedPolicies();
+  policyService.update({
+    entityType: 'hr_employee',
+    enabled: true,
+    outboundEnabled: true,
+    inboundEnabled: true,
+    dataScope: 'TENANT',
+  });
+  policyService.update({
+    entityType: 'hr_attendance',
+    enabled: true,
+    outboundEnabled: true,
+    inboundEnabled: true,
+    dataScope: 'TENANT',
+  });
   acknowledgeTenantOutbox(manager, identity.tenantId);
 
+  const hrEmployeeId = `employee_boot_${uuidv4()}`;
+  const hrAttendanceId = `attendance_boot_${uuidv4()}`;
   try {
     const service = new MasterDataSyncService(manager);
     const suffix = uuidv4();
@@ -936,25 +1509,96 @@ test('master data bootstrap: publishes existing records in resumable bounded bat
       'INSERT INTO suppliers (id, code, name, phone) VALUES (?, ?, ?, ?)',
       [`supplier_boot_${suffix}`, `SB-${suffix}`, `Bootstrap supplier ${suffix}`, '0500000000']
     );
+    manager.run(
+      `INSERT INTO employees (id, code, full_name, phone, job_title, hired_at)
+       VALUES (?, ?, 'Bootstrap employee', '0500000000', 'Manager', '2025-01-01')`,
+      [hrEmployeeId, `EH-${suffix}`]
+    );
+    manager.run(
+      `INSERT INTO attendance (id, employee_id, date, status, source, notes)
+       VALUES (?, ?, '2025-02-01', 'PRESENT', 'MANUAL', 'Bootstrap attendance')`,
+      [hrAttendanceId, hrEmployeeId]
+    );
 
     const expectedCount = service.getBootstrapProgress().entities.reduce((sum, entity) => sum + entity.total, 0);
-    const firstBatch = service.publishExistingDataBatch(1);
+    assert.ok(service.getBootstrapProgress().entities.some((entity) => entity.entityType === 'hr_employee'));
+    assert.ok(service.getBootstrapProgress().entities.some((entity) => entity.entityType === 'hr_attendance'));
+    const scheduledAt = new Date(Date.now() + 60_000).toISOString();
+    assert.equal(service.scheduleExistingDataPublish(scheduledAt).status, 'SCHEDULED');
+    assert.equal(await service.runScheduledBootstrapBatch(1, new Date()), null);
+    const firstBatch = (await service.runScheduledBootstrapBatch(1, new Date(Date.parse(scheduledAt) + 1)))!;
     assert.equal(firstBatch.processedThisBatch, 1);
     assert.equal(firstBatch.entities[0].processed, 1);
     assert.equal(firstBatch.entities.slice(1).every((entity) => entity.processed === 0), true);
 
+    const engine = new SyncEngine({
+      scope: identity.tenantId,
+      transport: {
+        pushEvents: async (events) => ({ acknowledged: events.map((event) => event.eventId), failed: [] }),
+        pullEvents: async (_scope, cursor) => ({ events: [], nextCursor: cursor ?? '0' }),
+      },
+    });
     let progress = firstBatch;
     for (let attempt = 0; !progress.completed && attempt < 100; attempt++) {
-      progress = service.publishExistingDataBatch(500);
+      await engine.runCycle();
+      progress = service.getBootstrapProgress();
     }
     assert.equal(progress.completed, true);
+    assert.equal(service.getBootstrapSchedule()?.status, 'COMPLETED');
+    let publication = service.getBootstrapPublication();
+    for (let attempt = 0; publication?.status !== 'READY' && attempt < 10; attempt++) {
+      await engine.runCycle();
+      publication = service.refreshBootstrapPublicationStatus();
+    }
+    assert.ok(publication);
+    assert.equal(
+      publication.status,
+      'READY',
+      JSON.stringify({
+        publicationId: publication.publicationId,
+        unacknowledged: manager.query(
+          `SELECT delivery_status, COUNT(*) AS count FROM sync_outbox
+           WHERE tenant_id=? AND payload LIKE ? GROUP BY delivery_status`,
+          [identity.tenantId, `%"__syncPublicationId":"${publication.publicationId}"%`]
+        ),
+        pendingApprovals: manager.query(
+          `SELECT status, COUNT(*) AS count FROM sync_pending_changes
+           WHERE tenant_id=? AND payload LIKE ? GROUP BY status`,
+          [identity.tenantId, `%"__syncPublicationId":"${publication.publicationId}"%`]
+        ),
+      })
+    );
+    assert.match(publication.localBackupPath ?? '', /^test-backup:/);
     const queued = manager.query<{ count: number }>(
       `SELECT COUNT(*) AS count FROM sync_outbox WHERE tenant_id=? AND entity_type!='sync_policy'`,
       [identity.tenantId]
     )[0]?.count;
     assert.equal(queued, expectedCount);
+    assert.equal(manager.query<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM sync_outbox
+       WHERE tenant_id=? AND entity_type='hr_employee' AND entity_id=?`,
+      [identity.tenantId, hrEmployeeId]
+    )[0]?.count, 1, 'bootstrap should enqueue the existing HR employee snapshot');
+    assert.equal(manager.query<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM sync_outbox
+       WHERE tenant_id=? AND entity_type='hr_attendance' AND entity_id=?`,
+      [identity.tenantId, hrAttendanceId]
+    )[0]?.count, 1, 'bootstrap should enqueue the existing attendance snapshot');
+    assert.equal(manager.query<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM sync_outbox
+       WHERE tenant_id=? AND payload LIKE ?`,
+      [identity.tenantId, `%"__syncPublicationId":"${publication.publicationId}"%`]
+    )[0]?.count, expectedCount, 'every bootstrap event should carry its publication id');
+    service.requestBootstrapRollback();
+    assert.equal(service.getBootstrapPublication()?.status, 'ROLLBACK_REQUESTED');
+    assert.equal(manager.query<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM sync_outbox
+       WHERE tenant_id=? AND entity_id=? AND payload LIKE '%publicationRollback%'`,
+      [identity.tenantId, `rollback:${publication.publicationId}`]
+    )[0]?.count, 1);
+    assert.throws(() => service.requestBootstrapRollback(), /اكتمال إرسال النشر/);
 
-    const repeated = service.publishExistingDataBatch(500);
+    const repeated = await service.publishExistingDataBatch(500);
     assert.equal(repeated.completed, true);
     assert.equal(repeated.processedThisBatch, 0);
     assert.equal(manager.query<{ count: number }>(
@@ -962,7 +1606,58 @@ test('master data bootstrap: publishes existing records in resumable bounded bat
       [identity.tenantId]
     )[0]?.count, expectedCount);
   } finally {
+    policyService.update({
+      entityType: 'hr_employee',
+      enabled: previousHrPolicy.enabled,
+      outboundEnabled: previousHrPolicy.outboundEnabled,
+      inboundEnabled: previousHrPolicy.inboundEnabled,
+      dataScope: 'TENANT',
+    });
+    policyService.update({
+      entityType: 'hr_attendance',
+      enabled: previousAttendancePolicy.enabled,
+      outboundEnabled: previousAttendancePolicy.outboundEnabled,
+      inboundEnabled: previousAttendancePolicy.inboundEnabled,
+      dataScope: 'TENANT',
+    });
     MasterDataSyncService.configure(null);
+    MasterDataSyncService.configureSnapshotProvider(null);
+    manager.run('DELETE FROM attendance WHERE id=?', [hrAttendanceId]);
+    manager.run('DELETE FROM employees WHERE id=?', [hrEmployeeId]);
+    manager.run('DELETE FROM sync_bootstrap_progress WHERE tenant_id=?', [identity.tenantId]);
+    manager.run('DELETE FROM sync_bootstrap_schedule WHERE tenant_id=?', [identity.tenantId]);
+    manager.run('DELETE FROM sync_publication_runs WHERE tenant_id=?', [identity.tenantId]);
+    manager.run('DELETE FROM sync_entity_versions WHERE tenant_id=?', [identity.tenantId]);
+    manager.run('DELETE FROM sync_outbox WHERE tenant_id=?', [identity.tenantId]);
+  }
+});
+
+test('master data bootstrap: refuses to publish when the pre-publish backup fails', async () => {
+  const manager = await boot();
+  const tenantId = `bootstrap-backup-fail-${uuidv4()}`;
+  MasterDataSyncService.configure({
+    tenantId,
+    branchId: `backup-fail-branch-${uuidv4()}`,
+    deviceId: `backup-fail-device-${uuidv4()}`,
+    canManagePolicies: true,
+  });
+  MasterDataSyncService.configureSnapshotProvider(async () => ({ ok: false, error: 'disk unavailable' }));
+  try {
+    const service = new MasterDataSyncService(manager);
+    await assert.rejects(service.publishExistingDataBatch(1), /disk unavailable/);
+    assert.equal(manager.query(
+      'SELECT publication_id FROM sync_publication_runs WHERE tenant_id=?',
+      [tenantId]
+    ).length, 0);
+    assert.equal(manager.query(
+      'SELECT entity_type FROM sync_outbox WHERE tenant_id=? AND entity_type!=?',
+      [tenantId, 'sync_policy']
+    ).length, 0);
+  } finally {
+    MasterDataSyncService.configure(null);
+    MasterDataSyncService.configureSnapshotProvider(null);
+    manager.run('DELETE FROM sync_bootstrap_progress WHERE tenant_id=?', [tenantId]);
+    manager.run('DELETE FROM sync_publication_runs WHERE tenant_id=?', [tenantId]);
   }
 });
 
@@ -1232,6 +1927,65 @@ test('conflict resolver: policies and version handling', async () => {
   assert.equal(c.resolveVersion(3, 5), 6);
 });
 
+test('conflict resolution: merged snapshots persist and update the local record', async () => {
+  const manager = await boot();
+  const identity = {
+    tenantId: `conflict-tenant-${uuidv4()}`,
+    branchId: `conflict-branch-${uuidv4()}`,
+    deviceId: `conflict-device-${uuidv4()}`,
+    canManagePolicies: true,
+  };
+  MasterDataSyncService.configure(identity);
+  const service = new MasterDataSyncService(manager);
+  const conflictId = `conflict-${uuidv4()}`;
+  const eventId = uuidv4();
+  const categoryId = `conflict-category-${uuidv4()}`;
+  const remoteEvent: SyncEvent = {
+    eventId,
+    tenantId: identity.tenantId,
+    branchId: 'remote-branch',
+    deviceId: 'remote-device',
+    entityType: 'category',
+    entityId: categoryId,
+    operationType: 'UPDATE',
+    entityVersion: 2,
+    schemaVersion: 1,
+    dataScope: 'TENANT',
+    payload: { row: { id: categoryId, name: 'Remote name' } },
+    createdAt: new Date().toISOString(),
+  };
+
+  try {
+    manager.run('INSERT INTO categories (id, name) VALUES (?, ?)', [categoryId, 'Local name']);
+    manager.run(
+      `INSERT INTO sync_conflicts
+        (id, event_id, tenant_id, source_branch_id, entity_type, entity_id, remote_version,
+         local_version, remote_payload, local_payload, reason)
+       VALUES (?, ?, ?, ?, 'category', ?, 2, 1, ?, ?, 'Concurrent update')`,
+      [
+        conflictId, eventId, identity.tenantId, remoteEvent.branchId, categoryId,
+        JSON.stringify(remoteEvent), JSON.stringify({ id: categoryId, name: 'Local name' }),
+      ]
+    );
+
+    service.resolveConflict(conflictId, 'AUTO_MERGED', { id: categoryId, name: 'Merged name' });
+
+    assert.equal(manager.query<{ name: string }>(
+      'SELECT name FROM categories WHERE id=?', [categoryId]
+    )[0]?.name, 'Merged name');
+    assert.equal(manager.query<{ status: string }>(
+      'SELECT status FROM sync_conflicts WHERE id=?', [conflictId]
+    )[0]?.status, 'RESOLVED_AUTO');
+    const audit = manager.query<{ details: string }>(
+      `SELECT details FROM sync_audit_log WHERE action='CONFLICT_RESOLVED'
+       ORDER BY rowid DESC LIMIT 1`
+    )[0];
+    assert.equal(JSON.parse(audit.details).resolution, 'AUTO_MERGED');
+  } finally {
+    MasterDataSyncService.configure(null);
+  }
+});
+
 test('event validator: rejects invalid events', async () => {
   const v = new EventValidator();
   const r = v.validate({} as any);
@@ -1324,6 +2078,54 @@ test('push: failed network request remains retryable instead of stuck in flight'
   await assert.rejects(() => push.pushOnce());
   assert.equal(outbox.getById(eventId)?.deliveryStatus, 'FAILED');
   assert.ok(outbox.getById(eventId)?.nextRetryAt);
+});
+
+test('push: partial acknowledgement retries only the unacknowledged event', async () => {
+  const manager = await boot();
+  const outbox = new OutboxRepository(manager);
+  const acknowledgedId = outbox.enqueue({
+    branchId: 'br_main',
+    entityType: 'customer',
+    entityId: 'partial-push-acknowledged',
+    operationType: 'CREATE',
+    payload: { name: 'Already delivered' },
+  });
+  const retryId = outbox.enqueue({
+    branchId: 'br_main',
+    entityType: 'customer',
+    entityId: 'partial-push-retry',
+    operationType: 'CREATE',
+    payload: { name: 'Retry delivery' },
+  });
+  const batches: string[][] = [];
+  let firstAttempt = true;
+  const transport = {
+    pushEvents: async (events: Array<{ eventId: string }>) => {
+      batches.push(events.map((event) => event.eventId));
+      if (firstAttempt) {
+        firstAttempt = false;
+        return {
+          acknowledged: [acknowledgedId],
+          failed: [{ eventId: retryId, error: 'temporary network failure' }],
+        };
+      }
+      return { acknowledged: events.map((event) => event.eventId), failed: [] };
+    },
+    pullEvents: async () => ({ events: [], nextCursor: null }),
+  };
+  const push = new PushChangesService(outbox, transport);
+
+  assert.deepEqual(await push.pushOnce(), { sent: 1, failed: 1 });
+  assert.equal(outbox.getById(acknowledgedId)?.deliveryStatus, 'ACKNOWLEDGED');
+  assert.equal(outbox.getById(retryId)?.deliveryStatus, 'FAILED');
+
+  manager.run(
+    `UPDATE sync_outbox SET next_retry_at=datetime('now', '-1 second') WHERE event_id=?`,
+    [retryId],
+  );
+  assert.deepEqual(await push.pushOnce(), { sent: 1, failed: 0 });
+  assert.deepEqual(batches, [[acknowledgedId, retryId], [retryId]]);
+  assert.equal(outbox.getById(retryId)?.deliveryStatus, 'ACKNOWLEDGED');
 });
 
 test('sync engine: does not advance cursor while an incoming event is unapplied', async () => {

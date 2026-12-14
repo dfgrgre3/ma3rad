@@ -9,6 +9,7 @@ import { RestaurantDeliveryService } from '../../../services/domains/restaurant/
 import { createRoutedRestaurantDeliveryService } from '../../../services/domains/restaurant/restaurantDeliveryLanOps';
 import { routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
+import { notifyCloudOrderStatusChanged } from '../../../services/domains/restaurant/CloudOrderRelayService';
 import type { RestaurantOnlineOrder, RestaurantOnlineOrderStatus } from '../../../services/domains/restaurant/types';
 import { useToast } from '../../../components/ui/Toast';
 
@@ -60,6 +61,7 @@ export const RestaurantOnlineOrdersPage: React.FC = () => {
   const accept = async (order: RestaurantOnlineOrder) => {
     try {
       await routeRestaurant(restaurant, 'acceptOnlineOrder', order.id, {});
+      notifyCloudOrderStatusChanged();
       toast.success(`تم تحويل طلب ${order.externalRef} إلى طلب مطعم.`);
       load();
     } catch (error) {
@@ -70,6 +72,7 @@ export const RestaurantOnlineOrdersPage: React.FC = () => {
   const reject = async (order: RestaurantOnlineOrder) => {
     try {
       await routedDelivery.rejectOnlineOrder(order.id);
+      notifyCloudOrderStatusChanged();
       toast.success('تم رفض طلب QR.');
       load();
     } catch (error) {

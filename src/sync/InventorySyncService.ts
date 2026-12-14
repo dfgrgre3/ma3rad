@@ -1,9 +1,7 @@
 ﻿import { SyncEngine } from './SyncEngine.ts';
-import type { SyncEvent, SyncOperation } from '../types/sync/index.ts';
-import { DatabaseManager } from '../database/repositories/databaseManager.ts';
+import type { SyncOperation } from '../types/sync/index.ts';
 
 export class InventorySyncService {
-  private db = DatabaseManager.getInstance();
   private engine: SyncEngine;
   private initialized = false;
 
@@ -15,9 +13,10 @@ export class InventorySyncService {
     if (this.initialized) return;
     this.initialized = true;
     const dispatcher = this.engine.dispatcher;
-    dispatcher.register('stock_transfer', (event) => this.applyStockTransfer(event));
-    dispatcher.register('inventory_transaction', (event) => this.applyInventoryTransaction(event));
-    dispatcher.register('stock_adjustment', (event) => this.applyStockAdjustment(event));
+    const deferInventoryRecord = (): 'DEFERRED' => 'DEFERRED';
+    dispatcher.register('stock_transfer', deferInventoryRecord);
+    dispatcher.register('inventory_transaction', deferInventoryRecord);
+    dispatcher.register('stock_adjustment', deferInventoryRecord);
   }
 
   public enqueueStockTransfer(input: {
@@ -86,120 +85,6 @@ export class InventorySyncService {
       schemaVersion: 1,
       dataScope: 'BRANCH',
       payload: input.payload,
-    });
-  }
-
-  private applyStockTransfer(event: SyncEvent): void | 'DEFERRED' {
-    const payload = event.payload as Record<string, unknown>;
-    const transferId = event.entityId;
-    const branchId = event.branchId;
-    const tenantId = event.tenantId ?? null;
-
-    this.db.executeTransaction((tx) => {
-      const existing = tx.query<{ id: string }>(
-        `SELECT id FROM stock_transfers WHERE id = ?`,
-        [transferId]
-      )[0];
-
-      const cols = Object.keys(payload);
-      const placeholders = cols.map(() => '?').join(',');
-      const assignments = cols.map((c) => `${c} = excluded.${c}`).join(',');
-
-      if (existing) {
-        tx.run(
-          `INSERT INTO stock_transfers (${cols.join(',')}) VALUES (${placeholders})
-           ON CONFLICT(id) DO UPDATE SET ${assignments}, updated_at = CURRENT_TIMESTAMP`,
-          cols.map((c) => payload[c])
-        );
-      } else {
-        tx.run(
-          `INSERT INTO stock_transfers (${cols.join(',')}) VALUES (${placeholders})`,
-          cols.map((c) => payload[c])
-        );
-      }
-
-      tx.run(
-        `INSERT INTO sync_applied_events (event_id, entity_type, entity_id, branch_id, tenant_id, applied_at)
-         VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-         ON CONFLICT(event_id) DO NOTHING`,
-        [event.eventId, 'stock_transfer', transferId, branchId, tenantId]
-      );
-    });
-  }
-
-  private applyInventoryTransaction(event: SyncEvent): void | 'DEFERRED' {
-    const payload = event.payload as Record<string, unknown>;
-    const transactionId = event.entityId;
-    const branchId = event.branchId;
-    const tenantId = event.tenantId ?? null;
-
-    this.db.executeTransaction((tx) => {
-      const existing = tx.query<{ id: string }>(
-        `SELECT id FROM inventory_transactions WHERE id = ?`,
-        [transactionId]
-      )[0];
-
-      const cols = Object.keys(payload);
-      const placeholders = cols.map(() => '?').join(',');
-      const assignments = cols.map((c) => `${c} = excluded.${c}`).join(',');
-
-      if (existing) {
-        tx.run(
-          `INSERT INTO inventory_transactions (${cols.join(',')}) VALUES (${placeholders})
-           ON CONFLICT(id) DO UPDATE SET ${assignments}, updated_at = CURRENT_TIMESTAMP`,
-          cols.map((c) => payload[c])
-        );
-      } else {
-        tx.run(
-          `INSERT INTO inventory_transactions (${cols.join(',')}) VALUES (${placeholders})`,
-          cols.map((c) => payload[c])
-        );
-      }
-
-      tx.run(
-        `INSERT INTO sync_applied_events (event_id, entity_type, entity_id, branch_id, tenant_id, applied_at)
-         VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-         ON CONFLICT(event_id) DO NOTHING`,
-        [event.eventId, 'inventory_transaction', transactionId, branchId, tenantId]
-      );
-    });
-  }
-
-  private applyStockAdjustment(event: SyncEvent): void | 'DEFERRED' {
-    const payload = event.payload as Record<string, unknown>;
-    const adjustmentId = event.entityId;
-    const branchId = event.branchId;
-    const tenantId = event.tenantId ?? null;
-
-    this.db.executeTransaction((tx) => {
-      const existing = tx.query<{ id: string }>(
-        `SELECT id FROM stock_adjustments WHERE id = ?`,
-        [adjustmentId]
-      )[0];
-
-      const cols = Object.keys(payload);
-      const placeholders = cols.map(() => '?').join(',');
-      const assignments = cols.map((c) => `${c} = excluded.${c}`).join(',');
-
-      if (existing) {
-        tx.run(
-          `INSERT INTO stock_adjustments (${cols.join(',')}) VALUES (${placeholders})
-           ON CONFLICT(id) DO UPDATE SET ${assignments}, updated_at = CURRENT_TIMESTAMP`,
-          cols.map((c) => payload[c])
-        );
-      } else {
-        tx.run(
-          `INSERT INTO stock_adjustments (${cols.join(',')}) VALUES (${placeholders})`,
-          cols.map((c) => payload[c])
-        );
-      }
-
-      tx.run(
-        `INSERT INTO sync_applied_events (event_id, entity_type, entity_id, branch_id, tenant_id, applied_at)
-         VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-         ON CONFLICT(event_id) DO NOTHING`,
-        [event.eventId, 'stock_adjustment', adjustmentId, branchId, tenantId]
-      );
     });
   }
 

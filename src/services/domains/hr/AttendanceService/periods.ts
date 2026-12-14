@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { localDateString } from '../../../../utils/shared/date';
 import { AttendanceTimeService } from '../AttendanceTimeService';
+import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
 import type {
   AttendanceDeps,
   AttendancePeriod,
@@ -147,6 +148,7 @@ export function clockAttendancePeriod(
         options.notes?.trim() || null, actor.id]
     );
     AttendanceTimeService.syncDailySummary(employeeId, date, actor.id);
+    new BusinessRecordSyncService(db).capture(db, 'hr_attendance_period', id, 'CREATE');
     return getAttendancePeriods(deps, { employeeId }).find((row) => row.id === id)!;
   }
 
@@ -161,5 +163,6 @@ export function clockAttendancePeriod(
       options.notes?.trim() || null, open.id]
   );
   AttendanceTimeService.syncDailySummary(employeeId, date, actor.id);
+  new BusinessRecordSyncService(db).capture(db, 'hr_attendance_period', open.id, 'UPDATE');
   return getAttendancePeriods(deps, { employeeId }).find((row) => row.id === open.id)!;
 }

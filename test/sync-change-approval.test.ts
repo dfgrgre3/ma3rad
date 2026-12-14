@@ -161,8 +161,15 @@ test('sync approvals: branch edits are staged, approved into the outbox, and rej
   MasterDataSyncService.configure(null);
 });
 
-test('account links: code or API token plus password activates a link and revoking blocks it', async () => {
+test('account links: code or API token plus password activates a link and revoking blocks it', async (t) => {
   const db = await boot();
+  const tenantId = `link-tenant-${uuidv4()}`;
+  SyncPolicyService.configureIdentity({
+    tenantId,
+    branchId: 'head-office',
+    deviceId: `link-device-${uuidv4()}`,
+  });
+  t.after(() => SyncPolicyService.configureIdentity(null));
   as(admin);
   const service = new AccountLinkService(db);
 

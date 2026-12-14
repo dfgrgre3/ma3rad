@@ -50,7 +50,7 @@ test('one customer receipt allocates across several invoices atomically', async 
   const bankGlId = db.query<any>(`SELECT id FROM chart_of_accounts WHERE code='1102'`)[0].id;
   db.run(`INSERT INTO bank_accounts (id,account_name,bank_name,account_number,opening_balance,current_balance,gl_account_id,branch_id,is_active)
     VALUES (?,?,?,?,0,0,?,'br_main',1)`, [bankAccountId,'Test receipt account','Test Bank','BANK-RCV-001',bankGlId]);
-  const pid = 'prod_alloc_test'; const customer = new CustomerService().createCustomer({ name:'عميل توزيع', phone:'01000000002', customerType:'RETAIL', creditLimit:0, paymentTermsDays:15 });
+  const pid = 'prod_alloc_test'; const customer = await new CustomerService().createCustomer({ name:'عميل توزيع', phone:'01000000002', customerType:'RETAIL', creditLimit:0, paymentTermsDays:15 });
   db.run(`INSERT INTO products (id,sku,barcode,name,category_id,brand_id,grade,size,base_unit,sell_unit,pieces_per_box,meters_per_box,cost_price,selling_price_m2,wholesale_price_m2,min_selling_price_m2,min_stock_level,is_active) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
     [pid,'SKU-ALLOC','BAR-ALLOC','صنف توزيع','cat_floor','br_cleo','GRADE_1','60x60','M2','M2',4,1.44,500,1000,900,0,0]);
   db.run(`INSERT INTO warehouse_stock (id,warehouse_id,product_id,quantity_m2,reserved_m2) VALUES (?,?,?,?,0)`, ['stk_alloc','wh_main',pid,10]);
@@ -69,7 +69,7 @@ test('one customer receipt allocates across several invoices atomically', async 
   assert.deepEqual(replay,result,'replaying the same receipt key cannot post duplicate allocations');
   await assert.rejects(sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:15}],'BANK_TRANSFER','cr_main','2026-10-24','TR-42','',undefined,receiptKey,bankAccountId), /different customer payment request/);
   await assert.rejects(sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:5},{invoiceId:second.id,amount:10}],'CASH','cr_main','2026-10-24','TR-42','',undefined,receiptKey), /different customer payment request/);
-  const otherCustomer = new CustomerService().createCustomer({ name:'Ø¹Ù…ÙŠÙ„ Ø¢Ø®Ø±', phone:'01000000003', customerType:'RETAIL', creditLimit:0, paymentTermsDays:15 });
+  const otherCustomer = await new CustomerService().createCustomer({ name:'Ø¹Ù…ÙŠÙ„ Ø¢Ø®Ø±', phone:'01000000003', customerType:'RETAIL', creditLimit:0, paymentTermsDays:15 });
   await assert.rejects(sales.recordCustomerPaymentAllocations(otherCustomer.id,[{invoiceId:first.id,amount:5},{invoiceId:second.id,amount:10}],'BANK_TRANSFER','cr_main','2026-10-24','TR-42','',undefined,receiptKey), /different customer payment request/);
   assert.equal(db.query<any>(`SELECT remaining_amount / 100.0 AS remainingAmount FROM sales_invoices WHERE id=?`,[first.id])[0].remainingAmount,DATA_INTEGRITY_BASELINE.customerAllocation.invoiceRemainingM2[0]);
   assert.equal(db.query<any>(`SELECT remaining_amount / 100.0 AS remainingAmount FROM sales_invoices WHERE id=?`,[second.id])[0].remainingAmount,DATA_INTEGRITY_BASELINE.customerAllocation.invoiceRemainingM2[1]);

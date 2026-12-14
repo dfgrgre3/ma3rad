@@ -38,7 +38,24 @@ export const FINANCE_ENTERPRISE_LAN_OPS = [
   ...CHEQUE_ENTERPRISE_LAN_OPS,
 ] as const satisfies readonly (keyof FinanceEnterpriseService)[];
 
+/** Fiscal/period-close writes that run their own durable transaction (serialised async path). */
+export const FINANCE_ENTERPRISE_ASYNC_OPS = [
+  'createFiscalYear', 'closeFiscalYear', 'generateFiscalYearOpenings', 'closePeriod', 'reopenPeriod', 'lockPeriod',
+  'startPeriodReview', 'submitPeriodForApproval', 'approveAndClosePeriod',
+  'createPeriodCloseTask', 'updatePeriodCloseTask', 'generateDefaultPeriodTasks',
+  'createPeriodAdjustment', 'submitPeriodAdjustment', 'approvePeriodAdjustment', 'postPeriodAdjustment',
+  'createBankReconciliation', 'transitionChequeStatus', 'saveBudget',
+] as const satisfies readonly (typeof FINANCE_ENTERPRISE_LAN_OPS)[number][];
+
 export const FINANCE_EXTRAS_LAN_OPS = [...CHEQUE_EXTRAS_LAN_OPS, ...FIXED_ASSET_LAN_OPS, ...LEDGER_LAN_OPS] as const;
+
+/** FinanceExtras writes that run their own durable transaction (serialised async path). */
+export const FINANCE_EXTRAS_ASYNC_OPS = [
+  'saveFixedAsset', 'deleteFixedAsset', 'addFixedAssetAttachment', 'transferFixedAsset', 'recordFixedAssetMaintenance',
+  'disposeFixedAsset', 'requestFixedAssetDepreciation', 'approveFixedAssetDepreciationRequest',
+  'createFixedAssetCountCampaign', 'recordFixedAssetCountObservation', 'finalizeFixedAssetCountCampaign',
+  'createJournalEntry', 'reverseJournalEntry',
+] as const satisfies readonly (typeof FINANCE_EXTRAS_LAN_OPS)[number][];
 export type RoutedFinanceEnterpriseService = Routed<FinanceEnterpriseService, typeof FINANCE_ENTERPRISE_LAN_OPS[number]>;
 export function createRoutedFinanceEnterpriseService(): RoutedFinanceEnterpriseService {
   return createRoutedByOps(new FinanceEnterpriseService(), 'financeEnterprise', FINANCE_ENTERPRISE_LAN_OPS) as never;
@@ -70,7 +87,7 @@ export function createRoutedCashierService(): RoutedCashierService {
 }
 
 /** Financial calendar events (payments, attachments) and intercompany transactions. */
-export const CALENDAR_LAN_OPS = ['saveEvent', 'recordPayment', 'cancelEvent', 'addAttachment'] as const satisfies readonly (keyof FinancialCalendarEventsService)[];
+export const CALENDAR_LAN_OPS = ['saveEvent', 'recordPayment', 'cancelEvent', 'addAttachment', 'reschedule'] as const satisfies readonly (keyof FinancialCalendarEventsService)[];
 export const INTERCOMPANY_LAN_OPS = ['create', 'settle'] as const satisfies readonly (keyof IntercompanyService)[];
 export type RoutedCalendarService = Routed<FinancialCalendarEventsService, typeof CALENDAR_LAN_OPS[number]>;
 export type RoutedIntercompanyService = Routed<IntercompanyService, typeof INTERCOMPANY_LAN_OPS[number]>;

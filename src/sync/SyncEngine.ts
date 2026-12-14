@@ -10,6 +10,7 @@ import { EventDispatcher } from './PullChangesService.ts';
 import { EventValidator } from './EventValidator.ts';
 import { SyncPolicyService } from './SyncPolicyService.ts';
 import { SyncStatusService } from './SyncStatusService.ts';
+import { MasterDataSyncService } from './MasterDataSyncService.ts';
 import type { SyncTransport, SyncStatus } from '../types/sync/index.ts';
 
 export class SyncEngine {
@@ -60,6 +61,7 @@ export class SyncEngine {
 
   private async executeCycle(): Promise<void> {
     let pullError: unknown = null;
+    let bootstrapError: unknown = null;
     try {
       this.outbox.recoverInFlight();
       if (!this.transport) throw new Error('No sync transport configured');
@@ -70,8 +72,16 @@ export class SyncEngine {
       } catch (error) {
         pullError = error;
       }
+      const masterData = new MasterDataSyncService();
+      try {
+        await masterData.runScheduledBootstrapBatch();
+      } catch (error) {
+        bootstrapError = error;
+      }
       await this.push.pushOnce();
+      masterData.refreshBootstrapPublicationStatus();
       if (pullError) throw pullError;
+      if (bootstrapError) throw bootstrapError;
       this.health.setConnected(true);
       this.health.setLastSuccess(new Date().toISOString());
       this.health.setLastError(null);

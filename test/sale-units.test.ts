@@ -61,13 +61,13 @@ function seedProduct(manager: DatabaseManager, input: {
   return input.id;
 }
 
-function seedCustomer(name: string, phone: string): string {
-  return new CustomerService().createCustomer({
+async function seedCustomer(name: string, phone: string): Promise<string> {
+  return (await new CustomerService().createCustomer({
     name,
     phone,
     customerType: 'RETAIL',
     creditLimit: 0,
-  }).id;
+  })).id;
 }
 
 function stockOf(productId: string): number {
@@ -88,7 +88,7 @@ test('selling a piece-based product by box converts quantity and price to the ba
     price: 10,
     stock: 60,
   });
-  const customerId = seedCustomer('عميل بيع بالكرتونة', '01000000771');
+  const customerId = await seedCustomer('عميل بيع بالكرتونة', '01000000771');
 
   const invoice = await new SalesService().createSale({
     customerId,
@@ -132,7 +132,7 @@ test('selling a kilogram-based product by ton converts to kilograms', async () =
     price: 20,
     stock: 800,
   });
-  const customerId = seedCustomer('عميل بيع بالطن', '01000000772');
+  const customerId = await seedCustomer('عميل بيع بالطن', '01000000772');
 
   const invoice = await new SalesService().createSale({
     customerId,
@@ -173,7 +173,7 @@ test('ceramic area sold by box keeps square meters as the stock unit', async () 
     price: 100,
     stock: 100,
   });
-  const customerId = seedCustomer('عميل سيراميك بالكرتونة', '01000000773');
+  const customerId = await seedCustomer('عميل سيراميك بالكرتونة', '01000000773');
 
   const invoice = await new SalesService().createSale({
     customerId,
@@ -215,7 +215,7 @@ test('a unit that cannot be converted is rejected instead of silently pricing wr
     price: 10,
     stock: 50,
   });
-  const customerId = seedCustomer('عميل وحدة مستحيلة', '01000000774');
+  const customerId = await seedCustomer('عميل وحدة مستحيلة', '01000000774');
 
   await assert.rejects(new SalesService().createSale({
     customerId,
@@ -251,7 +251,7 @@ test('legacy lines that send only quantityM2 keep their base-unit meaning', asyn
     price: 10,
     stock: 20,
   });
-  const customerId = seedCustomer('عميل مسار قديم', '01000000775');
+  const customerId = await seedCustomer('عميل مسار قديم', '01000000775');
 
   const invoice = await new SalesService().createSale({
     customerId,
@@ -287,7 +287,7 @@ test('returning a quantity in a selling unit converts to base units and refunds 
     price: 10,
     stock: 60,
   });
-  const customerId = seedCustomer('عميل مرتجع بالكرتونة', '01000000776');
+  const customerId = await seedCustomer('عميل مرتجع بالكرتونة', '01000000776');
 
   const invoice = await new SalesService().createSale({
     customerId,
@@ -350,7 +350,7 @@ test('returning an impossible unit is rejected and changes nothing', async () =>
     price: 10,
     stock: 30,
   });
-  const customerId = seedCustomer('عميل مرتجع وحدة مستحيلة', '01000000777');
+  const customerId = await seedCustomer('عميل مرتجع وحدة مستحيلة', '01000000777');
 
   const invoice = await new SalesService().createSale({
     customerId,

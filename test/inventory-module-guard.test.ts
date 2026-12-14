@@ -36,18 +36,18 @@ test('deactivating the inventory module blocks new stock movements at the servic
   assert.equal(result.deactivated.includes('inventory'), true);
   assert.equal(ModuleRegistryService.isModuleEnabled('inventory'), false);
 
-  assert.throws(
-    () => inventory.adjustStock('p', 'w', 1, 'guard'),
+  await assert.rejects(
+    inventory.adjustStock('p', 'w', 1, 'guard'),
     /غير مفعّلة/
   );
-  assert.throws(
-    () => inventory.createTransferRequest({ fromWarehouseId: 'a', toWarehouseId: 'b', items: [] }),
+  await assert.rejects(
+    inventory.createTransferRequest({ fromWarehouseId: 'a', toWarehouseId: 'b', items: [] }),
     /غير مفعّلة/
   );
-  assert.throws(() => inventory.transferStock('a', 'b', 'p', 1), /غير مفعّلة/);
-  assert.throws(() => inventory.transferWarehouseStock('a', 'b'), /غير مفعّلة/);
-  assert.throws(
-    () => inventory.createAdjustment({
+  await assert.rejects(inventory.transferStock('a', 'b', 'p', 1), /غير مفعّلة/);
+  await assert.rejects(inventory.transferWarehouseStock('a', 'b'), /غير مفعّلة/);
+  await assert.rejects(
+    inventory.createAdjustment({
       productId: 'p',
       warehouseId: 'w',
       type: 'ADD',
@@ -56,15 +56,15 @@ test('deactivating the inventory module blocks new stock movements at the servic
     }),
     /غير مفعّلة/
   );
-  assert.throws(() => inventory.approveTransfer('trf_missing'), /غير مفعّلة/);
-  assert.throws(() => inventory.prepareTransfer('trf_missing'), /غير مفعّلة/);
-  assert.throws(() => inventory.dispatchTransfer('trf_missing'), /غير مفعّلة/);
-  assert.throws(() => inventory.receiveTransfer('trf_missing', []), /غير مفعّلة/);
-  assert.throws(() => inventory.rejectTransfer('trf_missing', 'guard'), /غير مفعّلة/);
-  assert.throws(() => inventory.approveAdjustment('adj_missing'), /غير مفعّلة/);
-  assert.throws(() => inventory.postAdjustment('adj_missing'), /غير مفعّلة/);
-  assert.throws(
-    () => startCountSession({
+  await assert.rejects(inventory.approveTransfer('trf_missing'), /غير مفعّلة/);
+  await assert.rejects(inventory.prepareTransfer('trf_missing'), /غير مفعّلة/);
+  await assert.rejects(inventory.dispatchTransfer('trf_missing'), /غير مفعّلة/);
+  await assert.rejects(inventory.receiveTransfer('trf_missing', []), /غير مفعّلة/);
+  await assert.rejects(inventory.rejectTransfer('trf_missing', 'guard'), /غير مفعّلة/);
+  await assert.rejects(inventory.approveAdjustment('adj_missing'), /غير مفعّلة/);
+  await assert.rejects(inventory.postAdjustment('adj_missing'), /غير مفعّلة/);
+  await assert.rejects(
+    startCountSession({
       warehouseId: 'w',
       countType: 'FULL',
       selectedProductIds: [],
@@ -73,9 +73,9 @@ test('deactivating the inventory module blocks new stock movements at the servic
     }),
     /غير مفعّلة/
   );
-  assert.throws(() => inventory.inspectSpecialStock('spc_missing', 'guard'), /غير مفعّلة/);
+  await assert.rejects(inventory.inspectSpecialStock('spc_missing', 'guard'), /غير مفعّلة/);
   assert.throws(() => inventory.deleteWarehouseLocation('loc_missing'), /غير مفعّلة/);
-  assert.throws(() => inventory.assignProductLocation('loc', 'p', 1), /غير مفعّلة/);
+  await assert.rejects(inventory.assignProductLocation('loc', 'p', 1), /غير مفعّلة/);
   assert.throws(
     () => inventory.updateProductPlanningParameters('p', { reorderPoint: 1 }),
     /غير مفعّلة/

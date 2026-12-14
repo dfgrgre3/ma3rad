@@ -10,6 +10,11 @@ import type { DatabaseManagerInternals } from './internals';
 import { clearJournal, replayJournalFromDisk } from './journal';
 import { markDirty } from './mutationSync';
 import { clearQueryCache } from './queries';
+import {
+  createMainDbFacade,
+  getSystemMainDbTransport,
+  isMainDbBackendEnabled,
+} from '../../mainDbFacade';
 import { readBrowserSnapshot, writeBrowserSnapshot } from './storage';
 import { base64ToBytes, toUint8Array } from './utils';
 
@@ -31,10 +36,26 @@ export async function initializeDatabase(host: DatabaseManager): Promise<Databas
   }
 
   const fileApi = typeof window !== 'undefined' ? window.ceramisys?.db : undefined;
+  // Main-process backend: the live database executes in the Electron main
+  // process (electron/mainDatabase.js), including scratch/candidate copies
+  // (import verification, replica sanitize, retention archives). The
+  // renderer sql.js/WASM engine is not loaded in this mode at all.
+  const mainDbTransport = isMainDbBackendEnabled() ? getSystemMainDbTransport() : null;
+  h.mainBackend = Boolean(mainDbTransport);
+  h.mainDbTransport = mainDbTransport;
+  h.mainDbLoadedFromFile = false;
+  if (h.mainBackend) {
+    console.info('[database] backend=main-process (node:sqlite); renderer sql.js not loaded');
+  }
   const sqlEngineStartedAt = performance.now();
   const snapshotLoadStartedAt = performance.now();
   const [, loadedDatabase] = await Promise.all([
-    initializeSqlEngine(host).then(() => {
+    // Main backend: scratch work runs in the main engine, so the renderer
+    // sql.js/WASM engine is not loaded at all. loadSavedBytes reloads it
+    // lazily only if the main engine turns out to be unavailable.
+    (h.mainBackend
+      ? Promise.resolve()
+      : initializeSqlEngine(host)).then(() => {
       console.info('[performance] SQL.js engine initialized', JSON.stringify({
         durationMs: Math.round((performance.now() - sqlEngineStartedAt) * 100) / 100,
       }));
@@ -117,6 +138,30 @@ async function loadSavedBytes(
   const h = host as unknown as DatabaseManagerInternals;
   let savedBytes: Uint8Array | null = null;
   let loadedFromFile = false;
+  // Main backend: the main process decrypts DB_FILE and opens it itself, so
+  // plaintext snapshot bytes never enter renderer memory. An unavailable
+  // engine (old runtime without node:sqlite) disables the backend for this
+  // session and falls through to the renderer sql.js load below.
+  if (h.mainBackend && h.mainDbTransport) {
+    try {
+      const opened = await h.mainDbTransport.call({ op: 'openFromFile' });
+      if (opened?.loaded) {
+        h.mainDbLoadedFromFile = true;
+        h.storageBackend = 'file';
+        return { savedBytes: null, loadedFromFile: true };
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/MAIN_DB_UNAVAILABLE/.test(message)) {
+        console.warn('[database] Main-process engine unavailable; falling back to renderer sql.js:', message);
+        h.mainBackend = false;
+        h.mainDbTransport = null;
+        await initializeSqlEngine(host);
+      } else {
+        throw await databaseRecoveryError(error);
+      }
+    }
+  }
   if (fileApi?.load) {
     let loaded: Uint8Array | null;
     try {
@@ -166,6 +211,32 @@ async function loadSavedBytes(
 
 async function openDatabase(host: DatabaseManager, savedBytes: Uint8Array | null): Promise<boolean> {
   const h = host as unknown as DatabaseManagerInternals;
+  if (h.mainBackend && h.mainDbTransport) {
+    try {
+      if (h.mainDbLoadedFromFile) {
+        // Engine already opened DB_FILE in the main process (loadSavedBytes).
+        h.db = createMainDbFacade(h.mainDbTransport);
+        h.db.exec('SELECT 1 FROM sqlite_master LIMIT 1');
+        console.log('[database] Loaded existing SQLite database in main process.');
+        return false;
+      }
+      if (savedBytes !== null) {
+        if (savedBytes.length === 0) {
+          throw await databaseRecoveryError(new Error('ملف قاعدة البيانات فارغ.'));
+        }
+        await h.mainDbTransport.call({ op: 'open', bytes: savedBytes });
+        h.db = createMainDbFacade(h.mainDbTransport);
+        console.log(`[database] Loaded existing SQLite database (${h.storageBackend === 'file' ? 'file' : 'legacy storage'}) in main process.`);
+        return false;
+      }
+      await h.mainDbTransport.call({ op: 'open' });
+      h.db = createMainDbFacade(h.mainDbTransport);
+      console.log('Creating fresh SQLite database in main process and running migrations...');
+      return true;
+    } catch (e) {
+      throw await databaseRecoveryError(e);
+    }
+  }
   if (savedBytes !== null) {
     if (savedBytes.length === 0) {
       throw await databaseRecoveryError(new Error('ملف قاعدة البيانات فارغ.'));
@@ -210,11 +281,13 @@ async function backupBeforeGrossProfitMigration(
   // since it was created only ever arrive through here.
   if (!isFreshDatabase && !isMigrationApplied(host, '045_reconcile_invoice_gross_profit')) {
     try {
-      if (!savedBytes) throw new Error('تعذر الوصول إلى نسخة قاعدة البيانات الأصلية.');
+      // Main backend: bytes live in the main process, but DB_FILE itself is
+      // the pre-migration restore point via fileApi.backup below.
+      if (!savedBytes && !h.mainDbLoadedFromFile) throw new Error('تعذر الوصول إلى نسخة قاعدة البيانات الأصلية.');
       if (loadedFromFile && fileApi?.backup) {
         const backup = await fileApi.backup('before-gross-profit-policy');
         if (!backup?.ok || !backup.path) throw new Error(backup?.error || 'لم يتم إنشاء نسخة احتياطية.');
-      } else if (typeof indexedDB !== 'undefined' || typeof localStorage !== 'undefined') {
+      } else if (savedBytes && (typeof indexedDB !== 'undefined' || typeof localStorage !== 'undefined')) {
         await writeBrowserSnapshot(savedBytes, `before_gross_profit_${Date.now()}`);
       } else {
         throw new Error('لا يتوفر وسيط لإنشاء نسخة احتياطية قبل الترحيل.');
@@ -241,14 +314,14 @@ async function backupBeforePendingMigrations(
   fileApi: DatabaseFileApi | undefined
 ): Promise<void> {
   const h = host as unknown as DatabaseManagerInternals;
-  if (isFreshDatabase || !savedBytes || !h.db) return;
+  if (isFreshDatabase || !h.db || (!savedBytes && !h.mainDbLoadedFromFile)) return;
   const { hasPendingMigrations } = await import('../../migrations');
   if (!hasPendingMigrations(h.db)) return;
   try {
     if (loadedFromFile && fileApi?.backup) {
       const backup = await fileApi.backup('before-migrations');
       if (!backup?.ok || !backup.path) throw new Error(backup?.error || 'لم يتم إنشاء نسخة احتياطية.');
-    } else if (typeof indexedDB !== 'undefined' || typeof localStorage !== 'undefined') {
+    } else if (savedBytes && (typeof indexedDB !== 'undefined' || typeof localStorage !== 'undefined')) {
       await writeBrowserSnapshot(savedBytes, `before_migrations_${Date.now()}`);
     } else {
       console.warn('[database] No storage medium for a pre-migration backup; continuing.');
@@ -341,7 +414,7 @@ function isMigrationApplied(host: DatabaseManager, id: string): boolean {
 function ensureLegacySalesInvoiceStatusColumns(host: DatabaseManager): boolean {
   const h = host as unknown as DatabaseManagerInternals;
   if (!h.db) return false;
-  const salesInvoices = h.db.exec('SELECT name FROM sqlite_master WHERE type = "table" AND name = "sales_invoices"');
+  const salesInvoices = h.db.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sales_invoices'");
   if ((salesInvoices[0]?.values?.length ?? 0) === 0) return false;
 
   const columnInfo = new Map<string, { notNull: boolean }>(

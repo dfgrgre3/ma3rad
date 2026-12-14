@@ -142,8 +142,8 @@ test('branch access enforces assigned and explicit central scopes in service que
     INSERT INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2)
     VALUES ('stk_scope_return', 'wh_scope_a', 'prod_scope_return', 1, 0)
   `);
-  assert.throws(
-    () => inventory.transferStock('wh_scope_a', 'wh_scope_b', 'prod_scope_return', 1, 'unauthorized destination'),
+  await assert.rejects(
+    inventory.transferStock('wh_scope_a', 'wh_scope_b', 'prod_scope_return', 1, 'unauthorized destination'),
     /ليس لديك صلاحية الوصول|خارج نطاق صلاحياتك/
   );
   assert.equal(
@@ -176,12 +176,12 @@ test('branch access enforces assigned and explicit central scopes in service que
   assert.ok(inventory.getReorderPlanning().every(row => row.warehouseId === 'wh_scope_a'));
   assert.throws(() => inventory.getLocationProducts('loc_scope_b'), /الموقع غير موجود/);
   assert.ok(inventory.getSpecialStocks().every(row => row.warehouseId !== 'wh_scope_b'));
-  assert.throws(
-    () => inventory.resolveSpecialStock('special_scope_b', 'WRITE_OFF', 'out of scope'),
+  await assert.rejects(
+    inventory.resolveSpecialStock('special_scope_b', 'WRITE_OFF', 'out of scope'),
     /السجل غير موجود/
   );
-  assert.throws(
-    () => new BatchService().createBatch({
+  await assert.rejects(
+    new BatchService().createBatch({
       productId: 'prod_scope_return', warehouseId: 'wh_scope_b', batchNumber: 'SCOPE-B',
       toneShade: 'A', quantityM2: 1,
     }),

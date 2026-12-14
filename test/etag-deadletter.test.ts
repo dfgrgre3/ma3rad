@@ -97,14 +97,13 @@ test('BR-027: a stale save is refused for customers, suppliers and products; fre
   assert.equal(RecordVersion.etag('customers', 'cus_etag_1'), formatEtag(vCustomer));
 
   as(other);
-  customers.updateCustomer('cus_etag_1', { phone: '0500000999' });
-  suppliers.updateSupplier('sup_etag_1', { phone: '0500000998' });
+  await customers.updateCustomer('cus_etag_1', { phone: '0500000999' });
+  await suppliers.updateSupplier('sup_etag_1', { phone: '0500000998' });
   products.updateProduct(productId, { name: 'Changed by B' });
 
   as(admin);
-  const tryCustomer = () => customers.updateCustomer('cus_etag_1', { phone: '0500000777', expectedVersion: vCustomer });
-  assert.throws(tryCustomer, (e: unknown) => isConcurrencyConflict(e) && e.expectedVersion === vCustomer && e.currentVersion > vCustomer);
-  assert.throws(() => suppliers.updateSupplier('sup_etag_1', { phone: '0500000776', expectedVersion: vSupplier }), /مستخدم آخر/);
+  await assert.rejects(customers.updateCustomer('cus_etag_1', { phone: '0500000777', expectedVersion: vCustomer }), (e: unknown) => isConcurrencyConflict(e) && e.expectedVersion === vCustomer && e.currentVersion > vCustomer);
+  await assert.rejects(suppliers.updateSupplier('sup_etag_1', { phone: '0500000776', expectedVersion: vSupplier }), /مستخدم آخر/);
   assert.throws(() => products.updateProduct(productId, { name: 'Overwrite by A', expectedVersion: vProduct }), /مستخدم آخر/);
 
   // A's data was NOT applied.
@@ -113,12 +112,12 @@ test('BR-027: a stale save is refused for customers, suppliers and products; fre
 
   // After re-opening (fresh version) the save goes through, and the version moves on.
   const fresh = RecordVersion.get('customers', 'cus_etag_1')!;
-  customers.updateCustomer('cus_etag_1', { phone: '0500000555', expectedVersion: fresh });
+  await customers.updateCustomer('cus_etag_1', { phone: '0500000555', expectedVersion: fresh });
   assert.ok(RecordVersion.get('customers', 'cus_etag_1')! > fresh);
-  assert.throws(() => customers.updateCustomer('cus_etag_1', { phone: '0500000444', expectedVersion: fresh }), /مستخدم آخر/, 'the same stale token cannot be reused');
+  await assert.rejects(customers.updateCustomer('cus_etag_1', { phone: '0500000444', expectedVersion: fresh }), /مستخدم آخر/, 'the same stale token cannot be reused');
 
   // Callers that do not send a version keep working exactly as before.
-  assert.equal(customers.updateCustomer('cus_etag_1', { phone: '0500000333' }).phone, '0500000333');
+  assert.equal((await customers.updateCustomer('cus_etag_1', { phone: '0500000333' })).phone, '0500000333');
 });
 
 test('BR-027: production orders and BOMs honour expectedVersion', async () => {
@@ -127,19 +126,19 @@ test('BR-027: production orders and BOMs honour expectedVersion', async () => {
   const mfg = new ManufacturingService();
   const finished = product();
   const comp = product();
-  const bom = mfg.createBom({ productId: finished, name: 'ETag BOM', items: [{ componentProductId: comp, quantity: 1 }] });
+  const bom = await mfg.createBom({ productId: finished, name: 'ETag BOM', items: [{ componentProductId: comp, quantity: 1 }] });
 
   const vBom = RecordVersion.get('bills_of_materials', bom.id)!;
   as(other);
-  mfg.updateBom(bom.id, { name: 'ETag BOM (B)' });
+  await mfg.updateBom(bom.id, { name: 'ETag BOM (B)' });
   as(admin);
-  assert.throws(() => mfg.updateBom(bom.id, { name: 'ETag BOM (A)', expectedVersion: vBom }), /مستخدم آخر/);
+  await assert.rejects(mfg.updateBom(bom.id, { name: 'ETag BOM (A)', expectedVersion: vBom }), /مستخدم آخر/);
   assert.equal(mfg.getBom(bom.id).name, 'ETag BOM (B)');
-  mfg.updateBom(bom.id, { name: 'ETag BOM (A2)', expectedVersion: RecordVersion.get('bills_of_materials', bom.id) });
+  await mfg.updateBom(bom.id, { name: 'ETag BOM (A2)', expectedVersion: RecordVersion.get('bills_of_materials', bom.id) });
   assert.equal(mfg.getBom(bom.id).name, 'ETag BOM (A2)');
 
   mfg.activateBom(bom.id);
-  const order = mfg.createProductionOrder({ productId: finished, bomId: bom.id, quantity: 3, branchId: 'br_main' });
+  const order = await mfg.createProductionOrder({ productId: finished, bomId: bom.id, quantity: 3, branchId: 'br_main' });
   const vOrder = RecordVersion.get('production_orders', order.id)!;
   as(other);
   mfg.updateProductionOrder(order.id, { priority: 'HIGH' });

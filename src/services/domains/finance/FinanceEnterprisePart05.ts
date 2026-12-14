@@ -10,7 +10,7 @@ import type { Cheque } from './FinanceExtrasService';
 import { FinanceEnterprisePart04 } from './FinanceEnterprisePart04';
 
 export abstract class FinanceEnterprisePart05 extends FinanceEnterprisePart04 {
-public transitionChequeStatus(
+public async transitionChequeStatus(
     chequeId: string,
     toStatus: ExtendedChequeStatus,
     options: {
@@ -20,7 +20,7 @@ public transitionChequeStatus(
       date?: string;
       notes?: string;
     } = {}
-  ): void {
+  ): Promise<void> {
     const actor = this.requireManage();
     const chq = unscaleMoneyRow(this.db.query<Cheque & { bankAccountId?: string; journalEntryId?: string }>('SELECT * FROM cheques WHERE id = ?', [chequeId])[0], ['amount', 'bounce_fee']);
     if (!chq) throw new Error('الشيك غير موجود.');
@@ -29,7 +29,7 @@ public transitionChequeStatus(
     const actionDate = options.date || localDateString();
     let journalEntryId: string | null = null;
 
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       const dbInstance = tx.getDatabase();
 
       if (toStatus === 'CLEARED') {

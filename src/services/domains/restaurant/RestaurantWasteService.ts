@@ -470,11 +470,11 @@ export class RestaurantWasteService {
     this.branchAccess.requireWarehouseAuthorization(record.warehouseId, actor);
 
     // A lot disposal (restaurant stock control) writes the lot off only through this approved stock movement.
-    const disposal = this.db.query<{ id: string; lotId: string; quantity: number }>(
+    const disposal = (await this.db.queryAsync<{ id: string; lotId: string; quantity: number }>(
       `SELECT id, lot_id AS lotId, quantity FROM restaurant_lot_quarantine WHERE waste_id = ? AND status = 'DISPOSAL_PENDING'`, [id]
-    )[0];
+    ))[0];
     const lotSnapshot = disposal
-      ? this.db.query<{ id: string; remaining: number }>(
+      ? await this.db.queryAsync<{ id: string; remaining: number }>(
         `SELECT id, quantity_remaining AS remaining FROM product_expiry_lots WHERE product_id = ? AND (warehouse_id = ? OR warehouse_id IS NULL)`,
         [record.productId, record.warehouseId])
       : [];
@@ -489,13 +489,13 @@ export class RestaurantWasteService {
     });
     if (disposal) {
       // The issue's FEFO hook may have drawn from other lots: restore them, then write off exactly the disposed lot.
-      for (const l of lotSnapshot) this.db.run(`UPDATE product_expiry_lots SET quantity_remaining = ? WHERE id = ?`, [l.remaining, l.id]);
-      this.db.run(`UPDATE product_expiry_lots SET quantity_remaining = MAX(0, quantity_remaining - ?) WHERE id = ?`, [disposal.quantity, disposal.lotId]);
-      this.db.run(`UPDATE restaurant_lot_quarantine SET status = 'DISPOSED', resolved_at = CURRENT_TIMESTAMP WHERE id = ?`, [disposal.id]);
+      for (const l of lotSnapshot) await this.db.runAsync(`UPDATE product_expiry_lots SET quantity_remaining = ? WHERE id = ?`, [l.remaining, l.id]);
+      await this.db.runAsync(`UPDATE product_expiry_lots SET quantity_remaining = MAX(0, quantity_remaining - ?) WHERE id = ?`, [disposal.quantity, disposal.lotId]);
+      await this.db.runAsync(`UPDATE restaurant_lot_quarantine SET status = 'DISPOSED', resolved_at = CURRENT_TIMESTAMP WHERE id = ?`, [disposal.id]);
     }
     const unitCost = issue.items[0]?.unitCost ?? record.unitCost;
     const total = issue.totalValue || round2(unitCost * record.quantity);
-    this.db.run(
+    await this.db.runAsync(
       `UPDATE restaurant_waste_records SET status = 'APPROVED', issue_id = ?, unit_cost = ?, total_value = ?, approved_by = ?,
          approved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [issue.id, minor(unitCost), minor(total), actor.id, id]

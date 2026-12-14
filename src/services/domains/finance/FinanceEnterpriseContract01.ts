@@ -41,13 +41,13 @@ export abstract class FinanceEnterpriseContract01 {
 
   public abstract getUnpostedJournalEntryCount(startDate: string, endDate: string): number;
 
-  public abstract createFiscalYear(input: { yearCode: string; name: string; startDate: string; endDate: string }): string;
+  public abstract createFiscalYear(input: { yearCode: string; name: string; startDate: string; endDate: string }): Promise<string>;
 
-  public abstract closePeriod(periodId: string, notes?: string): void;
+  public abstract closePeriod(periodId: string, notes?: string): Promise<void>;
 
-  public abstract reopenPeriod(periodId: string, reason: string): void;
+  public abstract reopenPeriod(periodId: string, reason: string): Promise<void>;
 
-  public abstract closeFiscalYear(fiscalYearId: string, retainedEarningsCode: any): string;
+  public abstract closeFiscalYear(fiscalYearId: string, retainedEarningsCode: any): Promise<string>;
 
   public abstract getBankAccounts(): BankAccount[];
 
@@ -71,7 +71,7 @@ export abstract class FinanceEnterpriseContract01 {
       statementBalance: number;
       clearedTransactions: Array<{ journalLineId?: string; chequeId?: string; date: string; reference: string; description: string; type: 'DEPOSIT' | 'WITHDRAWAL'; amount: number }>;
       notes?: string;
-    }): BankReconciliation;
+    }): Promise<BankReconciliation>;
 
   public abstract getBankReconciliations(bankAccountId?: string): BankReconciliation[];
 
@@ -83,7 +83,7 @@ export abstract class FinanceEnterpriseContract01 {
         bounceFee?: number;
         date?: string;
         notes?: string;
-      }): void;
+      }): Promise<void>;
 
   public abstract getChequeHistory(chequeId: string): ChequeStatusHistory[];
 
@@ -100,7 +100,7 @@ export abstract class FinanceEnterpriseContract01 {
       costCenterId?: string;
       name: string;
       items: Array<{ accountId: string; allocatedAmount: number; notes?: string }>;
-    }): string;
+    }): Promise<string>;
 
   public abstract getCashFlowForecast(daysAhead: any): {
       currentCashBalance: number;

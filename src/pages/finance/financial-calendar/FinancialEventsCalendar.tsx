@@ -331,12 +331,12 @@ export const FinancialEventsCalendar: React.FC = () => {
     }
   };
 
-  const submitReschedule = (event: React.FormEvent) => {
+  const submitReschedule = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!rescheduleTarget) return;
     setBusy(true);
     try {
-      service.reschedule(rescheduleTarget.id, rescheduleDate);
+      await service.reschedule(rescheduleTarget.id, rescheduleDate);
       toast.success('تم تأجيل تاريخ الاستحقاق.');
       setRescheduleTarget(null);
       setDetails(service.getEventDetails(rescheduleTarget.id));
