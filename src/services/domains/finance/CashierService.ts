@@ -555,6 +555,94 @@ export class CashierService {
     return { expected, counted: round2(countedCash), difference };
   }
 
+  public getRestaurantCloseReconciliation(shiftId: string): {
+    shiftId: string;
+    openOrders: number;
+    pendingRecipeDeductions: number;
+    billedOrders: number;
+    cashSalesRecorded: number;
+    cashSalesPayments: number;
+    cardSalesRecorded: number;
+    cardSalesPayments: number;
+    transferSalesRecorded: number;
+    transferSalesPayments: number;
+    ok: boolean;
+    issues: string[];
+  } {
+    const actor = AuthService.requireAuth();
+    const shift = (this.db.query<CashShift>(`
+      SELECT cs.*, cs.branch_id AS branchId
+      FROM cash_shifts cs
+      WHERE cs.id = ?
+    `, [shiftId]).map((row) => unscaleMoneyRow(row, CASH_SHIFT_MONEY_FIELDS))[0]);
+    if (!shift) throw new Error('الوردية غير موجودة.');
+    this.branchAccess.requireShiftAccess(shiftId, actor, shift.registerId);
+
+    const openOrders = Number(this.db.query<{ c: number }>(
+      `SELECT COUNT(*) AS c FROM restaurant_orders
+       WHERE branch_id = ? AND status = 'OPEN'`,
+      [shift.branchId],
+    )[0]?.c ?? 0);
+
+    let pendingRecipeDeductions = 0;
+    try {
+      pendingRecipeDeductions = Number(this.db.query<{ c: number }>(`
+        SELECT COUNT(*) AS c
+        FROM restaurant_recipe_consumptions c
+        JOIN warehouses w ON w.id = c.warehouse_id
+        WHERE c.status = 'FAILED' AND w.branch_id = ? AND c.created_at >= ?
+      `, [shift.branchId, shift.openedAt])[0]?.c ?? 0);
+    } catch { /* restaurant tables are optional */ }
+
+    const billed = this.db.query<{ count: number; total: number }>(`
+      SELECT COUNT(*) AS count, COALESCE(SUM(COALESCE(total_amount, 0)) / 100.0, 0) AS total
+      FROM sales_invoices
+      WHERE shift_id = ? AND restaurant_order_id IS NOT NULL
+    `, [shiftId])[0];
+
+    const paymentTotals = this.db.query<{ method: string; amount: number }>(`
+      SELECT sip.method AS method, COALESCE(SUM(sip.amount), 0) / 100.0 AS amount
+      FROM sales_invoice_payments sip
+      JOIN sales_invoices si ON si.id = sip.invoice_id
+      WHERE si.shift_id = ? AND si.restaurant_order_id IS NOT NULL
+      GROUP BY sip.method
+    `, [shiftId]);
+    const payment = (method: string) => paymentTotals
+      .filter((row) => method === 'TRANSFER'
+        ? row.method === 'BANK_TRANSFER' || row.method === 'CHEQUE'
+        : row.method === method)
+      .reduce((sum, row) => sum + Number(row.amount || 0), 0);
+
+    const cashSalesPayments = round2(payment('CASH'));
+    const cardSalesPayments = round2(payment('CARD'));
+    const transferSalesPayments = round2(payment('TRANSFER'));
+    const cashSalesRecorded = round2(Number(shift.totalSalesCash || 0));
+    const cardSalesRecorded = round2(Number(shift.totalSalesCard || 0));
+    const transferSalesRecorded = round2(Number(shift.totalSalesTransfer || 0));
+
+    const issues: string[] = [];
+    if (openOrders > 0) issues.push(`يوجد ${openOrders} طلب مطعم مفتوح`);
+    if (pendingRecipeDeductions > 0) issues.push(`يوجد ${pendingRecipeDeductions} استهلاك وصفة فشل ولم يُسجل في المخزون`);
+    if (Number((cashSalesRecorded - cashSalesPayments).toFixed(2)) !== 0) issues.push('مطابقة مبيعات النقد لا تتطابق مع دفعات الفواتير');
+    if (Number((cardSalesRecorded - cardSalesPayments).toFixed(2)) !== 0) issues.push('مطابقة مبيعات البطاقة لا تتطابق مع دفعات الفواتير');
+    if (Number((transferSalesRecorded - transferSalesPayments).toFixed(2)) !== 0) issues.push('مطابقة التحويلات لا تتطابق مع دفعات الفواتير');
+
+    return {
+      shiftId,
+      openOrders,
+      pendingRecipeDeductions,
+      billedOrders: Number(billed?.count || 0),
+      cashSalesRecorded,
+      cashSalesPayments,
+      cardSalesRecorded,
+      cardSalesPayments,
+      transferSalesRecorded,
+      transferSalesPayments,
+      ok: issues.length === 0,
+      issues,
+    };
+  }
+
   private branchCostCenter(branchId?: string | null): string | undefined {
     if (!branchId) return undefined;
     try {
@@ -735,6 +823,11 @@ export class CashierService {
       const diff = actualEndingCash === null
         ? null
         : Number((actualEndingCash - expected).toFixed(2));
+
+      const restaurantReconciliation = this.getRestaurantCloseReconciliation(shiftId);
+      if (!restaurantReconciliation.ok) {
+        throw new Error(`تعذر إقفال الوردية بسبب مطابقة المطعم: ${restaurantReconciliation.issues.join('؛ ')}`);
+      }
 
       // Blind close (actualEndingCash === null) skips the count entirely; any
       // non-blind close that still differs needs a settlement reference produced by

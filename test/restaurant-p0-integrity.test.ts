@@ -6,6 +6,7 @@ import { AuthService } from '../src/services/domains/auth/AuthService.ts';
 import { PermissionService } from '../src/services/domains/auth/PermissionService.ts';
 import { ModuleRegistryService } from '../src/services/domains/config/ModuleRegistryService.ts';
 import { RestaurantService } from '../src/services/domains/restaurant/RestaurantService.ts';
+import { RestaurantMenuService } from '../src/services/domains/restaurant/RestaurantMenuService.ts';
 import { StockPolicyService } from '../src/services/domains/restaurant/StockPolicyService.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -81,6 +82,77 @@ test('stock override requires reason and is persisted with actor identity', asyn
   assert.equal(records.length, 1);
   assert.equal(records[0].overriddenBy, admin.id);
   assert.equal(records[0].reason, 'اعتماد المدير على بديل متاح');
+});
+
+test('one open restaurant order is enforced per table by service and database', async () => {
+  await setup();
+  const db = DatabaseManager.getInstance();
+  const suffix = Date.now();
+  const customerId = `cus_open_table_${suffix}`;
+  const productId = `prod_open_table_${suffix}`;
+
+  db.run(
+    `INSERT OR REPLACE INTO customers (id, code, name, phone) VALUES (?, ?, 'عميل طاولة', '01000000001')`,
+    [customerId, `CUS-${suffix}`],
+  );
+  db.run(
+    `INSERT OR REPLACE INTO products (
+       id, product_type, sku, barcode, name, category_id, brand_id, grade, size,
+       base_unit, sell_unit, cost_price, selling_price_m2, is_active
+     ) VALUES (?, 'GENERAL', ?, ?, 'صنف طاولة', 'cat_floor', 'br_cleo', 'GRADE_1', 'PIECE',
+       'PIECE', 'PIECE', 100, 300, 1)`,
+    [productId, `SKU-${suffix}`, `BAR-${suffix}`],
+  );
+
+  const restaurant = new RestaurantService();
+  const menu = new RestaurantMenuService();
+  const category = menu.saveCategory({ name: `قسم ${suffix}` });
+  const menuItem = menu.saveMenuItem({
+    productId,
+    menuCategoryId: category.id,
+    unitPrice: 300,
+  });
+  const table = restaurant.saveTable({
+    tableNumber: 9000 + (suffix % 1000),
+    label: `طاولة ${suffix}`,
+    capacity: 4,
+  });
+
+  restaurant.createOrder({
+    serviceMode: 'DINE_IN',
+    tableId: table.id,
+    customerId,
+    warehouseId: 'wh_main',
+    items: [{ productId, menuItemId: menuItem.id, quantity: 1 }],
+  });
+
+  assert.throws(
+    () => restaurant.createOrder({
+      serviceMode: 'DINE_IN',
+      tableId: table.id,
+      customerId,
+      warehouseId: 'wh_main',
+      items: [{ productId, menuItemId: menuItem.id, quantity: 1 }],
+    }),
+    /الطاولة مرتبطة بطلب مفتوح بالفعل/,
+  );
+
+  db.run(`UPDATE restaurant_orders SET status = 'CANCELLED' WHERE table_id = ?`, [table.id]);
+  db.run(
+    `INSERT INTO restaurant_orders
+       (id, order_number, branch_id, table_id, service_mode, customer_id, warehouse_id, status, created_by)
+     VALUES ('ro_unique_direct_a', 'RST-UNIQUE-A', 'br_main', ?, 'DINE_IN', ?, 'wh_main', 'OPEN', 'usr_admin')`,
+    [table.id, customerId],
+  );
+  assert.throws(
+    () => db.run(
+      `INSERT INTO restaurant_orders
+         (id, order_number, branch_id, table_id, service_mode, customer_id, warehouse_id, status, created_by)
+       VALUES ('ro_unique_direct_b', 'RST-UNIQUE-B', 'br_main', ?, 'DINE_IN', ?, 'wh_main', 'OPEN', 'usr_admin')`,
+      [table.id, customerId],
+    ),
+    /UNIQUE constraint failed|مرتبطة/,
+  );
 });
 
 test('P0 server and POS guards cover modifier trust, manual price, and stock override', () => {

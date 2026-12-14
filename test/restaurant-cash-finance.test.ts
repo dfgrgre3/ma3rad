@@ -120,6 +120,54 @@ test('labor and rent pools are allocated to branches by sales share and reconcil
   assert.equal(a.allocatedLabor + b.allocatedLabor, rep.laborPool);
 });
 
+test('restaurant close reconciliation blocks open orders and cash mismatches', async () => {
+  const db = await boot();
+  const sfx = `${Date.now()}rc`;
+  const admin = mk(`usr_rcf_recon_${sfx}`, 'ADMIN');
+  db.run(
+    `INSERT OR REPLACE INTO users (id, username, password_hash, full_name, role, is_active)
+     VALUES (?, ?, 'x', ?, 'ADMIN', 1)`,
+    [admin.id, admin.username, admin.fullName],
+  );
+  db.run(
+    `INSERT OR REPLACE INTO users_branches (user_id, branch_id) VALUES (?, 'br_main')`,
+    [admin.id],
+  );
+  as(admin);
+  if (!ModuleRegistryService.isModuleEnabled('restaurant')) ModuleRegistryService.activate('restaurant', admin);
+
+  const cashier = new CashierService();
+  const shift = await cashier.openShift('cr_main', admin.id, 0);
+  db.run(
+    `INSERT OR IGNORE INTO customers (id, code, name, phone) VALUES ('cust_recon', 'CUS-RECON', 'عميل مطابقة', '01000000010')`,
+  );
+  db.run(
+    `INSERT INTO restaurant_orders
+       (id, order_number, branch_id, service_mode, customer_id, warehouse_id, status, created_by)
+     VALUES (?, ?, 'br_main', 'COUNTER', 'cust_recon', 'wh_main', 'OPEN', ?)`,
+    [`ro_recon_${sfx}`, `RST-RECON-${sfx}`, admin.id],
+  );
+
+  await assert.rejects(
+    cashier.closeShift(shift.id, 0, 'إغلاق الاختبار'),
+    /مطابقة المطعم.*طلب مطعم مفتوح/,
+  );
+
+  db.run(`UPDATE restaurant_orders SET status = 'CANCELLED' WHERE id = ?`, [`ro_recon_${sfx}`]);
+  db.run(`UPDATE cash_shifts SET total_sales_cash = ROUND(?*100) WHERE id = ?`, [1, shift.id]);
+  await assert.rejects(
+    cashier.closeShift(shift.id, 1, 'إغلاق الاختبار'),
+    /مطابقة المطعم.*مبيعات النقد/,
+  );
+
+  db.run(`UPDATE cash_shifts SET total_sales_cash = 0 WHERE id = ?`, [shift.id]);
+  const reconciliation = cashier.getRestaurantCloseReconciliation(shift.id);
+  assert.equal(reconciliation.openOrders, 0);
+  assert.equal(reconciliation.ok, true);
+  const closed = await cashier.closeShift(shift.id, 0, 'إغلاق المطابقة');
+  assert.equal(closed.status, 'CLOSED');
+});
+
 test('reservation deposit is a liability on receipt, then forfeited to revenue or refunded', async () => {
   const db = await boot();
   const { RestaurantService } = await import('../src/services/domains/restaurant/RestaurantService.ts');

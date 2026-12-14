@@ -1272,6 +1272,13 @@ export class RestaurantService {
     const id = `ro_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
     this.db.executeTransaction((db) => {
+      if (input.tableId) {
+        const occupied = db.query<{ id: string }>(
+          `SELECT id FROM restaurant_orders WHERE table_id = ? AND status = 'OPEN' LIMIT 1`,
+          [input.tableId]
+        )[0];
+        if (occupied) throw new Error('الطاولة مرتبطة بطلب مفتوح بالفعل.');
+      }
       const orderNumber = db.nextNumber('RST');
       db.run(
         `INSERT INTO restaurant_orders
