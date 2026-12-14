@@ -101,7 +101,7 @@ export const KeysTab: React.FC<KeysTabProps> = ({
             مفاتيح الـ API المركزية
           </h3>
           <p className="text-[11px] text-muted">
-            مفاتيح التكامل الخاصة بالمنصة وخدمات الربط الخارجي ونطاقات الصلاحيات.
+            مفاتيح المنصة ونطاقات الصلاحيات.
           </p>
         </div>
         {canManageSecurity && (

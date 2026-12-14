@@ -134,7 +134,6 @@ export const RestaurantReservationsPage = moduleLazy('restaurant_reservations', 
 export const RestaurantDeliveryPage = moduleLazy('restaurant_delivery', () => import('../pages/restaurant/delivery/RestaurantDeliveryPage').then(m => ({ default: m.RestaurantDeliveryPage })));
 export const RestaurantDispatchPage = moduleLazy('restaurant_delivery_dispatch', () => import('../pages/restaurant/dispatch/RestaurantDispatchPage').then(m => ({ default: m.RestaurantDispatchPage })));
 export const RestaurantOnlineOrdersPage = moduleLazy('restaurant', () => import('../pages/restaurant/online-orders/RestaurantOnlineOrdersPage').then(m => ({ default: m.RestaurantOnlineOrdersPage })));
-export const RestaurantIntegrationsPage = moduleLazy('restaurant', () => import('../pages/restaurant/integrations/RestaurantIntegrationsPage').then(m => ({ default: m.RestaurantIntegrationsPage })));
 export const RestaurantCustomersPage = moduleLazy('restaurant_crm', () => import('../pages/restaurant/customers/RestaurantCustomersPage').then(m => ({ default: m.RestaurantCustomersPage })));
 export const RestaurantLoyaltyPage = moduleLazy('restaurant_loyalty', () => import('../pages/restaurant/loyalty/RestaurantLoyaltyPage').then(m => ({ default: m.RestaurantLoyaltyPage })));
 export const RestaurantCouponsPage = moduleLazy('restaurant_coupons', () => import('../pages/restaurant/coupons/RestaurantCouponsPage').then(m => ({ default: m.RestaurantCouponsPage })));

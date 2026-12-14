@@ -228,7 +228,7 @@ export class RestaurantPrepService {
   }
 
   /** أمر تحضير: creates the production order from the item's active recipe and releases it (reserving the raw materials). */
-  public createPlan(input: PrepPlanInput): PrepBatch {
+  public async createPlan(input: PrepPlanInput): Promise<PrepBatch> {
     const actor = this.requirePermission('restaurant.kitchen.manage');
     if (!input.productId) throw new Error('اختر الصنف المطلوب تحضيره.');
     const qty = num(input.quantity);
@@ -239,14 +239,14 @@ export class RestaurantPrepService {
     if (!bom || !bom.items.length) throw new Error('لا توجد وصفة تحضير مفعّلة لهذا الصنف — أنشئها أولًا.');
     const branchId = this.branchAccess.getDefaultAccessibleBranchId(actor);
     const planDate = input.planDate || localDateString();
-    const order = this.mfg.createProductionOrder({
+    const order = await this.mfg.createProductionOrder({
       productId: input.productId, bomId: bom.id, quantity: qty, branchId,
       startDate: planDate, notes: input.notes ? `تحضير مطعم: ${input.notes}` : 'تحضير مطعم',
     });
     let released = order;
-    try { released = this.mfg.releaseOrder(order.id); }
+    try { released = await this.mfg.releaseOrder(order.id); }
     catch (e) {
-      try { this.mfg.cancelOrder(order.id, 'تعذر إصدار أمر التحضير'); } catch { /* keep the original error */ }
+      try { await this.mfg.cancelOrder(order.id, 'تعذر إصدار أمر التحضير'); } catch { /* keep the original error */ }
       throw e;
     }
     const id = `pb_${uuidv4().replace(/-/g, '').slice(0, 12)}`;

@@ -68,11 +68,11 @@ export class ReservationService {
     return { onHand, reserved, available: round2(onHand - reserved) };
   }
 
-  public createReservation(input: {
+  public async createReservation(input: {
     productId: string; warehouseId: string; quantityM2: number;
     referenceType?: ReservationReference; referenceId?: string;
     expiresAt?: string; notes?: string;
-  }): StockReservation {
+  }): Promise<StockReservation> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.inventory.hub.adjust');
     this.branchAccess.requireWarehouseAccess(input.warehouseId, actor);
@@ -80,7 +80,7 @@ export class ReservationService {
     if (!(quantity > 0)) throw new Error('كمية الحجز يجب أن تكون أكبر من صفر.');
 
     const id = `res_${uuidv4().substring(0, 8)}`;
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const stock = db.query<any>(
         `SELECT ws.id, ws.quantity_m2 AS quantity, ws.reserved_m2 AS reserved,
                 p.product_type AS productType, p.base_unit AS baseUnit, p.custom_unit AS customUnit
@@ -115,7 +115,7 @@ export class ReservationService {
     return this.getReservations().find((row) => row.id === id)!;
   }
 
-  public releaseReservation(id: string, reason: 'RELEASED' | 'EXPIRED' = 'RELEASED'): void {
+  public async releaseReservation(id: string, reason: 'RELEASED' | 'EXPIRED' = 'RELEASED'): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.inventory.hub.adjust');
     const row = this.db.query<any>(
@@ -127,11 +127,11 @@ export class ReservationService {
     this.branchAccess.requireWarehouseAccess(row.warehouseId, actor);
     if (row.status !== 'ACTIVE') throw new Error('الحجز غير نشط بالفعل.');
 
-    this.db.executeFinancialTransaction((db) => this.releaseReservationInternal(db, row, reason));
+    await this.db.executeDurableTransaction(async (db) => this.releaseReservationInternal(db, row, reason));
   }
 
   /** Converts an active reservation into an actual stock deduction. */
-  public consumeReservation(id: string): void {
+  public async consumeReservation(id: string): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.inventory.hub.adjust');
     const row = this.db.query<any>(
@@ -144,7 +144,7 @@ export class ReservationService {
     const branchId = this.branchAccess.requireWarehouseAccess(row.warehouseId, actor);
     if (row.status !== 'ACTIVE') throw new Error('لا يمكن تنفيذ حجز غير نشط.');
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const currentReservation = db.query<any>(
         `SELECT id, product_id AS productId, warehouse_id AS warehouseId,
                 quantity_m2 AS quantity, reference_type AS referenceType,
@@ -216,7 +216,7 @@ export class ReservationService {
     });
   }
 
-  public expireOverdue(): ExpireOverdueResult {
+  public async expireOverdue(): Promise<ExpireOverdueResult> {
     const today = new Date().toISOString();
     const rows = this.db.query<any>(
       `SELECT id FROM stock_reservations WHERE status = 'ACTIVE' AND expires_at IS NOT NULL AND expires_at < ?`,
@@ -226,7 +226,7 @@ export class ReservationService {
     let failed = 0;
     for (const row of rows) {
       try {
-        this.db.executeFinancialTransaction((db) => {
+        await this.db.executeDurableTransaction(async (db) => {
           const current = db.query<any>(
             `SELECT id, product_id AS productId, warehouse_id AS warehouseId, quantity_m2 AS quantity, status
              FROM stock_reservations WHERE id = ?`, [row.id]

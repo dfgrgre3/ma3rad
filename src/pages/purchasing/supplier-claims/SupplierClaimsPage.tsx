@@ -148,7 +148,7 @@ export const SupplierClaimsPage: React.FC = () => {
     })();
   };
 
-  const handleCreateClaim = (e: React.FormEvent) => {
+  const handleCreateClaim = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!claimSupplierId) return toast.error(p.clmToastPickSupplier);
     const validLines = claimLines.filter((l) => l.productId && Number(l.quantityM2) > 0);
@@ -156,7 +156,7 @@ export const SupplierClaimsPage: React.FC = () => {
     if (totalClaimed <= 0) return toast.error(p.clmToastAmount);
 
     try {
-      const created = service.createClaim({
+      const created = await service.createClaim({
         supplierId: claimSupplierId,
         grnId: claimGrnId || undefined,
         claimType,
@@ -188,12 +188,12 @@ export const SupplierClaimsPage: React.FC = () => {
     setSettleModal(true);
   };
 
-  const handleSettleClaim = (e: React.FormEvent) => {
+  const handleSettleClaim = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settleClaimTarget) return;
 
     try {
-      service.settleClaim(settleClaimTarget.id, settleResolution, settleAgreedAmount, settleNotes);
+      await service.settleClaim(settleClaimTarget.id, settleResolution, settleAgreedAmount, settleNotes);
       toast.success(
         settleResolution === 'DEBIT_NOTE'
           ? purchasingTpl(p.clmToastSettledDebitTemplate, { amount: fmt(settleAgreedAmount) })

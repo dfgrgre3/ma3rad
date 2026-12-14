@@ -271,11 +271,11 @@ export class SalesFinancialReconciliationService {
     };
   }
 
-  public closeReconciliation(
+  public async closeReconciliation(
     dateFrom: string,
     dateTo: string,
     reasons: Record<string, string>,
-  ): SalesFinancialClosure {
+  ): Promise<SalesFinancialClosure> {
     this.validatePeriod(dateFrom, dateTo);
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'finance.close');
@@ -298,7 +298,7 @@ export class SalesFinancialReconciliationService {
     const closedAt = new Date().toISOString();
     const branchId = this.branchAccess.getCurrentBranchId(actor);
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(`
         INSERT INTO sales_financial_reconciliations
           (id, branch_id, date_from, date_to, checks_json, notes, closed_by, closed_at)

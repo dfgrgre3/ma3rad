@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
-import { Plus, MapPin, UserCheck, PackageCheck, XCircle, Phone, Map as MapIcon, Undo2, AlertTriangle, MessageCircle } from 'lucide-react';
+import { Plus, MapPin, UserCheck, PackageCheck, XCircle, Phone, Map as MapIcon, Undo2, AlertTriangle } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -17,7 +17,6 @@ import { PromptModal } from '../shared/PromptModal';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
-import { isWhatsAppConfigured, sendWhatsAppText } from '../../../services/domains/restaurant/WhatsAppService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { createRoutedRestaurantDeliveryService } from '../../../services/domains/restaurant/restaurantDeliveryLanOps';
 
@@ -48,28 +47,6 @@ const mapUrl = (o: RestaurantDeliveryOrder) => {
   return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : null;
 };
 const telHref = (phone: string | null) => (phone ? `tel:${phone.replace(/[^\d+]/g, '')}` : null);
-
-/** wa.me deep link — the number must include the country code (e.g. 2010…). */
-const waHref = (phone: string | null, text: string) => {
-  if (!phone) return null;
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length < 8) return null;
-  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
-};
-const waOrderText = (o: RestaurantDeliveryOrder) =>
-  `مرحباً ${o.customerName}، تحديث طلب التوصيل ${o.orderNumber}: الحالة الآن «${STATUS_LABEL[o.status]}».` +
-  (o.driverName ? ` المندوب: ${o.driverName}.` : '');
-
-/** Status-specific WhatsApp notification text sent automatically on transitions. */
-const waStatusText = (o: RestaurantDeliveryOrder, status: RestaurantDeliveryStatus) => {
-  const base = `مرحباً ${o.customerName}، تحديث طلب التوصيل ${o.orderNumber}: ${STATUS_LABEL[status]}.`;
-  const extra =
-    status === 'OUT_FOR_DELIVERY' ? (o.driverName ? ` المندوب في الطريق: ${o.driverName}.` : '') :
-    status === 'DELIVERED' ? ' شكراً لتعاملكم معنا.' :
-    status === 'CANCELLED' ? ' نعتذر عن الإلغاء.' :
-    status === 'FAILED' ? ' تعذر إتمام التوصيل، سيتواصل معك المطعم.' : '';
-  return base + extra;
-};
 
 interface ZoneForm { id?: string; name: string; fee: number; isActive: boolean; boundaries: string; minOrder: number; etaMinutes: number; branchIds: string[] }
 const emptyZone: ZoneForm = { name: '', fee: 0, isActive: true, boundaries: '', minOrder: 0, etaMinutes: 45, branchIds: [] };
@@ -137,28 +114,6 @@ export const RestaurantDeliveryPage: React.FC = () => {
     finally { setBusy(false); }
   };
 
-  const notifyWhatsApp = async (o: RestaurantDeliveryOrder) => {
-    const text = waOrderText(o);
-    const href = waHref(o.phone, text);
-    if (await isWhatsAppConfigured()) {
-      const res = await sendWhatsAppText(o.phone ?? '', text);
-      if (res.ok) toast.success('أُرسلت رسالة واتساب عبر Cloud API');
-      else toast.error('تعذر الإرسال عبر Cloud API', res.error);
-      return;
-    }
-    if (href) window.open(href, '_blank', 'noreferrer');
-  };
-
-  /** Fire-and-forget WhatsApp Cloud API notification when configured. */
-  const notifyStatusWhatsApp = async (o: RestaurantDeliveryOrder, status: RestaurantDeliveryStatus) => {
-    if (!o.phone) return;
-    void (async () => {
-      if (!(await isWhatsAppConfigured())) return;
-      const res = await sendWhatsAppText(o.phone ?? '', waStatusText(o, status));
-      if (!res.ok) toast.error('تعذر إشعار العميل عبر واتساب', res.error);
-    })();
-  };
-
   const shownOrders = orders.filter((o) => !search.trim()
     || `${o.orderNumber} ${o.customerName} ${o.phone ?? ''} ${o.driverName ?? ''}`.toLowerCase().includes(search.trim().toLowerCase()));
 
@@ -167,8 +122,6 @@ export const RestaurantDeliveryPage: React.FC = () => {
     const to = prompt.kind === 'proof' ? 'DELIVERED' : prompt.kind === 'fail' ? 'FAILED' : 'CANCELLED';
     try {
       await service.updateDeliveryStatus(prompt.id, to, value || undefined);
-      const order = orders.find((o) => o.id === prompt.id);
-      if (order) notifyStatusWhatsApp(order, to);
       load();
     } catch (e: any) { toast.error(e?.message); }
     finally { setPrompt(null); }
@@ -198,7 +151,6 @@ export const RestaurantDeliveryPage: React.FC = () => {
               try {
                 const to = NEXT[o.status]!.to;
                 await service.updateDeliveryStatus(o.id, to);
-                notifyStatusWhatsApp(o, to);
                 load();
               } catch (e: any) { toast.error(e?.message); }
             }}>
@@ -225,10 +177,6 @@ export const RestaurantDeliveryPage: React.FC = () => {
           )}
           {mapUrl(o) && <a href={mapUrl(o)!} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs"><MapIcon size={13} />الخريطة</a>}
           {telHref(o.phone) && <a href={telHref(o.phone)!} className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs"><Phone size={13} />العميل</a>}
-          {waHref(o.phone, waOrderText(o)) && (
-            <button type="button" onClick={() => notifyWhatsApp(o)}
-              className="inline-flex items-center gap-1 rounded-lg border border-success/40 px-2 py-1 text-xs text-success"><MessageCircle size={13} />واتساب</button>
-          )}
           {telHref(o.driverPhone) && <a href={telHref(o.driverPhone)!} className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs"><Phone size={13} />المندوب</a>}
         </div>
       ),

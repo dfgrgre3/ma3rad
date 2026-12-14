@@ -362,7 +362,7 @@ export class SupplierService {
     });
   }
 
-  public recordPayment(
+  public async recordPayment(
     supplierId: string,
     amount: number,
     paymentType: PaymentType = 'CASH',
@@ -372,7 +372,7 @@ export class SupplierService {
     paymentDate?: string,
     invoiceId?: string,
     options: { approvalId?: string } = {}
-  ): SupplierPayment {
+  ): Promise<SupplierPayment> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.suppliers.suppliers.payment');
     if (!Number.isFinite(amount) || amount <= 0) throw new Error('يجب أن يكون مبلغ السداد أكبر من الصفر.');
@@ -428,7 +428,7 @@ export class SupplierService {
       throw new Error('تاريخ السداد غير صحيح.');
     }
 
-    return this.db.executeFinancialTransaction((sqliteDb) => {
+    return this.db.executeDurableTransaction(async (sqliteDb) => {
       if (idempotencyKey) {
         const prior = sqliteDb.query<any>(`SELECT * FROM supplier_payments WHERE idempotency_key = ?`, [idempotencyKey])
           .map((row) => unscaleMoneyRow(row, SUPPLIER_PAYMENT_MONEY_FIELDS))[0];
@@ -748,7 +748,7 @@ export class SupplierService {
     });
   }
 
-  public reallocateSupplierPayment(paymentId: string, allocations: { purchaseInvoiceId: string; amount: number }[]) {
+  public async reallocateSupplierPayment(paymentId: string, allocations: { purchaseInvoiceId: string; amount: number }[]) {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.suppliers.suppliers.payment');
     PermissionService.require(actor, 'ui.finance.receivables.view');
@@ -768,7 +768,7 @@ export class SupplierService {
       if (cents > 0) requested.set(invoiceId, cents);
     }
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       const payment = db.query<any>(`
         SELECT sp.id, sp.supplier_id AS supplierId, sp.amount,
           COALESCE(sp.branch_id, cr.branch_id) AS effectiveBranchId

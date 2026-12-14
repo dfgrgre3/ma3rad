@@ -2063,15 +2063,15 @@ export class RestaurantService {
 
   // ── Kitchen ─────────────────────────────────────────────────────────────
 
-  public updateKitchenStatus(itemId: string, nextStatus: RestaurantKitchenStatus): RestaurantOrder {
+  public async updateKitchenStatus(itemId: string, nextStatus: RestaurantKitchenStatus): Promise<RestaurantOrder> {
     const actor = this.requirePermission('restaurant.kitchen.manage');
     PermissionService.require(actor, 'restaurant.view');
     const item = this.getItemForUpdate(itemId, actor);
     if (!KITCHEN_TRANSITIONS[item.kitchenStatus]?.includes(nextStatus)) {
       throw new Error(`لا يمكن نقل الصنف من حالة ${item.kitchenStatus} إلى ${nextStatus}.`);
     }
-    if (nextStatus === 'PREPARING') this.startRecipeProduction(item, actor);
-    if (nextStatus === 'READY' && item.productionOrderId) this.completeRecipeProduction(item.productionOrderId);
+    if (nextStatus === 'PREPARING') await this.startRecipeProduction(item, actor);
+    if (nextStatus === 'READY' && item.productionOrderId) await this.completeRecipeProduction(item.productionOrderId);
     this.db.executeTransaction((db) => {
       db.run(
         `UPDATE restaurant_order_items SET kitchen_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
@@ -2132,7 +2132,7 @@ export class RestaurantService {
    * screen had moved each line itself. (Writing `kitchen_status` directly used to
    * skip all of that, so a delivered dish never consumed its recipe.)
    */
-  public startDeliveryOrderPreparation(orderId: string): void {
+  public async startDeliveryOrderPreparation(orderId: string): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.requireAny(actor, ['restaurant.delivery.manage', 'restaurant.kitchen.manage']);
     const order = this.getOrder(orderId);
@@ -2147,7 +2147,7 @@ export class RestaurantService {
       if (item.kitchenStatus !== 'NEW') continue;
       const detail = this.getItemForUpdate(item.id, actor);
       if (!KITCHEN_TRANSITIONS[detail.kitchenStatus]?.includes('PREPARING')) continue;
-      this.startRecipeProduction(detail, actor);
+      await this.startRecipeProduction(detail, actor);
       this.db.executeTransaction((db) => {
         db.run(
           `UPDATE restaurant_order_items SET kitchen_status = 'PREPARING', updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
@@ -2275,10 +2275,10 @@ export class RestaurantService {
     return item;
   }
 
-  private startRecipeProduction(
+  private async startRecipeProduction(
     item: RestaurantOrderItem & { warehouseId: string; branchId: string; productType: string; baseUnit: string },
     _actor: ReturnType<typeof AuthService.requireAuth>
-  ): void {
+  ): Promise<void> {
     // A recipe customised per branch has its own mirror BOM; prefer it over the
     // company-wide one so the kitchen consumes what this branch actually serves.
     const bom = this.db.query<{ id: string }>(
@@ -2298,10 +2298,10 @@ export class RestaurantService {
     if (!ModuleRegistryService.isModuleEnabled('manufacturing')) return;
     // The kitchen link owns the automatic production calls so a chef (who holds
     // restaurant.kitchen.manage, not manufacturing.*) can start the dish.
-    this.manufacturing.runKitchenLink(() => {
+    await this.manufacturing.runKitchenLinkAsync(async () => {
       let productionOrderId = item.productionOrderId;
       if (!productionOrderId) {
-        const production = this.manufacturing.createProductionOrder({
+        const production = await this.manufacturing.createProductionOrder({
           productId: item.productId,
           bomId: bom.id,
           quantity: item.quantity,
@@ -2319,20 +2319,20 @@ export class RestaurantService {
           [item.id]
         )[0]?.productionOrderId;
         if (linked !== productionOrderId) {
-          this.manufacturing.cancelOrder(productionOrderId);
+          await this.manufacturing.cancelOrder(productionOrderId);
           productionOrderId = linked;
         }
       }
       if (!productionOrderId) throw new Error('تعذر ربط أمر التحضير بتذكرة المطبخ.');
       let production = this.manufacturing.getProductionOrder(productionOrderId);
-      if (production.status === 'PLANNED') production = this.manufacturing.releaseOrder(productionOrderId);
+      if (production.status === 'PLANNED') production = await this.manufacturing.releaseOrder(productionOrderId);
       if (production.status === 'RELEASED') this.manufacturing.startOrder(productionOrderId);
     });
   }
 
-  private completeRecipeProduction(productionOrderId: string): ProductionOrder | null {
+  private async completeRecipeProduction(productionOrderId: string): Promise<ProductionOrder | null> {
     if (!ModuleRegistryService.isModuleEnabled('manufacturing')) return null;
-    return this.manufacturing.runKitchenLink(() => {
+    return this.manufacturing.runKitchenLinkAsync(async () => {
       const production = this.manufacturing.getProductionOrder(productionOrderId);
       if (production.status === 'COMPLETED') return production;
       if (production.status !== 'IN_PROGRESS') throw new Error('أمر تحضير الوصفة ليس قيد التنفيذ.');
@@ -2696,7 +2696,7 @@ export class RestaurantService {
       }
     }
     // Deduct recipe ingredients (opt-in per recipe). Never blocks or undoes a paid bill: failures are stored for retry.
-    const consumption = this.recipes.consumeForBilledItems({
+    const consumption = await this.recipes.consumeForBilledItems({
       orderId, orderNumber: order.orderNumber, invoiceId: invoice.id, warehouseId: order.warehouseId,
       items: billableItems.map((i) => ({
         id: i.id, menuItemId: i.menuItemId, productId: i.productId, quantity: i.quantity,

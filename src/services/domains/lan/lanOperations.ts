@@ -320,7 +320,12 @@ export function registerSalesLanOperations(): void {
     return new RestaurantService().billOrder(orderId as string, paymentType as never, options as never);
   });
   for (const method of RESTAURANT_LAN_OPS) {
-    forward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
+    // updateKitchenStatus awaits the recipe-production link (durable manufacturing calls).
+    if (method === 'updateKitchenStatus') {
+      asyncForward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
+    } else {
+      forward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
+    }
   }
   for (const domain of ROUTED_DOMAINS) {
     for (const method of domain.ops) {
@@ -358,13 +363,13 @@ export function registerSalesLanOperations(): void {
   asyncForward('purchases.createPurchase', 'purchase', () => new PurchaseService(), 'createPurchase');
   asyncForward('purchases.recordPayment', 'purchase', () => new PurchaseService(), 'recordPayment');
   asyncForward('purchases.deletePurchase', 'purchase', () => new PurchaseService(), 'deletePurchase');
-  forward('customers.recordPayment', 'customer', () => new CustomerService(), 'recordPayment');
-  forward('suppliers.recordPayment', 'supplier', () => new SupplierService(), 'recordPayment');
+  asyncForward('customers.recordPayment', 'customer', () => new CustomerService(), 'recordPayment');
+  asyncForward('suppliers.recordPayment', 'supplier', () => new SupplierService(), 'recordPayment');
   forward('customers.createCustomer', 'customer', () => new CustomerService(), 'createCustomer');
   forward('customers.updateCustomer', 'customer', () => new CustomerService(), 'updateCustomer');
   forward('suppliers.createSupplier', 'supplier', () => new SupplierService(), 'createSupplier');
   forward('suppliers.updateSupplier', 'supplier', () => new SupplierService(), 'updateSupplier');
-  forward('procurement.createGoodsReceipt', 'goods_receipt', () => new ProcurementService(), 'createGoodsReceipt');
+  asyncForward('procurement.createGoodsReceipt', 'goods_receipt', () => new ProcurementService(), 'createGoodsReceipt');
   forward('customers.deleteCustomer', 'customer', () => new CustomerService(), 'deleteCustomer');
 
   // Product catalogue (products table is Host-owned).
@@ -372,7 +377,7 @@ export function registerSalesLanOperations(): void {
   forward('products.updateProduct', 'product', () => new ProductService(), 'updateProduct');
   forward('products.deleteProduct', 'product', () => new ProductService(), 'deleteProduct');
   forward('products.setProductActive', 'product', () => new ProductService(), 'setProductActive');
-  forward('customers.deletePayment', 'customer', () => new CustomerService(), 'deletePayment');
+  asyncForward('customers.deletePayment', 'customer', () => new CustomerService(), 'deletePayment');
   asyncForward('purchaseReturns.createReturn', 'purchase_return', () => new PurchaseReturnService(), 'createReturn');
 
   // Purchase requests.
@@ -430,7 +435,7 @@ export function registerSalesLanOperations(): void {
   forward('procurement.addSupplierQuotation', 'rfq', () => new ProcurementService(), 'addSupplierQuotation');
   forward('procurement.awardQuotation', 'rfq', () => new ProcurementService(), 'awardQuotation');
 
-  forward('restaurantRecipes.retryFailedConsumptions', 'restaurant_recipe', () => new RestaurantRecipeService(), 'retryFailedConsumptions');
+  asyncForward('restaurantRecipes.retryFailedConsumptions', 'restaurant_recipe', () => new RestaurantRecipeService(), 'retryFailedConsumptions');
 
   // Manufacturing: production orders, material issue/receipt, BOMs, quality, maintenance.
   for (const method of MANUFACTURING_LAN_OPS) {
@@ -473,14 +478,14 @@ export function registerSalesLanOperations(): void {
     }
   }
   for (const method of RESTAURANT_NUTRITION_LAN_OPS) forward(`restaurantNutrition.${method}`, 'restaurant_menu', () => new RestaurantNutritionService(), method);
-  for (const method of RESTAURANT_PREP_LAN_OPS) forward(`restaurantPrep.${method}`, 'restaurant_recipe', () => new RestaurantPrepService(), method);
+  for (const method of RESTAURANT_PREP_LAN_OPS) asyncForward(`restaurantPrep.${method}`, 'restaurant_recipe', () => new RestaurantPrepService(), method);
   for (const method of RESTAURANT_INVENTORY_LAN_OPS) forward(`restaurantInventory.${method}`, 'restaurant_recipe', () => new RestaurantInventoryService(), method);
   for (const method of RESTAURANT_HACCP_LAN_OPS) forward(`restaurantHaccp.${method}`, 'restaurant_haccp', () => new RestaurantHaccpService(), method);
   for (const method of RESTAURANT_FOOD_SAFETY_LAN_OPS) forward(`restaurantFoodSafety.${method}`, 'restaurant_haccp', () => new RestaurantFoodSafetyService(), method);
   for (const method of RESTAURANT_EQUIPMENT_LAN_OPS) forward(`restaurantEquipment.${method}`, 'restaurant_haccp', () => new RestaurantEquipmentService(), method);
   for (const method of RESTAURANT_STOCK_CONTROL_LAN_OPS) forward(`restaurantStockControl.${method}`, 'restaurant_stock_control', () => new RestaurantStockControlService(), method);
   for (const method of RESTAURANT_PURCHASING_LAN_OPS) asyncForward(`restaurantPurchasing.${method}`, 'restaurant_purchasing', () => new RestaurantPurchasingService(), method);
-  for (const method of RESTAURANT_WASTE_LAN_OPS) forward(`restaurantWaste.${method}`, 'restaurant_waste', () => new RestaurantWasteService(), method);
+  for (const method of RESTAURANT_WASTE_LAN_OPS) asyncForward(`restaurantWaste.${method}`, 'restaurant_waste', () => new RestaurantWasteService(), method);
   for (const method of RESTAURANT_CRM_LAN_OPS) forward(`restaurantCrm.${method}`, 'restaurant_customer', () => new RestaurantCrmService(), method);
   for (const method of RESTAURANT_ENGAGEMENT_LAN_OPS) forward(`restaurantEngagement.${method}`, 'restaurant_loyalty', () => new RestaurantEngagementService(), method);
   for (const method of RESTAURANT_DELIVERY_LAN_OPS) forward(`restaurantDelivery.${method}`, 'restaurant_delivery', () => new RestaurantDeliveryService(), method);
@@ -566,7 +571,7 @@ export function registerSalesLanOperations(): void {
   }
   for (const method of NOTIFICATION_LAN_OPS) forward(`notifications.${method}`, 'notification', () => new NotificationService(), method);
   for (const method of PROJECT_LAN_OPS) forward(`projects.${method}`, 'project', () => new ProjectService(), method);
-  for (const method of PROJECT_EXECUTION_LAN_OPS) forward(`projectExecution.${method}`, 'project_execution', () => new ProjectExecutionService(), method);
+  for (const method of PROJECT_EXECUTION_LAN_OPS) asyncForward(`projectExecution.${method}`, 'project_execution', () => new ProjectExecutionService(), method);
   for (const method of PROJECT_ESTIMATE_LAN_OPS) forward(`projectEstimates.${method}`, 'project_estimate', () => new ApartmentEstimateService(), method);
   for (const method of PROJECT_BOQ_LAN_OPS) forward(`projectBoq.${method}`, 'project_boq', () => new ProjectBoqService(), method);
   for (const method of PROJECT_SITE_LAN_OPS) forward(`projectSite.${method}`, 'project_site', () => new SiteManagementService(), method);
@@ -581,7 +586,7 @@ export function registerSalesLanOperations(): void {
     forward(`employees.${method}`, 'employee', () => EmployeeService, method);
   }
   for (const method of INSTALLMENT_LAN_OPS) {
-    forward(`installments.${method}`, 'installment', () => new InstallmentService(), method);
+    asyncForward(`installments.${method}`, 'installment', () => new InstallmentService(), method);
   }
   for (const method of FINANCE_EXTRAS_LAN_OPS) {
     forward(`financeExtras.${method}`, 'finance_extras', () => new FinanceExtrasService(), method);

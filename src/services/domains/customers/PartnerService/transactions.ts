@@ -37,7 +37,7 @@ export abstract class PartnerTransactionOperations extends PartnerProfitOperatio
 
   public abstract getPartnerStatement(partnerId: string, filters?: PartnerStatementFilters): PartnerStatement;
 
-  public postTransaction(draft: PartnerTransactionDraft): PartnerTransaction {
+  public async postTransaction(draft: PartnerTransactionDraft): Promise<PartnerTransaction> {
     const actor = AuthService.requireAuth();
     const isAdjustment = draft.transactionType === 'ADJUSTMENT_INCREASE'
       || draft.transactionType === 'ADJUSTMENT_DECREASE';
@@ -46,7 +46,7 @@ export abstract class PartnerTransactionOperations extends PartnerProfitOperatio
     const partner = this.getPartnerById(draft.partnerId);
     if (!partner.isActive) throw new Error('لا يمكن تسجيل حركات على حساب شريك غير نشط.');
 
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       // حدود المبلغ/النطاق داخل المعاملة — استهلاك اعتماد المبلغ ذرّي
       // مع قيد الحركة فلا تحترق الموافقة إذا فشلت العملية.
       PermissionService.require(actor, actionCode, undefined, {
@@ -64,7 +64,7 @@ export abstract class PartnerTransactionOperations extends PartnerProfitOperatio
    * Reverses a partner movement with an auditable contra entry. Partner history
    * is immutable: corrections are always new movements, never edits/deletes.
    */
-  public reverseTransaction(transactionId: string, reason: string): PartnerTransaction {
+  public async reverseTransaction(transactionId: string, reason: string): Promise<PartnerTransaction> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.partners.partners.reverse');
     PermissionService.require(actor, 'ui.partners.partners.view');
@@ -114,7 +114,7 @@ export abstract class PartnerTransactionOperations extends PartnerProfitOperatio
 
     const reversalId = `ptx_${uuidv4().slice(0, 10)}`;
     const transactionDate = localDateString();
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       const journalEntryId = reverseLedgerEntry(db.getDatabase(), original.journalEntryId, {
         date: transactionDate,
         description: `عكس ${transactionLabel(original.transactionType)} - ${cleanReason}`,

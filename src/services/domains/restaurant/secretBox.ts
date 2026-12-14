@@ -1,15 +1,13 @@
 /**
- * At-rest encryption for third-party integration secrets (API keys, webhook
- * secrets) stored in `system_settings`.
+ * At-rest encryption for third-party integration secrets.
  *
- * AES-256-GCM with a key derived from the device identity, so a copied
- * database file cannot be read on another machine. Values are stored with an
- * `enc:v1:` prefix; legacy plaintext values pass through unchanged so existing
- * configurations keep working until they are re-saved.
+ * New values are encrypted with the database key protected by Electron
+ * safeStorage. The old device-ID-derived format remains readable only so it
+ * can be migrated when the secret is next accessed or saved.
  */
 
-const PREFIX = 'enc:v1:';
-const IV_LENGTH = 12;
+const LEGACY_PREFIX = 'enc:v1:';
+const SECURE_PREFIX = 'safe:v1:';
 
 const te = new TextEncoder();
 const td = new TextDecoder();
@@ -22,19 +20,13 @@ function deviceId(): string {
   }
 }
 
-async function secretKey(): Promise<CryptoKey> {
+async function legacySecretKey(): Promise<CryptoKey> {
   const material = await crypto.subtle.digest(
     'SHA-256',
     te.encode(`ceramisys-restaurant-integration:${deviceId()}`)
   );
-  return crypto.subtle.importKey('raw', material, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  return crypto.subtle.importKey('raw', material, 'AES-GCM', false, ['decrypt']);
 }
-
-const b64 = (bytes: Uint8Array): string => {
-  let bin = '';
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin);
-};
 
 const unb64 = (value: string): Uint8Array<ArrayBuffer> => {
   const bin = atob(value);
@@ -43,34 +35,56 @@ const unb64 = (value: string): Uint8Array<ArrayBuffer> => {
   return bytes;
 };
 
+function secureStorage() {
+  const api = typeof window !== 'undefined' ? window.ceramisys?.security : undefined;
+  if (!api?.encryptDatabaseSecret || !api.decryptDatabaseSecret) {
+    throw new Error('تشفير أسرار المطاعم يتطلب تطبيق سطح المكتب ومخزن النظام الآمن.');
+  }
+  return api;
+}
+
+async function decryptLegacySecret(value: string): Promise<string> {
+  try {
+    const [ivB64, dataB64] = value.slice(LEGACY_PREFIX.length).split('.');
+    if (!ivB64 || !dataB64) throw new Error('Invalid legacy secret format.');
+    const plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: unb64(ivB64) },
+      await legacySecretKey(),
+      unb64(dataB64)
+    );
+    return td.decode(plain);
+  } catch (error) {
+    throw new Error(
+      'تعذر ترحيل سر تكامل قديم. أعد إدخال مفتاح API أو سر Webhook واحفظه من جديد.',
+      { cause: error }
+    );
+  }
+}
+
 export function isEncryptedSecret(value: string | null | undefined): boolean {
-  return typeof value === 'string' && value.startsWith(PREFIX);
+  return typeof value === 'string'
+    && (value.startsWith(LEGACY_PREFIX) || value.startsWith(SECURE_PREFIX));
+}
+
+export function isSecureEncryptedSecret(value: string | null | undefined): boolean {
+  return typeof value === 'string' && value.startsWith(SECURE_PREFIX);
 }
 
 export async function encryptSecret(plain: string): Promise<string> {
   if (!plain) return '';
-  if (isEncryptedSecret(plain)) return plain;
-  const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
-  const cipher = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv },
-    await secretKey(),
-    te.encode(plain)
-  );
-  return `${PREFIX}${b64(iv)}.${b64(new Uint8Array(cipher))}`;
+  if (isSecureEncryptedSecret(plain)) return plain;
+  const value = plain.startsWith(LEGACY_PREFIX) ? await decryptLegacySecret(plain) : plain;
+  const encrypted = await secureStorage().encryptDatabaseSecret!(value);
+  return `${SECURE_PREFIX}${encrypted}`;
 }
 
 export async function decryptSecret(value: string | null | undefined): Promise<string> {
   if (!value) return '';
-  if (!isEncryptedSecret(value)) return value;
+  if (value.startsWith(LEGACY_PREFIX)) return decryptLegacySecret(value);
+  if (!value.startsWith(SECURE_PREFIX)) return value;
   try {
-    const [ivB64, dataB64] = value.slice(PREFIX.length).split('.');
-    const plain = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: unb64(ivB64) },
-      await secretKey(),
-      unb64(dataB64)
-    );
-    return td.decode(plain);
-  } catch {
-    return '';
+    return await secureStorage().decryptDatabaseSecret!(value.slice(SECURE_PREFIX.length));
+  } catch (error) {
+    throw new Error('تعذر فك تشفير سر التكامل باستخدام مخزن النظام الآمن.', { cause: error });
   }
 }

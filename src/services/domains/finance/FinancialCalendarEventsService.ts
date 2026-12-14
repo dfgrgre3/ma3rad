@@ -678,7 +678,7 @@ export class FinancialCalendarEventsService {
       if (!row || row.branchId !== this.branchAccess.getCurrentBranchId()) throw new Error('القسط غير موجود أو خارج نطاق الفرع الحالي.');
       if (round2(input.amount) > round2(Number(row.remainingAmount))) throw new Error('مبلغ التحصيل يتجاوز الرصيد المستحق على القسط.');
       if (paymentType !== 'CASH') throw new Error('تسجيل الأقساط من التقويم يدعم السداد النقدي فقط؛ استخدم صفحة الأقساط لطرق الدفع الأخرى.');
-      new InstallmentService().payInstallment(source.id, input.amount, input.paymentDate, input.notes);
+      await new InstallmentService().payInstallment(source.id, input.amount, input.paymentDate, input.notes);
       return;
     }
     if (source.type === 'SALES_INVOICE') {
@@ -707,7 +707,7 @@ export class FinancialCalendarEventsService {
     `, [source.id, this.branchAccess.getCurrentBranchId()])[0];
     if (!invoice) throw new Error('فاتورة المورد غير موجودة أو خارج نطاق صلاحيتك.');
     if (round2(input.amount) > round2(Number(invoice.remainingAmount))) throw new Error('مبلغ السداد يتجاوز الرصيد المستحق على الفاتورة.');
-    new SupplierService().recordPayment(
+    await new SupplierService().recordPayment(
       invoice.supplierId,
       input.amount,
       paymentType,

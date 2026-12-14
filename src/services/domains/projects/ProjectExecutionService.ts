@@ -239,14 +239,14 @@ export class ProjectExecutionService {
     this.audit(decision === 'APPROVED' ? 'اعتماد مستخلص مشروع' : 'إعادة مستخلص للمراجعة', id, { projectId: row.project_id, notes: notes.trim() || null });
   }
 
-  public recordCertificatePayment(id: string, amount: number, reference = '', paymentType: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE' | 'WALLET' | 'ONLINE' = 'BANK_TRANSFER') {
+  public async recordCertificatePayment(id: string, amount: number, reference = '', paymentType: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE' | 'WALLET' | 'ONLINE' = 'BANK_TRANSFER') {
     const actor = this.requireWriteForRecord('project_payment_certificates', id);
     const row = unscaleMoneyRow(this.db.query<any>('SELECT * FROM project_payment_certificates WHERE id = ?', [id])[0], CERTIFICATE_MONEY_FIELDS);
     if (!row || !['APPROVED', 'PAID'].includes(row.status)) throw new Error('لا يمكن تسجيل دفعة لمستخلص غير معتمد.');
     if (!Number.isFinite(amount) || amount <= 0 || Number(row.paid_amount) + amount > Number(row.approved_amount) + 0.005) throw new Error('قيمة الدفعة تتجاوز الرصيد المعتمد أو غير صالحة.');
     const paid = Number(row.paid_amount) + amount;
     const project = this.projects.getProjectById(row.project_id);
-    const result = this.db.executeFinancialTransaction((db) => {
+    const result = await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE project_payment_certificates SET paid_amount = ROUND(?*100), payment_reference = ?, paid_at = CURRENT_TIMESTAMP,
          status = CASE WHEN ? * 100 + 0.5 >= approved_amount THEN 'PAID' ELSE 'APPROVED' END WHERE id = ?`,
@@ -288,7 +288,7 @@ export class ProjectExecutionService {
     ).map((row) => canFinancials ? unscaleMoneyRow(row, COST_ENTRY_MONEY_FIELDS) : { ...row, amount: null });
   }
 
-  public addActualCost(input: { projectId: string; versionId?: string; budgetLineId?: string; date: string; category: string; description: string; amount: number; sourceType?: 'MANUAL' | 'PURCHASE' | 'LABOR' | 'OTHER'; referenceId?: string }) {
+  public async addActualCost(input: { projectId: string; versionId?: string; budgetLineId?: string; date: string; category: string; description: string; amount: number; sourceType?: 'MANUAL' | 'PURCHASE' | 'LABOR' | 'OTHER'; referenceId?: string }) {
     const actor = this.requireWrite(input.projectId);
     if (!input.date || !input.category.trim() || !input.description.trim()) throw new Error('التاريخ والتصنيف والوصف مطلوبة للتكلفة الفعلية.');
     if (!Number.isFinite(input.amount) || input.amount < 0) throw new Error('قيمة التكلفة غير صالحة.');
@@ -304,7 +304,7 @@ export class ProjectExecutionService {
     const id = `pac_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const project = this.projects.getProjectById(input.projectId);
     const sourceType = input.sourceType || 'MANUAL';
-    const result = this.db.executeFinancialTransaction((db) => {
+    const result = await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO project_actual_cost_entries (id, project_id, estimate_version_id, budget_line_id, cost_date, category, description, amount, source_type, reference_id, created_by)
          VALUES (?, ?, ?, ?, ?, ?, ROUND(?*100), ?, ?, ?, ?)`,

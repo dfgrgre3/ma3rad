@@ -246,7 +246,7 @@ export class AvailabilityPromiseService {
   }
 
   /** Persist an answer; optionally place a tentative hold on the stock-backed part. */
-  public save(input: { productId: string; quantity: number; requestedDate?: string; warehouseId?: string; customerId?: string; hold?: boolean; notes?: string }): AvailabilityCheck {
+  public async save(input: { productId: string; quantity: number; requestedDate?: string; warehouseId?: string; customerId?: string; hold?: boolean; notes?: string }): Promise<AvailabilityCheck> {
     const actor = this.viewActor();
     const result = this.check(input);
     const id = `sac_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
@@ -256,7 +256,7 @@ export class AvailabilityPromiseService {
       if (!input.warehouseId) throw new Error('اختر المخزن لتنفيذ الحجز المبدئي.');
       const qty = Math.min(result.availableNow, result.quantity);
       if (qty <= 0) throw new Error('لا يوجد رصيد متاح حاليًا للحجز المبدئي.');
-      const reservation = new ReservationService().createReservation({
+      const reservation = await new ReservationService().createReservation({
         productId: input.productId, warehouseId: input.warehouseId, quantityM2: qty, referenceType: 'MANUAL',
         referenceId: id, expiresAt: addDays(todayStr(), HOLD_DAYS), notes: `حجز مبدئي لوعد تسليم (${HOLD_DAYS} أيام)`,
       });
@@ -291,12 +291,12 @@ export class AvailabilityPromiseService {
   }
 
   /** Release the tentative hold (frees the reservation). */
-  public releaseHold(checkId: string): AvailabilityCheck {
+  public async releaseHold(checkId: string): Promise<AvailabilityCheck> {
     this.viewActor();
     const row = this.db.query<any>(`SELECT id, status, reservation_id FROM sales_availability_checks WHERE id = ?`, [checkId])[0];
     if (!row) throw new Error('الوعد غير موجود.');
     if (row.status !== 'HOLD' || !row.reservation_id) throw new Error('لا يوجد حجز مبدئي نشط.');
-    try { new ReservationService().releaseReservation(row.reservation_id); } catch (e: any) {
+    try { await new ReservationService().releaseReservation(row.reservation_id); } catch (e: any) {
       if (!/غير نشط/.test(e?.message || '')) throw e;
     }
     this.db.run(`UPDATE sales_availability_checks SET status = 'RELEASED' WHERE id = ?`, [checkId]);

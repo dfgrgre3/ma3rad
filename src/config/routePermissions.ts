@@ -279,7 +279,6 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/restaurant/reservations', any: ['restaurant.reservations.manage', 'restaurant.view'] },
   { path: '/restaurant/delivery/dispatch', any: ['restaurant.delivery.manage', 'restaurant.drivers.manage', 'restaurant.delivery.assign', 'restaurant.delivery.settle', 'restaurant.driver.own_orders.view'] },
   { path: '/restaurant/online-orders', any: ['restaurant.delivery.manage'] },
-  { path: '/restaurant/integrations', any: ['restaurant.settings.manage', 'restaurant.manage', 'restaurant.view'] },
   { path: '/restaurant/delivery', any: ['restaurant.delivery.manage', 'restaurant.view', 'restaurant.driver.own_orders.view', 'restaurant.driver.own_orders.update', 'restaurant.driver.own_orders.proof'] },
   { path: '/restaurant/customers', any: ['restaurant.view', 'restaurant.manage'] },
   { path: '/restaurant/loyalty', any: ['restaurant.loyalty.manage', 'restaurant.view'] },

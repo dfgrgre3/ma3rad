@@ -277,8 +277,6 @@ export const appRoutes: RouteDef[] = [
   { path: 'restaurant/reports', element: <P.RestaurantReportsPage /> },
   { path: 'restaurant/settings', element: <P.RestaurantSettingsPage /> },
   { path: 'restaurant/settings/stock-policy', element: <P.StockPolicySettings /> },
-  { path: 'restaurant/integrations', element: <P.RestaurantIntegrationsPage /> },
-
   // Reports
   { path: 'reports', element: <P.ReportsHubPage /> },
   { path: 'reports/category/:categoryId', element: <P.ReportsHubPage /> },

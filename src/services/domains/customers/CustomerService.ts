@@ -375,7 +375,7 @@ export class CustomerService {
     });
   }
 
-  public recordPayment(
+  public async recordPayment(
     customerId: string,
     amount: number,
     paymentType: PaymentType = 'CASH',
@@ -386,7 +386,7 @@ export class CustomerService {
     paymentDate?: string,
     idempotencyKey?: string,
     bankAccountId?: string
-  ): CustomerPayment {
+  ): Promise<CustomerPayment> {
     if (amount <= 0) throw new Error('يجب أن يكون مبلغ السند أكبر من الصفر.');
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.customers.detail.payment');
@@ -402,7 +402,7 @@ export class CustomerService {
     const paymentId = `cpay_${uuidv4().substring(0, 8)}`;
     const today = paymentDate || localDateString();
 
-    return this.db.executeFinancialTransaction((sqliteDb) => {
+    return this.db.executeDurableTransaction(async (sqliteDb) => {
       const prior = idempotencyKey
         ? sqliteDb.query<CustomerPayment>(`SELECT * FROM customer_payments WHERE payment_group_id=?`, [idempotencyKey])
         .map((row) => unscaleMoneyRow(row, CUSTOMER_PAYMENT_MONEY_FIELDS))
@@ -489,7 +489,7 @@ export class CustomerService {
     });
   }
 
-  public deletePayment(paymentId: string): void {
+  public async deletePayment(paymentId: string): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'customers.payment.reverse');
     const payment = this.db.query<any>(
@@ -520,7 +520,7 @@ export class CustomerService {
     if (downPaymentPlan) throw new Error('This receipt is the down payment for an installment plan. Cancel the plan from the installments screen first.');
 
     const amount = round2(payment.amount);
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE customers SET current_balance = current_balance + ROUND(?*100), updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [amount, payment.customerId]

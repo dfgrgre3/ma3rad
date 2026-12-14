@@ -744,19 +744,19 @@ test('commissions and stock reservations lifecycle', async () => {
 
   const reservations = new ReservationService();
   const before = reservations.getAvailability('prod_stmt_1', 'wh_main');
-  const reservation = reservations.createReservation({
+  const reservation = await reservations.createReservation({
     productId: 'prod_stmt_1', warehouseId: 'wh_main', quantityM2: 5, notes: '??????',
   });
   const during = reservations.getAvailability('prod_stmt_1', 'wh_main');
   assert.equal(during.reserved, before.reserved + 5);
   assert.equal(during.available, before.available - 5);
 
-  reservations.releaseReservation(reservation.id);
+  await reservations.releaseReservation(reservation.id);
   const after = reservations.getAvailability('prod_stmt_1', 'wh_main');
   assert.equal(after.reserved, before.reserved);
 
-  const second = reservations.createReservation({ productId: 'prod_stmt_1', warehouseId: 'wh_main', quantityM2: 5 });
-  reservations.consumeReservation(second.id);
+  const second = await reservations.createReservation({ productId: 'prod_stmt_1', warehouseId: 'wh_main', quantityM2: 5 });
+  await reservations.consumeReservation(second.id);
   const consumed = reservations.getAvailability('prod_stmt_1', 'wh_main');
   assert.equal(consumed.onHand, before.onHand - 5);
   assert.equal(consumed.reserved, before.reserved);
@@ -778,11 +778,11 @@ test('commissions and stock reservations lifecycle', async () => {
   assert.equal(consumptionLedger.find((line: any) => line.code === '5101')?.debit, 50000);
   assert.equal(consumptionLedger.find((line: any) => line.code === '1104')?.credit, 50000);
 
-  const overdue = reservations.createReservation({
+  const overdue = await reservations.createReservation({
     productId: 'prod_stmt_1', warehouseId: 'wh_main', quantityM2: 3,
     expiresAt: '2000-01-01T00:00:00.000Z',
   });
-  const expiration = reservations.expireOverdue();
+  const expiration = await reservations.expireOverdue();
   assert.ok(expiration.released >= 1);
   assert.equal(q(`SELECT status FROM stock_reservations WHERE id = ?`, [overdue.id])[0].status, 'EXPIRED');
   assert.equal(reservations.getAvailability('prod_stmt_1', 'wh_main').reserved, before.reserved);
@@ -835,7 +835,7 @@ test('supplier lifecycle supports edit, archive, reactivation, payments and stat
 
   service.updateSupplier(supplier.id, { isActive: 1 });
   const registerBefore = q('SELECT current_balance FROM cash_registers WHERE id = ?', ['cr_main'])[0].currentBalance;
-  const payment = service.recordPayment(supplier.id, 30, 'CASH', undefined, 'دفعة اختبار');
+  const payment = await service.recordPayment(supplier.id, 30, 'CASH', undefined, 'دفعة اختبار');
   const registerAfter = q('SELECT current_balance FROM cash_registers WHERE id = ?', ['cr_main'])[0].currentBalance;
   assert.equal(registerAfter, registerBefore - 3000);
   assert.equal(q(
@@ -850,7 +850,7 @@ test('supplier lifecycle supports edit, archive, reactivation, payments and stat
   assert.equal(futureStatement.openingBalance, 70);
   assert.equal(futureStatement.transactions.length, 0);
 
-  assert.throws(() => service.recordPayment(supplier.id, Number.NaN), /مبلغ السداد/);
+  await assert.rejects(service.recordPayment(supplier.id, Number.NaN), /مبلغ السداد/);
   assert.equal(db.query<any>('SELECT is_active FROM suppliers WHERE id = ?', [supplier.id])[0].isActive, 1);
 });
 

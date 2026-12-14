@@ -341,7 +341,7 @@ test('purchase cycle audit: PO, GRN, invoice and three-way matching agree', asyn
   assert.equal(order.items[0].quantityM2, 100);
 
   // ── Received 90 accepted (10 still outstanding) ──────────────────────────
-  const receipt = new ProcurementService().createGoodsReceipt({
+  const receipt = await new ProcurementService().createGoodsReceipt({
     purchaseOrderId: order.id,
     supplierId: supplier.id,
     warehouseId: 'wh_main',
@@ -499,7 +499,7 @@ test('legacy GRN FIFO backfill restores only provably unconsumed receipt layers'
   } as any);
   const productId = 'prod_audit_legacy_grn';
   seedProduct({ id: productId, stock: 0, cost: 2 });
-  const receipt = new ProcurementService().createGoodsReceipt({
+  const receipt = await new ProcurementService().createGoodsReceipt({
     supplierId: supplier.id,
     warehouseId: 'wh_main',
     items: [{
@@ -550,7 +550,7 @@ test('legacy GRN FIFO backfill restores only provably unconsumed receipt layers'
 
   const ambiguousProductId = 'prod_audit_legacy_grn_ambiguous';
   seedProduct({ id: ambiguousProductId, stock: 0, cost: 3 });
-  const ambiguousReceipt = new ProcurementService().createGoodsReceipt({
+  const ambiguousReceipt = await new ProcurementService().createGoodsReceipt({
     supplierId: supplier.id,
     warehouseId: 'wh_main',
     items: [{
@@ -645,7 +645,7 @@ test('inventory and accounting audit: movements, reservations, transfers and led
 
   // ── Reservations never exceed on-hand and release cleanly ────────────────
   const reservations = new ReservationService();
-  const reservation = reservations.createReservation({
+  const reservation = await reservations.createReservation({
     productId,
     warehouseId: 'wh_ext',
     quantityM2: 3,
@@ -654,7 +654,7 @@ test('inventory and accounting audit: movements, reservations, transfers and led
   let availability = reservations.getAvailability(productId, 'wh_ext');
   assert.equal(availability.reserved, 3);
   assert.equal(availability.available, 2);
-  reservations.releaseReservation(reservation.id);
+  await reservations.releaseReservation(reservation.id);
   availability = reservations.getAvailability(productId, 'wh_ext');
   assert.equal(availability.reserved, 0);
   assert.equal(availability.available, 5);

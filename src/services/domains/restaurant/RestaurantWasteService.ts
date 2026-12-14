@@ -463,7 +463,7 @@ export class RestaurantWasteService {
   }
 
   /** Approve: deduct stock + post cost atomically via a system material issue, then freeze the cost on the record. */
-  public approve(id: string): WasteRecord {
+  public async approve(id: string): Promise<WasteRecord> {
     const actor = this.requirePermission('restaurant.waste.approve');
     const record = this.getRecord(id);
     if (record.status !== 'PENDING' && record.status !== 'DRAFT') throw new Error('لا يمكن اعتماد هذه العملية في حالتها الحالية.');
@@ -479,7 +479,7 @@ export class RestaurantWasteService {
         [record.productId, record.warehouseId])
       : [];
 
-    const issue = new MaterialIssueService().postSystemIssue({
+    const issue = await new MaterialIssueService().postSystemIssue({
       requestorType: 'SALES',
       requestorId: record.id,
       requestorName: `هالك مطعم ${record.wasteNumber}`,

@@ -103,7 +103,7 @@ test('5.3: Procurement Lifecycle - Reorder, RFQ, GRN, Landed Cost, 3-Way Matchin
   // 180 m2 accepted (shade: T42, caliber: 8, grade: GRADE_1)
   // 15 m2 defective (broken corners)
   // 5 m2 shortage
-  assert.throws(() => procurement.createGoodsReceipt({
+  await assert.rejects(procurement.createGoodsReceipt({
     purchaseOrderId: po.id,
     supplierId: supAId,
     warehouseId: 'wh_main',
@@ -119,7 +119,7 @@ test('5.3: Procurement Lifecycle - Reorder, RFQ, GRN, Landed Cost, 3-Way Matchin
     }],
   }), /الكمية السليمة يجب أن تساوي/);
 
-  const grnResult = procurement.createGoodsReceipt({
+  const grnResult = await procurement.createGoodsReceipt({
     purchaseOrderId: po.id,
     supplierId: supAId,
     warehouseId: 'wh_main',
@@ -236,7 +236,7 @@ test('5.3: Procurement Lifecycle - Reorder, RFQ, GRN, Landed Cost, 3-Way Matchin
   assert.ok(invNoNum.id);
 
   // 7. Supplier Claim creation and settlement with Debit Note
-  const claim = procurement.createClaim({
+  const claim = await procurement.createClaim({
     supplierId: supAId,
     grnId: grnResult.grn.id,
     purchaseOrderId: po.id,
@@ -253,7 +253,7 @@ test('5.3: Procurement Lifecycle - Reorder, RFQ, GRN, Landed Cost, 3-Way Matchin
   const balanceBefore = supplierService.getSupplierById(supAId)!.currentBalance;
 
   // Settle claim via DEBIT_NOTE for 1900 EGP
-  procurement.settleClaim(claim.id, 'DEBIT_NOTE', 1900, 'خصم قيمة التالف والنقص بموجب إشعار مدين');
+  await procurement.settleClaim(claim.id, 'DEBIT_NOTE', 1900, 'خصم قيمة التالف والنقص بموجب إشعار مدين');
 
   const updatedClaim = procurement.getClaimById(claim.id)!;
   assert.equal(updatedClaim.status, 'SETTLED');

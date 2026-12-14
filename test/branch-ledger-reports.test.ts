@@ -105,8 +105,8 @@ test('financial statements only include assigned-branch ledger entries', async (
     assert.equal(checks.length, 7);
     assert.equal(checks.find(check => check.key === 'cash')?.ledger, 100);
     assert.equal(reconciliation.getLatestClosure('2037-05-14', '2037-05-14'), null);
-    assert.throws(
-      () => reconciliation.closeReconciliation('2037-05-14', '2037-05-14', {}),
+    await assert.rejects(
+      reconciliation.closeReconciliation('2037-05-14', '2037-05-14', {}),
       /متاح للصلاحيات المركزية فقط/
     );
 

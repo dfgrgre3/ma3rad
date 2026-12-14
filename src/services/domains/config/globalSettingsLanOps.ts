@@ -71,7 +71,6 @@ export const GLOBAL_SETTINGS_OPS: readonly GlobalSettingsOp[] = [
   { op: 'restaurantSettings.appendTipsDistribution', entity: 'system_settings', make: () => new RestaurantSettingsService(), method: 'appendTipsDistribution' },
   { op: 'restaurantSettings.saveTipsPoolingConfig', entity: 'system_settings', make: () => new RestaurantSettingsService(), method: 'saveTipsPoolingConfig' },
   { op: 'settings.applyBusinessProfile', entity: 'system_settings', actorAt: 1, method: 'run', make: () => businessProfileFollowUp },
-  { op: 'restaurantSettings.saveIntegrations', entity: 'system_settings', make: () => new RestaurantSettingsService(), method: 'saveIntegrations', async: true },
   { op: 'customization.setOverride', entity: 'customization', make: () => CustomizationService, method: 'setOverride' },
   { op: 'customization.deleteOverride', entity: 'customization', make: () => CustomizationService, method: 'deleteOverride' },
   { op: 'customization.createPage', entity: 'customization', make: () => CustomizationService, method: 'createPage' },

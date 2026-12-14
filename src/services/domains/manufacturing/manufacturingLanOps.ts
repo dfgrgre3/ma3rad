@@ -54,6 +54,10 @@ export const MANUFACTURING_ASYNC_OPS = [
   'pollMachineGateway',
   // These run their own durable transaction (worker snapshot + awaited write).
   'createPurchaseRequestsFromShortages', 'createPurchaseRequestsFromMrp', 'createPurchaseOrdersFromMrp',
+  'createProductionOrder', 'releaseOrder', 'completeOperation', 'consumeMaterial', 'returnMaterial',
+  'completeOrder', 'createReworkOrder', 'cancelOrder', 'createProductionOrderFromSalesItem',
+  'createProductionOrdersFromRun', 'recordQualityDisposition',
+  'createMaterialIssueForSubcontract', 'postSubcontractMaterialIssue', 'approveSubcontractMaterialIssue',
 ] as const satisfies readonly (typeof MANUFACTURING_LAN_OPS)[number][];
 
 export type ManufacturingLanOp = typeof MANUFACTURING_LAN_OPS[number];

@@ -52,12 +52,12 @@ export const customerRelationsDomain = defineRoutedDomain('customerRelations', '
 
 export const partnersDomain = defineRoutedDomain('partners', 'partner', () => new PartnerService(), [
   'createPartner', 'updatePartner', 'postTransaction', 'reverseTransaction', 'distributeProfits',
-] as const);
+] as const, ['postTransaction', 'reverseTransaction']);
 
 export const supplierExtrasDomain = defineRoutedDomain('suppliers', 'supplier', () => new SupplierService(), [
   'addSupplierDocument', 'deleteSupplierDocument', 'addSupplierItem', 'updateSupplierItem', 'deleteSupplierItem',
   'recordSupplierRating', 'reallocateSupplierPayment',
-] as const);
+] as const, ['reallocateSupplierPayment']);
 
 /** Vertical modules. */
 export const educationDomain = defineRoutedDomain('education', 'education', () => new EducationService(), [
@@ -97,7 +97,7 @@ export const packagingDomain = defineRoutedDomain('packaging', 'inventory', () =
 ] as const);
 export const materialIssueDomain = defineRoutedDomain('materialIssue', 'inventory', () => new MaterialIssueService(), [
   'createIssue', 'approveIssue', 'rejectIssue', 'postIssue', 'cancelIssue',
-] as const);
+] as const, ['createIssue', 'approveIssue', 'rejectIssue', 'postIssue', 'cancelIssue']);
 export const pickingDomain = defineRoutedDomain('picking', 'inventory', () => new PickingService(), [
   'createWave', 'releaseWave', 'cancelWave', 'startPicking', 'scan', 'finishShort', 'pack', 'close', 'cancel',
 ] as const);
@@ -151,16 +151,16 @@ export const pricingDomain = defineRoutedDomain('pricing', 'pricing', () => new 
 ] as const);
 export const warrantyClaimDomain = defineRoutedDomain('warrantyClaims', 'warranty', () => new WarrantyClaimService(), [
   'createClaim', 'transition',
-] as const);
+] as const, ['transition']);
 export const returnReconciliationDomain = defineRoutedDomain('returnReconciliation', 'sales_return', () => new HistoricalReturnReconciliationService(), [
   'recordReportReview', 'approve',
-] as const);
+] as const, ['recordReportReview', 'approve']);
 export const salesReconciliationDomain = defineRoutedDomain('salesReconciliation', 'sales_invoice', () => new SalesFinancialReconciliationService(), [
   'closeReconciliation',
-] as const);
+] as const, ['closeReconciliation']);
 export const availabilityDomain = defineRoutedDomain('availability', 'availability', () => new AvailabilityPromiseService(), [
   'save', 'releaseHold',
-] as const);
+] as const, ['save', 'releaseHold']);
 
 /** Manufacturing order close/reopen (the rest of manufacturing is routed via manufacturingLanOps). */
 export const productionCloseDomain = defineRoutedDomain('productionClose', 'production_order', () => new ProductionCloseService(), [

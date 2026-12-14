@@ -2,8 +2,6 @@ import { DatabaseManager } from '../../../database/repositories/databaseManager'
 import { AuthService } from '../auth/AuthService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
-import { encryptSecret, decryptSecret, isEncryptedSecret } from './secretBox';
-import { secretManager, maskSecret, validateSecretStrength } from './SecretManager';
 
 /**
  * Restaurant-wide settings persisted in `system_settings` under the
@@ -78,15 +76,6 @@ export interface RestaurantSettingsValues {
   loyaltyExpiryDays: number;
   loyaltySilverAt: number;
   loyaltyGoldAt: number;
-}
-
-export interface RestaurantIntegrationConfig {
-  id: string;
-  name: string;
-  category: 'MESSAGING';
-  enabled: boolean;
-  apiKey: string;
-  merchantId: string;
 }
 
 export interface RestaurantOperationalSettings {
@@ -664,83 +653,6 @@ export class RestaurantSettingsService {
     this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.tipsHistory, next, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.tips);
   }
 
-  public getIntegrations(): RestaurantIntegrationConfig[] | null {
-    const user = this.actor();
-    PermissionService.requireAny(user, [
-      'restaurant.settings.manage',
-      'restaurant.manage',
-      'restaurant.view',
-    ]);
-    const rows = this.db.query<{ value?: string }>(
-      'SELECT value FROM system_settings WHERE key = ?',
-      ['restaurant.external_integrations'],
-    );
-    const raw = rows[0]?.value;
-    if (!raw) return null;
-    try {
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed)
-        ? (parsed as Array<RestaurantIntegrationConfig & { category?: string }>).filter((row) => row.category === 'MESSAGING')
-        : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Persist integration configs. `apiKey` values are encrypted at rest
-   * (AES-GCM, device-bound) before hitting `system_settings`. Additional
-   * security validation is performed using SecretManager.
-   */
-  public async saveIntegrations(configs: RestaurantIntegrationConfig[]): Promise<void> {
-    const user = this.actor();
-    PermissionService.require(user, 'restaurant.settings.manage');
-
-    const secured = await Promise.all((Array.isArray(configs) ? configs : []).map(async (c) => {
-      const apiKey = c.apiKey?.trim() || '';
-
-      // Validate secret strength if key is provided
-      if (apiKey && !isEncryptedSecret(apiKey)) {
-        const validation = validateSecretStrength(apiKey);
-        if (!validation.valid) {
-          throw new Error(`مفتاح API لـ ${c.name} ضعيف: ${validation.issues.join(', ')}`);
-        }
-      }
-
-      // Store in SecretManager for enhanced protection and audit trail
-      if (apiKey && c.enabled) {
-        await secretManager.storeSecret({
-          id: `integration_${c.id}_apikey`,
-          type: `${c.category}_API_KEY`,
-          value: apiKey,
-        });
-      }
-
-      return {
-        ...c,
-        apiKey: apiKey ? await encryptSecret(apiKey) : '',
-      };
-    }));
-
-    const serialized = JSON.stringify(secured);
-    this.db.executeTransaction((d) => {
-      d.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
-        'restaurant.external_integrations',
-        serialized,
-      ]);
-    });
-  }
-
-  /**
-   * Returns the stored configs with `apiKey` decrypted. Use this wherever the
-   * real secret is needed (webhook sync, payment calls) — never expose the
-   * result to the UI; currently this is used by WhatsApp messaging only.
-   */
-  public async getDecryptedIntegrations(): Promise<RestaurantIntegrationConfig[] | null> {
-    const configs = this.getIntegrations();
-    if (!configs) return null;
-    return Promise.all(configs.map(async (c) => ({ ...c, apiKey: await decryptSecret(c.apiKey) })));
-  }
 }
 
 export const restaurantSettingsService = new RestaurantSettingsService();

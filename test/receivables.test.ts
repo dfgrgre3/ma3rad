@@ -81,11 +81,11 @@ test('one customer receipt allocates across several invoices atomically', async 
   assert.equal(db.query<any>(`SELECT remaining_amount / 100.0 AS remainingAmount FROM sales_invoices WHERE id=?`,[second.id])[0].remainingAmount,20);
   assert.equal(db.query<any>(`SELECT COUNT(*) AS n FROM customer_payments WHERE payment_group_id=?`,[result.groupId])[0].n,0);
   const customerService=new CustomerService();
-  const generalPayment=customerService.recordPayment(customer.id,5,'BANK_TRANSFER',undefined,undefined,'رصيد مرحل','usr_admin','2026-10-24','generic-payment-key',bankAccountId);
-  const genericReplay=customerService.recordPayment(customer.id,5,'BANK_TRANSFER',undefined,undefined,'رصيد مرحل','usr_admin','2026-10-24','generic-payment-key',bankAccountId);
+  const generalPayment=await customerService.recordPayment(customer.id,5,'BANK_TRANSFER',undefined,undefined,'رصيد مرحل','usr_admin','2026-10-24','generic-payment-key',bankAccountId);
+  const genericReplay=await customerService.recordPayment(customer.id,5,'BANK_TRANSFER',undefined,undefined,'رصيد مرحل','usr_admin','2026-10-24','generic-payment-key',bankAccountId);
   assert.equal(genericReplay.id,generalPayment.id);
-  assert.throws(() => customerService.recordPayment(customer.id,6,'BANK_TRANSFER',undefined,undefined,'رصيد مرحل','usr_admin','2026-10-24','generic-payment-key',bankAccountId), /already used for a different request/);
-  customerService.deletePayment(generalPayment.id);
+  await assert.rejects(customerService.recordPayment(customer.id,6,'BANK_TRANSFER',undefined,undefined,'رصيد مرحل','usr_admin','2026-10-24','generic-payment-key',bankAccountId), /already used for a different request/);
+  await customerService.deletePayment(generalPayment.id);
   await assert.rejects(sales.recordCustomerPaymentAllocations(customer.id,[{invoiceId:first.id,amount:999}],'CASH','cr_main'));
 });
 
@@ -96,12 +96,12 @@ test('supplier payment retry with the same idempotency key posts once and reject
   db.run(`INSERT INTO suppliers (id,code,name,phone,current_balance,total_purchases) VALUES (?,?,?,?,?,0)`,
     [supplierId,'SUP-RETRY','مورد إعادة المحاولة','01000000009',DATA_INTEGRITY_BASELINE.supplierPaymentRetry.initialBalance*100]);
   const service = new SupplierService();
-  const first = service.recordPayment(supplierId, DATA_INTEGRITY_BASELINE.supplierPaymentRetry.paymentAmount, 'BANK_TRANSFER', 'cr_main', 'retry test', 'supplier-payment-retry-key');
-  const replay = service.recordPayment(supplierId, DATA_INTEGRITY_BASELINE.supplierPaymentRetry.paymentAmount, 'BANK_TRANSFER', 'cr_main', 'retry test', 'supplier-payment-retry-key');
+  const first = await service.recordPayment(supplierId, DATA_INTEGRITY_BASELINE.supplierPaymentRetry.paymentAmount, 'BANK_TRANSFER', 'cr_main', 'retry test', 'supplier-payment-retry-key');
+  const replay = await service.recordPayment(supplierId, DATA_INTEGRITY_BASELINE.supplierPaymentRetry.paymentAmount, 'BANK_TRANSFER', 'cr_main', 'retry test', 'supplier-payment-retry-key');
   assert.equal(replay.id, first.id);
   assert.equal(db.query<any>(`SELECT COUNT(*) AS count FROM supplier_payments WHERE idempotency_key=?`, ['supplier-payment-retry-key'])[0].count, DATA_INTEGRITY_BASELINE.supplierPaymentRetry.paymentRows);
   assert.equal(Number(service.getSupplierById(supplierId)!.currentBalance), DATA_INTEGRITY_BASELINE.supplierPaymentRetry.expectedBalance);
-  assert.throws(() => service.recordPayment(supplierId, 30, 'BANK_TRANSFER', 'cr_main', 'retry test', 'supplier-payment-retry-key'), /already used for a different request/);
+  await assert.rejects(service.recordPayment(supplierId, 30, 'BANK_TRANSFER', 'cr_main', 'retry test', 'supplier-payment-retry-key'), /already used for a different request/);
   assert.equal(Number(service.getSupplierById(supplierId)!.currentBalance), DATA_INTEGRITY_BASELINE.supplierPaymentRetry.expectedBalance, 'conflicting key reuse does not post a second payment');
 });
 
@@ -120,15 +120,15 @@ test('supplier payment reallocation preserves prior paid amounts and enforces in
   [supplierId,branchId,supplierId,branchId]);
 
   const service = new SupplierService();
-  const payment = service.recordPayment(supplierId,40,'BANK_TRANSFER','cr_main','allocation test');
+  const payment = await service.recordPayment(supplierId,40,'BANK_TRANSFER','cr_main','allocation test');
   assert.equal(Number(db.query<any>(`SELECT paid_amount / 100.0 AS paidAmount FROM purchase_invoices WHERE id='pi_realloc_a'`)[0].paidAmount),50);
 
-  assert.throws(
-    () => service.reallocateSupplierPayment(payment.id,[{purchaseInvoiceId:'pi_realloc_a',amount:16}]),
+  await assert.rejects(
+    service.reallocateSupplierPayment(payment.id,[{purchaseInvoiceId:'pi_realloc_a',amount:16}]),
     /المتبقي المتاح/
   );
-  assert.throws(
-    () => service.reallocateSupplierPayment(payment.id,[
+  await assert.rejects(
+    service.reallocateSupplierPayment(payment.id,[
       {purchaseInvoiceId:'pi_realloc_a',amount:30},
       {purchaseInvoiceId:'pi_realloc_b',amount:11}
     ]),
@@ -137,7 +137,7 @@ test('supplier payment reallocation preserves prior paid amounts and enforces in
   assert.equal(Number(db.query<any>(`SELECT paid_amount / 100.0 AS paidAmount FROM purchase_invoices WHERE id='pi_realloc_a'`)[0].paidAmount),50,
     'failed reallocations do not remove the payment’s existing allocation');
 
-  service.reallocateSupplierPayment(payment.id,[
+  await service.reallocateSupplierPayment(payment.id,[
     {purchaseInvoiceId:'pi_realloc_a',amount:15},
     {purchaseInvoiceId:'pi_realloc_b',amount:25}
   ]);

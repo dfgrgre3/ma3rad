@@ -221,7 +221,7 @@ export class MaterialIssueService {
     };
   }
 
-  public createIssue(input: {
+  public async createIssue(input: {
     requestorType: 'PRODUCTION' | 'MAINTENANCE' | 'SALES' | 'MANUAL';
     requestorId?: string;
     requestorName: string;
@@ -237,7 +237,7 @@ export class MaterialIssueService {
       notes?: string;
     }>;
     notes?: string;
-  }): MaterialIssue {
+  }): Promise<MaterialIssue> {
     this.requireManage();
     const actor = AuthService.requireAuth();
 
@@ -278,7 +278,7 @@ export class MaterialIssueService {
     const issueNumber = this.db.nextNumber('MI');
     const date = localDateString();
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       let totalQuantity = 0;
       let totalValue = 0;
 
@@ -335,7 +335,7 @@ export class MaterialIssueService {
     return this.getIssueById(issueId)!;
   }
 
-  public approveIssue(issueId: string): void {
+  public async approveIssue(issueId: string): Promise<void> {
     const actor = this.requireApprove();
     const issue = this.getIssueById(issueId);
     if (!issue) throw new Error('إذن الصرف غير موجود.');
@@ -346,7 +346,7 @@ export class MaterialIssueService {
       throw new Error('لا يمكن لمنشئ الإذن اعتماده.');
     }
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       txDb.run(`
         UPDATE material_issues
         SET approval_status = 'APPROVED', approved_by = ?, approved_at = CURRENT_TIMESTAMP
@@ -355,7 +355,7 @@ export class MaterialIssueService {
     });
   }
 
-  public rejectIssue(issueId: string, reason?: string): void {
+  public async rejectIssue(issueId: string, reason?: string): Promise<void> {
     const actor = this.requireApprove();
     const issue = this.getIssueById(issueId);
     if (!issue) throw new Error('إذن الصرف غير موجود.');
@@ -363,7 +363,7 @@ export class MaterialIssueService {
       throw new Error('إذن الصرف ليس بانتظار الاعتماد.');
     }
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       txDb.run(`
         UPDATE material_issues
         SET approval_status = 'REJECTED', status = 'CANCELLED',
@@ -373,7 +373,7 @@ export class MaterialIssueService {
     });
   }
 
-  public postIssue(issueId: string): void {
+  public async postIssue(issueId: string): Promise<void> {
     const actor = this.requireManage();
     const issue = this.getIssueById(issueId);
     if (!issue) throw new Error('إذن الصرف غير موجود.');
@@ -381,7 +381,7 @@ export class MaterialIssueService {
       throw new Error('إذن الصرف غير معتمد.');
     }
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       this.applyIssuePosting(txDb, issue, actor);
 
       // Update issue status
@@ -511,7 +511,7 @@ export class MaterialIssueService {
    * (e.g. a restaurant recipe flagged "deduct stock on billing"); the issue is stamped APPROVED by SYSTEM.
    * Requires only an authenticated user with access to the warehouse — not the inventory.issue permission.
    */
-  public postSystemIssue(input: {
+  public async postSystemIssue(input: {
     requestorType: 'SALES' | 'PRODUCTION';
     requestorId: string;
     requestorName: string;
@@ -520,7 +520,7 @@ export class MaterialIssueService {
     notes?: string;
     /** Active stock_reservations rows this issue is allowed to consume (same order and warehouse). */
     coveredReservationIds?: string[];
-  }): MaterialIssue {
+  }): Promise<MaterialIssue> {
     ModuleRegistryService.assertModuleEnabled('inventory');
     const actor = AuthService.requireAuth();
     if (!input.items.length) throw new Error('لا توجد أصناف للصرف.');
@@ -539,7 +539,7 @@ export class MaterialIssueService {
     }
     if (merged.size === 0) throw new Error('كميات الصرف غير صالحة.');
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       const rows: MaterialIssueItem[] = [];
       let totalQuantity = 0;
       let totalValue = 0;
@@ -627,11 +627,11 @@ export class MaterialIssueService {
    * original cost, FIFO layer restoration and the reversing ledger entry (Dr inventory / Cr cost of goods).
    * Never restores more than was issued minus what was already restored. Expiry-lot balances are NOT re-created.
    */
-  public postSystemReturn(input: {
+  public async postSystemReturn(input: {
     issueId: string;
     lines: Array<{ productId: string; quantity: number }>;
     notes?: string;
-  }): void {
+  }): Promise<void> {
     ModuleRegistryService.assertModuleEnabled('inventory');
     const actor = AuthService.requireAuth();
     const issue = this.getIssueById(input.issueId);
@@ -643,7 +643,7 @@ export class MaterialIssueService {
     for (const l of input.lines) if (l.quantity > 0) merged.set(l.productId, (merged.get(l.productId) ?? 0) + l.quantity);
     if (merged.size === 0) throw new Error('كميات الرد غير صالحة.');
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       const whRow = txDb.query<{ branch_id: string | null }>(`SELECT branch_id FROM warehouses WHERE id = ?`, [issue.warehouseId])[0];
       const branchId = whRow?.branch_id ?? undefined;
       for (const [productId, quantity] of merged) {
@@ -700,7 +700,7 @@ export class MaterialIssueService {
     });
   }
 
-  public cancelIssue(issueId: string, reason?: string): void {
+  public async cancelIssue(issueId: string, reason?: string): Promise<void> {
     const actor = this.requireManage();
     const issue = this.getIssueById(issueId);
     if (!issue) throw new Error('إذن الصرف غير موجود.');
@@ -711,7 +711,7 @@ export class MaterialIssueService {
       throw new Error('إذن الصرف ملغى بالفعل.');
     }
 
-    this.db.executeFinancialTransaction((txDb) => {
+    await this.db.executeDurableTransaction(async (txDb) => {
       txDb.run(`
         UPDATE material_issues
         SET status = 'CANCELLED', cancelled_by = ?, cancelled_at = CURRENT_TIMESTAMP, cancellation_reason = ?

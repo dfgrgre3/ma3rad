@@ -250,7 +250,6 @@ export const APP_ROUTE_PATHS = [
 "restaurant/reports",
 "restaurant/settings",
 "restaurant/settings/stock-policy",
-"restaurant/integrations",
 "reports",
 "reports/category/:categoryId",
 "reports/designer",

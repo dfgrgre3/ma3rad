@@ -76,6 +76,16 @@ export class ManufacturingContext {
     }
   }
 
+  /** Async twin of runKitchenLink: the depth stays open until the promise settles. */
+  public async runKitchenLinkAsync<T>(fn: () => Promise<T>): Promise<T> {
+    this.kitchenLinkDepth += 1;
+    try {
+      return await fn();
+    } finally {
+      this.kitchenLinkDepth -= 1;
+    }
+  }
+
   public guardWrites(): void {
     ModuleRegistryService.assertModuleEnabled('manufacturing');
   }

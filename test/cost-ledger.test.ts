@@ -64,7 +64,7 @@ test('project actual cost posts Dr 1301 / Cr 2107 and stores the journal link', 
   const customerId = createCustomer('Cost Bridge');
   const project = new ProjectService().createProject({ name: 'Cost Bridge Project', customerId });
 
-  const result = new ProjectExecutionService().addActualCost({
+  const result = await new ProjectExecutionService().addActualCost({
     projectId: project.id,
     date: localDateString(),
     category: 'مواد',
@@ -175,7 +175,7 @@ test('certificate payment posts Dr bank / Cr customer receivables per payment', 
     [project.id, localDateString()]
   );
 
-  const result = new ProjectExecutionService().recordCertificatePayment('ppc_certpay', 2000, 'TRX-1', 'BANK_TRANSFER');
+  const result = await new ProjectExecutionService().recordCertificatePayment('ppc_certpay', 2000, 'TRX-1', 'BANK_TRANSFER');
   assert.equal(result.paidAmount, 2000);
   assert.equal(result.remaining, 3000);
 
@@ -198,7 +198,7 @@ test('certificate payment posts Dr bank / Cr customer receivables per payment', 
   );
 
   // A second partial payment must post its own sequenced entry.
-  new ProjectExecutionService().recordCertificatePayment('ppc_certpay', 500, 'TRX-2', 'CASH');
+  await new ProjectExecutionService().recordCertificatePayment('ppc_certpay', 500, 'TRX-2', 'CASH');
   const second = db.query<{ id: string }>(
     `SELECT id FROM journal_entries WHERE reference_type = 'PROJECT_CERTIFICATE_PAYMENT' AND reference_id = 'ppc_certpay:2'`
   )[0];

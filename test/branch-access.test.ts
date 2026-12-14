@@ -221,7 +221,7 @@ test('branch access enforces assigned and explicit central scopes in service que
     0
   );
   const procurement = new ProcurementService();
-  const manualClaim = procurement.createClaim({
+  const manualClaim = await procurement.createClaim({
     supplierId: 'sup_scope',
     claimType: 'OTHER',
     claimedAmount: 10,
@@ -230,7 +230,7 @@ test('branch access enforces assigned and explicit central scopes in service que
     'SELECT current_balance AS balance FROM cash_registers WHERE id = ?',
     ['cr_scope_a']
   )[0].balance;
-  procurement.settleClaim(manualClaim.id, 'REFUND', 5);
+  await procurement.settleClaim(manualClaim.id, 'REFUND', 5);
   assert.equal(
     db.query<{ balance: number }>('SELECT current_balance AS balance FROM cash_registers WHERE id = ?', ['cr_scope_a'])[0].balance,
     cashBeforeClaimRefund + 500
@@ -248,7 +248,7 @@ test('branch access enforces assigned and explicit central scopes in service que
   `);
   assert.deepEqual(procurement.getAllClaims().map(row => row.id), [manualClaim.id]);
   assert.equal(procurement.getClaimById('claim_scope_b'), null);
-  assert.throws(() => procurement.settleClaim('claim_scope_b', 'DEBIT_NOTE', 10), /غير موجودة/);
+  await assert.rejects(procurement.settleClaim('claim_scope_b', 'DEBIT_NOTE', 10), /غير موجودة/);
   db.run(
     `INSERT INTO expenses (id, category, amount, register_id, branch_id, payment_type, date, description, performed_by)
      VALUES ('exp_scope_a', 'Test', 10, 'cr_scope_a', 'br_scope_a', 'CASH', '2026-01-01', 'A expense', 'usr_scope'),

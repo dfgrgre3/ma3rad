@@ -10,7 +10,7 @@
 
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../auth/AuthService';
-import { encryptSecret, decryptSecret, isEncryptedSecret } from './secretBox';
+import { encryptSecret, decryptSecret, isEncryptedSecret, isSecureEncryptedSecret } from './secretBox';
 
 export interface SecretAuditLog {
   id: string;
@@ -148,7 +148,8 @@ export class SecretManager {
 
     if (existing) {
       if (input.rotate) {
-        // Rotate: archive old secret
+        const oldSecret = await decryptSecret(existing.value);
+        const archivedSecret = await encryptSecret(oldSecret);
         this.db.run(
           `INSERT INTO integration_secrets_archive
             (id, secret_id, secret_type, value, rotated_at, rotated_by)
@@ -157,7 +158,7 @@ export class SecretManager {
             `archive_${Date.now()}_${input.id}`,
             input.id,
             input.type,
-            existing.value,
+            archivedSecret,
             user.id,
           ]
         );
@@ -213,8 +214,86 @@ export class SecretManager {
       details: `Secret accessed by ${user.fullName}`,
     });
 
-    // Decrypt and return
-    return decryptSecret(row.value);
+    const secret = await decryptSecret(row.value);
+    if (secret && !isSecureEncryptedSecret(row.value)) {
+      const encrypted = await encryptSecret(secret);
+      this.db.run(
+        'UPDATE integration_secrets SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [encrypted, id]
+      );
+    }
+    return secret;
+  }
+
+  /** Re-seal legacy plaintext/device-derived values when integrations are used. */
+  public async migrateLegacySecrets(): Promise<void> {
+    const currentRows = this.db.query<{ id: string; value: string }>(
+      'SELECT id, value FROM integration_secrets'
+    );
+    const archivedRows = this.db.query<{ id: string; value: string }>(
+      'SELECT id, value FROM integration_secrets_archive'
+    );
+
+    for (const row of currentRows) {
+      if (!row.value || isSecureEncryptedSecret(row.value)) continue;
+      const encrypted = await encryptSecret(await decryptSecret(row.value));
+      this.db.run(
+        'UPDATE integration_secrets SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [encrypted, row.id]
+      );
+    }
+    for (const row of archivedRows) {
+      if (!row.value || isSecureEncryptedSecret(row.value)) continue;
+      const encrypted = await encryptSecret(await decryptSecret(row.value));
+      this.db.run(
+        'UPDATE integration_secrets_archive SET value = ? WHERE id = ?',
+        [encrypted, row.id]
+      );
+    }
+
+    const settings = this.db.query<{ value: string }>(
+      'SELECT value FROM system_settings WHERE key = ?',
+      ['restaurant.external_integrations']
+    )[0];
+    if (!settings?.value) return;
+
+    const configs: unknown = JSON.parse(settings.value);
+    if (!Array.isArray(configs)) {
+      throw new Error('إعدادات تكاملات المطعم تالفة ولا يمكن ترحيل أسرارها.');
+    }
+
+    let changed = false;
+    const secretFields = new Set([
+      'apikey',
+      'api_key',
+      'webhooksecret',
+      'webhook_secret',
+      'webhooksigningsecret',
+      'webhook_signing_secret',
+    ]);
+    const sealSecrets = async (value: unknown): Promise<unknown> => {
+      if (Array.isArray(value)) return Promise.all(value.map(sealSecrets));
+      if (!value || typeof value !== 'object') return value;
+      const entries = await Promise.all(Object.entries(value).map(async ([key, child]) => {
+        if (secretFields.has(key.toLowerCase()) && typeof child === 'string' && child) {
+          if (isSecureEncryptedSecret(child)) return [key, child];
+          changed = true;
+          return [key, await encryptSecret(await decryptSecret(child))];
+        }
+        return [key, await sealSecrets(child)];
+      }));
+      return Object.fromEntries(entries);
+    };
+
+    const securedConfigs = await sealSecrets(configs);
+    if (changed) {
+      this.db.executeTransaction((db) => {
+        db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [
+          'restaurant.external_integrations',
+          JSON.stringify(securedConfigs),
+        ]);
+      });
+    }
   }
 
   /**

@@ -16,7 +16,7 @@ import { RestaurantEngagementService } from '../../../services/domains/restauran
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { getLanClientSnapshot, isLanClient } from '../../../services/domains/lan/LanClientService';
-import { HOST_OFFLINE_MARKER, isHostOfflineError, loadOfflineOrders, newOfflineOrder, saveOfflineOrders, type OfflineOrder } from './posOfflineQueue';
+import { isHostOfflineError, loadOfflineOrders, newOfflineOrder, saveOfflineOrders, type OfflineOrder } from './posOfflineQueue';
 import { CashierService } from '../../../services/domains/finance/CashierService';
 import { SalesService } from '../../../services/domains/sales/SalesService';
 import { PrintService } from '../../../services/shared/PrintService';
@@ -227,7 +227,7 @@ export function useRestaurantPos() {
   const [availableOnly, setAvailableOnly] = useState(true);
   const [openOrders, setOpenOrders] = useState<RestaurantOrder[]>([]);
   const [heldOrders, setHeldOrders] = useState<HeldPosOrder[]>(() => loadHeldOrders());
-  const [offlineOrders, setOfflineOrders] = useState<OfflineOrder[]>(() => loadOfflineOrders());
+  const [offlineOrders, setOfflineOrders] = useState<OfflineOrder[]>([]);
 
   const [quickView, setQuickView] = useState<'ALL' | 'FAVORITES' | 'RECENT' | 'BEST' | 'OFFERS'>('ALL');
   const [favorites, setFavorites] = useState<PosFavorites>(() => loadFavorites(AuthService.getCurrentUser()?.id ?? ''));
@@ -788,14 +788,14 @@ export function useRestaurantPos() {
 
   /** Submit cart lines to the kitchen: creates the order or appends to the open one. */
   /** Host unreachable: keep the NEW order locally, print the kitchen ticket, replay when the Host is back. */
-  const queueOfflineOrder = (input: Record<string, unknown>, lines: PosCartLine[], submittedKeys: Set<string>) => {
+  const queueOfflineOrder = useCallback(async (input: Record<string, unknown>, lines: PosCartLine[], submittedKeys: Set<string>) => {
     const entry = newOfflineOrder(input, { ...draft, lines: lines.map((l) => ({ ...l })) });
     try {
-      const next = [...offlineOrders, entry];
-      saveOfflineOrders(next);
+      const next = [...await loadOfflineOrders(), entry];
+      await saveOfflineOrders(next);
       setOfflineOrders(next);
-    } catch {
-      toast.error('تعذر حفظ الطلب محلياً', 'مساحة التخزين ممتلئة أو غير متاحة — لم يُرسل الطلب.');
+    } catch (error) {
+      toast.error('تعذر حفظ الطلب محلياً', error instanceof Error ? error.message : 'مخزن الطلبات غير متاح — لم يُرسل الطلب.');
       return;
     }
     setDraft((d) => ({ ...d, lines: d.lines.filter((l) => !submittedKeys.has(l.key)) }));
@@ -825,7 +825,7 @@ export function useRestaurantPos() {
     }).then((r) => {
       if (r.failed.length) addKotFailures(r.failed);
     }).catch(() => { /* ticket failures are already surfaced by the toast above */ });
-  };
+  }, [draft, toast, tables, menuService, addKotFailures]);
 
   const sendLinesToOrder = useCallback(async (lines: PosCartLine[]) => {
     if (processing || !lines.length) return;
@@ -927,14 +927,14 @@ export function useRestaurantPos() {
       }).catch((err) => toast.error('فشلت طباعة تذاكر الطلب', err?.message));
     } catch (e: any) {
       if (createInput && isLanClient() && isHostOfflineError(e)) {
-        queueOfflineOrder(createInput, lines, submittedKeys);
+        await queueOfflineOrder(createInput, lines, submittedKeys);
       } else {
         toast.error('تعذر إرسال الطلب', e?.message);
       }
     } finally {
       setProcessing(false);
     }
-  }, [processing, draft, order, warehouses.length, warehouseId, restaurant, deliveryService, printService, toast]);
+  }, [processing, draft, order, warehouses.length, warehouseId, restaurant, deliveryService, printService, toast, addKotFailures, can, menuService, queueOfflineOrder, tables]);
 
   // ── Item modal ───────────────────────────────────────────────────────────
 
@@ -2165,41 +2165,57 @@ export function useRestaurantPos() {
     if (flushingOfflineRef.current || !isLanClient()) return;
     flushingOfflineRef.current = true;
     try {
-      let queue = loadOfflineOrders();
+      let queue = await loadOfflineOrders();
+      setOfflineOrders(queue);
       for (const item of queue) {
+        let created: RestaurantOrder;
         try {
-          const created = await routeCall('restaurant.createOrder', restaurant, 'createOrder', [item.input as never], item.key);
+          created = await routeCall('restaurant.createOrder', restaurant, 'createOrder', [item.input as never], item.key) as RestaurantOrder;
           if (item.input.serviceMode === 'DELIVERY' || item.input.serviceMode === 'CATERING') {
-            try { await routeCall('restaurant.ensureDeliveryOrder', deliveryService, 'ensureDeliveryOrder', [(created as RestaurantOrder).id]); } catch { /* optional */ }
+            try { await routeCall('restaurant.ensureDeliveryOrder', deliveryService, 'ensureDeliveryOrder', [created.id]); } catch { /* optional */ }
           }
-          queue = queue.filter((q) => q.id !== item.id);
-          saveOfflineOrders(queue);
-          toast.success(`أُرسل الطلب ${item.localNumber} إلى النظام برقم ${(created as RestaurantOrder).orderNumber}`);
         } catch (e: any) {
           if (isHostOfflineError(e)) break; // still offline — keep everything and retry later
           // Rejected by the Host (e.g. table taken meanwhile): never lose it — restore as a held order.
-          queue = queue.filter((q) => q.id !== item.id);
-          saveOfflineOrders(queue);
           const held: HeldPosOrder = {
-            id: `held_${Date.now()}`, savedAt: item.savedAt,
+            id: `held_${item.id}`, savedAt: item.savedAt,
             label: `تعارض بعد الاتصال (${item.localNumber}): ${e?.message ?? ''}`.slice(0, 120),
             draft: item.draft,
           };
-          const heldNext = [...loadHeldOrders(), held];
+          const heldNext = [...loadHeldOrders().filter((order) => order.id !== held.id), held];
           saveHeldOrders(heldNext);
+          const next = queue.filter((q) => q.id !== item.id);
+          await saveOfflineOrders(next);
+          queue = next;
           setHeldOrders(heldNext);
           toast.error(`تعذر تسجيل الطلب ${item.localNumber}`, `${e?.message ?? ''} — أُعيد إلى الطلبات المعلّقة لمراجعته.`);
+          continue;
         }
+
+        const next = queue.filter((q) => q.id !== item.id);
+        try {
+          await saveOfflineOrders(next);
+        } catch (error) {
+          toast.error(
+            `تم إرسال ${item.localNumber} لكن تعذر تحديث الطابور المحلي`,
+            error instanceof Error ? error.message : 'سيُعاد إرسال الطلب بنفس مفتاح منع التكرار عند المحاولة التالية.'
+          );
+          break;
+        }
+        queue = next;
+        toast.success(`أُرسل الطلب ${item.localNumber} إلى النظام برقم ${created.orderNumber}`);
       }
       setOfflineOrders(queue);
       setOpenOrders(restaurant.getOpenOrders());
+    } catch (error) {
+      toast.error('تعذر معالجة طابور الطلبات غير المتصلة', error instanceof Error ? error.message : 'تعذر الوصول إلى التخزين المحلي.');
     } finally { flushingOfflineRef.current = false; }
   }, [restaurant, deliveryService, toast]);
 
   useEffect(() => {
     if (!isLanClient()) return undefined;
     void flushOfflineOrders();
-    const timer = window.setInterval(() => { if (loadOfflineOrders().length > 0) void flushOfflineOrders(); }, 15_000);
+    const timer = window.setInterval(() => { void flushOfflineOrders(); }, 15_000);
     window.addEventListener('online', flushOfflineOrders);
     return () => { window.clearInterval(timer); window.removeEventListener('online', flushOfflineOrders); };
   }, [flushOfflineOrders]);

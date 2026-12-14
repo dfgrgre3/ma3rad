@@ -132,14 +132,14 @@ export class HistoricalReturnReconciliationService {
     });
   }
 
-  public recordReportReview(): string {
+  public async recordReportReview(): Promise<string> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'returns.approve');
     const candidates = this.pendingRows().map((row) => this.toCandidate(row));
     const reviewId = `srrv_${uuidv4().slice(0, 10)}`;
     const reviewedAt = new Date().toISOString();
     const snapshotJson = JSON.stringify({ candidates });
-    this.db.executeFinancialTransaction((tx) => {
+    await this.db.executeDurableTransaction(async (tx) => {
       tx.run(
         `INSERT INTO sales_return_reconciliation_reviews
            (id, reviewed_by, reviewed_at, candidate_count, snapshot_json)
@@ -158,7 +158,7 @@ export class HistoricalReturnReconciliationService {
     return reviewId;
   }
 
-  public approve(input: HistoricalReturnApproval): void {
+  public async approve(input: HistoricalReturnApproval): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'returns.approve');
     const confirmedCashAmount = round2(Number(input.confirmedCashAmount));
@@ -206,7 +206,7 @@ export class HistoricalReturnReconciliationService {
     const taxReduction = candidate.calculatedTax;
     const customerPurchaseTaxReduction = input.taxAlreadyIncludedInCustomerPurchases ? 0 : taxReduction;
 
-    const correctionEntryId = this.db.executeFinancialTransaction((tx) => {
+    const correctionEntryId = await this.db.executeDurableTransaction(async (tx) => {
       const fresh = this.pendingRows(input.returnId, tx.getDatabase())[0];
       if (!fresh) throw new Error('تغيرت حالة المرتجع أثناء المراجعة. أعد تحميل قائمة التسويات.');
       const freshCandidate = this.toCandidate(fresh);

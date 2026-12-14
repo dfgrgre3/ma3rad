@@ -218,15 +218,15 @@ test('SAL-06: ATP from stock and receipts, CTP from routing/capacity, hold and r
   assert.equal(r.promiseDate, plus(7));
 
   // Tentative hold reserves only stock-backed quantity and can be released.
-  assert.throws(() => svc.save({ productId: trading, quantity: 5, hold: true }), /المخزن/);
-  const held = svc.save({ productId: trading, quantity: 5, warehouseId: 'wh_main', hold: true });
+  await assert.rejects(svc.save({ productId: trading, quantity: 5, hold: true }), /المخزن/);
+  const held = await svc.save({ productId: trading, quantity: 5, warehouseId: 'wh_main', hold: true });
   assert.equal(held.status, 'HOLD');
   assert.ok(held.reservationId);
   assert.equal(Number(db.query<any>(`SELECT reserved_m2 AS r FROM warehouse_stock WHERE id = 'ws_at_1'`)[0].r), 7);
-  const released = svc.releaseHold(held.id);
+  const released = await svc.releaseHold(held.id);
   assert.equal(released.status, 'RELEASED');
   assert.equal(Number(db.query<any>(`SELECT reserved_m2 AS r FROM warehouse_stock WHERE id = 'ws_at_1'`)[0].r), 2);
-  assert.throws(() => svc.releaseHold(held.id), /لا يوجد حجز/);
+  await assert.rejects(svc.releaseHold(held.id), /لا يوجد حجز/);
   assert.equal(svc.recalc(held.id).productId, trading);
 });
 

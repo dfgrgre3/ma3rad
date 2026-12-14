@@ -177,7 +177,6 @@ const DELIVERY_PATHS = ['/restaurant/delivery', '/restaurant/delivery/dispatch']
 const CRM_PATHS = ['/restaurant/customers', '/restaurant/loyalty', '/restaurant/coupons', '/restaurant/gift-cards', '/restaurant/feedback'];
 const SHIFT_PATHS = ['/restaurant/shifts'];
 const RECIPE_PATHS = ['/restaurant/recipes'];
-const INTEGRATION_PATHS = ['/restaurant/integrations'];
 
 const unique = <T,>(values: T[]): T[] => Array.from(new Set(values));
 
@@ -221,7 +220,7 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     capabilities: ['TABLES', 'RESERVATIONS', 'DELIVERY', 'WAITLIST', 'KITCHEN_STATIONS', 'RECIPES', 'SHIFTS', 'LOYALTY'],
     layers: {
       OPERATIONS: [...OPERATIONS_CORE, ...FLOOR_PATHS, ...RESERVATION_PATHS, ...DELIVERY_PATHS, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...RECIPE_PATHS, ...CRM_PATHS, ...INTEGRATION_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...RECIPE_PATHS, ...CRM_PATHS],
       INTELLIGENCE: [...INTELLIGENCE_CORE],
     },
     kpis: ['table_turnover', 'occupancy_rate', 'avg_ticket', 'avg_prep_time', 'waiter_sales', 'cancelled_orders'],
@@ -254,7 +253,7 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     capabilities: ['TABLES', 'RESERVATIONS', 'DELIVERY', 'LOYALTY', 'COUPONS', 'KITCHEN_STATIONS', 'RECIPES', 'SHIFTS', 'QR_MENU'],
     layers: {
       OPERATIONS: [...OPERATIONS_CORE, ...FLOOR_PATHS, ...RESERVATION_PATHS, ...DELIVERY_PATHS, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...RECIPE_PATHS, ...CRM_PATHS, ...INTEGRATION_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...RECIPE_PATHS, ...CRM_PATHS],
       INTELLIGENCE: [...INTELLIGENCE_CORE],
     },
     kpis: ['restaurant_vs_cafe_sales', 'table_turnover', 'avg_ticket', 'top_items', 'peak_hours'],
@@ -269,7 +268,7 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     capabilities: ['DELIVERY', 'DRIVER_DISPATCH', 'KITCHEN_STATIONS', 'WASTE'],
     layers: {
       OPERATIONS: [...OPERATIONS_CORE, ...DELIVERY_PATHS, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...INTEGRATION_PATHS, ...CRM_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS],
       INTELLIGENCE: [...INTELLIGENCE_CORE],
     },
     kpis: ['avg_prep_time', 'delivery_time', 'cancelled_orders', 'platform_mix', 'driver_settlement'],
@@ -284,7 +283,7 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     capabilities: ['MULTI_BRANCH', 'TABLES', 'RESERVATIONS', 'DELIVERY', 'LOYALTY', 'COUPONS', 'KITCHEN_STATIONS', 'RECIPES', 'SHIFTS', 'WASTE', 'PURCHASING'],
     layers: {
       OPERATIONS: [...OPERATIONS_CORE, ...FLOOR_PATHS, ...RESERVATION_PATHS, ...DELIVERY_PATHS, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...RECIPE_PATHS, ...CRM_PATHS, ...INTEGRATION_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...RECIPE_PATHS, ...CRM_PATHS],
       INTELLIGENCE: [...INTELLIGENCE_CORE],
     },
     kpis: ['branch_comparison', 'consolidated_sales', 'branch_margin', 'waste_rate', 'stock_transfers', 'approval_backlog'],
@@ -299,7 +298,7 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     capabilities: ['DELIVERY', 'DRIVER_DISPATCH', 'LOYALTY', 'COUPONS', 'KITCHEN_STATIONS', 'SHIFTS'],
     layers: {
       OPERATIONS: [...OPERATIONS_CORE, ...DELIVERY_PATHS, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS, ...INTEGRATION_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS],
       INTELLIGENCE: [...INTELLIGENCE_CORE],
     },
     kpis: ['delivery_time', 'delivery_cost', 'cancelled_orders', 'platform_mix', 'avg_ticket', 'driver_utilization'],

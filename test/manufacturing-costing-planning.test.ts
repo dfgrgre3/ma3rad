@@ -81,7 +81,7 @@ test('production cost report values consumed materials and actual labor', async 
   service.activateBom(bom.id);
 
   const workCenter = service.createWorkCenter({ code: 'WC-COST', name: 'Cost line', costPerHour: 120, capacityPerDay: 8 });
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 3,
@@ -94,10 +94,10 @@ test('production cost report values consumed materials and actual labor', async 
     [component]
   );
 
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
-  service.completeOperation(order.operations[0].id, 30);
-  service.completeOrder(order.id);
+  await service.completeOperation(order.operations[0].id, 30);
+  await service.completeOrder(order.id);
 
   const cost = service.getProductionOrderCost(order.id);
   // 6 units consumed × 10.00 = 60.00 material cost.
@@ -130,13 +130,13 @@ test('capacity plan reports planned load per work center', async () => {
   const workCenter = service.createWorkCenter({ code: 'WC-CAP', name: 'Capacity line', capacityPerDay: 8 });
   const otherCenter = service.createWorkCenter({ code: 'WC-CAP2', name: 'Idle line', capacityPerDay: 8 });
 
-  service.createProductionOrder({
+  await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 1,
     operations: [{ workCenterId: workCenter.id, plannedMinutes: 240 }],
   });
-  service.createProductionOrder({
+  await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 1,
@@ -207,7 +207,7 @@ test('sales order items become linked production orders once', async () => {
   assert.throws(() => service.createProductionOrderFromSalesItem('oi_mfgc'), /مرتبط/);
 
   // Cancelling the linked order frees the item for a new production order.
-  service.cancelOrder(order.id);
+  await service.cancelOrder(order.id);
   const replacement = service.createProductionOrderFromSalesItem('oi_mfgc');
   assert.equal(replacement.status, 'PLANNED');
   assert.notEqual(replacement.id, order.id);
@@ -257,9 +257,9 @@ test('sales order status follows production progress', async () => {
      VALUES ('ws_mfgs_component', 'wh_main', ?, 10)`,
     [component]
   );
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
-  service.completeOrder(order.id);
+  await service.completeOrder(order.id);
 
   assert.equal(readStatus(), 'READY');
   progress = service.getSalesOrderProductionProgress('ord_mfgs');
@@ -283,15 +283,15 @@ test('quality scrap posts a write-off ledger entry and reduces stock', async () 
   });
   service.activateBom(bom.id);
 
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 4 });
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 4 });
   db.run(
     `INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2)
      VALUES ('ws_mfgscrap_component', 'wh_main', ?, 10)`,
     [component]
   );
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
-  service.completeOrder(order.id);
+  await service.completeOrder(order.id);
 
   const stockBefore = db.query<{ quantityM2: number }>(
     `SELECT quantity_m2 AS quantityM2 FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = ?`,
@@ -306,7 +306,7 @@ test('quality scrap posts a write-off ledger entry and reduces stock', async () 
     quantityInspected: 4,
     quantityRejected: 1,
   });
-  service.recordQualityDisposition(check.id, 'SCRAP', 1);
+  await service.recordQualityDisposition(check.id, 'SCRAP', 1);
 
   const stockAfter = db.query<{ quantityM2: number }>(
     `SELECT quantity_m2 AS quantityM2 FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = ?`,
@@ -347,7 +347,7 @@ test('manufacturing analytics report efficiency, variance and monthly output', a
   service.activateBom(bom.id);
 
   const workCenter = service.createWorkCenter({ code: 'WC-AN', name: 'Analytics line' });
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 2,
@@ -358,10 +358,10 @@ test('manufacturing analytics report efficiency, variance and monthly output', a
      VALUES ('ws_mfgan_component', 'wh_main', ?, 10)`,
     [component]
   );
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
-  service.completeOperation(order.operations[0].id, 50);
-  service.completeOrder(order.id);
+  await service.completeOperation(order.operations[0].id, 50);
+  await service.completeOrder(order.id);
 
   const analytics = service.getManufacturingAnalytics();
   const wc = analytics.workCenterEfficiency.find((row) => row.workCenterId === workCenter.id);
@@ -451,7 +451,7 @@ test('material shortages report remaining need vs available stock', async () => 
   service.activateBom(bom.id);
 
   // Order for 4 units → needs 12 components; no stock yet.
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 4 });
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 4 });
   let shortages = service.getMaterialShortages();
   let row = shortages.find((entry) => entry.orderId === order.id);
   assert.ok(row, 'uncovered material need should appear as shortage');
@@ -472,9 +472,9 @@ test('material shortages report remaining need vs available stock', async () => 
 
   // Consuming materials shrinks the remaining requirement AND decrements
   // on-hand stock (issuance is a real stock movement now).
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
-  service.consumeMaterial(order.materials[0].id, 4);
+  await service.consumeMaterial(order.materials[0].id, 4);
   shortages = service.getMaterialShortages();
   row = shortages.find((entry) => entry.orderId === order.id);
   assert.equal(row?.requiredQty, 8);
@@ -486,7 +486,7 @@ test('material shortages report remaining need vs available stock', async () => 
     `UPDATE warehouse_stock SET quantity_m2 = 20 WHERE warehouse_id = 'wh_main' AND product_id = ?`,
     [component]
   );
-  service.completeOrder(order.id);
+  await service.completeOrder(order.id);
   assert.ok(!service.getMaterialShortages().some((entry) => entry.orderId === order.id));
 });
 
@@ -504,7 +504,7 @@ test('production floor reports live order progress', async () => {
   });
   service.activateBom(bom.id);
 
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 5,
@@ -512,7 +512,7 @@ test('production floor reports live order progress', async () => {
   });
   assert.equal(service.getProductionFloor().some((row) => row.orderId === order.id), false);
 
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   let floor = service.getProductionFloor().find((row) => row.orderId === order.id);
   assert.ok(floor);
   assert.equal(floor.status, 'RELEASED');
@@ -586,8 +586,8 @@ test('purchase suggestions aggregate shortages and create purchase requests', as
   service.activateBom(bom.id);
 
   // Two orders → total need 2×(3+3)=12, stock 4 → deficit 8.
-  service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 3 });
-  service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 3 });
+  await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 3 });
+  await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 3 });
   db.run(
     `INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2)
      VALUES ('ws_mfgpr_component', 'wh_main', ?, 4)`,
@@ -638,8 +638,8 @@ test('executive command centre exposes manufacturing KPIs and drilldown', async 
     items: [{ componentProductId: createProduct('Exec component'), quantity: 1 }],
   });
   service.activateBom(bom.id);
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2 });
-  service.releaseOrder(order.id);
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2 });
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
 
   const overview = executiveCommandService.getOverview('month');
@@ -666,11 +666,11 @@ test('production schedule queues operations per work center capacity', async () 
   // 1 hour/day capacity → each 60-minute operation occupies one day.
   const wc = service.createWorkCenter({ code: 'WC-SCHED', name: 'Sched WC', capacityPerDay: 1 });
 
-  const early = service.createProductionOrder({
+  const early = await service.createProductionOrder({
     productId: product, bomId: bom.id, quantity: 1, dueDate: '2099-01-01',
     operations: [{ workCenterId: wc.id, plannedMinutes: 60 }],
   });
-  const late = service.createProductionOrder({
+  const late = await service.createProductionOrder({
     productId: product, bomId: bom.id, quantity: 1, dueDate: '2099-01-05',
     operations: [{ workCenterId: wc.id, plannedMinutes: 60 }],
   });
@@ -701,15 +701,15 @@ test('production issue and receipt post automatic WIP ledger transfers', async (
   });
   service.activateBom(bom.id);
 
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2 });
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2 });
   db.run(
     `INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2)
      VALUES ('ws_mfgle_component', 'wh_main', ?, 10)`,
     [component]
   );
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
-  service.completeOrder(order.id);
+  await service.completeOrder(order.id);
 
   const issueEntries = db.query<{ id: string }>(
     `SELECT id FROM journal_entries WHERE reference_type = 'PRODUCTION_ISSUE'`
@@ -754,7 +754,7 @@ test('order cost exposes standard cost, labor split and variance', async () => {
   service.activateBom(bom.id);
 
   const wc = service.createWorkCenter({ code: 'WC-VAR', name: 'Variance line', costPerHour: 120, overheadPerHour: 60, capacityPerDay: 8 });
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: product, bomId: bom.id, quantity: 3,
     operations: [{ workCenterId: wc.id, plannedMinutes: 60 }],
   });
@@ -763,10 +763,10 @@ test('order cost exposes standard cost, labor split and variance', async () => {
      VALUES ('ws_mfgvar_component', 'wh_main', ?, 10)`,
     [component]
   );
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
-  service.completeOperation(order.operations[0].id, 30);
-  service.completeOrder(order.id);
+  await service.completeOperation(order.operations[0].id, 30);
+  await service.completeOrder(order.id);
 
   const cost = service.getProductionOrderCost(order.id);
   // Labor split: 30 actual min × 120/h = 60 direct; × 60/h = 30 overhead.
@@ -853,10 +853,10 @@ test('lot genealogy traces finished batches back to suppliers', async () => {
     [component]
   );
 
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2 });
-  service.releaseOrder(order.id);
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2 });
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
-  service.completeOrder(order.id);
+  await service.completeOrder(order.id);
 
   const trace = service.getOrderTraceability(order.id);
   assert.equal(trace.orderNumber, order.orderNumber);

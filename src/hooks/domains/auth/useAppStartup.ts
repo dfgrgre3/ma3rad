@@ -58,6 +58,11 @@ export function useAppStartup() {
           startupMaintenanceTimer.current = null;
           // Heavy maintenance services are loaded on demand so they stay out
           // of the startup bundle and don't compete with first paint.
+          if (window.ceramisys?.security?.encryptDatabaseSecret && window.ceramisys.security.decryptDatabaseSecret) {
+            void import('../../../services/domains/restaurant/SecretManager')
+              .then(({ secretManager }) => secretManager.migrateLegacySecrets())
+              .catch((error) => console.error('Restaurant integration secrets could not be migrated:', error));
+          }
           void import('../../../services/infrastructure/backup/BackupScheduler')
             .then(({ scheduleAutomaticBackupChecks }) => scheduleAutomaticBackupChecks(backupTimer))
             .catch((error) => console.error('Automatic backup scheduling could not start:', error));
@@ -250,9 +255,9 @@ export function useAppStartup() {
     if (!dbReady) return;
     let reservations: import('../../../services/domains/sales/ReservationService').ReservationService | null = null;
     let cancelled = false;
-    const releaseExpired = () => {
+    const releaseExpired = async () => {
       try {
-        const result = reservations?.expireOverdue();
+        const result = await reservations?.expireOverdue();
         if (result && result.failed > 0) {
           console.warn(`Automatic reservation expiry failed for ${result.failed} reservation(s).`);
         }

@@ -50,7 +50,7 @@ test('partner accounts preserve financial history, post balanced entries and rec
   const cashier = new CashierService();
   const shift = await cashier.openShift('cr_main', admin.id, 0);
 
-  service.postTransaction({
+  await service.postTransaction({
     partnerId: primary.id,
     transactionType: 'CAPITAL_CONTRIBUTION',
     amount: 1000,
@@ -58,7 +58,7 @@ test('partner accounts preserve financial history, post balanced entries and rec
     registerId: 'cr_main',
     description: 'Initial contribution',
   });
-  service.postTransaction({
+  await service.postTransaction({
     partnerId: primary.id,
     transactionType: 'WITHDRAWAL',
     amount: 200,
@@ -66,7 +66,7 @@ test('partner accounts preserve financial history, post balanced entries and rec
     registerId: 'cr_main',
     description: 'Capital withdrawal',
   });
-  service.postTransaction({
+  await service.postTransaction({
     partnerId: primary.id,
     transactionType: 'PARTNER_EXPENSE_PAID',
     amount: 75,
@@ -76,7 +76,7 @@ test('partner accounts preserve financial history, post balanced entries and rec
     { partnerId: primary.id, amount: 300 },
     { partnerId: secondary.id, amount: 200 },
   ]);
-  service.postTransaction({
+  await service.postTransaction({
     partnerId: primary.id,
     transactionType: 'PROFIT_DISTRIBUTION',
     amount: 50,
@@ -84,7 +84,7 @@ test('partner accounts preserve financial history, post balanced entries and rec
     registerId: 'cr_main',
     description: 'Profit payment',
   });
-  service.postTransaction({
+  await service.postTransaction({
     partnerId: primary.id,
     transactionType: 'COMPANY_EXPENSE_FOR_PARTNER',
     amount: 25,
@@ -175,7 +175,7 @@ test('partner accounts preserve financial history, post balanced entries and rec
   assert.equal(service.getPartnerStatement(primary.id).partner.profitsDue, 300);
   assert.equal(service.getPartnerStatement(secondary.id).partner.profitsDue, 200);
 
-  assert.throws(() => service.postTransaction({
+  await assert.rejects(service.postTransaction({
     partnerId: primary.id,
     transactionType: 'WITHDRAWAL',
     amount: 900,
@@ -195,26 +195,26 @@ test('partner accounts support loans, drawings, adjustments, filtered statements
   const service = new PartnerService();
   const partner = service.createPartner({ name: 'Partner Gamma', ownershipPercent: 0, capitalAmount: 0 });
 
-  service.postTransaction({
+  await service.postTransaction({
     partnerId: partner.id, transactionType: 'PARTNER_LOAN', amount: 1000,
     transactionDate: '2026-01-01', paymentType: 'CASH', registerId: 'cr_main',
     referenceNumber: 'LOAN-1', description: 'شريك أقرض الشركة',
   });
-  service.postTransaction({
+  await service.postTransaction({
     partnerId: partner.id, transactionType: 'LOAN_REPAYMENT', amount: 300,
     transactionDate: '2026-01-02', paymentType: 'CASH', registerId: 'cr_main',
     description: 'سداد جزء من القرض',
   });
-  service.postTransaction({
+  await service.postTransaction({
     partnerId: partner.id, transactionType: 'PERSONAL_DRAWING', amount: 200,
     transactionDate: '2026-01-02', paymentType: 'CASH', registerId: 'cr_main',
     description: 'مسحوبات شخصية',
   });
-  service.postTransaction({
+  await service.postTransaction({
     partnerId: partner.id, transactionType: 'ADJUSTMENT_INCREASE', amount: 150,
     transactionDate: '2026-01-03', description: 'تسوية رصيد افتتاحي',
   });
-  service.postTransaction({
+  await service.postTransaction({
     partnerId: partner.id, transactionType: 'ADJUSTMENT_DECREASE', amount: 50,
     transactionDate: '2026-01-04', description: 'تصحيح تسوية',
   });
@@ -244,13 +244,13 @@ test('partner accounts support loans, drawings, adjustments, filtered statements
   assert.equal(adjustment.amount, 150);
 
   const loan = statement.transactions.find((transaction) => transaction.transactionType === 'PARTNER_LOAN')!;
-  service.reverseTransaction(loan.id, 'إلغاء القرض المكرر');
+  await service.reverseTransaction(loan.id, 'إلغاء القرض المكرر');
   assert.equal(db.query<{ currentBalance: number }>(
     "SELECT current_balance / 100.0 AS currentBalance FROM cash_registers WHERE id = 'cr_main'"
   )[0].currentBalance, 4500);
-  assert.throws(() => service.reverseTransaction(loan.id, 'محاولة ثانية'), /تم عكس هذه الحركة مسبقًا/);
+  await assert.rejects(service.reverseTransaction(loan.id, 'محاولة ثانية'), /تم عكس هذه الحركة مسبقًا/);
 
-  const reversedAdjustment = service.reverseTransaction(adjustment.id, 'تسوية خاطئة');
+  const reversedAdjustment = await service.reverseTransaction(adjustment.id, 'تسوية خاطئة');
   assert.equal(reversedAdjustment.transactionType, 'REVERSAL');
   assert.equal(reversedAdjustment.reversalOfType, 'ADJUSTMENT_INCREASE');
   statement = service.getPartnerStatement(partner.id);
@@ -285,7 +285,7 @@ test('partner accounts support loans, drawings, adjustments, filtered statements
   assert.equal(service.getPartnerStatement(partner.id).partner.profitsDue, 100);
 
   const withdrawalPartner = service.createPartner({ name: 'Partner Delta', ownershipPercent: 0, capitalAmount: 0 });
-  service.postTransaction({
+  await service.postTransaction({
     partnerId: withdrawalPartner.id, transactionType: 'PARTNER_LOAN', amount: 25,
     paymentType: 'CASH', registerId: 'cr_main', description: 'قرض صغير',
   });
@@ -339,7 +339,7 @@ test('partner capital payments update paid-basis ownership and preserve payment 
   assert.equal(first.capitalPaid, 500);
   assert.equal(first.remainingCapital, 500);
 
-  service.postTransaction({
+  await service.postTransaction({
     partnerId: first.id,
     transactionType: 'CAPITAL_CONTRIBUTION',
     amount: 250,
@@ -377,7 +377,7 @@ test('partner capital payments update paid-basis ownership and preserve payment 
     'UPDATE partner_ownership_history SET reason = ? WHERE partner_id = ?',
     ['overwrite history', first.id]
   ), /immutable/);
-  assert.throws(() => service.postTransaction({
+  await assert.rejects(service.postTransaction({
     partnerId: first.id,
     transactionType: 'CAPITAL_CONTRIBUTION',
     amount: 251,
@@ -385,7 +385,7 @@ test('partner capital payments update paid-basis ownership and preserve payment 
     registerId: 'cr_main',
     description: 'Overcommit capital',
   }), /رأس المال المتبقي/);
-  service.reverseTransaction(contribution!.id, 'إلغاء إيصال الاختبار');
+  await service.reverseTransaction(contribution!.id, 'إلغاء إيصال الاختبار');
   assert.equal(db.query<{ balance: number }>(
     "SELECT current_balance AS balance FROM bank_accounts WHERE id = 'bank_partner_test'"
   )[0].balance, 1050000);

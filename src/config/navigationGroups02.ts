@@ -150,7 +150,6 @@ export const NAV_GROUPS_02: NavGroupDef[] = [
       { label: 'تقارير المطعم', to: '/restaurant/reports', icon: BarChart3, anyPerms: ['restaurant.reports.view', 'restaurant.view', 'reports.view'] },
       { label: 'إعدادات المطعم', to: '/restaurant/settings', icon: Settings, anyPerms: ['restaurant.settings.manage', 'restaurant.manage', 'restaurant.view'] },
       { label: 'سياسة المخزون', to: '/restaurant/settings/stock-policy', icon: SlidersHorizontal, anyPerms: ['restaurant.settings.manage', 'restaurant.manage', 'restaurant.view'] },
-      { label: 'تكاملات المطعم', to: '/restaurant/integrations', icon: Settings, anyPerms: ['restaurant.settings.manage', 'restaurant.manage', 'restaurant.view'] },
     ],
   },
   {

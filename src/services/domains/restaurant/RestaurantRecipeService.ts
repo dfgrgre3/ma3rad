@@ -793,9 +793,9 @@ export class RestaurantRecipeService {
    * FIX: Uses actual reservation quantities instead of recalculating from recipes to avoid
    * reservation-vs-issue mismatch when policy is WARN/MANAGER_OVERRIDE (partial reservations).
    */
-  public consumeForBilledItems(args: {
+  public async consumeForBilledItems(args: {
     orderId: string; orderNumber: string; invoiceId: string; warehouseId: string; items: BilledItemForConsumption[];
-  }): RecipeConsumptionResult {
+  }): Promise<RecipeConsumptionResult> {
     try {
       const billedIds = args.items.map((item) => item.id);
       const coveredReservationIds = this.reservationIdsForBilledLines(args.orderId, billedIds);
@@ -916,9 +916,9 @@ export class RestaurantRecipeService {
         return { deducted: 0, failed: 0 };
       }
       try {
-        this.db.executeFinancialTransaction((txDb) => {
+        await this.db.executeDurableTransaction(async (txDb) => {
           entries.forEach((e) => this.insertConsumption(args, e, 'FAILED', null, 'جارٍ تثبيت خصم مكونات الوصفة.'));
-          const issue = new MaterialIssueService().postSystemIssue({
+          const issue = await new MaterialIssueService().postSystemIssue({
             requestorType: 'SALES', requestorId: args.orderId, requestorName: `طلب مطعم ${args.orderNumber}`,
             warehouseId: args.warehouseId,
             items: entries.flatMap((e) => e.lines.map((l) => ({ productId: l.productId, quantity: l.quantity }))),
@@ -1053,7 +1053,7 @@ export class RestaurantRecipeService {
   }
 
   /** Retry every failed deduction (one stock issue per bill's warehouse+order group). */
-  public retryFailedConsumptions(): { done: number; stillFailed: number } {
+  public async retryFailedConsumptions(): Promise<{ done: number; stillFailed: number }> {
     const actor = this.requirePermission('restaurant.recipes.manage');
     const wh = this.branchAccess.sqlScope('w.branch_id', undefined, actor);
     const rows = this.db.query<any>(
@@ -1065,12 +1065,12 @@ export class RestaurantRecipeService {
     const groups = new Map<string, any[]>();
     rows.forEach((r) => { const k = `${r.orderId}|${r.warehouseId}`; groups.set(k, [...(groups.get(k) ?? []), r]); });
     let done = 0; let stillFailed = 0;
-    groups.forEach((group) => {
+    for (const group of groups.values()) {
       const first = group[0];
       try {
         const itemIds = group.map((r) => r.orderItemId).filter((id: string | null) => !!id);
-        this.db.executeFinancialTransaction((txDb) => {
-          const issue = new MaterialIssueService().postSystemIssue({
+        await this.db.executeDurableTransaction(async (txDb) => {
+          const issue = await new MaterialIssueService().postSystemIssue({
             requestorType: 'SALES', requestorId: first.orderId, requestorName: `طلب مطعم ${first.orderNumber ?? ''}`.trim(),
             warehouseId: first.warehouseId,
             items: group.flatMap((r) => (JSON.parse(r.linesJson) as FailedRecipeConsumption['lines']).map((l) => ({ productId: l.productId, quantity: l.quantity }))),
@@ -1088,7 +1088,7 @@ export class RestaurantRecipeService {
         group.forEach((r) => this.db.run(`UPDATE restaurant_recipe_consumptions SET error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [message, r.id]));
         stillFailed += group.length;
       }
-    });
+    }
     this.auditAction(actor, 'إعادة محاولة خصم مكونات الوصفات', { done, stillFailed });
     return { done, stillFailed };
   }

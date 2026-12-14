@@ -80,7 +80,7 @@ test('branch scope protects orders, reservations, and product stock aggregates',
   const reservations = new ReservationService();
   assert.deepEqual(reservations.getReservations().map((row) => row.id), ['res_reg_a']);
   assert.throws(() => reservations.getAvailability('prod_regression', 'wh_reg_b'));
-  assert.throws(() => reservations.releaseReservation('res_reg_b'));
+  await assert.rejects(reservations.releaseReservation('res_reg_b'));
 
   const page = products.getProductsPage('', undefined, undefined, 1, 100, { status: 'all', includeInactive: true });
   assert.equal(page.items.find((item) => item.id === 'prod_regression')?.totalStockM2, 4);

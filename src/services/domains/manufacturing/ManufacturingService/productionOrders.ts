@@ -372,7 +372,7 @@ export class ProductionOrdersModule {
     return order;
   }
 
-  public createProductionOrder(input: CreateProductionOrderDTO): ProductionOrder {
+  public async createProductionOrder(input: CreateProductionOrderDTO): Promise<ProductionOrder> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
     if (!input.productId) throw new Error('يجب اختيار المنتج.');
@@ -479,7 +479,7 @@ export class ProductionOrdersModule {
     const id = `po_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const orderNumber = this.ctx.db.nextNumber ? this.ctx.db.nextNumber('PO') : `PO-${Date.now()}`;
     const now = new Date().toISOString();
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO production_orders (id, order_number, product_id, bom_id, quantity, status, priority, start_date, due_date, branch_id, warehouse_id, company_id, site_id, project_id, sales_order_id, order_item_id, customer_id, notes, approval_status, created_by, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, 'PLANNED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -554,7 +554,7 @@ export class ProductionOrdersModule {
     return created;
   }
 
-  public releaseOrder(id: string): ProductionOrder {
+  public async releaseOrder(id: string): Promise<ProductionOrder> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
     const order = this.getProductionOrder(id);
@@ -562,7 +562,7 @@ export class ProductionOrdersModule {
     if (order.approvalStatus === 'PENDING') throw new Error('أمر الإنتاج بانتظار الاعتماد.');
     if (order.approvalStatus === 'REJECTED') throw new Error('أمر الإنتاج مرفوض — أعد طلب الاعتماد أولاً.');
     const now = new Date().toISOString();
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE production_orders SET status = 'RELEASED', updated_at = ? WHERE id = ?`,
         [now, id]
@@ -1059,7 +1059,7 @@ export class ProductionOrdersModule {
     return this.getOperation(operationId);
   }
 
-  public completeOperation(operationId: string, actualMinutes: number): ProductionOrderOperation {
+  public async completeOperation(operationId: string, actualMinutes: number): Promise<ProductionOrderOperation> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
     const operation = this.ctx.db.query<ProductionOrderOperation>(
@@ -1073,7 +1073,7 @@ export class ProductionOrdersModule {
     if (!Number.isFinite(actualMinutes) || actualMinutes < 0) throw new Error('الوقت الفعلي يجب أن يكون رقماً غير سالب.');
 
     const now = new Date().toISOString();
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE production_order_operations SET status = 'COMPLETED', actual_minutes = ?, completed_at = ?, updated_at = ? WHERE id = ?`,
         [actualMinutes, now, now, operationId]
@@ -1113,7 +1113,7 @@ export class ProductionOrdersModule {
    * only issues the remaining proportional share, so actual consumption —
    * not the plan — drives stock and cost.
    */
-  public consumeMaterial(materialId: string, quantity: number): ProductionOrderMaterial {
+  public async consumeMaterial(materialId: string, quantity: number): Promise<ProductionOrderMaterial> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
     const material = this.ctx.db.query<ProductionOrderMaterial>(
@@ -1131,7 +1131,7 @@ export class ProductionOrdersModule {
     const status: ProductionMaterialStatus = consumed >= material.plannedQty ? 'CONSUMED' : 'ISSUED';
     if (!order.warehouseId) throw new Error('أمر الإنتاج غير مرتبط بمخزن.');
     const now = new Date().toISOString();
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       if (issueQty > 0) {
         this.issueMaterialStock(db, actor.id, order, material, issueQty, now, 'صرف مواد إنتاج');
       }
@@ -1160,7 +1160,7 @@ export class ProductionOrdersModule {
    * in completeOrder is unaffected; returned_qty tracks the unused share and
    * the credit transaction (PRODUCTION_MATERIAL_RETURN) reduces order cost.
    */
-  public returnMaterial(materialId: string, quantity: number, notes?: string): ProductionOrderMaterial {
+  public async returnMaterial(materialId: string, quantity: number, notes?: string): Promise<ProductionOrderMaterial> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
     const material = this.ctx.db.query<ProductionOrderMaterial>(
@@ -1192,7 +1192,7 @@ export class ProductionOrdersModule {
     ) / 100;
     const unitCost = avgCost > 0 ? avgCost : fallbackCost;
 
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE warehouse_stock SET quantity_m2 = quantity_m2 + ?, last_updated = ? WHERE warehouse_id = ? AND product_id = ?`,
         [returnQty, now, order.warehouseId, material.productId]
@@ -1273,7 +1273,7 @@ export class ProductionOrdersModule {
    * proportionally to the cumulative produced share and the order stays
    * IN_PROGRESS until produced_qty reaches the ordered quantity.
    */
-  public completeOrder(id: string, outputQuantity?: number, details?: ProductionReceiptDetails): ProductionOrder {
+  public async completeOrder(id: string, outputQuantity?: number, details?: ProductionReceiptDetails): Promise<ProductionOrder> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
     const order = this.getProductionOrder(id);
@@ -1307,7 +1307,7 @@ export class ProductionOrdersModule {
     const now = new Date().toISOString();
     const warehouseId = order.warehouseId;
     if (!warehouseId) throw new Error('أمر الإنتاج غير مرتبط بمخزن.');
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       // Issue materials proportionally to cumulative produced share:
       // target consumed = planned × (produced / ordered). Manual issuances
       // already deducted their share, so only the positive delta is issued.
@@ -1449,7 +1449,7 @@ export class ProductionOrdersModule {
       // logged as FINAL failed quality checks so they surface in the scrap &
       // rework registry with their cost.
       const receiptNotes = details?.notes?.trim() || null;
-      const recordRejectedPortion = (qty: number, disposition: 'SCRAP' | 'REWORK'): void => {
+      const recordRejectedPortion = async (qty: number, disposition: 'SCRAP' | 'REWORK'): Promise<void> => {
         if (qty <= 0) return;
         const checkId = `mqc_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
         db.run(
@@ -1476,11 +1476,11 @@ export class ProductionOrdersModule {
             });
           }
         } else {
-          this.insertReworkOrder(actor, order.id, qty, { qualityCheckId: checkId, notes: receiptNotes || undefined });
+          await this.insertReworkOrder(actor, order.id, qty, { qualityCheckId: checkId, notes: receiptNotes || undefined });
         }
       };
-      recordRejectedPortion(rejectedQty, 'SCRAP');
-      recordRejectedPortion(reworkQty, 'REWORK');
+      await recordRejectedPortion(rejectedQty, 'SCRAP');
+      await recordRejectedPortion(reworkQty, 'REWORK');
 
       db.run(
         `UPDATE production_orders SET produced_qty = ?, updated_at = ? WHERE id = ?`,
@@ -1639,11 +1639,11 @@ export class ProductionOrdersModule {
    * and its own receipt passes through the same QC gate when the BOM
    * requires final inspection. Safe to call inside a financial transaction.
    */
-  public createReworkOrder(
+  public async createReworkOrder(
     sourceOrderId: string,
     quantity: number,
     options?: { qualityCheckId?: string; notes?: string }
-  ): ProductionOrder {
+  ): Promise<ProductionOrder> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create', 'manufacturing.quality.manage', 'manufacturing.disposition.manage']);
     return this.insertReworkOrder(actor, sourceOrderId, quantity, options);
@@ -1654,12 +1654,12 @@ export class ProductionOrdersModule {
    * went through createReworkOrder's gate or already hold the completing
    * order's execute permission inside completeOrder's transaction.
    */
-  private insertReworkOrder(
+  private async insertReworkOrder(
     actor: { id: string; fullName?: string },
     sourceOrderId: string,
     quantity: number,
     options?: { qualityCheckId?: string; notes?: string }
-  ): ProductionOrder {
+  ): Promise<ProductionOrder> {
     const source = this.getOrderInternal(sourceOrderId);
     if (!source) throw new Error('أمر الإنتاج الأصلي غير موجود.');
     if (source.status === 'CANCELLED') throw new Error('لا يمكن إنشاء إعادة عمل لأمر إنتاج ملغى.');
@@ -1697,7 +1697,7 @@ export class ProductionOrdersModule {
       `إعادة عمل للأمر ${source.orderNumber}`,
       options?.notes?.trim() || null,
     ].filter(Boolean).join(' — ') || null;
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO production_orders
           (id, order_number, product_id, bom_id, quantity, status, priority, start_date, due_date,
@@ -1811,7 +1811,7 @@ export class ProductionOrdersModule {
     return { orders, totalMaterialCost, totalQuantity };
   }
 
-  public cancelOrder(id: string, reason?: string): ProductionOrder {
+  public async cancelOrder(id: string, reason?: string): Promise<ProductionOrder> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
     const order = this.getProductionOrder(id);
@@ -1819,7 +1819,7 @@ export class ProductionOrdersModule {
       throw new Error('لا يمكن إلغاء أمر إنتاج مكتمل أو ملغى بالفعل.');
     }
     const now = new Date().toISOString();
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       this.releaseMaterialReservations(db, order, now);
       db.run(
         `UPDATE production_orders SET status = 'CANCELLED', updated_at = ? WHERE id = ?`,
@@ -1978,10 +1978,10 @@ export class ProductionOrdersModule {
   }
 
   /** Create a production order from a sales order item (make-to-order). */
-  public createProductionOrderFromSalesItem(
+  public async createProductionOrderFromSalesItem(
     orderItemId: string,
     input: CreateProductionOrderFromSalesItemDTO = {}
-  ): ProductionOrder {
+  ): Promise<ProductionOrder> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
     const item = this.ctx.db.query<any>(

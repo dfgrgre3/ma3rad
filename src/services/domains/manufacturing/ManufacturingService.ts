@@ -190,6 +190,10 @@ export class ManufacturingService {
     return this.ctx.runKitchenLink(fn);
   }
 
+  public async runKitchenLinkAsync<T>(fn: () => Promise<T>): Promise<T> {
+    return this.ctx.runKitchenLinkAsync(fn);
+  }
+
   // ── Work centers ──────────────────────────────────────────────────────────
 
   public getWorkCenters(branchId?: string, siteId?: string): WorkCenter[] {
@@ -330,7 +334,7 @@ export class ManufacturingService {
     return this.orders.getProductionOrder(id);
   }
 
-  public createProductionOrder(input: CreateProductionOrderDTO): ProductionOrder {
+  public async createProductionOrder(input: CreateProductionOrderDTO): Promise<ProductionOrder> {
     return this.orders.createProductionOrder(input);
   }
 
@@ -339,7 +343,7 @@ export class ManufacturingService {
     return this.orders.updateProductionOrder(id, input);
   }
 
-  public releaseOrder(id: string): ProductionOrder {
+  public async releaseOrder(id: string): Promise<ProductionOrder> {
     return this.orders.releaseOrder(id);
   }
 
@@ -367,7 +371,7 @@ export class ManufacturingService {
     return this.orders.startOrder(id, operationShiftId);
   }
 
-  public completeOperation(operationId: string, actualMinutes: number): ProductionOrderOperation {
+  public async completeOperation(operationId: string, actualMinutes: number): Promise<ProductionOrderOperation> {
     return this.orders.completeOperation(operationId, actualMinutes);
   }
 
@@ -386,17 +390,17 @@ export class ManufacturingService {
     return this.orders.setOperationOperator(operationId, employeeId);
   }
 
-  public consumeMaterial(materialId: string, quantity: number): ProductionOrderMaterial {
+  public async consumeMaterial(materialId: string, quantity: number): Promise<ProductionOrderMaterial> {
     return this.orders.consumeMaterial(materialId, quantity);
   }
 
   /** Return issued-but-unused material from the line back to the warehouse. */
-  public returnMaterial(materialId: string, quantity: number, notes?: string): ProductionOrderMaterial {
+  public async returnMaterial(materialId: string, quantity: number, notes?: string): Promise<ProductionOrderMaterial> {
     return this.orders.returnMaterial(materialId, quantity, notes);
   }
 
   /** Receive produced output; omit quantity to complete the remaining amount. */
-  public completeOrder(id: string, outputQuantity?: number, details?: ProductionReceiptDetails): ProductionOrder {
+  public async completeOrder(id: string, outputQuantity?: number, details?: ProductionReceiptDetails): Promise<ProductionOrder> {
     return this.orders.completeOrder(id, outputQuantity, details);
   }
 
@@ -406,7 +410,7 @@ export class ManufacturingService {
   }
 
   /** Create a PLANNED rework order for output rejected by a quality check. */
-  public createReworkOrder(sourceOrderId: string, quantity: number, options?: { qualityCheckId?: string; notes?: string }): ProductionOrder {
+  public async createReworkOrder(sourceOrderId: string, quantity: number, options?: { qualityCheckId?: string; notes?: string }): Promise<ProductionOrder> {
     return this.orders.createReworkOrder(sourceOrderId, quantity, options);
   }
 
@@ -434,7 +438,7 @@ export class ManufacturingService {
     return this.orders.getWipValuation(siteId);
   }
 
-  public cancelOrder(id: string, reason?: string): ProductionOrder {
+  public async cancelOrder(id: string, reason?: string): Promise<ProductionOrder> {
     return this.orders.cancelOrder(id, reason);
   }
 
@@ -456,10 +460,10 @@ export class ManufacturingService {
   }
 
   /** Create a production order from a sales order item. */
-  public createProductionOrderFromSalesItem(
+  public async createProductionOrderFromSalesItem(
     orderItemId: string,
     input?: CreateProductionOrderFromSalesItemDTO
-  ): ProductionOrder {
+  ): Promise<ProductionOrder> {
     return this.orders.createProductionOrderFromSalesItem(orderItemId, input);
   }
 
@@ -731,7 +735,7 @@ export class ManufacturingService {
     return this.quality.updateQualityCheck(id, input);
   }
 
-  public recordQualityDisposition(id: string, disposition: 'ACCEPT' | 'SCRAP' | 'REWORK' | 'RETURN', quantity: number, _notes?: string): QualityCheck {
+  public async recordQualityDisposition(id: string, disposition: 'ACCEPT' | 'SCRAP' | 'REWORK' | 'RETURN', quantity: number, _notes?: string): Promise<QualityCheck> {
     return this.quality.recordQualityDisposition(id, disposition, quantity, _notes);
   }
 

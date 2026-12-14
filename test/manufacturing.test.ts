@@ -146,7 +146,7 @@ test('batch records and serial assembly genealogy are recorded', async () => {
     items: [{ componentProductId: component, quantity: 1 }],
   });
   service.activateBom(bom.id);
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 10 });
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 10 });
 
   const batch = service.createBatchRecord({
     batchNumber: 'BATCH-TEST-001',
@@ -233,7 +233,7 @@ test('production orders follow release, execution, material consumption and comp
   service.activateBom(bom.id);
 
   const workCenter = service.createWorkCenter({ code: 'WC-TABLE', name: 'Table line' });
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 3,
@@ -245,7 +245,7 @@ test('production orders follow release, execution, material consumption and comp
   assert.equal(order.operations.length, 1);
 
   assert.throws(() => service.startOrder(order.id), /بعد إصداره/);
-  const released = service.releaseOrder(order.id);
+  const released = await service.releaseOrder(order.id);
   assert.equal(released.status, 'RELEASED');
 
   const started = service.startOrder(order.id);
@@ -259,16 +259,16 @@ test('production orders follow release, execution, material consumption and comp
   );
 
   const material = started.materials[0];
-  const consumed = service.consumeMaterial(material.id, 4);
+  const consumed = await service.consumeMaterial(material.id, 4);
   assert.equal(consumed.consumedQty, 4);
   assert.equal(consumed.status, 'ISSUED');
 
   const operation = started.operations[0];
-  const completedOperation = service.completeOperation(operation.id, 55);
+  const completedOperation = await service.completeOperation(operation.id, 55);
   assert.equal(completedOperation.status, 'COMPLETED');
   assert.equal(completedOperation.actualMinutes, 55);
 
-  const completed = service.completeOrder(order.id);
+  const completed = await service.completeOrder(order.id);
   assert.equal(completed.status, 'COMPLETED');
   assert.ok(completed.completedAt);
   assert.equal(completed.materials[0].consumedQty, 6);
@@ -285,7 +285,7 @@ test('production orders follow release, execution, material consumption and comp
   )[0];
   assert.equal(Number(componentStock.quantityM2), 4);
 
-  assert.throws(() => service.cancelOrder(order.id), /مكتمل/);
+  await assert.rejects(service.cancelOrder(order.id), /مكتمل/);
 });
 
 test('production order permissions and cancellation', async () => {
@@ -311,9 +311,9 @@ test('production order permissions and cancellation', async () => {
   assert.throws(() => service.createWorkCenter({ code: 'WC-X', name: 'Blocked' }), /صلاحية/);
   asAdmin();
 
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
-  service.releaseOrder(order.id);
-  const cancelled = service.cancelOrder(order.id, 'No capacity');
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
+  await service.releaseOrder(order.id);
+  const cancelled = await service.cancelOrder(order.id, 'No capacity');
   assert.equal(cancelled.status, 'CANCELLED');
 });
 
@@ -329,7 +329,7 @@ test('partial production receipts keep the order open until fully produced', asy
     items: [{ componentProductId: component, quantity: 2 }],
   });
   service.activateBom(bom.id);
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 4 });
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 4 });
   assert.equal(order.materials[0].plannedQty, 8);
 
   db.run(
@@ -337,11 +337,11 @@ test('partial production receipts keep the order open until fully produced', asy
      VALUES ('ws_mfgp_component', 'wh_main', ?, 20)`,
     [component]
   );
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
 
   // Receive 1 of 4 units: proportional material issue (8 × 1/4 = 2), order stays open.
-  const partial = service.completeOrder(order.id, 1);
+  const partial = await service.completeOrder(order.id, 1);
   assert.equal(partial.status, 'IN_PROGRESS');
   assert.equal(Number(partial.producedQty), 1);
   assert.equal(Number(partial.materials[0].consumedQty), 2);
@@ -357,8 +357,8 @@ test('partial production receipts keep the order open until fully produced', asy
   assert.equal(Number(producedStock.quantityM2), 1);
 
   // Over-production is rejected; receiving the rest completes the order.
-  assert.throws(() => service.completeOrder(order.id, 10), /تتجاوز/);
-  const done = service.completeOrder(order.id);
+  await assert.rejects(service.completeOrder(order.id, 10), /تتجاوز/);
+  const done = await service.completeOrder(order.id);
   assert.equal(done.status, 'COMPLETED');
   assert.equal(Number(done.producedQty), 4);
   assert.equal(Number(done.materials[0].consumedQty), 8);
@@ -384,7 +384,7 @@ test('multi-level BOMs explode into leaf material requirements', async () => {
   });
   service.activateBom(bom.id);
 
-  const order = service.createProductionOrder({ productId: finished, bomId: bom.id, quantity: 2 });
+  const order = await service.createProductionOrder({ productId: finished, bomId: bom.id, quantity: 2 });
   // 3 sub-assemblies × 2 finished units × 2 raw per sub = 12 raw units.
   assert.equal(order.materials.length, 1);
   assert.equal(order.materials[0].productId, raw);
@@ -423,17 +423,17 @@ test('material issuance fails when stock is insufficient', async () => {
   const component = createProduct('Guarded component');
   const bom = service.createBom({ productId: product, name: 'Guarded BOM', items: [{ componentProductId: component, quantity: 5 }] });
   service.activateBom(bom.id);
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
 
   db.run(
     `INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2)
      VALUES ('ws_mfgg_component', 'wh_main', ?, 3)`,
     [component]
   );
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
-  assert.throws(() => service.consumeMaterial(order.materials[0].id, 4), /غير كافٍ/);
-  const ok = service.consumeMaterial(order.materials[0].id, 3);
+  await assert.rejects(service.consumeMaterial(order.materials[0].id, 4), /غير كافٍ/);
+  const ok = await service.consumeMaterial(order.materials[0].id, 3);
   assert.equal(Number(ok.consumedQty), 3);
 });
 
@@ -444,14 +444,14 @@ test('manufacturing writes are blocked when the module is disabled', async () =>
   const component = createProduct('Guard component');
   const bom = service.createBom({ productId: product, name: 'Guard BOM', items: [{ componentProductId: component, quantity: 1 }] });
   service.activateBom(bom.id);
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
 
   ModuleRegistryService.deactivate('manufacturing', admin);
   assert.equal(ModuleRegistryService.isModuleEnabled('manufacturing'), false);
   assert.ok(service.getProductionOrders().some((row) => row.id === order.id), 'reads stay available');
   assert.throws(() => service.createWorkCenter({ code: 'WC-BLOCKED', name: 'Blocked' }), /غير مفعّلة/);
-  assert.throws(() => service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 }), /غير مفعّلة/);
-  assert.throws(() => service.releaseOrder(order.id), /غير مفعّلة/);
+  await assert.rejects(service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 }), /غير مفعّلة/);
+  await assert.rejects(service.releaseOrder(order.id), /غير مفعّلة/);
 
   ModuleRegistryService.activate('manufacturing', admin);
   asAdmin();
@@ -477,14 +477,14 @@ test('BOM routing auto-generates production order operations', async () => {
   service.activateBom(bom.id);
 
   // No explicit operations → routing template is copied (minutes × quantity).
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 4 });
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 4 });
   assert.equal(order.operations.length, 2);
   assert.equal(order.operations[0].workCenterId, wcA.id);
   assert.equal(order.operations[0].plannedMinutes, 40);
   assert.equal(order.operations[1].plannedMinutes, 20);
 
   // Explicit operations still win over the routing.
-  const manual = service.createProductionOrder({
+  const manual = await service.createProductionOrder({
     productId: product, bomId: bom.id, quantity: 1,
     operations: [{ workCenterId: wcA.id, plannedMinutes: 99 }],
   });
@@ -515,7 +515,7 @@ test('standalone manufacturing route revisions can be assigned to draft BOMs', a
   service.assignManufacturingRouteToBom(bom.id, route.id);
   service.activateBom(bom.id);
 
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 4 });
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 4 });
   assert.equal(order.operations.length, 1);
   assert.equal(order.operations[0].workCenterId, workCenter.id);
   const routeDetails = service.getManufacturingRoute(route.id);
@@ -543,14 +543,14 @@ test('operations run in sequence and auto-advance', async () => {
     items: [{ componentProductId: component, quantity: 1 }],
   });
   service.activateBom(bom.id);
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: product, bomId: bom.id, quantity: 1,
     operations: [
       { workCenterId: wcA.id, plannedMinutes: 30 },
       { workCenterId: wcB.id, plannedMinutes: 30 },
     ],
   });
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   const started = service.startOrder(order.id);
 
   // Only the first operation starts; the second stays pending.
@@ -561,13 +561,13 @@ test('operations run in sequence and auto-advance', async () => {
   // Sequence is enforced: op B cannot start before op A completes.
   assert.throws(() => service.startOperation(opB.id), /السابقة/);
 
-  service.completeOperation(opA.id, 25);
+  await service.completeOperation(opA.id, 25);
   // Completing A auto-starts B.
   const after = service.getProductionOrder(order.id);
   const statuses = after.operations.map((op) => op.status);
   assert.deepEqual(statuses, ['COMPLETED', 'IN_PROGRESS']);
 
-  service.completeOperation(opB.id, 20);
+  await service.completeOperation(opB.id, 20);
   const done = service.getProductionOrder(order.id);
   assert.deepEqual(done.operations.map((op) => op.status), ['COMPLETED', 'COMPLETED']);
 });
@@ -590,10 +590,10 @@ test('release reserves stock and cancel releases reservations', async () => {
      VALUES ('ws_mfgr_component', 'wh_main', ?, 8)`,
     [component]
   );
-  const orderA = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 }); // needs 5
-  const orderB = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 }); // needs 5
+  const orderA = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 }); // needs 5
+  const orderB = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 }); // needs 5
 
-  service.releaseOrder(orderA.id);
+  await service.releaseOrder(orderA.id);
   const reserved = db.query<{ reservedM2: number }>(
     `SELECT reserved_m2 AS reservedM2 FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = ?`,
     [component]
@@ -602,12 +602,12 @@ test('release reserves stock and cancel releases reservations', async () => {
   assert.equal(Number(service.getProductionOrder(orderA.id).materials[0].reservedQty), 5);
 
   // Only 3 units of ATP remain for order B.
-  service.releaseOrder(orderB.id);
+  await service.releaseOrder(orderB.id);
   const materialB = service.getProductionOrder(orderB.id).materials[0];
   assert.equal(Number(materialB.reservedQty), 3);
 
   // Cancelling A returns its reservation to the pool.
-  service.cancelOrder(orderA.id);
+  await service.cancelOrder(orderA.id);
   const afterCancel = db.query<{ reservedM2: number }>(
     `SELECT reserved_m2 AS reservedM2 FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = ?`,
     [component]
@@ -673,7 +673,7 @@ test('MRP plan nets uncovered sales demand against available stock', async () =>
   assert.equal(plan.materialNeeds[0].suggestedQty, 6);
 
   // Converting the plan creates the production order and empties the candidate.
-  const created = service.createProductionOrdersFromMrp({ priority: 'HIGH' });
+  const created = await service.createProductionOrdersFromMrp({ priority: 'HIGH' });
   assert.equal(created.length, 1);
   assert.equal(service.getMrpPlan().plannedProduction.length, 0);
 });
@@ -691,11 +691,11 @@ test('production order approval workflow gates release', async () => {
   service.activateBom(bom.id);
 
   // requiresApproval → order starts as PENDING approval and cannot release.
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: product, bomId: bom.id, quantity: 2, requiresApproval: true,
   });
   assert.equal(order.approvalStatus, 'PENDING');
-  assert.throws(() => service.releaseOrder(order.id), /بانتظار الاعتماد/);
+  await assert.rejects(service.releaseOrder(order.id), /بانتظار الاعتماد/);
 
   // Manager (different from creator admin) approves the pending request.
   asManager();
@@ -704,7 +704,7 @@ test('production order approval workflow gates release', async () => {
   assert.ok(approved.approvedBy);
   asAdmin();
 
-  const released = service.releaseOrder(order.id);
+  const released = await service.releaseOrder(order.id);
   assert.equal(released.status, 'RELEASED');
 });
 
@@ -720,7 +720,7 @@ test('rejected orders must be re-approved before release', async () => {
   });
   service.activateBom(bom.id);
 
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
   assert.equal(order.approvalStatus, 'NONE');
   service.requestOrderApproval(order.id);
 
@@ -728,13 +728,13 @@ test('rejected orders must be re-approved before release', async () => {
   const rejected = service.rejectProductionOrder(order.id, 'كمية غير منطقية');
   assert.equal(rejected.approvalStatus, 'REJECTED');
   assert.equal(rejected.rejectionReason, 'كمية غير منطقية');
-  assert.throws(() => service.releaseOrder(order.id), /مرفوض/);
+  await assert.rejects(service.releaseOrder(order.id), /مرفوض/);
 
   // Re-request then approve by manager, then release as admin.
   service.requestOrderApproval(order.id);
   service.approveProductionOrder(order.id);
   asAdmin();
-  assert.equal(service.releaseOrder(order.id).status, 'RELEASED');
+  assert.equal((await service.releaseOrder(order.id)).status, 'RELEASED');
 });
 
 test('operation operator assignment and production batch traceability', async () => {
@@ -758,8 +758,8 @@ test('operation operator assignment and production batch traceability', async ()
      VALUES ('ws_mfgt_component', 'wh_main', ?, 10)`,
     [component]
   );
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2 });
-  service.releaseOrder(order.id);
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2 });
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
 
   const op = service.getProductionOrder(order.id).operations[0];
@@ -768,8 +768,8 @@ test('operation operator assignment and production batch traceability', async ()
   assert.equal(assigned.operatorName, 'Operator One');
   assert.throws(() => service.setOperationOperator(op.id, 'emp_missing'), /غير موجود/);
 
-  service.completeOperation(op.id, 15);
-  service.completeOrder(order.id);
+  await service.completeOperation(op.id, 15);
+  await service.completeOrder(order.id);
 
   const batch = db.query<{ batchNumber: string; productionOrderId: string; quantityRemainingM2: number }>(
     `SELECT batch_number AS batchNumber, production_order_id AS productionOrderId, quantity_remaining_m2 AS quantityRemainingM2
@@ -842,10 +842,10 @@ test('REWORK disposition pulls stock back and spawns a linked rework order', asy
     [component]
   );
 
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2 });
-  service.releaseOrder(order.id);
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2 });
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
-  service.completeOrder(order.id);
+  await service.completeOrder(order.id);
   assert.equal(service.getProductionOrder(order.id).status, 'COMPLETED');
   const stockOf = () => Number(db.query<{ qty: number }>(
     `SELECT quantity_m2 AS qty FROM warehouse_stock WHERE warehouse_id = 'wh_main' AND product_id = ?`,
@@ -861,7 +861,7 @@ test('REWORK disposition pulls stock back and spawns a linked rework order', asy
     quantityAccepted: 1,
     quantityRejected: 1,
   });
-  service.recordQualityDisposition(check.id, 'REWORK', 1);
+  await service.recordQualityDisposition(check.id, 'REWORK', 1);
 
   // Source order keeps its produced quantity and stays COMPLETED.
   const source = service.getProductionOrder(order.id);
@@ -877,9 +877,9 @@ test('REWORK disposition pulls stock back and spawns a linked rework order', asy
   assert.equal(reworks[0].reworkOfOrderId, order.id);
   assert.equal(reworks[0].sourceQualityCheckId, check.id);
 
-  service.releaseOrder(reworks[0].id);
+  await service.releaseOrder(reworks[0].id);
   service.startOrder(reworks[0].id);
-  service.completeOrder(reworks[0].id);
+  await service.completeOrder(reworks[0].id);
   assert.equal(stockOf(), 2);
 });
 
@@ -898,7 +898,7 @@ test('quality AQL fields and defect codes are stored on checks', async () => {
   const defect = service.createDefectCode({ code: 'DS-CRK', name: 'تشقق السطح' });
   assert.ok(service.getDefectCodes().some((row) => row.id === defect.id));
 
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
   const check = service.createQualityCheck({
     productionOrderId: order.id,
     inspectionType: 'FINAL',
@@ -968,13 +968,13 @@ test('OEE analytics and operator labor summary reflect recorded production', asy
   );
   db.run(`INSERT OR REPLACE INTO employees (id, code, full_name, phone, job_title, hired_at, status) VALUES ('emp_oee', 'EMP-OEE', 'OEE Operator', '0500000004', 'Operator', '2026-01-01', 'ACTIVE')`);
 
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
-  service.releaseOrder(order.id);
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
   const op = service.getProductionOrder(order.id).operations[0];
   service.setOperationOperator(op.id, 'emp_oee');
-  service.completeOperation(op.id, 12);
-  service.completeOrder(order.id);
+  await service.completeOperation(op.id, 12);
+  await service.completeOrder(order.id);
   service.createQualityCheck({
     productionOrderId: order.id, inspectionType: 'FINAL', result: 'PASS',
     quantityInspected: 1, quantityAccepted: 1, quantityRejected: 0,
@@ -1023,8 +1023,8 @@ test('production schedule respects operations shift calendar', async () => {
      VALUES ('shift_mfg_test', 'br_main', 'OneHour', '08:00', '09:00', 0, '[0,1,2,3,4,5,6]', 1, 1, 'usr_mfg_admin')`
   );
 
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 20 });
-  service.releaseOrder(order.id);
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 20 });
+  await service.releaseOrder(order.id);
 
   const row = service.getProductionSchedule().find((r) => r.orderId === order.id);
   assert.ok(row, 'expected a scheduled operation row');
@@ -1049,7 +1049,7 @@ test('production schedule does not start before a planned order start date', asy
   const start = new Date(`${localDateString()}T00:00:00Z`);
   start.setUTCDate(start.getUTCDate() + 5);
   const startDate = start.toISOString().slice(0, 10);
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 1,
@@ -1109,12 +1109,12 @@ test('operation completion logs per-operator labor minutes by work date', async 
   );
   db.run(`INSERT OR REPLACE INTO employees (id, code, full_name, phone, job_title, hired_at, status) VALUES ('emp_lab', 'EMP-LAB', 'Labor Operator', '0500000005', 'Operator', '2026-01-01', 'ACTIVE')`);
 
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
-  service.releaseOrder(order.id);
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
   const op = service.getProductionOrder(order.id).operations[0];
   service.setOperationOperator(op.id, 'emp_lab');
-  service.completeOperation(op.id, 45);
+  await service.completeOperation(op.id, 45);
 
   const labor = db.query<{ minutes: number; workDate: string }>(
     `SELECT minutes, work_date AS workDate FROM production_operation_labor WHERE operation_id = ?`,
@@ -1162,8 +1162,8 @@ test('what-if schedule simulation excludes orders and scales minutes without per
     [component]
   );
 
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
-  service.releaseOrder(order.id);
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 1 });
+  await service.releaseOrder(order.id);
 
   const baseline = service.getProductionSchedule().find((row) => row.orderId === order.id);
   assert.ok(baseline);
@@ -1192,7 +1192,7 @@ test('updateProductionOrder edits scheduling fields on planned orders only', asy
   const component = createProduct('Edit component');
   const bom = service.createBom({ productId: product, name: 'Edit BOM', items: [{ componentProductId: component, quantity: 1 }] });
   service.activateBom(bom.id);
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2, priority: 'LOW' });
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2, priority: 'LOW' });
 
   const updated = service.updateProductionOrder(order.id, {
     priority: 'URGENT',
@@ -1206,7 +1206,7 @@ test('updateProductionOrder edits scheduling fields on planned orders only', asy
   assert.equal(updated.notes, 'أولوية للموسم');
 
   assert.throws(() => service.updateProductionOrder(order.id, { dueDate: '2026-01-01' }), /الاستحقاق/);
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   assert.throws(() => service.updateProductionOrder(order.id, { priority: 'HIGH' }), /مخطط/);
 });
 

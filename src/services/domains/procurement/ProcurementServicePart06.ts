@@ -134,12 +134,12 @@ protected readClaimById(
     return { ...row, items };
   }
 
-public settleClaim(
+public async settleClaim(
     claimId: string,
     resolutionType: 'DEBIT_NOTE' | 'REPLACEMENT' | 'REFUND',
     agreedAmount: number,
     notes?: string
-  ): void {
+  ): Promise<void> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.invoices.approve');
     const claim = this.readClaimById(claimId, actor);
@@ -149,7 +149,7 @@ public settleClaim(
     const value = round2(agreedAmount);
     const today = localDateString();
 
-    this.db.executeFinancialTransaction((db) => {
+    await this.db.executeDurableTransaction(async (db) => {
       // 1. If Debit Note, deduct from supplier balance & create accounting entry
       if (resolutionType === 'DEBIT_NOTE' && value > 0) {
         db.run(`

@@ -121,8 +121,8 @@ test('POS totals match persisted invoice for stacked discounts, tax, and shippin
   db.run(`INSERT INTO promotions (id,code,name,promotion_type,discount_amount,min_order_amount,applies_to,starts_at,ends_at,is_active,usage_count,created_by)
     VALUES ('promo_pos_totals_parity','PTP','POS totals parity','FIXED_AMOUNT',1000,0,'ALL',?,?,1,0,'usr_admin')`, [today, today]);
   const loyalty = new LoyaltyService();
-  loyalty.initializeCustomerLoyalty(customer.id);
-  loyalty.earnPoints({ customerId: customer.id, points: 5, referenceType: 'TEST_SEED', referenceId: 'pos-totals-parity' });
+  await loyalty.initializeCustomerLoyalty(customer.id);
+  await loyalty.earnPoints({ customerId: customer.id, points: 5, referenceType: 'TEST_SEED', referenceId: 'pos-totals-parity' });
   const posTotals = calculatePosTotals({
     cart: [{
       product: { id: 'prod_pos_totals_parity', name: 'POS totals parity', productType: 'CERAMIC', baseUnit: 'M2', sellUnit: 'M2', sellingPriceM2: 100, price: 100 } as any,
@@ -152,7 +152,7 @@ test('POS totals match persisted invoice for stacked discounts, tax, and shippin
   assert.equal(invoice.totalAmount, posTotals.totalAmount);
   assert.equal(invoice.remainingAmount, posTotals.remainingAmount);
   assert.equal(loyalty.getCustomerLoyalty(customer.id)?.currentPoints, 17);
-  loyalty.redeemPoints({
+  await loyalty.redeemPoints({
     customerId: customer.id, points: 10, referenceType: 'TEST_SPEND', referenceId: 'points-spent-after-sale',
   });
 
@@ -293,8 +293,8 @@ test('sales reject POS discounts that exceed the net item subtotal', async () =>
   );
 
   const loyalty = new LoyaltyService();
-  loyalty.initializeCustomerLoyalty(customer.id);
-  loyalty.earnPoints({
+  await loyalty.initializeCustomerLoyalty(customer.id);
+  await loyalty.earnPoints({
     customerId: customer.id,
     points: 15,
     referenceType: 'TEST_SEED',
@@ -344,9 +344,9 @@ test('sale creation validates numeric inputs and matches promotion and loyalty d
   db.run(`INSERT INTO promotions (id,code,name,promotion_type,discount_amount,min_order_amount,applies_to,starts_at,ends_at,is_active,usage_limit,usage_count,created_by)
     VALUES ('promo_integrity_sale','IS','Integrity sale promo','FIXED_AMOUNT',1000,0,'ALL',?,?,1,5,0,'usr_admin')`, [today, today]);
   const loyalty = new LoyaltyService();
-  loyalty.initializeCustomerLoyalty(customer.id);
-  loyalty.earnPoints({ customerId: customer.id, points: 20, referenceType: 'TEST_SEED', referenceId: 'integrity-seed' });
-  loyalty.earnPoints({ customerId: customer.id, points: 20, referenceType: 'TEST_SEED', referenceId: 'integrity-seed-2' });
+  await loyalty.initializeCustomerLoyalty(customer.id);
+  await loyalty.earnPoints({ customerId: customer.id, points: 20, referenceType: 'TEST_SEED', referenceId: 'integrity-seed' });
+  await loyalty.earnPoints({ customerId: customer.id, points: 20, referenceType: 'TEST_SEED', referenceId: 'integrity-seed-2' });
   const invoice = await sales.createSale({
     ...baseDto,
     discountAmount: 35,

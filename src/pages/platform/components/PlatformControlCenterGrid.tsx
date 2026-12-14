@@ -27,7 +27,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Users,
-  Webhook,
 } from 'lucide-react';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PlatformStaffAuthService } from '../../../services/domains/platform/PlatformStaffAuthService';
@@ -95,7 +94,6 @@ const GROUPS: ControlGroup[] = [
       { to: '/platform/system-health', label: 'صحة النظام', sub: 'تشخيص فوري', icon: Settings },
       { to: '/platform/platform-health', label: 'صحة المنصة', sub: 'جميع العملاء', icon: Activity },
       { to: '/platform/operations', label: 'التشغيل والموافقات', sub: 'المهام والموافقات', icon: LayoutGrid },
-      { to: '/platform/integrations', label: 'التكاملات و Webhooks', sub: 'الربط الخارجي', icon: Webhook },
       { to: '/platform/notifications', label: 'مركز الإشعارات', sub: 'البث والتسليم', icon: Bell },
       { to: '/platform/policies', label: 'سياسات المنصة', sub: 'الامتثال والاحتفاظ', icon: FileText },
     ],

@@ -137,11 +137,11 @@ export const ReservationsDepositPage: React.FC<ReservationsDepositPageProps> = (
   }, [newResForm.productId, newResForm.warehouseId, resService]);
 
   // Handle release reservation
-  const handleRelease = (id: string) => {
+  const handleRelease = async (id: string) => {
     if (!canAdjustInventory) return;
     if (!window.confirm('هل أنت متأكد من إلغاء فك حجز هذه الكمية وإعادتها للمخزون الحر؟')) return;
     try {
-      resService.releaseReservation(id, 'RELEASED');
+      await resService.releaseReservation(id, 'RELEASED');
       toast.success('تم فك حجز الكمية بنجاح.');
       loadData();
     } catch (e: any) {
@@ -150,11 +150,11 @@ export const ReservationsDepositPage: React.FC<ReservationsDepositPageProps> = (
   };
 
   // Handle consume reservation
-  const handleConsume = (id: string) => {
+  const handleConsume = async (id: string) => {
     if (!canAdjustInventory) return;
     if (!window.confirm('هل تريد تأكيد صرف الكمية المحجوزة من المخزن فعلياً؟')) return;
     try {
-      resService.consumeReservation(id);
+      await resService.consumeReservation(id);
       toast.success('تم صرف الكمية المحجوزة وتحديث المخزون بنجاح.');
       loadData();
     } catch (e: any) {
@@ -163,7 +163,7 @@ export const ReservationsDepositPage: React.FC<ReservationsDepositPageProps> = (
   };
 
   // Handle create reservation
-  const handleCreateReservation = (e: React.FormEvent) => {
+  const handleCreateReservation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canAdjustInventory) return;
     if (!newResForm.productId || !newResForm.warehouseId || !newResForm.quantityM2) {
@@ -183,7 +183,7 @@ export const ReservationsDepositPage: React.FC<ReservationsDepositPageProps> = (
     }
 
     try {
-      resService.createReservation({
+      await resService.createReservation({
         productId: newResForm.productId,
         warehouseId: newResForm.warehouseId,
         quantityM2: qty,
@@ -287,8 +287,8 @@ export const ReservationsDepositPage: React.FC<ReservationsDepositPageProps> = (
         description={`حجز كميات ${c.itemsNoun}، إدارة العربونات والمقدمات للطلبات الكبيرة، ومنع بيع ${c.itemsNoun} المحجوزة`}
         actions={<>
           {mode === 'inventory' && canAdjustInventory && <button
-            onClick={() => {
-              const result = resService.expireOverdue();
+            onClick={async () => {
+              const result = await resService.expireOverdue();
               loadData();
               if (result.failed > 0) {
                 toast.warning(`تم تحديث ${result.released} حجزاً، وتعذر تحديث ${result.failed} حجز.`);

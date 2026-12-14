@@ -97,7 +97,7 @@ public calculateLandedCost(
     return { totalLandedExpenses, items: resultItems };
   }
 
-public createClaim(dto: {
+public async createClaim(dto: {
     supplierId: string;
     purchaseInvoiceId?: string;
     grnId?: string;
@@ -107,7 +107,7 @@ public createClaim(dto: {
     claimedAmount: number;
     notes?: string;
     items?: { productId: string; defectType?: string; quantityM2: number; unitCost: number; notes?: string }[];
-  }): SupplierClaimRow {
+  }): Promise<SupplierClaimRow> {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'ui.purchases.invoices.create');
     if (Number(dto.claimedAmount) <= 0) throw new Error('يجب تحديد مبلغ المطالبة بقيمة موجبة.');
@@ -130,7 +130,7 @@ public createClaim(dto: {
     const claimId = `sclm_${uuidv4().substring(0, 8)}`;
     const today = localDateString();
 
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       const claimNumber = db.nextNumber('CLM');
 
       db.run(`

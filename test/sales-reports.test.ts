@@ -223,7 +223,7 @@ test('product reports subtract the stored pre-tax return amounts by item', async
   const reasons = Object.fromEntries(checks
     .filter((check) => check.status === 'DIFFERENCE')
     .map((check) => [check.key, 'فرق سابق في بيانات الاختبار']));
-  const closure = reconciliation.closeReconciliation(today, today, reasons);
+  const closure = await reconciliation.closeReconciliation(today, today, reasons);
   assert.equal(closure.dateFrom, today);
   assert.equal(closure.checks.length, 7);
   assert.equal(reconciliation.getLatestClosure(today, today)?.id, closure.id);
@@ -371,15 +371,15 @@ test('historical return reconciliation requires verified values and leaves histo
   assert.equal(candidate.calculatedTax, 15);
   assert.equal(candidate.grossAmount, 115);
   assert.equal(legacyV4Candidate.calculatedTax, 7.5);
-  const reviewId = service.recordReportReview();
+  const reviewId = await service.recordReportReview();
 
   const cashBefore = db.query<{ balance: number }>(
     `SELECT COALESCE(SUM(jel.debit - jel.credit), 0) AS balance
      FROM journal_entry_lines jel JOIN chart_of_accounts coa ON coa.id = jel.account_id
      WHERE coa.code IN ('1101','1102','1105','1106')`,
   )[0].balance;
-  assert.throws(
-    () => service.approve({
+  await assert.rejects(
+    service.approve({
       returnId, reviewId, confirmedCashAmount: 0, confirmedBalanceAmount: 100,
       taxAlreadyIncludedInCustomerPurchases: true, notes: 'verified source records',
     }),
@@ -389,7 +389,7 @@ test('historical return reconciliation requires verified values and leaves histo
     'SELECT return_tax_amount AS returnTaxAmount FROM sales_returns WHERE id = ?', [returnId]
   )[0].returnTaxAmount, null);
 
-  service.approve({
+  await service.approve({
     returnId,
     reviewId,
     confirmedCashAmount: 0,
@@ -417,7 +417,7 @@ test('historical return reconciliation requires verified values and leaves histo
   )[0].balance;
   assert.equal(cashAfter, cashBefore);
 
-  service.approve({
+  await service.approve({
     returnId: legacyV4ReturnId,
     reviewId,
     confirmedCashAmount: 0,

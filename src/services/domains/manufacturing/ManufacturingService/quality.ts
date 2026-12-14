@@ -323,7 +323,7 @@ export class QualityModule {
     };
   }
 
-  public recordQualityDisposition(id: string, disposition: 'ACCEPT' | 'SCRAP' | 'REWORK' | 'RETURN', quantity: number, _notes?: string): QualityCheck {
+  public async recordQualityDisposition(id: string, disposition: 'ACCEPT' | 'SCRAP' | 'REWORK' | 'RETURN', quantity: number, _notes?: string): Promise<QualityCheck> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.quality.manage']);
     const existing = this.ctx.db.query<any>(`SELECT * FROM manufacturing_quality_checks WHERE id = ?`, [id])[0];
@@ -346,7 +346,7 @@ export class QualityModule {
     const productId = order?.productId || null;
     const now = new Date().toISOString();
 
-    this.ctx.db.executeFinancialTransaction((db) => {
+    await this.ctx.db.executeDurableTransaction(async (db) => {
       // QC-gated receipts sit in production_qc_holds, not in sellable stock.
       // ACCEPT releases them back; SCRAP/REWORK consume the hold first and
       // only touch warehouse_stock for any quantity that was never held.
@@ -543,7 +543,7 @@ export class QualityModule {
         // The rework order is the production vehicle for the rejected qty —
         // created inside this transaction (savepoint) so disposition and
         // re-order stay atomic. The source order is not reopened.
-        this.orders.createReworkOrder(order.id, qty, { qualityCheckId: id });
+        await this.orders.createReworkOrder(order.id, qty, { qualityCheckId: id });
       }
 
       db.run(

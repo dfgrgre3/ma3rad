@@ -23,7 +23,7 @@ export const PLATFORM_ROLE_DEFINITIONS: Record<PlatformStaffRole, PlatformStaffR
       'product', 'releases', 'audit', 'settings', 'activity', 'operations',
       'branding', 'customization', 'app-configuration', 'system-health',
       'platform-health', 'support', 'devices', 'admin-control', 'security-center',
-      'analytics', 'sync', 'backups', 'integrations', 'notifications', 'policies',
+      'analytics', 'sync', 'backups', 'notifications', 'policies',
       'emergency', 'customer-portal', 'staff'
     ],
     restrictedModules: ['staff.delete_owner', 'super-admin'],
@@ -47,7 +47,7 @@ export const PLATFORM_ROLE_DEFINITIONS: Record<PlatformStaffRole, PlatformStaffR
     description: 'متابعة مهام العمليات، جداول الصيانة، المزامنة، الخوادم والنسخ الاحتياطي.',
     allowedModules: [
       'overview', 'operations', 'system-health', 'platform-health', 'devices',
-      'app-configuration', 'sync', 'backups', 'integrations', 'notifications', 'emergency'
+      'app-configuration', 'sync', 'backups', 'notifications', 'emergency'
     ],
     restrictedModules: ['billing', 'plans', 'licenses.issue', 'staff', 'super-admin'],
   },
@@ -108,7 +108,6 @@ export const PLATFORM_ROUTE_MODULE_MAP: Record<string, string> = {
   '/platform/analytics': 'analytics',
   '/platform/sync': 'sync',
   '/platform/backups': 'backups',
-  '/platform/integrations': 'integrations',
   '/platform/notifications': 'notifications',
   '/platform/policies': 'policies',
   '/platform/emergency': 'emergency',
@@ -150,7 +149,6 @@ export const PLATFORM_ROUTE_PERMISSION_MAP: Record<string, string> = {
   '/platform/analytics': 'platform.analytics.view',
   '/platform/sync': 'platform.sync.view',
   '/platform/backups': 'platform.backups.view',
-  '/platform/integrations': 'platform.integrations.view',
   '/platform/notifications': 'platform.notifications.view',
   '/platform/policies': 'platform.policies.view',
   '/platform/emergency': 'platform.emergency.view',

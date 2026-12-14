@@ -54,7 +54,7 @@ export class InstallmentService {
     return { invoiceRows, planRows, installmentRows };
   }
 
-  createPlan(input: { customerId: string; invoiceId: string; totalAmount: number; downPayment: number; installmentsCount: number; startDate: string }) {
+  async createPlan(input: { customerId: string; invoiceId: string; totalAmount: number; downPayment: number; installmentsCount: number; startDate: string }) {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'finance.installments.manage');
     const { customerId, invoiceId, totalAmount, downPayment, installmentsCount, startDate } = input;
@@ -76,7 +76,7 @@ export class InstallmentService {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || Number.isNaN(parsedStartDate.getTime()) || localDateString(parsedStartDate) !== startDate) throw new Error('Start date is invalid.');
     const monthlyAmount = Math.round((financed / installmentsCount) * 100) / 100;
     const planId = uuidv4();
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       const invoice = db.query<any>(`SELECT id,customerId,invoiceNumber,remaining_amount / 100.0 AS remainingAmount,invoiceStatus FROM sales_invoices WHERE id=?`, [invoiceId])[0];
       if (!invoice || invoice.customerId !== customerId || invoice.invoiceStatus === 'VOID') throw new Error('Select a valid invoice for this customer.');
       if (Math.abs(Number(invoice.remainingAmount) - totalAmount) > 0.009 || Number(invoice.remainingAmount) <= 0) throw new Error('The invoice balance changed. Reload the invoice and try again.');
@@ -118,7 +118,7 @@ export class InstallmentService {
     });
   }
 
-  payInstallment(installmentId: string, requestedAmount?: number, paymentDate?: string, notes = '') {
+  async payInstallment(installmentId: string, requestedAmount?: number, paymentDate?: string, notes = '') {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'finance.installments.manage');
     const installment = this.db.query<{ branchId: string }>(
@@ -129,7 +129,7 @@ export class InstallmentService {
     if (!installment) throw new Error('Installment not found.');
     this.branchAccess.requireBranchAccess(installment.branchId, actor);
     const registerId = this.branchAccess.getDefaultRegisterId(installment.branchId, actor);
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       const inst = unscaleMoneyRow(db.query<any>(`SELECT i.*,p.plan_number,p.installments_count,p.customer_id,p.invoice_id FROM installments i JOIN installment_plans p ON p.id=i.plan_id WHERE i.id=?`, [installmentId])[0], ['amount', 'paid_amount', 'remaining_amount']);
       if (!inst) throw new Error('Installment not found.');
       if (inst.status === 'PAID' || inst.status === 'WAIVED') throw new Error('Installment is already paid or waived.');
@@ -175,7 +175,7 @@ export class InstallmentService {
     });
   }
 
-  reverseInstallmentPayment(installmentId: string) {
+  async reverseInstallmentPayment(installmentId: string) {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'finance.installments.manage');
     const installment = this.db.query<{ branchId: string }>(
@@ -185,7 +185,7 @@ export class InstallmentService {
     )[0];
     if (!installment) throw new Error('This installment has no payment to reverse.');
     this.branchAccess.requireBranchAccess(installment.branchId, actor);
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       const inst = db.query<any>(`SELECT i.*,p.plan_number,p.customer_id,p.invoice_id FROM installments i JOIN installment_plans p ON p.id=i.plan_id WHERE i.id=?`, [installmentId])[0];
       if (!inst || inst.status !== 'PAID' || !inst.paymentId) throw new Error('This installment has no payment to reverse.');
       const payment = db.query<any>('SELECT * FROM customer_payments WHERE id=?', [inst.paymentId]).map((row) => ({ ...row, amount: Number(row.amount) / 100 }))[0];
@@ -214,7 +214,7 @@ export class InstallmentService {
     });
   }
 
-  cancelPlan(planId: string) {
+  async cancelPlan(planId: string) {
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'finance.installments.manage');
     const planScope = this.db.query<{ branchId: string }>(
@@ -223,7 +223,7 @@ export class InstallmentService {
     )[0];
     if (!planScope) throw new Error('This installment plan cannot be cancelled.');
     this.branchAccess.requireBranchAccess(planScope.branchId, actor);
-    return this.db.executeFinancialTransaction((db) => {
+    return this.db.executeDurableTransaction(async (db) => {
       const plan = db.query<any>(`SELECT * FROM installment_plans WHERE id=?`, [planId])[0];
       if (!plan || !['ACTIVE', 'DEFAULTED'].includes(plan.status)) throw new Error('This installment plan cannot be cancelled.');
       const paid = db.query<any>(`SELECT COUNT(*) AS count FROM installments WHERE plan_id=? AND status='PAID'`, [planId])[0]?.count || 0;

@@ -438,14 +438,14 @@ export class MrpModule {
    * order. Items that already got an order between plan and action are
    * skipped safely by the underlying duplicate check.
    */
-  public createProductionOrdersFromMrp(input?: {
+  public async createProductionOrdersFromMrp(input?: {
     priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
     notes?: string;
     /** المصنع المستهدف لكل الأوامر المنشأة (تخطيط مركزي عبر المواقع). */
     siteId?: string;
     /** تجاوز لكل عنصر بيع على حدة: orderItemId → siteId. */
     siteIdByOrderItem?: Record<string, string>;
-  }): ProductionOrderLike[] {
+  }): Promise<ProductionOrderLike[]> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
     const candidates = this.orders.getSalesOrderProductionCandidates();
@@ -453,7 +453,7 @@ export class MrpModule {
     const skipped: string[] = [];
     for (const candidate of candidates) {
       try {
-        const order = this.orders.createProductionOrderFromSalesItem(candidate.orderItemId, {
+        const order = await this.orders.createProductionOrderFromSalesItem(candidate.orderItemId, {
           priority: input?.priority,
           notes: input?.notes,
           siteId: input?.siteIdByOrderItem?.[candidate.orderItemId] ?? input?.siteId,
@@ -1126,10 +1126,10 @@ export class MrpModule {
    * orders, parents before children. Children carry parent_order_id and
    * peg_ref (demand label) so the order tree can be traced.
    */
-  public createProductionOrdersFromRun(runId: string, input?: { priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'; siteId?: string }): {
+  public async createProductionOrdersFromRun(runId: string, input?: { priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'; siteId?: string }): Promise<{
     created: Array<{ planId: string; orderId: string; orderNumber: string; parentOrderId: string | null }>;
     skipped: Array<{ planId: string; reason: string }>;
-  } {
+  }> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
     this.boms.ensureMrpSchema();
@@ -1154,8 +1154,8 @@ export class MrpModule {
           notes: `MRP ${run.id}${peg ? ` — ${peg}` : ''}`,
         };
         const order = plan.orderItemId
-          ? this.orders.createProductionOrderFromSalesItem(plan.orderItemId, { ...common, bomId: plan.bomId, quantity: plan.quantity })
-          : this.orders.createProductionOrder({ productId: plan.productId, bomId: plan.bomId, quantity: plan.quantity, ...common });
+          ? await this.orders.createProductionOrderFromSalesItem(plan.orderItemId, { ...common, bomId: plan.bomId, quantity: plan.quantity })
+          : await this.orders.createProductionOrder({ productId: plan.productId, bomId: plan.bomId, quantity: plan.quantity, ...common });
         const parentOrderId = plan.parentPlanId ? orderByPlan.get(plan.parentPlanId)! : null;
         this.ctx.db.run(`UPDATE production_orders SET parent_order_id = ?, peg_ref = ? WHERE id = ?`,
           [parentOrderId, peg || null, order.id]);

@@ -32,13 +32,13 @@ function createProduct(name: string): string {
   return new ProductService().createProduct({ sku: `QD-${name}-${seq}`, barcode: `QDB-${name}-${seq}`, name: `${name} ${seq}`, categoryId: 'cat_floor', brandId: 'br_cleo', costPrice: 10 } as any).id;
 }
 
-function createOrderWithStock(service: ManufacturingService): { orderId: string; productId: string } {
+async function createOrderWithStock(service: ManufacturingService): Promise<{ orderId: string; productId: string }> {
   const product = createProduct('Finished');
   const component = createProduct('Component');
   const bom = service.createBom({ productId: product, name: 'QD BOM', items: [{ componentProductId: component, quantity: 2 }] });
   service.activateBom(bom.id);
-  const order = service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2, branchId: 'br_main', warehouseId: 'wh_main' });
-  service.releaseOrder(order.id);
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 2, branchId: 'br_main', warehouseId: 'wh_main' });
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
   // seed stock for finished product
   DatabaseManager.getInstance().run(`INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2) VALUES ('ws_qd', 'wh_main', ?, 5)`, [product]);
@@ -48,9 +48,9 @@ function createOrderWithStock(service: ManufacturingService): { orderId: string;
 test('quality disposition records scrap and reduces stock', async () => {
   await boot();
   const service = new ManufacturingService();
-  const { orderId, productId } = createOrderWithStock(service);
+  const { orderId, productId } = await createOrderWithStock(service);
   const check = service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL', quantityRejected: 2 });
-  const updated = service.recordQualityDisposition(check.id, 'SCRAP', 2);
+  const updated = await service.recordQualityDisposition(check.id, 'SCRAP', 2);
   assert.equal(updated.disposition, 'SCRAP');
   assert.equal(updated.dispositionQty, 2);
   const stock = DatabaseManager.getInstance().query<{ q: number }>(`SELECT quantity_m2 AS q FROM warehouse_stock WHERE warehouse_id='wh_main' AND product_id=?`, [productId])[0];
@@ -60,20 +60,20 @@ test('quality disposition records scrap and reduces stock', async () => {
 test('quality disposition rejects invalid disposition', async () => {
   await boot();
   const service = new ManufacturingService();
-  const { orderId } = createOrderWithStock(service);
+  const { orderId } = await createOrderWithStock(service);
   const check = service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL', quantityRejected: 1 });
-  assert.throws(() => service.recordQualityDisposition(check.id, 'NOPE' as any, 1), /قرار المعالجة غير صالح/);
+  await assert.rejects(service.recordQualityDisposition(check.id, 'NOPE' as any, 1), /قرار المعالجة غير صالح/);
 });
 
 test('quality disposition cannot process more than rejected quantity cumulatively', async () => {
   await boot();
   const service = new ManufacturingService();
-  const { orderId, productId } = createOrderWithStock(service);
+  const { orderId, productId } = await createOrderWithStock(service);
   const check = service.createQualityCheck({ productionOrderId: orderId, result: 'FAIL', quantityRejected: 2 });
   const db = DatabaseManager.getInstance();
 
-  assert.throws(
-    () => service.recordQualityDisposition(check.id, 'SCRAP', 3),
+  await assert.rejects(
+    service.recordQualityDisposition(check.id, 'SCRAP', 3),
     /تتجاوز الكمية المرفوضة/
   );
   assert.equal(Number(db.query<{ q: number }>(
@@ -81,14 +81,14 @@ test('quality disposition cannot process more than rejected quantity cumulativel
     [productId]
   )[0]?.q), 5);
 
-  const partial = service.recordQualityDisposition(check.id, 'SCRAP', 1);
+  const partial = await service.recordQualityDisposition(check.id, 'SCRAP', 1);
   assert.equal(partial.dispositionQty, 1);
-  assert.throws(
-    () => service.recordQualityDisposition(check.id, 'REWORK', 1),
+  await assert.rejects(
+    service.recordQualityDisposition(check.id, 'REWORK', 1),
     /لا يمكن تغيير قرار المعالجة/
   );
-  assert.throws(
-    () => service.recordQualityDisposition(check.id, 'SCRAP', 2),
+  await assert.rejects(
+    service.recordQualityDisposition(check.id, 'SCRAP', 2),
     /تتجاوز الكمية المرفوضة/
   );
   assert.equal(Number(db.query<{ q: number }>(

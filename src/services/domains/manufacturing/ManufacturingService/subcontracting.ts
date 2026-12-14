@@ -660,10 +660,10 @@ export class SubcontractingModule {
    * لا تُرحَّل الحركة المخزنية هنا: تُنشأ الفاتورة بحالة مسودة/بانتظار الاعتماد،
    * ويتم الترحيل الفعلي (مخزون + تكلفة + قيود) عبر postSubcontractMaterialIssue.
    */
-  public createMaterialIssueForSubcontract(id: string, input: {
+  public async createMaterialIssueForSubcontract(id: string, input: {
     warehouseId: string;
     items?: Array<{ productId: string; quantityM2: number; note?: string }>;
-  }): Subcontract {
+  }): Promise<Subcontract> {
     this.ctx.guardWrites();
     this.ctx.requireAny(WRITE_PERMS);
     const current = this.requireContract(id);
@@ -722,7 +722,7 @@ export class SubcontractingModule {
     });
 
     const supplierName = current.supplierName || current.supplierId;
-    const issue = new MaterialIssueService().createIssue({
+    const issue = await new MaterialIssueService().createIssue({
       requestorType: 'PRODUCTION',
       requestorId: id,
       requestorName: `تشغيل خارجي — ${supplierName} (${current.contractNumber})`,
@@ -751,7 +751,7 @@ export class SubcontractingModule {
    * ترحيل فاتورة صرف المواد المرتبطة بالعقد: المخزون والتكلفة والقيود تُطبَّق
    * فعلياً داخل MaterialIssueService.postIssue.
    */
-  public postSubcontractMaterialIssue(id: string): Subcontract {
+  public async postSubcontractMaterialIssue(id: string): Promise<Subcontract> {
     this.ctx.guardWrites();
     this.ctx.requireAny(WRITE_PERMS);
     const current = this.requireContract(id);
@@ -760,7 +760,7 @@ export class SubcontractingModule {
       throw new Error('لا توجد فاتورة صرف مواد مرتبطة بهذا العقد — أنشئ فاتورة الصرف أولاً ثم رحّلها.');
     }
 
-    new MaterialIssueService().postIssue(materialIssueId);
+    await new MaterialIssueService().postIssue(materialIssueId);
 
     const now = new Date().toISOString();
     this.ctx.db.run(
@@ -777,7 +777,7 @@ export class SubcontractingModule {
    * اعتماد فاتورة صرف المواد المرتبطة بالعقد. الفصل بين الواجبات يبقى قائمًا:
    * منشئ إذن الصرف لا يستطيع اعتماده (تحقق MaterialIssueService.approveIssue).
    */
-  public approveSubcontractMaterialIssue(id: string): Subcontract {
+  public async approveSubcontractMaterialIssue(id: string): Promise<Subcontract> {
     this.ctx.guardWrites();
     this.ctx.requireAny(WRITE_PERMS);
     const current = this.requireContract(id);
@@ -786,7 +786,7 @@ export class SubcontractingModule {
       throw new Error('لا توجد فاتورة صرف مواد مرتبطة بهذا العقد — أنشئ فاتورة الصرف أولاً.');
     }
 
-    new MaterialIssueService().approveIssue(materialIssueId);
+    await new MaterialIssueService().approveIssue(materialIssueId);
 
     const now = new Date().toISOString();
     this.ctx.db.run(

@@ -72,7 +72,7 @@ function seedStock(productId: string, qty: number): void {
 }
 
 /** Builds an IN_PROGRESS order; `requiresQc` toggles the BOM QC gate. */
-function createRunningOrder(service: ManufacturingService, requiresQc: boolean): { orderId: string; productId: string; componentId: string } {
+async function createRunningOrder(service: ManufacturingService, requiresQc: boolean): Promise<{ orderId: string; productId: string; componentId: string }> {
   const product = createProduct();
   const component = createProduct();
   const bom = service.createBom({
@@ -82,13 +82,13 @@ function createRunningOrder(service: ManufacturingService, requiresQc: boolean):
     items: [{ componentProductId: component, quantity: 1 }],
   });
   service.activateBom(bom.id);
-  const order = service.createProductionOrder({
+  const order = await service.createProductionOrder({
     productId: product,
     bomId: bom.id,
     quantity: 4,
     branchId: 'br_main',
   });
-  service.releaseOrder(order.id);
+  await service.releaseOrder(order.id);
   service.startOrder(order.id);
   seedStock(component, 10);
   return { orderId: order.id, productId: product, componentId: component };
@@ -98,9 +98,9 @@ test('QC-gated BOM holds produced output out of sellable stock until FINAL accep
   await boot();
   asAdmin();
   const service = new ManufacturingService();
-  const { orderId, productId } = createRunningOrder(service, true);
+  const { orderId, productId } = await createRunningOrder(service, true);
 
-  service.completeOrder(orderId);
+  await service.completeOrder(orderId);
 
   // Produced qty is recorded on the order but NOT in sellable stock.
   const order = service.getProductionOrder(orderId);
@@ -125,7 +125,7 @@ test('QC-gated BOM holds produced output out of sellable stock until FINAL accep
     quantityAccepted: 4,
     quantityRejected: 0,
   });
-  service.recordQualityDisposition(check.id, 'ACCEPT', 4);
+  await service.recordQualityDisposition(check.id, 'ACCEPT', 4);
 
   assert.equal(stockOf(productId), 4);
   assert.equal(service.getQcHeldQuantity(orderId), 0);
@@ -139,9 +139,9 @@ test('QC SCRAP consumes the hold without touching sellable stock', async () => {
   await boot();
   asAdmin();
   const service = new ManufacturingService();
-  const { orderId, productId } = createRunningOrder(service, true);
+  const { orderId, productId } = await createRunningOrder(service, true);
 
-  service.completeOrder(orderId, 4);
+  await service.completeOrder(orderId, 4);
   assert.equal(stockOf(productId), 0);
 
   const check = service.createQualityCheck({
@@ -152,7 +152,7 @@ test('QC SCRAP consumes the hold without touching sellable stock', async () => {
     quantityAccepted: 0,
     quantityRejected: 4,
   });
-  service.recordQualityDisposition(check.id, 'SCRAP', 4);
+  await service.recordQualityDisposition(check.id, 'SCRAP', 4);
 
   assert.equal(stockOf(productId), 0);
   assert.equal(service.getQcHeldQuantity(orderId), 0);
@@ -166,9 +166,9 @@ test('non-QC BOM still receives output directly into stock', async () => {
   await boot();
   asAdmin();
   const service = new ManufacturingService();
-  const { orderId, productId } = createRunningOrder(service, false);
+  const { orderId, productId } = await createRunningOrder(service, false);
 
-  service.completeOrder(orderId);
+  await service.completeOrder(orderId);
 
   assert.equal(stockOf(productId), 4);
   assert.equal(service.getQcHeldQuantity(orderId), 0);
@@ -179,11 +179,11 @@ test('material issue freezes transaction cost and order cost ignores later price
   const db = DatabaseManager.getInstance();
   asAdmin();
   const service = new ManufacturingService();
-  const { orderId, componentId } = createRunningOrder(service, false);
+  const { orderId, componentId } = await createRunningOrder(service, false);
 
   // Component cost price: 5.00 major (500 minor units).
   db.run(`UPDATE products SET cost_price = 500 WHERE id = ?`, [componentId]);
-  service.completeOrder(orderId); // consumes 4 units of component
+  await service.completeOrder(orderId); // consumes 4 units of component
 
   const issueTx = db.query<{ totalCost: number; unitCost: number }>(
     `SELECT total_cost AS totalCost, unit_cost AS unitCost
@@ -238,8 +238,8 @@ test('work center from another branch is rejected for a production order', async
   });
   access.setCurrentBranchId('br_main', admin);
 
-  assert.throws(
-    () => service.createProductionOrder({
+  await assert.rejects(
+    service.createProductionOrder({
       productId: product,
       bomId: bom.id,
       quantity: 1,

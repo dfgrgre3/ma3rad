@@ -100,7 +100,7 @@ test('a custom business without stock tracking can record and delete a purchase 
 
 test('goods receipt records accepted quantities without creating stock when inventory tracking is off', async () => {
   const db = await boot();
-  const { grn } = new ProcurementService().createGoodsReceipt({
+  const { grn } = await new ProcurementService().createGoodsReceipt({
     supplierId,
     warehouseId: 'wh_main',
     deliveryNoteNumber: 'DN-NOINV-1',

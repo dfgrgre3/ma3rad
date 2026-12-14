@@ -33,7 +33,6 @@ const PlatformSubscriptionsPage = React.lazy(() => import('./PlatformSubscriptio
 const PlatformAnalyticsPage = React.lazy(() => import('./PlatformAnalyticsPage').then(m => ({ default: m.PlatformAnalyticsPage })));
 const PlatformSyncMonitorPage = React.lazy(() => import('./PlatformSyncMonitorPage').then(m => ({ default: m.PlatformSyncMonitorPage })));
 const PlatformBackupsPage = React.lazy(() => import('./PlatformBackupsPage').then(m => ({ default: m.PlatformBackupsPage })));
-const PlatformIntegrationsPage = React.lazy(() => import('./PlatformIntegrationsPage').then(m => ({ default: m.PlatformIntegrationsPage })));
 const PlatformNotificationsHubPage = React.lazy(() => import('./PlatformNotificationsHubPage').then(m => ({ default: m.PlatformNotificationsHubPage })));
 const PlatformPoliciesPage = React.lazy(() => import('./PlatformPoliciesPage').then(m => ({ default: m.PlatformPoliciesPage })));
 const PlatformEmergencyCenterPage = React.lazy(() => import('./PlatformEmergencyCenterPage').then(m => ({ default: m.PlatformEmergencyCenterPage })));
@@ -331,14 +330,6 @@ export const PlatformRoutes: React.FC<PlatformRoutesProps> = ({ currentUser, onL
           element={
             <PlatformRouteGuard currentUser={currentUser} targetModule="backups">
               <PlatformBackupsPage />
-            </PlatformRouteGuard>
-          }
-        />
-        <Route
-          path="integrations"
-          element={
-            <PlatformRouteGuard currentUser={currentUser} targetModule="integrations">
-              <PlatformIntegrationsPage />
             </PlatformRouteGuard>
           }
         />
