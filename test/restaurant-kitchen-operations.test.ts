@@ -13,6 +13,7 @@ import { RestaurantRecipeService } from '../src/services/domains/restaurant/Rest
 import { RestaurantService } from '../src/services/domains/restaurant/RestaurantService.ts';
 import { RestaurantDeliveryService } from '../src/services/domains/restaurant/RestaurantDeliveryService.ts';
 import { RestaurantProfitLeakService } from '../src/services/domains/restaurant/RestaurantProfitLeakService.ts';
+import { RestaurantPrepService } from '../src/services/domains/restaurant/RestaurantPrepService.ts';
 
 const q = <T = any>(sql: string, params: any[] = []) => DatabaseManager.getInstance().query<T>(sql, params);
 
@@ -123,6 +124,32 @@ const createOrderFor = (restaurant: RestaurantService, menuItemId: string, produ
     warehouseId: 'wh_main',
     items: [{ productId, menuItemId, quantity: 1 }],
   });
+
+test('restaurant chef without manufacturing permissions can load prep items and batches', async () => {
+  await boot();
+  const suffix = Date.now();
+  const prepId = `prep_chef_${suffix}`;
+  const componentId = `prep_component_${suffix}`;
+  seedProduct(prepId, 'GENERAL', 'KG', 3000, 5000);
+  seedProduct(componentId, 'GENERAL', 'KG', 1000, 0);
+  q(`UPDATE products SET item_class = 'SEMI_FINISHED' WHERE id = ?`, [prepId]);
+
+  const admin = AuthService.getCurrentUser()!;
+  const chef = installProfileRole('RESTAURANT_CHEF');
+  assert.equal(PermissionService.can(chef, 'manufacturing.view'), false);
+  assert.equal(PermissionService.can(chef, 'manufacturing.bom.view'), false);
+
+  AuthService.setCurrentUser(chef);
+  try {
+    const prep = new RestaurantPrepService();
+    const initial = prep.getPrepItems(true);
+    assert.ok(initial.some((item) => item.productId === prepId));
+
+    assert.ok(Array.isArray(prep.getBatches()));
+  } finally {
+    AuthService.setCurrentUser(admin);
+  }
+});
 
 test('a chef (no manufacturing permissions) can start a BOM-backed dish and consumes its ingredients', async () => {
   await boot();

@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as React from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
 import { VoidItemModal, type VoidItemSubmit } from '../shared/VoidItemModal';
 import { useLocation, useSearchParams } from 'react-router-dom';

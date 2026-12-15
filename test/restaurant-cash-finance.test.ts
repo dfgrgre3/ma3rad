@@ -21,6 +21,41 @@ const entry = (db: DatabaseManager, type: string, ref: string) => db.query<{ cod
   `SELECT a.code, l.debit, l.credit FROM journal_entries je JOIN journal_entry_lines l ON l.entry_id = je.id
    JOIN chart_of_accounts a ON a.id = l.account_id WHERE je.reference_type = ? AND je.reference_id = ? ORDER BY l.debit DESC`, [type, ref]);
 
+test('restaurant finance account mapping validates accounts and prevents duplicate classifications', async () => {
+  const db = await boot();
+  const sfx = `${Date.now()}`;
+  const admin = mk(`usr_rmap_${sfx}`, 'ADMIN');
+  db.run(`INSERT OR REPLACE INTO users (id, username, password_hash, full_name, role, is_active) VALUES (?, ?, 'x', ?, 'ADMIN', 1)`, [admin.id, admin.username, admin.fullName]);
+  db.run(`INSERT OR REPLACE INTO users_branches (user_id, branch_id) VALUES (?, 'br_main')`, [admin.id]);
+  as(admin);
+  if (!ModuleRegistryService.isModuleEnabled('restaurant')) ModuleRegistryService.activate('restaurant', admin);
+  const { RestaurantSettingsService } = await import('../src/services/domains/restaurant/RestaurantSettingsService.ts');
+  const settings = new RestaurantSettingsService();
+  const base = settings.getFinanceAccountMapping();
+
+  await assert.rejects(
+    async () => settings.saveFinanceAccountMapping({
+      ...base,
+      labor: '5203',
+      rent: '5203',
+    }),
+    /مكرر/
+  );
+  await assert.rejects(
+    async () => settings.saveFinanceAccountMapping({
+      ...base,
+      labor: '999999',
+    }),
+    /غير موجود أو موقوف/
+  );
+  settings.saveFinanceAccountMapping({
+    ...base,
+    labor: '5202',
+    rent: '5203',
+  });
+  assert.equal(settings.getFinanceAccountMapping().labor, '5202');
+});
+
 test('restaurant expense posts to its category account with a cost centre; bank deposit posts 1102/1101', async () => {
   const db = await boot();
   const sfx = `${Date.now()}a`;

@@ -677,7 +677,47 @@ export class RestaurantSettingsService {
   }
 
   public saveFinanceAccountMapping(config: RestaurantFinanceAccountMapping): void {
-    this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.financeAccountMapping, config, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.settings);
+    const normalizeList = (values: string[]) => Array.from(new Set((values ?? []).map((code) => code.trim()).filter(Boolean)));
+    const clean: RestaurantFinanceAccountMapping = {
+      cogsPrefix: config.cogsPrefix?.trim() || '',
+      labor: config.labor?.trim() || '',
+      rent: config.rent?.trim() || '',
+      utilities: normalizeList(config.utilities),
+      fees: normalizeList(config.fees),
+      marketingDeliveryMaintenance: normalizeList(config.marketingDeliveryMaintenance),
+      cashVariance: config.cashVariance?.trim() || '',
+    };
+    const exactCodes = [
+      ['العمالة', clean.labor],
+      ['الإيجار', clean.rent],
+      ['مفرق نقدي', clean.cashVariance],
+      ...clean.utilities.map((code) => ['المرافق', code] as [string, string]),
+      ...clean.fees.map((code) => ['الرسوم', code] as [string, string]),
+      ...clean.marketingDeliveryMaintenance.map((code) => ['التسويق والصيانة والتوصيل', code] as [string, string]),
+    ].filter(([, code]) => !!code);
+    const owners = new Map<string, string>();
+    for (const [category, code] of exactCodes) {
+      const owner = owners.get(code);
+      if (owner) throw new Error(`الحساب ${code} مكرر في تصنيفين: ${owner} و${category}.`);
+      owners.set(code, category);
+      const account = this.db.query<{ code: string }>(
+        `SELECT code FROM chart_of_accounts WHERE code = ? AND is_active = 1`,
+        [code]
+      )[0];
+      if (!account) throw new Error(`الحساب ${code} غير موجود أو موقوف في دليل الحسابات.`);
+    }
+    if (!clean.cogsPrefix) throw new Error('بادئة حساب تكلفة البضاعة المباعة مطلوبة.');
+    const cogsAccount = this.db.query<{ code: string }>(
+      `SELECT code FROM chart_of_accounts WHERE is_active = 1 AND code LIKE ? LIMIT 1`,
+      [`${clean.cogsPrefix}%`]
+    )[0];
+    if (!cogsAccount) throw new Error(`لا يوجد حساب نشط يبدأ بالبادئة ${clean.cogsPrefix}.`);
+    for (const [category, code] of exactCodes) {
+      if (code.startsWith(clean.cogsPrefix)) {
+        throw new Error(`الحساب ${code} يندرج تحت تصنيف تكلفة البضاعة (${clean.cogsPrefix}) ولا يجوز ربطه أيضاً بـ${category}.`);
+      }
+    }
+    this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.financeAccountMapping, clean, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.settings);
   }
 
   public getTipsHistory(): RestaurantTipsDistributionEntry[] {

@@ -19,6 +19,10 @@ export const restaurantSettingsRouted = {
     routeCall('restaurantSettings.saveMultiMenus', restaurantSettingsService, 'saveMultiMenus', a),
   saveTipsPoolingConfig: (...a: Parameters<typeof restaurantSettingsService.saveTipsPoolingConfig>) =>
     routeCall('restaurantSettings.saveTipsPoolingConfig', restaurantSettingsService, 'saveTipsPoolingConfig', a),
+  getFinanceAccountMapping: (...a: Parameters<typeof restaurantSettingsService.getFinanceAccountMapping>) =>
+    routeCall('restaurantSettings.getFinanceAccountMapping', restaurantSettingsService, 'getFinanceAccountMapping', a),
+  saveFinanceAccountMapping: (...a: Parameters<typeof restaurantSettingsService.saveFinanceAccountMapping>) =>
+    routeCall('restaurantSettings.saveFinanceAccountMapping', restaurantSettingsService, 'saveFinanceAccountMapping', a),
   appendTipsDistribution: (...a: Parameters<typeof restaurantSettingsService.appendTipsDistribution>) =>
     routeCall('restaurantSettings.appendTipsDistribution', restaurantSettingsService, 'appendTipsDistribution', a),
   saveStockPolicy: (...a: Parameters<typeof stockPolicyService.saveSettings>) =>

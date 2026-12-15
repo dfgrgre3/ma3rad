@@ -124,7 +124,9 @@ export class RestaurantPrepService {
        WHERE is_active = 1 ${includeAll ? '' : `AND item_class = 'SEMI_FINISHED'`} ORDER BY name LIMIT 1000`,
     );
     return products.map((p) => {
-      const bom = this.mfg.getBoms(p.id).find((b) => b.status === 'ACTIVE') ?? null;
+      const bom = this.mfg.runKitchenLink(() =>
+        this.mfg.getBoms(p.id)
+      ).find((b) => b.status === 'ACTIVE') ?? null;
       const components = (bom?.items ?? []).map((i: any) => {
         const cost = this.db.query<{ c: number }>(`SELECT COALESCE(cost_price, 0) AS c FROM products WHERE id = ?`, [i.componentProductId])[0];
         return {
@@ -152,7 +154,9 @@ export class RestaurantPrepService {
     if (new Set(items.map((i) => i.componentProductId)).size !== items.length) throw new Error('مكون مكرر في الوصفة.');
     const product = (await this.db.queryAsync<{ name: string }>(`SELECT name FROM products WHERE id = ?`, [input.productId]))[0];
     if (!product) throw new Error('الصنف غير موجود.');
-    const existing = this.mfg.getBoms(input.productId).find((b) => b.status === 'ACTIVE');
+    const existing = this.mfg.runKitchenLink(() =>
+      this.mfg.getBoms(input.productId)
+    ).find((b) => b.status === 'ACTIVE');
     const running = (await this.db.queryAsync<{ n: number }>(
       `SELECT COUNT(*) AS n FROM restaurant_prep_batches WHERE product_id = ? AND status IN ('PLANNED','IN_PROGRESS','PAUSED')`, [input.productId],
     ))[0];
@@ -181,7 +185,7 @@ export class RestaurantPrepService {
     let materials: PrepBatch['materials'] = [];
     let orderNumber: string | null = null;
     try {
-      const o = this.mfg.getProductionOrder(row.orderId);
+      const o = this.mfg.runKitchenLink(() => this.mfg.getProductionOrder(row.orderId));
       orderNumber = o.orderNumber;
       materials = o.materials.map((m) => ({ productName: m.productName ?? '', plannedQty: num(m.plannedQty), consumedQty: num(m.consumedQty) }));
     } catch { /* manufacturing view permission may be missing — the batch still lists */ }
@@ -241,7 +245,9 @@ export class RestaurantPrepService {
     if (!(qty > 0)) throw new Error('الكمية المطلوبة يجب أن تكون أكبر من صفر.');
     const shelf = input.shelfLifeHours == null || input.shelfLifeHours === ('' as unknown) ? null : num(input.shelfLifeHours);
     if (shelf != null && !(shelf > 0)) throw new Error('مدة الصلاحية بالساعات يجب أن تكون أكبر من صفر.');
-    const bom = this.mfg.getBoms(input.productId).find((b) => b.status === 'ACTIVE');
+    const bom = this.mfg.runKitchenLink(() =>
+      this.mfg.getBoms(input.productId)
+    ).find((b) => b.status === 'ACTIVE');
     if (!bom || !bom.items.length) throw new Error('لا توجد وصفة تحضير مفعّلة لهذا الصنف — أنشئها أولًا.');
     const branchId = this.branchAccess.getDefaultAccessibleBranchId(actor);
     const planDate = input.planDate || localDateString();

@@ -19,10 +19,12 @@ import {
   restaurantSettingsService,
   RESTAURANT_SETTINGS_DEFAULTS,
   RESTAURANT_PRINT_TAX_DEFAULTS,
+  RESTAURANT_FINANCE_ACCOUNT_MAPPING_DEFAULTS,
   parseClosedDays,
   type RestaurantPrintTaxConfig,
   type RestaurantRoundingMode,
   type RestaurantSettingsValues,
+  type RestaurantFinanceAccountMapping,
 } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import type { RestaurantStation } from '../../../services/domains/restaurant/types';
 import { RestaurantOperatingModelService } from '../../../services/domains/restaurant/RestaurantOperatingModelService';
@@ -32,6 +34,8 @@ import { RestaurantSettingsService } from '../../../services/domains/restaurant/
 import { channelEnabled, loadPrintRouting, type PrintRoutingOverrides } from '../../../services/domains/restaurant/orderTypePrinting';
 import { ALL_SERVICE_MODES, ORDER_TYPE_PROFILES, SERVICE_MODE_LABELS } from '../../../services/domains/restaurant/restaurantConstants';
 import { createRoutedRestaurantMenuService } from '../../../services/domains/restaurant/restaurantMenuLanOps';
+import { createRoutedFinanceExtrasService } from '../../../services/domains/finance/financeLanOps';
+import type { Account } from '../../../services/domains/finance/FinanceExtrasService';
 
 interface StationForm { id?: string; name: string; printerTarget: string; sortOrder: number; isActive: boolean }
 const emptyStation: StationForm = { name: '', printerTarget: '', sortOrder: 0, isActive: true };
@@ -41,6 +45,7 @@ export const RestaurantSettingsPage: React.FC = () => {
   const navigate = useNavigate();
   const service = useMemo(() => createRoutedRestaurantMenuService(), []);
   const operatingModelService = useMemo(() => new RestaurantOperatingModelService(), []);
+  const financeExtrasService = useMemo(() => createRoutedFinanceExtrasService(), []);
   const [operatingModelId, setOperatingModelId] = useState<RestaurantOperatingModelId>('FULL_SERVICE');
   const [loading, setLoading] = useState(true);
   const [stations, setStations] = useState<RestaurantStation[]>([]);
@@ -74,6 +79,9 @@ export const RestaurantSettingsPage: React.FC = () => {
     }
   };
   const [settings, setSettings] = useState<RestaurantSettingsValues>(RESTAURANT_SETTINGS_DEFAULTS);
+  const [financeAccounts, setFinanceAccounts] = useState<Account[]>([]);
+  const [financeMapping, setFinanceMapping] = useState<RestaurantFinanceAccountMapping>(RESTAURANT_FINANCE_ACCOUNT_MAPPING_DEFAULTS);
+  const [financeMappingBusy, setFinanceMappingBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<RestaurantStation | null>(null);
   const [applyDefaultsConfirm, setApplyDefaultsConfirm] = useState(false);
@@ -84,6 +92,8 @@ export const RestaurantSettingsPage: React.FC = () => {
       setStations(service.getStations());
       setSettings(restaurantSettingsService.getSettings());
       setOperatingModelId(operatingModelService.getSelectedModelId());
+      void restaurantSettingsRouted.getFinanceAccountMapping().then((mapping) => setFinanceMapping(mapping));
+      setFinanceAccounts(financeExtrasService.getAccounts().filter((account) => Number(account.isActive) === 1));
     } catch (e: any) {
       toast.error('تعذر تحميل الإعدادات', e?.message);
     } finally {
@@ -137,6 +147,18 @@ export const RestaurantSettingsPage: React.FC = () => {
         .catch(() => { /* QR bridge unavailable */ });
     } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
     finally { setBusy(false); }
+  };
+
+  const saveFinanceMapping = async () => {
+    setFinanceMappingBusy(true);
+    try {
+      await restaurantSettingsRouted.saveFinanceAccountMapping(financeMapping);
+      toast.success('تم حفظ ربط الحسابات المالية');
+    } catch (e: any) {
+      toast.error('تعذر حفظ ربط الحسابات', e?.message);
+    } finally {
+      setFinanceMappingBusy(false);
+    }
   };
 
   const changeOperatingModel = async (id: string) => {
@@ -390,6 +412,58 @@ export const RestaurantSettingsPage: React.FC = () => {
         <DiscountPolicyCard />
 
         <TaxRulesCard />
+
+        <Card className="p-4">
+          <h3 className="mb-1 flex items-center gap-2 font-semibold"><Coins size={16} /> ربط الحسابات المالية للمطعم</h3>
+          <p className="mb-3 text-xs text-[var(--cerami-muted)]">
+            اختر الأكواد من دليل الحسابات النشط. لا يجوز استخدام الحساب نفسه في تصنيفين مختلفين.
+          </p>
+          <datalist id="restaurant-finance-account-codes">
+            {financeAccounts.map((account) => (
+              <option key={account.id} value={account.code}>{account.code} - {account.name}</option>
+            ))}
+          </datalist>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField label="بادئة تكلفة البضاعة المباعة">
+              <input className={inputCls} list="restaurant-finance-account-codes"
+                value={financeMapping.cogsPrefix}
+                onChange={(e) => setFinanceMapping((prev) => ({ ...prev, cogsPrefix: e.target.value }))} />
+            </FormField>
+            <FormField label="حساب العمالة">
+              <input className={inputCls} list="restaurant-finance-account-codes"
+                value={financeMapping.labor}
+                onChange={(e) => setFinanceMapping((prev) => ({ ...prev, labor: e.target.value }))} />
+            </FormField>
+            <FormField label="حساب الإيجار">
+              <input className={inputCls} list="restaurant-finance-account-codes"
+                value={financeMapping.rent}
+                onChange={(e) => setFinanceMapping((prev) => ({ ...prev, rent: e.target.value }))} />
+            </FormField>
+            <FormField label="حساب فرق النقدية">
+              <input className={inputCls} list="restaurant-finance-account-codes"
+                value={financeMapping.cashVariance}
+                onChange={(e) => setFinanceMapping((prev) => ({ ...prev, cashVariance: e.target.value }))} />
+            </FormField>
+            <FormField label="حسابات المرافق (مفصولة بفاصلة)">
+              <input className={inputCls}
+                value={financeMapping.utilities.join(', ')}
+                onChange={(e) => setFinanceMapping((prev) => ({ ...prev, utilities: e.target.value.split(',').map((code) => code.trim()).filter(Boolean) }))} />
+            </FormField>
+            <FormField label="حسابات الرسوم (مفصولة بفاصلة)">
+              <input className={inputCls}
+                value={financeMapping.fees.join(', ')}
+                onChange={(e) => setFinanceMapping((prev) => ({ ...prev, fees: e.target.value.split(',').map((code) => code.trim()).filter(Boolean) }))} />
+            </FormField>
+            <FormField label="التسويق والصيانة والتوصيل (مفصولة بفاصلة)">
+              <input className={inputCls}
+                value={financeMapping.marketingDeliveryMaintenance.join(', ')}
+                onChange={(e) => setFinanceMapping((prev) => ({ ...prev, marketingDeliveryMaintenance: e.target.value.split(',').map((code) => code.trim()).filter(Boolean) }))} />
+            </FormField>
+          </div>
+          <div className="mt-3 flex justify-end">
+            <Button variant="primary" loading={financeMappingBusy} onClick={saveFinanceMapping}>حفظ الربط المالي</Button>
+          </div>
+        </Card>
 
         <Card className="p-4">
           <h3 className="mb-1 flex items-center gap-2 font-semibold"><Receipt size={16} /> قواعد توجيه الطباعة حسب نوع الطلب</h3>
